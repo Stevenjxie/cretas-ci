@@ -791,15 +791,19 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     OR (t.shippedAt IS NULL AND t.confirmedAt IS NOT NULL AND t.confirmedAt >= :startTime)
                     OR (t.shippedAt IS NULL AND t.confirmedAt IS NULL AND (t.transferDate IS NULL OR t.transferDate >= :start)))
                   AND i.deletedAt IS NULL AND t.deletedAt IS NULL
-                  AND NOT EXISTS (SELECT m.id FROM WarehouseTransferMovement m
-                    WHERE m.factoryId = t.sourceFactoryId AND m.transferItemId = i.id
-                      AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL)
                   AND COALESCE((SELECT SUM(c.quantity) FROM MaterialConsumption c
                     WHERE c.factoryId = t.sourceFactoryId AND c.sourceType = 'TRANSFER_OUT'
                       AND c.notes = CONCAT('调拨出库 ', t.transferNumber) AND c.deletedAt IS NULL
                       AND (c.materialTypeId = i.materialTypeId OR (c.materialTypeId IS NULL AND EXISTS
                         (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId
                           AND b.materialTypeId = i.materialTypeId AND b.deletedAt IS NULL)))), 0)
+                    + COALESCE((SELECT SUM(m.quantity) FROM WarehouseTransferMovement m, InternalTransferItem mi
+                      WHERE m.factoryId = t.sourceFactoryId AND m.transferId = t.id AND m.transferItemId = mi.id
+                        AND mi.transferId = t.id AND mi.materialTypeId = i.materialTypeId AND mi.deletedAt IS NULL
+                        AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL
+                        AND NOT EXISTS (SELECT c.id FROM MaterialConsumption c WHERE c.factoryId = m.factoryId
+                          AND c.batchId = m.sourceBatchId AND c.sourceType = 'TRANSFER_OUT'
+                          AND c.notes = CONCAT('调拨出库 ', t.transferNumber) AND c.deletedAt IS NULL)), 0)
                     <> COALESCE((SELECT SUM(i2.quantity) FROM InternalTransferItem i2
                       WHERE i2.transferId = i.transferId AND i2.materialTypeId = i.materialTypeId
                         AND i2.itemType IN ('RAW_MATERIAL', 'PACKAGING_MATERIAL') AND i2.deletedAt IS NULL), 0)
@@ -815,6 +819,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 WHERE c.factoryId = :fid AND t.sourceFactoryId = c.factoryId AND i.transferId = t.id
                   AND i.materialTypeId = :mid AND c.sourceType = 'TRANSFER_OUT'
                   AND c.notes = CONCAT('调拨出库 ', t.transferNumber)
+                  AND (c.materialTypeId = i.materialTypeId OR (c.materialTypeId IS NULL AND c.batchId = i.sourceBatchId))
                   AND COALESCE(c.consumedAt, c.consumptionTime) >= :startTime
                   AND c.deletedAt IS NULL AND i.deletedAt IS NULL AND t.deletedAt IS NULL
                   AND NOT EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId
@@ -827,11 +832,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .withHint("请核对历史消费流水及其来源批次后再查询");
         }
         List<?> missingTypedBatches = em.createQuery("""
-                SELECT COUNT(c) FROM MaterialConsumption c WHERE c.factoryId = :fid AND c.materialTypeId = :mid
+                SELECT COUNT(c) FROM MaterialConsumption c WHERE c.factoryId = :fid
+                  AND (c.materialTypeId = :mid OR c.materialTypeId IS NULL)
                   AND c.sourceType = 'TRANSFER_OUT' AND COALESCE(c.consumedAt, c.consumptionTime) >= :startTime
                   AND c.deletedAt IS NULL AND NOT EXISTS (SELECT b.id FROM MaterialBatch b
-                    WHERE b.id = c.batchId AND b.factoryId = c.factoryId AND b.materialTypeId = c.materialTypeId
-                      AND b.deletedAt IS NULL)
+                    WHERE b.id = c.batchId AND b.factoryId = c.factoryId
+                      AND (c.materialTypeId IS NULL OR b.materialTypeId = c.materialTypeId) AND b.deletedAt IS NULL)
                 """).setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("startTime", start.atStartOfDay()).getResultList();
         if (!missingTypedBatches.isEmpty() && toBD(missingTypedBatches.get(0)).signum() > 0) {

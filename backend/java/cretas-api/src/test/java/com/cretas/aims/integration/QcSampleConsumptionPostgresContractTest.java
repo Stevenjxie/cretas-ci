@@ -551,12 +551,42 @@ class QcSampleConsumptionPostgresContractTest {
         Long itemId = outside.queryForObject("SELECT id FROM internal_transfer_items WHERE transfer_id='LEGACY-T'", Long.class);
         insert("warehouse_transfer_movements", cols("factory_id", FACTORY, "transfer_id", "LEGACY-T", "transfer_item_id", itemId,
                 "kind", "DISPATCH", "operation_id", "legacy-op", "request_key", "legacy-key", "source_batch_id", "LEGACY-SOURCE",
-                "quantity", new BigDecimal("2"), "unit", "kg", "created_at", day.atTime(10, 0)));
+                "quantity", BigDecimal.ONE, "unit", "kg", "created_at", day.atTime(10, 0)));
+        assertThatThrownBy(() -> ledger.getLedger(FACTORY, day, day, "M1"))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo("INVENTORY_LEDGER_TRANSFER_INCOMPLETE"));
+        outside.update("UPDATE warehouse_transfer_movements SET quantity=2 WHERE request_key='legacy-key'");
         var line = ledger.getLedger(FACTORY, day, day, "M1").get(0);
         assertThat(line.getOpeningQty()).isEqualByComparingTo("10");
         assertThat(line.getTransferOutQty()).isEqualByComparingTo("2");
         assertThat(line.getTransferInQty()).isEqualByComparingTo("2");
         assertThat(line.getClosingQty()).isEqualByComparingTo("10");
+    }
+
+    @Test
+    void noSnapshotTransferWithTwoMaterialsDoesNotCrossMatchConsumption() {
+        LocalDate day = LocalDate.now();
+        insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg", "tax_treatment", "TAXABLE"));
+        insert("raw_material_types", cols("id", "M2", "factory_id", FACTORY, "code", "M2", "name", "鸡", "unit", "kg", "tax_treatment", "TAXABLE"));
+        material("MULTI-1", FACTORY, "RAW", "10", "kg", "AVAILABLE");
+        material("MULTI-2", FACTORY, "RAW", "10", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET inbound_date=?, used_quantity=2 WHERE id='MULTI-1'", day.minusDays(1));
+        outside.update("UPDATE material_batches SET material_type_id='M2', inbound_date=?, used_quantity=3 WHERE id='MULTI-2'", day.minusDays(1));
+        insert("internal_transfers", cols("id", "MULTI-T", "transfer_number", "MULTI-T", "status", "CONFIRMED",
+                "transfer_type", "WAREHOUSE_TO_WAREHOUSE", "source_factory_id", FACTORY, "target_factory_id", FACTORY,
+                "source_warehouse_id", "FROM-WH", "target_warehouse_id", "TO-WH", "transfer_date", day, "vflag", "UNCREATED"));
+        insert("internal_transfer_items", cols("transfer_id", "MULTI-T", "item_type", "RAW_MATERIAL", "material_type_id", "M1",
+                "quantity", new BigDecimal("2"), "unit", "kg", "source_batch_id", "MULTI-1"));
+        insert("internal_transfer_items", cols("transfer_id", "MULTI-T", "item_type", "RAW_MATERIAL", "material_type_id", "M2",
+                "quantity", new BigDecimal("3"), "unit", "kg", "source_batch_id", "MULTI-2"));
+        insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "MULTI-1", "material_type_id", "M1",
+                "source_type", "TRANSFER_OUT", "quantity", new BigDecimal("2"), "consumed_at", day.atTime(10, 0), "notes", "调拨出库 MULTI-T"));
+        insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "MULTI-2", "material_type_id", "M2",
+                "source_type", "TRANSFER_OUT", "quantity", new BigDecimal("3"), "consumed_at", day.atTime(10, 0), "notes", "调拨出库 MULTI-T"));
+        var line = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(line.getOpeningQty()).isEqualByComparingTo("10");
+        assertThat(line.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(line.getClosingQty()).isEqualByComparingTo("8");
     }
 
     @Test
