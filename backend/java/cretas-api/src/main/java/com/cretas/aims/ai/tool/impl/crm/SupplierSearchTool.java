@@ -81,7 +81,7 @@ public class SupplierSearchTool extends AbstractBusinessTool {
         String keyword = getString(params, "keyword", "");
         Integer limit = getInteger(params, "limit", 20);
 
-        List<SupplierDTO> suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.searchSuppliersByName(factoryId, keyword), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        List<SupplierDTO> suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.searchSuppliersByName(factoryId, keyword), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         // 应用数量限制
         if (suppliers != null && suppliers.size() > limit) {
