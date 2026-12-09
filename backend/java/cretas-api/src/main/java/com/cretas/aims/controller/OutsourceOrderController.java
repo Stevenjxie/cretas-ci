@@ -6,6 +6,7 @@ import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.outsource.OutsourceDtos.*;
 import com.cretas.aims.service.outsource.OutsourceOrderExport;
 import com.cretas.aims.service.outsource.OutsourceService;
+import com.cretas.aims.security.PriceMaskResolver;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,6 +39,8 @@ public class OutsourceOrderController {
 
     private final OutsourceService service;
     private final OutsourceOrderExport orderExport;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PriceMaskResolver priceMaskResolver;
 
     @GetMapping
     @RequirePermission({"production:read_write", "production:read"})
@@ -64,12 +67,14 @@ public class OutsourceOrderController {
     public ResponseEntity<byte[]> export(@PathVariable String factoryId,
                                          @RequestParam(required = false) String supplierId,
                                          @RequestParam(required = false) List<String> status,
-                                         @RequestParam(required = false) String keyword) {
+                                         @RequestParam(required = false) String keyword,
+                                         @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        boolean mask = priceMaskResolver == null || priceMaskResolver.shouldMaskPrice(authorization);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename("outsource-orders.xlsx").build().toString())
-                .body(orderExport.export(factoryId, supplierId, status, keyword));
+                .body(orderExport.export(factoryId, supplierId, status, keyword, mask));
     }
 
     @GetMapping("/{orderId}")
