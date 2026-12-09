@@ -102,6 +102,30 @@ describe('costs 交易记录', () => {
     expect(w.text()).not.toContain('¥0.00');
     expect(w.findAll('th').map((t) => t.text())).not.toContain('金额');
   });
+  // B646: 后端遮盖金额并带提示时 (无权限 / 平台账号跨厂), 净额不能按 0 - 0 算成 ¥0.00。
+  it('B646: masked overview shows the notice and 按权限不显示, never a ¥0.00 net', async () => {
+    const notice = '没有查看往来金额的权限';
+    mocks.get.mockImplementation(async (url: string) => (url.endsWith('/finance/overview')
+      ? { success: true, data: { arApAmountNotice: notice, totalReceivable: null, totalPayable: null,
+        overdueReceivable: null, overduePayable: null, monthlyTransactionCount: 4 } }
+      : { success: true, data: { content: [], totalElements: 0 } }));
+    const w = mount(CostsPage, { global: { stubs } });
+    await flushPromises();
+    expect(w.get('[data-testid="costs-amount-denied"]').text()).toBe(notice);
+    for (const id of ['kpi-receivable', 'kpi-payable', 'kpi-net']) {
+      expect(w.get(`[data-testid="${id}"]`).text()).toContain('按权限不显示');
+      expect(w.get(`[data-testid="${id}"]`).text()).not.toContain('¥');
+    }
+    expect(w.get('[data-testid="kpi-net"] .kpi-value').classes()).not.toContain('positive');
+    expect(w.get('[data-testid="kpi-count"]').text()).toContain('4');
+  });
+  it('B646: net stays a real number when both sides are present (100 - 40)', async () => {
+    setup();
+    const w = mount(CostsPage, { global: { stubs } });
+    await flushPromises();
+    expect(w.get('[data-testid="kpi-net"]').text()).toContain('¥60.00');
+    expect(w.find('[data-testid="costs-amount-denied"]').exists()).toBe(false);
+  });
   it('overview missing: KPI shows a dash rather than 0', async () => {
     mocks.get.mockImplementation(async (url: string) => (url.endsWith('/finance/overview')
       ? { success: false, data: null }

@@ -349,7 +349,33 @@ class ArApAmountScopePostgresContractTest {
             boolean visible = actor != noLedger;
             JsonNode report = getData(actor, "reports/finance");
             assertBalances(report, visible);
-            if (visible) {
+            if (actor == platform) {
+                // B646 (Steve 12-09): 平台账号跨厂看应收/应付总览、账龄金额遮盖并带提示, 笔数照常。
+                // 报表和自定义报表出口暂未遮盖, 按 B647 另行处理。
+                JsonNode overview = getData(actor, "finance/overview");
+                assertThat(overview.path("receivableCount").isNumber()).as("overview was served: %s", overview).isTrue();
+                for (String key : List.of("totalReceivable", "totalPayable", "netPosition", "overdueReceivable",
+                        "overduePayable", "customerPrepayments")) {
+                    assertThat(overview.path(key).isNull() || overview.path(key).isMissingNode())
+                            .as("platform overview %s must be masked, got %s", key, overview.path(key)).isTrue();
+                }
+                for (JsonNode type : overview.path("transactionsByType")) {
+                    assertThat(type.path("count").isNumber()).isTrue();
+                    assertThat(type.path("amount").isNull() || type.path("amount").isMissingNode())
+                            .as("platform by-type amount must be masked, got %s", type).isTrue();
+                }
+                assertThat(overview.path("arApAmountNotice").asText()).isEqualTo(DENIED);
+                for (String counterpartyType : List.of("CUSTOMER", "SUPPLIER")) {
+                    JsonNode aging = getData(actor, "finance/aging?counterpartyType=" + counterpartyType);
+                    for (JsonNode row : aging) {
+                        for (String key : List.of("current", "days1_30", "days31_60", "days61_90", "days91_120", "days120plus", "total")) {
+                            assertThat(row.path(key).isNull() || row.path(key).isMissingNode())
+                                    .as("platform %s aging %s must be masked, got %s", counterpartyType, key, row).isTrue();
+                        }
+                        assertThat(row.path("arApAmountNotice").asText()).isEqualTo(DENIED);
+                    }
+                }
+            } else if (visible) {
                 JsonNode overview = getData(actor, "finance/overview");
                 assertThat(report.get("accountsReceivable")).isEqualTo(overview.get("totalReceivable"));
                 assertThat(report.get("accountsPayable")).isEqualTo(overview.get("totalPayable"));
