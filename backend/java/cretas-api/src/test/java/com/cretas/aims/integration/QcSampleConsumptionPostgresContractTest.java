@@ -513,6 +513,53 @@ class QcSampleConsumptionPostgresContractTest {
     }
 
     @Test
+    void giftReceiptUsesOriginalQuantityAfterStockAdjustment() {
+        LocalDate day = LocalDate.now();
+        insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg", "tax_treatment", "TAXABLE"));
+        material("GIFT-1", FACTORY, "FREE_GIFT", "11", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET inbound_date=?, original_receipt_quantity=10, unit_price=0 WHERE id='GIFT-1'", day);
+        insert("material_batch_adjustments", cols("id", "GIFT-ADJ", "material_batch_id", "GIFT-1",
+                "adjustment_type", "correction", "adjustment_quantity", BigDecimal.ONE,
+                "quantity_before", BigDecimal.TEN, "quantity_after", new BigDecimal("11"),
+                "adjustment_time", day.atTime(12, 0), "adjusted_by", OPERATOR, "reason", "fixture"));
+        var line = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("10");
+        assertThat(line.getAdjustQty()).isEqualByComparingTo("1");
+        assertThat(line.getClosingQty()).isEqualByComparingTo("11");
+        outside.update("UPDATE material_batches SET original_receipt_quantity=NULL WHERE id='GIFT-1'");
+        assertThatThrownBy(() -> ledger.getLedger(FACTORY, day, day, "M1"))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo("INVENTORY_LEDGER_GIFT_INCOMPLETE"));
+    }
+
+    @Test
+    void noSnapshotLegacyTransferNeedsAllocationEvidenceAndRebuildsMovementOnly() {
+        LocalDate day = LocalDate.now();
+        insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg", "tax_treatment", "TAXABLE"));
+        material("LEGACY-SOURCE", FACTORY, "RAW", "10", "kg", "AVAILABLE");
+        material("LEGACY-TARGET", FACTORY, "RAW", "2", "kg", "AVAILABLE");
+        outside.update("UPDATE material_batches SET inbound_date=?, used_quantity=2 WHERE id='LEGACY-SOURCE'", day.minusDays(1));
+        outside.update("UPDATE material_batches SET inbound_date=? WHERE id='LEGACY-TARGET'", day);
+        insert("internal_transfers", cols("id", "LEGACY-T", "transfer_number", "LEGACY-T", "status", "CONFIRMED",
+                "transfer_type", "WAREHOUSE_TO_WAREHOUSE", "source_factory_id", FACTORY, "target_factory_id", FACTORY,
+                "source_warehouse_id", "FROM-WH", "target_warehouse_id", "TO-WH", "transfer_date", day, "vflag", "UNCREATED"));
+        insert("internal_transfer_items", cols("transfer_id", "LEGACY-T", "item_type", "RAW_MATERIAL", "material_type_id", "M1",
+                "quantity", new BigDecimal("2"), "unit", "kg", "source_batch_id", "LEGACY-SOURCE", "target_batch_id", "LEGACY-TARGET"));
+        assertThatThrownBy(() -> ledger.getLedger(FACTORY, day, day, "M1"))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo("INVENTORY_LEDGER_TRANSFER_INCOMPLETE"));
+        Long itemId = outside.queryForObject("SELECT id FROM internal_transfer_items WHERE transfer_id='LEGACY-T'", Long.class);
+        insert("warehouse_transfer_movements", cols("factory_id", FACTORY, "transfer_id", "LEGACY-T", "transfer_item_id", itemId,
+                "kind", "DISPATCH", "operation_id", "legacy-op", "request_key", "legacy-key", "source_batch_id", "LEGACY-SOURCE",
+                "quantity", new BigDecimal("2"), "unit", "kg", "created_at", day.atTime(10, 0)));
+        var line = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(line.getOpeningQty()).isEqualByComparingTo("10");
+        assertThat(line.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(line.getTransferInQty()).isEqualByComparingTo("2");
+        assertThat(line.getClosingQty()).isEqualByComparingTo("10");
+    }
+
+    @Test
     void sameFactoryTransferNetZeroAndProductionConsumptionStillCounts() {
         LocalDate today = LocalDate.now();
         LocalDate previousMonth = today.minusMonths(1);

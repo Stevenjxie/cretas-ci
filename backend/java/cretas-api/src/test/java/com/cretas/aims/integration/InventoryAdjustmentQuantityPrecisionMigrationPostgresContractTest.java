@@ -44,6 +44,8 @@ class InventoryAdjustmentQuantityPrecisionMigrationPostgresContractTest {
             statement.execute("CREATE SCHEMA " + schema);
             statement.execute("SET search_path TO " + schema);
             // Legacy column types as they exist before V20261210_01.
+            statement.execute("CREATE TABLE material_batches (id VARCHAR(191) PRIMARY KEY)");
+            statement.execute("INSERT INTO material_batches (id) VALUES ('historical-gift')");
             statement.execute("CREATE TABLE material_batch_adjustments (id VARCHAR(191) PRIMARY KEY,"
                     + " adjustment_quantity NUMERIC(10,2) NOT NULL, quantity_before NUMERIC(10,2) NOT NULL,"
                     + " quantity_after NUMERIC(10,2) NOT NULL)");
@@ -88,7 +90,13 @@ class InventoryAdjustmentQuantityPrecisionMigrationPostgresContractTest {
                     "material_batch_adjustments.adjustment_quantity=18,6",
                     "material_batch_adjustments.quantity_after=18,6",
                     "material_batch_adjustments.quantity_before=18,6",
+                    "material_batches.original_receipt_quantity=18,6",
                     "wastage_reports.wastage_qty=18,6"), types);
+
+            try (ResultSet rs = statement.executeQuery("SELECT original_receipt_quantity FROM material_batches WHERE id='historical-gift'")) {
+                assertTrue(rs.next());
+                assertEquals(null, rs.getBigDecimal(1), "historical original quantity remains unknown");
+            }
 
             // (a) existing values unchanged: read before == read after, row by row, column by column.
             Map<String, BigDecimal> after = snapshot(statement);

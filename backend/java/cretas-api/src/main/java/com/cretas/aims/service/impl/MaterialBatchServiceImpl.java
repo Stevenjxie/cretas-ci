@@ -554,6 +554,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
 
         // 创建批次
         MaterialBatch batch = materialBatchMapper.toEntity(request, factoryId, userId.longValue());
+        if (freeGift) batch.setOriginalReceiptQuantity(request.getReceiptQuantity());
         batch.setSourceIndividualId(linkedSourceIndividualId);
         batch.setSourceEventKey(request.getSourceEventKey());
         // 生成UUID作为ID

@@ -564,6 +564,18 @@ class StocktakeDriftRecoveryPostgresContractTest {
                         error -> assertThat(error.getErrorCode()).isEqualTo("STOCKTAKE_DRIFT"));
     }
 
+    @Test
+    void trailingZeroSnapshotRejectsOneMicroUnitAndAdvisesRecount() {
+        Fixture fixture = persistFixture("STOCKTAKE-ZERO-DRIFT", new BigDecimal("10.000000"),
+                new BigDecimal("9.000000"), new BigDecimal("10.000001"));
+        assertThatThrownBy(() -> stocktakeService.apply(fixture.sourceId, FACTORY, 7000L))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getErrorCode()).isEqualTo("STOCKTAKE_DRIFT");
+                    assertThat(error.getMessage()).contains("重新盘点");
+                    assertThat(error.getActionHint()).contains("历史四位快照", "重盘");
+                });
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"0.814", "0.814123"})
     void rawStocktakeShortagePersistsExactReceiptAndAudit(String shortage) {

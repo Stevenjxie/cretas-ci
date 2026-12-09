@@ -887,7 +887,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
                     "以下批次在盘点计数后库存已发生变动，无法按旧差异生效，请重新盘点: "
                             + String.join("；", driftedBatches))
                     .withCode("STOCKTAKE_DRIFT")
-                    .withHint("请重新发起该批次的盘点或先处理完并发出入库后再生效");
+                    .withHint("请重新发起该批次的盘点或先处理完并发出入库后再生效；历史四位快照也可能需要重盘");
         }
 
         // Decision 3: 逐项 + 批量 都过账 (voucherService 可用即过账)。科目按 importMode 选 (null → NORMAL)。
@@ -1496,10 +1496,9 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
         return false;
     }
 
-    private static boolean rawInventoryDrifted(BigDecimal live, BigDecimal snapshot) {
-        // 历史盘点快照在写入时使用四位小数，按旧精度仍相同时允许继续处理。
-        return live.compareTo(snapshot) != 0 && (snapshot.stripTrailingZeros().scale() > 4
-                || live.setScale(4, RoundingMode.HALF_UP).compareTo(snapshot) != 0);
+    static boolean rawInventoryDrifted(BigDecimal live, BigDecimal snapshot) {
+        // 旧四位快照无法安全区分；任何差异均拒绝生效并提示重盘。
+        return live.compareTo(snapshot) != 0;
     }
 
     private String duplicateStocktakeNextAction(FactoryStocktake.Status status) {
