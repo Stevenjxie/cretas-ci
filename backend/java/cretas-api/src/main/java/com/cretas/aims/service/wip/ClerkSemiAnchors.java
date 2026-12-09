@@ -149,7 +149,7 @@ public final class ClerkSemiAnchors {
             throw unknownLegacyOwner(legacy);
         }
         if (quantity != null && quantity.signum() > 0) {
-            throw new BusinessException(409, "半成品库存不足，无法按请求量扣减: " + anchor);
+            return anchor;
         }
         return anchor;
     }
