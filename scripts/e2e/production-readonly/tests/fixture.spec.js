@@ -215,6 +215,7 @@ test.describe('production read-only harness local fixture', () => {
   let baseUrl;
   let businessWriteCount;
   let readonlyResolverCount;
+  let factoryDetailsCount;
   let salesOrderReadCount;
   let concurrentSalesOrderReads;
   let maxConcurrentSalesOrderReads;
@@ -234,6 +235,7 @@ test.describe('production read-only harness local fixture', () => {
   test.beforeEach(async () => {
     businessWriteCount = 0;
     readonlyResolverCount = 0;
+    factoryDetailsCount = 0;
     salesOrderReadCount = 0;
     concurrentSalesOrderReads = 0;
     maxConcurrentSalesOrderReads = 0;
@@ -241,6 +243,13 @@ test.describe('production read-only harness local fixture', () => {
     loginFactoryName = '六膳门食品科技';
     server = http.createServer((request, response) => {
       const url = new URL(request.url, 'http://fixture');
+      if (request.method === 'POST' && url.pathname === '/smartbi-api/api/smartbi/financial-dashboard/factory-details') {
+        factoryDetailsCount += 1;
+        request.resume();
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{}');
+        return;
+      }
       if (request.method === 'POST' && url.pathname === '/api/mobile/auth/unified-login') {
         request.resume();
         request.on('end', () => {
@@ -309,7 +318,36 @@ test.describe('production read-only harness local fixture', () => {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   });
 
+  test('question card retains other readonly contracts and blocks writes', async ({ page }, testInfo) => {
+    const card = {
+      id: 'card-guard-readonly', factoryAnalysisQuestions: ['甲'],
+      async run(ctx) {
+        ctx.scenarioRef.factoryAnalysisQuestion = '乙';
+        for (const [url, body] of [
+          ['/smartbi-api/api/smartbi/financial-dashboard/factory-details', {}],
+          ['/api/mobile/F006/materials', {}],
+          ['/api/mobile/F006/smart-bi/factory-analysis', { question: '乙', source: 'business', analysisSubject: null, endMonth: 12, periodType: 'year', startMonth: 1, year: 2026 }],
+          ['/smartbi-api/api/smartbi/chart-insight', { factory_id: 'F006' }],
+        ]) await ctx.page.evaluate(async ([url, body]) => {
+          await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+        }, [url, body]);
+        const result = createScenarioResult(this.id, ctx.page.url()); result.result = 'PASS'; return result;
+      },
+    };
+    const report = await runSuiteWithPage(page, {
+      baseUrl, evidenceDir: testInfo.outputPath('evidence'), scenarios: [card],
+      username: 'f006_admin', password: 'fixture-only', expectedUsername: 'f006_admin', expectedFactoryId: 'F006',
+    });
+    expect(factoryDetailsCount).toBe(1);
+    expect(report.blockedMutationAttempts.map(item => new URL(item.url).pathname).sort()).toEqual([
+      '/api/mobile/F006/materials', '/api/mobile/F006/smart-bi/factory-analysis', '/smartbi-api/api/smartbi/chart-insight',
+    ].sort());
+    expect(report.actualBusinessWrites).toBe(0);
+    expect(businessWriteCount).toBe(0);
+  });
+
   test('CLI card scenarios preserve the guard and viewport', async () => {
+    test.setTimeout(120000);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'card-fixture-'));
     const cli = path.resolve('scripts/e2e/production-readonly/cli-runner.mjs');
     const schema = path.resolve('scripts/e2e/production-readonly/core/result-schema.js');

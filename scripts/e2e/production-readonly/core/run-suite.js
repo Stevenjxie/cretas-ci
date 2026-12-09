@@ -147,6 +147,7 @@ async function runSuiteWithPage(page, options = {}) {
     allowMutationShape(classification, method, url, body) {
       const card = selectedScenarios.find(s => s.id === scenarioRef.value && Array.isArray(s.factoryAnalysisQuestions));
       if (scenarioRef.value !== questionSet.id && !card) return true;
+      if (classification.kind === 'readonly-post' && classification.entry.id !== 'smartbi-factory-analysis') return true;
       return classification.entry?.id === 'smartbi-factory-analysis' && method === 'POST'
         && new URL(url).origin === new URL(baseUrl).origin && isFactoryAnalysisUrl(url, expectedFactoryId)
         && typeof scenarioRef.factoryAnalysisQuestion === 'string'

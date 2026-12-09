@@ -242,7 +242,13 @@ immediately if the guard reports a blocked mutation attempt or an actual write.
 `^card-[a-z0-9-]+-readonly$`，`ctx` 与内置场景相同，返回相同格式的结果。
 使用 headed runner、同一干净登录会话及原有写拦截；不得另起浏览器或 Node HTTP 请求。
 卡片可重复指定，也可与 `--scenario` 组合；指定卡片时不自动运行默认场景。
-可选 `allowsChartInsight: true`，仅当前卡片运行时按内置场景的同租户 chart-insight 判定放行。
+卡片需要调用 chart-insight 时必须显式声明 `allowsChartInsight: true`；未声明则请求被拦截。
+该声明仅在当前卡片运行时按内置场景的同租户 chart-insight 判定放行，例如：
+
+```js
+module.exports = { id: 'card-chart-readonly', allowsChartInsight: true, async run(ctx) { /* 只读操作并返回场景结果 */ } };
+```
+
 可选 `factoryAnalysisQuestions: ['问题']`（1–20 条非空字符串，每条最多 200 字）；发问前设置
 `ctx.scenarioRef.factoryAnalysisQuestion` 为列表中的完整问题，只放行同租户、同源的 business 工厂问数请求。
 其他字段不会从卡片模块传入 runner。
