@@ -54,7 +54,7 @@ public class UnitConversionGateway {
         if (qty == null) {
             return null;
         }
-        if (fromUnit == null || toUnit == null) {
+        if (fromUnit == null || fromUnit.isBlank() || toUnit == null || toUnit.isBlank()) {
             // 一方单位未知 → 无法确定是否需要换算, 诚实失败.
             return null;
         }

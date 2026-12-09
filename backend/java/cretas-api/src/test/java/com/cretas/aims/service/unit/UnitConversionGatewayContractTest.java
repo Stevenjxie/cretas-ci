@@ -78,6 +78,8 @@ class UnitConversionGatewayContractTest {
                 BigDecimal.ONE, "box", "kg", null));
         assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
                 BigDecimal.ONE, null, null, null));
+        assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
+                BigDecimal.ONE, "", "", null));
     }
 
     @Test void feedAndRestockEntriesUseRecordedMassAndRejectUnknown() {
