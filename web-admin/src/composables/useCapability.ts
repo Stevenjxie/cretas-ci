@@ -30,6 +30,7 @@ import {
 } from '@/capability/card-manifest';
 
 export interface CapabilityResponse {
+  status?: never;
   factory_id: string;
   available_fields: string[];
   template_status: Record<
@@ -55,6 +56,7 @@ export type { CardManifestEntry };
 const _capabilityCache = ref<CapabilityResponse | null>(null);
 const _loading = ref(false);
 const _error = ref<Error | null>(null);
+const _rolloutDisabledFactory = ref<string | null>(null);
 let _inflight: Promise<CapabilityResponse | null> | null = null;
 
 function responseMessage(body: unknown): string | null {
@@ -77,6 +79,7 @@ export function _resetCapabilityState(): void {
   _capabilityCache.value = null;
   _loading.value = false;
   _error.value = null;
+  _rolloutDisabledFactory.value = null;
   _inflight = null;
 }
 
@@ -89,18 +92,21 @@ export function useCapability() {
    * defaults (spec S7).
    */
   async function fetchCapability(force = false): Promise<CapabilityResponse | null> {
-    if (_capabilityCache.value && !force) return _capabilityCache.value;
-    if (_inflight) return _inflight;
-
     const factoryId = authStore.factoryId;
     if (!factoryId) {
       // spec S8: auth-ready guard
       console.warn('[capability] auth not ready, skipping fetch');
       return null;
     }
+    if (!force) {
+      if (_rolloutDisabledFactory.value === factoryId) return null;
+      if (_capabilityCache.value?.factory_id === factoryId) return _capabilityCache.value;
+    }
+    if (_inflight) return _inflight;
 
     _loading.value = true;
     _error.value = null;
+    _rolloutDisabledFactory.value = null;
 
     _inflight = (async () => {
       try {
@@ -122,6 +128,8 @@ export function useCapability() {
           }
           const message = responseMessage(body);
           if (isGradualRolloutMessage(message)) {
+            _capabilityCache.value = null;
+            _rolloutDisabledFactory.value = factoryId;
             console.info('[capability] 该工厂尚未开通 capability 层 (灰度中), 按宽松模式处理');
             return null;
           }
@@ -132,7 +140,12 @@ export function useCapability() {
           );
         }
         if (!res.ok) throw new Error(`capability fetch failed: ${res.status}`);
-        const data = (await res.json()) as CapabilityResponse;
+        const data = (await res.json()) as CapabilityResponse | { factory_id: string; status: 'not_enabled' };
+        if (data.status === 'not_enabled') {
+          _capabilityCache.value = null;
+          _rolloutDisabledFactory.value = factoryId;
+          return null;
+        }
         _capabilityCache.value = data;
         return data;
       } catch (e) {
@@ -156,7 +169,7 @@ export function useCapability() {
    *   "everything available")
    */
   const available = computed<Set<string> | null>(() => {
-    if (!_capabilityCache.value) return null;
+    if (!_capabilityCache.value || _capabilityCache.value.factory_id !== authStore.factoryId) return null;
     return new Set(_capabilityCache.value.available_fields);
   });
 
@@ -192,6 +205,10 @@ export function useCapability() {
     cardStatus,
     loading: _loading as Ref<boolean>,
     error: _error as Ref<Error | null>,
-    suggestions: computed(() => _capabilityCache.value?.unlock_suggestions ?? []),
+    rolloutDisabled: computed(() => _rolloutDisabledFactory.value !== null &&
+      _rolloutDisabledFactory.value === authStore.factoryId),
+    suggestions: computed(() => _capabilityCache.value?.factory_id === authStore.factoryId
+      ? _capabilityCache.value?.unlock_suggestions ?? []
+      : []),
   };
 }
