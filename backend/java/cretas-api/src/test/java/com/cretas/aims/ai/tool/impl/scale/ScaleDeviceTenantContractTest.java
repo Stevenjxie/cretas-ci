@@ -137,7 +137,7 @@ class ScaleDeviceTenantContractTest {
         assertThatThrownBy(() -> controller.startKeliD2008("A", "scale")).hasMessageContaining("404");
         verifyNoInteractions(simulator);
         protocol.setFactoryId("A");
-        when(simulator.startSimulator("P", config)).thenReturn("S");
+        when(simulator.startSimulator("A", "P", config)).thenReturn("S");
         assertThat(controller.startSimulator("A", config).getStatusCode().value()).isEqualTo(200);
     }
 
@@ -168,6 +168,22 @@ class ScaleDeviceTenantContractTest {
         var controller = new ScaleSimulatorController(simulator, protocols);
         var response = controller.startSimulator("A", VirtualScaleConfig.builder().protocolId("P").build());
         assertThat(response.getBody().get("success")).isEqualTo(false);
-        assertThat(simulator.getActiveSimulatorCount()).isZero();
+        assertThat(simulator.getActiveSimulatorCount("A")).isZero();
+    }
+
+    @Test
+    void simulatorFrameGenerationReadsProtocolByFactory() {
+        var protocols = mock(ScaleProtocolConfigRepository.class);
+        var foreign = new ScaleProtocolConfig(); foreign.setId("P"); foreign.setFactoryId("B"); foreign.setIsActive(true);
+        foreign.setFrameFormat("{\"frameType\":\"ASCII_VARIABLE\",\"fields\":[{\"name\":\"weight\"}]}");
+        when(protocols.findById("P")).thenReturn(Optional.of(foreign));
+        var simulator = new VirtualScaleSimulatorImpl(protocols, new ObjectMapper());
+        assertThatThrownBy(() -> simulator.generateFrame("A", "P", new BigDecimal("1.5"), "kg", true)).hasMessageContaining("协议不存在");
+        assertThatThrownBy(() -> simulator.generateTestDataset("A", "P", 2)).hasMessageContaining("协议不存在");
+        assertThatThrownBy(() -> simulator.generateFrame(null, "P", new BigDecimal("1.5"), "kg", true)).hasMessageContaining("工厂ID");
+        assertThat(new String(simulator.generateFrame("B", "P", new BigDecimal("1.5"), "kg", true))).isEqualTo("1.5\r\n");
+        assertThat(simulator.generateTestDataset("B", "P", 2)).hasSize(2);
+        foreign.setFactoryId(null);
+        assertThat(simulator.generateTestDataset("A", "P", 3)).as("全局协议照旧可用").hasSize(3);
     }
 }

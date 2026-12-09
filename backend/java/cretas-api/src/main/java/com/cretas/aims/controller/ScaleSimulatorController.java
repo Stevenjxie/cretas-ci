@@ -76,7 +76,7 @@ public class ScaleSimulatorController {
         requireUsableProtocol(factoryId, config.getProtocolId());
 
         try {
-            String simulatorId = virtualScaleSimulator.startSimulator(config.getProtocolId(), config);
+            String simulatorId = virtualScaleSimulator.startSimulator(factoryId, config.getProtocolId(), config);
 
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
@@ -121,7 +121,7 @@ public class ScaleSimulatorController {
 
         requireUsableProtocol(factoryId, config.getProtocolId());
         try {
-            String simulatorId = virtualScaleSimulator.startSimulator(config.getProtocolId(), config);
+            String simulatorId = virtualScaleSimulator.startSimulator(factoryId, config.getProtocolId(), config);
 
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
@@ -153,7 +153,7 @@ public class ScaleSimulatorController {
         log.info("[虚拟秤] 停止模拟器: factory={}, simulatorId={}", factoryId, simulatorId);
 
         try {
-            virtualScaleSimulator.stopSimulator(simulatorId);
+            virtualScaleSimulator.stopSimulator(factoryId, simulatorId);
 
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
@@ -180,8 +180,7 @@ public class ScaleSimulatorController {
 
         log.info("[虚拟秤] 停止所有模拟器: factory={}", factoryId);
 
-        int count = virtualScaleSimulator.getActiveSimulatorCount();
-        virtualScaleSimulator.stopAllSimulators();
+        int count = virtualScaleSimulator.stopAllSimulators(factoryId);
 
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
@@ -204,7 +203,7 @@ public class ScaleSimulatorController {
         log.info("[虚拟秤] 暂停模拟器: simulatorId={}", simulatorId);
 
         try {
-            virtualScaleSimulator.pauseSimulator(simulatorId);
+            virtualScaleSimulator.pauseSimulator(factoryId, simulatorId);
 
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
@@ -233,7 +232,7 @@ public class ScaleSimulatorController {
         log.info("[虚拟秤] 恢复模拟器: simulatorId={}", simulatorId);
 
         try {
-            virtualScaleSimulator.resumeSimulator(simulatorId);
+            virtualScaleSimulator.resumeSimulator(factoryId, simulatorId);
 
             Map<String, Object> response = new HashMap<>();
             response.put("success", true);
@@ -258,7 +257,7 @@ public class ScaleSimulatorController {
     @Operation(summary = "获取模拟器列表", description = "获取当前所有运行中的虚拟秤模拟器")
     public ResponseEntity<Map<String, Object>> listSimulators(@PathVariable String factoryId) {
 
-        List<SimulatorStatus> simulators = virtualScaleSimulator.getRunningSimulators();
+        List<SimulatorStatus> simulators = virtualScaleSimulator.getRunningSimulators(factoryId);
 
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
@@ -277,7 +276,7 @@ public class ScaleSimulatorController {
             @PathVariable String factoryId,
             @PathVariable String simulatorId) {
 
-        SimulatorStatus status = virtualScaleSimulator.getSimulatorStatus(simulatorId);
+        SimulatorStatus status = virtualScaleSimulator.getSimulatorStatus(factoryId, simulatorId);
 
         Map<String, Object> response = new HashMap<>();
         if (status != null) {
@@ -308,7 +307,7 @@ public class ScaleSimulatorController {
         log.info("[虚拟秤] 发送称重数据: simulatorId={}, weight={}, stable={}", simulatorId, weight, stable);
 
         try {
-            byte[] frame = virtualScaleSimulator.sendWeight(simulatorId, weight, stable);
+            byte[] frame = virtualScaleSimulator.sendWeight(factoryId, simulatorId, weight, stable);
             String hex = virtualScaleSimulator.frameToHex(frame);
 
             Map<String, Object> response = new HashMap<>();
@@ -348,7 +347,7 @@ public class ScaleSimulatorController {
 
             if (sync) {
                 // 同步执行，返回所有帧
-                List<byte[]> frames = virtualScaleSimulator.simulateWeighingProcessSync(simulatorId, targetWeight);
+                List<byte[]> frames = virtualScaleSimulator.simulateWeighingProcessSync(factoryId, simulatorId, targetWeight);
                 List<String> hexFrames = frames.stream()
                         .map(virtualScaleSimulator::frameToHex)
                         .collect(Collectors.toList());
@@ -360,7 +359,7 @@ public class ScaleSimulatorController {
                 response.put("frames", hexFrames);
             } else {
                 // 异步执行
-                virtualScaleSimulator.simulateWeighingProcess(simulatorId, targetWeight);
+                virtualScaleSimulator.simulateWeighingProcess(factoryId, simulatorId, targetWeight);
                 response.put("success", true);
                 response.put("message", "称重过程模拟已启动 (异步)");
                 response.put("targetWeight", targetWeight);
@@ -396,7 +395,7 @@ public class ScaleSimulatorController {
         requireUsableProtocol(factoryId, protocolId);
 
         try {
-            byte[] frame = virtualScaleSimulator.generateFrame(protocolId, weight, unit, stable);
+            byte[] frame = virtualScaleSimulator.generateFrame(factoryId, protocolId, weight, unit, stable);
             String hex = virtualScaleSimulator.frameToHex(frame);
 
             Map<String, Object> response = new HashMap<>();
@@ -438,9 +437,9 @@ public class ScaleSimulatorController {
         try {
             List<byte[]> frames;
             if (minWeight != null && maxWeight != null) {
-                frames = virtualScaleSimulator.generateTestDataset(protocolId, count, minWeight, maxWeight);
+                frames = virtualScaleSimulator.generateTestDataset(factoryId, protocolId, count, minWeight, maxWeight);
             } else {
-                frames = virtualScaleSimulator.generateTestDataset(protocolId, count);
+                frames = virtualScaleSimulator.generateTestDataset(factoryId, protocolId, count);
             }
 
             List<String> hexFrames = frames.stream()
@@ -472,8 +471,8 @@ public class ScaleSimulatorController {
     @Operation(summary = "获取统计信息", description = "获取模拟器的统计信息")
     public ResponseEntity<Map<String, Object>> getStats(@PathVariable String factoryId) {
 
-        int activeCount = virtualScaleSimulator.getActiveSimulatorCount();
-        List<SimulatorStatus> simulators = virtualScaleSimulator.getRunningSimulators();
+        int activeCount = virtualScaleSimulator.getActiveSimulatorCount(factoryId);
+        List<SimulatorStatus> simulators = virtualScaleSimulator.getRunningSimulators(factoryId);
 
         long totalFramesSent = simulators.stream()
                 .mapToLong(s -> s.getTotalFramesSent() != null ? s.getTotalFramesSent() : 0)
