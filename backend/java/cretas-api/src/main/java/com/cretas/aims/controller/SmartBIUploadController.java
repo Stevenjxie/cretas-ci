@@ -268,7 +268,7 @@ public class SmartBIUploadController {
                     return ResponseEntity.ok(ApiResponse.error(asyncResult.getErrorMessage()));
                 }
                 if (importReconCapture != null) importReconCapture.wake(factoryId);
-                return ResponseEntity.ok(ApiResponse.success("大文件解析完成（异步路径）", asyncResult));
+                return ResponseEntity.ok(ApiResponse.success("大文件解析完成（异步路径）", browserPreview(factoryId, asyncResult)));
             } catch (Exception e) {
                 log.error("Async parse failed: {}", e.getMessage(), e);
                 return ResponseEntity.ok(ApiResponse.error("大文件解析失败: " + ErrorSanitizer.sanitize(e)));
@@ -717,6 +717,26 @@ public class SmartBIUploadController {
             log.warn("Upload amount visibility check failed for factory {}, masking: {}", factoryId, denied.getMessage());
             return false;
         }
+    }
+
+    /**
+     * B150 选 A (BI-EXCEL-PARSE-1210 F2): 大文件异步解析的预览行回浏览器前按同一判定 + 同一允许名单遮盖。
+     * 行已由 Python worker 全量落库 (Java 内部轮询读全量); 这里只换掉响应里的 previewData 为副本, 原行不动。
+     */
+    com.cretas.aims.dto.smartbi.ExcelParseResponse browserPreview(
+            String factoryId, com.cretas.aims.dto.smartbi.ExcelParseResponse parsed) {
+        List<Map<String, Object>> rows = parsed.getPreviewData();
+        if (uploadAmountsVisible(factoryId)) {
+            markUploadAmountsVisible();
+            return parsed;
+        }
+        rows = rows == null ? List.of() : rows;
+        List<String> headers = parsed.getHeaders() == null ? List.of() : parsed.getHeaders();
+        List<String> masked = maskedColumns(headers, rows);
+        parsed.setPreviewData(keepOperatingCells(rows));
+        parsed.setMaskedColumns(masked);
+        parsed.setPriceRestricted(true);
+        return parsed;
     }
 
     private static void markUploadAmountsVisible() {
