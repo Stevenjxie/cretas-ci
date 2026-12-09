@@ -89,11 +89,11 @@ class SmartBIUploadDataPriceMaskContractTest {
         storedRow.put("产品", "鸡腿");
         storedRow.put("日期", "2026-01");
         storedRow.put("数量", 120);
-        storedRow.put("销售额", 3200.5);
-        storedRow.put("毛利", 800);
-        storedRow.put("总价", "1,234.50");
-        storedRow.put("应收", 500);
-        storedRow.put("成本金额", "1,234.50");
+        storedRow.put("销售额", 3200.57);
+        storedRow.put("毛利", 8123.45);
+        storedRow.put("总价", "6,431.27");
+        storedRow.put("应收", 5129.83);
+        storedRow.put("成本金额", "7,654.32");
         when(analysis.getDataPage("F006", 9L, 0, 50)).thenReturn(new PageImpl<>(List.of(
                 SmartBiDynamicData.builder().rowData(storedRow).build())));
         return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
@@ -125,12 +125,14 @@ class SmartBIUploadDataPriceMaskContractTest {
         for (String amount : AMOUNTS) {
             result.andExpect(jsonPath("$.data.data[0]." + amount).value(org.hamcrest.Matchers.nullValue()));
         }
-        String body = result.andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        for (String leaked : List.of("3200.5", "800", "1,234.50", "500")) {
+        // R1: only $.data — the envelope timestamp carries nanos that can contain any digit run.
+        String body = new ObjectMapper().readTree(result.andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).get("data").toString();
+        for (String leaked : List.of("3200.57", "8123.45", "6,431.27", "5129.83", "7,654.32")) {
             assertThat(body).as("amount %s leaked", leaked).doesNotContain(leaked);
         }
         // 只在副本上置空, 不改实体
-        assertThat(storedRow).containsEntry("销售额", 3200.5).containsEntry("成本金额", "1,234.50");
+        assertThat(storedRow).containsEntry("销售额", 3200.57).containsEntry("成本金额", "7,654.32");
     }
 
     @Test
@@ -138,11 +140,11 @@ class SmartBIUploadDataPriceMaskContractTest {
         fetch(mvc(true, false))
                 .andExpect(jsonPath("$.data.priceRestricted").value(false))
                 .andExpect(jsonPath("$.data.maskedColumns", empty()))
-                .andExpect(jsonPath("$.data.data[0].销售额").value(3200.5))
-                .andExpect(jsonPath("$.data.data[0].毛利").value(800))
-                .andExpect(jsonPath("$.data.data[0].总价").value("1,234.50"))
-                .andExpect(jsonPath("$.data.data[0].应收").value(500))
-                .andExpect(jsonPath("$.data.data[0].成本金额").value("1,234.50"))
+                .andExpect(jsonPath("$.data.data[0].销售额").value(3200.57))
+                .andExpect(jsonPath("$.data.data[0].毛利").value(8123.45))
+                .andExpect(jsonPath("$.data.data[0].总价").value("6,431.27"))
+                .andExpect(jsonPath("$.data.data[0].应收").value(5129.83))
+                .andExpect(jsonPath("$.data.data[0].成本金额").value("7,654.32"))
                 .andExpect(jsonPath("$.data.data[0].数量").value(120));
     }
 
