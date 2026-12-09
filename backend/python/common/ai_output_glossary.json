@@ -26,6 +26,11 @@
     "en-US": "packaging",
     "it-IT": "confezionamento"
   },
+  "切配": {
+    "zh-CN": "切配",
+    "en-US": "cutting and preparation",
+    "it-IT": "taglio e preparazione"
+  },
   "投入": {
     "zh-CN": "投入",
     "en-US": "input quantity",
