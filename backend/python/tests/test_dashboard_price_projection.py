@@ -690,8 +690,11 @@ async def test_platform_cache_read_preserves_the_existing_upload_scope_and_facto
         row.factory_id = PLATFORM_NAMESPACE
         row.analysis_result = {**document(), "aiByScope": {factory_scope: {"aiAnalysis": "营收达到 98765 元"}}}
     platform = (await client.get(path, headers=platform_headers())).json()
-    assert platform["financialMetrics"] == document()["financialMetrics"]
-    assert "amountsHidden" not in platform and platform["aiAnalysis"] is None and policy.calls == 0
+    # B150 选 A / Steve 12-09: uploaded-table analysis is not the dashboard, so a platform account is masked.
+    assert_clean(json.dumps(platform, ensure_ascii=False))
+    assert platform["financialMetrics"] is None and platform["amountsHidden"] is True
+    assert platform["aiAnalysis"] is None and policy.calls == 0
+    assert [c["name"] for c in platform["kpiSummary"]["columns"] if not c.get("masked")] == ["订单数", "门店"]
 
     policy.allowed = True
     policy.identity = {"factoryId": PLATFORM_NAMESPACE, "role": PLATFORM_ROLE, "userId": "42"}
@@ -712,7 +715,11 @@ async def test_saved_workbook_analysis_is_projected_on_read_and_never_overwritte
     view = hidden.json()
     assert [chart["title"] for chart in view["charts"]] == ["订单数"] and view["amountsHidden"] is True
     assert view["chartConfig"] == document()["charts"][2]["config"] and view["financialMetrics"] is None
-    assert [c["name"] for c in view["kpiSummary"]["columns"]] == ["订单数", "门店"]
+    # Review F6: the cache hit keeps the masked cards the live quick-summary had, stats null, values gone.
+    assert [c["name"] for c in view["kpiSummary"]["columns"]] == ["营业额", "指标1", "订单数", "门店"]
+    assert view["kpiSummary"]["maskedColumns"] == ["营业额", "指标1"]
+    for column in view["kpiSummary"]["columns"][:2]:
+        assert column["masked"] is True and column["sum"] is None and column["mean"] is None
     assert view["kpiSummary"]["rowCount"] == 9
 
     await save("订单 45，客户 12，走势平稳。")

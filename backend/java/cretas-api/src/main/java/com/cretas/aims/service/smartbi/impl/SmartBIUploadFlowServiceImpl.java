@@ -455,8 +455,13 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
                     markConfirmFailed(uploadId, businessException.getMessage());
                     throw businessException;
                 }
-                log.error("Bug #43 path failed, fallback to full confirm: {}", e.getMessage(), e);
-                // fall through to legacy path below
+                // BI-EXCEL-PARSE-1210 终审 F1: never fall back to the full confirm here. Its rows are the browser's
+                // preview (≤20 rows, amount columns null for a caller without price access), and persistDynamic
+                // commits them on its own PG transaction as a new COMPLETED upload that the outer rollback cannot undo.
+                log.error("Bug #43 path failed for uploadId={}, not re-persisting browser preview: {}",
+                        uploadId, e.getMessage(), e);
+                markConfirmFailed(uploadId, "确认字段映射失败");
+                return UploadFlowResult.failure("保存失败，请重新上传文件后再试");
             }
         }
         return confirmAndPersist(factoryId, parseResponse, confirmedMappings, dataType);

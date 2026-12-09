@@ -8,6 +8,7 @@
  */
 import { ref, watch } from 'vue';
 import { Loading } from '@element-plus/icons-vue';
+import { yoyChartRows } from '@/utils/priceMask';
 import YoYMoMComparisonChart from '@/components/smartbi/YoYMoMComparisonChart.vue';
 import type { ComparisonData } from '@/components/smartbi/YoYMoMComparisonChart.vue';
 import type { YoYResult, YoYComparisonItem } from '@/api/smartbi';
@@ -34,13 +35,9 @@ const dialogVisible = ref(props.visible);
 watch(() => props.visible, (v) => { dialogVisible.value = v; });
 watch(dialogVisible, (v) => { emit('update:visible', v); });
 
+// B150 选 A: 按权限不显示 (masked / null) 的行不进图, 不画成 0。
 function transformYoYData(comparison: YoYComparisonItem[]): ComparisonData[] {
-  return comparison.map(item => ({
-    period: item.label,
-    current: item.currentValue,
-    lastYearSame: item.previousValue,
-    yoyGrowth: item.yoyGrowth ?? 0
-  }));
+  return yoyChartRows(comparison);
 }
 
 function handleSelectSheet(index: number) {

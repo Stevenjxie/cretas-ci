@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from common.responses import ApiException, ErrorCode
 from smartbi.services.insight_price_visibility import (
-    can_view_insight_prices, contains_amount, contains_amount_label, insight_tier_scope,
+    can_view_insight_prices, contains_amount, contains_amount_label, insight_tier_scope, is_price_label,
 )
 
 from services.insight_generator import InsightGenerator
@@ -353,6 +353,54 @@ async def _load_agg_strategy_map(upload_id: int) -> Dict[str, str]:
     return out
 
 
+def _restricted_summary_rows(rows) -> tuple[List[Dict[str, Any]], List[str]]:
+    """Row-aligned restricted projection for quick-summary (B150 选 A).
+
+    Each source row maps to exactly one projected row (``{}`` when nothing is visible), so
+    rowCount / nullCount stay true. Dropped columns whose header is a price label are
+    returned as masked columns; their values never enter the summary.
+    """
+    projected: List[Dict[str, Any]] = []
+    seen: Dict[str, None] = {}
+    numeric: set = set()
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        for key, value in row.items():
+            name = str(key).strip()
+            seen.setdefault(name, None)
+            if _numeric_cell(value):
+                numeric.add(name)
+        safe = _restricted_rows([row])
+        projected.append(safe[0] if safe else {})
+    kept = {key for row in projected for key in row}
+    # Review F7: every dropped column that held numbers (总价/采购价/GMV/均价…) or carries a price label is
+    # listed as masked, so the page says 按权限不显示 instead of the column silently vanishing.
+    masked = [name for name in seen if name not in kept and (name in numeric or is_price_label(name))]
+    return projected, masked
+
+
+def _numeric_cell(value) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, str):
+        try:
+            float(value.replace(",", "").strip())
+            return True
+        except ValueError:
+            return False
+    return False
+
+
+def _masked_column(name: str) -> Dict[str, Any]:
+    """An amount column shown as 按权限不显示: listed, every statistic null, never 0."""
+    return {"name": name, "type": "masked", "masked": True, "nullCount": None, "uniqueCount": None,
+            "min": None, "max": None, "mean": None, "sum": None, "semanticType": None,
+            "aggStrategy": None, "trend": None, "trendPercent": None}
+
+
 def compute_quick_summary(
     data: List[Dict[str, Any]],
     agg_by_name: Optional[Dict[str, str]] = None,
@@ -483,13 +531,15 @@ async def quick_summary(request: Request):
         if not data:
             return {"success": False, "rowCount": 0, "columnCount": 0, "columns": [], "message": "暂无数据"}
 
-        # B648 (2026-12-09): same configured price check as the AI insight routes. Without
-        # it only operating quantities (and plain dimensions) are summarised; amount
-        # columns are left out entirely, never zeroed.
+        # B648 / B150 选 A (2026-12-09): same configured price check as the AI insight routes.
+        # Without it only operating quantities (and plain dimensions) are summarised; amount
+        # columns stay listed with every statistic null and ``masked: True`` (never zeroed),
+        # so the page can say 按权限不显示 instead of silently dropping or summing them.
         can_view_prices = await can_view_insight_prices(request)
+        masked_columns: List[str] = []
         if not can_view_prices:
-            data = _restricted_rows(data)
-            if not data:
+            data, masked_columns = _restricted_summary_rows(data)
+            if not masked_columns and not any(data):
                 return {"success": False, "rowCount": 0, "columnCount": 0, "columns": [],
                         "priceRestricted": True, "message": RESTRICTED_EMPTY_MESSAGE}
 
@@ -497,10 +547,19 @@ async def quick_summary(request: Request):
         if upload_id_for_agg is not None:
             agg_by_name = await _load_agg_strategy_map(upload_id_for_agg)
 
-        summary = compute_quick_summary(data, agg_by_name)
-        if not can_view_prices:
-            summary["priceRestricted"] = True
-            summary["message"] = QUICK_SUMMARY_RESTRICTED_MESSAGE
+        if can_view_prices:
+            return compute_quick_summary(data, agg_by_name)
+        if any(data):
+            summary = compute_quick_summary(data, agg_by_name)
+        else:
+            summary = {"success": True, "rowCount": len(data), "columnCount": 0, "columns": []}
+        # F1: rowCount is the real row count, not the number of rows that still had a visible value.
+        summary["rowCount"] = len(data)
+        summary["columns"].extend(_masked_column(name) for name in masked_columns)
+        summary["columnCount"] = len(summary["columns"])
+        summary["maskedColumns"] = masked_columns
+        summary["priceRestricted"] = True
+        summary["message"] = QUICK_SUMMARY_RESTRICTED_MESSAGE
         return summary
 
     except (HTTPException, ApiException):

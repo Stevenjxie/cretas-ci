@@ -191,7 +191,9 @@ async def get_analysis_cache(upload_id: int, request: Request):
             # Older documents did not identify the role that generated the AI text.
             ai = {}
             missing = bool(result.get("aiAnalysis") or result.get("structuredAI") or result.get("aiCacheToken"))
-        visible = platform or await price_projection.amounts_visible(request)
+        # B150 选 A / Steve 12-09: a platform account sees uploaded-table amounts masked, the same as the
+        # row data (Java InsightPriceAccess) and quick-summary. Only the dashboard keeps its platform exception.
+        visible = False if platform else await price_projection.amounts_visible(request)
         if not visible:
             ai = _restricted_ai(ai, own)
             # Text left out for its amounts is not finished work for this caller: it still needs its own.

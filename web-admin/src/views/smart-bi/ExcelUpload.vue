@@ -42,6 +42,7 @@ import {
 import { KPICard, AIInsightPanel } from '@/components/smartbi';
 import { usePermissionStore } from '@/store/modules/permission';
 import echarts from '@/utils/echarts';
+import { PRICE_MASKED_TEXT, previewCell } from '@/utils/priceMask';
 
 const router = useRouter();
 const rootRef = ref<HTMLDivElement>();
@@ -150,6 +151,8 @@ interface ParseResult {
   headers: string[];
   sampleData: Record<string, string>[];
   errors: string[];
+  /** B150 选 A: 无价格权限时被遮盖的金额列 (格为 null), 显示「按权限不显示」, 不显示空白或 0。 */
+  maskedColumns?: string[];
 }
 
 const parseResult = ref<ParseResult>({
@@ -522,6 +525,7 @@ async function runUploadAsync(rawFile: File, region?: TableRegion) {
     type AsyncStatusPayload = typeof final & {
       headers?: string[];
       previewData?: Record<string, unknown>[];
+      maskedColumns?: string[];
     };
     const payload = final as AsyncStatusPayload;
     const headers: string[] = payload.headers || [];
@@ -538,6 +542,7 @@ async function runUploadAsync(rawFile: File, region?: TableRegion) {
       headers,
       sampleData: previewData as Record<string, string>[],
       errors: [],
+      maskedColumns: payload.maskedColumns || [],
     };
     parsedData.value = previewData;
     parsedFields.value = fmappings.map((m) => ({
@@ -1059,6 +1064,10 @@ function isPriceHeader(header: string): boolean {
                       {{ getColumnTypeBadge(header).label }}
                     </el-tag>
                   </div>
+                </template>
+                <template #default="{ row }">
+                  <span v-if="parseResult.maskedColumns?.includes(header)" class="price-masked">{{ PRICE_MASKED_TEXT }}</span>
+                  <template v-else>{{ previewCell(row, header) }}</template>
                 </template>
               </el-table-column>
             </el-table>

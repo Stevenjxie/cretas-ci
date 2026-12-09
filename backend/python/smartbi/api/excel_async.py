@@ -247,6 +247,41 @@ async def auto_parse_async(
     )
 
 
+async def _preview_amounts_visible(request: Request) -> bool:
+    """B150 选 A (三审 N2): the preview rows follow the configured price check, failing closed.
+
+    The Java import (PythonSmartBIClient.parseExcelViaAsync) polls as a verified internal service with no
+    user and persists the rows it gets back, so it reads them whole. A platform account is masked, the same
+    as the upload row data and analysis cache.
+    """
+    from smartbi.services import dashboard_price_projection as price_projection
+
+    if price_projection.service_principal(request):
+        return True
+    if price_projection.platform_reader(request):
+        return False
+    return await price_projection.amounts_visible(request) is True
+
+
+def _masked_preview(rows: list) -> tuple[list, list]:
+    """Same keep-list as the upload quick-summary: a column survives only where every cell passed it.
+
+    Any other column is listed in maskedColumns and every one of its cells is null (shown 按权限不显示, never 0).
+    """
+    from smartbi.api.insight import _restricted_summary_rows
+
+    dict_rows = [row for row in rows if isinstance(row, dict)]
+    projected, _ = _restricted_summary_rows(dict_rows)
+    masked: dict = {}
+    for row, safe in zip(dict_rows, projected):
+        for key, value in row.items():
+            name = str(key).strip()
+            if value is not None and safe.get(name) != value:
+                masked.setdefault(str(key), None)
+    view = [{key: (None if str(key) in masked else value) for key, value in row.items()} for row in dict_rows]
+    return view, list(masked)
+
+
 @router.get("/auto-parse-status/{upload_id}")
 async def auto_parse_status(upload_id: int, request: Request):
     """
@@ -312,6 +347,11 @@ async def auto_parse_status(upload_id: int, request: Request):
             except Exception as _pe:
                 logger.warning(f"[status] preview fetch failed upload_id={upload_id}: {_pe}")
                 result["previewData"] = []
+            if result["previewData"] and not await _preview_amounts_visible(request):
+                rows, masked = _masked_preview(result["previewData"])
+                result["previewData"] = rows
+                result["maskedColumns"] = masked
+                result["priceRestricted"] = True
         elif upload.upload_status == "FAILED":
             result["error"] = upload.error_message
         return result
