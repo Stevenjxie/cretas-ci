@@ -105,6 +105,13 @@ class ProcessSheetInjectionCostTest {
         // SFI 投料存在性校验通过 (resolveEdges)
         when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(eq(FACTORY), any()))
                 .thenReturn(Optional.of(new SemiFinishedInventory()));
+        // 投料存在并不表示本计划的产出锚也已存在；本夹具模拟首次入账。
+        when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY,
+                com.cretas.aims.service.wip.ClerkSemiAnchors.current(PLAN_ID, PRODUCT_TYPE)))
+                .thenReturn(Optional.empty());
+        when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY,
+                com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(PLAN_ID, PRODUCT_TYPE)))
+                .thenReturn(Optional.empty());
         // 工时单价解析
         when(clerkService.resolveLaborRate(eq(FACTORY), any())).thenReturn(LABOR_RATE);
         // 盒⇄kg 折算 passthrough (kg 源原样)
