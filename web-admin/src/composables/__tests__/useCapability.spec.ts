@@ -10,6 +10,8 @@
  * _resetCapabilityState() in beforeEach to clear it between cases.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { mount } from '@vue/test-utils';
+import UnlockMoreCTA from '@/components/UnlockMoreCTA.vue';
 
 // ── Top-level mocks (vi.mock is hoisted, must be at module scope) ──────
 
@@ -22,6 +24,7 @@ vi.mock('@/store/modules/auth', () => ({
     },
   }),
 }));
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 // Mock card-manifest (owned by another agent, may not exist yet at runtime).
 vi.mock('@/capability/card-manifest', () => ({
@@ -215,6 +218,23 @@ describe('useCapability', () => {
 
     infoSpy.mockRestore();
     errorSpy.mockRestore();
+  });
+
+  it('reports an unenrolled factory without an error or losing the legacy cards', async () => {
+    mockFactoryId = 'FOOD_0000_001';
+    const fetchMock = mockFetchOnce({ factory_id: mockFactoryId, status: 'not_enabled' });
+    vi.stubGlobal('fetch', fetchMock);
+    const { fetchCapability, rolloutDisabled, error, hasAll } = useCapability();
+
+    expect(await fetchCapability()).toBeNull();
+    expect(rolloutDisabled.value).toBe(true);
+    expect(error.value).toBeNull();
+    expect(hasAll(['date'])).toBe(true);
+    const wrapper = mount(UnlockMoreCTA);
+    expect(wrapper.get('[role="status"]').text()).toBe('扩展分析未开通');
+    wrapper.unmount();
+    await fetchCapability();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('case 7: real 503 pool failure surfaces error state and logging', async () => {

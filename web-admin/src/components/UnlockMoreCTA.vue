@@ -2,9 +2,11 @@
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useCapability } from '@/composables/useCapability';
+import { i18n } from '@/i18n';
 
 const router = useRouter();
-const { suggestions, available } = useCapability();
+const { t } = i18n.global;
+const { suggestions, available, rolloutDisabled } = useCapability();
 
 const visibleSuggestions = computed(() => suggestions.value.slice(0, 3));
 const availableCount = computed(() => available.value?.size ?? 0);
@@ -15,7 +17,10 @@ function handleUpload() {
 </script>
 
 <template>
-  <el-card v-if="visibleSuggestions.length > 0" class="unlock-cta">
+  <p v-if="rolloutDisabled" class="current-state" role="status">
+    {{ t('common.dashboard.capabilityNotEnabled') }}
+  </p>
+  <el-card v-else-if="visibleSuggestions.length > 0" class="unlock-cta">
     <template #header>
  <span> 解锁更多分析</span>
     </template>
