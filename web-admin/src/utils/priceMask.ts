@@ -21,7 +21,7 @@ export function maskedSummaryColumns(summary: SummaryLike | null | undefined): s
 
 /** 被遮盖列的 KPI 卡: 值是「按权限不显示」文字, 没有数值、没有趋势和迷你图。 */
 export function maskedKpis(summary: SummaryLike | null | undefined): SmartKPI[] {
-  return maskedSummaryColumns(summary).map(name => ({
+  return maskedSummaryColumns(summary).map((name): SmartKPI => ({
     title: name,
     value: PRICE_MASKED_TEXT,
     unit: '',
