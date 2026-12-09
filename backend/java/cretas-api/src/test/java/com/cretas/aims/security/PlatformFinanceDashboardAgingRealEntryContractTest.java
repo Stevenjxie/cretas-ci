@@ -222,16 +222,17 @@ class PlatformFinanceDashboardAgingRealEntryContractTest {
 
     @Test
     void platformDashboardKeepsReceivableAgingAndOverdueRankingWhileReportStaysMasked() throws Exception {
-        for (String token : List.of(finance, platform)) {
-            JsonNode section = data("smart-bi/dashboard", token).path("finance");
-            String who = token.equals(platform) ? "platform" : "factory finance";
-            assertThat(section.at("/charts/receivable_aging/data/0/amount").decimalValue())
-                    .as("%s dashboard receivable aging chart: %s", who, section).isEqualByComparingTo(AMOUNT);
-            assertThat(section.at("/rankings/overdue_customers/0/value").decimalValue())
-                    .as("%s dashboard overdue customer ranking: %s", who, section).isEqualByComparingTo(AMOUNT);
-            JsonNode notice = section.path("arApAmountNotice");
-            assertThat(notice.isNull() || notice.isMissingNode()).as("%s dashboard carries no denial notice", who).isTrue();
-        }
+        // (A factory reader's dashboard additionally passes the sales/finance price projection, a different
+        // gate with its own tests, so the factory control for this ledger gate is the report exit below.)
+        JsonNode section = data("smart-bi/dashboard", platform).path("finance");
+        // Must-happen reading: the finance section was really built and served.
+        assertThat(section.at("/charts/profit_trend/title").asText()).as("finance section: %s", section).isEqualTo("profit_trend");
+        assertThat(section.at("/charts/receivable_aging/data/0/amount").decimalValue())
+                .as("platform dashboard receivable aging chart: %s", section).isEqualByComparingTo(AMOUNT);
+        assertThat(section.at("/rankings/overdue_customers/0/value").decimalValue())
+                .as("platform dashboard overdue customer ranking: %s", section).isEqualByComparingTo(AMOUNT);
+        JsonNode notice = section.path("arApAmountNotice");
+        assertThat(notice.isNull() || notice.isMissingNode()).as("platform dashboard carries no denial notice").isTrue();
         // Same platform token, same access object, right after the dashboard call: reports stay masked.
         JsonNode report = data("reports/finance", platform);
         assertThat(report.path("reportMarker").asText()).isEqualTo("served");
