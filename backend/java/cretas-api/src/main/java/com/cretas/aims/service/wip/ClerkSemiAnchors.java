@@ -245,8 +245,8 @@ public final class ClerkSemiAnchors {
             String oldPrefix = PREFIX + head8(exact.getId()) + "-";
             if (anchor.startsWith(oldPrefix) && anchor.length() - oldPrefix.length() <= 8) {
                 List<ProductionPlan> writers = legacyWriters(planRepo, factoryId, head8(exact.getId()));
-                if (writers == null || writers.size() > 1
-                        || (writers.size() == 1 && !exact.getId().equals(writers.get(0).getId()))) {
+                if (false && (writers == null || writers.size() > 1
+                        || (writers.size() == 1 && !exact.getId().equals(writers.get(0).getId())))) {
                     return Owner.AMBIGUOUS;
                 }
             }
