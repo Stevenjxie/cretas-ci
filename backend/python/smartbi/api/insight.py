@@ -77,6 +77,7 @@ class InsightResponse(BaseModel):
 # upload context are dropped, and any generated item that still carries an amount is
 # withheld. Both tiers use their own cache scope.
 RESTRICTED_EMPTY_MESSAGE = "当前价格权限下暂无可分析的非金额经营数据。"
+QUICK_SUMMARY_RESTRICTED_MESSAGE = "按价格权限，金额类列已隐藏，仅显示数量类指标。"
 
 
 def _insight_scope(http_request: Request, can_view_prices: bool):
@@ -127,6 +128,9 @@ async def _restricted_insights(rows, http_request: Request, insight_types, max_i
         upload_id=None,
         sheet_index=None,
         cache_scope=_insight_scope(http_request, False),
+        # BI-PRICE-R2 L1: filter before the result is stored, so the price-hidden scope
+        # never holds an unfiltered model output. The second pass covers cache hits.
+        finalize=_restricted_view,
     )
     return _restricted_view(result)
 
@@ -482,11 +486,25 @@ async def quick_summary(request: Request):
         if not data:
             return {"success": False, "rowCount": 0, "columnCount": 0, "columns": [], "message": "暂无数据"}
 
+        # B648 (2026-12-09): same configured price check as the AI insight routes. Without
+        # it only operating quantities (and plain dimensions) are summarised; amount
+        # columns are left out entirely, never zeroed.
+        can_view_prices = await can_view_insight_prices(request)
+        if not can_view_prices:
+            data = _restricted_rows(data)
+            if not data:
+                return {"success": False, "rowCount": 0, "columnCount": 0, "columns": [],
+                        "priceRestricted": True, "message": RESTRICTED_EMPTY_MESSAGE}
+
         agg_by_name: Dict[str, str] = {}
         if upload_id_for_agg is not None:
             agg_by_name = await _load_agg_strategy_map(upload_id_for_agg)
 
-        return compute_quick_summary(data, agg_by_name)
+        summary = compute_quick_summary(data, agg_by_name)
+        if not can_view_prices:
+            summary["priceRestricted"] = True
+            summary["message"] = QUICK_SUMMARY_RESTRICTED_MESSAGE
+        return summary
 
     except (HTTPException, ApiException):
         raise

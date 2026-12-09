@@ -82,7 +82,7 @@ async def entry(monkeypatch, analysis_cache):
         assert factory_id == FACTORY
         return [dict(row) for row in ROWS]
 
-    async def summarize(_self, kpi_comparison, all_sheet_data):
+    async def summarize(_self, kpi_comparison, all_sheet_data, **_):
         summaries.append({"kpis": kpi_comparison, "data": all_sheet_data})
         return "鸡排表销售额合计 144,444.33 元，" + json.dumps(kpi_comparison, ensure_ascii=False)
 
