@@ -155,7 +155,7 @@ class InventoryLedgerServiceTest {
         when(em.createQuery(anyString())).thenAnswer(invocation -> {
             String jpql = invocation.getArgument(0);
             return jpql.contains("b.sourceDocType = 'FREE_GIFT'")
-                    || jpql.contains("FROM InternalTransferItem i JOIN i.transfer t")
+                    || (jpql.stripLeading().startsWith("SELECT COUNT(i) FROM InternalTransferItem i JOIN i.transfer t") || jpql.stripLeading().startsWith("SELECT COALESCE(SUM(i.quantity), 0) FROM InternalTransferItem i JOIN i.transfer t"))
                     || jpql.contains("FROM WarehouseTransferMovement m, InternalTransferItem i, InternalTransfer t")
                     || jpql.contains("SELECT COUNT(m) FROM WarehouseTransferMovement m")
                     || jpql.contains("FROM MaterialConsumption c, InternalTransfer t, InternalTransferItem i")
