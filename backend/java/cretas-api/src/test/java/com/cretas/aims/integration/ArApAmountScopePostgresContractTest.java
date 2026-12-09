@@ -385,6 +385,11 @@ class ArApAmountScopePostgresContractTest {
     @Test
     void monthlyYearlyAndExcelKeepTheProjection() throws Exception {
         for (AuthenticatedActor actor : List.of(finance, priceHidden, noLedger)) {
+            var request = new org.springframework.mock.web.MockHttpServletRequest();
+            request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
+            var previous = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
             var decision = amountAccess.forActor(FACTORY, actor);
             try (var actorScope = AuthenticatedActor.trustedAsyncScope(actor);
                  var readScope = ArApAmountAccess.bind(decision)) {
@@ -401,6 +406,8 @@ class ArApAmountScopePostgresContractTest {
                     assertThat(workbook).contains(DENIED);
                     AMOUNTS.forEach((key, amount) -> assertThat(workbook).doesNotContain(key, amount));
                 }
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previous);
             }
         }
     }
