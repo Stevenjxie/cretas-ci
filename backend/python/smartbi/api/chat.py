@@ -15,6 +15,7 @@ Part of SmartBI Phase 6: AI Chat Deep Integration.
 import asyncio
 import hashlib
 from contextlib import AsyncExitStack, aclosing, contextmanager
+from dataclasses import replace
 import json as _json
 import logging
 import math
@@ -672,6 +673,8 @@ class GeneralAnalysisResponse(BaseModel):
     success: bool
     error: Optional[str] = None
     warning: Optional[str] = None
+    incomplete: bool = False
+    incompleteReason: Optional[str] = None
     answer: str = ""
     aiAnalysis: Optional[str] = None
     reasoningContent: Optional[str] = None
@@ -1544,7 +1547,10 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
             bound = unavailable_upload_answer(locale, "deadline_exceeded")
         except Exception:
             logger.warning("Unable to bind JSON upload answer", exc_info=True)
+    verification_failed = bound.reason == "verification_failed"
     return GeneralAnalysisResponse(success=True, answer=bound.text, aiAnalysis=bound.text,
+                                   incomplete=verification_failed,
+                                   incompleteReason=bound.reason if verification_failed else None,
                                    uploadId=upload_id, sourceScope=request.upload_scope() if upload_id is not None else None,
                                    upload_computed=bound.computed and not bound.reason,
                                    charts=publish_upload_charts(bound, upload_id, restricted=restricted),
@@ -1718,7 +1724,7 @@ async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: 
             )
     result = await _general_analysis(request, http_request, locale, factory_id, upload_id, analysis_context,
                                      source=source)
-    if locale == DEFAULT_AI_LOCALE:
+    if locale == DEFAULT_AI_LOCALE or result.incomplete:
         return result
     if not result.success:
         return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
@@ -2144,9 +2150,7 @@ async def _general_analysis(
         )
         from smartbi.services.question_chart import guard_requested_chart_metrics, is_rate_column, requested_metric_patterns
 
-        grounding_failed = False
         if source_upload_id:
-            original_answer = answer
             try:
                 from smartbi.config import get_pg_pool
                 from smartbi.services.row_level_qa import load_upload_frame
@@ -2174,9 +2178,13 @@ async def _general_analysis(
                 ]
                 answer, insights = checked, checked_insights
             except Exception:
-                logger.warning("[general-analysis] upload answer verification failed; keeping original", exc_info=True)
-                answer, charts = original_answer, []
-                grounding_failed = True
+                from smartbi.services.upload_answer_binding import unavailable_upload_answer
+
+                logger.warning("[general-analysis] upload answer verification failed", exc_info=True)
+                notice = unavailable_upload_answer(locale, "verification_failed").text
+                return GeneralAnalysisResponse(success=True, answer=notice, aiAnalysis=notice, incomplete=True,
+                                               incompleteReason="verification_failed", sessionId=request.session_id,
+                                               processing_time_ms=int((time.time() - start_time) * 1000))
         else:
             charts = _prefer_question_chart(query, df, charts, upload_grounding=False, locale=locale)
             answer, _ = _reconcile_answer_with_question_chart(answer, charts)
@@ -2203,7 +2211,7 @@ async def _general_analysis(
             cacheToken=insights_result.get("cacheToken"),
         )
 
-        if insights_result.get("method") == "llm" and not grounding_failed:
+        if insights_result.get("method") == "llm":
             _chat_cache_set(cache_key, response.dict())
 
         # Distillation capture (training corpus): freshly-generated LLM answer
@@ -2212,7 +2220,7 @@ async def _general_analysis(
         # Build data_context summary so the corpus pair is self-contained:
         # future model learns to answer FROM data, not hallucinate numbers.
         _qa_data_ctx = _build_qa_data_context(data, insights_result)
-        if not response.cacheHit and insights_result.get("method") == "llm" and not grounding_failed:
+        if not response.cacheHit and insights_result.get("method") == "llm":
             await _capture_qa_distillation(query, answer, http_request, data_context=_qa_data_ctx)
 
         return response
@@ -2442,11 +2450,39 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             )
             return {"incompleteReason": reason}
 
-        def publish_upload(bound, source_id=None, outcome=None, cache_fields=None, *, daily=False, blocks=None):
-            # Only this terminal payload reaches the locale wrapper and the
-            # displayed-turn writer. No draft, cached narrative or translation
-            # can add body text after the binding step.
+        async def publish_upload(bound, source_id=None, outcome=None, cache_fields=None, *,
+                                 daily=False, blocks=None, result_cache=None):
+            # The body is already bound to the selected facts. Deliver it
+            # before optional chart work or a cache write can delay the answer.
+            foreign = locale != DEFAULT_AI_LOCALE
+            yield _sse_event("verified-upload-chunk" if foreign else "chunk", bound.text)
             charts = publish_upload_charts(bound, source_id)
+            if charts:
+                yield _sse_event("charts", charts)
+            raw_charts = list(bound.charts)
+            charts_ready = bound.charts_ready
+            if bound.chart_builders and bound.chart_source_id == source_id:
+                for build in bound.chart_builders:
+                    try:
+                        chart = await asyncio.to_thread(build)
+                        if chart is None:
+                            continue
+                        published = publish_upload_charts(replace(bound, charts=[chart]), source_id)
+                    except Exception:
+                        logger.warning("Unable to render the bound upload chart", exc_info=True)
+                        charts_ready = False
+                        break
+                    raw_charts.append(chart)
+                    charts.extend(published)
+                    yield _sse_event("charts", charts)
+            if result_cache is not None and bound.computed and not daily and charts_ready:
+                await result_cache.store({
+                    "schema": "upload-bound-result-v6", "text": bound.text, "direct": bound.direct,
+                    "digest": _bound_text_digest(bound.text), "daily": daily,
+                    "charts": raw_charts, "chart_source_id": bound.chart_source_id, "operation": bound.operation,
+                    "blocks": outcome.blocks if outcome else None,
+                })
+                cache_fields = result_cache.response_fields
             source = "upload_daily_rollup" if daily else "row_level_text" if bound.direct else "upload_bound_facts"
             payload = {
                 "success": True, "answer": bound.text, "charts": charts,
@@ -2456,6 +2492,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             }
             if bound.operation:
                 payload["operation"] = bound.operation
+            if bound.reason == "verification_failed":
+                payload["incomplete"] = True
             if source_id is not None:
                 payload.update(uploadId=source_id, sourceScope=request.upload_scope())
             if blocks is not None:
@@ -2468,13 +2506,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 else:
                     _v2_writeback_bg(request.session_id, trusted_factory_id, trusted_session_user_id,
                                      query=request.effective_query or "", answer=bound.text, upload_id=source_id)
-            if locale == DEFAULT_AI_LOCALE:
-                yield _sse_event("chunk", bound.text)
-                if charts:
-                    yield _sse_event("charts", charts)
-                yield _sse_event("done", payload)
-            else:
-                yield _sse_event("verified-upload-answer", payload)
+            yield _sse_event("verified-upload-answer" if foreign else "done", payload)
 
         # Apr 26 2026 v2 conversation memory: Phase 0 session lookup. If FE sent
         # session_id, fetch parent_query + parent_answer_summary so this turn can
@@ -3313,7 +3345,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             stages["selection"] = time.perf_counter() - selection_started
             if not data:
                 if allow_upload_read and (upload_id or validated_upload_id):
-                    for event in publish_upload(unavailable_upload_answer(locale, "no_source")):
+                    async for event in publish_upload(unavailable_upload_answer(locale, "no_source")):
                         yield event
                     return
                 # No data — try direct LLM text analysis.
@@ -3656,7 +3688,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             f"missing required capability — skipping LLM"
                         )
                         if upload_grounding:
-                            for event in publish_upload(unavailable_upload_answer(locale, "missing_metric")):
+                            async for event in publish_upload(unavailable_upload_answer(locale, "missing_metric")):
                                 yield event
                             return
                         # Stream the message as if generated.
@@ -3754,7 +3786,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                                           direct=cached_bound["direct"], charts=cached_bound["charts"],
                                                           chart_source_id=cached_bound["chart_source_id"],
                                                           operation=cached_bound.get("operation"))
-                                for event in publish_upload(
+                                async for event in publish_upload(
                                     bound, source_upload_id, cache_fields=bound_cache.response_fields,
                                     daily=cached_bound["daily"],
                                     blocks=cached_bound.get("blocks"),
@@ -3817,7 +3849,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 _rl_out, request.effective_query, locale, partial(_select_upload_facts, insight_gen),
                                 timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
                             )
-                            for event in publish_upload(
+                            async for event in publish_upload(
                                 bound, daily=_upload_aggregate_answer,
                                 blocks=upload_missing_field_blocks(
                                     _rl_out.missing, request.effective_query, _rl_df, _rl_fm, locale,
@@ -3892,22 +3924,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             _rl_out, request.effective_query, locale, partial(_select_upload_facts, insight_gen),
                             timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
                             previous_question=bound_parent_question, source_id=source_upload_id,
-                            frame=_rl_df, field_meta=_rl_fm,
+                            frame=_rl_df, field_meta=_rl_fm, defer_charts=True,
                         )
                     else:
                         bound = unavailable_upload_answer(locale, "no_source")
-                if bound_cache is not None and bound.computed and not _upload_aggregate_answer and bound.charts_ready:
-                    await bound_cache.store({
-                        "schema": "upload-bound-result-v6", "text": bound.text, "direct": bound.direct,
-                        "digest": _bound_text_digest(bound.text),
-                        "daily": _upload_aggregate_answer,
-                        "charts": bound.charts,
-                        "chart_source_id": bound.chart_source_id, "operation": bound.operation,
-                        "blocks": _rl_out.blocks if bound.computed and _rl_out else None,
-                    })
-                    row_cache_fields = bound_cache.response_fields
-                for event in publish_upload(bound, source_upload_id, _rl_out, row_cache_fields,
-                                            daily=_upload_aggregate_answer):
+                async for event in publish_upload(bound, source_upload_id, _rl_out, row_cache_fields,
+                                                  daily=_upload_aggregate_answer, result_cache=bound_cache):
                     yield event
                 return
 
@@ -4525,24 +4547,23 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     )
                     _answer_corrected = _answer_corrected or grounded
                 except Exception:
-                    logger.warning("[general-analysis-stream] upload answer verification failed; keeping original",
+                    logger.warning("[general-analysis-stream] upload answer verification failed",
                                    exc_info=True)
                     charts, grounding_failed = [], True
             stages["verification"] += time.perf_counter() - verification_started
             if grounding_failed:
-                if locale != DEFAULT_AI_LOCALE and upload_grounding:
-                    yield verified_upload_fallback("verification_failed")
+                if upload_grounding:
+                    if foreign_upload:
+                        yield verified_upload_fallback("verification_failed")
+                    else:
+                        notice = unavailable_upload_answer(locale, "verification_failed").text
+                        for event in _incomplete_chinese_answer(streamed, notice, reason_fields("verification_failed")):
+                            yield event
                     return
-                if streamed:
-                    notice = "\n\n未能核实完整答复。请缩小日期范围或明确要核对的指标后重试。"
-                    yield _sse_event("chunk", notice)
-                    original_answer = streamed + notice
-                elif upload_grounding:
-                    yield _sse_event("chunk", original_answer)
                 yield _sse_event("done", {
                     **_upload_grounding_fallback(original_answer, _llm_truncated or bool(streamed)),
                     **cached.response_fields,
-                    **reason_fields("verification_failed" if upload_grounding else generation_reason),
+                    **reason_fields(generation_reason),
                     "processingTimeMs": int((time.time() - start_time) * 1000),
                 })
                 return
@@ -4966,6 +4987,7 @@ _UPLOAD_VERIFICATION_PROGRESS = {
 async def _localized_chat_events(events, locale, scope, names):
     """Forward verified upload chunks and localize other answers at completion."""
     sent_progress = False
+    sent_charts = False
     verified_prefix = ""
     try:
         async for raw in events:
@@ -4987,6 +5009,10 @@ async def _localized_chat_events(events, locale, scope, names):
                 verified_prefix += text
                 yield _sse_event("chunk", text)
                 continue
+            if kind == "charts":
+                sent_charts = True
+                yield raw
+                continue
             if kind == "verified-upload-answer":
                 payload = _json.loads(data_line.removeprefix("data: "))
                 if not payload["answer"].startswith(verified_prefix):
@@ -4994,7 +5020,7 @@ async def _localized_chat_events(events, locale, scope, names):
                 remainder = payload["answer"][len(verified_prefix):]
                 if remainder:
                     yield _sse_event("chunk", remainder)
-                if payload["charts"]:
+                if payload["charts"] and not sent_charts:
                     yield _sse_event("charts", payload["charts"])
                 yield _sse_event("done", payload)
                 return
