@@ -75,7 +75,7 @@ import re
 import time
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1851,15 +1851,17 @@ class ComprehensiveSynthesisEngine:
             ), source=RESULT_SOURCE_DEGRADED)
 
         production_source = "blacklake-production" if snapshot.blacklake else "native-production"
+        now = datetime.now(timezone(timedelta(hours=8)))
         key = result_key(cache_scope, "factory-production-synthesis", {
             "window": window, "source": snapshot.source, "version": snapshot.version,
-            "collected_at": snapshot.collected_at, "stale": snapshot.stale, "can_view_prices": self._can_view_prices,
-        }, prompt_version="factory-production-v5", model_version="deterministic", question=question)
+            "collected_at": snapshot.collected_at, "stale": snapshot.is_stale(now), "can_view_prices": self._can_view_prices,
+            "coverage_date": now.date() if snapshot.blacklake else None,
+        }, prompt_version="factory-production-v6", model_version="deterministic", question=question)
         async with analysis_result(key) as cached:
             if cached.entry.hit:
                 return response(**cached.entry.value, source=RESULT_SOURCE_CACHE,
                                 cache_hit=True, cache_token=cached.entry.token)
-            narrative = production_answer(snapshot, window, self.locale)
+            narrative = production_answer(snapshot, window, self.locale, now)
             violations = [message for message, _ in _grounding_findings(narrative.prose, FactBook(), question)]
             if not grounded_quantities(narrative.prose, narrative.expected, self.locale):
                 violations.append("quantities")
