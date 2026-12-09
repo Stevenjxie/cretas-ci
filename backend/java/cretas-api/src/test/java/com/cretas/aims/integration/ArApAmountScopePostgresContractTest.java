@@ -268,6 +268,7 @@ class ArApAmountScopePostgresContractTest {
     @Autowired private ObjectMapper mapper;
     private AuthenticatedActor finance;
     private AuthenticatedActor priceHidden;
+    private AuthenticatedActor noLedger;
     private AuthenticatedActor platform;
     private FactoryModuleConfig grants;
     private MockMvc http;
@@ -292,6 +293,7 @@ class ArApAmountScopePostgresContractTest {
         }
         finance = user("finance_manager");
         priceHidden = user("viewer");
+        noLedger = user("procurement_manager");
         platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, priceHidden.id(), null, "platform_admin");
         grants = configs.save(FactoryModuleConfig.builder().factoryId(FACTORY).moduleCode("finance").build());
         setFinanceLevel("rw");
@@ -343,18 +345,17 @@ class ArApAmountScopePostgresContractTest {
 
     @Test
     void jsonAndCustomReportsUsePagePolicyAndPreserveOperatingReceipts() throws Exception {
-        for (AuthenticatedActor actor : List.of(finance, priceHidden, platform)) {
-            boolean visible = actor != priceHidden;
+        for (AuthenticatedActor actor : List.of(finance, priceHidden, noLedger, platform)) {
+            boolean visible = actor != noLedger;
             JsonNode report = getData(actor, "reports/finance");
             assertBalances(report, visible);
             if (visible) {
                 JsonNode overview = getData(actor, "finance/overview");
                 assertThat(report.get("accountsReceivable")).isEqualTo(overview.get("totalReceivable"));
                 assertThat(report.get("accountsPayable")).isEqualTo(overview.get("totalPayable"));
-            } else if (actor == priceHidden) {
-                JsonNode overview = getData(actor, "finance/overview");
-                assertThat(overview.get("totalReceivable").isNull()).isTrue();
-                assertThat(overview.path("arApAmountNotice").asText()).isEqualTo(DENIED);
+            } else {
+                assertThat(report.has("accountsReceivable")).isFalse();
+                assertThat(report.path("arApAmountNotice").asText()).isEqualTo(DENIED);
                 assertThat(PriceSensitiveContext.shouldHide(PriceSensitive.PURCHASE))
                         .as("the denied HTTP response must release its purchase price mask on this worker")
                         .isFalse();
@@ -383,11 +384,16 @@ class ArApAmountScopePostgresContractTest {
 
     @Test
     void monthlyYearlyAndExcelKeepTheProjection() throws Exception {
-        for (AuthenticatedActor actor : List.of(finance, priceHidden)) {
+        for (AuthenticatedActor actor : List.of(finance, priceHidden, noLedger)) {
+            var request = new org.springframework.mock.web.MockHttpServletRequest();
+            request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
+            var previous = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
             var decision = amountAccess.forActor(FACTORY, actor);
             try (var actorScope = AuthenticatedActor.trustedAsyncScope(actor);
                  var readScope = ArApAmountAccess.bind(decision)) {
-                boolean visible = actor == finance;
+                boolean visible = actor != noLedger;
                 JsonNode month = mapper.valueToTree(reports.getMonthlyReport(FACTORY, TODAY.getYear(), TODAY.getMonthValue()));
                 assertBalances(month.path("finance"), visible);
                 JsonNode year = mapper.valueToTree(reports.getYearlyReport(FACTORY, TODAY.getYear()));
@@ -400,6 +406,8 @@ class ArApAmountScopePostgresContractTest {
                     assertThat(workbook).contains(DENIED);
                     AMOUNTS.forEach((key, amount) -> assertThat(workbook).doesNotContain(key, amount));
                 }
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previous);
             }
         }
     }
@@ -415,8 +423,9 @@ class ArApAmountScopePostgresContractTest {
             String session = UUID.randomUUID().toString();
             IntentExecuteResponse positive = ask(tool, intent, session, finance);
             assertBalances(financeData(positive), true);
+            assertBalances(financeData(ask(tool, intent, session, priceHidden)), true);
             seedOldCache(session, tool.getToolName(), finance);
-            IntentExecuteResponse denied = ask(tool, intent, session, priceHidden);
+            IntentExecuteResponse denied = ask(tool, intent, session, noLedger);
             assertBalances(financeData(denied), false);
             assertThat(denied.getFormattedText()).contains(DENIED);
             assertThat(denied.getMessage()).contains(DENIED);
@@ -426,7 +435,8 @@ class ArApAmountScopePostgresContractTest {
             assertBalances(financeData(ask(tool, intent, session, finance)), true);
             if (tool instanceof ReportFinanceTool) {
                 assertBalances(financeData(stream(tool, intent, session, finance)), true);
-                IntentExecuteResponse streamed = stream(tool, intent, session, priceHidden);
+                assertBalances(financeData(stream(tool, intent, session, priceHidden)), true);
+                IntentExecuteResponse streamed = stream(tool, intent, session, noLedger);
                 assertBalances(financeData(streamed), false);
                 assertThat(streamed.getFormattedText()).contains(DENIED);
             }
@@ -457,7 +467,7 @@ class ArApAmountScopePostgresContractTest {
                 "en-US", "You do not have permission to view receivable, payable, or advance balances.",
                 "it-IT", "Non hai il permesso di visualizzare gli importi di crediti, debiti o anticipi.").entrySet()) {
             try (var scope = RequestLocaleContext.bind(language.getKey())) {
-                assertThat(getData(priceHidden, "reports/finance").path(ArApReportProjection.NOTICE).asText())
+                assertThat(getData(noLedger, "reports/finance").path(ArApReportProjection.NOTICE).asText())
                         .isEqualTo(language.getValue());
             }
         }
@@ -567,12 +577,15 @@ class ArApAmountScopePostgresContractTest {
         assertThat(mapper.writeValueAsString(parallelRead.get(5, java.util.concurrent.TimeUnit.SECONDS)))
                 .contains("12345.67").doesNotContain("9777.99");
         jdbc.update("UPDATE factory_role_data_scopes SET data_scope=NULL WHERE factory_id=?", FACTORY);
-        assertThat(getData(finance, "finance/overview").path("arApAmountNotice").asText()).isEqualTo(DENIED);
+        JsonNode overview = getData(finance, "finance/overview");
+        assertThat(overview.get("totalReceivable").isNull()).isTrue();
+        assertThat(overview.path("arApAmountNotice").asText()).isEqualTo(DENIED);
     }
 
     @Test
     void denialNoticeDoesNotReplaceAnAllowedOperatingRevenueReply() throws Exception {
         grants.setRoleModuleOverride(Map.of("viewer", Map.of("finance", "rw", "analytics", "r"),
+                "procurement_manager", Map.of("finance", "-", "analytics", "r", "procurement", "rw"),
                 "finance_manager", Map.of("finance", "rw", "analytics", "r")));
         configs.save(grants);
         permissions.invalidateCache();
@@ -590,9 +603,14 @@ class ArApAmountScopePostgresContractTest {
                 new ReplyCase("no-notice", revenue + "\n", revenue + "\n本周报告已生成。",
                         revenue + "\n", revenue + "\n本周报告已生成。", revenue + "\n", revenue + "\n本周报告已生成。", true));
         var realFormatter = formatter;
+        var realPrices = (PriceVisibility) ReflectionTestUtils.getField(amountAccess, "prices");
+        var deniedPrices = mock(PriceVisibility.class);
+        // Under the 12-09 policy no real role can see revenue while being denied AR/AP amounts.
+        try {
         for (String entry : List.of("ordinary", "sse")) {
             for (ReplyCase shape : cases) {
                 var actor = shape.visible() ? finance : priceHidden;
+                ReflectionTestUtils.setField(amountAccess, "prices", shape.visible() ? realPrices : deniedPrices);
                 formatter = spy(realFormatter);
                 var input = new AtomicReference<ReplyInput>();
                 var summarizer = mock(WorkdeskOutputSummarizer.class);
@@ -600,6 +618,9 @@ class ArApAmountScopePostgresContractTest {
                     call.callRealMethod();
                     IntentExecuteResponse reply = call.getArgument(0);
                     assertThat(reply.getFormattedText()).contains("710.15");
+                    if (!shape.visible()) {
+                        AMOUNTS.values().forEach(amount -> assertThat(reply.getFormattedText()).doesNotContain(amount));
+                    }
                     reply.setFormattedText(shape.formatted());
                     reply.setMessage(shape.message());
                     return null;
@@ -623,6 +644,18 @@ class ArApAmountScopePostgresContractTest {
                 assertThat(summary.formatted()).as(sample + " summary input").isEqualTo(shape.summaryFormatted());
                 assertThat(summary.message()).as(sample + " summary input").isEqualTo(shape.summaryMessage());
             }
+        }
+        } finally {
+            ReflectionTestUtils.setField(amountAccess, "prices", realPrices);
+            formatter = realFormatter;
+        }
+        for (String entry : List.of("ordinary", "sse")) {
+            var response = entry.equals("sse") ? stream(tool, intent, UUID.randomUUID().toString(), noLedger, null)
+                    : ordinary(tool, intent, noLedger, null);
+            assertBalances(financeData(response), false);
+            String json = mapper.writeValueAsString(response);
+            assertThat(json).contains(DENIED).doesNotContain("710.15");
+            AMOUNTS.values().forEach(amount -> assertThat(json).doesNotContain(amount));
         }
     }
 
@@ -764,7 +797,9 @@ class ArApAmountScopePostgresContractTest {
         doReturn(Set.of()).when(identityProbe).getRequiredPermissions();
         for (boolean streamed : List.of(false, true)) {
             var factory = financeTurn(streamed, identityProbe, priceHidden, UUID.randomUUID().toString(), null);
-            assertBalances(financeData(factory), false);
+            assertThat(financeData(factory).path("accountsReceivable").decimalValue())
+                    .isEqualByComparingTo("14080.10");
+            assertBalances(financeData(financeTurn(streamed, identityProbe, noLedger, UUID.randomUUID().toString(), null)), false);
             var platformReply = financeTurn(streamed, identityProbe, platform, null, null);
             assertThat(financeData(platformReply).path("accountsReceivable").decimalValue())
                     .isEqualByComparingTo("14080.10");
@@ -1016,7 +1051,8 @@ class ArApAmountScopePostgresContractTest {
 
     private void setFinanceLevel(String level) {
         grants.setRoleModuleOverride(Map.of("finance_manager", Map.of("finance", level, "analytics", "r"),
-                "viewer", Map.of("finance", "r", "analytics", "r", "sales", "r")));
+                "viewer", Map.of("finance", "r", "analytics", "r", "sales", "r"),
+                "procurement_manager", Map.of("finance", "-", "analytics", "r", "procurement", "rw")));
         grants = configs.save(grants);
         permissions.invalidateCache();
     }
