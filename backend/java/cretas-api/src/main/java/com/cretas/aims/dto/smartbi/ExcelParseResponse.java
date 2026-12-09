@@ -66,6 +66,15 @@ public class ExcelParseResponse {
      */
     private List<Map<String, Object>> previewData;
 
+    /**
+     * B150 选 A (BI-EXCEL-PARSE-1210 F2): 返回浏览器时按价格权限置空的列 (格为 null, 显示「按权限不显示」)。
+     * 只在响应副本上设置; 落库链拿到的 previewData 从不带它。
+     */
+    private List<String> maskedColumns;
+
+    /** 本响应的金额列已按价格权限遮盖。 */
+    private Boolean priceRestricted;
+
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     private String direction;
 

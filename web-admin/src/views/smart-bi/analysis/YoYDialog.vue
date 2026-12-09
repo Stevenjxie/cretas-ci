@@ -25,7 +25,13 @@
         <span v-if="result.currentPeriod">当期: {{ result.currentPeriod }}</span>
         <span v-if="result.comparePeriod"> vs 对比期: {{ result.comparePeriod }}</span>
       </div>
+      <div v-if="yoyMaskedLabels(result.comparison).length" class="yoy-price-masked" data-testid="yoy-price-masked">
+        <span v-for="label in yoyMaskedLabels(result.comparison)" :key="label" class="yoy-price-masked__item">
+          {{ label }}：{{ PRICE_MASKED_TEXT }}
+        </span>
+      </div>
       <YoYMoMComparisonChart
+        v-if="transformYoYData(result.comparison).length"
         :title="sheetName"
         :data="transformYoYData(result.comparison)"
         metric="金额"
@@ -48,6 +54,7 @@
 
 <script setup lang="ts">
 import { ref, defineAsyncComponent } from 'vue';
+import { PRICE_MASKED_TEXT, yoyChartRows, yoyMaskedLabels } from '@/utils/priceMask';
 import { ElMessage } from 'element-plus';
 import { Loading } from '@element-plus/icons-vue';
 import { yoyComparison } from '@/api/smartbi';
@@ -99,14 +106,8 @@ const runForSheet = async (sheet: SheetResult) => {
   }
 };
 
-const transformYoYData = (comparison: YoYComparisonItem[]): ComparisonData[] => {
-  return comparison.map(item => ({
-    period: item.label,
-    current: item.currentValue,
-    lastYearSame: item.previousValue,
-    yoyGrowth: item.yoyGrowth ?? 0,
-  }));
-};
+// B150 选 A: 按权限不显示的行不进图, 也不按 0 画。
+const transformYoYData = (comparison: YoYComparisonItem[]): ComparisonData[] => yoyChartRows(comparison);
 
 defineExpose({ open });
 </script>

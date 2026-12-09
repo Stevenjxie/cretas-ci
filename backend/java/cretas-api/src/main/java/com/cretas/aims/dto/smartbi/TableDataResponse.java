@@ -23,4 +23,8 @@ public class TableDataResponse {
     private int page;
     private int size;
     private int totalPages;
+    /** B150: 按价格权限置空的金额列 (原表头名); 无受限时为空列表。 */
+    private List<String> maskedColumns;
+    /** B150: 本页有金额列按权限不显示。 */
+    private boolean priceRestricted;
 }
