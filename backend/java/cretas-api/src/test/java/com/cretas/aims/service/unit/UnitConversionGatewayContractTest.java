@@ -1,0 +1,54 @@
+package com.cretas.aims.service.unit;
+
+import com.cretas.aims.exception.BusinessException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import org.junit.jupiter.api.Test;
+import com.cretas.aims.entity.unit.ProductUnitConversion;
+import com.cretas.aims.repository.MaterialPackagingHierarchyRepository;
+import com.cretas.aims.repository.config.UnitOfMeasurementRepository;
+import com.cretas.aims.repository.material.MaterialPackagingSpecRepository;
+import com.cretas.aims.repository.unit.ProductUnitConversionRepository;
+import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
+import java.util.List;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class UnitConversionGatewayContractTest {
+    private final UnitConversionGateway gateway = new UnitConversionGateway(TestUnitContractFactory.contract());
+
+    private UnitConversionContext context(String from, String to) {
+        return new UnitConversionContext("factory-a", "product-a", from, to,
+                LocalDateTime.of(2026, 1, 1, 0, 0), null, 6, RoundingMode.HALF_UP);
+    }
+
+    @Test void massConversionAndMissingConfiguration() {
+        assertEquals(0, new BigDecimal("1000").compareTo(gateway.convertOrThrow(BigDecimal.ONE, context("kg", "g"), "产品 A")));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> gateway.convertOrThrow(BigDecimal.ONE, context("个", "kg"), "产品 A"));
+        assertEquals("UNIT_CONVERSION_MISSING", error.getErrorCode());
+        assertTrue(error.getMessage().contains("产品 A"));
+        assertTrue(error.getMessage().contains("未配置"));
+    }
+
+    @Test void productGraphIsScopedByFactoryAndConvertsCasesToBoxes() {
+        var units = mock(UnitOfMeasurementRepository.class);
+        var conversions = mock(ProductUnitConversionRepository.class);
+        var at = LocalDateTime.of(2026, 1, 1, 0, 0);
+        var row = ProductUnitConversion.builder().id("case-box").factoryId("factory-a")
+                .productTypeId("product-a").fromUnitCode("case").toUnitCode("box")
+                .factor(new BigDecimal("12")).sourceType(ProductUnitConversion.SourceType.MANUAL)
+                .primarySalesConversion(false).effectiveFrom(at.minusDays(1)).version(1L).build();
+        when(conversions.findEffectiveByFactoryIdAndProductTypeIdAt("factory-a", "product-a", at))
+                .thenReturn(List.of(row));
+        var realGateway = new UnitConversionGateway(new UnitContractServiceImpl(units, conversions,
+                mock(MaterialPackagingHierarchyRepository.class), mock(MaterialPackagingSpecRepository.class)));
+        assertEquals(0, new BigDecimal("24").compareTo(realGateway.convertOrThrow(
+                new BigDecimal("2"), context("case", "box"), "产品 A")));
+        verify(conversions).findEffectiveByFactoryIdAndProductTypeIdAt("factory-a", "product-a", at);
+        assertThrows(BusinessException.class, () -> realGateway.convertOrThrow(BigDecimal.ONE,
+                new UnitConversionContext("factory-b", "product-a", "case", "box", at, null, 6,
+                        RoundingMode.HALF_UP), "产品 A"));
+    }
+}
