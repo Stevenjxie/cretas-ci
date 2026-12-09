@@ -19,6 +19,17 @@ def fields(rows):
             for name, value in rows[0].items()]
 
 
+def assert_chart_stream(events, charts):
+    batches = [data for event, data in events if event == "charts"]
+    assert bool(batches) == bool(charts)
+    if batches:
+        assert batches[-1] == charts
+    previous_size = 0
+    for batch in batches:
+        assert previous_size < len(batch) and batch == charts[:len(batch)]
+        previous_size = len(batch)
+
+
 async def run_bound(monkeypatch, query, rows, old_answer, plan, *, locale="zh-CN"):
     cache = MemoryCache()
     monkeypatch.setattr("common.smartbi_analysis_cache.get_cache", lambda: cache)
@@ -27,7 +38,7 @@ async def run_bound(monkeypatch, query, rows, old_answer, plan, *, locale="zh-CN
         answer=old_answer, plans=[{"intent": "compute", **plan}],
     )
     assert done["success"] and not done.get("incompleteReason")
-    assert [data for event, data in events if event == "charts"] == ([done["charts"]] if done["charts"] else [])
+    assert_chart_stream(events, done["charts"])
     [outcome] = executed
     return events, done, outcome
 

@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from tests.analysis_cache_fixtures import MemoryCache
-from tests.test_general_analysis_answer_grounding import fields
+from tests.test_general_analysis_answer_grounding import assert_chart_stream, fields
 from tests.test_upload_daily_ask import assert_complete, post as post_f006, source_rows  # noqa: F401
 from tests.test_weimei_retest_r4 import _clean_agg_cache, ask  # noqa: F401
 from tests.test_weimei_upload_r3 import assert_reason
@@ -54,7 +54,7 @@ def assert_transport(events, done):
     assert done["success"] and not any(kind == "error" for kind, _ in events)
     assert [kind for kind, _ in events].count("done") == 1 and events[-1][0] == "done"
     assert "".join(text for kind, text in events if kind == "chunk") == done["answer"]
-    assert [data for kind, data in events if kind == "charts"] == ([done["charts"]] if done["charts"] else [])
+    assert_chart_stream(events, done["charts"])
 
 
 async def select_and_publish(monkeypatch, question, locale, *, plans=(TOTAL,), rows=ROWS, response=None, **options):
