@@ -45,7 +45,7 @@ class KbRegStrictHttpContractTest {
     @Test
     void conflictingNoneAndClarifyTriesGroundedKbOnBothEntries() throws Exception {
         for (boolean stream : new boolean[]{false, true}) {
-            for (String scenario : new String[]{"conflict_hit", "conflict_nohit", "conflict_insufficient", "conflict_failure"}) {
+            for (String scenario : new String[]{"conflict_hit", "conflict_nohit", "conflict_insufficient", "conflict_insufficient_off", "conflict_failure"}) {
                 run("F006", "factory_super_admin", stream, scenario);
             }
         }
@@ -122,7 +122,7 @@ class KbRegStrictHttpContractTest {
             }
             String body = switch (scenario) {
                 case "hit", "gb_hit", "law_hit", "analysis_hit", "veto_hit", "veto_switch_hit", "switch_hit", "confirmation", "rejected", "abstain_hit", "conflict_hit" -> "{\"answer\":\"法规答案[42108]\\n依据：[42108]《办法》\",\"hit\":true,\"grounded\":true,\"citations\":[{\"id\":42108}],\"reason\":\"ok\"}";
-                case "insufficient", "abstain_insufficient", "conflict_insufficient" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
+                case "insufficient", "abstain_insufficient", "conflict_insufficient", "conflict_insufficient_off" -> "{\"answer\":\"无依据\",\"hit\":true,\"grounded\":false,\"citations\":[],\"reason\":\"model_no_basis\"}";
                 default -> "{\"answer\":\"无依据\",\"hit\":false,\"grounded\":false,\"citations\":[],\"reason\":\"no_hits\"}";
             };
             byte[] data = body.getBytes(StandardCharsets.UTF_8);
@@ -157,6 +157,7 @@ class KbRegStrictHttpContractTest {
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             var h = new StreamTurnCollectorEntryParityContractTest.Harness(
                     StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
+            var generalAnalysisClient = mock(com.cretas.aims.client.PythonSmartBIClient.class);
             if (scenario.startsWith("conflict_")) {
                 when(h.priceView.maskedViewFor(any(), any())).thenAnswer(inv -> inv.getArgument(0));
             }
@@ -164,7 +165,8 @@ class KbRegStrictHttpContractTest {
             when(h.configService.resolveBusinessDomain(factory)).thenReturn("FACTORY");
             h.useRealSessionServices();
             h.streamMemory = h.memory;
-            String input = scenario.startsWith("conflict_") ? "一级召回多久内启动、多久完成"
+            String input = scenario.equals("conflict_nohit") ? "列出所有工人"
+                    : scenario.startsWith("conflict_") ? "一级召回多久内启动、多久完成"
                     : scenario.startsWith("veto_") ? "不用登记，食品安全法规定召回要多久"
                     : scenario.equals("gb_hit") ? "GB 2760 对山梨酸钾的限量规定是多少"
                     : scenario.equals("law_hit") ? "食品安全法规定召回要多久"
@@ -194,6 +196,7 @@ class KbRegStrictHttpContractTest {
                             : !scenario.equals("abstain_cancel") && !scenario.equals("abstain_unavailable")
                             ? Map.of("decisionNone", 1L, "decisionModelAbstained", 1L) : Map.of("decisionNone", 1L)).build());
             var facade = h.facade();
+            ReflectionTestUtils.setField(h.sse, "askChartClient", generalAnalysisClient);
             if (scenario.matches("gb_hit|law_hit|analysis_hit|standard_nohit|refused")) {
                 var rag = new com.cretas.aims.service.impl.AgenticRAGRouterServiceImpl();
                 var analysis = new com.cretas.aims.service.impl.AnalysisRouterServiceImpl(
@@ -217,6 +220,7 @@ class KbRegStrictHttpContractTest {
                     ReflectionTestUtils.setField(h.sse, "llmEgressGuard", guard);
             }
             if (scenario.equals("abstain_route_off")) ReflectionTestUtils.setField(h.sse, "kbAbstain", "off");
+            if (scenario.equals("conflict_insufficient_off")) ReflectionTestUtils.setField(h.sse, "kbClarificationNoticeEnabled", false);
             var mapper = new ObjectMapper().findAndRegisterModules();
             var http = new OkHttpClient();
             var kb = new KbAnswerPath(new KbAnswerSwitch(scenario.equals("off") || scenario.equals("abstain_off") ? "off" : scenario.equals("abstain_shadow") ? "shadow" : "on", ""),
@@ -254,11 +258,13 @@ class KbRegStrictHttpContractTest {
             String output = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
             if (conflict) {
                 if (scenario.equals("conflict_hit")) assertThat(output).contains("法规答案", "42108", "kb-answer");
-                else assertThat(output).contains("NEED_CLARIFICATION").doesNotContain("法规答案");
+                else if (scenario.equals("conflict_insufficient")) assertThat(output).contains("NEED_CLARIFICATION", "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：");
+                else assertThat(output).contains("NEED_CLARIFICATION").doesNotContain("法规答案", "知识库中没有找到这个问题的确切依据");
                 assertThat(kbCalls.get()).isEqualTo(1);
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
                 assertThat(h.toolLayerCalls()).isZero();
+                verifyNoInteractions(generalAnalysisClient);
                 return;
             }
             if (abstainCase) {
