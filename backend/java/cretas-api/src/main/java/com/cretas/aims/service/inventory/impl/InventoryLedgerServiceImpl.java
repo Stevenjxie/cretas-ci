@@ -768,7 +768,9 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     OR (t.shippedAt IS NULL AND t.confirmedAt IS NULL AND t.transferDate BETWEEN :start AND :end))
                   AND i.deletedAt IS NULL AND t.deletedAt IS NULL
                   AND NOT EXISTS (SELECT c.id FROM MaterialConsumption c
-                    WHERE c.factoryId = t.sourceFactoryId AND c.materialTypeId = i.materialTypeId
+                    WHERE c.factoryId = t.sourceFactoryId AND (c.materialTypeId = i.materialTypeId OR (c.materialTypeId IS NULL AND EXISTS
+                        (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId
+                          AND b.materialTypeId = i.materialTypeId)))
                       AND c.sourceType = 'TRANSFER_OUT' AND c.notes = CONCAT('调拨出库 ', t.transferNumber)
                       AND c.deletedAt IS NULL)
                   AND NOT EXISTS (SELECT m.id FROM WarehouseTransferMovement m
@@ -801,7 +803,9 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     WHERE m.factoryId = t.sourceFactoryId AND m.transferItemId = i.id AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL)
                     OR EXISTS (SELECT c.id FROM MaterialConsumption c WHERE c.factoryId = t.sourceFactoryId
                       AND c.sourceType = 'TRANSFER_OUT' AND c.notes = CONCAT('调拨出库 ', t.transferNumber)
-                      AND c.materialTypeId = i.materialTypeId AND c.deletedAt IS NULL))
+                      AND (c.materialTypeId = i.materialTypeId OR (c.materialTypeId IS NULL AND EXISTS
+                        (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId
+                          AND b.materialTypeId = i.materialTypeId))) AND c.deletedAt IS NULL))
                   AND COALESCE((SELECT SUM(c.quantity) FROM MaterialConsumption c
                     WHERE c.factoryId = t.sourceFactoryId AND c.sourceType = 'TRANSFER_OUT'
                       AND c.notes = CONCAT('调拨出库 ', t.transferNumber) AND c.deletedAt IS NULL
@@ -978,7 +982,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     private Query transferDispatches(LocalDate start, LocalDate end, boolean withSnapshot) {
         // 无快照须与期初倒推使用相同在账批次；快照则保留后来软删批次的历史流水。
-        String batchScope = withSnapshot ? " AND c.materialTypeId = :mid" : """
+        String batchScope = withSnapshot ? " AND (c.materialTypeId = :mid OR (c.materialTypeId IS NULL AND EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId AND b.materialTypeId = :mid)))" : """
                   AND EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId
                     AND b.factoryId = c.factoryId AND b.materialTypeId = :mid AND b.deletedAt IS NULL)
                 """;

@@ -490,6 +490,17 @@ class QcSampleConsumptionPostgresContractTest {
                 .isInstanceOfSatisfying(BusinessException.class, error ->
                         assertThat(error.getErrorCode()).isEqualTo("INVENTORY_LEDGER_TRANSFER_INCOMPLETE"));
         outside.update("DELETE FROM warehouse_transfer_movements WHERE request_key='old-partial'");
+        insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "RAW-OLD",
+                "source_type", "TRANSFER_OUT", "quantity", BigDecimal.ONE, "consumed_at", day.atTime(12, 0),
+                "notes", "调拨出库 INV-OLD"));
+        assertThatThrownBy(() -> ledger.getLedger(FACTORY, day, day, "M1"))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo("INVENTORY_LEDGER_TRANSFER_INCOMPLETE"));
+        outside.update("UPDATE material_consumptions SET quantity=2 WHERE source_type='TRANSFER_OUT'");
+        var nullTyped = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(nullTyped.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(nullTyped.getClosingQty()).isEqualByComparingTo("10");
+        outside.update("DELETE FROM material_consumptions WHERE source_type='TRANSFER_OUT'");
         insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "RAW-OLD", "material_type_id", "M1",
                 "source_type", "TRANSFER_OUT", "quantity", new BigDecimal("2"), "consumed_at", day.atTime(12, 0),
                 "notes", "调拨出库 INV-OLD"));
