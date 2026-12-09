@@ -198,6 +198,11 @@ const agingType = ref('CUSTOMER');
 const agingLoading = ref(false);
 const agingError = ref('');
 let agingRequest = 0;
+/** 账龄行上带的「金额按权限不显示」提示 (B646: 平台账号跨厂)。 */
+const agingNotice = computed(() => {
+  const row = agingData.value.find(item => typeof item.arApAmountNotice === 'string');
+  return row ? String(row.arApAmountNotice) : '';
+});
 
 const txTypeMap: Record<string, { text: string; type: string }> = {
   AR_INVOICE: { text: '应收挂账', type: 'warning' },
@@ -223,8 +228,27 @@ function finiteNumber(value: unknown): number {
   return Number.isFinite(number) ? number : 0;
 }
 
-function overdueTotal(value: TableRow | null): number {
-  return finiteNumber(value?.overdueReceivable) + finiteNumber(value?.overduePayable);
+/** 金额为 null = 后端按权限遮盖 (不是 0): 一律显示这句, 也不参与加减。 */
+const MASKED_TEXT = '按权限不显示';
+function money(value: unknown): string {
+  return value == null ? MASKED_TEXT : formatAmount(Number(value));
+}
+function sumOrNull(a: unknown, b: unknown, sign: 1 | -1): number | null {
+  return a == null || b == null ? null : finiteNumber(a) + sign * finiteNumber(b);
+}
+
+function overdueTotal(value: TableRow | null): number | null {
+  return sumOrNull(value?.overdueReceivable, value?.overduePayable, 1);
+}
+
+function netAmount(value: TableRow | null): number | null {
+  return sumOrNull(value?.totalReceivable, value?.totalPayable, -1);
+}
+
+function netLabel(value: TableRow | null): string {
+  const net = netAmount(value);
+  if (net == null) return MASKED_TEXT;
+  return net > 0 ? '净应收' : '净应付';
 }
 
 function overdueCount(value: TableRow | null): number {
@@ -524,24 +548,24 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
             <div class="stat-cards" data-testid="arap-overview">
               <div class="stat-card ar">
                 <div class="stat-label">应收总额</div>
-                <div class="stat-value">{{ formatAmount(overview.totalReceivable) }}</div>
+                <div class="stat-value">{{ money(overview.totalReceivable) }}</div>
                 <!-- 🟡 F006 采购 audit fix (Bug 2): 后端按交易对手(客户/供应商)聚合欠款笔数, 非单据/发票行数
                      (ar_ap_transactions 是流水式台账, 无法干净拆出"未结发票行"概念). 文案改"家"避免误导. -->
                 <div class="stat-sub">{{ overview.receivableCount || 0 }} 家客户未结</div>
               </div>
               <div class="stat-card ap">
                 <div class="stat-label">应付总额</div>
-                <div class="stat-value">{{ formatAmount(overview.totalPayable) }}</div>
+                <div class="stat-value">{{ money(overview.totalPayable) }}</div>
                 <div class="stat-sub">{{ overview.payableCount || 0 }} 家供应商未结</div>
               </div>
               <div class="stat-card net">
                 <div class="stat-label">净额 (应收-应付)</div>
-                <div class="stat-value">{{ formatAmount((overview.totalReceivable || 0) - (overview.totalPayable || 0)) }}</div>
-                <div class="stat-sub">{{ (overview.totalReceivable || 0) > (overview.totalPayable || 0) ? '净应收' : '净应付' }}</div>
+                <div class="stat-value">{{ money(netAmount(overview)) }}</div>
+                <div class="stat-sub">{{ netLabel(overview) }}</div>
               </div>
               <div class="stat-card overdue">
                 <div class="stat-label">逾期金额（应收+应付）</div>
-                <div class="stat-value">{{ formatAmount(overdueTotal(overview)) }}</div>
+                <div class="stat-value">{{ money(overdueTotal(overview)) }}</div>
                 <div class="stat-sub">{{ overdueCount(overview) }} 笔逾期（应收+应付）</div>
               </div>
             </div>
@@ -626,17 +650,18 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
             </div>
             <UAlert v-if="agingLoading" color="info" variant="soft" icon="i-lucide-info" class="mb-3" title="正在读取账龄分析…" />
             <UAlert v-else-if="agingError" color="error" variant="soft" icon="i-lucide-circle-alert" class="mb-3" :title="agingError" />
+            <UAlert v-else-if="agingNotice" color="warning" variant="soft" icon="i-lucide-lock" class="mb-3" :title="agingNotice" data-testid="arap-aging-denied" />
             <UAlert v-else color="info" variant="soft" icon="i-lucide-info" class="mb-3" title="账龄按发票剩余未清金额统计；与含退款及撤销的净应收不同。" />
             <UTable v-if="!agingLoading && !agingError" :data="agingData" :columns="agingColumns" class="cs-table" data-testid="arap-aging-table">
               <template #empty>暂无数据</template>
-              <template #total-cell="{ row }"><span class="num">{{ formatAmount(row.original.total as number) }}</span></template>
-              <template #current-cell="{ row }"><span class="num">{{ formatAmount(row.original.current as number) }}</span></template>
-              <template #days1_30-cell="{ row }"><span class="num">{{ formatAmount(row.original.days1_30 as number) }}</span></template>
-              <template #days31_60-cell="{ row }"><span class="num">{{ formatAmount(row.original.days31_60 as number) }}</span></template>
-              <template #days61_90-cell="{ row }"><span class="num">{{ formatAmount(row.original.days61_90 as number) }}</span></template>
-              <template #days91_120-cell="{ row }"><span class="num">{{ formatAmount(row.original.days91_120 as number) }}</span></template>
+              <template #total-cell="{ row }"><span class="num">{{ money(row.original.total) }}</span></template>
+              <template #current-cell="{ row }"><span class="num">{{ money(row.original.current) }}</span></template>
+              <template #days1_30-cell="{ row }"><span class="num">{{ money(row.original.days1_30) }}</span></template>
+              <template #days31_60-cell="{ row }"><span class="num">{{ money(row.original.days31_60) }}</span></template>
+              <template #days61_90-cell="{ row }"><span class="num">{{ money(row.original.days61_90) }}</span></template>
+              <template #days91_120-cell="{ row }"><span class="num">{{ money(row.original.days91_120) }}</span></template>
               <template #days120plus-cell="{ row }">
-                <span class="num" :class="{ bad: Number(row.original.days120plus) > 0 }">{{ formatAmount(row.original.days120plus as number) }}</span>
+                <span class="num" :class="{ bad: Number(row.original.days120plus) > 0 }">{{ money(row.original.days120plus) }}</span>
               </template>
             </UTable>
           </template>

@@ -94,6 +94,20 @@ function handlePageChange(page: number) {
 }
 
 /** 金额: 没有值(null/undefined/非数字)显示「—」, 不当 0 显示。 */
+/** 后端按权限遮盖金额时带的提示 (无权限 / 平台账号跨厂): 此时金额是「不显示」, 不是 0, 也不是没取到。 */
+const amountNotice = computed(() => (typeof overview.value?.arApAmountNotice === 'string' ? overview.value.arApAmountNotice : ''));
+function kpiMoney(val: unknown) {
+  return (val === null || val === undefined) && amountNotice.value ? '按权限不显示' : formatMoney(val);
+}
+/** 应收或应付任一缺失就不算净额 (null 不当 0)。 */
+const netAmount = computed<number | null>(() => {
+  const receivable = overview.value?.totalReceivable;
+  const payable = overview.value?.totalPayable;
+  if (receivable == null || payable == null) return null;
+  const net = Number(receivable) - Number(payable);
+  return Number.isFinite(net) ? net : null;
+});
+
 function formatMoney(val: unknown) {
   if (val === null || val === undefined || val === '') return '—';
   const n = Number(val);
@@ -147,25 +161,27 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
     <UAlert v-if="overviewFailed" color="error" variant="soft" icon="i-lucide-circle-alert" data-testid="costs-overview-error"
       title="财务概览暂时没取到，下方金额显示为「—」，请点右上角「刷新」重试。" />
 
+    <UAlert v-if="amountNotice" color="warning" variant="soft" icon="i-lucide-lock" data-testid="costs-amount-denied" :title="amountNotice" />
+
     <!-- 财务概览 KPI: 取不到时显示「—」, 不显示 0 -->
     <div class="kpi-row" data-tour="cost.kpi" :data-tour-data="loading ? 'loading' : overview?.monthlyTransactionCount != null ? 'ready' : 'empty'">
       <div v-if="canViewPrice" class="kpi-card receivable" data-testid="kpi-receivable">
         <div class="kpi-label">应收总额</div>
-        <div class="kpi-value">{{ formatMoney(overview?.totalReceivable) }}</div>
-        <div class="kpi-sub">逾期: {{ formatMoney(overview?.overdueReceivable) }}</div>
+        <div class="kpi-value">{{ kpiMoney(overview?.totalReceivable) }}</div>
+        <div class="kpi-sub">逾期: {{ kpiMoney(overview?.overdueReceivable) }}</div>
       </div>
       <div v-if="canViewPrice" class="kpi-card payable" data-testid="kpi-payable">
         <div class="kpi-label">应付总额</div>
-        <div class="kpi-value">{{ formatMoney(overview?.totalPayable) }}</div>
-        <div class="kpi-sub">逾期: {{ formatMoney(overview?.overduePayable) }}</div>
+        <div class="kpi-value">{{ kpiMoney(overview?.totalPayable) }}</div>
+        <div class="kpi-sub">逾期: {{ kpiMoney(overview?.overduePayable) }}</div>
       </div>
       <div v-if="canViewPrice" class="kpi-card net" data-testid="kpi-net">
         <div class="kpi-label">净额 (应收-应付)</div>
         <div class="kpi-value" :class="{
-          'positive': overview && ((overview.totalReceivable || 0) - (overview.totalPayable || 0)) >= 0,
-          'negative': overview && ((overview.totalReceivable || 0) - (overview.totalPayable || 0)) < 0
+          'positive': netAmount != null && netAmount >= 0,
+          'negative': netAmount != null && netAmount < 0
         }">
-          {{ overview ? formatMoney((overview.totalReceivable || 0) - (overview.totalPayable || 0)) : '—' }}
+          {{ kpiMoney(netAmount) }}
         </div>
       </div>
       <div data-tour="cost.transaction-count" class="kpi-card count" data-testid="kpi-count">
