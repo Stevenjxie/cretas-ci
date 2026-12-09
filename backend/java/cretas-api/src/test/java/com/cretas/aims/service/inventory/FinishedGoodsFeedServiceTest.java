@@ -210,6 +210,20 @@ class FinishedGoodsFeedServiceTest {
     }
 
     @Test
+    void positiveFeedBelowStockPrecisionDoesNotRecordZeroDeduction() {
+        FinishedGoodsBatch b = fg("FG-BOX", PT_PIG, "50");
+        b.setUnit("盒");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-BOX"))
+                .thenReturn(Optional.of(b));
+        stubGramsPerUnit(PT_PIG, "1000");
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-BOX", new BigDecimal("0.001"), "kg"))
+                .isInstanceOf(BusinessException.class);
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("50");
+        verify(finishedGoodsBatchRepository, never()).save(any());
+        verify(finishedGoodsAdjustmentLogRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("🔴 盒装成品缺每盒克重 (honest-null): kg 投料 → FG_NO_GRAMS_PER_UNIT (禁止臆造 1盒=1kg, 不扣)")
     void consumeStrictBoxWithoutGramsThrowsHonestNull() {
         FinishedGoodsBatch b = fg("FG-BOX", PT_PIG, "50");
