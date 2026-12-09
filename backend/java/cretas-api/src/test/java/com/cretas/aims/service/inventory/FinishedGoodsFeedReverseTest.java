@@ -285,7 +285,7 @@ class FinishedGoodsFeedReverseTest {
                         .reason("报废")
                         .referenceType("SCRAP")
                         .build();
-        when(finishedGoodsAdjustmentLogRepository.findByBatchIdOrderByCreatedAtDesc("fg-id"))
+        when(finishedGoodsAdjustmentLogRepository.findByFactoryIdAndBatchIdOrderByCreatedAtDescIdDesc(FACTORY, "fg-id"))
                 .thenReturn(List.of(scrapLog));
 
         assertThatThrownBy(() -> service.reverseInterimCreate(FACTORY, BATCH, new BigDecimal("10"), 7L))

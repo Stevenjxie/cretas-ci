@@ -42,9 +42,9 @@ import static org.mockito.Mockito.*;
  * <p>覆盖：
  * <ul>
  *   <li>opening: dup batch_number → 409, productTypeId missing → 404</li>
- *   <li>edit: factoryId mismatch → 403, happy path</li>
+ *   <li>edit: factoryId mismatch → 404, happy path</li>
  *   <li>adjust: negative available → 422, happy path, operator_id written, optimistic-lock → 409</li>
- *   <li>void: shippedQty > 0 → 409, clean → soft-deleted, factoryId mismatch → 403</li>
+ *   <li>void: shippedQty > 0 → 409, clean → soft-deleted, factoryId mismatch → 404</li>
  * </ul>
  */
 @ExtendWith(MockitoExtension.class)
@@ -148,7 +148,7 @@ class FinishedGoodsBatchManagementTest {
         @DisplayName("正常编辑 → 返回更新后 batch")
         void edit_happyPath_updatesMetadata() {
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
             when(finishedGoodsBatchRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
             configureLocations(CONFIGURED_LOCATION);
 
@@ -178,7 +178,7 @@ class FinishedGoodsBatchManagementTest {
         @DisplayName("填了本厂没配过的位置 → 400，且不落库")
         void edit_unconfiguredStorageLocation_rejectedAndNotPersisted() {
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
             configureLocations(CONFIGURED_LOCATION);
 
             EditFinishedGoodsRequest req = new EditFinishedGoodsRequest(
@@ -196,7 +196,7 @@ class FinishedGoodsBatchManagementTest {
         void edit_nullStorageLocation_leavesLocationUntouched() {
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
             batch.setStorageLocation(CONFIGURED_LOCATION);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
             when(finishedGoodsBatchRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             EditFinishedGoodsRequest req = new EditFinishedGoodsRequest("只改备注", null, null, null);
@@ -209,17 +209,16 @@ class FinishedGoodsBatchManagementTest {
         }
 
         @Test
-        @DisplayName("跨工厂访问 → 403")
-        void edit_crossFactory_403() {
-            FinishedGoodsBatch batch = buildBatch(OTHER_FACTORY, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+        @DisplayName("跨工厂访问 → 404")
+        void edit_crossFactory_404() {
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.empty());
 
             EditFinishedGoodsRequest req = new EditFinishedGoodsRequest("remark", null, null, null);
 
             assertThatThrownBy(() -> salesService.editFinishedGoodsBatch(FACTORY_ID, BATCH_ID, req, OPERATOR_ID))
                     .isInstanceOf(BusinessException.class)
                     .extracting(e -> ((BusinessException) e).getCode())
-                    .isEqualTo(403);
+                    .isEqualTo(404);
         }
     }
 
@@ -233,7 +232,7 @@ class FinishedGoodsBatchManagementTest {
         @DisplayName("正常增加 → producedQuantity 增加, 写 adjustment_log, operator_id 非 null")
         void adjust_positive_updatesAndLogsWithOperatorId() {
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID, BigDecimal.TEN, BigDecimal.TWO, BigDecimal.ONE);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
             when(finishedGoodsBatchRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             AdjustFinishedGoodsRequest req = new AdjustFinishedGoodsRequest(
@@ -262,7 +261,7 @@ class FinishedGoodsBatchManagementTest {
             // produced=10, shipped=8, reserved=2 → available=0
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID,
                     BigDecimal.TEN, new BigDecimal("8"), BigDecimal.TWO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
 
             // adjust by -1 → newProduced=9, newAvailable = 9-8-2 = -1
             AdjustFinishedGoodsRequest req = new AdjustFinishedGoodsRequest(
@@ -282,7 +281,7 @@ class FinishedGoodsBatchManagementTest {
             // produced=10, shipped=8, reserved=2 → available=0
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID,
                     BigDecimal.TEN, new BigDecimal("8"), BigDecimal.TWO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
             when(finishedGoodsBatchRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             // adjust by 0: newProduced=10, newAvailable=0 (exactly zero, allowed)
@@ -296,10 +295,9 @@ class FinishedGoodsBatchManagementTest {
         }
 
         @Test
-        @DisplayName("跨工厂访问 → 403 (F12)")
-        void adjust_crossFactory_403() {
-            FinishedGoodsBatch batch = buildBatch(OTHER_FACTORY, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+        @DisplayName("跨工厂访问 → 404 (F12)")
+        void adjust_crossFactory_404() {
+            when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.empty());
 
             AdjustFinishedGoodsRequest req = new AdjustFinishedGoodsRequest(
                     BigDecimal.ONE, "test", AdjustFinishedGoodsRequest.ReferenceType.OTHER);
@@ -307,7 +305,7 @@ class FinishedGoodsBatchManagementTest {
             assertThatThrownBy(() -> salesService.adjustFinishedGoodsQuantity(FACTORY_ID, BATCH_ID, req, OPERATOR_ID))
                     .isInstanceOf(BusinessException.class)
                     .extracting(e -> ((BusinessException) e).getCode())
-                    .isEqualTo(403);
+                    .isEqualTo(404);
         }
     }
 
@@ -359,15 +357,14 @@ class FinishedGoodsBatchManagementTest {
         }
 
         @Test
-        @DisplayName("跨工厂访问 → 403 (F12)")
-        void void_crossFactory_403() {
-            FinishedGoodsBatch batch = buildBatch(OTHER_FACTORY, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+        @DisplayName("跨工厂访问 → 404 (F12)")
+        void void_crossFactory_404() {
+            when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(BATCH_ID, FACTORY_ID)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> salesService.voidFinishedGoodsBatch(FACTORY_ID, BATCH_ID, OPERATOR_ID))
                     .isInstanceOf(BusinessException.class)
                     .extracting(e -> ((BusinessException) e).getCode())
-                    .isEqualTo(403);
+                    .isEqualTo(404);
         }
     }
 }
