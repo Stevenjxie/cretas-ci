@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from tests.analysis_cache_fixtures import configured_price_grant
 import asyncio
 import json
 import time
@@ -217,6 +218,9 @@ def test_analyze_metrics_keeps_the_refusal_message(upstream, monkeypatch):
         return {"success": False, "error": refusal, "insights": []}
 
     monkeypatch.setattr(insight.insight_generator, "generate_insights", refused)
+    # B149/B150: this route now asks the configured price check first; grant it so the
+    # refusal from the generator (not the hidden-tier projection) is what is asserted.
+    monkeypatch.setattr(insight, "can_view_insight_prices", configured_price_grant)
     resp = _post(asgi, "/api/insight/analyze-metrics", [{"metric": "销量", "value": 10}])
     body = resp.json()
     assert body["success"] is False
