@@ -1488,7 +1488,8 @@ public class FactoryRecallService {
 
     private boolean originalStockUnavailable(FinishedGoodsBatch source) {
         return FinishedGoodsBatch.Status.DEFECTIVE.equals(source.getStatus())
-                || (FinishedGoodsBatch.Status.DEPLETED.equals(source.getStatus())
+                || ((FinishedGoodsBatch.Status.DEPLETED.equals(source.getStatus())
+                    || FinishedGoodsBatch.Status.REVERSED.equals(source.getStatus()))
                 && physicalQuantity(source).signum() <= 0);
     }
 

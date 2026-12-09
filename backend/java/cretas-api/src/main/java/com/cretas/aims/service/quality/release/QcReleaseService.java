@@ -70,6 +70,7 @@ public class QcReleaseService {
     private FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
     public static final String CODE_NOT_PENDING = "QC_RELEASE_NOT_PENDING";
+    public static final String CODE_BLOCKED_BY_RECALL = "QC_RELEASE_BLOCKED_BY_RECALL";
     public static final String CODE_BLOCKED_BY_CCP = "QC_RELEASE_BLOCKED_BY_CCP_DEVIATION";
     public static final String CODE_INVALID = "QC_RELEASE_INVALID_REQUEST";
     private static final int CONCLUSION_MAX = 2000;
@@ -325,9 +326,14 @@ public class QcReleaseService {
             case QcReleaseRecord.TargetType.FINISHED_GOODS -> {
                 FinishedGoodsBatch f = finishedGoodsRepo.findByIdAndFactoryIdForUpdate(cmd.targetId(), factoryId)
                         .orElseThrow(() -> notFound("成品批次"));
-                if (!FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(f.getStatus())
-                        || (release && finishedGoodsRecallGuard.hasRecallRecord(f))) {
+                if (!FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(f.getStatus())) {
                     throw notPending("成品批次 " + f.getBatchNumber());
+                }
+                if (release && finishedGoodsRecallGuard.hasRecallRecord(f)) {
+                    throw new BusinessException(409, "成品批次 " + f.getBatchNumber() + " 关联召回，不能放行")
+                            .withCode(CODE_BLOCKED_BY_RECALL)
+                            .withHint("请到召回管理核对该批次的召回与处置记录")
+                            .withSeverity("BLOCKING");
                 }
                 if (release) {
                     assertNoOpenDeviation(openDeviations(factoryId, cmd.targetType(), null, null, f),
