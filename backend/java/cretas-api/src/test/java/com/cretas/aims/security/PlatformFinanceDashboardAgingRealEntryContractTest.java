@@ -1,107 +1,253 @@
 package com.cretas.aims.security;
 
+import com.cretas.aims.client.GoldFinanceClient;
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.controller.ReportController;
 import com.cretas.aims.controller.SmartBIDashboardController;
 import com.cretas.aims.controller.finance.ArApController;
+import com.cretas.aims.dto.smartbi.ChartConfig;
+import com.cretas.aims.dto.smartbi.DashboardResponse;
+import com.cretas.aims.dto.smartbi.RankingItem;
 import com.cretas.aims.entity.User;
-import com.cretas.aims.entity.enums.DataScope;
 import com.cretas.aims.entity.enums.ArApTransactionType;
 import com.cretas.aims.entity.enums.CounterpartyType;
+import com.cretas.aims.entity.enums.DataScope;
 import com.cretas.aims.entity.finance.ArApTransaction;
-import com.cretas.aims.entity.smartbi.SmartBiFinanceData;
-import com.cretas.aims.entity.smartbi.enums.RecordType;
-import com.cretas.aims.repository.*;
+import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.repository.FactoryRepository;
+import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.finance.ArApTransactionRepository;
-import com.cretas.aims.repository.smartbi.*;
-import com.cretas.aims.service.*;
+import com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository;
+import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.ReportService;
+import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.config.FactoryConfigService;
 import com.cretas.aims.service.finance.impl.ArApServiceImpl;
-import com.cretas.aims.service.smartbi.*;
-import com.cretas.aims.service.smartbi.chart.AdaptiveChartGenerator;
+import com.cretas.aims.service.inventory.OpeningInventoryService;
+import com.cretas.aims.service.report.ArApReportProjection;
+import com.cretas.aims.service.smartbi.DepartmentAnalysisService;
+import com.cretas.aims.service.smartbi.GoldDashboardBuilder;
+import com.cretas.aims.service.smartbi.InventoryHealthAnalysisService;
+import com.cretas.aims.service.smartbi.MetricCalculatorService;
+import com.cretas.aims.service.smartbi.ProcurementAnalysisService;
+import com.cretas.aims.service.smartbi.RecommendationService;
+import com.cretas.aims.service.smartbi.RegionAnalysisService;
+import com.cretas.aims.service.smartbi.SalesAnalysisService;
+import com.cretas.aims.service.smartbi.SmartBIService;
 import com.cretas.aims.service.smartbi.impl.FinanceAnalysisServiceImpl;
-import com.cretas.aims.client.GoldFinanceClient;
 import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
+/**
+ * B647 review r1: a platform token goes through the real JWT interceptor, the permission interceptor,
+ * the real controllers and the real {@link ArApAmountAccess} / ledger service.
+ * No response advice is installed here, so every withheld amount below is withheld by the ledger
+ * decision itself (the advice layer has its own guard in PlatformArApAmountMaskContractTest).
+ */
+@SuppressWarnings("deprecation")
 class PlatformFinanceDashboardAgingRealEntryContractTest {
-    @Test
-    void platformAgingIsMaskedWithSameRows() throws Exception { exercise(true); }
+    private static final String FACTORY = "F006";
+    private static final String AMOUNT = "123.45";
+    private static final List<String> AGING_AMOUNTS = List.of(
+            "current", "days1_30", "days31_60", "days61_90", "days91_120", "days120plus", "total");
+    private static final List<String> OVERVIEW_AMOUNTS = List.of(
+            "totalReceivable", "totalPayable", "netPosition", "overdueReceivable", "overduePayable", "customerPrepayments");
 
-    @Test
-    void platformDashboardShowsAgingAndOverdueAmounts() throws Exception { exercise(false); }
+    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    private MockMvc mvc;
+    private String platform;
+    private String finance;
 
-    private void exercise(boolean aging) throws Exception {
+    @BeforeEach
+    void setUp() {
         var users = mock(UserRepository.class);
         var permissions = mock(PermissionService.class);
-        var user = new User(); user.setId(42L); user.setFactoryId("F006"); user.setRoleCode("finance_manager"); user.setIsActive(true);
+        var user = new User();
+        user.setId(42L); user.setFactoryId(FACTORY); user.setRoleCode("finance_manager"); user.setIsActive(true);
         when(users.findById(42L)).thenReturn(Optional.of(user));
-        when(users.findByIdAndFactoryId(42L, "F006")).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(42L, FACTORY)).thenReturn(Optional.of(user));
         when(permissions.hasAnyPermission(eq(user), any(String[].class))).thenReturn(true);
         when(permissions.hasFreshFinanceRead(user)).thenReturn(true);
-        var scopes = mock(DataScopeResolver.class); var scope = mock(DataScopeContext.class);
-        when(scope.getScope()).thenReturn(DataScope.ALL); when(scopes.resolveForLedger(user)).thenReturn(scope);
-        var prices = new PriceVisibility(permissions);
-        var access = new ArApAmountAccess(prices, users, scopes);
+        var scopes = mock(DataScopeResolver.class);
+        var scope = mock(DataScopeContext.class);
+        when(scope.getScope()).thenReturn(DataScope.ALL);
+        when(scopes.resolveForLedger(user)).thenReturn(scope);
+        var access = new ArApAmountAccess(new PriceVisibility(permissions), users, scopes);
+
+        // The real ledger service over a stubbed repository: one open receivable of 123.45.
         var transactions = mock(ArApTransactionRepository.class);
-        var invoice = new ArApTransaction(); invoice.setId("a"); invoice.setFactoryId("F006");
-        invoice.setTransactionType(ArApTransactionType.AR_INVOICE); invoice.setCounterpartyType(CounterpartyType.CUSTOMER);
-        invoice.setCounterpartyId("c"); invoice.setCounterpartyName("customer"); invoice.setAmount(new BigDecimal("123.45"));
-        invoice.setOutstandingAmount(new BigDecimal("123.45"));
-        when(transactions.findOverdueReceivables(eq("F006"), any())).thenReturn(List.of(invoice));
+        var invoice = new ArApTransaction();
+        invoice.setId("ar-1"); invoice.setFactoryId(FACTORY);
+        invoice.setTransactionType(ArApTransactionType.AR_INVOICE);
+        invoice.setCounterpartyType(CounterpartyType.CUSTOMER);
+        invoice.setCounterpartyId("customer-1"); invoice.setCounterpartyName("customer one");
+        invoice.setAmount(new BigDecimal(AMOUNT)); invoice.setOutstandingAmount(new BigDecimal(AMOUNT));
+        invoice.setDueDate(LocalDate.now().minusDays(15));
+        when(transactions.findOverdueReceivables(eq(FACTORY), any())).thenReturn(List.of(invoice));
+        when(transactions.sumReceivables(FACTORY)).thenReturn(new BigDecimal(AMOUNT));
+        when(transactions.sumPayables(FACTORY)).thenReturn(new BigDecimal(AMOUNT));
+        List<Object[]> byType = new java.util.ArrayList<>();
+        byType.add(new Object[]{ArApTransactionType.AR_INVOICE, 1L, new BigDecimal(AMOUNT)});
+        when(transactions.statisticsByType(FACTORY)).thenReturn(byType);
         var ledger = new ArApServiceImpl(transactions, mock(CustomerRepository.class), mock(SupplierRepository.class));
         ReflectionTestUtils.setField(ledger, "amountAccess", access);
-        var json = new ObjectMapper().findAndRegisterModules();
-        var ar = new ArApController(ledger, json, mock(MobileService.class), mock(FactoryConfigService.class), mock(com.cretas.aims.service.inventory.OpeningInventoryService.class));
-        ReflectionTestUtils.setField(ar, "amountAccess", access);
+        var arAp = new ArApController(ledger, json, mock(MobileService.class),
+                mock(FactoryConfigService.class), mock(OpeningInventoryService.class));
+        ReflectionTestUtils.setField(arAp, "amountAccess", access);
 
-        var financeRows = mock(SmartBiFinanceDataRepository.class);
-        var row = new SmartBiFinanceData(); row.setRecordType(RecordType.AR); row.setCustomerName("customer");
-        row.setReceivableAmount(new BigDecimal("123.45")); row.setAgingDays(45); row.setRecordDate(LocalDate.now());
-        when(financeRows.findByFactoryIdAndRecordTypeAndRecordDateBetween(eq("F006"), any(), any(), any()))
-                .thenAnswer(c -> c.getArgument(1) == RecordType.AR ? List.of(row) : List.of());
-        var finance = new FinanceAnalysisServiceImpl(financeRows, mock(SmartBiSalesDataRepository.class), mock(MetricCalculatorService.class), mock(GoldFinanceClient.class), mock(GoldDashboardBuilder.class));
-        ReflectionTestUtils.setField(finance, "arApAmounts", access);
-        var dashboard = new SmartBIDashboardController(mock(SalesAnalysisService.class), mock(DepartmentAnalysisService.class), mock(RegionAnalysisService.class), finance,
-                mock(InventoryHealthAnalysisService.class), mock(ProcurementAnalysisService.class), mock(RecommendationService.class), null,
-                mock(AdaptiveChartGenerator.class), mock(DynamicAnalysisService.class));
+        // The real finance overview gate; only the SmartBI data readers behind it are stubbed.
+        var financeAnalysis = spy(new FinanceAnalysisServiceImpl(mock(SmartBiFinanceDataRepository.class),
+                mock(SmartBiSalesDataRepository.class), mock(MetricCalculatorService.class),
+                mock(GoldFinanceClient.class), mock(GoldDashboardBuilder.class)));
+        ReflectionTestUtils.setField(financeAnalysis, "arApAmounts", access);
+        doReturn(List.of()).when(financeAnalysis).getProfitMetrics(anyString(), any(), any());
+        doReturn(List.of()).when(financeAnalysis).getReceivableMetrics(anyString(), any());
+        doReturn(ChartConfig.builder().title("profit_trend").build())
+                .when(financeAnalysis).getProfitTrendChart(anyString(), any(), any(), any());
+        doReturn(ChartConfig.builder().title("cost_structure").build())
+                .when(financeAnalysis).getCostStructureChart(anyString(), any(), any());
+        Map<String, Object> bucket = new LinkedHashMap<>();
+        bucket.put("agingBucket", "31-60"); bucket.put("amount", new BigDecimal(AMOUNT));
+        doReturn(ChartConfig.builder().title("receivable_aging").data(List.of(bucket)).build())
+                .when(financeAnalysis).getReceivableAgingChart(anyString(), any());
+        doReturn(List.of(RankingItem.builder().rank(1).name("customer one").value(new BigDecimal(AMOUNT)).build()))
+                .when(financeAnalysis).getOverdueCustomerRanking(anyString(), any());
+        var smartBi = mock(SmartBIService.class);
+        when(smartBi.getExecutiveDashboard(eq(FACTORY), anyString())).thenReturn(DashboardResponse.builder().build());
+        var dashboard = new SmartBIDashboardController(mock(SalesAnalysisService.class),
+                mock(DepartmentAnalysisService.class), mock(RegionAnalysisService.class), financeAnalysis,
+                mock(InventoryHealthAnalysisService.class), mock(ProcurementAnalysisService.class),
+                mock(RecommendationService.class), smartBi, null, null);
         ReflectionTestUtils.setField(dashboard, "arApAmounts", access);
-        var jwt = new JwtUtil(); ReflectionTestUtils.setField(jwt, "secret", "test-only-signing-key-for-finance-dashboard-contract"); ReflectionTestUtils.setField(jwt, "expiration", 3600000L);
-        var auth = new JwtAuthInterceptor(); ReflectionTestUtils.setField(auth, "jwtUtil", jwt);
+
+        // Report exit, same access object and same ledger: the dashboard exception must not reach it.
+        var projection = new ArApReportProjection(access, ledger);
+        var reports = mock(ReportService.class);
+        when(reports.getFinanceReport(eq(FACTORY), any(), any())).thenAnswer(call -> {
+            Map<String, Object> report = new LinkedHashMap<>();
+            report.put("reportMarker", "served");
+            projection.appendTo(report, FACTORY);
+            return report;
+        });
+
+        var jwt = new JwtUtil();
+        ReflectionTestUtils.setField(jwt, "secret", "test-only-signing-key-for-finance-dashboard-contract");
+        ReflectionTestUtils.setField(jwt, "expiration", 3600000L);
+        var auth = new JwtAuthInterceptor();
+        ReflectionTestUtils.setField(auth, "jwtUtil", jwt);
         ReflectionTestUtils.setField(auth, "tokenBlacklistService", mock(TokenBlacklistService.class));
-        ReflectionTestUtils.setField(auth, "factoryRepository", mock(FactoryRepository.class)); ReflectionTestUtils.setField(auth, "userRepository", users);
-        var advice = new PriceFieldResponseAdvice(); ReflectionTestUtils.setField(advice, "permissionService", permissions);
-        ReflectionTestUtils.setField(advice, "userRepository", users); ReflectionTestUtils.setField(advice, "priceVisibility", prices);
-        var mvc = MockMvcBuilders.standaloneSetup(ar, dashboard).setControllerAdvice(advice)
+        ReflectionTestUtils.setField(auth, "factoryRepository", mock(FactoryRepository.class));
+        ReflectionTestUtils.setField(auth, "userRepository", users);
+        mvc = MockMvcBuilders.standaloneSetup(arAp, dashboard, new ReportController(reports, null, null, null, null))
                 .addInterceptors(auth, new PermissionInterceptor(permissions, users, json)).build();
-        String platform = jwt.generatePlatformToken(42L, "platform", "platform_admin");
-        String factory = jwt.generateToken(42L, "F006", "finance", "finance_manager");
-        if (aging) {
-        var factoryAging = mvc.perform(get("/api/mobile/F006/finance/aging?counterpartyType=CUSTOMER").header("Authorization", "Bearer " + factory)).andReturn().getResponse();
-        var platformAging = mvc.perform(get("/api/mobile/F006/finance/aging?counterpartyType=CUSTOMER").header("Authorization", "Bearer " + platform)).andReturn().getResponse();
-        assertThat(factoryAging.getStatus()).isEqualTo(200); assertThat(platformAging.getStatus()).isEqualTo(200);
-        var visible = json.readTree(factoryAging.getContentAsString()).path("data");
-        var masked = json.readTree(platformAging.getContentAsString()).path("data");
-        assertThat(visible.size()).isEqualTo(1); assertThat(masked.size()).isEqualTo(visible.size());
-        assertThat(visible.get(0).path("total").decimalValue()).isEqualByComparingTo("123.45");
-        assertThat(masked.get(0).path("total").isNull()).isTrue(); assertThat(masked.get(0).path("arApAmountNotice").asText()).isNotBlank();
-        return;
+        platform = jwt.generatePlatformToken(42L, "platform", "platform_admin");
+        finance = jwt.generateToken(42L, FACTORY, "finance", "finance_manager");
+    }
+
+    @Test
+    void platformAgingReturnsFactoryFinanceRowsWithAmountsWithheld() throws Exception {
+        JsonNode visible = data("finance/aging?counterpartyType=CUSTOMER", finance);
+        assertThat(visible).hasSize(1);
+        assertThat(visible.at("/0/total").decimalValue()).isEqualByComparingTo(AMOUNT);
+        assertThat(visible.at("/0/days1_30").decimalValue()).isEqualByComparingTo(AMOUNT);
+        assertThat(visible.get(0).has("arApAmountNotice")).isFalse();
+
+        var response = mvc.perform(get("/api/mobile/F006/finance/aging?counterpartyType=CUSTOMER")
+                .header("Authorization", "Bearer " + platform)).andReturn().getResponse();
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(response.getStatus()).as(body).isEqualTo(200);
+        JsonNode masked = json.readTree(body).path("data");
+        assertThat(masked.size()).as("platform gets the rows factory finance gets: %s", body).isEqualTo(visible.size());
+        assertThat(masked.at("/0/counterpartyId").asText()).isEqualTo(visible.at("/0/counterpartyId").asText())
+                .isEqualTo("customer-1");
+        for (String key : AGING_AMOUNTS) {
+            JsonNode value = masked.get(0).path(key);
+            assertThat(value.isNull() || value.isMissingNode()).as("platform aging %s must be withheld: %s", key, body).isTrue();
         }
-        var response = mvc.perform(get("/api/mobile/F006/smart-bi/dashboard").header("Authorization", "Bearer " + platform)).andReturn().getResponse();
-        assertThat(response.getStatus()).isEqualTo(200);
-        var result = json.readTree(response.getContentAsString()).path("data").path("finance");
-        assertThat(result.path("charts").path("应收账款账龄分布").path("data").toString()).contains("123.45");
-        assertThat(result.path("rankings").path("overdue_customers").get(0).path("value").decimalValue()).isEqualByComparingTo("123.45");
+        assertThat(body).doesNotContain(AMOUNT);
+        assertThat(masked.at("/0/arApAmountNotice").asText()).isEqualTo(ArApAmountAccess.deniedMessage()).isNotBlank();
+    }
+
+    @Test
+    void platformOverviewKeepsCountsAndWithholdsAmountsWithoutTheResponseAdvice() throws Exception {
+        JsonNode visible = data("finance/overview", finance);
+        assertThat(visible.path("totalReceivable").decimalValue()).isEqualByComparingTo(AMOUNT);
+        assertThat(visible.at("/transactionsByType/0/amount").decimalValue()).isEqualByComparingTo(AMOUNT);
+        assertThat(visible.path("overdueARCount").asLong()).isEqualTo(1);
+
+        var response = mvc.perform(get("/api/mobile/F006/finance/overview")
+                .header("Authorization", "Bearer " + platform)).andReturn().getResponse();
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(response.getStatus()).as(body).isEqualTo(200);
+        JsonNode masked = json.readTree(body).path("data");
+        assertThat(masked.path("overdueARCount").asLong()).as("counts stay: %s", body).isEqualTo(1);
+        assertThat(masked.path("ledgerEntryCount").asLong()).isEqualTo(1);
+        assertThat(masked.path("transactionsByType").size()).isEqualTo(visible.path("transactionsByType").size()).isEqualTo(1);
+        assertThat(masked.at("/transactionsByType/0/count").asLong()).isEqualTo(1);
+        for (String key : OVERVIEW_AMOUNTS) {
+            JsonNode value = masked.path(key);
+            assertThat(value.isNull() || value.isMissingNode()).as("platform overview %s must be withheld: %s", key, body).isTrue();
+        }
+        assertThat(body).doesNotContain(AMOUNT);
+        assertThat(masked.path("arApAmountNotice").asText()).isEqualTo(ArApAmountAccess.deniedMessage()).isNotBlank();
+    }
+
+    @Test
+    void platformDashboardKeepsReceivableAgingAndOverdueRankingWhileReportStaysMasked() throws Exception {
+        for (String token : List.of(finance, platform)) {
+            JsonNode section = data("smart-bi/dashboard", token).path("finance");
+            String who = token.equals(platform) ? "platform" : "factory finance";
+            assertThat(section.at("/charts/receivable_aging/data/0/amount").decimalValue())
+                    .as("%s dashboard receivable aging chart: %s", who, section).isEqualByComparingTo(AMOUNT);
+            assertThat(section.at("/rankings/overdue_customers/0/value").decimalValue())
+                    .as("%s dashboard overdue customer ranking: %s", who, section).isEqualByComparingTo(AMOUNT);
+            JsonNode notice = section.path("arApAmountNotice");
+            assertThat(notice.isNull() || notice.isMissingNode()).as("%s dashboard carries no denial notice", who).isTrue();
+        }
+        // Same platform token, same access object, right after the dashboard call: reports stay masked.
+        JsonNode report = data("reports/finance", platform);
+        assertThat(report.path("reportMarker").asText()).isEqualTo("served");
+        assertThat(report.has("accountsReceivable")).isFalse();
+        assertThat(report.has("accountsPayable")).isFalse();
+        assertThat(report.toString()).doesNotContain(AMOUNT);
+        assertThat(report.path(ArApReportProjection.NOTICE).asText()).isNotBlank();
+        // Positive control for that exit: factory finance reads the amount through the same route.
+        assertThat(data("reports/finance", finance).path("accountsReceivable").decimalValue()).isEqualByComparingTo(AMOUNT);
+    }
+
+    private JsonNode data(String path, String token) throws Exception {
+        var response = mvc.perform(get("/api/mobile/F006/" + path).header("Authorization", "Bearer " + token))
+                .andReturn().getResponse();
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(response.getStatus()).as(body).isEqualTo(200);
+        return json.readTree(body).path("data");
     }
 }
