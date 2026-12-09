@@ -2067,7 +2067,7 @@
   "common.factoryChat.sourceChanged": "La fonte dati è cambiata. Ripeti la domanda.",
   "common.factoryChat.newSession": "È iniziata una nuova sessione di analisi.",
   "common.factoryChat.title": "Analisi AI di fabbrica",
-  "common.factoryChat.help": "Fai domande su date, prodotti, operazioni o unità di misura.",
+  "common.factoryChat.help": "Fai una domanda su una data, un prodotto, una fase di produzione o un’unità di misura.",
   "common.factoryChat.newAnalysis": "Nuova analisi",
   "common.factoryChat.clarifyProduct": "Seleziona un prodotto nell’elenco, poi seleziona Riprova con questo prodotto.",
   "common.factoryChat.clarifyPeriod": "Inserisci un periodo valido come indicato sopra, poi ripeti la domanda.",

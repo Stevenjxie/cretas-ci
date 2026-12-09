@@ -2067,7 +2067,7 @@
   "common.factoryChat.sourceChanged": "The data source has changed. Ask your question again.",
   "common.factoryChat.newSession": "A new analysis session has started.",
   "common.factoryChat.title": "Factory AI analysis",
-  "common.factoryChat.help": "Ask about dates, products, operations or units of measure.",
+  "common.factoryChat.help": "Ask about a date, product, production step or unit of measure.",
   "common.factoryChat.newAnalysis": "New analysis",
   "common.factoryChat.clarifyProduct": "Select a product in the searchable list, then select Retry with this product.",
   "common.factoryChat.clarifyPeriod": "Enter a valid period as requested above, then ask again.",
