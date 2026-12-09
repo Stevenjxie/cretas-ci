@@ -2,6 +2,17 @@ import request from '@/api/request';
 import type { ApiResponse } from '@/types/api';
 import type { FactoryChartPeriodType, FactoryChartSource, FactoryRecommendation, FactorySourceError, FactoryJointUploads } from './factory-charts';
 
+/** A dated production chart point. The server re-reads the matching Blacklake rows. */
+export interface FactoryAnalysisPointFocus {
+  metric: 'good' | 'defect_rate';
+  date: string;
+  process: string;
+  unit: string;
+  value: number;
+  comparisonStart?: string;
+  comparisonEnd?: string;
+}
+
 /** Fixed public request for the authenticated factory conversation endpoint. */
 export interface FactoryAnalysisRequest {
   question: string;
@@ -15,6 +26,7 @@ export interface FactoryAnalysisRequest {
   endMonth?: number;
   analysisSubject?: string | null;
   contextId?: string;
+  pointFocus?: FactoryAnalysisPointFocus;
 }
 
 export interface FactoryAnalysisCatalogItem {

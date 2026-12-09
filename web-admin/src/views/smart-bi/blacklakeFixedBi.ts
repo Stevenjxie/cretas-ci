@@ -1,6 +1,7 @@
 import type {
   ExternalCostAlert, ExternalCostData, ExternalMaterialIssue, ExternalProductionData, ExternalProductionRow, ExternalWorkOrderCost,
 } from '@/api/smartbi/factoryGold';
+import type { FactoryAnalysisPointFocus } from '@/api/smartbi/factory-analysis';
 import type { ChartPoint, DrillTable } from './chartFocus';
 
 import { localeNumber } from '@/i18n/format';
@@ -59,6 +60,7 @@ export interface FixedChart {
   finding: string;
   /** Underlying rows of one point (B529 drill-down); absent when the chart has no row-level source. */
   drill?: (point: Point) => DrillTable;
+  pointMetric?: Pick<FactoryAnalysisPointFocus, 'metric' | 'process' | 'unit'>;
 }
 
 /** Entry errors the cost endpoint flags (B531); none when the viewer cannot see cost. */
@@ -230,6 +232,7 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
         for (const unit of units) {
           charts.push(...chart({ key: `${metric}-${unit}`, title: bi(byDate ? 'chart.finished' : 'chart.products'),
             unit, basis, kind: byDate ? 'line' : 'bar', points: grouped(finished(rows, unit), key, row => row.goodQty),
+            pointMetric: byDate ? { metric: 'good', process: finishedStage, unit } : undefined,
             drill: productionDrill(finished(rows, unit), key) },
           grouped(finished(prior, unit), key, row => row.goodQty)));
         }
@@ -261,6 +264,7 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
           const top = defects.reduce<ExternalProductionRow | null>((max, row) => !max || row.defectQty > max.defectQty ? row : max, null);
           const title = bi('chart.quality', { process: processName, unit });
           charts.push(...chart({ key: `quality-${key}`, title, unit: '%', kind: 'line', points: dailyRates(selected),
+            pointMetric: { metric: 'defect_rate', process: processName, unit },
             basis: bi('chart.qualityBasis'), drill: productionDrill(selected, row => row.reportDate) },
           dailyRates(previousRows), { current: currentRate, previous: rate(previousRows) }));
           if (top) notices.push(bi('chart.qualityNotice', {
@@ -281,6 +285,7 @@ export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, pre
             const trend = (data: ExternalProductionRow[]) => grouped(
               data.filter(row => row.unit === unit && row.processName === process), row => row.reportDate, row => row.goodQty);
             charts.push(...chart({ key: `stage-${JSON.stringify([process, unit])}`, title: bi('chart.stage', { process }), unit, kind: 'line',
+              pointMetric: { metric: 'good', process, unit },
               points: trend(rows), basis: bi('chart.stageBasis'),
               drill: productionDrill(rows.filter(row => row.unit === unit && row.processName === process), row => row.reportDate) },
             trend(prior), { current: point.value, previous: before.get(process) ?? null }));

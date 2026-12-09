@@ -76,7 +76,10 @@ function focusOf(): ChartFocus | null {
 function explain() {
   const focus = focusOf();
   if (!focus || !askAi) return;
-  askAi({ focus, question: t('common.blacklakeFixed.drill.question', {
+  const date = focusPoint.value?.key;
+  const metric = props.chart.pointMetric;
+  askAi({ focus, pointFocus: metric && date ? { ...metric, date, value: focus.value } : undefined,
+    question: t('common.blacklakeFixed.drill.question', {
     title: focus.chartTitle, label: focus.label, value: formatBiValue(focus.value, focus.unit).trim(),
   }) });
 }
