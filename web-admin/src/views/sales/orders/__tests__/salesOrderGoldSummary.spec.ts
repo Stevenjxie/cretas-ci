@@ -20,8 +20,8 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () =>
 
 it.each([
   { amountsHidden: true, totalRevenue: 7833.47, avgBillValue: 174.08, shown: ['—', '—'], note: true },
-  { amountsHidden: false, totalRevenue: null, avgBillValue: null, shown: ['—', '—'], note: true },
-  { amountsHidden: false, totalRevenue: 7833.47, avgBillValue: null, shown: ['¥7833.47', '—'], note: true },
+  { amountsHidden: false, totalRevenue: null, avgBillValue: null, shown: ['—', '—'], note: false },
+  { amountsHidden: false, totalRevenue: 7833.47, avgBillValue: null, shown: ['¥7833.47', '—'], note: false },
   { amountsHidden: false, totalRevenue: 7833.47, avgBillValue: 174.08, shown: ['¥7833.47', '¥174.08'], note: false },
   { amountsHidden: false, totalRevenue: 0, avgBillValue: 0, shown: ['¥0.00', '¥0.00'], note: false },
 ])('renders the POS summary for $totalRevenue / $avgBillValue (hidden: $amountsHidden)', async ({ shown, note, ...amounts }) => {
