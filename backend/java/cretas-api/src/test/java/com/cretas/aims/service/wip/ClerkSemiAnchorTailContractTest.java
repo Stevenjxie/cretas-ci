@@ -175,6 +175,10 @@ class ClerkSemiAnchorTailContractTest {
         String anchor = com.cretas.aims.service.production.SettlementSemiStockingService.anchor(id, "abcdef12-1234-1234-1234-123456789abc", 0);
         assertThat(ClerkSemiAnchors.owner(repo, "F", anchor).planId()).isEqualTo(id);
         assertThat(ClerkSemiAnchors.matchesCurrentAnchor(anchor, id)).isTrue();
+        var guard = new com.cretas.aims.service.processentry.IntermediateOwnershipGuard(repo,
+                mock(com.cretas.aims.repository.ProductionBatchRepository.class),
+                mock(com.cretas.aims.repository.CustomerRepository.class));
+        assertThat(guard.ofClerkAnchor("F", anchor)).isNotNull();
     }
 
     @Test void insufficientOwnedLegacyBalanceCannotBeRecordedAsFullDeduction() {
