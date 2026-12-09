@@ -92,10 +92,53 @@ function workdeskIntentReadBodyMatches(body) {
   return true;
 }
 
+function isoDateTimestamp(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.length !== 10) return NaN;
+  const timestamp = Date.parse(value);
+  return value.startsWith('0000') || !Number.isFinite(timestamp)
+    || new Date(timestamp).toISOString().slice(0, 10) !== value ? NaN : timestamp;
+}
+
+function pointFocusValueMatches(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return false;
+  const text = String(value).trim();
+  const decimal = /^[+-]?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!decimal || !(decimal[1] || decimal[2]) || !Number.isFinite(Number(text))) return false;
+  const fraction = decimal[2] || '';
+  const coefficient = (decimal[1] + fraction).replace(/^0+/, '');
+  const significant = coefficient.replace(/0+$/, '');
+  const exponent = Number(decimal[3] || 0);
+  if (!Number.isSafeInteger(exponent)) return false;
+  if (!significant) return true;
+  // Count decimal positions without rounding the wire value to a JS number.
+  const scale = fraction.length - exponent - (coefficient.length - significant.length);
+  return Math.max(significant.length, scale, significant.length - scale) <= 24;
+}
+
+function factoryAnalysisPointFocusMatches(point) {
+  if (!isRecord(point)) return false;
+  const required = ['metric', 'date', 'process', 'unit', 'value'];
+  const allowed = [...required, 'comparisonStart', 'comparisonEnd'];
+  if (!required.every(key => Object.hasOwn(point, key)) || Object.keys(point).some(key => !allowed.includes(key))) return false;
+  if (!['good', 'defect_rate'].includes(point.metric)) return false;
+  if (typeof point.process !== 'string' || !point.process.trim() || point.process.length > 200
+    || typeof point.unit !== 'string' || !point.unit.trim() || point.unit.length > 40
+    || !pointFocusValueMatches(point.value)) return false;
+  const day = isoDateTimestamp(point.date);
+  if (!Number.isFinite(day) || point.date < '2000-01-01' || point.date > '2100-12-31') return false;
+  if (!Object.hasOwn(point, 'comparisonStart') && !Object.hasOwn(point, 'comparisonEnd')) return true;
+  const start = isoDateTimestamp(point.comparisonStart);
+  const end = isoDateTimestamp(point.comparisonEnd);
+  return start <= day && day <= end && end - start < 366 * 86_400_000;
+}
+
 function factoryAnalysisBodyMatches(body) {
   if (!body || typeof body !== 'object' || typeof body.question !== 'string'
     || !body.question.trim() || body.question.length > 1000) return false;
   const keys = Object.keys(body).sort();
+  if (keys.length === 3 && keys[0] === 'pointFocus' && keys[1] === 'question' && keys[2] === 'source') {
+    return body.source === 'business' && factoryAnalysisPointFocusMatches(body.pointFocus);
+  }
   const followupKeys = ['contextId', 'question'];
   if (keys.length === followupKeys.length && keys.every((key, index) => key === followupKeys[index])) {
     return typeof body.contextId === 'string' && body.contextId.length > 0 && body.contextId.length <= 128;
