@@ -148,6 +148,120 @@ def test_factory_jwt_never_gets_cross_tenant_scope(probe_client):
 
 
 # --------------------------------------------------------------------------
+# Always-on: drive the REAL checkout listener through a real SQLAlchemy pool
+# with a fake DBAPI connection (B655 review F2/F3). The expected statement is a
+# literal here on purpose: reading connection._SET_TENANT_SQL would let a
+# misspelt GUC name or is_local=true pass unnoticed.
+# --------------------------------------------------------------------------
+EXPECTED_SET_SQL = "SELECT set_config('app.factory_id', %s, false)"
+
+
+class _FakeCursor:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, sql, params=None):
+        self.conn.calls.append(("execute", sql, tuple(params) if params is not None else None))
+        # Model PostgreSQL: a session-level set_config inside an open
+        # transaction is only kept if that transaction commits.
+        if sql == EXPECTED_SET_SQL:
+            self.conn.pending_guc = params[0]
+
+    def close(self):
+        self.conn.calls.append(("cursor_close",))
+
+
+class _FakeDbapiConnection:
+    def __init__(self):
+        self.calls = []
+        self.committed_guc = None
+        self.pending_guc = None
+
+    def cursor(self):
+        return _FakeCursor(self)
+
+    def commit(self):
+        self.calls.append(("commit",))
+        if self.pending_guc is not None:
+            self.committed_guc, self.pending_guc = self.pending_guc, None
+
+    def rollback(self):
+        self.calls.append(("rollback",))
+        self.pending_guc = None
+
+    def close(self):
+        self.calls.append(("close",))
+
+    @property
+    def visible_guc(self):
+        return self.pending_guc if self.pending_guc is not None else self.committed_guc
+
+
+@pytest.fixture
+def fake_pool():
+    """A real QueuePool (size 1) whose checkout listener is installed by the production installer."""
+    from sqlalchemy.pool import QueuePool
+
+    from smartbi.database import connection
+
+    raw = _FakeDbapiConnection()
+    pool = QueuePool(lambda: raw, pool_size=1, max_overflow=0)
+    connection.install_tenant_guc_hook(pool)
+    yield pool, raw
+    pool.dispose()
+
+
+def _set_calls(raw):
+    return [c for c in raw.calls if c[0] in ("execute", "commit")]
+
+
+def test_fake_checkout_sets_exact_guc_statement_and_commits(fake_pool):
+    pool, raw = fake_pool
+    with request_tenant(FA):
+        proxied = pool.connect()
+    try:
+        assert _set_calls(raw) == [("execute", EXPECTED_SET_SQL, (FA,)), ("commit",)]
+        assert raw.committed_guc == FA
+    finally:
+        proxied.close()
+
+
+def test_fake_scope_sets_empty_string_and_commits(fake_pool):
+    pool, raw = fake_pool
+    with request_tenant("PLATFORM"), cross_tenant_scope("fake pool scope"):
+        proxied = pool.connect()
+    try:
+        assert _set_calls(raw) == [("execute", EXPECTED_SET_SQL, ("",)), ("commit",)]
+        assert raw.committed_guc == ""
+    finally:
+        proxied.close()
+
+
+@pytest.mark.parametrize("ctx", NON_FACTORY_CONTEXTS)
+def test_fake_no_context_raises_before_any_statement(fake_pool, ctx):
+    pool, raw = fake_pool
+    with request_tenant(ctx):
+        with pytest.raises(TenantContextMissingError):
+            pool.connect()
+    assert not [c for c in raw.calls if c[0] == "execute"]
+
+
+def test_fake_rollback_on_same_connection_keeps_current_tenant(fake_pool):
+    """F3: two checkouts of one physical connection; a ROLLBACK during the second must not revert to the first."""
+    pool, raw = fake_pool
+    with request_tenant(FA):
+        pool.connect().close()
+    with request_tenant(FB):
+        proxied = pool.connect()
+    try:
+        raw.rollback()  # the very DBAPI connection the proxy wraps
+        assert raw.visible_guc == FB
+        assert _set_calls(raw)[-2:] == [("execute", EXPECTED_SET_SQL, (FB,)), ("commit",)]
+    finally:
+        proxied.close()
+
+
+# --------------------------------------------------------------------------
 # Real PostgreSQL contracts
 # --------------------------------------------------------------------------
 
@@ -305,6 +419,21 @@ def test_pg_no_leak_between_checkouts_on_same_pooled_connection(rls_table):
             s.rollback()
             guc = s.execute(text("SELECT current_setting('app.factory_id', true)")).scalar()
             rows = sorted(r[0] for r in s.execute(text(f"SELECT factory_id FROM {table}")))
+        assert (guc, rows) == (FB, [FB])
+
+        # F3: ROLLBACK on the SAME checked-out connection (engine.connect keeps
+        # the DBAPI connection across the rollback, unlike a Session).
+        with request_tenant(FA):
+            _read(engine, table)
+        with request_tenant(FB), engine.connect() as conn:
+            pid_before = conn.execute(text("SELECT pg_backend_pid()")).scalar()
+            trans = conn.begin() if not conn.in_transaction() else conn.get_transaction()
+            conn.execute(text("SELECT 1"))
+            trans.rollback()
+            guc = conn.execute(text("SELECT current_setting('app.factory_id', true)")).scalar()
+            pid_after = conn.execute(text("SELECT pg_backend_pid()")).scalar()
+            rows = sorted(r[0] for r in conn.execute(text(f"SELECT factory_id FROM {table}")))
+        assert pid_before == pid_after == pid_a
         assert (guc, rows) == (FB, [FB])
 
         # A following request with no factory must fail, not inherit B.
