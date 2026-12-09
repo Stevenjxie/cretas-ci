@@ -8,15 +8,53 @@ import logging
 from contextlib import contextmanager
 from typing import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import QueuePool
 
 from config import get_settings
+from smartbi.tenant_ctx import cross_tenant_scope, resolve_sqlalchemy_tenant
 
 logger = logging.getLogger(__name__)
 
 settings = get_settings()
+
+# ==========================================
+# Tenant GUC hook (B655 step 1)
+# ==========================================
+# Every checkout from the smartbi pool sets app.factory_id from the request's
+# tenant context (smartbi.tenant_ctx), session-scoped and committed, so the
+# value a pooled connection carries is always the current borrower's, never
+# the previous request's. No real factory and no cross_tenant_scope -> the
+# checkout raises TenantContextMissingError instead of running with an unset
+# GUC (which the NULL/'' branch of the RLS policies would let through).
+# cretas_engine below is deliberately NOT hooked: no cretas_db policy reads
+# app.factory_id (and the cretas asyncpg pool does not set it either).
+_SET_TENANT_SQL = "SELECT set_config('app.factory_id', %s, false)"
+
+
+def _apply_tenant_on_checkout(dbapi_connection, connection_record, connection_proxy):
+    value = resolve_sqlalchemy_tenant()
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute(_SET_TENANT_SQL, (value,))
+    finally:
+        cursor.close()
+    # Commit so a later ROLLBACK inside this checkout cannot revert the GUC to
+    # whatever the previous borrower left on the physical connection.
+    dbapi_connection.commit()
+
+
+def install_tenant_guc_hook(target_engine) -> None:
+    event.listen(target_engine, "checkout", _apply_tenant_on_checkout)
+
+
+def _create_smartbi_engine(url, **kwargs):
+    """smartbi DB engine with the tenant GUC hook installed."""
+    new_engine = create_engine(url, **kwargs)
+    install_tenant_guc_hook(new_engine)
+    return new_engine
+
 
 # Create engine only if PostgreSQL is enabled
 engine = None
@@ -24,7 +62,7 @@ SessionLocal = None
 
 if settings.postgres_enabled:
     try:
-        engine = create_engine(
+        engine = _create_smartbi_engine(
             settings.postgres_url,
             poolclass=QueuePool,
             # Multi-worker safe pool sizing — see PR-1 spike
@@ -180,8 +218,9 @@ def test_connection() -> bool:
         return False
 
     try:
-        with get_db_context() as db:
-            db.execute(text("SELECT 1"))
+        with cross_tenant_scope("PostgreSQL health check (SELECT 1), not tied to a factory"):
+            with get_db_context() as db:
+                db.execute(text("SELECT 1"))
         return True
     except Exception as e:
         logger.error(f"PostgreSQL connection test failed: {e}")
