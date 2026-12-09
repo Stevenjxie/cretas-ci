@@ -242,6 +242,13 @@ public class SseStreamingService {
     @Autowired(required = false)
     private com.cretas.aims.ai.kbanswer.KbAnswerPath kbAnswerPath;
 
+    /**
+     * 读工具新路径 (大模型 + 工具调用, ARCH-LLM-TOOLS-P2), 开关 ai.llm-path.read-tools (工厂 × 入口, 默认 off);
+     * 缺席 (裸构造的单测) 或开关关时只走旧意图管线。
+     */
+    @Autowired(required = false)
+    private ReadToolPath readToolPath;
+
     @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-abstain:on}")
     private String kbAbstain = "on";
 
@@ -795,6 +802,20 @@ public class SseStreamingService {
             // 任务状态摘要 (白名单, 见 TaskStateSummary): 开关关 / 没有任务时为空。
             Map<String, Object> taskState = taskStateService != null && trustedFactoryActor
                     ? taskStateService.summary(factoryId, userId, request.getSessionId()) : Map.of();
+            // 3.9 读工具新路径 (ARCH-LLM-TOOLS-P2): 开关开时, 先让模型在「调用者有权限的首批读工具」里选一个并填参数。
+            //     选中 → 按绑定意图走与识别分支同一个执行入口 (意图权限 / 咨询页拦写 / 审批 / 业态门 / RBAC / 读权限闸 / 审计照旧);
+            //     其余 (转交、出错、超时、参数不合) → 什么都不发, 原样落到下面的旧识别。写操作因此仍由旧管线出确认卡。
+            //     这里没有任何句子规则: 条件都是结构性的 (开关、身份、没有在办任务、没有显式意图码 / 翻页 / 上传表)。
+            if (readToolPath != null && trustedFactoryActor && !factoryPackConstrained && verifiedUpload == null
+                    && negation == QueryPreprocessorService.NegationKind.NONE && !openTaskAtStart
+                    && taskState.isEmpty() && request.getPageAction() == null
+                    && (request.getIntentCode() == null || request.getIntentCode().isBlank())
+                    && !Boolean.TRUE.equals(request.getPreviewOnly())
+                    && streamReadToolPath(emitter, factoryId, request, userId, userRole, userInput, startTime,
+                            factoryPackRoute)) {
+                return;
+            }
+
             IntentMatchResult matchResult;
             try (UploadRecognitionScope uploadScope = verifiedUpload == null ? null
                     : UploadRecognitionScope.open(verifiedUpload)) {
@@ -1376,6 +1397,51 @@ public class SseStreamingService {
         if (value instanceof Number number) return number.intValue();
         try { return value == null ? fallback : Integer.parseInt(String.valueOf(value)); }
         catch (NumberFormatException ignored) { return fallback; }
+    }
+
+    /**
+     * 读工具新路径: 模型选中首批读工具时执行并返回 true; 否则不发任何事件、返回 false (调用方走旧识别)。
+     * 选择阶段的任何异常都按「没选中」处理 (fail closed 到旧管线); 执行阶段的失败由统一执行入口如实返回, 不回落重跑。
+     */
+    private boolean streamReadToolPath(SseEmitter emitter, String factoryId, IntentExecuteRequest request,
+                                       Long userId, String userRole, String userInput, long startTime,
+                                       FactoryCapabilityPackRoutingPolicy.Route factoryPackRoute)
+            throws IOException {
+        String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
+        ReadToolPath.Decision decision;
+        try {
+            if (!readToolPath.enabled(factoryId, entry)) {
+                return false;
+            }
+            decision = readToolPath.decide(factoryId, userId, userRole, entry, userInput, recentTurns(request));
+        } catch (RuntimeException failure) {
+            log.warn("[SSE] 读工具新路径选择失败, 回旧意图管线: {}", failure.getClass().getSimpleName());
+            return false;
+        }
+        if (decision == null || !decision.selected()) {
+            return false;
+        }
+        AIIntentConfig intent = decision.intent();
+        // 二次拦截 (与读权限闸的 shadow / enforce 模式无关): 可见性之后到执行之前再判一次, 判不过如实说没有权限。
+        if (readToolPath.denyBeforeExecute(decision.tool(), factoryId, userId, userRole, entry).isPresent()) {
+            streamNoPermission(emitter, intent, "您没有权限查看这项数据，没有执行查询。", startTime);
+            return true;
+        }
+        Map<String, Object> context = request.getContext() == null
+                ? new HashMap<>() : new HashMap<>(request.getContext());
+        context.putAll(decision.arguments());
+        request.setContext(context);
+        request.setModelSuppliedToolArguments(true);
+        IntentMatchResult matchResult = IntentMatchResult.builder()
+                .bestMatch(intent)
+                .confidence(1.0)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                .userInput(userInput)
+                .sessionId(request.getSessionId())
+                .build();
+        executeAndStreamResult(emitter, factoryId, request, intent, userId, userRole, startTime,
+                matchResult, factoryPackRoute, false);
+        return true;
     }
 
     /**

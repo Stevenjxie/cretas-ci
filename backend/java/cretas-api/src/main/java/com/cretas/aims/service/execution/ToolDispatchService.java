@@ -865,8 +865,10 @@ public class ToolDispatchService {
             List<String> requiredParams = parametersSchema != null ?
                     (List<String>) parametersSchema.get("required") : null;
 
+            // ARCH-LLM-TOOLS-P2 读工具新路径: 参数已由模型经工具 schema 填好 (在 context 里), 不再跑意图层抽参。
+            boolean modelSuppliedArguments = readTurn && request.isModelSuppliedToolArguments();
             Map<String, Object> ruleExtractedParams = new HashMap<>();
-            if (!boundConfirmation && requiredParams != null && !requiredParams.isEmpty()) {
+            if (!boundConfirmation && !modelSuppliedArguments && requiredParams != null && !requiredParams.isEmpty()) {
                 List<String> missingParams = requiredParams.stream()
                         .filter(p -> !params.containsKey(p) ||
                                      params.get(p) == null ||
@@ -892,7 +894,7 @@ public class ToolDispatchService {
                 boolean materialQuery = "material_batch_query".equals(tool.getToolName());
                 boolean previouslyBound = boundConfirmation || purchaseListReplay
                         || explicitLossWindow != null || datedBatch;
-                llmExtractedParams = !materialQuery && previouslyBound
+                llmExtractedParams = modelSuppliedArguments || (!materialQuery && previouslyBound)
                         ? new HashMap<>()
                         : new HashMap<>(extractParametersWithLLM(factoryId, userInputToUse, tool, params));
             } catch (StrictParameterExtractionException failure) {
