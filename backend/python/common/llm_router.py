@@ -3167,249 +3167,275 @@ async def _call_chain_attempts(
         else None
     )
 
-    for candidate_index, (account, model) in enumerate(slot_chain):
-        remaining = deadline - time.monotonic() if deadline is not None else None
-        if remaining is not None and remaining <= 0:
-            errors.append("chain: total_timeout")
-            break
-        if not model:
-            continue
-        if _LOCAL_27B_PAIR and (account, model) == _LOCAL_27B_PAIR and time.monotonic() - chain_started > _LOCAL_27B_MAX_ELAPSED_S:
-            logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
-            errors.append(f"{account}/{model}: skipped_27b_late")
-            continue
-        # ⛔ Unified billing-safety gate (allowlist ∧ ¬denylist ∧ ¬expired ∧ ¬stale).
-        # SAME helper in call_chain_stream so the two paths cannot drift. The router
-        # cannot detect a paid 200, so refusing non-ON / expired models here IS the
-        # billing guard.
-        _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
-        _refuse = _refuse or _refuse_reason(account, model)
-        if _refuse:
-            logger.error(
-                f"[llm_router] slot={slot.value} refusing {account}/{model} "
-                f"({_refuse}) — protecting billing"
-            )
-            errors.append(f"{account}/{model}: {_refuse}")
-            continue
-        cb_key = f"{account}/{model}"  # circuit-breaker per (account,model): one
-        # model's free-quota 403 must NOT skip other free models on same account
-
-        # Circuit breaker — skip this (account,model) if in cooldown after CB_THRESHOLD fails
-        if _cb_should_skip(cb_key):
-            logger.info(
-                f"[llm_router] slot={slot.value} skipping {account}/{model} "
-                f"(circuit breaker open, cooldown {CB_COOLDOWN}s)"
-            )
-            errors.append(f"{cb_key}: cb_open")
-            continue
-
-        # Quota-exhaustion skip — a model known free-quota-exhausted is skipped
-        # for QUOTA_SKIP_TTL instead of re-probed (and re-403'd) every request.
-        if _quota_should_skip(cb_key):
-            logger.info(
-                f"[llm_router] slot={slot.value} skipping {account}/{model} "
-                f"(quota-exhausted, re-probe after TTL)"
-            )
-            errors.append(f"{account}/{model}: quota_skip")
-            continue
-
-        base_url, api_key = _provider_config(account)
-        if not api_key:
-            _note_empty_key("llm_router", account, errors)
-            continue
-
-        req_payload = _apply_slot_params(
-            slot, account, model,
-            _normalize_payload_for_provider({**payload, "model": model}, account),
-        )
-        headers = _auth_headers(account, api_key)
-        holds_local = False
-        if account == _LOCAL_ACCOUNT:
-            if not _local_try_acquire((account, model)):
-                logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy — trying next candidate")
-                errors.append(f"{account}/{model}: local_busy")
+    wait_started = None
+    waited_s = 0.0
+    wait_budget = max(0.0, float(os.getenv("LLM_LOCAL_BUSY_WAIT_S", "6")))
+    while True:
+        errors = []
+        for candidate_index, (account, model) in enumerate(slot_chain):
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                errors.append("chain: total_timeout")
+                break
+            if not model:
                 continue
-            holds_local = True
+            if _LOCAL_27B_PAIR and (account, model) == _LOCAL_27B_PAIR and time.monotonic() - chain_started > _LOCAL_27B_MAX_ELAPSED_S:
+                logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
+                errors.append(f"{account}/{model}: skipped_27b_late")
+                continue
+            # ⛔ Unified billing-safety gate (allowlist ∧ ¬denylist ∧ ¬expired ∧ ¬stale).
+            # SAME helper in call_chain_stream so the two paths cannot drift. The router
+            # cannot detect a paid 200, so refusing non-ON / expired models here IS the
+            # billing guard.
+            _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
+            _refuse = _refuse or _refuse_reason(account, model)
+            if _refuse:
+                logger.error(
+                    f"[llm_router] slot={slot.value} refusing {account}/{model} "
+                    f"({_refuse}) — protecting billing"
+                )
+                errors.append(f"{account}/{model}: {_refuse}")
+                continue
+            cb_key = f"{account}/{model}"  # circuit-breaker per (account,model): one
+            # model's free-quota 403 must NOT skip other free models on same account
 
-        candidate_usage = begin_level_candidate()
-        accepted = False
-        attempt_started = time.monotonic()
-        try:
-            logger.debug(f"[llm_router] slot={slot.value} try {account}/{model}")
-            request_timeout = _budgeted_attempt_timeout(
-                slot,
-                timeout,
-                remaining,
-                has_callable_fallback=_has_callable_fallback(
-                    slot_chain,
-                    candidate_index + 1,
-                ),
+            # Circuit breaker — skip this (account,model) if in cooldown after CB_THRESHOLD fails
+            if _cb_should_skip(cb_key):
+                logger.info(
+                    f"[llm_router] slot={slot.value} skipping {account}/{model} "
+                    f"(circuit breaker open, cooldown {CB_COOLDOWN}s)"
+                )
+                errors.append(f"{cb_key}: cb_open")
+                continue
+
+            # Quota-exhaustion skip — a model known free-quota-exhausted is skipped
+            # for QUOTA_SKIP_TTL instead of re-probed (and re-403'd) every request.
+            if _quota_should_skip(cb_key):
+                logger.info(
+                    f"[llm_router] slot={slot.value} skipping {account}/{model} "
+                    f"(quota-exhausted, re-probe after TTL)"
+                )
+                errors.append(f"{account}/{model}: quota_skip")
+                continue
+
+            base_url, api_key = _provider_config(account)
+            if not api_key:
+                _note_empty_key("llm_router", account, errors)
+                continue
+
+            req_payload = _apply_slot_params(
+                slot, account, model,
+                _normalize_payload_for_provider({**payload, "model": model}, account),
             )
-            if holds_local and not is_factory_chart_plan:
-                request_timeout = min(request_timeout, _LOCAL_ATTEMPT_TIMEOUT_S)
-            is_aurora_chart = account == _AURORA_CHART_PAIR[0]
-            # Apr 28 2026 (post-review P1, then reviewer round 2 correction):
-            # API consistency only — bare `timeout=timeout` and
-            # `timeout=httpx.Timeout(timeout)` are EQUIVALENT in httpx (a bare
-            # float is shorthand that sets connect=read=write=pool=value, all
-            # independent budgets). Phase timeouts are NOT summed. The earlier
-            # commit message claim about "TOTAL timeout / 7.5s per phase" was
-            # wrong. Keeping the explicit form matches `call_chain_stream`
-            # below for readability — no behavior change.
-            if is_aurora_chart:
-                post = _post_while_f006_idle(
-                    _client_for(account), f"{base_url}/chat/completions",
-                    headers=headers, payload=req_payload, timeout=request_timeout,
-                )
-            elif account == "anthropic":
-                post = _post_anthropic(_client_for(account), slot, model, base_url, headers, req_payload,
-                                       request_timeout)
-            else:
-                post = _client_for(account).post(
-                    f"{base_url}/chat/completions",
-                    headers=headers,
-                    json=req_payload,
-                    timeout=httpx.Timeout(request_timeout),
-                )
-            resp = await asyncio.wait_for(post, timeout=request_timeout)
-            body_text = resp.text  # may trigger aread() internally
+            headers = _auth_headers(account, api_key)
+            holds_local = False
+            if account == _LOCAL_ACCOUNT:
+                if not _local_try_acquire((account, model)):
+                    logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy — trying next candidate")
+                    errors.append(f"{account}/{model}: local_busy")
+                    continue
+                holds_local = True
 
-            if 200 <= resp.status_code < 300:
-                body_json = resp.json()
-                upstream_error = _extract_upstream_error(body_json)
-                if upstream_error:
-                    if has_media:
-                        upstream_error = "upstream_media_error"
-                    _cb_record_failure(cb_key)
-                    if _is_quota_exhausted(resp.status_code, body_text):
-                        _quota_record_exhausted(cb_key)
-                        errors.append(
-                            f"{account}/{model}: quota_error_body_{upstream_error}"
+            candidate_usage = begin_level_candidate()
+            accepted = False
+            attempt_started = time.monotonic()
+            try:
+                logger.debug(f"[llm_router] slot={slot.value} try {account}/{model}")
+                request_timeout = _budgeted_attempt_timeout(
+                    slot,
+                    timeout,
+                    remaining,
+                    has_callable_fallback=_has_callable_fallback(
+                        slot_chain,
+                        candidate_index + 1,
+                    ),
+                )
+                if holds_local and not is_factory_chart_plan:
+                    request_timeout = min(request_timeout, _LOCAL_ATTEMPT_TIMEOUT_S)
+                is_aurora_chart = account == _AURORA_CHART_PAIR[0]
+                # Apr 28 2026 (post-review P1, then reviewer round 2 correction):
+                # API consistency only — bare `timeout=timeout` and
+                # `timeout=httpx.Timeout(timeout)` are EQUIVALENT in httpx (a bare
+                # float is shorthand that sets connect=read=write=pool=value, all
+                # independent budgets). Phase timeouts are NOT summed. The earlier
+                # commit message claim about "TOTAL timeout / 7.5s per phase" was
+                # wrong. Keeping the explicit form matches `call_chain_stream`
+                # below for readability — no behavior change.
+                if is_aurora_chart:
+                    post = _post_while_f006_idle(
+                        _client_for(account), f"{base_url}/chat/completions",
+                        headers=headers, payload=req_payload, timeout=request_timeout,
+                    )
+                elif account == "anthropic":
+                    post = _post_anthropic(_client_for(account), slot, model, base_url, headers, req_payload,
+                                           request_timeout)
+                else:
+                    post = _client_for(account).post(
+                        f"{base_url}/chat/completions",
+                        headers=headers,
+                        json=req_payload,
+                        timeout=httpx.Timeout(request_timeout),
+                    )
+                resp = await asyncio.wait_for(post, timeout=request_timeout)
+                body_text = resp.text  # may trigger aread() internally
+
+                if 200 <= resp.status_code < 300:
+                    body_json = resp.json()
+                    upstream_error = _extract_upstream_error(body_json)
+                    if upstream_error:
+                        if has_media:
+                            upstream_error = "upstream_media_error"
+                        _cb_record_failure(cb_key)
+                        if _is_quota_exhausted(resp.status_code, body_text):
+                            _quota_record_exhausted(cb_key)
+                            errors.append(
+                                f"{account}/{model}: quota_error_body_{upstream_error}"
+                            )
+                        else:
+                            errors.append(
+                                f"{account}/{model}: error_body_{upstream_error}"
+                            )
+                        logger.warning(
+                            f"[llm_router] slot={slot.value} {account}/{model} "
+                            f"returned a 2xx error body ({upstream_error}) — falling back"
                         )
+                        continue
+                    # Layer 4 — outcome validation: a 2xx with empty / garbage / invalid-
+                    # JSON body is NOT success. Fall to the next chain entry instead of
+                    # handing garbage to the caller (do NOT record CB success on bad output).
+                    content = _extract_content(body_json)
+                    if not content and _has_valid_tool_calls(
+                        bool(req_payload.get("tools")), body_json
+                    ):
+                        # function-calling answer: empty text is the NORMAL shape here,
+                        # the answer lives in `tool_calls` (returned as-is below).
+                        invalid = None
                     else:
-                        errors.append(
-                            f"{account}/{model}: error_body_{upstream_error}"
+                        invalid = _validate_output(slot, content)
+                    if not invalid and content_validator is not None:
+                        try:
+                            invalid = content_validator(content)
+                        except Exception as exc:  # noqa: BLE001
+                            # A buggy caller predicate must not turn a working provider
+                            # cascade into a 500 — degrade to "this candidate is no good".
+                            invalid = f"validator_error_{type(exc).__name__}"
+                    if not invalid and body_validator is not None:
+                        try:
+                            invalid = body_validator(body_json)
+                        except Exception as exc:  # noqa: BLE001
+                            invalid = f"body_validator_error_{type(exc).__name__}"
+                    if invalid:
+                        logger.warning(
+                            f"[llm_router] slot={slot.value} {account}/{model} output "
+                            f"invalid ({invalid}) — falling back"
                         )
+                        errors.append(f"{account}/{model}: invalid_{invalid}")
+                        continue
+                    _cb_record_success(cb_key)
+                    _quota_record_success(cb_key)
+                    if _ACTION_LOGPROB_CONTEXT.get() and (account, model) in _ACTION_ONLY_PAIRS:
+                        usage = body_json.get("usage")
+                        if (isinstance(usage, dict) and all(
+                            type(usage.get(k)) is int and usage[k] >= 0
+                            for k in ("prompt_tokens", "completion_tokens")
+                        )):
+                            logger.info("ACTION_POOL_USAGE account=%s model=%s prompt_tokens=%d completion_tokens=%d",
+                                        account, model, usage["prompt_tokens"], usage["completion_tokens"])
+                        else:
+                            logger.info("ACTION_POOL_USAGE account=%s model=%s usage=missing", account, model)
+                    _log_cache_and_record_budget(slot.value, account, model, body_json)
+                    finished = time.monotonic()
+                    logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms={int((finished - attempt_started) * 1000)} chain_ms={int((finished - chain_started) * 1000)}" + (f" waited_ms={int(waited_s * 1000)}" if wait_started is not None else ""))
+                    _note_served(account, model)
+                    accepted = True
+                    return body_json
+
+                if account == _AURORA_CHART_PAIR[0] and resp.status_code == 429:
+                    errors.append(f"{account}/{model}: local_busy")
+                    continue
+                if _is_quota_exhausted(resp.status_code, body_text):
+                    _cb_record_failure(cb_key)
+                    _quota_record_exhausted(cb_key)
+                    fails = _CB_FAILURES.get(account, 0)
                     logger.warning(
                         f"[llm_router] slot={slot.value} {account}/{model} "
-                        f"returned a 2xx error body ({upstream_error}) — falling back"
+                        f"quota exhausted (status={resp.status_code}, "
+                        f"cb_fails={fails}/{CB_THRESHOLD}), skip {QUOTA_SKIP_TTL/3600:.0f}h, falling back"
                     )
+                    errors.append(f"{account}/{model}: quota {resp.status_code}")
                     continue
-                # Layer 4 — outcome validation: a 2xx with empty / garbage / invalid-
-                # JSON body is NOT success. Fall to the next chain entry instead of
-                # handing garbage to the caller (do NOT record CB success on bad output).
-                content = _extract_content(body_json)
-                if not content and _has_valid_tool_calls(
-                    bool(req_payload.get("tools")), body_json
-                ):
-                    # function-calling answer: empty text is the NORMAL shape here,
-                    # the answer lives in `tool_calls` (returned as-is below).
-                    invalid = None
-                else:
-                    invalid = _validate_output(slot, content)
-                if not invalid and content_validator is not None:
-                    try:
-                        invalid = content_validator(content)
-                    except Exception as exc:  # noqa: BLE001
-                        # A buggy caller predicate must not turn a working provider
-                        # cascade into a 500 — degrade to "this candidate is no good".
-                        invalid = f"validator_error_{type(exc).__name__}"
-                if not invalid and body_validator is not None:
-                    try:
-                        invalid = body_validator(body_json)
-                    except Exception as exc:  # noqa: BLE001
-                        invalid = f"body_validator_error_{type(exc).__name__}"
-                if invalid:
-                    logger.warning(
-                        f"[llm_router] slot={slot.value} {account}/{model} output "
-                        f"invalid ({invalid}) — falling back"
-                    )
-                    errors.append(f"{account}/{model}: invalid_{invalid}")
-                    continue
-                _cb_record_success(cb_key)
-                _quota_record_success(cb_key)
-                if _ACTION_LOGPROB_CONTEXT.get() and (account, model) in _ACTION_ONLY_PAIRS:
-                    usage = body_json.get("usage")
-                    if (isinstance(usage, dict) and all(
-                        type(usage.get(k)) is int and usage[k] >= 0
-                        for k in ("prompt_tokens", "completion_tokens")
-                    )):
-                        logger.info("ACTION_POOL_USAGE account=%s model=%s prompt_tokens=%d completion_tokens=%d",
-                                    account, model, usage["prompt_tokens"], usage["completion_tokens"])
-                    else:
-                        logger.info("ACTION_POOL_USAGE account=%s model=%s usage=missing", account, model)
-                _log_cache_and_record_budget(slot.value, account, model, body_json)
-                finished = time.monotonic()
-                logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms={int((finished - attempt_started) * 1000)} chain_ms={int((finished - chain_started) * 1000)}")
-                _note_served(account, model)
-                accepted = True
-                return body_json
 
-            if account == _AURORA_CHART_PAIR[0] and resp.status_code == 429:
-                errors.append(f"{account}/{model}: local_busy")
-                continue
-            if _is_quota_exhausted(resp.status_code, body_text):
+                # Other errors: don't blindly fallback — log and raise
                 _cb_record_failure(cb_key)
-                _quota_record_exhausted(cb_key)
+                fails = _CB_FAILURES.get(account, 0)
+                diagnostic = "media response" if has_media else body_text[:200]
+                logger.error(
+                    f"[llm_router] slot={slot.value} {account}/{model} "
+                    f"error status={resp.status_code} (cb_fails={fails}/{CB_THRESHOLD}): "
+                    f"{diagnostic}"
+                )
+                errors.append(f"{account}/{model}: http {resp.status_code}")
+                # Non-quota errors still fall through to next provider since the
+                # endpoint may transiently be broken. Net: we try all providers.
+                continue
+
+            except _F006ChartPriority:
+                errors.append(f"{account}/{model}: f006_priority")
+                continue
+            except _UntranslatableRequest as e:
+                # 请求形状这一家表达不了(音频/文件/强制工具) —— 供应商本身是好的, 不记熔断, 换下一家
+                logger.warning(f"[llm_router] {account}/{model} cannot serve this request shape: {e}")
+                errors.append(f"{account}/{model}: untranslatable")
+                continue
+            except asyncio.TimeoutError:
+                _cb_record_failure(cb_key)
                 fails = _CB_FAILURES.get(account, 0)
                 logger.warning(
-                    f"[llm_router] slot={slot.value} {account}/{model} "
-                    f"quota exhausted (status={resp.status_code}, "
-                    f"cb_fails={fails}/{CB_THRESHOLD}), skip {QUOTA_SKIP_TTL/3600:.0f}h, falling back"
+                    f"[llm_router] {account}/{model} timeout "
+                    f"(cb_fails={fails}/{CB_THRESHOLD})"
                 )
-                errors.append(f"{account}/{model}: quota {resp.status_code}")
+                errors.append(f"{account}/{model}: timeout")
                 continue
+            except EgressRedactionError:
+                # 本地脱敏失败: 没有任何内容出境; 换候选只会再失败, 也不是供应商故障 → 不记熔断, 直接抛
+                raise
+            except Exception as e:
+                _cb_record_failure(cb_key)
+                fails = _CB_FAILURES.get(account, 0)
+                diagnostic = type(e).__name__ if has_media else str(e)
+                logger.warning(
+                    f"[llm_router] {account}/{model} exception "
+                    f"(cb_fails={fails}/{CB_THRESHOLD}): {diagnostic}"
+                )
+                reason = "timeout" if is_factory_chart_plan and isinstance(e, httpx.TimeoutException) else type(e).__name__
+                errors.append(f"{account}/{model}: {reason}")
+                continue
+            finally:
+                finish_level_candidate(candidate_usage, accepted=accepted)
+                if holds_local:
+                    _local_release((account, model))
 
-            # Other errors: don't blindly fallback — log and raise
-            _cb_record_failure(cb_key)
-            fails = _CB_FAILURES.get(account, 0)
-            diagnostic = "media response" if has_media else body_text[:200]
-            logger.error(
-                f"[llm_router] slot={slot.value} {account}/{model} "
-                f"error status={resp.status_code} (cb_fails={fails}/{CB_THRESHOLD}): "
-                f"{diagnostic}"
-            )
-            errors.append(f"{account}/{model}: http {resp.status_code}")
-            # Non-quota errors still fall through to next provider since the
-            # endpoint may transiently be broken. Net: we try all providers.
-            continue
-
-        except _F006ChartPriority:
-            errors.append(f"{account}/{model}: f006_priority")
-            continue
-        except _UntranslatableRequest as e:
-            # 请求形状这一家表达不了(音频/文件/强制工具) —— 供应商本身是好的, 不记熔断, 换下一家
-            logger.warning(f"[llm_router] {account}/{model} cannot serve this request shape: {e}")
-            errors.append(f"{account}/{model}: untranslatable")
-            continue
-        except asyncio.TimeoutError:
-            _cb_record_failure(cb_key)
-            fails = _CB_FAILURES.get(account, 0)
-            logger.warning(
-                f"[llm_router] {account}/{model} timeout "
-                f"(cb_fails={fails}/{CB_THRESHOLD})"
-            )
-            errors.append(f"{account}/{model}: timeout")
-            continue
-        except EgressRedactionError:
-            # 本地脱敏失败: 没有任何内容出境; 换候选只会再失败, 也不是供应商故障 → 不记熔断, 直接抛
-            raise
-        except Exception as e:
-            _cb_record_failure(cb_key)
-            fails = _CB_FAILURES.get(account, 0)
-            diagnostic = type(e).__name__ if has_media else str(e)
-            logger.warning(
-                f"[llm_router] {account}/{model} exception "
-                f"(cb_fails={fails}/{CB_THRESHOLD}): {diagnostic}"
-            )
-            reason = "timeout" if is_factory_chart_plan and isinstance(e, httpx.TimeoutException) else type(e).__name__
-            errors.append(f"{account}/{model}: {reason}")
-            continue
-        finally:
-            finish_level_candidate(candidate_usage, accepted=accepted)
-            if holds_local:
-                _local_release((account, model))
-
+        only_local_busy = bool(errors) and all(
+            error.endswith(": local_busy") and error.startswith(_LOCAL_ACCOUNT + "/")
+            for error in errors
+        )
+        if not only_local_busy or wait_budget <= 0:
+            break
+        now = time.monotonic()
+        if wait_started is None:
+            wait_started = now
+        remaining_wait = wait_budget - (now - wait_started)
+        if deadline is not None:
+            remaining_wait = min(remaining_wait, deadline - now)
+        if remaining_wait <= 0:
+            break
+        before_sleep = time.monotonic()
+        await asyncio.sleep(min(0.3, remaining_wait))
+        waited_s += time.monotonic() - before_sleep
+        if time.monotonic() - wait_started >= wait_budget or (deadline is not None and time.monotonic() >= deadline):
+            break
+    if only_local_busy:
+        logger.info("[llm_router] slot=%s exhausted waited_ms=%d reason=local_busy", slot.value, int(waited_s * 1000))
     raise LLMChainExhausted(slot.value, errors)
 
 
