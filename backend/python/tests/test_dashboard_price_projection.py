@@ -216,6 +216,29 @@ def platform_headers(*, factory=PLATFORM_NAMESPACE, actor_type="PLATFORM_ADMIN",
     return {"Authorization": f"Bearer {bearer}"}
 
 
+@pytest.mark.parametrize(("claim", "replacement", "expected_status"), [
+    ("exp", None, 200),
+    ("exp", 1, 401),
+    ("userId", "42", 200),
+    ("userId", True, 200),
+])
+async def test_platform_price_bypass_requires_expiry_and_an_integer_actor(entry, claim, replacement, expected_status):
+    client, _, _ = entry
+    _, path, dates = GOLD_ROUTES[0]
+    claims = jwt.decode(platform_headers()["Authorization"].split()[1], SECRET, algorithms=["HS256"])
+    if replacement is None:
+        del claims[claim]
+    else:
+        claims[claim] = replacement
+    bearer = jwt.encode(claims, SECRET, algorithm="HS256")
+
+    response = await client.get(path, headers={"Authorization": f"Bearer {bearer}"}, params=dates)
+    assert response.status_code == expected_status
+    assert "7833.47" not in response.text
+    if expected_status == 200:
+        assert response.json()["amountsHidden"] is True
+
+
 @pytest.mark.parametrize("route", DASHBOARD_ROUTES + GOLD_ROUTES, ids=lambda r: r[1].rsplit("smart-bi/", 1)[-1])
 async def test_verified_platform_preserves_amounts_only_on_a_route_it_could_already_read(entry, route):
     client, policy, _ = entry
