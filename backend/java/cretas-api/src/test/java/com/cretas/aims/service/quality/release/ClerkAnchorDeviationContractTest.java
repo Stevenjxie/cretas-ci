@@ -96,6 +96,21 @@ class ClerkAnchorDeviationContractTest {
         assertThat(hold.holdForDeviation(F, null, null, id, null).semiRows()).isEqualTo(1);
     }
 
+    @Test void holdEscapesWildcardCharactersBeforeQueryingCurrentAnchors() {
+        String id = "AB_%CDEFGH-other";
+        var stock = mock(SemiFinishedInventoryRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var scope = mock(CcpDeviationScope.class);
+        when(scope.of(eq(F), eq(id), isNull(), isNull(), isNull())).thenReturn(CcpDeviationScope.Scope.WHOLE_PLAN);
+        when(batches.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, id)).thenReturn(List.of());
+        var hold = new QcDeviationHold(stock, mock(MaterialBatchRepository.class),
+                mock(FinishedGoodsBatchRepository.class), batches, scope);
+        hold.setPlanRepo(mock(ProductionPlanRepository.class));
+        hold.holdForDeviation(F, null, null, id, null);
+        verify(stock).findByFactoryIdAndBatchNoOrAnchorPrefixForHold(eq(F), anyCollection(),
+                eq("CLK-SEMI-AB\\_\\%CDEFGH-other-"));
+    }
+
     @Test void legacyStockThatAlsoFitsAnotherPlansCurrentAnchorRejectsHold() {
         var stock = mock(SemiFinishedInventoryRepository.class);
         var batches = mock(ProductionBatchRepository.class);
