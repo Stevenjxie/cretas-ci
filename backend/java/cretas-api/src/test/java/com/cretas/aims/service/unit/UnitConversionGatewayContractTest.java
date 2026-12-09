@@ -67,4 +67,29 @@ class UnitConversionGatewayContractTest {
             assertFalse(message.contains("{subject}"));
         }
     }
+
+    @Test void finishedGoodsEntryUsesRecordedMassAndRejectsUnknownUnits() {
+        assertEquals(0, new BigDecimal("2").compareTo(
+                com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
+                        BigDecimal.ONE, "kg", "box", new BigDecimal("500"))));
+        assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
+                BigDecimal.ONE, "box", "kg", null));
+        assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
+                BigDecimal.ONE, null, null, null));
+    }
+
+    @Test void feedAndRestockEntriesUseRecordedMassAndRejectUnknown() {
+        assertEquals(0, new BigDecimal("4500").compareTo(
+                com.cretas.aims.service.restock.RestockUnitConverter.kgToBox(
+                        new BigDecimal("540"), new BigDecimal("120"))));
+        assertEquals(0, new BigDecimal("2").compareTo(
+                com.cretas.aims.service.inventory.FeedUnitConverter.feedKgToSourceUnit(
+                        BigDecimal.ONE, "box", new BigDecimal("500"))));
+        assertNull(com.cretas.aims.service.restock.RestockUnitConverter.kgToBox(BigDecimal.ONE, null));
+        assertNull(com.cretas.aims.service.inventory.FeedUnitConverter.feedKgToSourceUnit(
+                BigDecimal.ONE, "mystery", null));
+        assertEquals(0, new BigDecimal("1000").compareTo(
+                com.cretas.aims.service.inventory.FeedUnitConverter.feedKgToSourceUnit(
+                        BigDecimal.ONE, "g", null)));
+    }
 }

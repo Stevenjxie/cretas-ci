@@ -72,11 +72,12 @@ public final class FeedUnitConverter {
             return null;
         }
         if (!isCountUnit(sourceUnit)) {
-            return feedKg; // kg / 重量单位: 直投, 不折算 (行为不变)
+            return com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
+                    feedKg, "kg", sourceUnit, gramsPerUnit);
         }
         if (gramsPerUnit == null || gramsPerUnit.compareTo(BigDecimal.ZERO) <= 0) {
             return null; // 🔴 诚实 null: 计数单位来源缺每盒克重 → 无法折算 (禁止降级)
         }
-        return feedKg.multiply(BigDecimal.valueOf(1000)).divide(gramsPerUnit, BOX_SCALE, RoundingMode.HALF_UP);
+        return com.cretas.aims.service.unit.UnitConversionGateway.kilogramsToRecordedUnits(feedKg, gramsPerUnit);
     }
 }
