@@ -225,7 +225,6 @@ public final class ClerkSemiAnchors {
             if (id == null) {
                 continue;
             }
-            String currentPrefix = PREFIX + planSegment(id) + "-";
             if (matchesCurrentAnchor(anchor, id)) {
                 // 一串锚号也可能同时是短计划和长计划的完整锚，不能以最长前缀猜归属。
                 if (exact != null) {
@@ -240,7 +239,6 @@ public final class ClerkSemiAnchors {
         if (exact != null) {
             // 已删除计划的完整锚也可能以在册计划 id 加连字符开头，按真实 id 检查，不把其他同前缀计划误拦。
             for (String deletedId : planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, lookup)) {
-                String deletedPrefix = PREFIX + planSegment(deletedId) + "-";
                 if (matchesCurrentAnchor(anchor, deletedId)) {
                     return Owner.AMBIGUOUS;
                 }

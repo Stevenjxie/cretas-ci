@@ -153,4 +153,28 @@ class ClerkAnchorDeviationContractTest {
         assertThat(hold.holdForDeviation(F, null, null, id, null).semiRows()).isEqualTo(1);
         verify(stock).save(row);
     }
+    @Test void ambiguousAnchorDoesNotPreventSavingDeviation() {
+        var stock = mock(SemiFinishedInventoryRepository.class);
+        var batches = mock(ProductionBatchRepository.class);
+        var scope = mock(CcpDeviationScope.class);
+        when(scope.of(eq(F), eq(A), isNull(), isNull(), eq("BATCH"))).thenReturn(CcpDeviationScope.Scope.WHOLE_PLAN);
+        var shared = semi(7, ClerkSemiAnchors.legacy(A, P));
+        when(stock.findExactLegacyAnchorsForHold(F, "CLK-SEMI-ABCDEFGH-")).thenReturn(List.of(shared));
+        when(stock.lockForDeviationHold(eq(F), anyCollection())).thenReturn(List.of(shared));
+        var hold = new QcDeviationHold(stock, mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), batches, scope);
+        hold.setPlanRepo(plans());
+        var cps = mock(com.cretas.aims.repository.foodsafety.HaccpCheckpointRepository.class);
+        var records = mock(HaccpMonitoringRecordRepository.class);
+        var cp = com.cretas.aims.entity.foodsafety.HaccpCheckpoint.builder().id(1L).criticalLimitMin(BigDecimal.TEN).build();
+        when(cps.findByFactoryIdAndWorkProcessIdAndActiveTrueOrderByCheckpointCodeAsc(F, "WP")).thenReturn(List.of(cp));
+        when(cps.findAllById(any())).thenReturn(List.of(cp));
+        when(records.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        var service = new com.cretas.aims.service.foodsafety.ccp.CcpMonitoringService(cps, records, batches, mock(FinishedGoodsBatchRepository.class), hold);
+        var cmd = new com.cretas.aims.service.foodsafety.ccp.CcpMonitoringService.RecordCommand("BATCH", null, A, "WP", null, "WEB", List.of(new com.cretas.aims.service.foodsafety.ccp.CcpMonitoringService.Reading(1L, BigDecimal.ONE, null)));
+        var result = service.record(F, cmd, 1L, "operator");
+        assertThat(result.deviationCount()).isEqualTo(1);
+        assertThat(result.heldOutputs()).isEqualTo(1);
+        verify(records).save(argThat(r -> Boolean.TRUE.equals(r.getIsDeviation())));
+        verify(stock).save(shared);
+    }
 }
