@@ -126,14 +126,15 @@ class WarehouseTailTenantScopePostgresContractTest {
         LocalDateTime base = LocalDateTime.of(2026, 12, 2, 9, 0);
         log(a, batchA, "-1", "A-older", base);
         log(a, batchA, "-2", "A-newer", base.plusMinutes(5));
+        log(a, batchA, "-3", "A-same-time-later-id", base.plusMinutes(5));
         // 脏数据: 别厂行挂着本厂批次编号 —— 必须靠 SQL 里的 factory_id 过滤挡掉。
         log(b, batchA, "-9", "B-on-A-batch", base.plusMinutes(10));
         log(b, batchB, "-3", "B-own", base.plusMinutes(1));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM finished_goods_adjustment_log WHERE batch_id = ?",
-                Integer.class, batchA)).as("阳性对照: 本厂批次编号下确实有别厂的行").isEqualTo(3);
+                Integer.class, batchA)).as("阳性对照: 本厂批次编号下确实有别厂的行").isEqualTo(4);
 
         List<FinishedGoodsAdjustmentLog> history = tx.execute(s -> sales.getFinishedGoodsAdjustmentHistory(a.id(), batchA));
-        assertThat(history).extracting(FinishedGoodsAdjustmentLog::getReason).containsExactly("A-newer", "A-older");
+        assertThat(history).extracting(FinishedGoodsAdjustmentLog::getReason).containsExactly("A-same-time-later-id", "A-newer", "A-older");
         assertThat(history).allMatch(row -> a.id().equals(row.getFactoryId()) && batchA.equals(row.getBatchId()));
 
         List<FinishedGoodsAdjustmentLog> historyB = tx.execute(s -> sales.getFinishedGoodsAdjustmentHistory(b.id(), batchB));
@@ -146,6 +147,23 @@ class WarehouseTailTenantScopePostgresContractTest {
                 () -> tx.execute(s -> sales.getFinishedGoodsAdjustmentHistory(b.id(), "FG-MISSING-" + UUID.randomUUID())));
         assertThat(foreign.getMessage()).isEqualTo(missing.getMessage()).doesNotContain(batchA);
         assertThat(foreign.getClass()).isEqualTo(missing.getClass());
+    }
+
+    @Test
+    void finishedGoodsPagesUseDescendingIdWhenTimestampsTie() {
+        Tenant tenant = newTenant("FTP");
+        List<String> ids = List.of(newBatch(tenant, "FG-PAGE-1"), newBatch(tenant, "FG-PAGE-2"),
+                newBatch(tenant, "FG-PAGE-3"));
+        jdbc.update("UPDATE finished_goods_batches SET created_at = ? WHERE factory_id = ?",
+                java.sql.Timestamp.valueOf(LocalDateTime.of(2026, 1, 1, 0, 0)), tenant.id());
+        List<String> expected = ids.stream().sorted(java.util.Comparator.reverseOrder()).toList();
+        List<String> actual = new ArrayList<>();
+        for (int page = 1; page <= 3; page++) {
+            int selectedPage = page;
+            actual.addAll(tx.execute(s -> sales.getFinishedGoodsBatches(tenant.id(), selectedPage, 1))
+                    .getContent().stream().map(FinishedGoodsBatch::getId).toList());
+        }
+        assertThat(actual).containsExactlyElementsOf(expected);
     }
 
     @Test

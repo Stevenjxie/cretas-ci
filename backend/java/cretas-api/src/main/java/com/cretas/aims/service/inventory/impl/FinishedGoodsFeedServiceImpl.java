@@ -372,7 +372,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
             if (gone.compareTo(explained) > 0) {
                 BigDecimal unexplained = gone.subtract(explained);
                 List<FinishedGoodsAdjustmentLog> logs =
-                        finishedGoodsAdjustmentLogRepository.findByBatchIdOrderByCreatedAtDesc(fg.getId());
+                        finishedGoodsAdjustmentLogRepository.findByFactoryIdAndBatchIdOrderByCreatedAtDescIdDesc(factoryId, fg.getId());
                 BigDecimal feedConsumed = BigDecimal.ZERO;
                 BigDecimal scrapLoss = BigDecimal.ZERO;
                 BigDecimal stocktakeLoss = BigDecimal.ZERO;

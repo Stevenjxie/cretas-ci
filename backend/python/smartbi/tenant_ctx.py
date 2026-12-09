@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from contextlib import contextmanager
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,76 @@ def get_factory_id() -> Optional[str]:
 def reset_factory_id(token):
     """Reset factory_id to its previous value (for middleware unwind)."""
     current_factory_id.reset(token)
+
+
+# ---------------------------------------------------------------------------
+# SQLAlchemy main engine (smartbi/database/connection.py) — B655 step 1.
+#
+# The asyncpg pool above maps "no factory" to INTERNAL_SENTINEL. The
+# SQLAlchemy engine is stricter: it only ever sets a *real* factory id. A
+# checkout with no real factory (None / '' / '__internal__' / 'PLATFORM')
+# raises TenantContextMissingError unless the caller is inside an explicit
+# cross_tenant_scope(reason), which sets app.factory_id = '' (the policies'
+# existing cross-tenant branch) and logs the reason. A real factory always
+# wins over an enclosing scope, so wrapping a route never widens what a
+# factory user can see.
+# ---------------------------------------------------------------------------
+PLATFORM_FACTORY = "PLATFORM"
+
+_cross_tenant_reason: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "smartbi_cross_tenant_reason", default=None
+)
+
+
+class TenantContextMissingError(RuntimeError):
+    """A SmartBI DB connection was requested without a factory context."""
+
+
+def is_real_factory(factory_id: Optional[str]) -> bool:
+    """True only for an actual tenant id (not None/empty/__internal__/PLATFORM)."""
+    if not isinstance(factory_id, str):
+        return False
+    value = factory_id.strip()
+    if not value or value == INTERNAL_SENTINEL:
+        return False
+    return value.upper() != PLATFORM_FACTORY
+
+
+@contextmanager
+def cross_tenant_scope(reason: str):
+    """Explicitly allow DB work without a factory context (app.factory_id = '').
+
+    Use only for work that is legitimately not tied to one factory (platform
+    admin requests, health checks, DDL). ``reason`` is mandatory and logged.
+    """
+    text = (reason or "").strip()
+    if not text:
+        raise ValueError("cross_tenant_scope requires a non-empty reason")
+    token = _cross_tenant_reason.set(text)
+    logger.info("cross_tenant_scope enter: %s", text)
+    try:
+        yield
+    finally:
+        _cross_tenant_reason.reset(token)
+
+
+def get_cross_tenant_reason() -> Optional[str]:
+    return _cross_tenant_reason.get()
+
+
+def resolve_sqlalchemy_tenant() -> str:
+    """Value for app.factory_id on a SQLAlchemy checkout, or raise."""
+    fid = get_factory_id()
+    if is_real_factory(fid):
+        return fid  # same value the asyncpg pool applies
+    reason = get_cross_tenant_reason()
+    if reason:
+        logger.info("app.factory_id='' (context=%r) via cross_tenant_scope: %s", fid, reason)
+        return ""
+    raise TenantContextMissingError(
+        f"SmartBI DB connection requested without a factory context (context={fid!r}); "
+        "run legitimate cross-factory work inside smartbi.tenant_ctx.cross_tenant_scope(reason)"
+    )
 
 
 async def set_pg_connection_tenant(conn):
