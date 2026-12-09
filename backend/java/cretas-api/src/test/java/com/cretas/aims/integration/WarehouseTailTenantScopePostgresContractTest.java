@@ -124,6 +124,8 @@ class WarehouseTailTenantScopePostgresContractTest {
         Tenant b = newTenant("UTB");
         assertThat(productTypes.findByIdAndFactoryId(a.product(), a.id())).isPresent();
         assertThat(productTypes.findByIdAndFactoryId(a.product(), b.id())).isEmpty();
+        assertThat(productTypes.findByFactoryIdAndIdIn(a.id(), List.of(a.product(), b.product())))
+                .extracting(ProductType::getId).containsExactly(a.product());
     }
 
     @Test

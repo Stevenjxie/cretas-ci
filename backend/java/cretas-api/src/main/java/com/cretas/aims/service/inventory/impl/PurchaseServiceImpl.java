@@ -477,13 +477,13 @@ public class PurchaseServiceImpl implements PurchaseService {
             // 自动填充原料名称：前端未传时从基础数据查询
             String materialName = itemDTO.getMaterialName();
             if (materialName == null || materialName.isBlank()) {
-                materialName = materialTypeRepository.findById(itemDTO.getMaterialTypeId())
+                materialName = materialTypeRepository.findByIdAndFactoryId(itemDTO.getMaterialTypeId(), factoryId)
                         .map(RawMaterialType::getName).orElse(null);
             }
             item.setMaterialName(materialName);
             item.setQuantity(itemDTO.getQuantity());
             applySupplierPurchaseContract(factoryId, request.getSupplierId(), item, itemDTO);
-            applyPurchaseTaxContract(item, itemDTO.getTaxRate());
+            applyPurchaseTaxContract(factoryId, item, itemDTO.getTaxRate());
             applyPriceTrace(order, item, priceMode, itemDTO.getPriceSource());
             item.setRemark(itemDTO.getRemark());
             item.setSpecification(itemDTO.getSpecification());
@@ -2129,7 +2129,7 @@ public class PurchaseServiceImpl implements PurchaseService {
             item.setMaterialName(itemDTO.getMaterialName());
             item.setQuantity(itemDTO.getQuantity());
             applySupplierPurchaseContract(factoryId, order.getSupplierId(), item, itemDTO);
-            applyPurchaseTaxContract(item, itemDTO.getTaxRate());
+            applyPurchaseTaxContract(factoryId, item, itemDTO.getTaxRate());
             applyPriceTrace(order, item, priceMode, itemDTO.getPriceSource());
             item.setRemark(itemDTO.getRemark());
             item.setContractNumber(blankToNull(itemDTO.getContractNumber()));
@@ -2235,7 +2235,7 @@ public class PurchaseServiceImpl implements PurchaseService {
         target.setSupplierMaterialId(null);
         target.setPurchasePackagingSpecId(null);
         applySupplierPurchaseContract(factoryId, supplierId, target, dto);
-        applyPurchaseTaxContract(target, taxRate);
+        applyPurchaseTaxContract(factoryId, target, taxRate);
         applyPriceTrace(order, target, purchasePriceMode(factoryId), target.getPriceSource());
         purchaseOrderItemRepository.save(target);
 
@@ -3705,7 +3705,8 @@ public class PurchaseServiceImpl implements PurchaseService {
         var result = gateway.tryConvert(BigDecimal.ONE, conversionContext);
         if (!result.succeeded() || result.quantity() == null) {
             var material = materialTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
-                    .orElseThrow(() -> new BusinessException(404, "物料不存在"));
+                    .orElseThrow(() -> new BusinessException(404,
+                            com.cretas.aims.i18n.ErrorMessages.text("unitConversion.subjectNotFound")));
             return gateway.requireConverted(result, conversionContext, material.getName());
         }
         return result.quantity();
@@ -3951,12 +3952,9 @@ public class PurchaseServiceImpl implements PurchaseService {
 
     @Override
     public MaterialPriceComparisonDTO getMaterialPriceInfo(String factoryId, String materialTypeId, BigDecimal currentPrice) {
-        RawMaterialType materialType = materialTypeRepository.findById(materialTypeId)
-                .orElseThrow(() -> new ResourceNotFoundException("原料类型不存在: " + materialTypeId));
-        if (!materialType.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权访问该原料类型")
-                    .withHint("当前原料类型不属于该工厂, 无法访问");
-        }
+        RawMaterialType materialType = materialTypeRepository.findByIdAndFactoryId(materialTypeId, factoryId)
+                .orElseThrow(() -> new BusinessException(404,
+                        com.cretas.aims.i18n.ErrorMessages.text("unitConversion.subjectNotFound")));
         PurchaseOrderApprovalRule rule = resolveActiveRule(factoryId);
         BigDecimal threshold = rule != null && rule.getPriceVarianceThreshold() != null
                 ? rule.getPriceVarianceThreshold() : resolvePriceAlertThreshold(factoryId);
@@ -3977,11 +3975,13 @@ public class PurchaseServiceImpl implements PurchaseService {
                                                              BigDecimal alertThreshold) {
         BigDecimal effectiveThreshold = alertThreshold != null ? alertThreshold : resolvePriceAlertThreshold(factoryId);
         // 1. 查询原料类型获取移动平均价和基础信息
-        RawMaterialType materialType = materialTypeRepository.findById(materialTypeId).orElse(null);
-        BigDecimal movingAvgPrice = materialType != null ? materialType.getMovingAvgPrice() : null;
-        String materialCode = materialType != null ? materialType.getCode() : null;
-        String unit = materialType != null ? materialType.getUnit() : null;
-        String name = materialName != null ? materialName : (materialType != null ? materialType.getName() : materialTypeId);
+        RawMaterialType materialType = materialTypeRepository.findByIdAndFactoryId(materialTypeId, factoryId)
+                .orElseThrow(() -> new BusinessException(404,
+                        com.cretas.aims.i18n.ErrorMessages.text("unitConversion.subjectNotFound")));
+        BigDecimal movingAvgPrice = materialType.getMovingAvgPrice();
+        String materialCode = materialType.getCode();
+        String unit = materialType.getUnit();
+        String name = materialName != null ? materialName : materialType.getName();
 
         // 2. 查询BOM获取标准单价（如果该原料出现在多个产品的BOM中，取平均值）
         List<BomRecipeItem> bomItems = bomRecipeItemRepository.findCurrentByMaterial(factoryId, materialTypeId);
@@ -4061,8 +4061,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                     firstNonBlank(item.getPurchasePackageUnitSnapshot(), item.getUnit()), "采购数量单位");
             String rawBaseUnit = item.getInventoryBaseUnitSnapshot();
             if (rawBaseUnit == null || rawBaseUnit.isBlank()) {
-                rawBaseUnit = materialTypeRepository.findById(item.getMaterialTypeId())
-                        .filter(material -> factoryId.equals(material.getFactoryId()))
+                rawBaseUnit = materialTypeRepository.findByIdAndFactoryId(item.getMaterialTypeId(), factoryId)
                         .map(RawMaterialType::getUnit)
                         .orElseThrow(() -> new BusinessException(422, "缺少同工厂物料的库存基本单位"));
             }
@@ -4076,7 +4075,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                         .withCode("PURCHASE_PRICE_CONVERSION_REQUIRED");
             }
             if (packageToBase == null) {
-                packageToBase = conversionFactor(factoryId, item.getMaterialTypeId(), quantityUnit, baseUnit);
+                packageToBase = stableHistoricalFactor(item, quantityUnit, baseUnit);
             }
             if (packageToBase == null || packageToBase.signum() <= 0) {
                 throw new BusinessException(422, "采购订单行缺少有效的包装到基本单位换算")
@@ -4089,11 +4088,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                         .withCode("PURCHASE_PRICE_CONVERSION_REQUIRED");
             }
             if (quantityToPrice == null) {
-                // A legacy row may have the package snapshot but no quantity-price snapshot.
-                // Derive only through the authoritative unit contract; never assume factor=1
-                // for an ambiguous packaging unit.
-                quantityToPrice = conversionFactor(factoryId, item.getMaterialTypeId(),
-                        quantityUnit, priceUnit);
+                quantityToPrice = stableHistoricalFactor(item, quantityUnit, priceUnit);
             }
             if (quantityToPrice == null || quantityToPrice.signum() <= 0) {
                 throw new BusinessException(422, "采购订单行缺少有效的数量到计价单位换算");
@@ -4102,10 +4097,28 @@ public class PurchaseServiceImpl implements PurchaseService {
             return unitPrice.multiply(quantityToPrice)
                     .divide(packageToBase, 12, java.math.RoundingMode.HALF_UP);
         } catch (BusinessException e) {
+            String reason = "UNIT_CONVERSION_MISSING".equals(e.getErrorCode())
+                    || "UNIT_CONVERSION_AMBIGUOUS".equals(e.getErrorCode())
+                    || "UNIT_SNAPSHOT_REQUIRED".equals(e.getErrorCode())
+                    ? e.getMessage()
+                    : com.cretas.aims.i18n.ErrorMessages.text("unitConversion.purchaseCheck");
             throw new BusinessException(422, com.cretas.aims.i18n.ErrorMessages.text(
-                    "unitConversion.purchasePrice", "reason", e.getMessage()))
+                    "unitConversion.purchasePrice", "reason", reason))
                     .withCode("PURCHASE_PRICE_CONVERSION_REQUIRED");
         }
+    }
+
+    /** Missing historical factors may only be reconstructed from immutable built-in units. */
+    private BigDecimal stableHistoricalFactor(PurchaseOrderItem item, String fromUnit, String toUnit) {
+        BigDecimal factor = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
+                BigDecimal.ONE, fromUnit, toUnit, null);
+        if (factor == null) {
+            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
+                    "unitConversion.purchaseSnapshotRequired", "subject",
+                    firstNonBlank(item.getMaterialName(), item.getMaterialTypeId()),
+                    "from", fromUnit, "to", toUnit)).withCode("UNIT_SNAPSHOT_REQUIRED");
+        }
+        return factor.setScale(12, java.math.RoundingMode.HALF_UP);
     }
 
     /**
@@ -4506,9 +4519,9 @@ public class PurchaseServiceImpl implements PurchaseService {
 
     private void applySupplierPurchaseContract(String factoryId, String supplierId, PurchaseOrderItem item,
             CreatePurchaseOrderRequest.PurchaseOrderItemDTO request) {
-        RawMaterialType material = materialTypeRepository.findById(item.getMaterialTypeId())
-                .orElseThrow(() -> new ResourceNotFoundException("采购物料不存在: " + item.getMaterialTypeId()));
-        if (!factoryId.equals(material.getFactoryId())) throw new BusinessException(403, "采购物料不属于当前工厂");
+        RawMaterialType material = materialTypeRepository.findByIdAndFactoryId(item.getMaterialTypeId(), factoryId)
+                .orElseThrow(() -> new BusinessException(404,
+                        com.cretas.aims.i18n.ErrorMessages.text("unitConversion.subjectNotFound")));
 
         if (supplierId == null || supplierId.isBlank()) {
             applyPurchasePriceContract(factoryId, item, request.getQuantityUnit(), request.getUnit(), request.getPriceUnit());
@@ -4723,9 +4736,10 @@ public class PurchaseServiceImpl implements PurchaseService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private void applyPurchaseTaxContract(PurchaseOrderItem item, BigDecimal explicitTaxRate) {
-        RawMaterialType material = materialTypeRepository.findById(item.getMaterialTypeId())
-                .orElseThrow(() -> new ResourceNotFoundException("采购物料不存在: " + item.getMaterialTypeId()));
+    private void applyPurchaseTaxContract(String factoryId, PurchaseOrderItem item, BigDecimal explicitTaxRate) {
+        RawMaterialType material = materialTypeRepository.findByIdAndFactoryId(item.getMaterialTypeId(), factoryId)
+                .orElseThrow(() -> new BusinessException(404,
+                        com.cretas.aims.i18n.ErrorMessages.text("unitConversion.subjectNotFound")));
         BigDecimal taxRate = explicitTaxRate;
         if (taxRate == null) {
             if (material.getTaxTreatment() == com.cretas.aims.entity.enums.TaxTreatment.EXEMPT) {

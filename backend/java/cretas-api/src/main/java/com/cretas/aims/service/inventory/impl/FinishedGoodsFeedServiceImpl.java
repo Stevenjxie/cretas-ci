@@ -121,7 +121,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                 .collect(Collectors.toSet());
         Map<String, BigDecimal> gramsMap = new HashMap<>();
         if (!ptIds.isEmpty()) {
-            productTypeRepository.findByIdIn(ptIds)
+            productTypeRepository.findByFactoryIdAndIdIn(factoryId, ptIds)
                     .forEach(pt -> gramsMap.put(pt.getId(), pt.getGramsPerUnit()));
         }
 
@@ -158,34 +158,30 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         // 质检放行 (缺口 11): 待检成品不能作投料来源 (下拉本来就只列 AVAILABLE, 这里兜住直接引用批号的情况)。
         com.cretas.aims.service.quality.release.QcInspectionGuard.assertFinishedGoodsFeedable(fg, batchNumber);
 
-        // 🟠 单位折算 (禁止降级): 气调成品常按 盒/托 计量, 逐道投料量 feedUnit 为 kg。
-        //   (a) 计数单位成品 (盒/个/件/只) + kg 投料: 依据 ProductType.gramsPerUnit 把 kg 折算为盒数扣减
-        //       (盒 = feedKg × 1000 / gramsPerUnit, scale=2 HALF_UP)。🔴 缺每盒克重 → loud-fail (不臆造 1盒=1kg)。
-        //   (b) 非计数单位的不一致 (如 托 vs kg, 无 gramsPerUnit 折算依据) → 保持 FG_UNIT_MISMATCH loud-fail。
-        //   (c) 单位一致 / kg→kg / 空: 原样扣减 (deductQty = qty, 行为不变)。
+        // Convert the declared input unit before deducting in the batch's native unit.
         String fgUnit = fg.getUnit();
+        boolean countUnit = FeedUnitConverter.isCountUnit(fgUnit);
         BigDecimal deductQty;
-        if (FeedUnitConverter.isCountUnit(fgUnit)) {
-            deductQty = FeedUnitConverter.feedKgToSourceUnit(qty, fgUnit, resolveGramsPerUnit(factoryId, fg.getProductTypeId()));
-            if (deductQty == null) {
-                // 🔴 诚实 null (禁止降级): 盒装成品未配每盒克重 → 无法折算 kg 投料 → 拒绝。
-                throw new BusinessException(409, "成品批次 " + batchNumber + " 为" + fgUnit
-                        + "装但未配置每盒标准克重(每盒克重), 无法把 kg 投料折算为" + fgUnit + "扣减")
-                        .withCode("FG_NO_GRAMS_PER_UNIT")
-                        .withHint("请先在产品配置为该成品设置标准克重(每盒克重), 再重试投料")
-                        .withSeverity("BLOCKING")
-                        .withHintTarget(batchNumber);
-            }
-        } else if (feedUnit != null && !feedUnit.isBlank() && fgUnit != null && !fgUnit.isBlank()
-                && !fgUnit.trim().equalsIgnoreCase(feedUnit.trim())) {
-            throw new BusinessException(409, "成品批次单位(" + fgUnit + ")与投料单位(" + feedUnit
-                    + ")不一致，无法直接投料")
-                    .withCode("FG_UNIT_MISMATCH")
-                    .withHint("请选择与本道投料单位一致的成品批次，或改用相同计量单位的库存")
+        if (countUnit) {
+            BigDecimal inputKg = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
+                    qty, feedUnit, "kg", null);
+            deductQty = FeedUnitConverter.feedKgToSourceUnit(inputKg, fgUnit,
+                    resolveGramsPerUnit(factoryId, fg.getProductTypeId(), fgUnit));
+        } else {
+            deductQty = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
+                    qty, feedUnit, fgUnit, null);
+        }
+        if (deductQty == null) {
+            String unknown = com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unknownUnit");
+            String from = feedUnit == null || feedUnit.isBlank() ? unknown : feedUnit;
+            String to = fgUnit == null || fgUnit.isBlank() ? unknown : fgUnit;
+            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
+                    countUnit ? "unitConversion.feedCountMissing" : "unitConversion.feedMismatch",
+                    "subject", batchNumber, "from", from, "to", to))
+                    .withCode(countUnit ? "FG_NO_GRAMS_PER_UNIT" : "FG_UNIT_MISMATCH")
+                    .withHint(com.cretas.aims.i18n.ErrorMessages.text("unitConversion.hint"))
                     .withSeverity("BLOCKING")
                     .withHintTarget(batchNumber);
-        } else {
-            deductQty = qty; // kg→kg 直投 / 单位一致
         }
 
         BigDecimal available = fg.getAvailableQuantity();
@@ -216,7 +212,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                 .afterProduced(afterProduced)
                 .reason("生产投料领用 (逐道小结) " + deductQty.stripTrailingZeros().toPlainString()
                         + (fgUnit != null ? fgUnit : "")
-                        + (FeedUnitConverter.isCountUnit(fgUnit) ? " (折自 " + qty.stripTrailingZeros().toPlainString() + "kg)" : ""))
+                        + (FeedUnitConverter.isCountUnit(fgUnit) ? " (折自 " + qty.stripTrailingZeros().toPlainString() + feedUnit + ")" : ""))
                 .referenceType(REF_PRODUCTION_FEED)
                 .build();
         finishedGoodsAdjustmentLogRepository.save(logEntry);
@@ -227,9 +223,9 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         }
         finishedGoodsBatchRepository.save(fg);
         // 返回<b>实际扣减量</b> (成品原生单位: kg 源=qty; 盒源=盒数) — 撤销小结据此 restoreForFeed 精确还回 (口径一致)。
-        log.info("[fg-feed] consumeForFeedStrict FG OUT (减produced): factory={}, batchNo={}, feedKg={}, deducted={}{}, "
+        log.info("[fg-feed] consumeForFeedStrict FG OUT (减produced): factory={}, batchNo={}, feed={} {}, deducted={}{}, "
                         + "beforeProduced={}, afterProduced={}, shipped(不动)={}, available={}",
-                factoryId, batchNumber, qty, deductQty, fgUnit != null ? fgUnit : "", beforeProduced, afterProduced,
+                factoryId, batchNumber, qty, feedUnit, deductQty, fgUnit != null ? fgUnit : "", beforeProduced, afterProduced,
                 fg.getShippedQuantity(), fg.getAvailableQuantity());
         return deductQty;
     }
@@ -255,15 +251,20 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         if (!FeedUnitConverter.isCountUnit(fg.getUnit())) {
             return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), null);
         }
-        return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), resolveGramsPerUnit(factoryId, fg.getProductTypeId()));
+        return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), resolveGramsPerUnit(factoryId, fg.getProductTypeId(), fg.getUnit()));
     }
 
     /** 读产品每盒标准克重 (ProductType.gramsPerUnit); 缺 productTypeId / 产品缺失 / 未配 → null (诚实 null)。 */
-    private BigDecimal resolveGramsPerUnit(String factoryId, String productTypeId) {
-        if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()) {
+    private BigDecimal resolveGramsPerUnit(String factoryId, String productTypeId, String sourceUnit) {
+        if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()
+                || sourceUnit == null || sourceUnit.isBlank()) {
             return null;
         }
-        return productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId).map(ProductType::getGramsPerUnit).orElse(null);
+        return productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
+                .filter(product -> product.getUnit() != null && !product.getUnit().isBlank()
+                        && com.cretas.aims.service.unit.impl.UnitContractServiceImpl.crossLanguageCode(product.getUnit())
+                        .equals(com.cretas.aims.service.unit.impl.UnitContractServiceImpl.crossLanguageCode(sourceUnit)))
+                .map(ProductType::getGramsPerUnit).orElse(null);
     }
 
     /** 撤销小结: 逆 createFinishedGoodsForInterim (成品入库 un-create) 的调整来源标记。 */

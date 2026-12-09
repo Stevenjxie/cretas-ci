@@ -73,6 +73,7 @@ class FinishedGoodsFeedServiceTest {
     private void stubGramsPerUnit(String productTypeId, String grams) {
         ProductType pt = new ProductType();
         pt.setId(productTypeId);
+        pt.setUnit("盒");
         pt.setGramsPerUnit(new BigDecimal(grams));
         when(productTypeRepository.findByIdAndFactoryId(productTypeId, FACTORY)).thenReturn(Optional.of(pt));
     }
@@ -260,6 +261,45 @@ class FinishedGoodsFeedServiceTest {
         assertThat(drawn).isEqualByComparingTo("10");
         assertThat(b.getProducedQuantity()).isEqualByComparingTo("0");
         assertThat(b.getStatus()).isEqualTo(FinishedGoodsBatch.Status.DEPLETED);
+    }
+
+    @Test
+    void consumeStrictConvertsKilogramsToGramStock() {
+        FinishedGoodsBatch b = fg("FG-G", PT_PIG, "1000");
+        b.setUnit("g");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-G"))
+                .thenReturn(Optional.of(b));
+        assertThat(service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-G", new BigDecimal("0.5"), "kg"))
+                .isEqualByComparingTo("500");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("500");
+    }
+
+    @Test
+    void consumeStrictConvertsGramFeedBeforeBoxDeduction() {
+        FinishedGoodsBatch b = fg("FG-BOX", PT_PIG, "50");
+        b.setUnit("盒");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-BOX"))
+                .thenReturn(Optional.of(b));
+        stubGramsPerUnit(PT_PIG, "200");
+        assertThat(service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-BOX", new BigDecimal("2000"), "g"))
+                .isEqualByComparingTo("10");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("40");
+    }
+
+    @Test
+    void consumeStrictDoesNotDeductWhenUnitsAreMissingOrUnknown() {
+        FinishedGoodsBatch b = fg("FG-UNKNOWN", PT_PIG, "50");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-UNKNOWN"))
+                .thenReturn(Optional.of(b));
+        b.setUnit(null);
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-UNKNOWN", BigDecimal.ONE, "kg"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("未配置").hasMessageContaining("FG-UNKNOWN");
+        b.setUnit("unknown");
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-UNKNOWN", BigDecimal.ONE, "unknown"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("未配置");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("50");
+        verify(finishedGoodsBatchRepository, never()).save(any());
+        verify(finishedGoodsAdjustmentLogRepository, never()).save(any());
     }
 
     @Test

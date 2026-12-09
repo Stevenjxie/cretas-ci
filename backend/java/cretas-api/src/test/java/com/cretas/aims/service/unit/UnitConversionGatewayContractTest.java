@@ -53,6 +53,15 @@ class UnitConversionGatewayContractTest {
                         RoundingMode.HALF_UP), "产品 A"));
     }
 
+    @Test void ambiguousConversionIsNotReportedAsMissing() {
+        var ambiguous = new UnitConversionResult(UnitConversionStatus.AMBIGUOUS_CONVERSION,
+                BigDecimal.ONE, "case", "box", List.of(), null, null, null);
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> gateway.requireConverted(ambiguous, context("case", "box"), "产品 A"));
+        assertEquals("UNIT_CONVERSION_AMBIGUOUS", error.getErrorCode());
+        assertTrue(error.getMessage().contains("冲突"));
+    }
+
     @Test void legacyEntryDelegatesAndDoesNotInventConversion() {
         var legacy = TestUnitContractFactory.legacyFacade();
         assertEquals(0, new BigDecimal("1000").compareTo(legacy.convert(BigDecimal.ONE, "kg", "g")));
@@ -63,10 +72,16 @@ class UnitConversionGatewayContractTest {
 
     @Test void missingConfigurationIsLocalizedWithObjectAndUnits() {
         for (String language : List.of("zh-CN", "en-US", "it-IT")) {
-            String message = ErrorMessages.textIn(language, "unitConversion.unconfigured",
-                    "subject", "Flour", "from", "case", "to", "kg");
-            assertTrue(message.contains("Flour") && message.contains("case") && message.contains("kg"));
-            assertFalse(message.contains("{subject}"));
+            for (String key : List.of("unitConversion.unconfigured", "unitConversion.feedCountMissing",
+                    "unitConversion.feedMismatch", "unitConversion.purchaseSnapshotRequired")) {
+                String message = ErrorMessages.textIn(language, key,
+                        "subject", "Flour", "from", "case", "to", "kg");
+                assertTrue(message.contains("Flour") && message.contains("case") && message.contains("kg"));
+                assertFalse(message.contains("{subject}"));
+            }
+            String reversal = ErrorMessages.textIn(language, "unitConversion.reverseSnapshotRequired",
+                    "subject", "batch", "unit", "g");
+            assertTrue(reversal.contains("batch") && reversal.contains("g"));
         }
     }
 
@@ -80,6 +95,8 @@ class UnitConversionGatewayContractTest {
                 BigDecimal.ONE, null, null, null));
         assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
                 BigDecimal.ONE, "", "", null));
+        assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
+                BigDecimal.ONE, "unknown", "unknown", null));
     }
 
     @Test void feedAndRestockEntriesUseRecordedMassAndRejectUnknown() {

@@ -58,9 +58,6 @@ public class UnitConversionGateway {
             // 一方单位未知 → 无法确定是否需要换算, 诚实失败.
             return null;
         }
-        if (java.util.Objects.equals(fromUnit, toUnit)) {
-            return qty;
-        }
         Optional<CanonicalUnit> from = UnitContractServiceImpl.describeBuiltIn(fromUnit);
         Optional<CanonicalUnit> to = UnitContractServiceImpl.describeBuiltIn(toUnit);
         if (from.isEmpty() || to.isEmpty()) {
