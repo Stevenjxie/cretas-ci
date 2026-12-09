@@ -218,7 +218,8 @@ async def test_blacklake_cost_comparison_trend_and_total(blacklake_route):
     assert result['facts'][0]['value'] == '50'
     assert '工单总成本合计' in result['answer']
     assert result['followUpQuestions'] == ['按产品对比工单总成本', '查看每日工单总成本趋势']
-    for card, labels in zip(result['followUpQuestions'], [('甲 · A', '乙 · B'), ('2026-11-17', '2026-11-18')]):
+    # A comparison reads from the highest cost down (乙 30 > 甲 20), not in product-code order; a trend reads by date.
+    for card, labels in zip(result['followUpQuestions'], [('乙 · B', '甲 · A'), ('2026-11-17', '2026-11-18')]):
         followup = await ask(client, card, contextId=result['contextId'])
         assert [row['label'] for row in followup['facts']] == list(labels)
         assert '合计' not in followup['answer']
