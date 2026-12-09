@@ -389,8 +389,23 @@ public class ArApController {
             @PathVariable @NotBlank String factoryId,
             @RequestParam CounterpartyType counterpartyType) {
         List<Map<String, Object>> aging = arApService.getAgingAnalysis(factoryId, counterpartyType);
+        String notice = platformMaskNotice();
         return ApiResponse.success("查询成功", aging.stream()
-                .map(row -> objectMapper.convertValue(row, ArApQueryResponses.Aging.class)).toList());
+                .map(row -> {
+                    var item = objectMapper.convertValue(row, ArApQueryResponses.Aging.class);
+                    item.setArApAmountNotice(notice);
+                    return item;
+                }).toList());
+    }
+
+    /**
+     * B646: 平台账号跨厂读总览 / 账龄时金额由响应层遮盖 (除驾驶舱外一律遮盖)。带上同一句「无权限」提示,
+     * 页面才知道金额是「按权限不显示」而不是 0。工厂账号返回 null (不带提示)。
+     */
+    private static String platformMaskNotice() {
+        return com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest()
+                .filter(com.cretas.aims.security.AuthenticatedActor::isPlatformAdmin)
+                .map(actor -> com.cretas.aims.security.ArApAmountAccess.deniedMessage()).orElse(null);
     }
 
     @GetMapping("/overview")
@@ -405,7 +420,10 @@ public class ArApController {
             return ApiResponse.success(hidden);
         }
         Map<String, Object> overview = arApService.getFinanceRecordOverview(factoryId, decision);
-        return ApiResponse.success("查询成功", objectMapper.convertValue(overview, ArApQueryResponses.Overview.class));
+        var response = objectMapper.convertValue(overview, ArApQueryResponses.Overview.class);
+        String notice = platformMaskNotice();
+        if (notice != null) response.setArApAmountNotice(notice);
+        return ApiResponse.success("查询成功", response);
     }
 
     @GetMapping("/credit-check")
