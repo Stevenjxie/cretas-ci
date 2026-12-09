@@ -1272,7 +1272,7 @@ class QcSampleConsumptionPostgresContractTest {
         var command = new QcReleaseService.DecisionCommand(QcReleaseRecord.TargetType.FINISHED_GOODS, id,
                 "RELEASED", "出厂检验合格");
         if (recalled) {
-            assertRejected("QC_RELEASE_NOT_PENDING", () -> releases.decide(FACTORY, command, OPERATOR, "质检"));
+            assertRejected("QC_RELEASE_BLOCKED_BY_RECALL", () -> releases.decide(FACTORY, command, OPERATOR, "质检"));
         } else {
             assertThat(releases.decide(FACTORY, command, OPERATOR, "质检").getDecision()).isEqualTo("RELEASED");
         }

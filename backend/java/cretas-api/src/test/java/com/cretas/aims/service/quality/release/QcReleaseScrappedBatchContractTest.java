@@ -160,6 +160,25 @@ class QcReleaseScrappedBatchContractTest {
     // ==================== 成品 ====================
 
     @Test
+    void recalledPendingBatchExplainsRecallAndOtherStatesKeepTheirOwnError() {
+        FinishedGoodsBatch f = fg("FG-RECALL");
+        var guard = (com.cretas.aims.service.quality.FinishedGoodsRecallGuard)
+                org.springframework.test.util.ReflectionTestUtils.getField(service, "finishedGoodsRecallGuard");
+        when(guard.hasRecallRecord(f)).thenReturn(true);
+        assertThatThrownBy(() -> decide(QcReleaseRecord.TargetType.FINISHED_GOODS, f.getId()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo("QC_RELEASE_BLOCKED_BY_RECALL");
+                    assertThat(e.getMessage()).contains("召回");
+                });
+        assertThat(f.getStatus()).isEqualTo(FinishedGoodsBatch.Status.PENDING_INSPECTION);
+        f.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+        assertThatThrownBy(() -> decide(QcReleaseRecord.TargetType.FINISHED_GOODS, f.getId()))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(QcReleaseService.CODE_NOT_PENDING));
+    }
+
+    @Test
     @DisplayName("成品: 血缘指到合格的 202 —— 放行成可售")
     void finishedGoodsFromHealthyBatchAreReleased() {
         FinishedGoodsBatch f = fg("FG-P2-S1");

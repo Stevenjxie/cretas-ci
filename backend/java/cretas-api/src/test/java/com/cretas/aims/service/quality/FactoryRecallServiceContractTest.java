@@ -1844,6 +1844,33 @@ class FactoryRecallServiceContractTest {
         return order;
     }
 
+    @Test
+    void reversedZeroSourceDoesNotBlockRecallCloseButAvailableSourceDoes() {
+        FinishedGoodsBatch returned = stubDisposedClose(925L, "returned-925");
+        source.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+        assertTrue(service.get(FACTORY, 925L).getBlockers().stream()
+                .anyMatch(b -> "ORIGINAL_STOCK_NOT_ISOLATED".equals(b.getCode())));
+        source.setStatus(FinishedGoodsBatch.Status.REVERSED);
+        assertTrue(service.get(FACTORY, 925L).getBlockers().stream()
+                .anyMatch(b -> "ORIGINAL_STOCK_NOT_ISOLATED".equals(b.getCode())));
+        source.setProducedQuantity(BigDecimal.ZERO);
+        assertFalse(service.get(FACTORY, 925L).getBlockers().stream()
+                .anyMatch(b -> "ORIGINAL_STOCK_NOT_ISOLATED".equals(b.getCode())));
+        FinishedGoodsAdjustmentLog scrap = scrapLog(2501L, FACTORY, returned.getId(),
+                "SCRAP", BigDecimal.TEN, BigDecimal.ZERO);
+        scrap.setOperatorId(7L);
+        when(finishedGoodsAdjustmentLogRepository.findByBatchIdOrderByCreatedAtDesc(returned.getId()))
+                .thenReturn(List.of(scrap));
+        DisposalRecord disposal = DisposalRecord.builder().id(8501L).factoryId(FACTORY)
+                .finishedGoodsBatchId(returned.getId()).disposalQuantity(BigDecimal.TEN).build();
+        disposal.approve(7, "财务");
+        when(disposalRecordRepository.findById(8501L)).thenReturn(Optional.of(disposal));
+        when(recallEventRepository.saveAndFlush(any(RecallEvent.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        assertEquals("COMPLETED", service.close(FACTORY, 925L, "done", 7L).getStatus());
+        verify(recallEventRepository).saveAndFlush(any(RecallEvent.class));
+    }
+
     private FinishedGoodsBatch stubDisposedClose(long eventId, String returnedId) {
         RecallEvent event = RecallEvent.builder().id(eventId).factoryId(FACTORY)
                 .eventCode("RECALL-20261016-DISPOSED-" + eventId).status("FROZEN").build();
