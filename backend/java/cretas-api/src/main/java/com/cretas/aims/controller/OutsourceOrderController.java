@@ -7,6 +7,7 @@ import com.cretas.aims.dto.outsource.OutsourceDtos.*;
 import com.cretas.aims.service.outsource.OutsourceOrderExport;
 import com.cretas.aims.service.outsource.OutsourceService;
 import com.cretas.aims.security.PriceMaskResolver;
+import com.cretas.aims.security.AuthenticatedActor;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -50,10 +51,14 @@ public class OutsourceOrderController {
                                                  @RequestParam(required = false) List<String> status,
                                                  @RequestParam(required = false) String keyword,
                                                  @RequestParam(defaultValue = "1") int page,
-                                                 @RequestParam(defaultValue = "20") int size) {
+                                                 @RequestParam(defaultValue = "20") int size,
+                                                 @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         Page<OrderSummary> p = service.list(factoryId, supplierId, status, keyword, page, size);
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("content", p.getContent());
+        boolean mask = maskFee(factoryId, authorization);
+        data.put("content", mask ? p.getContent().stream().map(o -> new OrderSummary(o.id(), o.orderNo(), o.supplierId(),
+                o.supplierName(), o.status(), o.expectedReturnDate(), o.lineCount(), o.plannedQuantity(),
+                o.receivedGoodQuantity(), o.outsourceBalance(), null, o.createdAt())).toList() : p.getContent());
         data.put("totalElements", p.getTotalElements());
         data.put("totalPages", p.getTotalPages());
         data.put("page", page);
@@ -79,8 +84,24 @@ public class OutsourceOrderController {
 
     @GetMapping("/{orderId}")
     @RequirePermission({"production:read_write", "production:read"})
-    public ApiResponse<OrderDetail> detail(@PathVariable String factoryId, @PathVariable String orderId) {
-        return ApiResponse.success(service.detail(factoryId, orderId));
+    public ApiResponse<OrderDetail> detail(@PathVariable String factoryId, @PathVariable String orderId,
+                                           @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        OrderDetail o = service.detail(factoryId, orderId);
+        if (!maskFee(factoryId, authorization)) return ApiResponse.success(o);
+        var lines = o.lines().stream().map(l -> new LineView(l.id(), l.lineNo(), l.outsourceType(), l.productionPlanId(),
+                l.productionPlanNumber(), l.workProcessTaskId(), l.processName(), l.outputKind(), l.productTypeId(),
+                l.outputName(), l.unit(), l.plannedQuantity(), l.unitFee(), l.taxRate(), l.receivedGoodQuantity(),
+                l.receivedDefectQuantity(), l.returnedGoodsQuantity(), l.reworkPendingQuantity(), l.remainingToReceive(),
+                null, l.outsourceBalance(), l.status())).toList();
+        return ApiResponse.success(new OrderDetail(o.id(), o.orderNo(), o.supplierId(), o.supplierName(), o.status(),
+                o.outsourceWarehouseId(), o.expectedReturnDate(), o.remark(), o.releasedAt(), o.closedAt(), o.createdAt(),
+                null, lines, o.balances(), o.movements()));
+    }
+
+    private boolean maskFee(String factoryId, String authorization) {
+        var actor = AuthenticatedActor.fromCurrentExecution();
+        return actor.filter(a -> !a.isPlatformAdmin() && !factoryId.equals(a.factoryId())).isPresent()
+                || priceMaskResolver == null || priceMaskResolver.shouldMaskPrice(authorization);
     }
 
     @GetMapping("/process-links")
