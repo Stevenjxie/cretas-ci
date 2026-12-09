@@ -187,10 +187,14 @@ class ClerkSemiAnchorTailContractTest {
         String id = "ABCDEFGH-long";
         var row = mock(SemiFinishedInventory.class);
         when(row.computeBalance()).thenReturn(BigDecimal.ONE);
+        when(plans.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH")).thenReturn(List.of(plan(id)));
         String current = ClerkSemiAnchors.current(id, "PRODUCT1");
         when(stocks.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", current)).thenReturn(Optional.of(row));
         when(stocks.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("F", current)).thenReturn(Optional.of(row));
         assertThatThrownBy(() -> ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.TEN))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getMessage()).contains("半成品库存不足");
+                });
     }
 }
