@@ -364,17 +364,32 @@ def restrict_summary(summary: Any) -> Any:
     """Upload quick summary: per-column statistics stay only for columns that are operating quantities."""
     if not isinstance(summary, dict):
         return None
-    view = {key: _deny(key, value) for key, value in summary.items() if key != "columns"}
+    view = {key: _deny(key, value) for key, value in summary.items() if key not in ("columns", "maskedColumns")}
+    _STATS = ("sum", "mean", "min", "max", "median", "std", "topValues")
+    masked_names: list = []
     if isinstance(summary.get("columns"), list):
-        view["columns"] = [
-            column for column in summary["columns"]
-            if isinstance(column, dict) and (
-                names_operating(column.get("name"))
-                or not (names_money(column.get("name")) or any(
-                    column.get(stat) is not None for stat in ("sum", "mean", "min", "max", "median", "std", "topValues")))
-            )
-        ]
+        columns = []
+        for column in summary["columns"]:
+            if not isinstance(column, dict):
+                continue
+            name = column.get("name")
+            if names_operating(name) or not (names_money(name) or any(column.get(stat) is not None for stat in _STATS)):
+                columns.append(column)
+            else:
+                # B150 选 A (review F6): a cache hit keeps the 按权限不显示 card the live reply had —
+                # name only, every statistic null, never the stored value.
+                columns.append(_masked_summary_column(name))
+                masked_names.append(name)
+        view["columns"] = columns
+    if masked_names:
+        view["maskedColumns"] = masked_names
     return view
+
+
+def _masked_summary_column(name: Any) -> dict:
+    return {"name": name, "type": "masked", "masked": True, "nullCount": None, "uniqueCount": None,
+            "min": None, "max": None, "mean": None, "sum": None, "semanticType": None,
+            "aggStrategy": None, "trend": None, "trendPercent": None}
 
 
 async def amounts_visible(request: Request) -> bool:

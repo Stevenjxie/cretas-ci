@@ -712,7 +712,11 @@ async def test_saved_workbook_analysis_is_projected_on_read_and_never_overwritte
     view = hidden.json()
     assert [chart["title"] for chart in view["charts"]] == ["订单数"] and view["amountsHidden"] is True
     assert view["chartConfig"] == document()["charts"][2]["config"] and view["financialMetrics"] is None
-    assert [c["name"] for c in view["kpiSummary"]["columns"]] == ["订单数", "门店"]
+    # Review F6: the cache hit keeps the masked cards the live quick-summary had, stats null, values gone.
+    assert [c["name"] for c in view["kpiSummary"]["columns"]] == ["营业额", "指标1", "订单数", "门店"]
+    assert view["kpiSummary"]["maskedColumns"] == ["营业额", "指标1"]
+    for column in view["kpiSummary"]["columns"][:2]:
+        assert column["masked"] is True and column["sum"] is None and column["mean"] is None
     assert view["kpiSummary"]["rowCount"] == 9
 
     await save("订单 45，客户 12，走势平稳。")
