@@ -49,7 +49,8 @@ class _Query:
 
     def first(self):
         upload = self.db.upload
-        if self.filters == {"id": upload.id, "factory_id": upload.factory_id}:
+        # Behaves like the real filter: only what the route asks for is checked.
+        if all(getattr(upload, key) == value for key, value in self.filters.items()):
             return upload
         return None
 
