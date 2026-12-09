@@ -36,7 +36,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from common.smartbi_analysis_cache import AnalysisCacheUnavailable, fingerprint, invalidate, request_scope
 from smartbi.services.insight_price_visibility import (
-    can_view_insight_prices, contains_amount_label, financial_chart_scope, restricted_chat_scope,
+    TIERED_SURFACES, can_view_insight_prices, contains_amount_label, financial_chart_scope,
+    insight_tier_scope, restricted_chat_scope,
 )
 from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
 from common.locale import CONTENT_LANGUAGE
@@ -413,8 +414,17 @@ async def analysis_feedback(request: Request, body: AnalysisFeedbackRequest):
         removed = await invalidate(scope, body.cache_token)
         if not removed:
             removed = await invalidate(restricted_chat_scope(request), body.cache_token)
-        if not removed and await can_view_insight_prices(request):
-            removed = await invalidate(financial_chart_scope(request), body.cache_token)
+        if not removed:
+            # B149/B150/B648: insight and cross-sheet entries live in price-tiered scopes.
+            # Only the caller's own tier is searched (fail closed: no grant -> hidden tier).
+            can_view_prices = await can_view_insight_prices(request)
+            for surface in TIERED_SURFACES:
+                removed = await invalidate(
+                    insight_tier_scope(request, can_view_prices, surface), body.cache_token)
+                if removed:
+                    break
+            if not removed and can_view_prices:
+                removed = await invalidate(financial_chart_scope(request), body.cache_token)
     except AnalysisCacheUnavailable:
         return JSONResponse(status_code=503, content={"success": False, "code": "CACHE_UNAVAILABLE"})
     if body.upload_id is not None:
