@@ -27,8 +27,8 @@ import java.util.Optional;
  *
  * <p><b>存量兼容</b>: 已按旧锚 ({@link #legacy}) 建的行, 只有在「本厂内<b>可能写过旧锚</b>的同前缀计划只有本计划一个」时
  * 才算本计划的 ({@link #legacyOwnedSolelyBy}), 本计划继续在那一行上入 / 出 / 冲销; 前缀撞了的旧行认不出是谁的, 两个计划
- * 都不认, 各自走新锚。「可能写过旧锚」= 完整 id 锚第一次落库 (分界) 之前建的计划, 已软删的也算: 分界之后建的计划不可能
- * 写过旧锚, 不参与判定, 所以归属一旦成立就不会因为后来新建了同前缀计划而翻转 (终审 R-1)。
+ * 都不认, 各自走新锚。「可能写过旧锚」= 完整 id 锚第一次落库 (分界) 时或之前建的计划，以及创建时间未知的计划，
+ * 已软删的也算；在不回滚旧代码的前提下，严格晚于分界创建的计划不参与旧锚归属判定。
  */
 public final class ClerkSemiAnchors {
 
@@ -148,7 +148,7 @@ public final class ClerkSemiAnchors {
 
     /**
      * 本厂前 8 位 = {@code head8} 且可能写过旧锚的<b>在册</b>计划; 有同前缀且可能写过旧锚的<b>已软删</b>计划时返回
-     * {@code null} (那一行可能是它的, 认不出)。分界 = 完整 id 锚第一次落库的时刻, 之后建的计划不可能写过旧锚;
+     * {@code null} (那一行可能是它的, 认不出)。分界 = 完整 id 锚第一次落库的时刻，严格晚于分界创建的计划不参与；
      * 还没有分界 (null) 或计划没有建档时间 ⇒ 按可能写过算 (偏保守)。分界是全库第一条长度大于 40 的完整锚的
      * 创建时间，并非部署时间；若回滚到会写旧锚的版本，这一推断失效，必须停止按此分界认旧锚并先核对存量。
      */
@@ -169,7 +169,7 @@ public final class ClerkSemiAnchors {
             if (plan.getId() == null || !head8.equals(head8(plan.getId()))) {
                 continue;
             }
-            if (cutover == null || plan.getCreatedAt() == null || plan.getCreatedAt().isBefore(cutover)) {
+            if (cutover == null || plan.getCreatedAt() == null || !plan.getCreatedAt().isAfter(cutover)) {
                 writers.add(plan);
             }
         }
