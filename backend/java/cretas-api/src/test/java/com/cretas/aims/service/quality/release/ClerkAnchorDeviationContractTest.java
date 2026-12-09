@@ -174,7 +174,7 @@ class ClerkAnchorDeviationContractTest {
         var result = service.record(F, cmd, 1L, "operator");
         assertThat(result.deviationCount()).isEqualTo(1);
         assertThat(result.heldOutputs()).isEqualTo(1);
-        verify(records).save(argThat(r -> Boolean.TRUE.equals(r.getIsDeviation())));
+        verify(records).save(argThat(r -> r.isDeviation()));
         verify(stock).save(shared);
     }
 }
