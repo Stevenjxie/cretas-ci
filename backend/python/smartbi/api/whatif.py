@@ -5,13 +5,16 @@ returns revenue impact, gross profit impact, breakeven point, and sensitivity ma
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Optional, List, Dict, Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 import pandas as pd
 
+from common.tenant_identity import require_same_factory
+from smartbi.services.insight_price_visibility import can_view_insight_prices
 from smartbi.services.whatif_simulator import WhatIfSimulator, ScenarioInput
 
 logger = logging.getLogger(__name__)
@@ -37,7 +40,7 @@ class WhatIfRequest(BaseModel):
     """What-If simulation request."""
     uploadId: Optional[int] = Field(None, description="Upload ID to load data from PostgreSQL")
     rawData: Optional[List[Dict[str, Any]]] = Field(None, max_items=50000, description="Direct data input")
-    factoryId: str = Field("F001", description="Factory ID for data isolation")
+    factoryId: Optional[str] = Field(None, description="Legacy; must match the login's factory if sent")
     scenarios: List[ScenarioParam] = Field(
         default_factory=lambda: [ScenarioParam()],
         max_items=10,
@@ -53,6 +56,7 @@ class WhatIfResponse(BaseModel):
     scenarios: Optional[List[Dict[str, Any]]] = None
     sensitivityMatrix: Optional[List[Dict[str, Any]]] = None
     comparisonChart: Optional[Dict[str, Any]] = None
+    amountsHidden: Optional[bool] = None
     error: Optional[str] = None
 
 
@@ -60,38 +64,83 @@ class WhatIfResponse(BaseModel):
 # Data loading (same pattern as financial_dashboard.py)
 # ---------------------------------------------------------------------------
 
-async def _load_data(request: WhatIfRequest) -> pd.DataFrame:
-    """Load data from uploadId or rawData."""
+async def _load_data(request: WhatIfRequest, factory_id: str) -> pd.DataFrame:
+    """Load data from rawData, or from an upload owned by the caller's factory.
+
+    B653 (2026-12-10): this used to run ``WHERE upload_id = :id`` on a fresh engine
+    with no tenant GUC, which the smart_bi_dynamic_data SELECT policy lets through
+    (NULL app.factory_id), so any logged-in user could read any factory's upload.
+    Now: the shared pool (sets app.factory_id from the login) plus an explicit
+    JOIN on the upload's owner, same as chat.py ``_general_analysis_source``.
+    """
     if request.rawData:
         return pd.DataFrame(request.rawData)
 
     if request.uploadId:
         try:
-            from smartbi.config import get_settings
-            from sqlalchemy import create_engine, text
-            settings = get_settings()
-            engine = create_engine(settings.postgres_url)
-            with engine.connect() as conn:
-                rows = conn.execute(
-                    text("SELECT row_data FROM smart_bi_dynamic_data WHERE upload_id = :id LIMIT 50000"),
-                    {"id": request.uploadId}
-                ).fetchall()
-                if rows:
-                    import json
-                    data_list = []
-                    for r in rows:
-                        val = r[0]
-                        if isinstance(val, str):
-                            data_list.append(json.loads(val))
-                        else:
-                            data_list.append(val)
-                    if data_list:
-                        return pd.DataFrame(data_list)
+            from smartbi.config import get_pg_pool
+
+            pool = await get_pg_pool()
+            if not pool:
+                return pd.DataFrame()
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """SELECT d.row_data FROM smart_bi_dynamic_data d
+                       JOIN smart_bi_pg_excel_uploads u ON u.id = d.upload_id
+                       WHERE d.upload_id = $1 AND u.factory_id = $2 LIMIT 50000""",
+                    request.uploadId, factory_id,
+                )
+            data_list = [
+                json.loads(row["row_data"]) if isinstance(row["row_data"], str) else row["row_data"]
+                for row in rows
+            ]
+            if data_list:
+                return pd.DataFrame(data_list)
         except Exception as e:
-            logger.warning(f"Failed to load upload {request.uploadId}: {e}")
+            logger.warning("Failed to load upload %s: %s", request.uploadId, type(e).__name__)
             return pd.DataFrame()  # Return empty — caller handles gracefully
 
     return pd.DataFrame()  # No data source provided — caller handles gracefully
+
+
+async def _amounts_visible(http_request: Request) -> bool:
+    """Price permission for this caller; any failure of the check means hidden."""
+    try:
+        return await can_view_insight_prices(http_request) is True
+    except Exception as exc:  # fail closed
+        logger.warning("What-If price check failed (%s); amounts hidden", type(exc).__name__)
+        return False
+
+
+_MASKED_SCENARIO_KEEP = ("name", "priceChangePct", "costChangePct", "trafficChangePct")
+
+
+def _mask_result(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Without price permission every figure derived from the data is null (never 0).
+
+    Revenue/cost/profit, margins and ratios, breakeven and the sensitivity / comparison
+    series all come from the upload's money columns, so all of them are hidden; only
+    the caller's own scenario inputs and the chart labels are returned.
+    """
+    cost_structure = {key: None for key in (result.get("costStructure") or {})}
+    scenarios = [
+        {key: (s.get(key) if key in _MASKED_SCENARIO_KEEP else None) for key in s}
+        for s in (result.get("scenarios") or [])
+    ]
+    sensitivity = [
+        {**cell, "grossProfit": None, "grossMargin": None}
+        for cell in (result.get("sensitivityMatrix") or [])
+    ]
+    chart = dict(result.get("comparisonChart") or {})
+    for key in ("revenues", "costs", "profits"):
+        if key in chart:
+            chart[key] = [None for _ in chart[key]]
+    return {
+        "costStructure": cost_structure,
+        "scenarios": scenarios,
+        "sensitivityMatrix": sensitivity,
+        "comparisonChart": chart,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -99,15 +148,18 @@ async def _load_data(request: WhatIfRequest) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 @router.post("/simulate", response_model=WhatIfResponse)
-async def simulate(request: WhatIfRequest):
+async def simulate(request: WhatIfRequest, http_request: Request):
     """Run What-If pricing simulation.
 
     Accepts either an upload_id (loads from PostgreSQL) or raw_data (direct).
     Returns projected revenue, cost, gross profit for each scenario,
     plus a sensitivity matrix and 3-scenario comparison chart data.
+    Factory comes from the login (401 without one, 403 if the body names another);
+    figures are null with ``amountsHidden`` when the caller may not see prices.
     """
+    factory_id = require_same_factory(http_request, request.factoryId)
     try:
-        df = await _load_data(request)
+        df = await _load_data(request, factory_id)
 
         if df.empty:
             return WhatIfResponse(success=False, error="上传数据为空，无法进行模拟")
@@ -129,9 +181,13 @@ async def simulate(request: WhatIfRequest):
             sim = WhatIfSimulator(elasticity=request.elasticity)
 
         result = sim.simulate(df, scenario_inputs)
+        visible = await _amounts_visible(http_request)
+        if not visible:
+            result = _mask_result(result)
 
         return WhatIfResponse(
             success=True,
+            amountsHidden=not visible,
             costStructure=result["costStructure"],
             scenarios=result["scenarios"],
             sensitivityMatrix=result["sensitivityMatrix"],
