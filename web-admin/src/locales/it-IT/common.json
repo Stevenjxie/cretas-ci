@@ -1,6 +1,7 @@
 {
   "common.materialAliases.far02": "Farina (FAR02)",
   "common.dashboard.analysisNeedsUpload": "Carica i dati con i campi richiesti per visualizzare questa analisi.",
+  "common.dashboard.capabilityNotEnabled": "L’analisi avanzata non è attiva.",
   "common.chartInsightStatus.emptyPie": "Non ci sono valori da cui calcolare le quote.",
   "common.chartInsightStatus.INSUFFICIENT_DATA": "Ci sono meno di due record confrontabili. Prova ad ampliare il periodo o ad allentare i filtri del grafico.",
   "common.chartInsightStatus.BUDGET_EXHAUSTED": "Lo stabilimento ha raggiunto il limite di analisi automatica. Puoi comunque consultare i dati del grafico. Contatta l’amministratore per verificare l’utilizzo.",

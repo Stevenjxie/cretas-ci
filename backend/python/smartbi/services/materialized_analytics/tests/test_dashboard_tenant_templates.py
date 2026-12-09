@@ -153,7 +153,8 @@ async def test_dashboard_rejects_old_narrative_and_reuses_refreshed_row(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_panel_and_chat_share_read_policy_and_never_requeue_retired_template(monkeypatch):
+async def test_panel_and_chat_share_read_policy_and_never_requeue_retired_template(monkeypatch, caplog):
+    caplog.set_level("INFO", logger=hooks.__name__)
     stale = "低峰期建议特价套餐"
     fresh = "核对低谷周的客户订单"
     retired = _stored_row("restaurant", 1, stale, code="time_slot_revenue")
@@ -198,6 +199,15 @@ async def test_panel_and_chat_share_read_policy_and_never_requeue_retired_templa
         assert panel["results"] == chat_rows
         assert [(r["code"], r["insight_text"]) for r in chat_rows] == [("monthly_trend", fresh)]
     refresh.assert_awaited_once_with(5306, "F006", refresh_stale=True)
+
+    events = [record.getMessage() for record in caplog.records if record.name == hooks.__name__]
+    assert len(events) == 3
+    assert "source=stale_read event=scheduled upload_id=5306" in events[0]
+    assert "inflight=1" in events[0]
+    assert "source=stale_read event=duplicate upload_id=5306" in events[1]
+    assert "inflight=1" in events[1]
+    assert "source=stale_read event=finished upload_id=5306" in events[2]
+    assert "inflight=0" in events[2]
     assert ("F006", 5306) not in hooks._stale_refreshes
 
     for restaurant_type in (TenantType.RESTAURANT, TenantType.BRANCH):
