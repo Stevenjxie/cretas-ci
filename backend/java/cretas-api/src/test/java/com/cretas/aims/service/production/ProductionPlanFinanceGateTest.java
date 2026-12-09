@@ -473,6 +473,9 @@ class ProductionPlanFinanceGateTest {
         source.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
         source.setOutputOwnership(InventoryOwnership.CUSTOMER_OWNED);
         when(productionPlanRepository.findById("PP-SOURCE")).thenReturn(Optional.of(source));
+        // B188: 复制前要在销售单行锁内读到「已过财审」, 读不到 / 已取消不让复制
+        stubSalesOrder(SalesOrderStatus.FINANCE_APPROVED,
+                SalesProcessingMode.TOLL_PROCESSING, MaterialSupplyMode.CUSTOMER_SUPPLIED);
 
         service.copyProductionPlan(FACTORY_ID, "PP-SOURCE", 7L);
 

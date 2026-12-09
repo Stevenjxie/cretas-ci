@@ -1,0 +1,577 @@
+package com.cretas.aims.integration;
+
+import com.cretas.aims.dto.production.CreateProductionPlanRequest;
+import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.enums.InventoryOwnership;
+import com.cretas.aims.entity.enums.MaterialSupplyMode;
+import com.cretas.aims.entity.enums.PlanSourceType;
+import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.entity.enums.SalesOrderStatus;
+import com.cretas.aims.entity.enums.SalesProcessingMode;
+import com.cretas.aims.entity.inventory.SalesOrder;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.mapper.ProductionPlanMapper;
+import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.inventory.SalesOrderRepository;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.ProductionPlanService;
+import com.cretas.aims.service.SchedulingService;
+import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
+import com.cretas.aims.service.discipline.FactoryDisciplinePolicy;
+import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
+import com.cretas.aims.service.inventory.impl.ApprovedSalesOrderCancellation;
+import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
+import com.cretas.aims.service.production.SecondaryPlanFeedService;
+import com.cretas.aims.service.production.SettlementSemiStockingService;
+import com.cretas.aims.service.unit.UnitContractService;
+import com.cretas.aims.service.wip.ProductFamilyResolver;
+import com.cretas.aims.service.wip.impl.WipInventoryServiceImpl;
+import com.cretas.aims.utils.ExcelUtil;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+
+/**
+ * B188 真 PostgreSQL + 真 Hibernate + 真事务: 复制计划 / 改计划要等销售单行锁, 锁后看库里的真值。
+ *
+ * <ul>
+ *   <li>别人拿着销售单行锁 (取消订单就是这样) ⇒ 改计划、复制计划都要等到对方提交;</li>
+ *   <li>改计划连<b>原来挂着的</b>那张单也要锁 (改挂到别的单时, 旧单的取消不能和它交错);</li>
+ *   <li>等锁期间订单被取消 ⇒ 复制被拦、新挂上去被拦, 一行都不写;</li>
+ *   <li>等锁期间取消订单把本计划连带取消 ⇒ 改计划锁后重读计划, 409, 不把「已取消」盖回「待处理」;</li>
+ *   <li>改计划先拿到锁 ⇒ 取消订单等它提交, 之后连带取消看得见改过的计划;</li>
+ *   <li>别厂的销售单挂不上来。</li>
+ * </ul>
+ * Mockito 照不出等锁和持久化上下文里的旧对象, 所以要真库。开关同 {@link ApprovedSalesOrderCancelPostgresContractTest}。
+ */
+@SpringBootTest(classes = PlanCopyUpdateSalesOrderLockPostgresContractTest.Runtime.class,
+        webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
+        "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.sql.init.mode=never", "spring.jpa.show-sql=false",
+        "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
+        "management.endpoint.health.validate-group-membership=false",
+        "spring.datasource.hikari.data-source-properties.stringtype=unspecified",
+        "spring.datasource.hikari.maximum-pool-size=6"
+})
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class PlanCopyUpdateSalesOrderLockPostgresContractTest {
+
+    private static final String F = "B188-PG";
+    private static final String OTHER_F = "B188-PG-OTHER";
+    private static final Long BOSS = 188L;
+    /** 「对方还没提交, 这边必须还在等」的观察窗。 */
+    private static final long BLOCKED_WINDOW_MS = 700;
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
+    @EntityScan("com.cretas.aims.entity")
+    @EnableJpaRepositories("com.cretas.aims.repository")
+    @Import({com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class, ProductionPlanServiceImpl.class,
+            ProductionPlanMapper.class, WipInventoryServiceImpl.class,
+            SecondaryPlanFeedService.class, SettlementSemiStockingService.class,
+            com.cretas.aims.service.scheduling.impl.SchedulingPlanCrudServiceImpl.class,
+            com.cretas.aims.service.scheduling.SchedulingResourceWriteLock.class,
+            com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade.class,
+            com.cretas.aims.service.scheduling.CancelledPlanScheduleCascadeAspect.class,
+            com.cretas.aims.service.scheduling.impl.LineScheduleServiceImpl.class,
+            ApprovedSalesOrderCancellation.class})
+    @org.springframework.context.annotation.EnableAspectJAutoProxy
+    static class Runtime { }
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        String url = DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> System.getenv("CRETAS_WORKFLOW_PG_USER"));
+        registry.add("spring.datasource.password",
+                () -> System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+    }
+
+    // 真 mapper (上面 @Import): updateEntity 的整行写回正是「旧对象盖掉已取消」要验的路径
+    @MockBean SchedulingService schedulingService;
+    @MockBean ExcelUtil excelUtil;
+    @MockBean InventoryLowStockEventPublisher lowStockEvents;
+    @MockBean ProductFamilyResolver familyResolver;
+    @MockBean UnitContractService unitContractService;
+    @MockBean IntermediateOwnershipGuard ownershipGuard;
+    @MockBean com.cretas.aims.service.workprocess.WorkProcessTaskService workProcessTaskService;
+    @MockBean com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope processSecretLlmCostScope;
+    @MockBean com.cretas.aims.service.finance.ProductionCostConsistency productionCostConsistency;
+    @MockBean com.cretas.aims.service.finance.ReturnedCostSynchronizationService returnedCostSynchronizationService;
+    @MockBean com.cretas.aims.service.NotificationService notificationService;
+    @MockBean com.cretas.aims.service.PushNotificationService pushNotificationService;
+    @MockBean com.cretas.aims.service.scheduling.core.WorkerAssignmentService workerAssignmentService;
+    @MockBean com.cretas.aims.service.scheduling.core.SchedulingAIService schedulingAIService;
+    @MockBean FactoryDisciplinePolicy disciplinePolicy;
+    @MockBean PermissionService permissionService;
+    @MockBean com.cretas.aims.service.shortage.ShortageCaseActionService shortageCaseActionService;
+    @Autowired UserRepository userRepository;
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactionManager;
+    @Autowired ProductionPlanService planService;
+    @Autowired ApprovedSalesOrderCancellation cancellation;
+    @Autowired SalesOrderRepository salesOrders;
+    @Autowired ProductionPlanRepository plans;
+
+    private TransactionTemplate tx;
+    private final ExecutorService pool = Executors.newFixedThreadPool(2);
+    private final CountDownLatch release = new CountDownLatch(1);
+
+    @BeforeEach
+    void setUp() {
+        tx = new TransactionTemplate(transactionManager);
+        jdbc.execute("DO $$ DECLARE r record; BEGIN "
+                + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
+                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
+        when(disciplinePolicy.cancelApprovedSalesOrderAllowed(F)).thenReturn(true);
+        jdbc.update("INSERT INTO users (id, factory_id, username, password_hash, is_active, created_at, updated_at) "
+                + "VALUES (?, ?, 'b188_pg_boss', 'unused', true, now(), now()) ON CONFLICT (id) DO NOTHING", BOSS, F);
+        assertThat(userRepository.findByIdAndFactoryId(BOSS, F)).as("boss row visible to the real repository").isPresent();
+        when(permissionService.hasPermission(any(User.class), eq(PermissionService.SALES_ORDER_CANCEL_APPROVED_PERMISSION)))
+                .thenReturn(true);
+    }
+
+    @AfterEach
+    void tearDown() {
+        release.countDown();
+        pool.shutdownNow();
+    }
+
+    // ---------- 夹具 ----------
+
+    private String order(String factoryId, SalesOrderStatus status) {
+        String id = "SO-" + UUID.randomUUID().toString().substring(0, 8);
+        tx.executeWithoutResult(s -> {
+            SalesOrder o = new SalesOrder();
+            o.setId(id);
+            o.setFactoryId(factoryId);
+            o.setOrderNumber("B188-" + id);
+            o.setCustomerId("C-1");
+            o.setOrderDate(LocalDate.now());
+            o.setStatus(status);
+            o.setCreatedBy(BOSS);
+            salesOrders.save(o);
+        });
+        return id;
+    }
+
+    private String plan(PlanSourceType sourceType, String soId) {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        return tx.execute(s -> {
+            ProductionPlan p = new ProductionPlan();
+            p.setId("PLAN-" + suffix);
+            p.setFactoryId(F);
+            p.setPlanNumber("B188-PP-" + suffix);
+            p.setProductTypeId("FG-1");
+            p.setPlannedQuantity(new BigDecimal("100"));
+            p.setPlannedUnit("袋");
+            p.setWorkflowSelectionMode(ProductionBatch.WorkflowSelectionMode.WORKFLOW);
+            p.setStatus(ProductionPlanStatus.PENDING);
+            p.setCreatedBy(BOSS);
+            p.setPlanSourceType("NORMAL");
+            p.setSourceType(sourceType);
+            p.setSourceOrderId(soId);
+            p.setSourceOrderIds(new java.util.ArrayList<>(List.of(soId)));
+            p.setCustomerId("C-1");
+            p.setIsLocked(false);
+            return plans.save(p).getId();
+        });
+    }
+
+    /** 新数据形状的已过财审销售单: 给定客户, 普通销售 + 工厂供料 (产出归公司)。 */
+    private String contractOrder(String customerId) {
+        String id = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        tx.executeWithoutResult(s -> {
+            SalesOrder o = salesOrders.findById(id).orElseThrow();
+            o.setCustomerId(customerId);
+            o.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
+            o.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
+            salesOrders.save(o);
+        });
+        return id;
+    }
+
+    /** 由 {@link #contractOrder} ("C-1") 那样的订单新建出来的客户订单计划: 快照 = C-1 / 普通销售 / 工厂供料 / 产出归公司。 */
+    private String contractPlan(String soId) {
+        String id = plan(PlanSourceType.CUSTOMER_ORDER, soId);
+        tx.executeWithoutResult(s -> {
+            ProductionPlan p = plans.findById(id).orElseThrow();
+            p.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
+            p.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
+            p.setOutputOwnership(InventoryOwnership.COMPANY_OWNED);
+            plans.save(p);
+        });
+        return id;
+    }
+
+    private CreateProductionPlanRequest mergeUpdate(String primarySo, String extraSo) {
+        CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+        request.setSourceType(PlanSourceType.CUSTOMER_ORDER);
+        request.setSourceOrderId(primarySo);
+        request.setSourceOrderIds(List.of(primarySo, extraSo));
+        request.setPlannedQuantity(new BigDecimal("150"));
+        return request;
+    }
+
+    private String planOrderIds(String id) {
+        return jdbc.queryForObject("select source_order_ids::text from production_plans where id = ?",
+                String.class, id);
+    }
+
+    private CreateProductionPlanRequest manualUpdate(String quantity) {
+        CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+        request.setSourceType(PlanSourceType.MANUAL);
+        request.setPlannedQuantity(new BigDecimal(quantity));
+        return request;
+    }
+
+    private String planStatus(String id) {
+        return jdbc.queryForObject("select status from production_plans where id = ?", String.class, id);
+    }
+
+    private BigDecimal planQuantity(String id) {
+        return jdbc.queryForObject("select planned_quantity from production_plans where id = ?", BigDecimal.class, id);
+    }
+
+    private String planPrimaryOrder(String id) {
+        return jdbc.queryForObject("select source_order_id from production_plans where id = ?", String.class, id);
+    }
+
+    private String orderStatus(String id) {
+        return jdbc.queryForObject("select status from sales_orders where id = ?", String.class, id);
+    }
+
+    private long plansInFactory() {
+        return jdbc.queryForObject("select count(*) from production_plans where factory_id = ?", Long.class, F);
+    }
+
+    /** 另一个事务: 拿销售单行锁 (取消 / 建发货单 / 收款用的同一把), 可选改状态, 握住直到 release。 */
+    private Future<?> holdOrderLock(String soId, String newStatus) throws Exception {
+        CountDownLatch locked = new CountDownLatch(1);
+        Future<?> holder = pool.submit(() -> tx.executeWithoutResult(s -> {
+            jdbc.queryForObject("select id from sales_orders where id = ? for update", String.class, soId);
+            if (newStatus != null) {
+                jdbc.update("update sales_orders set status = ? where id = ?", newStatus, soId);
+            }
+            locked.countDown();
+            awaitRelease();
+        }));
+        assertThat(locked.await(10, TimeUnit.SECONDS)).as("对方拿到了销售单行锁").isTrue();
+        return holder;
+    }
+
+    private void awaitRelease() {
+        try {
+            if (!release.await(20, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("release latch timeout");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** 跑在另一条线程上; 业务异常当作结果返回, 让断言能看到它。 */
+    private Future<Object> async(Callable<Object> work) {
+        return pool.submit(() -> {
+            try {
+                return work.call();
+            } catch (RuntimeException e) {
+                return e;
+            }
+        });
+    }
+
+    private void assertStillBlocked(Future<?> waiter, String why) throws Exception {
+        Thread.sleep(BLOCKED_WINDOW_MS);
+        assertThat(waiter.isDone()).as(why).isFalse();
+    }
+
+    // ---------- 复制 ----------
+
+    @Test
+    void copyWaitsForTheOrderLockAndIsRefusedOnceTheCancellationCommits() throws Exception {
+        String so = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String source = plan(PlanSourceType.CUSTOMER_ORDER, so);
+        long before = plansInFactory();
+
+        Future<?> canceller = holdOrderLock(so, "CANCELLED");
+        Future<Object> copier = async(() -> planService.copyProductionPlan(F, source, BOSS));
+        assertStillBlocked(copier, "取消还没提交: 复制必须在等销售单行锁, 不能照着旧状态先复制出来");
+
+        release.countDown();
+        canceller.get(10, TimeUnit.SECONDS);
+        Object result = copier.get(20, TimeUnit.SECONDS);
+
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_SOURCE_ORDER_NOT_LIVE"));
+        assertThat(orderStatus(so)).isEqualTo("CANCELLED");
+        assertThat(plansInFactory()).as("没有多出一张挂在已取消订单上的计划").isEqualTo(before);
+    }
+
+    // ---------- 修改 ----------
+
+    @Test
+    void updateWaitsForTheLockOfTheOrderThePlanAlreadyHangsOn() throws Exception {
+        // 改挂: 请求里只有新单, 旧单只在计划上 —— 旧单那把锁也必须等
+        String oldSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String newSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String plan = plan(PlanSourceType.MANUAL, oldSo);
+        CreateProductionPlanRequest request = manualUpdate("150");
+        request.setSourceOrderId(newSo);
+        request.setSourceOrderIds(List.of(newSo));
+
+        Future<?> holder = holdOrderLock(oldSo, null);
+        Future<Object> updater = async(() -> planService.updateProductionPlan(F, plan, request));
+        assertStillBlocked(updater, "旧单的行锁还被别人拿着: 改挂必须等");
+        assertThat(planPrimaryOrder(plan)).as("等锁期间没有先落库").isEqualTo(oldSo);
+
+        release.countDown();
+        holder.get(10, TimeUnit.SECONDS);
+        Object result = updater.get(20, TimeUnit.SECONDS);
+
+        assertThat(result).as("对方提交后改挂成功").isNotInstanceOf(Throwable.class);
+        assertThat(planPrimaryOrder(plan)).isEqualTo(newSo);
+        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+    }
+
+    @Test
+    void updateIsRefusedWhenTheOrderItWantsToAttachIsCancelledWhileItWaits() throws Exception {
+        String keptSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String addedSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String plan = plan(PlanSourceType.MANUAL, keptSo);
+        CreateProductionPlanRequest request = manualUpdate("150");
+        request.setSourceOrderIds(List.of(keptSo, addedSo));
+
+        Future<?> canceller = holdOrderLock(addedSo, "CANCELLED");
+        Future<Object> updater = async(() -> planService.updateProductionPlan(F, plan, request));
+        assertStillBlocked(updater, "要挂上去的单正被别人锁着取消: 改计划必须等");
+
+        release.countDown();
+        canceller.get(10, TimeUnit.SECONDS);
+        Object result = updater.get(20, TimeUnit.SECONDS);
+
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_SOURCE_ORDER_NOT_LIVE"));
+        assertThat(planQuantity(plan)).as("被拦之后计划一个字段都没动").isEqualByComparingTo("100");
+        assertThat(jdbc.queryForObject("select source_order_ids::text from production_plans where id = ?",
+                String.class, plan)).doesNotContain(addedSo);
+    }
+
+    @Test
+    void updateRereadsThePlanAfterTheLocksAndNeverResurrectsAPlanTheOrderCancellationJustCancelled() throws Exception {
+        String so = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String plan = plan(PlanSourceType.CUSTOMER_ORDER, so);
+
+        // 真的「财务批准后取消」: 锁销售单 → 连带取消本计划 → 订单置已取消, 握住不提交
+        CountDownLatch cancelled = new CountDownLatch(1);
+        Future<?> canceller = pool.submit(() -> tx.executeWithoutResult(s -> {
+            salesOrders.findById(so).orElseThrow();
+            ApprovedSalesOrderCancellation.Outcome o = cancellation.cancelDownstream(F, so, "客户撤单", BOSS);
+            o.lockedOrder().setStatus(SalesOrderStatus.CANCELLED);
+            salesOrders.saveAndFlush(o.lockedOrder());
+            cancelled.countDown();
+            awaitRelease();
+        }));
+        assertThat(cancelled.await(15, TimeUnit.SECONDS)).as("取消已做完, 只差提交").isTrue();
+
+        // 改计划此刻读到的还是「待处理」(取消未提交), 然后去等锁
+        CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+        request.setPlannedQuantity(new BigDecimal("150"));
+        Future<Object> updater = async(() -> planService.updateProductionPlan(F, plan, request));
+        assertStillBlocked(updater, "取消还没提交: 改计划必须在等");
+
+        release.countDown();
+        canceller.get(10, TimeUnit.SECONDS);
+        Object result = updater.get(20, TimeUnit.SECONDS);
+
+        assertThat(result).as("锁后重读: 计划已被取消, 不能再改")
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getMessage()).contains("待处理"));
+        assertThat(orderStatus(so)).isEqualTo("CANCELLED");
+        assertThat(planStatus(plan)).as("旧对象整行写回不能把已取消盖回待处理").isEqualTo("CANCELLED");
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
+    }
+
+    @Test
+    void anUpdateThatHoldsTheLocksMakesTheOrderCancellationWaitAndThenSeeTheUpdatedPlan() throws Exception {
+        String so = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String plan = plan(PlanSourceType.CUSTOMER_ORDER, so);
+
+        // 改计划在外层事务里做完, 握住不提交 (锁随事务)
+        CountDownLatch updated = new CountDownLatch(1);
+        Future<?> updater = pool.submit(() -> tx.executeWithoutResult(s -> {
+            CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+            request.setNotes("B188 改过备注");
+            planService.updateProductionPlan(F, plan, request);
+            updated.countDown();
+            awaitRelease();
+        }));
+        assertThat(updated.await(15, TimeUnit.SECONDS)).as("改计划已做完, 只差提交").isTrue();
+
+        Future<Object> canceller = async(() -> tx.execute(s -> {
+            salesOrders.findById(so).orElseThrow();
+            ApprovedSalesOrderCancellation.Outcome o = cancellation.cancelDownstream(F, so, "客户撤单", BOSS);
+            o.lockedOrder().setStatus(SalesOrderStatus.CANCELLED);
+            salesOrders.save(o.lockedOrder());
+            return o;
+        }));
+        assertStillBlocked(canceller, "改计划还没提交: 取消订单必须在等销售单行锁");
+        assertThat(orderStatus(so)).isEqualTo("FINANCE_APPROVED");
+
+        release.countDown();
+        updater.get(10, TimeUnit.SECONDS);
+        Object result = canceller.get(20, TimeUnit.SECONDS);
+
+        assertThat(result).isInstanceOf(ApprovedSalesOrderCancellation.Outcome.class);
+        assertThat(orderStatus(so)).isEqualTo("CANCELLED");
+        assertThat(planStatus(plan)).as("取消随后看得见这张计划并连带取消").isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("select notes from production_plans where id = ?", String.class, plan))
+                .as("改计划的提交没有被取消的整行写回盖掉").contains("B188 改过备注");
+    }
+
+    /** 与 AI 工具 PlanUpdateTool.buildUpdateRequest 同形: 只带数量, 从不设置 sourceType。 */
+    @Test
+    void anUpdateThatNeverSendsSourceTypeKeepsTheCustomerOrderSourceSoTheOrderCancellationStillCancelsThePlan() {
+        String so = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String plan = plan(PlanSourceType.CUSTOMER_ORDER, so);
+        CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+        request.setProductTypeId("FG-1");
+        request.setPlannedQuantity(new BigDecimal("150"));
+
+        planService.updateProductionPlan(F, plan, request);
+
+        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+        PlanSourceType storedSource = tx.execute(s -> plans.findById(plan).orElseThrow().getSourceType());
+        assertThat(storedSource)
+                .as("没给 sourceType 的修改不能把客户订单计划写成手工计划").isEqualTo(PlanSourceType.CUSTOMER_ORDER);
+        assertThat(planPrimaryOrder(plan)).isEqualTo(so);
+
+        ApprovedSalesOrderCancellation.Outcome outcome = tx.execute(s -> {
+            salesOrders.findById(so).orElseThrow();
+            ApprovedSalesOrderCancellation.Outcome o = cancellation.cancelDownstream(F, so, "客户撤单", BOSS);
+            o.lockedOrder().setStatus(SalesOrderStatus.CANCELLED);
+            salesOrders.save(o.lockedOrder());
+            return o;
+        });
+
+        assertThat(outcome.manualPlansLeft()).as("不能被当成手工计划留下").isEmpty();
+        assertThat(orderStatus(so)).isEqualTo("CANCELLED");
+        assertThat(planStatus(plan)).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void anOrderThatHasNotPassedFinanceApprovalCannotBeMergedInByAnUpdate() {
+        String ownSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String pendingSo = order(F, SalesOrderStatus.PENDING_FINANCE_REVIEW);
+        String plan = plan(PlanSourceType.MANUAL, ownSo);
+        CreateProductionPlanRequest request = manualUpdate("150");
+        request.setSourceOrderIds(List.of(ownSo, pendingSo));
+
+        Object result;
+        try {
+            result = planService.updateProductionPlan(F, plan, request);
+        } catch (BusinessException e) {
+            result = e;
+        }
+
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getMessage()).contains("未通过财务审核"));
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
+        assertThat(jdbc.queryForObject("select source_order_ids::text from production_plans where id = ?",
+                String.class, plan)).doesNotContain(pendingSo);
+    }
+
+    @Test
+    void anApprovedOrderOfTheSameCustomerAndContractIsMergedInByAnUpdate() {
+        // 阳性对照 (真库里读回来的计划快照 + 真 mapper): 同客户同合同的已审订单并得进来
+        String ownSo = contractOrder("C-1");
+        String addedSo = contractOrder("C-1");
+        String plan = contractPlan(ownSo);
+
+        planService.updateProductionPlan(F, plan, mergeUpdate(ownSo, addedSo));
+
+        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+        assertThat(planOrderIds(plan)).contains(ownSo).contains(addedSo);
+    }
+
+    @Test
+    void anOrderOfAnotherCustomerCannotBeMergedInByAnUpdate() {
+        // 与上一条只差客户
+        String ownSo = contractOrder("C-1");
+        String otherCustomerSo = contractOrder("C-OTHER");
+        String plan = contractPlan(ownSo);
+        CreateProductionPlanRequest request = mergeUpdate(ownSo, otherCustomerSo);
+
+        Object result;
+        try {
+            result = planService.updateProductionPlan(F, plan, request);
+        } catch (BusinessException e) {
+            result = e;
+        }
+
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH"));
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
+        assertThat(planOrderIds(plan)).doesNotContain(otherCustomerSo);
+    }
+
+    @Test
+    void anotherFactorysOrderCannotBeAttachedAndItsRowIsNeverLocked() throws Exception {
+        String ownSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String foreignSo = order(OTHER_F, SalesOrderStatus.FINANCE_APPROVED);
+        String plan = plan(PlanSourceType.MANUAL, ownSo);
+        CreateProductionPlanRequest request = manualUpdate("150");
+        request.setSourceOrderIds(List.of(ownSo, foreignSo));
+
+        // 别厂那张单的行锁被别人拿着: 本厂的改计划既不该等它, 也不该挂上它
+        Future<?> holder = holdOrderLock(foreignSo, null);
+        Object result = async(() -> planService.updateProductionPlan(F, plan, request)).get(10, TimeUnit.SECONDS);
+        release.countDown();
+        holder.get(10, TimeUnit.SECONDS);
+
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_SOURCE_ORDER_NOT_LIVE"));
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
+        assertThat(jdbc.queryForObject("select source_order_ids::text from production_plans where id = ?",
+                String.class, plan)).doesNotContain(foreignSo);
+    }
+}
