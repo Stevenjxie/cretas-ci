@@ -31,6 +31,15 @@ class ClerkSemiAnchorTailContractTest {
         assertThat(ClerkSemiAnchors.owner(repo, "F", "CLK-SEMI-ABCDEFGH-X-1234").resolved()).isFalse();
     }
 
+    @Test void identicalCurrentAnchorsForShortAndLongIdsAreAmbiguous() {
+        var repo = mock(ProductionPlanRepository.class);
+        when(repo.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH"))
+                .thenReturn(List.of(plan("ABCDEFGH"), plan("ABCDEFGH-X")));
+        String anchor = ClerkSemiAnchors.current("ABCDEFGH-X", "1234");
+        assertThat(anchor).isEqualTo(ClerkSemiAnchors.current("ABCDEFGH", "X-1234"));
+        assertThat(ClerkSemiAnchors.owner(repo, "F", anchor).resolved()).isFalse();
+    }
+
     @Test void insufficientCurrentAndAmbiguousLegacyMustReject() {
         var plans = mock(ProductionPlanRepository.class);
         var stocks = mock(SemiFinishedInventoryRepository.class);
@@ -47,7 +56,10 @@ class ClerkSemiAnchorTailContractTest {
         when(plans.findByFactoryIdAndIdStartingWith("F", "ABCDEFGH"))
                 .thenReturn(List.of(plan(id), plan("ABCDEFGH-other")));
         assertThatThrownBy(() -> ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.TEN))
-                .isInstanceOf(BusinessException.class);
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo("SEMI_LEGACY_ANCHOR_OWNER_UNKNOWN");
+                });
         assertThat(ClerkSemiAnchors.resolveForDeduction(stocks, plans, "F", id, "PRODUCT1", BigDecimal.ONE)).isEqualTo(current);
     }
 }

@@ -204,10 +204,11 @@ public final class ClerkSemiAnchors {
             }
             String currentPrefix = PREFIX + planSegment(id) + "-";
             if (anchor.startsWith(currentPrefix) && anchor.length() - currentPrefix.length() <= 8) {
-                // 一个计划 id 恰好是另一个的「id-」前缀时取更长的那个 (更具体)
-                if (exact == null || id.length() > exact.getId().length()) {
-                    exact = plan;
+                // 一串锚号也可能同时是短计划和长计划的完整锚，不能以最长前缀猜归属。
+                if (exact != null) {
+                    return Owner.AMBIGUOUS;
                 }
+                exact = plan;
             } else if (id.length() > 8 && anchor.startsWith(PREFIX + head8(id) + "-")) {
                 legacyShaped = true;
             }
