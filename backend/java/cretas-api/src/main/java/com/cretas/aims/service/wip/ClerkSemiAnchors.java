@@ -138,7 +138,7 @@ public final class ClerkSemiAnchors {
         Optional<SemiFinishedInventory> current = quantity == null
                 ? sfiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, anchor)
                 : sfiRepo.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, anchor);
-        if (current.isPresent()) {
+        if (current.isPresent() && (quantity == null || current.get().computeBalance().compareTo(quantity) >= 0)) {
             return anchor;
         }
         Optional<SemiFinishedInventory> stranded = sfiRepo
