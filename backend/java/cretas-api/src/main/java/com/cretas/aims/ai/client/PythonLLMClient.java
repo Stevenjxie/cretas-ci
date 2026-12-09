@@ -319,6 +319,19 @@ public class PythonLLMClient {
             List<ChatMessage> messages,
             List<Tool> tools,
             Object toolChoice) {
+        return chatCompletionWithTools(messages, tools, toolChoice, "chat", null);
+    }
+
+    /**
+     * 同上, 可指定 slot (模型链由 Python llm_router 按 slot 配置) 与 caller (用量归属)。
+     * slot 为空按 chat; slot 名不认识时 Python 返回 400, 这里得到错误响应 (调用方按失败处理)。
+     */
+    public ChatCompletionResponse chatCompletionWithTools(
+            List<ChatMessage> messages,
+            List<Tool> tools,
+            Object toolChoice,
+            String slot,
+            String caller) {
 
         // 序列化 messages 和 tools 到 Map 形式
         List<Object> messagesRaw;
@@ -338,7 +351,8 @@ public class PythonLLMClient {
 
         LlmRequest llmReq = new LlmRequest();
         llmReq.messages = messagesRaw;
-        llmReq.slot = "chat";
+        llmReq.slot = slot == null || slot.isBlank() ? "chat" : slot.trim();
+        llmReq.caller = caller;
         llmReq.tools = toolsRaw;
         llmReq.tool_choice = toolChoice;
         String visionFactory = llmReq.hasMedia() ? requireVisionFactory(currentActorFactory(), false) : null;
