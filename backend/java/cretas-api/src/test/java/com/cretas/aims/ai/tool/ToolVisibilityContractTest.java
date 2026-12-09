@@ -78,7 +78,7 @@ class ToolVisibilityContractTest {
         User u = new User(); u.setId(7L); u.setFactoryId(F); u.setRoleCode(role); u.setIsActive(true);
         when(users.findById(7L)).thenReturn(Optional.of(u));
         when(permissions.hasAnyPermission(eq(u), any(String[].class))).thenAnswer(a ->
-                Arrays.stream((String[]) a.getArgument(1)).anyMatch(grants::contains));
+                Arrays.stream((String[]) a.getRawArguments()[1]).anyMatch(grants::contains));
         return Map.of("factoryId", F, "userId", 7L, "userRole", role);
     }
 
