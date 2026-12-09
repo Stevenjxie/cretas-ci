@@ -184,7 +184,7 @@ public final class ClerkSemiAnchors {
             if (plan.getId() == null || !head8.equals(head8(plan.getId()))) {
                 continue;
             }
-            if (cutover == null || plan.getCreatedAt() == null || plan.getCreatedAt().isBefore(cutover)) {
+            if (cutover == null || plan.getCreatedAt() == null || !plan.getCreatedAt().isAfter(cutover)) {
                 writers.add(plan);
             }
         }
