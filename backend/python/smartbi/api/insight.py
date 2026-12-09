@@ -362,16 +362,36 @@ def _restricted_summary_rows(rows) -> tuple[List[Dict[str, Any]], List[str]]:
     """
     projected: List[Dict[str, Any]] = []
     seen: Dict[str, None] = {}
+    numeric: set = set()
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        for key in row:
-            seen.setdefault(str(key).strip(), None)
+        for key, value in row.items():
+            name = str(key).strip()
+            seen.setdefault(name, None)
+            if _numeric_cell(value):
+                numeric.add(name)
         safe = _restricted_rows([row])
         projected.append(safe[0] if safe else {})
     kept = {key for row in projected for key in row}
-    masked = [name for name in seen if name not in kept and is_price_label(name)]
+    # Review F7: every dropped column that held numbers (总价/采购价/GMV/均价…) or carries a price label is
+    # listed as masked, so the page says 按权限不显示 instead of the column silently vanishing.
+    masked = [name for name in seen if name not in kept and (name in numeric or is_price_label(name))]
     return projected, masked
+
+
+def _numeric_cell(value) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, str):
+        try:
+            float(value.replace(",", "").strip())
+            return True
+        except ValueError:
+            return False
+    return False
 
 
 def _masked_column(name: str) -> Dict[str, Any]:

@@ -386,3 +386,28 @@ async def test_feedback_invalidates_own_tier_entry_only(entry, surface):
     for allowed, token in ((False, hidden_token), (True, visible_token)):
         response = await downvote(allowed, token)
         assert response.status_code == 200 and response.json()["success"] is True, response.text
+
+
+# ---------------------------------------------------------------- B150 选 A: unpriced db-analysis routes removed
+
+def test_db_analysis_amount_routes_without_price_check_are_gone():
+    """/overview, /aggregate, /distinct returned raw amounts with no price check; nobody called them."""
+    from smartbi.api import db_analysis
+
+    paths = {route.path for route in db_analysis.router.routes}
+    prefix = "/api/smartbi/analysis/db"
+    assert f"{prefix}/fields/{{upload_id}}" in paths  # positive control: the router itself is read correctly
+    for gone in ("/overview", "/aggregate", "/distinct/{upload_id}"):
+        assert prefix + gone not in paths, f"{gone} is back without a price check"
+
+
+async def test_quick_summary_hidden_tier_lists_unlabelled_numeric_columns_as_masked(entry):
+    """Review F7: 总价 / GMV / 均价 are not price labels everywhere, but are dropped numbers → masked, not vanished."""
+    rows = [{"产品": "鸡排", "数量": 1, "总价": 98765.43, "GMV": 45678.9, "均价": "51,234.5", "备注": "x"}]
+    body = (await entry.client.post("/api/insight/quick-summary", json={"data": rows})).json()
+    _no_money_numbers(body)
+    assert body["priceRestricted"] is True
+    assert set(body["maskedColumns"]) == {"总价", "GMV", "均价"}
+    for name in ("总价", "GMV", "均价"):
+        _assert_masked(_column(body, name))
+    assert _column(body, "备注") is None  # non-numeric, non-price text column: dropped as before
