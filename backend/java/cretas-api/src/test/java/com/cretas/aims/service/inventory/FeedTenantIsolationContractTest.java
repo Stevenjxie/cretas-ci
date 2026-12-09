@@ -22,6 +22,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -63,5 +64,29 @@ class FeedTenantIsolationContractTest {
         assertThat(wipService.resolveSemiFeedQtyInSourceUnit("A", "batch", BigDecimal.ONE)).isEqualByComparingTo("4");
         assertThat(wipService.resolveSemiFeedQtyInSourceUnit("A", "batch", BigDecimal.ONE)).isNull();
         verify(products, never()).findById("sku");
+    }
+
+    @Test void finishedGoodsCostReadConvertsMassAndRejectsUnknown() {
+        var service = new FinishedGoodsFeedServiceImpl(finished, families, adjustments, products,
+                transferItems, transfers, ownership);
+        var row = new FinishedGoodsBatch(); row.setUnit("g");
+        when(finished.findByFactoryIdAndBatchNumber("A", "batch")).thenReturn(Optional.of(row));
+        assertThat(service.resolveFeedQtyInSourceUnit("A", "batch", BigDecimal.ONE)).isEqualByComparingTo("1000");
+        row.setUnit("unknown");
+        assertThat(service.resolveFeedQtyInSourceUnit("A", "batch", BigDecimal.ONE)).isNull();
+    }
+
+    @Test void semiFinishedRejectsUnknownAndConvertsMass() {
+        var row = SemiFinishedInventory.builder().factoryId("A").productTypeId("sku").unit("g").build();
+        when(wip.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("A", "batch"))
+                .thenReturn(Optional.of(row));
+        assertThat(wipService.resolveSemiFeedQtyInSourceUnit("A", "batch", BigDecimal.ONE)).isEqualByComparingTo("1000");
+        row.setUnit("unknown");
+        assertThat(wipService.resolveSemiFeedQtyInSourceUnit("A", "batch", BigDecimal.ONE)).isNull();
+        when(wip.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("A", "batch"))
+                .thenReturn(Optional.of(row));
+        assertThatThrownBy(() -> wipService.consumeClerkSemiStrict("A", IntermediateOwnershipGuard.Owner.COMPANY,
+                "batch", BigDecimal.ONE)).hasMessageContaining("未配置").hasMessageContaining("batch");
+        verify(wip, never()).save(any());
     }
 }

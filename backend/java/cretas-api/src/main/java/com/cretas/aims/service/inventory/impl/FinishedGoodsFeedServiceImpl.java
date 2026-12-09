@@ -253,7 +253,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
             return null; // 诚实 null: 批次缺失 → 成本未知
         }
         if (!FeedUnitConverter.isCountUnit(fg.getUnit())) {
-            return feedKg; // kg / 重量单位: 原值 (不查产品避免多余 IO)
+            return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), null);
         }
         return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), resolveGramsPerUnit(factoryId, fg.getProductTypeId()));
     }
