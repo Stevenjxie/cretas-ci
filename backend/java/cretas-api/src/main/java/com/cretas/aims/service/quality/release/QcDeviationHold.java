@@ -213,8 +213,7 @@ public class QcDeviationHold {
         }
         var owner = com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, stock.getIntermediateBatchNo());
         if (!owner.resolved()) {
-            log.warn("[CCP偏离扣留] 锚归属不明，保守扣留 factory={} plan={} anchor={}", factoryId, planId, stock.getIntermediateBatchNo());
-            return true;
+            throw new com.cretas.aims.exception.BusinessException(409, "ambiguous anchor");
         }
         return planId.equals(owner.planId());
     }
