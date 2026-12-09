@@ -3,6 +3,7 @@ import copy
 import json
 from contextlib import asynccontextmanager, contextmanager
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from time import time
 from types import SimpleNamespace
@@ -92,7 +93,7 @@ class _Pool:
 
 @pytest.fixture
 async def entry(monkeypatch):
-    policy = SimpleNamespace(allowed=False, available=True, calls=0,
+    policy = SimpleNamespace(allowed=False, purchase_allowed=False, purchase_ack=True, available=True, calls=0,
                              identity={"factoryId": FACTORY, "userId": "42", "role": ROLE})
     monkeypatch.setenv("JAVA_API_BASE_URL", "http://127.0.0.1:10010")
     monkeypatch.setenv("INTERNAL_API_SECRET", INTERNAL)
@@ -100,10 +101,13 @@ async def entry(monkeypatch):
 
     def check(request):
         assert request.url.path == "/api/internal/permissions/insight-price-view"
-        assert dict(request.url.params) == policy.identity  # the signed identity
         policy.calls += 1
+        params = dict(request.url.params)
+        spec = params.pop("spec", "SALES_OR_FINANCE")
+        assert params == policy.identity  # the signed identity
         return httpx.Response(200 if policy.available else 503,
-                              json={"success": True, "data": {"allowed": policy.allowed}})
+                              headers={"X-Insight-Price-Spec": "PURCHASE"} if spec == "PURCHASE" and policy.purchase_ack else {},
+                              json={"success": True, "data": {"allowed": policy.purchase_allowed if spec == "PURCHASE" else policy.allowed}})
 
     transport = httpx.MockTransport(check)
     monkeypatch.setattr(insight_price_visibility.httpx, "AsyncClient",
@@ -351,25 +355,83 @@ async def test_grant_revoke_and_outage_decide_every_dashboard_read(entry, route)
     assert policy.calls == 4
 
 
-@pytest.mark.parametrize("role", ["finance_manager", "sales_manager", "production_manager", "factory_super_admin"])
-async def test_unified_procurement_uses_purchase_price_role_without_restricting_sales(entry, role):
+@pytest.mark.parametrize("role,sales,purchase,available", [
+    ("procurement_manager", False, True, True),
+    ("cashier", False, False, True),
+    ("factory_super_admin", True, True, True),
+    ("procurement_manager", True, True, False),
+    ("finance_manager", True, False, True),
+    ("cashier", False, True, True),
+])
+async def test_unified_purchase_and_sales_policies(entry, role, sales, purchase, available):
     client, policy, monkeypatch = entry
-    policy.allowed = True
+    policy.allowed, policy.purchase_allowed, policy.available = sales, purchase, available
     policy.identity["role"] = role
 
     async def composite(*_args, **_kwargs):
-        return {"sales": facts(), "procurement": facts()}
+        purchase_data = facts()
+        purchase_data["kpiCards"] = [{"key": "PROCUREMENT_AMOUNT", "title": "采购总额", "rawValue": Decimal("363724.98"), "value": "363724.98", "unit": "元"}]
+        return {"sales": facts(), "procurement": purchase_data}
 
     monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
     response = await client.get(f"{BASE}/dashboard", headers=headers(role=role))
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["sales"]["grandTotal"] == 98765
-    if role == "factory_super_admin":
-        assert data["procurement"] == json.loads(json.dumps(facts()))
+    # Old role strip remains in force on sales, while purchase follows Java alone.
+    if sales and available:
+        assert data["sales"]["grandTotal"] == 98765
+        assert data["sales"]["kpiCards"][0]["rawValue"] == 7833.47
+    else:
+        assert_clean(json.dumps(data["sales"]))
+        assert all(c["key"] != "total_revenue" for c in data["sales"]["kpiCards"])
+    if purchase and available:
+        assert data["procurement"]["grandTotal"] == 98765
+        assert data["procurement"]["kpiCards"][0]["rawValue"] == 363724.98
     else:
         assert_clean(json.dumps(data["procurement"]))
         assert data["procurement"]["orderCount"] == 45
+        assert "363724.98" not in json.dumps(data["procurement"])
+    assert data.get("amountsHidden", False) == (not sales or not purchase or not available)
+
+
+async def test_platform_reader_sees_purchase_amounts_without_java_purchase_check(entry):
+    client, policy, monkeypatch = entry
+    policy.identity = {"factoryId": PLATFORM_NAMESPACE, "role": PLATFORM_ROLE, "userId": "42"}
+    async def composite(*_args, **_kwargs):
+        return {"sales": facts(), "procurement": facts()}
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    data = (await client.get(f"/api/mobile/{PLATFORM_NAMESPACE}/smart-bi/dashboard", headers=platform_headers())).json()["data"]
+    assert policy.calls == 0
+    assert data["sales"]["grandTotal"] == 98765
+    assert data["procurement"]["grandTotal"] == 98765
+    assert "amountsHidden" not in data
+
+
+async def test_factory_token_with_platform_shape_still_needs_java_purchase_decision(entry):
+    client, policy, monkeypatch = entry
+    policy.identity = {**policy.identity, "role": PLATFORM_ROLE}
+    async def composite(*_args, **_kwargs):
+        return {"sales": facts(), "procurement": facts()}
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    data = (await client.get(f"{BASE}/dashboard", headers=platform_headers(factory=FACTORY))).json()["data"]
+    assert policy.calls == 2
+    assert_clean(json.dumps(data["sales"]))
+    assert_clean(json.dumps(data["procurement"]))
+    assert data["amountsHidden"] is True
+
+
+async def test_purchase_denied_when_old_java_does_not_acknowledge_spec(entry):
+    client, policy, monkeypatch = entry
+    policy.allowed = policy.purchase_allowed = True
+    policy.purchase_ack = False
+    policy.identity["role"] = "finance_manager"
+    async def composite(*_args, **_kwargs):
+        return {"sales": facts(), "procurement": facts()}
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    data = (await client.get(f"{BASE}/dashboard", headers=headers(role="finance_manager"))).json()["data"]
+    assert data["sales"]["grandTotal"] == 98765
+    assert_clean(json.dumps(data["procurement"]))
+    assert data["amountsHidden"] is True
 
 
 @pytest.mark.parametrize("name", ["alerts", "recommendations"])

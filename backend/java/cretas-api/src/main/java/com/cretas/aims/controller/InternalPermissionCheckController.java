@@ -4,6 +4,7 @@ import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.InsightPriceAccess;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.PermissionService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -57,7 +58,15 @@ public class InternalPermissionCheckController {
 
     @GetMapping("/insight-price-view")
     public ResponseEntity<ApiResponse<Map<String, Boolean>>> insightPriceView(
-            @RequestParam String factoryId, @RequestParam Long userId, @RequestParam String role) {
-        return ResponseEntity.ok(ApiResponse.success(Map.of("allowed", insightPrices.check(factoryId, userId, role))));
+            @RequestParam String factoryId, @RequestParam Long userId, @RequestParam String role,
+            @RequestParam(required = false) String spec) {
+        String permission = switch (spec == null ? "SALES_OR_FINANCE" : spec) {
+            case "SALES_OR_FINANCE" -> PriceSensitive.SALES_OR_FINANCE;
+            case "PURCHASE" -> PriceSensitive.PURCHASE;
+            default -> null;
+        };
+        if (permission == null) return ResponseEntity.badRequest().build();
+        return ResponseEntity.ok().header("X-Insight-Price-Spec", spec == null ? "SALES_OR_FINANCE" : spec)
+                .body(ApiResponse.success(Map.of("allowed", insightPrices.check(factoryId, userId, role, permission))));
     }
 }
