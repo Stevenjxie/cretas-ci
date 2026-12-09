@@ -371,7 +371,7 @@ public class SupplierAdmissionController {
 
             // 构建报告
             Map<String, Object> report = new HashMap<>();
-            boolean showBalances = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId).wholeFactory();
+            boolean showBalances = ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId).wholeFactory();
             report.put("supplier", buildSupplierSummary(supplier, showBalances));
             if (!showBalances) {
                 report.put("arApAmountNotice", ArApAmountAccess.deniedMessage());

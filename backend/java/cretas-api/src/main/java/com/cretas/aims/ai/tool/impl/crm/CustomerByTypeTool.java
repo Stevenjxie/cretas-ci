@@ -113,7 +113,7 @@ public class CustomerByTypeTool extends AbstractBusinessTool {
 
         List<CustomerDTO> customers;
         if (type != null && !type.trim().isEmpty()) {
-            customers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customerService.getCustomersByType(factoryId, type), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+            customers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customerService.getCustomersByType(factoryId, type), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
         } else {
             // 如果未指定类型，返回客户类型分布
             Map<String, Long> distribution = customerService.getCustomerTypeDistribution(factoryId);

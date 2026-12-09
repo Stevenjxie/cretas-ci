@@ -54,6 +54,15 @@ public class ArApAmountAccess {
         return access == null ? denied(factoryId, null) : access.currentCounterparty(factoryId);
     }
 
+    /** Read projection only. Counterparty write gates retain their existing authority. */
+    public static Decision counterpartyReadOrDenied(ArApAmountAccess access, String factoryId) {
+        Decision decision = counterpartyOrDenied(access, factoryId);
+        if (decision == null || decision.actor() == null || decision.actor().isPlatformAdmin()) {
+            return denied(factoryId, decision == null ? null : decision.actor());
+        }
+        return decision;
+    }
+
     /** Master-data balances are factory-wide snapshots and require whole-factory scope. */
     public boolean canViewCounterpartyBalance(String factoryId) {
         return currentCounterparty(factoryId).wholeFactory();

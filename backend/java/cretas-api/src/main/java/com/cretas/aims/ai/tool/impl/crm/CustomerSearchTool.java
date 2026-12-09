@@ -145,7 +145,7 @@ public class CustomerSearchTool extends AbstractBusinessTool {
 
         log.info("客户搜索完成 - 找到: {} 条记录", customers.size());
         var rows = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customers,
-                com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+                com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
         if (customers.isEmpty() && !keyword.isBlank()) {
             // 按名字搜、零命中: 如实说没有匹配的客户, 结果里不带任何客户; 提示可以去掉条件再列全部。
             return Map.of("customers", rows, "count", 0, "keyword", keyword,

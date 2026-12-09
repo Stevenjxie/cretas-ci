@@ -94,7 +94,7 @@ public class CustomerListTool extends AbstractBusinessTool {
         Integer size = getInteger(params, "size", 10);
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, size);
-        PageResponse<CustomerDTO> pageResponse = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerPage(customerService.getCustomerListInActorScope(factoryId, PageRequest.of(safePage, safeSize)), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        PageResponse<CustomerDTO> pageResponse = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerPage(customerService.getCustomerListInActorScope(factoryId, PageRequest.of(safePage, safeSize)), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = buildPageResult(pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(), pageResponse);
 

@@ -118,7 +118,7 @@ public class SupplierEvaluateTool extends AbstractBusinessTool {
             throw new IllegalArgumentException("评级必须在1-5分之间");
         }
 
-        SupplierDTO updatedSupplier = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRow(supplierService.updateSupplierRating(factoryId, supplierId, rating, notes), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        SupplierDTO updatedSupplier = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRow(supplierService.updateSupplierRating(factoryId, supplierId, rating, notes), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("success", true);

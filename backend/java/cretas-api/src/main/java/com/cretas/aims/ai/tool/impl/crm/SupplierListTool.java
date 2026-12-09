@@ -103,7 +103,7 @@ public class SupplierListTool extends AbstractBusinessTool {
             pageRequest.setStatus(status);
         }
 
-        PageResponse<SupplierDTO> pageResponse = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierPage(supplierService.getSupplierList(factoryId, pageRequest), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        PageResponse<SupplierDTO> pageResponse = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierPage(supplierService.getSupplierList(factoryId, pageRequest), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = buildPageResult(pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(), pageResponse);
 

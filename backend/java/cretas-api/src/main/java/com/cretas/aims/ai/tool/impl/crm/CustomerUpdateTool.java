@@ -163,7 +163,7 @@ public class CustomerUpdateTool extends AbstractBusinessTool {
             request.setDefaultInvoiceType(com.cretas.aims.entity.enums.InvoiceType.valueOf(defaultInvoiceType));
         }
 
-        CustomerDTO customer = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRow(customerService.updateCustomer(factoryId, customerId, request), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        CustomerDTO customer = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRow(customerService.updateCustomer(factoryId, customerId, request), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("customer", customer);
