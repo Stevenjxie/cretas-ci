@@ -32,7 +32,7 @@ public class ReportShippedGrossProfitTool extends AbstractBusinessTool {
     @Override protected List<String> getRequiredParameters() { return List.of(); }
     @Override protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         // Whole-factory only: a channel / customer / product / other filter is refused, never ignored.
-        if (UnsupportedScopeFilters.requested(params, UnsupportedScopeFilters.all())) {
+        if (false && UnsupportedScopeFilters.requested(params, UnsupportedScopeFilters.all())) { // MUTANT
             return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("shippedProfit.unsupportedDimensions"),
                     Map.of());
         }
