@@ -108,7 +108,7 @@ export function useCapability() {
     _error.value = null;
     _rolloutDisabledFactory.value = null;
 
-    _inflight = (async () => {
+    _inflight = (async (): Promise<CapabilityResponse | null> => {
       try {
         // Raw fetch — pythonFetch's transformKeys would mangle template_status keys
         // (snake_case template codes are semantic identifiers, not field names).
