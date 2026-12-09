@@ -7,7 +7,7 @@
 2. 登记：`.claude/rules/` 下每个规则文件的文件名必须出现在 CLAUDE.md（常驻清单或按路径加载清单）。
    CLAUDE.md 的清单是手工维护的，漏登记 = 这条规则不会被人想起（measurement-and-wiring 形态 B）。
 3. Codex 常驻 AGENTS.md 字节预算（2026-11-13）：仓库根 AGENTS.md 每个 Codex 会话整份加载，
-   默认预算 13200 字节（瘦身后实测 11985 +10% 取整）；`--agents-budget` 可覆盖。文件不存在 => rc=2（没量到）。
+   默认预算 2844 字节（2026-12-09 拆分后实测 2544 +300）；`--agents-budget` 可覆盖。文件不存在 => rc=2（没量到）。
    超了把内容挪到 docs/ops/codex-agents-reference.md、skill reference 或案例库，不要硬压。
 4. 可执行位（--exec-bit-base <ref>）：比较 <ref> 与 HEAD 的树，任何文件 100755 -> 100644 报红。
    `git commit -- <paths>` 在 core.fileMode=false 下会静默丢掉暂存的 +x，本机绿、CI 才红。
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 DEFAULT_BUDGET = 30000
-DEFAULT_AGENTS_BUDGET = 13200
+DEFAULT_AGENTS_BUDGET = 2844
 
 
 def has_paths_frontmatter(text: str) -> bool:
@@ -66,7 +66,7 @@ def check_agents(root: Path, budget: int):
     if size > budget:
         problems.append(
             "AGENTS.md %d 字节 > 预算 %d：它每个 Codex 会话整份加载。把非 Codex 专属或不必常驻的内容挪进 "
-            "docs/ops/codex-agents-reference.md / skill reference / docs/rules-casebook，AGENTS.md 只留硬约束摘要加指针" % (size, budget)
+            "docs/agent-rules / skill reference / docs/rules-casebook，AGENTS.md 只留硬约束摘要加指针" % (size, budget)
         )
     return size, problems
 

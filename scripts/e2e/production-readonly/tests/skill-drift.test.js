@@ -44,17 +44,19 @@ test('project Playwright skill routes direct MCP production runs to the canonica
 
 test('repository AGENTS policy pins both guarded production Web entries', () => {
   const agents = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
-  const gate = agents.match(/^9\. \*\*生产 Web 只读验收入口\*\*[^\r\n]*/m)?.[0] ?? '';
+  assert.match(agents, /docs\/agent-rules\/gates\.md/);
+  const rules = fs.readFileSync(path.join(repoRoot, 'docs', 'agent-rules', 'gates.md'), 'utf8');
+  const gate = rules.match(/^9\. \*\*生产 Web 只读验收入口\*\*[^\r\n]*/m)?.[0] ?? '';
   assert.match(gate, cliEntry);
   assert.match(gate, /filename.*scripts\/e2e\/production-readonly\/mcp-entry\.js/);
   assert.match(gate, /before-send mutation guard 与证据 schema/);
   assert.match(gate, /actualBusinessWrites == 0/);
   assert.match(gate, /blocked mutation attempts 为 0/);
   assert.match(gate, /nonprod-business-flow-audit\.mjs/);
-  assert.match(agents, /F006 生产业务写入特例/);
-  assert.match(agents, /factoryUser\.factoryId == 'F006'/);
-  assert.match(agents, /非 F006 租户按常设授权/);
-  assert.doesNotMatch(agents, /其他所有租户在生产环境的业务写入必须为 0/);
+  assert.match(rules, /F006 生产业务写入特例/);
+  assert.match(rules, /factoryUser\.factoryId == 'F006'/);
+  assert.match(rules, /非 F006 租户按常设授权/);
+  assert.doesNotMatch(rules, /其他所有租户在生产环境的业务写入必须为 0/);
 });
 
 test('production read-only README keeps the F006 write exception outside the guarded harness', () => {
