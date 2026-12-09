@@ -245,6 +245,9 @@ public class SseStreamingService {
     @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-abstain:on}")
     private String kbAbstain = "on";
 
+    @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-clarification-notice-enabled:true}")
+    private boolean kbClarificationNoticeEnabled = true;
+
     /** 追问解读规则表 (纯函数, 无依赖)。 */
     private final FollowUpResolver followUpResolver = new FollowUpResolver();
 
@@ -882,15 +885,21 @@ public class SseStreamingService {
                         && Long.valueOf(1L).equals(matchResult.getTimingMs().get("purposeConfirmationOnly"))) {
                     // Only a grounded, cited KB answer may precede this model-requested
                     // clarification. No hit or any failure leaves the original choices intact.
+                    boolean[] kbCannotConfirm = {false};
                     if (!negationVetoWrite && !"off".equalsIgnoreCase(kbAbstain)
                             && Long.valueOf(1L).equals(matchResult.getTimingMs().get("kbClarificationNoneWinner"))
                             && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
                             && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
-                                    userInput, matchResult.getQuestionType(), startTime, new boolean[]{false}, false, true)) {
+                                    userInput, matchResult.getQuestionType(), startTime, new boolean[]{false}, false, true, kbCannotConfirm)) {
                         return;
                     }
                     IntentExecuteResponse clarification = buildClarificationResponseForStream(
                             matchResult, factoryId, userId, userRole, request.getMode());
+                    if (kbClarificationNoticeEnabled && kbCannotConfirm[0]) {
+                        String message = "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：\n" + clarification.getMessage();
+                        clarification.setMessage(message);
+                        clarification.setFormattedText(message);
+                    }
                     if (trustedFactoryActor) {
                         clarification = ClarificationCandidateService.attachChoiceSession(
                                 conversationService, clarification, factoryId, userId, userInput);
@@ -2257,6 +2266,14 @@ public class SseStreamingService {
     private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
                                      String sessionId, String userInput, QuestionType questionType,
                                      long startTime, boolean[] kbAttempted, boolean forceOn, boolean abstained) throws IOException {
+        return strictKbAnswered(emitter, factoryId, userId, userRole, sessionId, userInput, questionType,
+                startTime, kbAttempted, forceOn, abstained, new boolean[]{false});
+    }
+
+    private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
+                                     String sessionId, String userInput, QuestionType questionType,
+                                     long startTime, boolean[] kbAttempted, boolean forceOn, boolean abstained,
+                                     boolean[] kbCannotConfirm) throws IOException {
         if ((!abstained && questionType != QuestionType.GENERAL_QUESTION) || kbAnswerPath == null) return false;
         String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
         if (!forceOn && kbAnswerPath.mode(factoryId, entry) != com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) return false;
@@ -2274,7 +2291,10 @@ public class SseStreamingService {
         if (abstained) log.info("intent_kb_on_abstain corr={} factory={} outcome={}",
                 org.slf4j.MDC.get("correlationId"), factoryId, supported ? "grounded"
                         : redacted.refused() ? "refused" : result == null ? "error" : "cannot_confirm");
-        if (abstained && !supported) return false;
+        if (abstained && !supported) {
+            kbCannotConfirm[0] = result != null && !redacted.refused();
+            return false;
+        }
         String content = supported ? redacted.restore(result.answer())
                 : "法规知识库暂时无法确认，请查阅官方原文。";
         Map<String, Object> source = new LinkedHashMap<>();
