@@ -191,7 +191,7 @@ public class AnalysisRouterServiceImpl implements AnalysisRouterService {
             log.info("✅ 分析完成: topic={}, responseLength={}",
                     context.getTopic(), analysisText != null ? analysisText.length() : 0);
 
-            analysisText = numberProvenance.enforceText(PROVENANCE_SITE, analysisText, analysisPrompt);
+            analysisText = numberProvenance.enforceTextWithUnits(PROVENANCE_SITE, analysisText, analysisPrompt);
 
             return AnalysisResult.builder()
                     .success(true)

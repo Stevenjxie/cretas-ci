@@ -188,6 +188,17 @@ class IntentExecutionOrchestratorNumberProvenanceTest {
     }
 
     @Test
+    void conversationalAnswerRejectsMoneyForWeightSource() {
+        stubDailyReport("库存重量 38 kg。");
+        when(llm.chat(anyString(), anyString())).thenReturn("金额 38 元。建议核对库存并依据实际记录继续跟踪。");
+        String answer = orchestrator.generateConversationalResponse(
+                FACTORY, "最近经营怎么样", QuestionType.GENERAL_QUESTION, false, null);
+        assertThat(answer).doesNotContain("38 元");
+        assertThat(gate.count(IntentExecutionOrchestrator.CONVERSATIONAL_PROVENANCE_SITE,
+                FactoryNumberProvenance.Decision.REDACTED)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("故意不挂闸的那一支: 没有任何数据进模型的闲聊, 原样返回且闸没被调用")
     void conversationalWithoutDataIsDeliberatelyNotGated() {
         when(analysisResults.findFirstByFactoryIdAndReportTypeAndExpiresAtAfterOrderByCreatedAtDesc(

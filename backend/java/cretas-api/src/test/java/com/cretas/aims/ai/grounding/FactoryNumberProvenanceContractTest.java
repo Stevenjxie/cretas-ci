@@ -25,8 +25,8 @@ class FactoryNumberProvenanceContractTest {
 
     @Test
     void roundedCompatibleSourceOverridesExactOtherDimension() {
-        var source = Map.of("netWeight", new BigDecimal("38.004"), "totalAmount", 38);
-        assertUnitsPass("重量为 38.00 kg。", "zh-CN", source);
+        var source = Map.of("netWeight", new BigDecimal("38.1"), "totalAmount", 38);
+        assertUnitsPass("重量为 38 kg。", "zh-CN", source);
         assertUnitConflict("金额为 38 元。", "38", Map.of("netWeight", 38));
     }
 
@@ -34,6 +34,20 @@ class FactoryNumberProvenanceContractTest {
     void adjacentCurrencyPrefixIsNotAnIdentifier() {
         assertUnitConflict("金额为 RMB38。", "38", Map.of("netWeight", 38));
         assertUnitsPass("金额为 RMB38。", "zh-CN", Map.of("totalAmount", 38));
+    }
+
+    @Test
+    void additionalUnitsKeepTheirDimensions() {
+        for (String unit : List.of("kg", "kgs", "斤")) {
+            assertUnitsPass("重量 38 " + unit + "。", "zh-CN", Map.of("netWeight", 38));
+            assertUnitConflict("金额 38 块。", "38", Map.of("quantity", 38, "unit", unit));
+        }
+        assertUnitsPass("金额 38 块。", "zh-CN", Map.of("totalAmount", 38));
+        assertUnitConflict("重量 38 kgs。", "38", Map.of("totalAmount", 38));
+        for (String unit : List.of("个", "箱", "%")) {
+            assertUnitsPass("数量 38" + unit + "。", "zh-CN", Map.of("value", 38, "unit", unit));
+            assertUnitConflict("金额 38 元。", "38", Map.of("value", 38, "unit", unit));
+        }
     }
 
     private List<String> raws(String text) {
@@ -94,7 +108,7 @@ class FactoryNumberProvenanceContractTest {
     @Test
     void ambiguousQuantityRateAndMarginDoNotCauseUnitConflicts() {
         assertUnitsPass("数量 50 kg。", "zh-CN", Map.of("quantity", 50, "totalAmount", 50));
-        assertUnitsPass("数量 50 kg。", "zh-CN",
+        assertUnitConflict("数量 50 kg。", "50",
                 Map.of("quantity", 50, "quantityUnit", "箱", "totalAmount", 50));
         assertUnitsPass("毛利 30 元。", "zh-CN", Map.of("grossMargin", 30, "netWeight", 30));
         assertUnitsPass("费率 30 元。", "zh-CN", Map.of("laborRate", 30, "netWeight", 30));

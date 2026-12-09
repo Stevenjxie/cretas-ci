@@ -7,19 +7,22 @@ import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Tracks dimension evidence only for exact values the answer labels as weight or money. */
 final class NumberSourceUnits {
-    enum Kind { WEIGHT, MONEY, OTHER, UNKNOWN }
+    enum Kind { WEIGHT, MONEY, PERCENT, COUNT, BOX, OTHER, UNKNOWN }
 
-    private static final String WEIGHT = "kg|千克|公斤|吨|t|kilograms?|chilogramm[oi]|tonnes?|tonnellat[ae]";
-    private static final String MONEY = "元|人民币|[¥￥€]|yuan|rmb|cny|euros?|eur";
+    private static final String WEIGHT = "kgs?|斤|千克|公斤|吨|t|kilograms?|chilogramm[oi]|tonnes?|tonnellat[ae]";
+    private static final String MONEY = "元|块|人民币|[¥￥€]|yuan|rmb|cny|euros?|eur";
     private static final String GAP = "[\\p{Zs}\\t*\u0060]*";
     private static final int UNIT_FLAGS = Pattern.CASE_INSENSITIVE;
     private static final Pattern SUFFIX = Pattern.compile(
-            GAP + "(?:(?<weight>" + WEIGHT + ")|(?<money>" + MONEY + "))(?!\\p{IsLatin})", UNIT_FLAGS);
+            GAP + "(?:(?<weight>" + WEIGHT + ")|(?<money>" + MONEY + ")|(?<count>个)|(?<box>箱))(?!\\p{IsLatin})", UNIT_FLAGS);
     private static final Pattern PREFIX = Pattern.compile(
             "(?:(?<!\\p{IsLatin})(?:yuan|rmb|cny|euros?|eur)|人民币|[¥￥€])" + GAP + "$", UNIT_FLAGS);
     private static final Pattern COMPOUND = Pattern.compile(GAP + "(?:[/／]|每|(?:per|al|a)\\b)", UNIT_FLAGS);
@@ -27,14 +30,17 @@ final class NumberSourceUnits {
     private static final Pattern MONEY_UNIT = Pattern.compile(MONEY, UNIT_FLAGS);
 
     private final Map<BigDecimal, EnumSet<Kind>> exact = new TreeMap<>();
+    private final List<NumberToken> expected = new ArrayList<>();
+    private final Map<NumberToken, EnumSet<Kind>> rounded = new java.util.HashMap<>();
 
     static Kind answerKind(String answer, NumberToken token) {
-        if (token.percent()) return Kind.OTHER;
+        if (token.percent()) return Kind.PERCENT;
         Matcher suffix = SUFFIX.matcher(answer).region(token.end(), answer.length());
         Kind kind = Kind.UNKNOWN;
         int unitEnd = token.end();
         if (suffix.lookingAt()) {
-            kind = suffix.group("weight") != null ? Kind.WEIGHT : Kind.MONEY;
+            kind = suffix.group("weight") != null ? Kind.WEIGHT : suffix.group("money") != null ? Kind.MONEY
+                    : suffix.group("count") != null ? Kind.COUNT : Kind.BOX;
             unitEnd = suffix.end();
         }
         // Limit prefix matching to the area immediately around the number.
@@ -48,9 +54,11 @@ final class NumberSourceUnits {
         return hasCurrencyPrefix ? Kind.MONEY : kind;
     }
 
-    void expect(BigDecimal value, Kind kind) {
-        if (kind == Kind.WEIGHT || kind == Kind.MONEY) {
-            exact.computeIfAbsent(value, ignored -> EnumSet.noneOf(Kind.class));
+    void expect(NumberToken token, Kind kind) {
+        if (kind != Kind.UNKNOWN && kind != Kind.OTHER) {
+            exact.computeIfAbsent(token.value(), ignored -> EnumSet.noneOf(Kind.class));
+            expected.add(token);
+            rounded.put(token, EnumSet.noneOf(Kind.class));
         }
     }
 
@@ -59,20 +67,28 @@ final class NumberSourceUnits {
     }
 
     void record(BigDecimal value, Object field, Map<?, ?> row) {
+        add(value, fieldKind(field, row));
+    }
+
+    private void add(BigDecimal value, Kind kind) {
         EnumSet<Kind> kinds = exact.get(value);
-        if (kinds != null) kinds.add(fieldKind(field, row));
+        if (kinds != null) kinds.add(kind);
+        for (NumberToken token : expected) {
+            if (FactoryNumberProvenance.match(token, Set.of(value)) != null) rounded.get(token).add(kind);
+        }
     }
 
     void recordText(BigDecimal value, NumberToken token, String text, Object field, Map<?, ?> row) {
         EnumSet<Kind> kinds = exact.get(value);
-        if (kinds == null) return;
+        if (kinds == null && expected.stream().noneMatch(t -> FactoryNumberProvenance.match(t, Set.of(value)) != null)) return;
         if (text.strip().equals(token.raw())) {
-            kinds.add(fieldKind(field, row));
+            add(value, fieldKind(field, row));
             return;
         }
         // A scalar such as "38 kg" can confirm its structured field's dimension.
         // Prose, or a display whose field disagrees with the text, stays ambiguous.
         Kind kind = Kind.UNKNOWN;
+        if (field == null) kind = answerKind(text, token);
         if (!token.percent() && field instanceof String name && text.substring(0, token.start()).isBlank()) {
             if (name.endsWith("Display")) name = name.substring(0, name.length() - "Display".length());
             Kind named = fieldKind(name, row);
@@ -84,12 +100,11 @@ final class NumberSourceUnits {
                 }
             }
         }
-        kinds.add(kind);
+        add(value, kind);
     }
 
     void recordLength(BigDecimal length) {
-        EnumSet<Kind> kinds = exact.get(length);
-        if (kinds != null) kinds.add(Kind.OTHER);
+        add(length, Kind.OTHER);
     }
 
     boolean hasExactMatch(BigDecimal value) {
@@ -97,11 +112,10 @@ final class NumberSourceUnits {
         return kinds != null && !kinds.isEmpty();
     }
 
-    boolean conflicts(BigDecimal value, Kind written) {
-        EnumSet<Kind> kinds = exact.get(value);
+    boolean conflicts(NumberToken token, Kind written) {
+        EnumSet<Kind> kinds = rounded.get(token);
         if (kinds == null || kinds.contains(Kind.UNKNOWN) || kinds.contains(written)) return false;
-        return written == Kind.WEIGHT && kinds.contains(Kind.MONEY)
-                || written == Kind.MONEY && kinds.contains(Kind.WEIGHT);
+        return kinds.stream().anyMatch(k -> k != Kind.OTHER && k != Kind.UNKNOWN);
     }
 
     private static Kind fieldKind(Object field, Map<?, ?> row) {
@@ -149,8 +163,9 @@ final class NumberSourceUnits {
         if (key.endsWith("price") || key.endsWith("hourlyrate")) return Kind.MONEY;
         if (key.endsWith("amount") || key.endsWith("amountyuan") || key.endsWith("amountrmb")
                 || key.endsWith("revenue") || key.endsWith("profit") || key.endsWith("cost")) return Kind.MONEY;
-        if (key.endsWith("count") || key.endsWith("ratio") || key.endsWith("percent")
-                || key.endsWith("percentage")) return Kind.OTHER;
+        if (key.endsWith("count")) return Kind.COUNT;
+        if (key.endsWith("percent") || key.endsWith("percentage")) return Kind.PERCENT;
+        if (key.endsWith("ratio")) return Kind.UNKNOWN;
         return Kind.UNKNOWN;
     }
 
@@ -159,6 +174,9 @@ final class NumberSourceUnits {
         String value = text.strip();
         if (WEIGHT_UNIT.matcher(value).matches()) return Kind.WEIGHT;
         if (MONEY_UNIT.matcher(value).matches()) return Kind.MONEY;
+        if (value.equals("个")) return Kind.COUNT;
+        if (value.equals("箱")) return Kind.BOX;
+        if (value.equals("%") || value.equals("％")) return Kind.PERCENT;
         return Kind.UNKNOWN;
     }
 }

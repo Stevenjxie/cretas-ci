@@ -309,7 +309,7 @@ public class AIAnalysisService {
             return result;
         }
         String normalized = AiOutputLanguage.numbersForProvenance(analysis, language);
-        String checked = numberProvenance.enforceText(COST_PROVENANCE_SITE, normalized, costData, llmInput);
+        String checked = numberProvenance.enforceTextWithUnits(COST_PROVENANCE_SITE, normalized, costData, llmInput);
         if (AiOutputLanguage.foreign(language) && !normalized.equals(checked)) {
             return new HashMap<>(Map.of("success", false, "error", AiOutputLanguage.unavailable(language)));
         }
@@ -1576,7 +1576,7 @@ public class AIAnalysisService {
         notComputableMetrics.addAll(List.of("skills", "suggestions", "trends"));
 
         // 数字出处闸: 洞察正文里的数必须出自喂给模型的事实正文 (或其结构化来源)。
-        response.setAiInsight(numberProvenance.enforceText(
+        response.setAiInsight(numberProvenance.enforceTextWithUnits(
                 EMPLOYEE_PROVENANCE_SITE, redacted.restore(aiResponse.getEffectiveAnalysis()), data, llmInput));
 
         String upstreamSessionId = aiResponse.getSessionId();
