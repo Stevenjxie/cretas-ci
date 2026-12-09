@@ -1,7 +1,6 @@
 package com.cretas.aims.service.inventory;
 
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
-import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
@@ -15,6 +14,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,13 +44,13 @@ class SalesServiceImplFinishedGoodsByIdTest {
     }
 
     @Test
-    @DisplayName("正常查询 → 返回 batch entity")
+    @DisplayName("正常查询 → 按本厂查出 batch entity")
     void getFinishedGoodsBatchById_sameFactory_returns() {
         FinishedGoodsBatch batch = new FinishedGoodsBatch();
         batch.setId(BATCH_ID);
         batch.setFactoryId(FACTORY_ID);
         batch.setBatchNumber("FG-20260517-001");
-        when(finishedGoodsBatchRepository.findById(BATCH_ID))
+        when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID))
                 .thenReturn(Optional.of(batch));
 
         FinishedGoodsBatch result = salesService.getFinishedGoodsBatchById(FACTORY_ID, BATCH_ID);
@@ -58,23 +59,21 @@ class SalesServiceImplFinishedGoodsByIdTest {
     }
 
     @Test
-    @DisplayName("跨工厂访问 → throw BusinessException 403")
-    void getFinishedGoodsBatchById_crossFactory_throwsForbidden() {
-        FinishedGoodsBatch batch = new FinishedGoodsBatch();
-        batch.setId(BATCH_ID);
-        batch.setFactoryId(OTHER_FACTORY);  // belongs to other factory
-        when(finishedGoodsBatchRepository.findById(BATCH_ID))
-                .thenReturn(Optional.of(batch));
+    @DisplayName("跨工厂访问 → 与不存在同一个 404, 且不按裸 id 查库")
+    void getFinishedGoodsBatchById_crossFactory_isNotFound() {
+        when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID))
+                .thenReturn(Optional.empty());
 
-        BusinessException ex = assertThrows(BusinessException.class,
+        assertThrows(ResourceNotFoundException.class,
                 () -> salesService.getFinishedGoodsBatchById(FACTORY_ID, BATCH_ID));
-        assertEquals(403, ex.getCode());
+        verify(finishedGoodsBatchRepository, never()).findById(BATCH_ID);
+        verify(finishedGoodsBatchRepository, never()).findByIdAndFactoryId(BATCH_ID, OTHER_FACTORY);
     }
 
     @Test
     @DisplayName("批次不存在 → throw ResourceNotFoundException 404")
     void getFinishedGoodsBatchById_notFound_throws404() {
-        when(finishedGoodsBatchRepository.findById(BATCH_ID))
+        when(finishedGoodsBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY_ID))
                 .thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class,
