@@ -690,8 +690,11 @@ async def test_platform_cache_read_preserves_the_existing_upload_scope_and_facto
         row.factory_id = PLATFORM_NAMESPACE
         row.analysis_result = {**document(), "aiByScope": {factory_scope: {"aiAnalysis": "营收达到 98765 元"}}}
     platform = (await client.get(path, headers=platform_headers())).json()
-    assert platform["financialMetrics"] == document()["financialMetrics"]
-    assert "amountsHidden" not in platform and platform["aiAnalysis"] is None and policy.calls == 0
+    # B150 选 A / Steve 12-09: uploaded-table analysis is not the dashboard, so a platform account is masked.
+    assert_clean(json.dumps(platform, ensure_ascii=False))
+    assert platform["financialMetrics"] is None and platform["amountsHidden"] is True
+    assert platform["aiAnalysis"] is None and policy.calls == 0
+    assert [c["name"] for c in platform["kpiSummary"]["columns"] if not c.get("masked")] == ["订单数", "门店"]
 
     policy.allowed = True
     policy.identity = {"factoryId": PLATFORM_NAMESPACE, "role": PLATFORM_ROLE, "userId": "42"}
