@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -412,7 +413,7 @@ class StocktakeBulkImportServiceImplTest {
 
         List<StocktakeImportRowDTO> rows = new ArrayList<>();
         rows.add(openingRow("猪蹄", "B001", new BigDecimal("100"), null)); // 既有一致(不产生差异但有实盘)
-        rows.add(openingRow("鸭掌", "", new BigDecimal("30"), new BigDecimal("12"))); // 新物料建壳
+        rows.add(openingRow("鸭掌", "", new BigDecimal("30.123456"), new BigDecimal("12"))); // 新物料建壳
 
         StocktakeBulkImportPreviewDTO dto = service.confirm(FACTORY_ID, WAREHOUSE_ID, "2026-07",
                 null, FactoryStocktake.ImportMode.OPENING, toExcel(rows), 1L);
@@ -425,7 +426,9 @@ class StocktakeBulkImportServiceImplTest {
         verify(stocktakeService, never()).initiate(
                 eq(FACTORY_ID), any(), any(), eq(FactoryStocktake.ImportMode.OPENING));
         // 回填实盘：两行都有 actualQty → updateItems 收到 2 条 (shell 映射 item-shell, 既有映射 item-B001)。
-        verify(stocktakeService).updateItems(eq("stk-1"), eq(FACTORY_ID), any(), eq(1L));
+        verify(stocktakeService).updateItems(eq("stk-1"), eq(FACTORY_ID), argThat(items ->
+                items.stream().anyMatch(item -> "item-shell".equals(item.getItemId())
+                        && item.getActualQty().compareTo(new BigDecimal("30.123456")) == 0)), eq(1L));
         assertThat(dto.getStocktakeId()).isEqualTo("stk-1");
         assertThat(dto.getWillCreateCount()).isEqualTo(1);
     }
