@@ -3170,9 +3170,13 @@ async def _call_chain_attempts(
     wait_started = None
     waited_s = 0.0
     wait_budget = max(0.0, float(os.getenv("LLM_LOCAL_BUSY_WAIT_S", "6")))
+    retry_chain = slot_chain
+    persistent_errors: List[str] = []
     while True:
-        errors = []
-        for candidate_index, (account, model) in enumerate(slot_chain):
+        errors = list(persistent_errors)
+        busy_candidates = []
+        local_called = False
+        for candidate_index, (account, model) in enumerate(retry_chain):
             remaining = deadline - time.monotonic() if deadline is not None else None
             if remaining is not None and remaining <= 0:
                 errors.append("chain: total_timeout")
@@ -3233,8 +3237,10 @@ async def _call_chain_attempts(
                 if not _local_try_acquire((account, model)):
                     logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy — trying next candidate")
                     errors.append(f"{account}/{model}: local_busy")
+                    busy_candidates.append((account, model))
                     continue
                 holds_local = True
+                local_called = True
 
             candidate_usage = begin_level_candidate()
             accepted = False
@@ -3246,7 +3252,7 @@ async def _call_chain_attempts(
                     timeout,
                     remaining,
                     has_callable_fallback=_has_callable_fallback(
-                        slot_chain,
+                        retry_chain,
                         candidate_index + 1,
                     ),
                 )
@@ -3415,11 +3421,8 @@ async def _call_chain_attempts(
                 if holds_local:
                     _local_release((account, model))
 
-        only_local_busy = bool(errors) and all(
-            error.endswith(": local_busy") and error.startswith(_LOCAL_ACCOUNT + "/")
-            for error in errors
-        )
-        if not only_local_busy or wait_budget <= 0:
+        can_wait = bool(busy_candidates) and not local_called
+        if not can_wait or wait_budget <= 0:
             break
         now = time.monotonic()
         if wait_started is None:
@@ -3429,12 +3432,16 @@ async def _call_chain_attempts(
             remaining_wait = min(remaining_wait, deadline - now)
         if remaining_wait <= 0:
             break
+        persistent_errors = [error for error in errors if not (
+            error.startswith(_LOCAL_ACCOUNT + "/") and error.endswith(": local_busy")
+        )]
+        retry_chain = busy_candidates
         before_sleep = time.monotonic()
         await asyncio.sleep(min(0.3, remaining_wait))
         waited_s += time.monotonic() - before_sleep
         if time.monotonic() - wait_started >= wait_budget or (deadline is not None and time.monotonic() >= deadline):
             break
-    if only_local_busy:
+    if can_wait:
         logger.info("[llm_router] slot=%s exhausted waited_ms=%d reason=local_busy", slot.value, int(waited_s * 1000))
     raise LLMChainExhausted(slot.value, errors)
 
