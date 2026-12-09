@@ -196,6 +196,11 @@ class ClerkAnchorDeviationContractTest {
             return ids.contains(B) ? List.of(HaccpMonitoringRecord.builder().id(9L).build()) : List.of();
         });
         var lookup = new CcpOpenDeviationLookup(records, batches); lookup.setPlanRepo(repo);
+        var releaseScope = mock(CcpDeviationScope.class);
+        when(releaseScope.of(eq(F), any(HaccpMonitoringRecord.class)))
+                .thenReturn(new CcpDeviationScope.Scope(3, null, null, null));
+        legacy.setProcessOrder(1);
+        lookup.setScope(releaseScope);
         var releases = mock(com.cretas.aims.repository.quality.QcReleaseRecordRepository.class);
         when(releases.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(stock.findByIdAndFactoryIdForUpdate(8L, F)).thenReturn(java.util.Optional.of(legacy));

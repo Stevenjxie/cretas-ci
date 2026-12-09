@@ -139,8 +139,15 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
                 }
             }
         }
-        return countCovering(factoryId, candidates(factoryId, nos, planIds, true),
-                semi.getProcessOrder(), pbIds, nos);
+        var deviations = candidates(factoryId, nos, planIds, true);
+        String anchor = semi.getIntermediateBatchNo();
+        if (anchor != null && anchor.startsWith(CLERK_SEMI_ANCHOR_PREFIX)
+                && !anchor.startsWith(CLERK_SEMI_ANCHOR_PREFIX + "00000000-")
+                && !com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, anchor).resolved()) {
+            // 归属不明时不能用某一候选计划的工序推断排除其他计划；全部偏离关闭后才能放行。
+            return deviations.size();
+        }
+        return countCovering(factoryId, deviations, semi.getProcessOrder(), pbIds, nos);
     }
 
     @Override
