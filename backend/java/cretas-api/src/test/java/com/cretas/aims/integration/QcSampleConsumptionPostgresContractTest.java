@@ -500,6 +500,11 @@ class QcSampleConsumptionPostgresContractTest {
         var nullTyped = ledger.getLedger(FACTORY, day, day, "M1").get(0);
         assertThat(nullTyped.getTransferOutQty()).isEqualByComparingTo("2");
         assertThat(nullTyped.getClosingQty()).isEqualByComparingTo("10");
+        outside.update("UPDATE material_batches SET deleted_at=? WHERE id='RAW-OLD'", java.time.LocalDateTime.now());
+        var nullTypedDeletedBatch = ledger.getLedger(FACTORY, day, day, "M1").get(0);
+        assertThat(nullTypedDeletedBatch.getTransferOutQty()).isEqualByComparingTo("2");
+        assertThat(nullTypedDeletedBatch.getClosingQty()).isEqualByComparingTo("10");
+        outside.update("UPDATE material_batches SET deleted_at=NULL WHERE id='RAW-OLD'");
         outside.update("DELETE FROM material_consumptions WHERE source_type='TRANSFER_OUT'");
         insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "RAW-OLD", "material_type_id", "M1",
                 "source_type", "TRANSFER_OUT", "quantity", new BigDecimal("2"), "consumed_at", day.atTime(12, 0),

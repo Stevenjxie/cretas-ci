@@ -811,7 +811,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                       AND c.notes = CONCAT('调拨出库 ', t.transferNumber) AND c.deletedAt IS NULL
                       AND (c.materialTypeId = i.materialTypeId OR (c.materialTypeId IS NULL AND EXISTS
                         (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId
-                          AND b.materialTypeId = i.materialTypeId AND b.deletedAt IS NULL)))), 0)
+                          AND b.materialTypeId = i.materialTypeId AND (b.deletedAt IS NULL OR :requireTrace = false))))), 0)
                     + COALESCE((SELECT SUM(m.quantity) FROM WarehouseTransferMovement m, InternalTransferItem mi
                       WHERE m.factoryId = t.sourceFactoryId AND m.transferId = t.id AND m.transferItemId = mi.id
                         AND mi.transferId = t.id AND mi.materialTypeId = i.materialTypeId AND mi.deletedAt IS NULL
