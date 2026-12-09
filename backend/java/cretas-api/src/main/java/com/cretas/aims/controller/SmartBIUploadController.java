@@ -81,6 +81,10 @@ public class SmartBIUploadController {
     @Autowired(required = false)
     private ImportReconCapture importReconCapture;
 
+    /** B150 选 A: 上传原始行的金额列按与 Python can_view_insight_prices 同一判定 (insight-price-view) 显隐。 */
+    @Autowired(required = false)
+    private com.cretas.aims.security.InsightPriceAccess insightPrices;
+
     private ResponseEntity<ApiResponse<?>> rejectIfTooLarge(MultipartFile file) {
         if (file == null || file.getSize() <= MAX_UPLOAD_BYTES) return null;
         double mb = file.getSize() / 1024.0 / 1024.0;
@@ -264,7 +268,7 @@ public class SmartBIUploadController {
                     return ResponseEntity.ok(ApiResponse.error(asyncResult.getErrorMessage()));
                 }
                 if (importReconCapture != null) importReconCapture.wake(factoryId);
-                return ResponseEntity.ok(ApiResponse.success("大文件解析完成（异步路径）", asyncResult));
+                return ResponseEntity.ok(ApiResponse.success("大文件解析完成（异步路径）", browserPreview(factoryId, asyncResult)));
             } catch (Exception e) {
                 log.error("Async parse failed: {}", e.getMessage(), e);
                 return ResponseEntity.ok(ApiResponse.error("大文件解析失败: " + ErrorSanitizer.sanitize(e)));
@@ -678,9 +682,20 @@ public class SmartBIUploadController {
                     .map(SmartBiDynamicData::getRowData)
                     .collect(java.util.stream.Collectors.toList());
 
+            List<String> maskedColumns = List.of();
+            if (uploadAmountsVisible(factoryId)) {
+                // 已按 insight-price-view 判定可见: 通知 PriceFieldResponseAdvice 不再用另一套 (finance:read_write) 判定改写本响应的金额列。
+                markUploadAmountsVisible();
+            } else {
+                maskedColumns = maskedColumns(headers, rows);
+                rows = keepOperatingCells(rows);
+            }
+
             TableDataResponse response = TableDataResponse.builder()
                     .headers(headers)
                     .data(rows)
+                    .maskedColumns(maskedColumns)
+                    .priceRestricted(!maskedColumns.isEmpty())
                     .total(dataPage.getTotalElements())
                     .page(page)
                     .size(size)
@@ -692,6 +707,108 @@ public class SmartBIUploadController {
             log.error("Get upload data failed: {}", e.getMessage(), e);
             return ResponseEntity.ok(ApiResponse.error("Get data failed: " + ErrorSanitizer.sanitize(e)));
         }
+    }
+
+    /** 与 Python can_view_insight_prices 同一判定 (Java 端 /internal/.../insight-price-view 用的 InsightPriceAccess); 任何异常按不可见。 */
+    private boolean uploadAmountsVisible(String factoryId) {
+        try {
+            return insightPrices != null && insightPrices.current(factoryId);
+        } catch (RuntimeException denied) {
+            log.warn("Upload amount visibility check failed for factory {}, masking: {}", factoryId, denied.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * B150 选 A (BI-EXCEL-PARSE-1210 F2): 大文件异步解析的预览行回浏览器前按同一判定 + 同一允许名单遮盖。
+     * 行已由 Python worker 全量落库 (Java 内部轮询读全量); 这里只换掉响应里的 previewData 为副本, 原行不动。
+     */
+    com.cretas.aims.dto.smartbi.ExcelParseResponse browserPreview(
+            String factoryId, com.cretas.aims.dto.smartbi.ExcelParseResponse parsed) {
+        List<Map<String, Object>> rows = parsed.getPreviewData();
+        if (uploadAmountsVisible(factoryId)) {
+            markUploadAmountsVisible();
+            return parsed;
+        }
+        rows = rows == null ? List.of() : rows;
+        List<String> headers = parsed.getHeaders() == null ? List.of() : parsed.getHeaders();
+        List<String> masked = maskedColumns(headers, rows);
+        parsed.setPreviewData(keepOperatingCells(rows));
+        parsed.setMaskedColumns(masked);
+        parsed.setPriceRestricted(true);
+        return parsed;
+    }
+
+    private static void markUploadAmountsVisible() {
+        var attributes = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attributes != null) {
+            attributes.setAttribute(com.cretas.aims.security.PriceFieldResponseAdvice.UPLOAD_AMOUNTS_VISIBLE_ATTRIBUTE,
+                    "true", org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+        }
+    }
+
+    /**
+     * B150 选 A / 终审 F1: 无价档用**允许名单**, 与 Python {@code insight_price_visibility.OPERATING_MEASURE} 和
+     * {@code chat._OPERATING_DIMENSIONS} 是同一份 (Python 测试 test_java_upload_keep_list_matches_python 逐字钉住)。
+     * 只留数量类数值列和不含金额的维度文本, 其余一律置空 —— 不再靠金额词表去猜 (销售额/毛利/总价/应收 都猜漏过)。
+     */
+    static final String OPERATING_MEASURE_ALTERNATIVES =
+            "quantity|qty|count|order_count|bill_count|store_count|production_quantity|sales_quantity"
+            + "|数量|产量|销量|销售数量|生产数量|完成数量|合格数量|订单数|账单数|门店数|件数|重量";
+    private static final java.util.regex.Pattern OPERATING_MEASURE = java.util.regex.Pattern.compile(
+            "^(?:" + OPERATING_MEASURE_ALTERNATIVES + ")$",
+            java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+    static final java.util.Set<String> OPERATING_DIMENSIONS = java.util.Set.of(
+            "date", "month", "product", "product_name", "category", "store", "region", "channel",
+            "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道");
+    private static final java.util.regex.Pattern DIMENSION_DATE = java.util.regex.Pattern.compile(
+            "\\d{4}[-/]\\d{1,2}(?:[-/]\\d{1,2})?|\\d{4}年(?:\\d{1,2}月(?:\\d{1,2}[日号])?)?");
+    private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile("[0-9¥￥$元]");
+
+    private static boolean operatingMeasure(String column) {
+        return column != null && OPERATING_MEASURE.matcher(column.strip()).matches();
+    }
+
+    private static boolean operatingDimension(String column) {
+        return column != null && OPERATING_DIMENSIONS.contains(column.strip().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /** 无价档下不在允许名单里的列 (保持表头顺序, 再补行里多出来的键)。 */
+    static List<String> maskedColumns(List<String> headers, List<Map<String, Object>> rows) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>(headers);
+        for (Map<String, Object> row : rows) {
+            if (row != null) names.addAll(row.keySet());
+        }
+        return names.stream().filter(name -> !operatingMeasure(name) && !operatingDimension(name)).toList();
+    }
+
+    /** 在副本上只留: 数量列的有限数值, 维度列里不含数字/货币的文本 (日期形状除外); 其余格一律 null。 */
+    static List<Map<String, Object>> keepOperatingCells(List<Map<String, Object>> rows) {
+        List<Map<String, Object>> kept = new java.util.ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            if (row == null) {
+                kept.add(null);
+                continue;
+            }
+            Map<String, Object> copy = new java.util.LinkedHashMap<>();
+            for (Map.Entry<String, Object> cell : row.entrySet()) {
+                copy.put(cell.getKey(), visibleWithoutPrice(cell.getKey(), cell.getValue()) ? cell.getValue() : null);
+            }
+            kept.add(copy);
+        }
+        return kept;
+    }
+
+    private static boolean visibleWithoutPrice(String column, Object value) {
+        if (operatingMeasure(column)) {
+            return value instanceof Number number && !(value instanceof Boolean)
+                    && Double.isFinite(number.doubleValue());
+        }
+        if (operatingDimension(column) && value instanceof String text) {
+            String trimmed = text.strip();
+            return DIMENSION_DATE.matcher(trimmed).matches() || !AMOUNT_HINT.matcher(trimmed).find();
+        }
+        return false;
     }
 
     // ==================== Field Definition Backfill ====================

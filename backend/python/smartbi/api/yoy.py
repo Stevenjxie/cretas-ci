@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from common.tenant_identity import require_same_factory
+from smartbi.services.insight_price_visibility import OPERATING_MEASURE, can_view_insight_prices
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["YoY Comparison"])
@@ -28,10 +29,12 @@ class YoYRequest(BaseModel):
 class ComparisonItem(BaseModel):
     """Single row comparison result"""
     label: str
-    current_value: float
-    previous_value: float
+    current_value: Optional[float] = None
+    previous_value: Optional[float] = None
     yoy_growth: Optional[float] = None  # percentage
     category: str = "other"  # revenue, cost, profit, expense, other
+    # B150 选 A: true when the values were withheld for the caller's price permission (显示「按权限不显示」).
+    masked: bool = False
 
 
 class YoYResponse(BaseModel):
@@ -44,6 +47,7 @@ class YoYResponse(BaseModel):
     comparison: List[ComparisonItem] = []
     summary: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
+    priceRestricted: Optional[bool] = None
 
 
 # Financial keyword categories for row matching
@@ -87,6 +91,31 @@ def _sum_numeric_values(row: Dict[str, Any], exclude_keys: set) -> float:
         except (ValueError, TypeError):
             continue
     return total
+
+
+async def _amounts_visible(http_request: Request) -> bool:
+    """Same configured price check as the other uploaded-table exits; any fault means hidden."""
+    try:
+        return await can_view_insight_prices(http_request) is True
+    except Exception as exc:  # noqa: BLE001 - fail closed
+        logger.warning("YoY price check failed (%s); amounts hidden", type(exc).__name__)
+        return False
+
+
+def _restricted_comparison(comparison: List[ComparisonItem], summary: Dict[str, Any]):
+    """B150 选 A: without price permission each row's values (row sums of an uploaded sheet) are withheld.
+
+    Only rows whose label is an explicit operating quantity (数量/销量/订单数…) keep their numbers.
+    Growth rates of amount rows are withheld too, and the revenue / net-profit summary is null, never 0.
+    """
+    view = []
+    for item in comparison:
+        if OPERATING_MEASURE.fullmatch(item.label.strip()):
+            view.append(item)
+        else:
+            view.append(item.model_copy(update={
+                "current_value": None, "previous_value": None, "yoy_growth": None, "masked": True}))
+    return view, {key: None for key in summary}
 
 
 @router.post("/yoy-comparison", response_model=YoYResponse)
@@ -248,6 +277,10 @@ async def yoy_comparison(request: YoYRequest, http_request: Request):
             current_cols = list(current_data[0].keys()) if current_data else []
             compare_cols = list(compare_data[0].keys()) if compare_data else []
 
+            restricted = not await _amounts_visible(http_request)
+            if restricted:
+                comparison, summary = _restricted_comparison(comparison, summary)
+
             return YoYResponse(
                 success=True,
                 current_upload_id=request.upload_id,
@@ -255,7 +288,8 @@ async def yoy_comparison(request: YoYRequest, http_request: Request):
                 current_period=_extract_period_from_columns(current_cols),
                 compare_period=_extract_period_from_columns(compare_cols),
                 comparison=comparison,
-                summary=summary
+                summary=summary,
+                priceRestricted=True if restricted else None,
             )
 
     except Exception as e:

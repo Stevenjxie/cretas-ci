@@ -137,8 +137,26 @@ def _column(body, name):
     return next((col for col in body["columns"] if col["name"] == name), None)
 
 
+MONEY_NUMBERS = ("98765", "98,765", "45678", "51234", "144444", "21000", "1.5", "2.5")
+MASKED_STATS = ("min", "max", "mean", "sum", "nullCount", "uniqueCount", "trendPercent")
+
+
+def _no_money_numbers(payload) -> None:
+    """Amount column *names* may be listed (masked); amount *values* and their statistics never."""
+    text = json.dumps(payload, ensure_ascii=False)
+    for needle in MONEY_NUMBERS:
+        assert needle not in text, f"{needle!r} leaked: {text}"
+
+
+def _assert_masked(col) -> None:
+    assert col is not None and col["masked"] is True
+    assert "sparkline" not in col
+    for stat in MASKED_STATS:
+        assert col[stat] is None, f"{col['name']}.{stat} must be null (按权限不显示), got {col[stat]!r}"
+
+
 @pytest.mark.parametrize("shape", ["object", "array", "upload_id"])
-async def test_quick_summary_hidden_tier_returns_quantity_columns_only(entry, monkeypatch, shape):
+async def test_quick_summary_hidden_tier_keeps_amount_columns_masked_with_null_stats(entry, monkeypatch, shape):
     async def load(upload_id, limit=50000):
         assert upload_id == 77
         return [dict(row) for row in ROWS]
@@ -155,27 +173,51 @@ async def test_quick_summary_hidden_tier_returns_quantity_columns_only(entry, mo
     assert response.status_code == 200
     body = response.json()
     assert entry.policy.calls == 1
-    _no_money(body)
+    _no_money_numbers(body)
     assert body["success"] is True and body["priceRestricted"] is True
     assert "金额" in body["message"] and "隐藏" in body["message"]
-    assert [col["name"] for col in body["columns"]] == ["产品", "数量"]
+    assert [col["name"] for col in body["columns"]] == ["产品", "数量", "销售额", "成本"]
+    assert body["maskedColumns"] == ["销售额", "成本"] and body["columnCount"] == 4
+    _assert_masked(_column(body, "销售额"))
+    _assert_masked(_column(body, "成本"))
     assert _column(body, "数量")["sum"] == 200.0  # real quantity, not a placeholder
+    assert "masked" not in _column(body, "数量")
+    assert body["rowCount"] == 2
 
 
 async def test_quick_summary_visible_tier_keeps_amount_columns(entry):
     entry.policy.allowed = True
     body = (await entry.client.post("/api/insight/quick-summary", json={"data": ROWS})).json()
     assert entry.policy.calls == 1
-    assert body["success"] is True and "priceRestricted" not in body
+    assert body["success"] is True and "priceRestricted" not in body and "maskedColumns" not in body
     assert _column(body, "销售额")["sum"] == pytest.approx(144444.33)
     assert _column(body, "成本")["max"] == 51234.5
+    assert all("masked" not in col for col in body["columns"])
 
 
-async def test_quick_summary_hidden_tier_amount_only_data_says_so_without_zeros(entry):
+async def test_quick_summary_hidden_tier_amount_only_data_lists_masked_columns_without_zeros(entry):
     body = (await entry.client.post("/api/insight/quick-summary",
                                     json={"data": [{"销售额": 1.5, "成本": 2.5}]})).json()
-    assert body["success"] is False and body["columns"] == []
-    assert body["priceRestricted"] is True and "价格权限" in body["message"]
+    _no_money_numbers(body)
+    assert body["success"] is True and body["priceRestricted"] is True
+    assert body["rowCount"] == 1 and body["maskedColumns"] == ["销售额", "成本"]
+    for col in body["columns"]:
+        _assert_masked(col)
+
+
+async def test_quick_summary_hidden_tier_row_count_is_the_real_row_count(entry):
+    """Review F1: a row whose only values are amounts still counts as a row; nullCount follows."""
+    rows = [dict(ROWS[0]), {"销售额": 777.0}, dict(ROWS[1])]
+    body = (await entry.client.post("/api/insight/quick-summary", json={"data": rows})).json()
+    assert body["success"] is True and body["priceRestricted"] is True
+    assert body["rowCount"] == 3
+    assert _column(body, "数量")["nullCount"] == 1 and _column(body, "数量")["sum"] == 200.0
+    assert "777" not in json.dumps(body, ensure_ascii=False)
+
+
+async def test_quick_summary_hidden_tier_without_any_amount_or_operating_column_is_empty(entry):
+    body = (await entry.client.post("/api/insight/quick-summary", json={"data": [{"备注": "x"}]})).json()
+    assert body["success"] is False and body["columns"] == [] and body["priceRestricted"] is True
 
 
 async def test_quick_summary_price_check_failure_fails_closed(entry):
@@ -344,3 +386,49 @@ async def test_feedback_invalidates_own_tier_entry_only(entry, surface):
     for allowed, token in ((False, hidden_token), (True, visible_token)):
         response = await downvote(allowed, token)
         assert response.status_code == 200 and response.json()["success"] is True, response.text
+
+
+# ---------------------------------------------------------------- B150 选 A: unpriced db-analysis routes removed
+
+def test_db_analysis_amount_routes_without_price_check_are_gone():
+    """/overview, /aggregate, /distinct returned raw amounts with no price check; nobody called them."""
+    from smartbi.api import db_analysis
+
+    paths = {route.path for route in db_analysis.router.routes}
+    prefix = "/api/smartbi/analysis/db"
+    assert f"{prefix}/health" in paths  # positive control: the router itself is read correctly
+    # R2: /fields returned raw sampleValues (amounts included) with no price check and had no callers.
+    for gone in ("/overview", "/aggregate", "/distinct/{upload_id}", "/fields/{upload_id}"):
+        assert prefix + gone not in paths, f"{gone} is back without a price check"
+
+
+async def test_quick_summary_hidden_tier_lists_unlabelled_numeric_columns_as_masked(entry):
+    """Review F7: 总价 / GMV / 均价 are not price labels everywhere, but are dropped numbers → masked, not vanished."""
+    rows = [{"产品": "鸡排", "数量": 1, "总价": 98765.43, "GMV": 45678.9, "均价": "51,234.5", "备注": "x"}]
+    body = (await entry.client.post("/api/insight/quick-summary", json={"data": rows})).json()
+    _no_money_numbers(body)
+    assert body["priceRestricted"] is True
+    assert set(body["maskedColumns"]) == {"总价", "GMV", "均价"}
+    for name in ("总价", "GMV", "均价"):
+        _assert_masked(_column(body, name))
+    assert _column(body, "备注") is None  # non-numeric, non-price text column: dropped as before
+
+
+# ---------------------------------------------------------------- B150 选 A / review F1: one keep-list, two copies pinned
+
+def test_java_upload_keep_list_matches_python():
+    """Java uploads/{id}/data and Python quick-summary must keep exactly the same columns for price-hidden callers."""
+    import pathlib
+    import re as _re
+
+    from smartbi.api.chat import _OPERATING_DIMENSIONS
+
+    java = (pathlib.Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/controller"
+            / "SmartBIUploadController.java").read_text(encoding="utf-8")
+    measure = _re.search(r'OPERATING_MEASURE_ALTERNATIVES =\s*((?:"[^"]*"\s*\+?\s*)+);', java)
+    dims = _re.search(r"OPERATING_DIMENSIONS = java\.util\.Set\.of\(([^)]*)\);", java)
+    assert measure and dims, "Java keep-list constants not found (renamed?)"
+    java_measure = "".join(_re.findall(r'"([^"]*)"', measure.group(1)))
+    assert OPERATING_MEASURE.pattern == "^(?:" + java_measure + ")$"
+    assert set(_re.findall(r'"([^"]*)"', dims.group(1))) == set(_OPERATING_DIMENSIONS)
+    assert "数量" in java_measure and "产品" in _OPERATING_DIMENSIONS  # positive control: parsed real content

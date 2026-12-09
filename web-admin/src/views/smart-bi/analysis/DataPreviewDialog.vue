@@ -3,7 +3,12 @@
     <div v-loading="loading">
       <el-table v-if="data?.data" :data="data.data" border stripe max-height="500" size="small">
         <el-table-column v-for="header in data.headers" :key="header"
-          :prop="header" :label="getColumnLabel(header)" min-width="120" show-overflow-tooltip />
+          :prop="header" :label="getColumnLabel(header)" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="data.maskedColumns?.includes(header)" class="price-masked">{{ PRICE_MASKED_TEXT }}</span>
+            <template v-else>{{ previewCell(row, header) }}</template>
+          </template>
+        </el-table-column>
       </el-table>
       <div v-if="data?.total" style="margin-top: 12px; display: flex; justify-content: center;">
         <el-pagination layout="prev, pager, next, total"
@@ -18,12 +23,15 @@
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { getUploadTableData } from '@/api/smartbi';
+import { PRICE_MASKED_TEXT, previewCell } from '@/utils/priceMask';
 
 interface PreviewData {
   headers: string[];
   data: Record<string, unknown>[];
   total: number;
   totalPages: number;
+  maskedColumns?: string[];
+  priceRestricted?: boolean;
 }
 
 const props = defineProps<{
