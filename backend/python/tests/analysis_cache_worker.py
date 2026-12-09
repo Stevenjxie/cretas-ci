@@ -82,6 +82,8 @@ async def _serve(channel, redis_keys, signing_key):
     financial_dashboard.can_view_insight_prices = fixture_price_grant
     chat.can_view_insight_prices = fixture_price_grant
     synthesis.can_view_insight_prices = fixture_price_grant
+    insight.can_view_insight_prices = fixture_price_grant
+    cross_sheet.can_view_insight_prices = fixture_price_grant
 
     def text():
         state.calls += 1
