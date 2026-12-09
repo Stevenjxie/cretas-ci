@@ -1,7 +1,7 @@
 """Quantity-only facts for factory comprehensive synthesis."""
 from collections import defaultdict
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import logging
 import re
@@ -13,7 +13,7 @@ from smartbi import config
 from smartbi.agent.synthesis_dates import strip_factory_periods
 from smartbi.gold.factory_production_etl import batch_yield_rate
 from smartbi.services import external_production
-from smartbi.services.factory_charts import blacklake_ask, sources
+from smartbi.services.factory_charts import blacklake_ask, blacklake_gaps, sources
 from smartbi.services.factory_charts.blacklake_ask import localized_text as localized
 from smartbi.shared.retired_tenants import is_retired_tenant
 from smartbi_compat.tenant import get_tenant_type
@@ -143,14 +143,14 @@ class ProductionSnapshot:
     version: str = ""
     has_stage_reports: bool = False
     empty_state: str = ""
+    daily_report_counts: dict[date, int] = field(default_factory=dict)
 
     @property
     def blacklake(self):
         return self.source == BLACKLAKE_SOURCE
 
-    @property
-    def stale(self):
-        return bool(self.collected_at and datetime.now(timezone.utc) - self.collected_at > timedelta(hours=36))
+    def is_stale(self, now: datetime) -> bool:
+        return bool(self.collected_at and now - self.collected_at > timedelta(hours=36))
 
 
 def _quantity(value):
@@ -171,6 +171,9 @@ async def read_production(factory_id: str, window, source: str) -> ProductionSna
         )
         if data is None:
             return ProductionSnapshot(BLACKLAKE_SOURCE, ())
+        daily_report_counts = defaultdict(int)
+        for row in data.rows:
+            daily_report_counts[row["report_date"]] += row["report_count"] or 0
         rows = tuple(
             ProductionRow(
                 row["report_date"], "", row["product_code"],
@@ -183,6 +186,7 @@ async def read_production(factory_id: str, window, source: str) -> ProductionSna
         return ProductionSnapshot(
             BLACKLAKE_SOURCE, rows, data.collected_at,
             fingerprint([dict(row) for row in data.rows]), has_stage_reports=bool(data.rows),
+            daily_report_counts=dict(daily_report_counts),
         )
 
     raw = await sources.load_completed_batch_rows(factory_id, start, end)
@@ -317,7 +321,7 @@ def _summarize(rows, blacklake):
     return summaries
 
 
-def production_answer(snapshot, window, locale):
+def production_answer(snapshot, window, locale, now):
     """Generate compact prose and verify every numeric field before inserting source labels."""
     def tr(zh, en, it):
         return localized(locale, zh, en, it)
@@ -382,8 +386,23 @@ def production_answer(snapshot, window, locale):
         )
         add(tr(f"黑湖成品入库快照采集于 {timestamp}。", f"Blacklake finished goods snapshot collected on {timestamp}.",
                f"Snapshot del carico Blacklake rilevato il {timestamp}."))
-        if snapshot.stale:
+        if snapshot.is_stale(now):
             add(tr("快照数据未更新。", "The snapshot is out of date.", "Lo snapshot non è aggiornato."))
+        else:
+            counts = snapshot.daily_report_counts
+            coverage = blacklake_gaps.classify(start, end, counts, snapshot.collected_at, now, max(counts, default=None))
+            for state, heading in (
+                ("empty", tr("没有报工", "No reports", "Nessuna registrazione")),
+                ("pending", tr("尚待快照覆盖", "Awaiting snapshot coverage", "In attesa di copertura dello snapshot")),
+            ):
+                days = coverage.get(state, [])
+                if days:
+                    shown = ", ".join(day.isoformat() for day in days[-5:])
+                    dates = f"… {shown}" if len(days) > 5 else shown
+                    add(tr(f"{heading}：{dates}。", f"{heading}: {dates}.", f"{heading}: {dates}."))
+            if coverage.get("empty"):
+                add(tr("汇总仅含已报工数据。", "Totals use recorded reports only.",
+                       "I totali includono solo le registrazioni disponibili."))
     if snapshot.blacklake and not snapshot.collected_at:
         add(tr("黑湖生产快照尚未同步。", "The Blacklake production snapshot has not synced.",
                "Lo snapshot di produzione Blacklake non è ancora sincronizzato."))
