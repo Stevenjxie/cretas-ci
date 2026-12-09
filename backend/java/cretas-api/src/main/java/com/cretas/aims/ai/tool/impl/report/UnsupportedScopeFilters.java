@@ -65,6 +65,23 @@ final class UnsupportedScopeFilters {
         return false;
     }
 
+    /**
+     * For a tool that does answer by product but not by channel, customer or anything else: the product
+     * selectors stay the tool's own parameters and only the remaining filters are declared and refused.
+     */
+    static List<String> exceptProduct() {
+        return List.of(CHANNEL, "customerId", "customerName", OTHER);
+    }
+
+    /** As {@link #withDeclared(Map, List)}, with extra guidance appended to the otherFilter description. */
+    static Map<String, Object> withDeclared(Map<String, Object> supported, List<String> refused, String otherFilterNote) {
+        Map<String, Object> properties = withDeclared(supported, refused);
+        if (refused.contains(OTHER)) {
+            properties.put(OTHER, Map.of("type", "string", "description", DESCRIPTIONS.get(OTHER) + "。" + otherFilterNote));
+        }
+        return properties;
+    }
+
     static List<String> all() {
         List<String> keys = new java.util.ArrayList<>();
         keys.add(CHANNEL);

@@ -284,4 +284,15 @@ final class ReportToolSchemas {
         copy.put(ToolDispatchService.EXTRACT_OPTIONAL_FLAG, true);
         return copy;
     }
+
+    /**
+     * Optional extraction that must succeed before the tool runs. For tools whose optional parameters
+     * include scope filters they refuse ({@link UnsupportedScopeFilters}): if the filters cannot be
+     * extracted, the dispatcher answers "cannot confirm the filter" instead of running the tool unfiltered.
+     */
+    static Map<String, Object> withFailClosedExtraction(Map<String, Object> schema) {
+        Map<String, Object> copy = withOptionalExtraction(schema);
+        copy.put(ToolDispatchService.EXTRACT_FAIL_CLOSED_FLAG, true);
+        return copy;
+    }
 }

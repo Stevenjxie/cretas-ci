@@ -64,20 +64,28 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
     public String getDescription() {
         return "查询SKU毛利率，两种口径分开给：①实际销售毛利(所选期间销售订单明细的折后未税收入-成本，只算已回填成本的明细，附成本覆盖率)；"
                 + "②目录价理论毛利(产品目录价 vs 最近已定价批次的单位成本)。缺价/缺成本/没销售会明说，不估算。"
-                + "仅用于明确询问单个产品、SKU、产品排行或目录价理论毛利；未指定产品的一般发货毛利或毛利率使用 report_shipped_gross_profit。";
+                + "仅用于明确询问单个产品、SKU、产品排行或目录价理论毛利；未指定产品的一般发货毛利或毛利率使用 report_shipped_gross_profit。"
+                + "各产品的数都是全厂口径，不能按销售渠道、客户或其他条件（如地区、业务员）筛选；"
+                + "用户带了这类筛选时仍要把筛选条件填进对应参数，本工具会明确说明不支持，不会给出全厂数字。";
     }
+
+    /** Filters this tool cannot apply: declared so extraction surfaces them, then refused in doExecute. */
+    static final List<String> REFUSED_FILTERS = UnsupportedScopeFilters.exceptProduct();
 
     @Override
     public Map<String, Object> getParametersSchema() {
-        return ReportToolSchemas.withOptionalExtraction(Map.of(
+        Map<String, Object> supported = new LinkedHashMap<>();
+        supported.put("productName", Map.of("type", "string", "description", "产品名称(可选，模糊匹配，不填则查全部有销售或有目录价的产品)"));
+        supported.put("startDate", Map.of("type", "string", "format", "date", "description", "实际销售毛利的起始日期 yyyy-MM-dd(可选，默认最近30天)"));
+        supported.put("endDate", Map.of("type", "string", "format", "date", "description", "实际销售毛利的结束日期 yyyy-MM-dd(可选，默认今天)"));
+        supported.put("sortOrder", Map.of("type", "string", "enum", List.of("highest", "lowest"),
+                "description", "排序方向(可选，默认 highest 毛利从高到低)。用户问'毛利最低/最差/末位/倒数/亏钱的产品'时填 lowest(从低到高)"));
+        // Extraction must fail closed: it is what carries a spoken channel / customer / other filter to the
+        // refusal in doExecute, and a failed extraction must not turn a filtered question into whole-factory figures.
+        return ReportToolSchemas.withFailClosedExtraction(Map.of(
                 "type", "object",
-                "properties", Map.of(
-                        "productName", Map.of("type", "string", "description", "产品名称(可选，模糊匹配，不填则查全部有销售或有目录价的产品)"),
-                        "startDate", Map.of("type", "string", "format", "date", "description", "实际销售毛利的起始日期 yyyy-MM-dd(可选，默认最近30天)"),
-                        "endDate", Map.of("type", "string", "format", "date", "description", "实际销售毛利的结束日期 yyyy-MM-dd(可选，默认今天)"),
-                        "sortOrder", Map.of("type", "string", "enum", List.of("highest", "lowest"),
-                                "description", "排序方向(可选，默认 highest 毛利从高到低)。用户问'毛利最低/最差/末位/倒数/亏钱的产品'时填 lowest(从低到高)")
-                ),
+                "properties", UnsupportedScopeFilters.withDeclared(supported, REFUSED_FILTERS,
+                        "产品名称、SKU 以及排序和排名说法（最高、最低、前几名、排行）由本工具其他参数表达，也不是其他条件"),
                 "required", List.of()
         ));
     }
@@ -102,6 +110,11 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params,
                                             Map<String, Object> context) throws Exception {
+        // 各产品的数只有全厂口径: 渠道 / 客户 / 其他条件一律明确拒绝, 不忽略 (否则全厂 SKU 毛利会被当成筛选后的结果)。
+        // 在任何读库之前判。
+        if (UnsupportedScopeFilters.requested(params, REFUSED_FILTERS)) {
+            return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("skuMargin.unsupportedDimensions"), Map.of());
+        }
         // 产品名本次请求解析一次; 回复开头写明按哪个产品 / 全厂统计 (「卤牛肉片」按卤牛肉回答时也看得出来)
         ReportToolSchemas.ProductResolution product = ReportToolSchemas.resolveProduct(productTypeRepository, factoryId, getString(params, "productName"));
         return ReportToolSchemas.withNote(answer(factoryId, params, context, product), product.leadIn(false));

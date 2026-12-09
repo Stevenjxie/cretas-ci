@@ -896,7 +896,8 @@ public class ToolDispatchService {
                         ? new HashMap<>()
                         : new HashMap<>(extractParametersWithLLM(factoryId, userInputToUse, tool, params));
             } catch (StrictParameterExtractionException failure) {
-                // 原料批次 / 客户按名查询的条件抽取失败: 同一个出口 (执行时才知道, 不是权限门)。
+                // 原料批次 / 客户按名查询 / 声明了 EXTRACT_FAIL_CLOSED_FLAG 的工具 (毛利类) 的条件抽取失败:
+                // 同一个出口 (执行时才知道, 不是权限门)。工具不执行, 不读任何数。
                 return IntentExecuteResponse.builder().intentRecognized(true)
                         .intentCode(intent.getIntentCode()).status("NEED_MORE_INFO")
                         .message(failure.userMessage())
@@ -2852,6 +2853,15 @@ public class ToolDispatchService {
     /** 工具 schema 顶层开关: 只有可选参数的工具要不要在执行前让大模型抽可选参数 (默认不抽)。 */
     public static final String EXTRACT_OPTIONAL_FLAG = "x-llm-extract-optional";
 
+    /**
+     * 工具 schema 顶层开关: 可选参数里有「范围筛选」(渠道 / 客户 / 产品 ……), 抽不出来就不能执行。
+     * 声明了它的工具走与原料批次 / 客户查询同一条严格抽取: 强制模型调用抽取工具; 模型调用异常、外发脱敏被拒、
+     * 模型没调工具、参数 JSON 坏、抽出的筛选值落不了地, 一律不执行工具 (否则用户带了筛选却拿到不带标注的全厂数)。
+     * 抽取成功且确实没有筛选条件时照常执行。隐含 {@link #EXTRACT_OPTIONAL_FLAG}。
+     */
+    public static final String EXTRACT_FAIL_CLOSED_FLAG = "x-llm-extract-fail-closed";
+    public static final String SCOPE_FILTER_UNCONFIRMED_MESSAGE = "暂时无法确认筛选条件，未执行查询，请稍后重试。";
+
     private abstract static class StrictParameterExtractionException extends RuntimeException {
         abstract String userMessage();
     }
@@ -2860,6 +2870,15 @@ public class ToolDispatchService {
     }
     private static final class CustomerParameterExtractionException extends StrictParameterExtractionException {
         @Override String userMessage() { return "客户查询条件暂时无法识别，未执行查询，请稍后重试。"; }
+    }
+    private static final class ScopeFilterExtractionException extends StrictParameterExtractionException {
+        @Override String userMessage() { return SCOPE_FILTER_UNCONFIRMED_MESSAGE; }
+    }
+
+    /** 工具是否声明了 {@link #EXTRACT_FAIL_CLOSED_FLAG}。 */
+    private static boolean failClosedExtraction(ToolExecutor tool) {
+        Map<String, Object> schema = tool.getParametersSchema();
+        return schema != null && Boolean.TRUE.equals(schema.get(EXTRACT_FAIL_CLOSED_FLAG));
     }
 
     /**
@@ -2899,12 +2918,14 @@ public class ToolDispatchService {
             return extractedParams;
         }
         boolean strictCustomer = blankCustomerSearch;
+        boolean strictScope = failClosedExtraction(tool);
         boolean extractedSuccessfully = false;
         try {
             Map<String, Object> parametersSchema = tool.getParametersSchema();
             if (parametersSchema == null || parametersSchema.isEmpty()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
+                if (strictScope) throw new ScopeFilterExtractionException();
                 return extractedParams;
             }
 
@@ -2917,12 +2938,13 @@ public class ToolDispatchService {
             // 这里每次工具执行都会进来, 不加开关等于给所有只有可选参数的读工具每次多一次大模型调用 (延迟 + 费用)。
             boolean optionalOnly = requiredParams == null || requiredParams.isEmpty();
             boolean guardedOptional = GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
-            boolean extractOptional = Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG))
+            boolean extractOptional = (strictScope || Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG)))
                     && (!guardedOptional || unsupportedConditionsEnabled);
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
             if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
+                if (strictScope) throw new ScopeFilterExtractionException();
                 return extractedParams;
             }
             boolean addUnsupported = tool.getAccessMode() == ToolExecutor.AccessMode.READ
@@ -2984,10 +3006,11 @@ public class ToolDispatchService {
             if (redacted.refused()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
+                if (strictScope) throw new ScopeFilterExtractionException();
                 return extractedParams;
             }
             // 严格抽取必须强制调用抽取工具: 不强制时「模型没调工具」既可能是没参数也可能是失败, 分不清。
-            ChatCompletionResponse response = strictMaterial || strictCustomer
+            ChatCompletionResponse response = strictMaterial || strictCustomer || strictScope
                     ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
                             Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
                     : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
@@ -3037,6 +3060,11 @@ public class ToolDispatchService {
                             if (strictMaterial && grounded.dropped().containsKey("materialName")) {
                                 throw new MaterialParameterExtractionException();
                             }
+                            // 模型说用户给了某个筛选值, 但它落不了地 (原话和本厂主数据里都没有): 分不清是模型编的还是
+                            // 改写了用户的说法, 不当作「没有筛选」。日期被丢是常态 (相对期间交给工具自己算), 不算。
+                            if (strictScope && droppedNonDateParameter(grounded.dropped(), properties)) {
+                                throw new ScopeFilterExtractionException();
+                            }
                             // LlmParameterGrounding 不丢 keyword (自由文本直接放行), 这里自己核:
                             // 非空但不在原话里 (模型编的) 算抽取失败; 全空白当作没给。
                             if (strictCustomer && raw.get("keyword") instanceof String kw && !kw.isBlank()
@@ -3082,11 +3110,27 @@ public class ToolDispatchService {
         } catch (Exception e) {
             if (strictMaterial) throw new MaterialParameterExtractionException();
             if (strictCustomer) throw new CustomerParameterExtractionException();
+            if (strictScope) {
+                log.error("筛选条件抽取失败, 不执行工具: tool={}, error={}", tool.getToolName(), e.getMessage(), e);
+                throw new ScopeFilterExtractionException();
+            }
             log.error("LLM 参数提取异常: tool={}, error={}", tool.getToolName(), e.getMessage(), e);
         }
         if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
         if (strictCustomer && !extractedSuccessfully) throw new CustomerParameterExtractionException();
+        if (strictScope && !extractedSuccessfully) {
+            log.error("筛选条件抽取没有结果 (模型未调用抽取工具或参数无法解析), 不执行工具: tool={}", tool.getToolName());
+            throw new ScopeFilterExtractionException();
+        }
         return extractedParams;
+    }
+
+    private static boolean droppedNonDateParameter(Map<String, String> dropped, Map<String, Object> properties) {
+        for (String key : dropped.keySet()) {
+            boolean date = properties.get(key) instanceof Map<?, ?> prop && "date".equals(prop.get("format"));
+            if (!date) return true;
+        }
+        return false;
     }
 
     private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,

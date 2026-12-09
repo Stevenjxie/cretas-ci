@@ -32,8 +32,9 @@ public class ReportUploadedGrossProfitTool extends AbstractBusinessTool {
         supported.put("startDate", Map.of("type", "string", "format", "date"));
         supported.put("endDate", Map.of("type", "string", "format", "date"));
         supported.put("period", Map.of("type", "string", "description", "this_month、last_month、this_week、last_week"));
-        // Optional extraction must stay on: it is what carries a spoken filter to the refusal below.
-        return ReportToolSchemas.withOptionalExtraction(Map.of("type", "object",
+        // Extraction must stay on and fail closed: it is what carries a spoken filter to the refusal below,
+        // and a failed extraction must not turn a filtered question into the whole-table figure.
+        return ReportToolSchemas.withFailClosedExtraction(Map.of("type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(supported, UnsupportedScopeFilters.all()),
                 "required", List.of()));
     }

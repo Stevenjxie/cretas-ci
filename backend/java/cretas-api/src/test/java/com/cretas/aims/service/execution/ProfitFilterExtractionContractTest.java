@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
@@ -53,7 +54,8 @@ class ProfitFilterExtractionContractTest {
 
     private void modelReplies(String arguments) {
         ChatCompletionResponse response = mock(ChatCompletionResponse.class);
-        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(response);
+        // These tools fail closed, so the dispatcher forces the extraction call (tool_choice).
+        when(llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(response);
         when(llm.hasToolCalls(response)).thenReturn(true);
         when(llm.getFirstToolCall(response)).thenReturn(ToolCall.of("1", "extract_parameters", arguments));
     }
@@ -87,7 +89,7 @@ class ProfitFilterExtractionContractTest {
                 modelReplies(c.getValue()[1]);
                 Map<String, Object> extracted = dispatch.extractParametersWithLLM("F1", c.getValue()[0], tool, NOVEMBER);
                 assertThat(extracted).as(tool.getToolName() + " " + c.getValue()[0]).containsEntry(c.getKey(), c.getValue()[2]);
-                verify(llm).chatWithTools(anyString(), anyString(), anyList());
+                verify(llm).chatWithTools(anyString(), anyString(), anyList(), any());
             }
         }
     }

@@ -58,8 +58,9 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
 
     @Override
     public Map<String, Object> getParametersSchema() {
-        // Optional extraction must stay on: it is what carries a spoken filter to the refusals in doExecute.
-        return ReportToolSchemas.withOptionalExtraction(Map.of(
+        // Extraction must stay on and fail closed: it is what carries a spoken filter to the refusals in doExecute,
+        // and a failed extraction must not turn a filtered question into the whole-factory figure.
+        return ReportToolSchemas.withFailClosedExtraction(Map.of(
                 "type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(Map.of(
                         "startDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的起始日期（含），yyyy-MM-dd"),

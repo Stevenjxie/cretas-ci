@@ -1259,6 +1259,7 @@ class StreamTurnCollectorEntryParityContractTest {
      * whole-factory figure. Only the model's raw extraction reply is stubbed: the stream entry, the configured
      * tool group, ToolDispatchService.executeWithTool and extractParametersWithLLM all run for real, so the test
      * goes red when a tool stops asking for optional parameters (x-llm-extract-optional).
+     * The extraction is forced (tool_choice) because these tools fail closed, see the failed-extraction test below.
      */
     @Test
     void spokenFilterOnShippedGrossProfitCannotReturnFactoryWideAmount() throws Exception {
@@ -1269,7 +1270,34 @@ class StreamTurnCollectorEntryParityContractTest {
             ProfitRun run = profitOverStream(spoken[0], spoken[1], shippedTool(query));
             assertThat(run.json()).as(spoken[0]).contains("只支持全厂口径").doesNotContain("12345.67");
             verifyNoInteractions(query);
-            verify(run.llm(), org.mockito.Mockito.atLeastOnce()).chatWithTools(anyString(), anyString(), anyList());
+            verify(run.llm(), org.mockito.Mockito.atLeastOnce()).chatWithTools(anyString(), anyString(), anyList(),
+                    org.mockito.ArgumentMatchers.eq(Map.of("type", "function", "function", Map.of("name", "extract_parameters"))));
+        }
+    }
+
+    /**
+     * PROFIT-FILTER-FAILCLOSED-1210: when the filter extraction itself fails (model call throws, model makes no
+     * tool call, arguments are not JSON), the question may have carried a filter nobody could read. The stream
+     * must say so and must not fall through to the whole-factory figure. Same real path as above; only the
+     * model's raw reply is stubbed.
+     */
+    @Test
+    void failedFilterExtractionOnGrossProfitCannotReturnFactoryWideAmount() throws Exception {
+        for (String failure : List.of(MODEL_THROWS, MODEL_NO_TOOL_CALL, "{\"channel\":")) {
+            var query = shippedQuery();
+            ProfitRun run = profitOverStream("11月线上渠道发货毛利", failure, shippedTool(query));
+            assertThat(run.json()).as(failure).contains("暂时无法确认筛选条件", "请稍后重试").doesNotContain("12345.67");
+            verifyNoInteractions(query);
+            verify(run.llm(), org.mockito.Mockito.atLeastOnce()).chatWithTools(anyString(), anyString(), anyList(), any());
+
+            var marginQuery = mock(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.class);
+            var sales = spy(new com.cretas.aims.ai.tool.impl.report.ReportSalesMarginSummaryTool());
+            org.mockito.Mockito.doReturn(true).when(sales).hasPermission(anyString());
+            ReflectionTestUtils.setField(sales, "marginQuery", marginQuery);
+            ReflectionTestUtils.setField(sales, "objectMapper", new ObjectMapper());
+            ProfitRun salesRun = profitOverStream("11月线上渠道毛利", failure, sales);
+            assertThat(salesRun.json()).as("sales " + failure).contains("暂时无法确认筛选条件", "请稍后重试");
+            verifyNoInteractions(marginQuery);
         }
     }
 
@@ -1322,6 +1350,10 @@ class StreamTurnCollectorEntryParityContractTest {
 
     private record ProfitRun(String json, DashScopeClient llm) { }
 
+    /** Values of {@code modelArguments} that make the extraction call itself fail instead of replying. */
+    private static final String MODEL_THROWS = "<model call throws>";
+    private static final String MODEL_NO_TOOL_CALL = "<model makes no tool call>";
+
     /** Sends {@code input} through the stream entry with {@code tool} chosen from the group; the model's extraction reply is {@code modelArguments}. */
     private ProfitRun profitOverStream(String input, String modelArguments, ToolExecutor tool) throws Exception {
         Harness h = new Harness(Entry.STREAM);
@@ -1335,10 +1367,19 @@ class StreamTurnCollectorEntryParityContractTest {
         when(rbac.check(any(), anyMap())).thenReturn(com.cretas.aims.ai.tool.ToolRbacEnforcer.Decision.allow());
         ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
         // ⛔ Do not stub extractParametersWithLLM here: its early return for optional-only tools is the behaviour under test.
+        // Both overloads are stubbed (plain and forced tool_choice) so the result does not depend on which one is used.
         ChatCompletionResponse extraction = mock(ChatCompletionResponse.class);
-        when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(extraction);
-        when(h.dispatchLlm.hasToolCalls(extraction)).thenReturn(true);
-        when(h.dispatchLlm.getFirstToolCall(extraction)).thenReturn(ToolCall.of("x1", "extract_parameters", modelArguments));
+        if (MODEL_THROWS.equals(modelArguments)) {
+            when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenThrow(new RuntimeException("timeout"));
+            when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList(), any())).thenThrow(new RuntimeException("timeout"));
+        } else {
+            when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(extraction);
+            when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList(), any())).thenReturn(extraction);
+        }
+        if (!MODEL_THROWS.equals(modelArguments) && !MODEL_NO_TOOL_CALL.equals(modelArguments)) {
+            when(h.dispatchLlm.hasToolCalls(extraction)).thenReturn(true);
+            when(h.dispatchLlm.getFirstToolCall(extraction)).thenReturn(ToolCall.of("x1", "extract_parameters", modelArguments));
+        }
         String selectedToolName = tool.getToolName();
         var router = mock(com.cretas.aims.service.ToolRouterService.class);
         when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
