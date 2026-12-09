@@ -74,7 +74,7 @@ class WipClerkOutputTest {
         ProductType pt = new ProductType();
         pt.setId("PT1");
         pt.setGramsPerUnit(new BigDecimal(grams));
-        when(productTypeRepo.findById("PT1")).thenReturn(Optional.of(pt));
+        when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.of(pt));
     }
 
     @Test
@@ -291,7 +291,7 @@ class WipClerkOutputTest {
         SemiFinishedInventory row = boxRow("50");
         when(wipRepo.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, ANCHOR))
                 .thenReturn(Optional.of(row));
-        when(productTypeRepo.findById("PT1")).thenReturn(Optional.empty());   // 未配每盒克重
+        when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.empty());   // 未配每盒克重
 
         assertThatThrownBy(() -> service.consumeClerkSemiStrict(FACTORY, Owner.COMPANY, ANCHOR, new BigDecimal("2")))
                 .isInstanceOf(BusinessException.class)
@@ -335,7 +335,7 @@ class WipClerkOutputTest {
         // 盒装缺克重: 诚实 null
         SemiFinishedInventory boxNoGrams = boxRow("50");
         when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, "BOXNG")).thenReturn(Optional.of(boxNoGrams));
-        when(productTypeRepo.findById("PT1")).thenReturn(Optional.empty());
+        when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.empty());
         assertThat(service.resolveSemiFeedQtyInSourceUnit(FACTORY, "BOXNG", new BigDecimal("2"))).isNull();
 
         // 批次缺失: 诚实 null

@@ -74,7 +74,7 @@ class FinishedGoodsFeedServiceTest {
         ProductType pt = new ProductType();
         pt.setId(productTypeId);
         pt.setGramsPerUnit(new BigDecimal(grams));
-        when(productTypeRepository.findById(productTypeId)).thenReturn(Optional.of(pt));
+        when(productTypeRepository.findByIdAndFactoryId(productTypeId, FACTORY)).thenReturn(Optional.of(pt));
     }
 
     @Test
@@ -215,7 +215,7 @@ class FinishedGoodsFeedServiceTest {
         b.setUnit("盒");
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-BOX"))
                 .thenReturn(Optional.of(b));
-        when(productTypeRepository.findById(PT_PIG)).thenReturn(Optional.empty());   // 未配每盒克重
+        when(productTypeRepository.findByIdAndFactoryId(PT_PIG, FACTORY)).thenReturn(Optional.empty());   // 未配每盒克重
 
         assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-BOX", new BigDecimal("2"), "kg"))
                 .isInstanceOf(BusinessException.class)
@@ -299,7 +299,7 @@ class FinishedGoodsFeedServiceTest {
         FinishedGoodsBatch boxNoGrams = fg("FG-BOX2", PT_BEEF, "50");
         boxNoGrams.setUnit("盒");
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "FG-BOX2")).thenReturn(Optional.of(boxNoGrams));
-        when(productTypeRepository.findById(PT_BEEF)).thenReturn(Optional.empty());
+        when(productTypeRepository.findByIdAndFactoryId(PT_BEEF, FACTORY)).thenReturn(Optional.empty());
         assertThat(service.resolveFeedQtyInSourceUnit(FACTORY, "FG-BOX2", new BigDecimal("2"))).isNull();
 
         // 批次缺失: 诚实 null

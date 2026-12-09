@@ -201,7 +201,7 @@ class ClerkLedgerPairingContractTest {
         ProductType boxed = new ProductType();
         boxed.setId("RMT_2ac4");
         boxed.setGramsPerUnit(new BigDecimal("500"));   // 每盒 500g
-        when(rig.productTypeRepo.findById("RMT_2ac4")).thenReturn(Optional.of(boxed));
+        when(rig.productTypeRepo.findByIdAndFactoryId("RMT_2ac4", FACTORY)).thenReturn(Optional.of(boxed));
 
         // 入库 10 盒
         rig.svc.postClerkOutput(FACTORY, ANCHOR, "RMT_2ac4",

@@ -166,7 +166,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         String fgUnit = fg.getUnit();
         BigDecimal deductQty;
         if (FeedUnitConverter.isCountUnit(fgUnit)) {
-            deductQty = FeedUnitConverter.feedKgToSourceUnit(qty, fgUnit, resolveGramsPerUnit(fg.getProductTypeId()));
+            deductQty = FeedUnitConverter.feedKgToSourceUnit(qty, fgUnit, resolveGramsPerUnit(factoryId, fg.getProductTypeId()));
             if (deductQty == null) {
                 // 🔴 诚实 null (禁止降级): 盒装成品未配每盒克重 → 无法折算 kg 投料 → 拒绝。
                 throw new BusinessException(409, "成品批次 " + batchNumber + " 为" + fgUnit
@@ -255,15 +255,15 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         if (!FeedUnitConverter.isCountUnit(fg.getUnit())) {
             return feedKg; // kg / 重量单位: 原值 (不查产品避免多余 IO)
         }
-        return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), resolveGramsPerUnit(fg.getProductTypeId()));
+        return FeedUnitConverter.feedKgToSourceUnit(feedKg, fg.getUnit(), resolveGramsPerUnit(factoryId, fg.getProductTypeId()));
     }
 
     /** 读产品每盒标准克重 (ProductType.gramsPerUnit); 缺 productTypeId / 产品缺失 / 未配 → null (诚实 null)。 */
-    private BigDecimal resolveGramsPerUnit(String productTypeId) {
-        if (productTypeId == null || productTypeId.isBlank()) {
+    private BigDecimal resolveGramsPerUnit(String factoryId, String productTypeId) {
+        if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()) {
             return null;
         }
-        return productTypeRepository.findById(productTypeId).map(ProductType::getGramsPerUnit).orElse(null);
+        return productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId).map(ProductType::getGramsPerUnit).orElse(null);
     }
 
     /** 撤销小结: 逆 createFinishedGoodsForInterim (成品入库 un-create) 的调整来源标记。 */

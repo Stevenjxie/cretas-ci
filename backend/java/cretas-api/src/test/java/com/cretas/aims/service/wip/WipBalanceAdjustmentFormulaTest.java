@@ -202,7 +202,7 @@ class WipBalanceAdjustmentFormulaTest {
         ProductType pt = new ProductType();
         pt.setId("PT1");
         pt.setGramsPerUnit(new BigDecimal("500"));
-        when(productTypeRepo.findById("PT1")).thenReturn(Optional.of(pt));
+        when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.of(pt));
         SemiFinishedInventory r = row("盒", "100", "20", "-30");
         locked(r);
 
