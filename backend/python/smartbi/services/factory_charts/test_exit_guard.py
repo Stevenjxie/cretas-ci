@@ -95,7 +95,7 @@ async def test_unconsumed_period_is_quoted(choose, locale, period):
 
 
 @pytest.mark.parametrize(("question", "locale"), [
-    ("Entrate in magazzino questo mese", "it-IT"),
+    ("Mostra le entrate in magazzino questo mese", "it-IT"),
     ("Show outbound shipments", "en-US"),
     ("采购情况如何", "zh-CN"),
     ("产量和入库情况", "zh-CN"),
@@ -107,6 +107,32 @@ async def test_wrong_source_requests_rephrase_after_selection(choose, question, 
     assert result["selectedIds"] == [] and result["facts"] == []
     assert {"it-IT": "riformul", "en-US": "rephrase", "zh-CN": "换一种说法"}[locale] in result["answer"].lower()
     assert result["followUpQuestions"]
+
+
+@pytest.mark.parametrize(("question", "locale"), [
+    ("本月发货量", "zh-CN"),
+    ("Shipments this month", "en-US"),
+    ("Spedizioni di questo mese", "it-IT"),
+    ("Entrate in magazzino questo mese", "it-IT"),
+])
+async def test_missing_object_evidence_does_not_suggest_the_same_question(choose, question, locale):
+    result = await ask(question, locale=locale)
+
+    assert choose["selections"], "the planner selected an unrelated production chart"
+    assert result["status"] == "clarification"
+    assert not result["facts"] and not result["selectedIds"]
+    assert question not in result["answer"]
+    assert result["followUpQuestions"] == []
+
+
+async def test_monthly_shipment_question_still_answers_with_matching_evidence(choose):
+    choose["source"] = "finished-goods-shipment"
+    result = await ask("本月发货量")
+
+    assert result["status"] == "answered"
+    assert result["facts"]
+    assert result["recommendations"][0]["source"] == "finished-goods-shipment · fixture"
+    assert result["period"]["startDate"] == "2026-11-01"
 
 
 async def test_matching_receipt_chart_is_selected_before_guard(choose):

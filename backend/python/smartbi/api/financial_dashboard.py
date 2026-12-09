@@ -1060,7 +1060,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   question=request.question, status='clarification', answer=answer,
                                   selected_ids=[], recommendations=[], catalog=[], facts=[],
                                   limitations=[answer], context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=[prompt])
+                                  follow_up_questions=[prompt] if prompt else [])
 
     period_question = request.question
     for item in subjects:
@@ -1532,7 +1532,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
-        return clarify(*native_period.rephrase_object(objects, question_locale))
+        return clarify(*native_period.rephrase_object(objects, question_locale, request.question))
     limitations = [*omitted_units, *conversation.limitations_for(selected, catalog, request.question)]
     if conversation.is_joint_intent(request.question):
         required_families = required_joint_families
