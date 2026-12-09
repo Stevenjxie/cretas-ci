@@ -5,6 +5,7 @@ import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.FactoryEquipment;
 import com.cretas.aims.entity.enums.DeviceCategory;
 import com.cretas.aims.entity.scale.ScaleBrandModel;
+import com.cretas.aims.repository.ScaleProtocolConfigRepository;
 import com.cretas.aims.repository.EquipmentRepository;
 import com.cretas.aims.util.ScaleBrandMatcher;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,6 +31,9 @@ import java.util.*;
 @Component
 @Transactional
 public class ScaleAddDeviceVisionTool extends AbstractBusinessTool {
+
+    @Autowired
+    private ScaleProtocolConfigRepository protocolRepository;
 
     @Autowired
     private SchedulingResourceWriteLock resourceWriteLock;
@@ -247,6 +251,11 @@ public class ScaleAddDeviceVisionTool extends AbstractBusinessTool {
                     protocolId = protocolMatch.getProtocolId();
                 }
             }
+        }
+
+        if (protocolId != null && protocolRepository.findById(protocolId)
+                .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(factoryId)).isEmpty()) {
+            protocolId = null;
         }
 
         // 创建设备实体

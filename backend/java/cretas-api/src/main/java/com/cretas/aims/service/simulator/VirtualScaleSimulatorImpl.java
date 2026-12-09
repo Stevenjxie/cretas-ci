@@ -59,12 +59,11 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
     // ==================== 模拟器生命周期管理 ====================
 
     @Override
-    public String startSimulator(String protocolId, VirtualScaleConfig config) {
+    public String startSimulator(String factoryId, String protocolId, VirtualScaleConfig config) {
         log.info("Starting virtual scale simulator with protocol: {}", protocolId);
 
-        // 验证协议存在
-        ScaleProtocolConfig protocol = protocolRepository.findById(protocolId)
-                .orElseThrow(() -> new IllegalArgumentException("协议不存在: " + protocolId));
+        // 验证协议存在且属于本厂或全局 (NP-SCALE-1209-R2: 不再无厂二次读取)
+        ScaleProtocolConfig protocol = requireProtocol(factoryId, protocolId);
 
         if (!Boolean.TRUE.equals(protocol.getIsActive())) {
             throw new IllegalArgumentException("协议未启用: " + protocolId);
@@ -81,6 +80,7 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
         // 创建模拟器实例
         SimulatorInstance instance = new SimulatorInstance();
         instance.simulatorId = simulatorId;
+        instance.factoryId = factoryId;
         instance.config = config;
         instance.protocol = protocol;
         instance.status = SimulatorStatus.running(
@@ -98,70 +98,73 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
     }
 
     @Override
-    public void stopSimulator(String simulatorId) {
-        SimulatorInstance instance = simulators.remove(simulatorId);
-        if (instance == null) {
-            log.warn("Simulator not found: {}", simulatorId);
-            return;
+    public void stopSimulator(String factoryId, String simulatorId) {
+        SimulatorInstance instance = getInstanceOrThrow(factoryId, simulatorId);
+        if (!simulators.remove(simulatorId, instance)) {
+            throw new IllegalArgumentException("模拟器不存在: " + simulatorId);
         }
-
         instance.status.setStatus(SimulatorStatus.Status.STOPPED);
         log.info("Virtual scale simulator stopped: {}", simulatorId);
     }
 
     @Override
-    public void pauseSimulator(String simulatorId) {
-        SimulatorInstance instance = getInstanceOrThrow(simulatorId);
+    public void pauseSimulator(String factoryId, String simulatorId) {
+        SimulatorInstance instance = getInstanceOrThrow(factoryId, simulatorId);
         instance.status.setStatus(SimulatorStatus.Status.PAUSED);
         log.info("Virtual scale simulator paused: {}", simulatorId);
     }
 
     @Override
-    public void resumeSimulator(String simulatorId) {
-        SimulatorInstance instance = getInstanceOrThrow(simulatorId);
+    public void resumeSimulator(String factoryId, String simulatorId) {
+        SimulatorInstance instance = getInstanceOrThrow(factoryId, simulatorId);
         instance.status.setStatus(SimulatorStatus.Status.RUNNING);
         log.info("Virtual scale simulator resumed: {}", simulatorId);
     }
 
     @Override
-    public List<SimulatorStatus> getRunningSimulators() {
+    public List<SimulatorStatus> getRunningSimulators(String factoryId) {
         List<SimulatorStatus> result = new ArrayList<>();
-        for (SimulatorInstance instance : simulators.values()) {
+        for (SimulatorInstance instance : instancesOf(factoryId)) {
             result.add(instance.status);
         }
         return result;
     }
 
     @Override
-    public SimulatorStatus getSimulatorStatus(String simulatorId) {
-        SimulatorInstance instance = simulators.get(simulatorId);
+    public SimulatorStatus getSimulatorStatus(String factoryId, String simulatorId) {
+        SimulatorInstance instance = findInstance(factoryId, simulatorId);
         return instance != null ? instance.status : null;
     }
 
     @Override
-    public boolean isRunning(String simulatorId) {
-        SimulatorInstance instance = simulators.get(simulatorId);
+    public boolean isRunning(String factoryId, String simulatorId) {
+        SimulatorInstance instance = findInstance(factoryId, simulatorId);
         return instance != null && instance.status.getStatus() == SimulatorStatus.Status.RUNNING;
     }
 
     @Override
-    public void stopAllSimulators() {
-        log.info("Stopping all virtual scale simulators...");
-        for (String simulatorId : new ArrayList<>(simulators.keySet())) {
-            stopSimulator(simulatorId);
+    public int stopAllSimulators(String factoryId) {
+        log.info("Stopping all virtual scale simulators of factory {}...", factoryId);
+        int stopped = 0;
+        for (SimulatorInstance instance : instancesOf(factoryId)) {
+            if (simulators.remove(instance.simulatorId, instance)) {
+                instance.status.setStatus(SimulatorStatus.Status.STOPPED);
+                stopped++;
+            }
         }
+        return stopped;
     }
 
     @Override
-    public int getActiveSimulatorCount() {
-        return simulators.size();
+    public int getActiveSimulatorCount(String factoryId) {
+        return instancesOf(factoryId).size();
     }
 
     // ==================== 数据发送 ====================
 
     @Override
-    public byte[] sendWeight(String simulatorId, BigDecimal weight, boolean stable) {
-        SimulatorInstance instance = getInstanceOrThrow(simulatorId);
+    public byte[] sendWeight(String factoryId, String simulatorId, BigDecimal weight, boolean stable) {
+        SimulatorInstance instance = getInstanceOrThrow(factoryId, simulatorId);
 
         if (instance.status.getStatus() != SimulatorStatus.Status.RUNNING) {
             throw new IllegalStateException("模拟器未运行: " + simulatorId);
@@ -185,10 +188,12 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
 
     @Override
     @Async
-    public void simulateWeighingProcess(String simulatorId, BigDecimal targetWeight) {
+    public void simulateWeighingProcess(String factoryId, String simulatorId, BigDecimal targetWeight) {
+        // 先在调用线程校验归属, 别厂实例直接报错而不是在后台静默失败
+        getInstanceOrThrow(factoryId, simulatorId);
         executorService.submit(() -> {
             try {
-                simulateWeighingProcessSync(simulatorId, targetWeight);
+                simulateWeighingProcessSync(factoryId, simulatorId, targetWeight);
             } catch (Exception e) {
                 log.error("Weighing process simulation failed: {}", e.getMessage(), e);
             }
@@ -196,8 +201,8 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
     }
 
     @Override
-    public List<byte[]> simulateWeighingProcessSync(String simulatorId, BigDecimal targetWeight) {
-        SimulatorInstance instance = getInstanceOrThrow(simulatorId);
+    public List<byte[]> simulateWeighingProcessSync(String factoryId, String simulatorId, BigDecimal targetWeight) {
+        SimulatorInstance instance = getInstanceOrThrow(factoryId, simulatorId);
         VirtualScaleConfig config = instance.config;
         List<byte[]> frames = new ArrayList<>();
 
@@ -223,7 +228,7 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
                 weight = weight.setScale(config.getDecimalPlaces(), RoundingMode.HALF_UP);
             }
 
-            byte[] frame = sendWeight(simulatorId, weight, isLastStep);
+            byte[] frame = sendWeight(factoryId, simulatorId, weight, isLastStep);
             frames.add(frame);
 
             // 等待间隔 (最后一步不需要等待)
@@ -244,26 +249,24 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
     // ==================== 数据帧生成 ====================
 
     @Override
-    public byte[] generateFrame(String protocolId, BigDecimal weight, String unit, boolean stable) {
-        ScaleProtocolConfig protocol = protocolRepository.findById(protocolId)
-                .orElseThrow(() -> new IllegalArgumentException("协议不存在: " + protocolId));
+    public byte[] generateFrame(String factoryId, String protocolId, BigDecimal weight, String unit, boolean stable) {
+        ScaleProtocolConfig protocol = requireProtocol(factoryId, protocolId);
 
         return generateFrameInternal(protocol, weight, unit, stable);
     }
 
     @Override
-    public List<byte[]> generateTestDataset(String protocolId, int count) {
-        return generateTestDataset(protocolId, count, BigDecimal.ZERO, new BigDecimal("1000"));
+    public List<byte[]> generateTestDataset(String factoryId, String protocolId, int count) {
+        return generateTestDataset(factoryId, protocolId, count, BigDecimal.ZERO, new BigDecimal("1000"));
     }
 
     @Override
-    public List<byte[]> generateTestDataset(String protocolId, int count, BigDecimal minWeight, BigDecimal maxWeight) {
+    public List<byte[]> generateTestDataset(String factoryId, String protocolId, int count, BigDecimal minWeight, BigDecimal maxWeight) {
         if (count <= 0 || count > 10000) {
             throw new IllegalArgumentException("生成数量必须在 1-10000 之间");
         }
 
-        ScaleProtocolConfig protocol = protocolRepository.findById(protocolId)
-                .orElseThrow(() -> new IllegalArgumentException("协议不存在: " + protocolId));
+        ScaleProtocolConfig protocol = requireProtocol(factoryId, protocolId);
 
         List<byte[]> dataset = new ArrayList<>(count);
         BigDecimal range = maxWeight.subtract(minWeight);
@@ -564,11 +567,53 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
         return data;
     }
 
+    /** factoryId 为空一律拒绝 (fail-closed), 不当作「全部工厂」。 */
+    private static String requireFactory(String factoryId) {
+        if (factoryId == null || factoryId.isBlank()) {
+            throw new IllegalArgumentException("工厂ID不能为空");
+        }
+        return factoryId;
+    }
+
     /**
-     * 获取模拟器实例或抛出异常
+     * 按工厂读取协议: 全局协议 (factoryId 为空) 或本厂私有协议; 别厂私有协议当作不存在。
      */
-    private SimulatorInstance getInstanceOrThrow(String simulatorId) {
-        SimulatorInstance instance = simulators.get(simulatorId);
+    private ScaleProtocolConfig requireProtocol(String factoryId, String protocolId) {
+        String owner = requireFactory(factoryId);
+        if (protocolId == null || protocolId.isBlank()) {
+            throw new IllegalArgumentException("协议不存在: " + protocolId);
+        }
+        return protocolRepository.findById(protocolId)
+                .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(owner))
+                .orElseThrow(() -> new IllegalArgumentException("协议不存在: " + protocolId));
+    }
+
+    /** 本厂的模拟器实例; 别厂实例返回 null (与不存在不可区分)。 */
+    private SimulatorInstance findInstance(String factoryId, String simulatorId) {
+        String owner = requireFactory(factoryId);
+        SimulatorInstance instance = simulatorId == null ? null : simulators.get(simulatorId);
+        if (instance == null || !owner.equals(instance.factoryId)) {
+            return null;
+        }
+        return instance;
+    }
+
+    private List<SimulatorInstance> instancesOf(String factoryId) {
+        String owner = requireFactory(factoryId);
+        List<SimulatorInstance> result = new ArrayList<>();
+        for (SimulatorInstance instance : simulators.values()) {
+            if (owner.equals(instance.factoryId)) {
+                result.add(instance);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 获取本厂模拟器实例或抛出异常
+     */
+    private SimulatorInstance getInstanceOrThrow(String factoryId, String simulatorId) {
+        SimulatorInstance instance = findInstance(factoryId, simulatorId);
         if (instance == null) {
             throw new IllegalArgumentException("模拟器不存在: " + simulatorId);
         }
@@ -576,12 +621,15 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
     }
 
     /**
-     * 销毁时清理资源
+     * 销毁时清理资源 (进程级关闭, 停止所有工厂的实例)
      */
     @PreDestroy
     public void destroy() {
         log.info("Shutting down virtual scale simulator service...");
-        stopAllSimulators();
+        for (SimulatorInstance instance : new ArrayList<>(simulators.values())) {
+            instance.status.setStatus(SimulatorStatus.Status.STOPPED);
+        }
+        simulators.clear();
         executorService.shutdown();
         try {
             if (!executorService.awaitTermination(5, TimeUnit.SECONDS)) {
@@ -600,6 +648,7 @@ public class VirtualScaleSimulatorImpl implements VirtualScaleSimulator {
      */
     private static class SimulatorInstance {
         String simulatorId;
+        String factoryId;
         VirtualScaleConfig config;
         ScaleProtocolConfig protocol;
         SimulatorStatus status;

@@ -218,12 +218,17 @@ public class ScaleAddDeviceTool extends AbstractBusinessTool {
             }
         }
 
-        // 如果没有通过品牌型号找到协议，尝试通过协议类型查找
-        if (protocolId == null && protocol != null) {
-            // 假设 protocol 可能是协议ID或协议类型代码
-            if (protocolRepository.existsById(protocol)) {
-                protocolId = protocol;
+        // 明确的协议 ID 优先于品牌推断；类型代码则只作为连接参数。
+        boolean protocolType = protocol == null || Arrays.asList("MODBUS_RTU", "MODBUS_TCP", "SERIAL_ASCII", "TCP_SOCKET", "MQTT").contains(protocol);
+        if (!protocolType) {
+            protocolId = protocol;
+            if (protocolRepository.findById(protocolId)
+                    .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(factoryId)).isEmpty()) {
+                throw new IllegalArgumentException("协议不存在或不可用");
             }
+        } else if (protocolId != null && protocolRepository.findById(protocolId)
+                .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(factoryId)).isEmpty()) {
+            protocolId = null;
         }
 
         // 创建设备实体
