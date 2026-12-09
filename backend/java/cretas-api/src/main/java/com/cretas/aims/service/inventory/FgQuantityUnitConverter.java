@@ -5,7 +5,6 @@ import java.math.MathContext;
 import java.util.Optional;
 
 import com.cretas.aims.service.unit.CanonicalUnit;
-import com.cretas.aims.service.unit.UnitDimension;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 
 /**
