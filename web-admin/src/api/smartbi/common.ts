@@ -514,6 +514,8 @@ export interface FieldDefinition {
 export interface ColumnSummary {
   name: string;
   type: string;
+  /** B150: Python quick-summary 按价格权限遮盖的金额列, 统计全为 null。 */
+  masked?: boolean;
   nullCount?: number;
   uniqueCount?: number;
   min?: number;
@@ -819,6 +821,9 @@ export interface TableDataResponse {
   page: number;
   size: number;
   totalPages: number;
+  /** B150: 按价格权限置空的金额列 (Java uploads/{id}/data)。 */
+  maskedColumns?: string[];
+  priceRestricted?: boolean;
 }
 
 /**
