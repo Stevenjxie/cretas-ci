@@ -208,6 +208,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
             p.setSourceType(sourceType);
             p.setSourceOrderId(soId);
             p.setSourceOrderIds(new java.util.ArrayList<>(List.of(soId)));
+            p.setCustomerId("C-1");
             p.setIsLocked(false);
             return plans.save(p).getId();
         });
@@ -422,6 +423,57 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         assertThat(planStatus(plan)).as("取消随后看得见这张计划并连带取消").isEqualTo("CANCELLED");
         assertThat(jdbc.queryForObject("select notes from production_plans where id = ?", String.class, plan))
                 .as("改计划的提交没有被取消的整行写回盖掉").contains("B188 改过备注");
+    }
+
+    /** 与 AI 工具 PlanUpdateTool.buildUpdateRequest 同形: 只带数量, 从不设置 sourceType。 */
+    @Test
+    void anUpdateThatNeverSendsSourceTypeKeepsTheCustomerOrderSourceSoTheOrderCancellationStillCancelsThePlan() {
+        String so = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String plan = plan(PlanSourceType.CUSTOMER_ORDER, so);
+        CreateProductionPlanRequest request = new CreateProductionPlanRequest();
+        request.setProductTypeId("FG-1");
+        request.setPlannedQuantity(new BigDecimal("150"));
+
+        planService.updateProductionPlan(F, plan, request);
+
+        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+        assertThat(tx.execute(s -> plans.findById(plan).orElseThrow().getSourceType()))
+                .as("没给 sourceType 的修改不能把客户订单计划写成手工计划").isEqualTo(PlanSourceType.CUSTOMER_ORDER);
+        assertThat(planPrimaryOrder(plan)).isEqualTo(so);
+
+        ApprovedSalesOrderCancellation.Outcome outcome = tx.execute(s -> {
+            salesOrders.findById(so).orElseThrow();
+            ApprovedSalesOrderCancellation.Outcome o = cancellation.cancelDownstream(F, so, "客户撤单", BOSS);
+            o.lockedOrder().setStatus(SalesOrderStatus.CANCELLED);
+            salesOrders.save(o.lockedOrder());
+            return o;
+        });
+
+        assertThat(outcome.manualPlansLeft()).as("不能被当成手工计划留下").isEmpty();
+        assertThat(orderStatus(so)).isEqualTo("CANCELLED");
+        assertThat(planStatus(plan)).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void anOrderThatHasNotPassedFinanceApprovalCannotBeMergedInByAnUpdate() {
+        String ownSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
+        String pendingSo = order(F, SalesOrderStatus.PENDING_FINANCE_REVIEW);
+        String plan = plan(PlanSourceType.MANUAL, ownSo);
+        CreateProductionPlanRequest request = manualUpdate("150");
+        request.setSourceOrderIds(List.of(ownSo, pendingSo));
+
+        Object result;
+        try {
+            result = planService.updateProductionPlan(F, plan, request);
+        } catch (BusinessException e) {
+            result = e;
+        }
+
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getMessage()).contains("未通过财务审核"));
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
+        assertThat(jdbc.queryForObject("select source_order_ids::text from production_plans where id = ?",
+                String.class, plan)).doesNotContain(pendingSo);
     }
 
     @Test

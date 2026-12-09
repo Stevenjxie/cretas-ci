@@ -2354,8 +2354,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      * 计划原来就挂着的单只加锁不拦状态: 销售单取消后留下的手工计划仍要能编辑 (改数量、改挂别的单)。
      * 主单是否过财审仍由 {@link #validateAndEnrichSalesOrderSource} 判定, 这里补的是它不看的合并单列表。
      */
-    private void assertNewlyLinkedOrdersLive(java.util.Set<String> linkedBefore, CreateProductionPlanRequest request,
+    private void assertNewlyLinkedOrdersLive(String factoryId, ProductionPlan plan,
+                                             java.util.Set<String> linkedBefore, CreateProductionPlanRequest request,
                                              java.util.Map<String, String> lockedStatuses) {
+        // 改完之后的主单: 请求给了就是请求的 (行级明细已由上面的校验回填成订单 id), 否则还是计划原来的
+        String primaryAfter = !isBlank(request.getSourceOrderId())
+                ? request.getSourceOrderId() : plan.getSourceOrderId();
         for (String id : sourceOrderIdsOf(request.getSourceOrderId(), request.getSourceOrderIds(),
                 request.getSourceOrderItemId())) {
             if (linkedBefore.contains(id)) {
@@ -2368,7 +2372,36 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                         .withHint("请刷新销售订单后重新选择有效订单")
                         .withHintTarget("sourceOrderIds");
             }
+            // M1: 新并进来的额外单与新建走同一道准入 (财审 / 行范围 / 归属合同)。
+            // 修改不改计划的客户与归属快照, 所以拿计划现有的快照去比。主单由 validateAndEnrichSalesOrderSource 负责。
+            if (!id.equals(primaryAfter)) {
+                assertExtraSourceOrderAllowed(factoryId, plan, id);
+            }
         }
+    }
+
+    /**
+     * H1: 修改请求没有明确给 sourceType 时沿用计划原来的来源 (见 {@link CreateProductionPlanRequest#isSourceTypeExplicit})。
+     *
+     * @return true = 请求完全没碰销售来源 (类型没给, 订单 / 明细 / 合并单也都没给) ⇒ 来源原样保留, 不需要重新校验来源
+     */
+    private boolean keepPlanSourceWhenUpdateOmitsIt(ProductionPlan plan, CreateProductionPlanRequest request) {
+        if (request.isSourceTypeExplicit() && request.getSourceType() != null) {
+            return false;
+        }
+        if (plan.getSourceType() != null) {
+            request.setSourceType(plan.getSourceType());
+        }
+        boolean namesPrimary = !isBlank(request.getSourceOrderId()) || !isBlank(request.getSourceOrderItemId());
+        if (!namesPrimary && request.getSourceOrderIds() == null) {
+            return true;
+        }
+        if (!namesPrimary) {
+            // 只动了合并单列表: 主单 / 明细沿用计划的, 让客户订单来源照常过主单校验
+            request.setSourceOrderId(plan.getSourceOrderId());
+            request.setSourceOrderItemId(plan.getSourceOrderItemId());
+        }
+        return false;
     }
 
     /**
@@ -2485,25 +2518,34 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             for (int i = 1; i < deduped.size(); i++) {
                 String extraSoId = deduped.get(i);
                 if (extraSoId == null || extraSoId.isBlank()) continue;
-                SalesOrder so = salesOrderRepository.findById(extraSoId)
-                        .orElseThrow(() -> new BusinessException(404,
-                                "追加的销售订单不存在: " + extraSoId)
-                                .withHint("请刷新销售订单列表后重新选择")
-                                .withHintTarget("sourceOrderIds"));
-                if (!factoryId.equals(so.getFactoryId())) {
-                    throw new BusinessException(403,
-                            "追加的销售订单不属于该工厂: " + extraSoId)
-                            .withHint("只能合并本工厂的销售订单")
-                            .withHintTarget("sourceOrderIds");
-                }
-                BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
-                assertSalesOrderFinanceApproved(so, "sourceOrderIds", lockSalesOrderStatus(so));
-                assertCompatibleOwnershipContract(plan, so, extraSoId);
+                assertExtraSourceOrderAllowed(factoryId, plan, extraSoId);
             }
         }
 
         plan.setSourceOrderIds(deduped);
         log.debug("SP5 normalizeSourceOrderIds: planId={}, sourceOrderIds={}", plan.getId(), deduped);
+    }
+
+    /**
+     * 合并进计划的额外销售单 (主单以外) 的准入: 本厂存在、调用人行范围内、已过财审 (锁内状态)、
+     * 客户与加工 / 供料合同和计划一致。新建和修改共用这一份 —— 修改时新挂上的单不能比新建宽 (B188 M1)。
+     * 调用前销售单行锁应已按 id 顺序拿到; 这里再锁同一行是重入。
+     */
+    private void assertExtraSourceOrderAllowed(String factoryId, ProductionPlan plan, String extraSoId) {
+        SalesOrder so = salesOrderRepository.findById(extraSoId)
+                .orElseThrow(() -> new BusinessException(404,
+                        "追加的销售订单不存在: " + extraSoId)
+                        .withHint("请刷新销售订单列表后重新选择")
+                        .withHintTarget("sourceOrderIds"));
+        if (!factoryId.equals(so.getFactoryId())) {
+            throw new BusinessException(403,
+                    "追加的销售订单不属于该工厂: " + extraSoId)
+                    .withHint("只能合并本工厂的销售订单")
+                    .withHintTarget("sourceOrderIds");
+        }
+        BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
+        assertSalesOrderFinanceApproved(so, "sourceOrderIds", lockSalesOrderStatus(so));
+        assertCompatibleOwnershipContract(plan, so, extraSoId);
     }
 
     private void assertCompatibleOwnershipContract(ProductionPlan plan,
@@ -3211,9 +3253,13 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         // B188: 销售单 (旧 + 新, 按 id) → 计划行, 锁后重读计划
         java.util.Map<String, String> lockedOrderStatuses = lockSalesOrdersThenPlanForUpdate(factoryId, plan, request);
         java.util.Set<String> linkedBefore = sourceOrderIdsOf(plan);
-        // P0-12: 校验销售订单来源 + 回填客户名
-        validateAndEnrichSalesOrderSource(factoryId, request);
-        assertNewlyLinkedOrdersLive(linkedBefore, request, lockedOrderStatuses);
+        // H1: 没明确给来源类型 ⇒ 沿用计划的 (默认值 MANUAL 不能把客户订单计划改成手工计划)
+        boolean sourceUntouched = keepPlanSourceWhenUpdateOmitsIt(plan, request);
+        if (!sourceUntouched) {
+            // P0-12: 校验销售订单来源 + 回填客户名
+            validateAndEnrichSalesOrderSource(factoryId, request);
+            assertNewlyLinkedOrdersLive(factoryId, plan, linkedBefore, request, lockedOrderStatuses);
+        }
 
         boolean productChanged = request.getProductTypeId() != null
                 && !request.getProductTypeId().equals(plan.getProductTypeId());

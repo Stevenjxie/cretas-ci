@@ -132,6 +132,24 @@ public class CreateProductionPlanRequest {
     @Schema(description = "计划来源类型: CUSTOMER_ORDER/AI_FORECAST/SAFETY_STOCK/MANUAL/URGENT_INSERT")
     private PlanSourceType sourceType = PlanSourceType.MANUAL;
 
+    /**
+     * 调用方有没有<b>明确给过</b> sourceType (JSON 里带了这个字段, 或代码里调过 setter)。
+     * 上面的默认值 MANUAL 让「没传」和「传了 MANUAL」读起来一样: 新建时没传按手工建没问题,
+     * 修改时没传必须保留计划原来的来源 —— 否则客户订单计划改个数量就变成手工计划,
+     * 取消销售单时不再连带取消它 (B188 H1)。只在服务端读, 不进请求 / 响应。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Schema(hidden = true)
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    @lombok.EqualsAndHashCode.Exclude
+    @lombok.ToString.Exclude
+    private boolean sourceTypeExplicit;
+
+    public void setSourceType(PlanSourceType sourceType) {
+        this.sourceType = sourceType;
+        this.sourceTypeExplicit = true;
+    }
+
     @Schema(description = "关联订单ID（来自客户订单时；P0-12 后由 sourceOrderItemId 自动回填）")
     @Size(max = 50, message = "关联订单ID不能超过50个字符")
     private String sourceOrderId;
