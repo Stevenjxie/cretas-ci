@@ -91,6 +91,37 @@ const lastProductBars = () => [...s.setOption.mock.calls].reverse()
 const lastContexts = () => s.panel[s.panel.length - 1].contexts;
 
 describe('生产数据分析：产品筛选 (B526) + 问 AI 上下文 (B525)', () => {
+  it('卸载时取消延迟观察，正常挂载仍会观察图表', () => {
+    vi.useFakeTimers();
+    const observe = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      observe = observe;
+      disconnect = vi.fn();
+    });
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      w = mount(ProductionAnalysis, { global: { plugins: [ElementPlus], stubs: { ChartInsight: true, BlacklakeProductionAnalysis: true } }, attachTo: document.body });
+      const timerIndex = setTimeoutSpy.mock.calls.findIndex(([, delay]) => delay === 200);
+      expect(timerIndex).toBeGreaterThanOrEqual(0);
+      const timer = setTimeoutSpy.mock.results[timerIndex].value;
+      w.unmount();
+      w = null;
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(timer);
+      expect(() => vi.advanceTimersByTime(200)).not.toThrow();
+      expect(observe).not.toHaveBeenCalled();
+
+      w = mount(ProductionAnalysis, { global: { plugins: [ElementPlus], stubs: { ChartInsight: true, BlacklakeProductionAnalysis: true } }, attachTo: document.body });
+      vi.advanceTimersByTime(200);
+      expect(observe).toHaveBeenCalled();
+    } finally {
+      w?.unmount();
+      w = null;
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
   it('默认全部产品；选两个 → 表格、柱图、AI 上下文都只剩所选；清空回全部', async () => {
     await mountPage();
     expect(tableProducts()).toEqual(['卤猪蹄', '酱牛肉', '鸭脖']);

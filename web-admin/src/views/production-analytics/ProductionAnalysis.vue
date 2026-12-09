@@ -440,20 +440,26 @@ function handleResize() {
 }
 
 let resizeObserver: ResizeObserver | null = null;
+let observeTimer: ReturnType<typeof setTimeout> | null = null;
+let unmounted = false;
 
 onMounted(() => {
   loadData();
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(handleResize);
     // Re-observe after next tick so chart-body elements are rendered
-    setTimeout(() => {
-      document.querySelectorAll('.chart-body').forEach(el => resizeObserver!.observe(el));
+    observeTimer = setTimeout(() => {
+      if (unmounted || !resizeObserver) return;
+      const observer = resizeObserver;
+      document.querySelectorAll('.chart-body').forEach(el => observer.observe(el));
     }, 200);
   }
   window.addEventListener('resize', handleResize);
 });
 
 onBeforeUnmount(() => {
+  unmounted = true;
+  if (observeTimer !== null) clearTimeout(observeTimer);
   loadRevision++;
   if (resizeRaf) cancelAnimationFrame(resizeRaf);
   resizeObserver?.disconnect();
