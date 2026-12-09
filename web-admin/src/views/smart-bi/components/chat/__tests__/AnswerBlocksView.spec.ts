@@ -118,8 +118,22 @@ describe('schema 1 answers', () => {
     source.rows[1]!.push(null);
     source.rows[2]!.push('28.67%');
     const wrapper = show(payload([source]));
-    expect(wrapper.findAll('.share-track > span').map(bar => (bar.element as HTMLElement).style.width)).toEqual(['38%']);
+    expect(wrapper.findAll('.result-table .share-track > span').map(bar => (bar.element as HTMLElement).style.width)).toEqual(['38%']);
     expect(wrapper.findAll('tbody tr').map(row => row.findAll('td').at(-1)?.text())).toEqual(['38.00%', '', '28.67%']);
+    wrapper.unmount();
+  });
+
+  it('preserves numeric share bars in narrow-screen records for wide result tables', () => {
+    const source = table(3);
+    source.columns.push({ label: 'Orders', kind: 'number' }, { label: 'Period', kind: 'text' }, { label: 'Share', kind: 'percent' });
+    source.rows[0]!.push('1', 'November', { value: 38, display: '38.00' });
+    source.rows[1]!.push('1', 'November', null);
+    source.rows[2]!.push('1', 'November', '28.67%');
+    const wrapper = show(payload([source]));
+
+    expect(wrapper.get('.responsive-results').classes()).toContain('wide-mobile');
+    expect(wrapper.findAll('.record-list .share-track > span').map(bar => (bar.element as HTMLElement).style.width)).toEqual(['38%']);
+    expect(wrapper.findAll('.record').map(row => row.findAll('dd').at(-1)?.text())).toEqual(['38.00%', '', '28.67%']);
     wrapper.unmount();
   });
 
