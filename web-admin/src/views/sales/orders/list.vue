@@ -2560,7 +2560,7 @@ function handleMergePurchase() {
       <div><dt>{{ t('sales.orders_list.text_4d507e3382e3') }}</dt><dd class="num">{{ goldSummary.storeCount }}</dd></div>
     </dl>
     <p
-      v-if="goldSummary && (goldSummary.amountsHidden || goldSummary.totalRevenue == null || goldSummary.avgBillValue == null)"
+      v-if="goldSummary?.amountsHidden"
       class="cs-card-body"
     >{{ t('common.dashboard.amountsHidden') }}</p>
   </section>
