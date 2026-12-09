@@ -15,6 +15,7 @@ Part of SmartBI Phase 6: AI Chat Deep Integration.
 import asyncio
 import hashlib
 from contextlib import AsyncExitStack, aclosing, contextmanager
+from dataclasses import replace
 import json as _json
 import logging
 import math
@@ -2442,11 +2443,39 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             )
             return {"incompleteReason": reason}
 
-        def publish_upload(bound, source_id=None, outcome=None, cache_fields=None, *, daily=False, blocks=None):
-            # Only this terminal payload reaches the locale wrapper and the
-            # displayed-turn writer. No draft, cached narrative or translation
-            # can add body text after the binding step.
+        async def publish_upload(bound, source_id=None, outcome=None, cache_fields=None, *,
+                                 daily=False, blocks=None, result_cache=None):
+            # The body is already bound to the selected facts. Deliver it
+            # before optional chart work or a cache write can delay the answer.
+            foreign = locale != DEFAULT_AI_LOCALE
+            yield _sse_event("verified-upload-chunk" if foreign else "chunk", bound.text)
             charts = publish_upload_charts(bound, source_id)
+            if charts:
+                yield _sse_event("charts", charts)
+            raw_charts = list(bound.charts)
+            charts_ready = bound.charts_ready
+            if bound.chart_builders and bound.chart_source_id == source_id:
+                for build in bound.chart_builders:
+                    try:
+                        chart = await asyncio.to_thread(build)
+                        if chart is None:
+                            continue
+                        published = publish_upload_charts(replace(bound, charts=[chart]), source_id)
+                    except Exception:
+                        logger.warning("Unable to render the bound upload chart", exc_info=True)
+                        charts_ready = False
+                        break
+                    raw_charts.append(chart)
+                    charts.extend(published)
+                    yield _sse_event("charts", charts)
+            if result_cache is not None and bound.computed and not daily and charts_ready:
+                await result_cache.store({
+                    "schema": "upload-bound-result-v6", "text": bound.text, "direct": bound.direct,
+                    "digest": _bound_text_digest(bound.text), "daily": daily,
+                    "charts": raw_charts, "chart_source_id": bound.chart_source_id, "operation": bound.operation,
+                    "blocks": outcome.blocks if outcome else None,
+                })
+                cache_fields = result_cache.response_fields
             source = "upload_daily_rollup" if daily else "row_level_text" if bound.direct else "upload_bound_facts"
             payload = {
                 "success": True, "answer": bound.text, "charts": charts,
@@ -2470,13 +2499,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 else:
                     _v2_writeback_bg(request.session_id, trusted_factory_id, trusted_session_user_id,
                                      query=request.effective_query or "", answer=bound.text, upload_id=source_id)
-            if locale == DEFAULT_AI_LOCALE:
-                yield _sse_event("chunk", bound.text)
-                if charts:
-                    yield _sse_event("charts", charts)
-                yield _sse_event("done", payload)
-            else:
-                yield _sse_event("verified-upload-answer", payload)
+            yield _sse_event("verified-upload-answer" if foreign else "done", payload)
 
         # Apr 26 2026 v2 conversation memory: Phase 0 session lookup. If FE sent
         # session_id, fetch parent_query + parent_answer_summary so this turn can
@@ -3315,7 +3338,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             stages["selection"] = time.perf_counter() - selection_started
             if not data:
                 if allow_upload_read and (upload_id or validated_upload_id):
-                    for event in publish_upload(unavailable_upload_answer(locale, "no_source")):
+                    async for event in publish_upload(unavailable_upload_answer(locale, "no_source")):
                         yield event
                     return
                 # No data — try direct LLM text analysis.
@@ -3658,7 +3681,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             f"missing required capability — skipping LLM"
                         )
                         if upload_grounding:
-                            for event in publish_upload(unavailable_upload_answer(locale, "missing_metric")):
+                            async for event in publish_upload(unavailable_upload_answer(locale, "missing_metric")):
                                 yield event
                             return
                         # Stream the message as if generated.
@@ -3756,7 +3779,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                                           direct=cached_bound["direct"], charts=cached_bound["charts"],
                                                           chart_source_id=cached_bound["chart_source_id"],
                                                           operation=cached_bound.get("operation"))
-                                for event in publish_upload(
+                                async for event in publish_upload(
                                     bound, source_upload_id, cache_fields=bound_cache.response_fields,
                                     daily=cached_bound["daily"],
                                     blocks=cached_bound.get("blocks"),
@@ -3819,7 +3842,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 _rl_out, request.effective_query, locale, partial(_select_upload_facts, insight_gen),
                                 timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
                             )
-                            for event in publish_upload(
+                            async for event in publish_upload(
                                 bound, daily=_upload_aggregate_answer,
                                 blocks=upload_missing_field_blocks(
                                     _rl_out.missing, request.effective_query, _rl_df, _rl_fm, locale,
@@ -3894,22 +3917,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             _rl_out, request.effective_query, locale, partial(_select_upload_facts, insight_gen),
                             timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
                             previous_question=bound_parent_question, source_id=source_upload_id,
-                            frame=_rl_df, field_meta=_rl_fm,
+                            frame=_rl_df, field_meta=_rl_fm, defer_charts=True,
                         )
                     else:
                         bound = unavailable_upload_answer(locale, "no_source")
-                if bound_cache is not None and bound.computed and not _upload_aggregate_answer and bound.charts_ready:
-                    await bound_cache.store({
-                        "schema": "upload-bound-result-v6", "text": bound.text, "direct": bound.direct,
-                        "digest": _bound_text_digest(bound.text),
-                        "daily": _upload_aggregate_answer,
-                        "charts": bound.charts,
-                        "chart_source_id": bound.chart_source_id, "operation": bound.operation,
-                        "blocks": _rl_out.blocks if bound.computed and _rl_out else None,
-                    })
-                    row_cache_fields = bound_cache.response_fields
-                for event in publish_upload(bound, source_upload_id, _rl_out, row_cache_fields,
-                                            daily=_upload_aggregate_answer):
+                async for event in publish_upload(bound, source_upload_id, _rl_out, row_cache_fields,
+                                                  daily=_upload_aggregate_answer, result_cache=bound_cache):
                     yield event
                 return
 
@@ -4967,6 +4980,7 @@ _UPLOAD_VERIFICATION_PROGRESS = {
 async def _localized_chat_events(events, locale, scope, names):
     """Forward verified upload chunks and localize other answers at completion."""
     sent_progress = False
+    sent_charts = False
     verified_prefix = ""
     try:
         async for raw in events:
@@ -4988,6 +5002,10 @@ async def _localized_chat_events(events, locale, scope, names):
                 verified_prefix += text
                 yield _sse_event("chunk", text)
                 continue
+            if kind == "charts":
+                sent_charts = True
+                yield raw
+                continue
             if kind == "verified-upload-answer":
                 payload = _json.loads(data_line.removeprefix("data: "))
                 if not payload["answer"].startswith(verified_prefix):
@@ -4995,7 +5013,7 @@ async def _localized_chat_events(events, locale, scope, names):
                 remainder = payload["answer"][len(verified_prefix):]
                 if remainder:
                     yield _sse_event("chunk", remainder)
-                if payload["charts"]:
+                if payload["charts"] and not sent_charts:
                     yield _sse_event("charts", payload["charts"])
                 yield _sse_event("done", payload)
                 return
