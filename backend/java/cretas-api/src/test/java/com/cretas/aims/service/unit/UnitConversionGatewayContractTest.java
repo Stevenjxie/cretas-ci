@@ -1,6 +1,7 @@
 package com.cretas.aims.service.unit;
 
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
@@ -50,5 +51,20 @@ class UnitConversionGatewayContractTest {
         assertThrows(BusinessException.class, () -> realGateway.convertOrThrow(BigDecimal.ONE,
                 new UnitConversionContext("factory-b", "product-a", "case", "box", at, null, 6,
                         RoundingMode.HALF_UP), "产品 A"));
+    }
+
+    @Test void legacyEntryDelegatesAndDoesNotInventConversion() {
+        var legacy = TestUnitContractFactory.legacyFacade();
+        assertEquals(0, new BigDecimal("1000").compareTo(legacy.convert(BigDecimal.ONE, "kg", "g")));
+        assertNull(legacy.convert(BigDecimal.ONE, "个", "kg"));
+    }
+
+    @Test void missingConfigurationIsLocalizedWithObjectAndUnits() {
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            String message = ErrorMessages.textIn(language, "unitConversion.unconfigured",
+                    "subject", "Flour", "from", "case", "to", "kg");
+            assertTrue(message.contains("Flour") && message.contains("case") && message.contains("kg"));
+            assertFalse(message.contains("{subject}"));
+        }
     }
 }
