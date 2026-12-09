@@ -25,6 +25,7 @@ class ProductionBatchDateFieldContractTest {
         when(repository.countVisibleCreatedBatches(anyString(), any(), any())).thenReturn(58L);
         var tool = new ProductionBatchCountTool(repository, mock(FactoryModuleAccess.class),
                 Clock.fixed(Instant.parse("2026-11-25T00:00:00Z"), ZoneOffset.UTC));
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
         var guard = mock(WriteGuardService.class);
         var mapper = new ObjectMapper();
         var context = Map.<String, Object>of("factoryId", "F006", "userId", 7L);
