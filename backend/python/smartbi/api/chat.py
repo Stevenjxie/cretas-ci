@@ -2456,6 +2456,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             }
             if bound.operation:
                 payload["operation"] = bound.operation
+            if bound.reason == "verification_failed":
+                payload["incomplete"] = True
             if source_id is not None:
                 payload.update(uploadId=source_id, sourceScope=request.upload_scope())
             if blocks is not None:
@@ -4525,24 +4527,23 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     )
                     _answer_corrected = _answer_corrected or grounded
                 except Exception:
-                    logger.warning("[general-analysis-stream] upload answer verification failed; keeping original",
+                    logger.warning("[general-analysis-stream] upload answer verification failed",
                                    exc_info=True)
                     charts, grounding_failed = [], True
             stages["verification"] += time.perf_counter() - verification_started
             if grounding_failed:
-                if locale != DEFAULT_AI_LOCALE and upload_grounding:
-                    yield verified_upload_fallback("verification_failed")
+                if upload_grounding:
+                    if foreign_upload:
+                        yield verified_upload_fallback("verification_failed")
+                    else:
+                        notice = unavailable_upload_answer(locale, "verification_failed").text
+                        for event in _incomplete_chinese_answer(streamed, notice, reason_fields("verification_failed")):
+                            yield event
                     return
-                if streamed:
-                    notice = "\n\n未能核实完整答复。请缩小日期范围或明确要核对的指标后重试。"
-                    yield _sse_event("chunk", notice)
-                    original_answer = streamed + notice
-                elif upload_grounding:
-                    yield _sse_event("chunk", original_answer)
                 yield _sse_event("done", {
                     **_upload_grounding_fallback(original_answer, _llm_truncated or bool(streamed)),
                     **cached.response_fields,
-                    **reason_fields("verification_failed" if upload_grounding else generation_reason),
+                    **reason_fields(generation_reason),
                     "processingTimeMs": int((time.time() - start_time) * 1000),
                 })
                 return
