@@ -123,38 +123,91 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
             dated = (block_days > 0) & (np.bincount(day_codes[positions])[block_days] == 1)
 
     checked = []
+    block_sum = np.zeros(len(blocks), dtype=bool)
+    block_veto = np.zeros(len(blocks), dtype=bool)
     for series, is_numeric, declared in numeric_columns:
         values, unreadable = _readings(series, is_numeric)
         valid = np.isfinite(values)
         if not (valid.any() or is_numeric or declared):
             continue
+        header = str(series.name)
+        additive = bool(ADDITIVE.search(header)) and not INTENSIVE.search(header)
         readings = np.where(valid, values, 0.0)
+        lows = np.where(valid & ~candidate, values, np.inf)
+        highs = np.where(valid & ~candidate, values, -np.inf)
+        checked.append((values, readings, valid, unreadable, lows, highs, additive))
+        if not len(blocks):
+            continue
         sums = np.r_[0.0, np.cumsum(readings)]
         counts = np.r_[0, np.cumsum(valid)]
         errors = np.r_[0, np.cumsum(unreadable)]
         expected = sums[blocks] - sums[starts]
         covered = counts[blocks] - counts[starts]
         invalid = errors[blocks] - errors[starts]
+        # [start, block) holds no candidate row; an empty block reads the candidate itself, which is infinite.
+        spans = np.c_[starts, blocks].ravel()
+        low = np.minimum.reduceat(lows, spans)[::2]
+        high = np.maximum.reduceat(highs, spans)[::2]
         if day_codes is not None:
             expected = np.where(dated, np.bincount(day_codes, readings)[block_days] - readings[blocks], expected)
             covered = np.where(dated, np.bincount(day_codes, valid)[block_days] - valid[blocks], covered)
             invalid = np.where(dated, np.bincount(day_codes, unreadable)[block_days] - unreadable[blocks], invalid)
-        block_ok &= (covered > 0) & (invalid == 0) & _matches(values[blocks], expected)
-        checked.append((values, readings, valid, unreadable))
+            day_low = np.full(day_codes.max() + 1, np.inf)
+            day_high = np.full(day_codes.max() + 1, -np.inf)
+            np.minimum.at(day_low, day_codes, lows)
+            np.maximum.at(day_high, day_codes, highs)
+            low = np.where(dated, day_low[block_days], low)
+            high = np.where(dated, day_high[block_days], high)
+        is_sum, veto = _reading_kind(values[blocks], expected, covered, invalid, low, high, additive)
+        block_sum |= is_sum
+        block_veto |= veto
 
     if not checked:
         return SummaryRows(uncertain=True)
+    block_ok &= block_sum & ~block_veto
     verified = blocks[block_ok]
-    for values, readings, valid, unreadable in checked:
+    # A grand total that is not the first or last row (a maker / note row follows it) closes no block of its
+    # own: it is checked against the whole table like an edge total. 小计 only ever closes its block.
+    retry = ~block_ok & ~local[blocks] & ~average[blocks]
+    edges = np.sort(np.r_[edges, blocks[retry]]).astype(int)
+    edge_ok = ~average[edges]
+    edge_sum = np.zeros(len(edges), dtype=bool)
+    edge_veto = np.zeros(len(edges), dtype=bool)
+    others = np.ones(size, dtype=bool)
+    others[verified] = False
+    others[edges] = False
+    for values, readings, valid, unreadable, lows, highs, additive in checked:
         expected = readings.sum() - readings[verified].sum() - readings[edges]
-        edge_ok &= (valid.sum() - valid[verified].sum() - valid[edges] > 0)
-        edge_ok &= (unreadable.sum() - unreadable[verified].sum() - unreadable[edges] == 0)
-        edge_ok &= _matches(values[edges], expected)
+        covered = valid.sum() - valid[verified].sum() - valid[edges]
+        invalid = unreadable.sum() - unreadable[verified].sum() - unreadable[edges]
+        low = np.full(len(edges), lows[others].min(initial=np.inf))
+        high = np.full(len(edges), highs[others].max(initial=-np.inf))
+        is_sum, veto = _reading_kind(values[edges], expected, covered, invalid, low, high, additive)
+        edge_sum |= is_sum
+        edge_veto |= veto
+    edge_ok &= edge_sum & ~edge_veto
     removed_mask = np.zeros(size, dtype=bool)
     removed_mask[verified] = True
     removed_mask[edges[edge_ok]] = True
     removed = tuple(np.flatnonzero(removed_mask).tolist())
     return SummaryRows(removed, len(removed) != len(positions), ambiguous, hints)
+
+
+def _reading_kind(actual, expected, covered, invalid, low, high, additive):
+    """How one column of a labelled total row reads against the rows it covers: (is the sum, contradicts).
+
+    A total row repeats the sum in its additive columns. In a column that cannot be added (pass rate, unit
+    price, running total) it carries a ratio or an average, which always lies between the smallest and the
+    largest covered reading, or it is left blank. Neither contradicts the row being a total; neither proves
+    it. A column whose header names an additive quantity (产量 / 件数 / 金额) must be the sum or blank.
+    Anything else contradicts: the row stays in the arithmetic (B474).
+    """
+    filled = np.isfinite(actual)
+    is_sum = filled & (covered > 0) & (invalid == 0) & _matches(actual, expected)
+    slack = 1e-9 * np.maximum(1.0, np.abs(np.where(filled, actual, 0.0)))
+    within = (covered == 0) | ((actual >= low - slack) & (actual <= high + slack))
+    neutral = ~filled | (within & (not additive))
+    return is_sum, ~(is_sum | neutral)
 
 
 _EMPTY_CELLS = ["", "无", "-", "—", "/", "空"]
