@@ -2257,6 +2257,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
     no_capture = _no_capture_requested(http_request)
     locale = request_ai_locale(http_request)
     cache_scope = None if no_capture else request_scope(http_request)
+    progressive_charts = getattr(http_request, "headers", {}).get("X-SmartBI-Progressive-Charts") == "1"
     validated_upload_id = await _require_owned_upload_id(
         request.sheet_id,
         trusted_factory_id,
@@ -2456,9 +2457,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # before optional chart work or a cache write can delay the answer.
             foreign = locale != DEFAULT_AI_LOCALE
             yield _sse_event("verified-upload-chunk" if foreign else "chunk", bound.text)
+            chart_event = "verified-upload-charts" if foreign else "charts"
             charts = publish_upload_charts(bound, source_id)
-            if charts:
-                yield _sse_event("charts", charts)
+            if progressive_charts and charts:
+                yield _sse_event(chart_event, charts)
             raw_charts = list(bound.charts)
             charts_ready = bound.charts_ready
             if bound.chart_builders and bound.chart_source_id == source_id:
@@ -2471,10 +2473,17 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     except Exception:
                         logger.warning("Unable to render the bound upload chart", exc_info=True)
                         charts_ready = False
+                        if not progressive_charts:
+                            charts = []
                         break
                     raw_charts.append(chart)
                     charts.extend(published)
-                    yield _sse_event("charts", charts)
+                    if progressive_charts:
+                        yield _sse_event(chart_event, charts)
+            # Existing callers consume a single complete snapshot. Upload
+            # clients that render snapshots incrementally opt in to updates.
+            if not progressive_charts and charts:
+                yield _sse_event(chart_event, charts)
             if result_cache is not None and bound.computed and not daily and charts_ready:
                 await result_cache.store({
                     "schema": "upload-bound-result-v6", "text": bound.text, "direct": bound.direct,
@@ -5009,9 +5018,9 @@ async def _localized_chat_events(events, locale, scope, names):
                 verified_prefix += text
                 yield _sse_event("chunk", text)
                 continue
-            if kind == "charts":
+            if kind == "verified-upload-charts":
                 sent_charts = True
-                yield raw
+                yield _sse_event("charts", _json.loads(data_line.removeprefix("data: ")))
                 continue
             if kind == "verified-upload-answer":
                 payload = _json.loads(data_line.removeprefix("data: "))

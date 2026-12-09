@@ -9,7 +9,8 @@ from tests.test_upload_ask_stream_delivery import BODY_EVENTS, match, post
 
 
 @pytest.mark.parametrize("locale", ["zh-CN", "en-US", "it-IT"])
-async def test_verified_text_and_charts_leave_before_later_chart_work(monkeypatch, locale, record_property):
+@pytest.mark.parametrize("progressive", [True, False], ids=["progressive", "single_snapshot"])
+async def test_verified_chart_delivery(monkeypatch, locale, progressive, record_property):
     from smartbi.api import chat
     from smartbi.services import upload_answer_binding
 
@@ -43,6 +44,7 @@ async def test_verified_text_and_charts_leave_before_later_chart_work(monkeypatc
     events, done, prompts, _ = await post(
         monkeypatch, "Compare produced and shipped kilograms by product.", "Unverified 999999", locale,
         rows=rows, plans=[plan], observe_event=lambda event: sent.append((perf_counter(), *event)),
+        extra_headers={"X-SmartBI-Progressive-Charts": "1"} if progressive else {},
     )
     [verified] = decisions
     [first_work, second_work] = chart_work
@@ -52,9 +54,16 @@ async def test_verified_text_and_charts_leave_before_later_chart_work(monkeypatc
     record_property("first_chart_ms", round((chart_events[0][0] - started) * 1000, 2))
     record_property("done_ms", round((sent[-1][0] - started) * 1000, 2))
     assert verified <= first_chunk < first_work[0]
-    [(first_chart, partial), (last_chart, complete)] = chart_events
-    assert first_work[1] <= first_chart < second_work[0] < second_work[1] <= last_chart <= sent[-1][0]
-    assert len(complete) == 2 and partial == complete[:1] and complete == done["charts"]
+    if progressive:
+        [(first_chart, partial), (last_chart, complete)] = chart_events
+        assert first_work[1] <= first_chart < second_work[0]
+        assert partial == complete[:1]
+    else:
+        [(last_chart, complete)] = chart_events
+    assert second_work[0] < second_work[1] <= last_chart <= sent[-1][0]
+    assert len(complete) == 2 and complete == done["charts"]
     assert "".join(text for kind, text in events if kind == "chunk") == done["answer"]
     assert not prompts and not done.get("incompleteReason") and "999999" not in str(events)
-    assert [kind for kind, _ in events if kind in BODY_EVENTS] == ["chunk", "charts", "charts", "done"]
+    assert [kind for kind, _ in events if kind in BODY_EVENTS] == [
+        "chunk", *(["charts"] * (2 if progressive else 1)), "done",
+    ]
