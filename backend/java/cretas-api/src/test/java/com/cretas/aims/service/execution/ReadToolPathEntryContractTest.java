@@ -470,9 +470,11 @@ class ReadToolPathEntryContractTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "/execute|null", "/execute|throws", "/execute|no-call", "/execute|not-a-list", "/execute|not-json",
+            "/execute|missing-field", "/execute|null-field",
             "/execute/stream|null", "/execute/stream|throws", "/execute/stream|no-call",
-            "/execute/stream|not-a-list", "/execute/stream|not-json"})
-    @DisplayName("低库存预警: 条件核对没判出来 (无响应 / 异常 / 没按要求回 / 形状不对) → 不执行查询, 如实说没能确认")
+            "/execute/stream|not-a-list", "/execute/stream|not-json",
+            "/execute/stream|missing-field", "/execute/stream|null-field"})
+    @DisplayName("低库存预警: 条件核对没判出来 (无响应 / 异常 / 没按要求回 / 形状不对 / 漏回该字段) → 不执行查询, 如实说没能确认")
     void lowStockIsNotRunWhenTheConditionCheckCannotDecide(String endpoint, String failure) throws Exception {
         wire("on", "");
         modelAnswers(() -> call("material_low_stock_alert", "{}"));
@@ -481,6 +483,8 @@ class ReadToolPathEntryContractTest {
             case "throws" -> throw new IllegalStateException("model down");
             case "no-call" -> new ChatCompletionResponse();
             case "not-a-list" -> call("extract_parameters", "{\"unsupportedConditions\":\"鸡胸肉\"}");
+            case "missing-field" -> call("extract_parameters", "{}");
+            case "null-field" -> call("extract_parameters", "{\"unsupportedConditions\":null}");
             default -> call("extract_parameters", "not-json");
         });
 

@@ -1399,12 +1399,12 @@ public class SseStreamingService {
         catch (NumberFormatException ignored) { return fallback; }
     }
 
+    static final String READ_TOOL_PATH_MATCH_METHOD = "LLM_TOOL";
+
     /**
      * 读工具新路径: 模型选中首批读工具时执行并返回 true; 否则不发任何事件、返回 false (调用方走旧识别)。
      * 选择阶段的任何异常都按「没选中」处理 (fail closed 到旧管线); 执行阶段的失败由统一执行入口如实返回, 不回落重跑。
      */
-    static final String READ_TOOL_PATH_MATCH_METHOD = "LLM_TOOL";
-
     private boolean streamReadToolPath(SseEmitter emitter, String factoryId, IntentExecuteRequest request,
                                        Long userId, String userRole, String userInput, long startTime,
                                        FactoryCapabilityPackRoutingPolicy.Route factoryPackRoute)

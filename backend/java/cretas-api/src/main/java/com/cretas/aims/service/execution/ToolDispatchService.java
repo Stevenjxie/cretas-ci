@@ -3123,7 +3123,8 @@ public class ToolDispatchService {
      * 「用户有没有提本工具表达不了的条件」, 抽出的其他参数一律不用。
      *
      * @return 本次执行参数 ({@code params}) 带不走的条件; {@code null} = 没判出来 (脱敏拒发、模型没按要求回、
-     *         回的不是数组、调用异常), 调用方必须拒绝执行, 不能当成「没有这类条件」
+     *         没回 unsupportedConditions 字段、回的不是字符串数组、调用异常), 调用方必须拒绝执行,
+     *         不能当成「没有这类条件」
      */
     @SuppressWarnings("unchecked")
     List<String> unsupportedConditionsForModelFilledRead(String factoryId, String userInput, ToolExecutor tool,
@@ -3136,6 +3137,8 @@ public class ToolDispatchService {
             properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
             schema.put("type", "object");
             schema.put("properties", properties);
+            // 这一次只要这个字段: 标成必填, 没有条件时模型也要明确回空数组
+            schema.put("required", List.of(UNSUPPORTED_CONDITIONS));
             Tool extractionTool = Tool.of("extract_parameters",
                     "从用户输入中提取 " + tool.getToolName() + " 操作所需的参数", schema);
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId,
@@ -3156,7 +3159,7 @@ public class ToolDispatchService {
             Map<String, Object> args = objectMapper.readValue(argumentsJson, Map.class);
             if (args == null) return null;
             Object reported = args.get(UNSUPPORTED_CONDITIONS);
-            if (reported == null) return List.of();
+            // 没回这个字段 = 没判出来 (不是「没有条件」): 没有条件时模型应明确回空数组
             if (!(reported instanceof Collection<?> items)
                     || items.stream().anyMatch(item -> !(item instanceof String))) return null;
             // 只认本次真正要执行的参数带不带得走这些条件; 这次抽出的其他参数不执行, 也不算「带走了」

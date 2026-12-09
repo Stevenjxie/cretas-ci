@@ -402,15 +402,15 @@ class ReadToolPathContractTest {
                 Map.of("factoryId", Map.of("type", "string"), "keyword", Map.of("type", "string")));
         assertThat(String.valueOf(((Map<?, ?>) ReadToolPath.modelSchema(withIdentity).get("properties")).keySet()))
                 .isEqualTo("[keyword]");
-        int checked = 0;
         for (String toolName : ReadToolPathCatalog.FIRST_BATCH.keySet()) {
             Map<?, ?> declared = ReadTurnParameters.properties(tools.get(toolName).getParametersSchema());
+            // 逐工具的阳性对照: 低库存预警本来就没有参数 (钉成事实), 其余四个的参数名必须读到了
+            assertThat(declared.isEmpty()).as(toolName + " 有没有参数")
+                    .isEqualTo("material_low_stock_alert".equals(toolName));
             for (Object key : declared.keySet()) {
                 assertThat(ReadToolPath.isIdentityKey(String.valueOf(key))).as(toolName + "." + key).isFalse();
-                checked++;
             }
         }
-        assertThat(checked).as("阳性对照: 参数名读到了 (低库存预警本来就没有参数)").isGreaterThan(5);
     }
 
     @Test
