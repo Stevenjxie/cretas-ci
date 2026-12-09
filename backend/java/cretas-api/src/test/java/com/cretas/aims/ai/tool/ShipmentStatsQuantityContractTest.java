@@ -32,6 +32,7 @@ class ShipmentStatsQuantityContractTest {
                 .thenReturn(new PageImpl<>(List.of(a, b, deleted, pending)));
         ShipmentStatsQueryTool tool = new ShipmentStatsQueryTool();
         ReflectionTestUtils.setField(tool, "shipmentRecordService", service);
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
         JsonNode result = new ObjectMapper().readTree(tool.execute(
                 ToolCall.of("1", tool.getToolName(), "{}"), Map.of("factoryId", "F006", "userId", 1L))).path("data");
         assertThat(result.path("stats").path("delivered").asInt()).isEqualTo(2);
