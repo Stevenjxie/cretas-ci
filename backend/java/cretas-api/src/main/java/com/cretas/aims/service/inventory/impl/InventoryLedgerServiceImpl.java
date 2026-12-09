@@ -783,14 +783,25 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     /** A transfer without allocation-level evidence cannot be reversed from its first-batch hint. */
     private void assertLegacyTransfersReconstructable(String factoryId, String materialTypeId, LocalDate start) {
+        assertTransferCoverage(factoryId, materialTypeId, start, LocalDate.of(9999, 12, 30), true);
+        validateTransferBatchEvidence(factoryId, materialTypeId, start);
+    }
+
+    private void assertTransferCoverage(String factoryId, String materialTypeId, LocalDate start, LocalDate end,
+                                        boolean requireTrace) {
         List<?> rows = em.createQuery("""
                 SELECT COUNT(i) FROM InternalTransferItem i JOIN i.transfer t
                 WHERE t.sourceFactoryId = :fid AND i.materialTypeId = :mid
                   AND i.itemType IN ('RAW_MATERIAL', 'PACKAGING_MATERIAL') AND t.status IN ('SHIPPED', 'RECEIVED', 'CONFIRMED')
-                  AND ((t.shippedAt IS NOT NULL AND t.shippedAt >= :startTime)
-                    OR (t.shippedAt IS NULL AND t.confirmedAt IS NOT NULL AND t.confirmedAt >= :startTime)
-                    OR (t.shippedAt IS NULL AND t.confirmedAt IS NULL AND (t.transferDate IS NULL OR t.transferDate >= :start)))
+                  AND ((t.shippedAt IS NOT NULL AND t.shippedAt >= :startTime AND t.shippedAt < :endTime)
+                    OR (t.shippedAt IS NULL AND t.confirmedAt IS NOT NULL AND t.confirmedAt >= :startTime AND t.confirmedAt < :endTime)
+                    OR (t.shippedAt IS NULL AND t.confirmedAt IS NULL AND (t.transferDate IS NULL OR t.transferDate BETWEEN :start AND :end)))
                   AND i.deletedAt IS NULL AND t.deletedAt IS NULL
+                  AND (:requireTrace = true OR EXISTS (SELECT m.id FROM WarehouseTransferMovement m
+                    WHERE m.factoryId = t.sourceFactoryId AND m.transferItemId = i.id AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL)
+                    OR EXISTS (SELECT c.id FROM MaterialConsumption c WHERE c.factoryId = t.sourceFactoryId
+                      AND c.sourceType = 'TRANSFER_OUT' AND c.notes = CONCAT('调拨出库 ', t.transferNumber)
+                      AND c.materialTypeId = i.materialTypeId AND c.deletedAt IS NULL))
                   AND COALESCE((SELECT SUM(c.quantity) FROM MaterialConsumption c
                     WHERE c.factoryId = t.sourceFactoryId AND c.sourceType = 'TRANSFER_OUT'
                       AND c.notes = CONCAT('调拨出库 ', t.transferNumber) AND c.deletedAt IS NULL
@@ -808,12 +819,17 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                       WHERE i2.transferId = i.transferId AND i2.materialTypeId = i.materialTypeId
                         AND i2.itemType IN ('RAW_MATERIAL', 'PACKAGING_MATERIAL') AND i2.deletedAt IS NULL), 0)
                 """).setParameter("fid", factoryId).setParameter("mid", materialTypeId)
-                .setParameter("start", start).setParameter("startTime", start.atStartOfDay()).getResultList();
+                .setParameter("start", start).setParameter("end", end)
+                .setParameter("startTime", start.atStartOfDay()).setParameter("endTime", end.plusDays(1).atStartOfDay())
+                .setParameter("requireTrace", requireTrace).getResultList();
         if (!rows.isEmpty() && toBD(rows.get(0)).signum() > 0) {
             throw new BusinessException(409, "该期间存在无法可靠重建的历史调拨，台账结果不完整")
                     .withCode("INVENTORY_LEDGER_TRANSFER_INCOMPLETE")
                     .withHint("请核对历史调拨来源批次和出库流水后再查询，不应将缺失流水计为零");
         }
+    }
+
+    private void validateTransferBatchEvidence(String factoryId, String materialTypeId, LocalDate start) {
         List<?> missingConsumptionBatches = em.createQuery("""
                 SELECT COUNT(c) FROM MaterialConsumption c, InternalTransfer t, InternalTransferItem i
                 WHERE c.factoryId = :fid AND t.sourceFactoryId = c.factoryId AND i.transferId = t.id
@@ -906,6 +922,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                                             LocalDate start, LocalDate end, boolean isIn,
                                             InventoryLedgerService.LedgerReadMode readMode, boolean includeLegacy) {
         try {
+            if (!isIn && includeLegacy) assertTransferCoverage(factoryId, materialTypeId, start, end, false);
             List<Object> result = (isIn ? transferReceipts(start, end) : transferDispatches(start, end, includeLegacy))
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
@@ -915,6 +932,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             BigDecimal movementOnly = movementOnlyTransferOut(factoryId, materialTypeId, start, end);
             return quantity.add(movementOnly).add(includeLegacy
                     ? legacyTransferOut(factoryId, materialTypeId, start, end) : ZERO);
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             if (readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
                 throw new IllegalStateException("Strict inventory ledger read failed for transfer quantity", e);

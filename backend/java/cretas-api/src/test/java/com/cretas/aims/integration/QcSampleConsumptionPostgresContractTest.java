@@ -482,6 +482,14 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(line.getTransferInQty()).isEqualByComparingTo("2");
         assertThat(line.getTransferOutQty()).isEqualByComparingTo("2");
         assertThat(line.getClosingQty()).isEqualByComparingTo("10");
+        Long legacyItem = outside.queryForObject("SELECT id FROM internal_transfer_items WHERE transfer_id='INV-OLD'", Long.class);
+        insert("warehouse_transfer_movements", cols("factory_id", FACTORY, "transfer_id", "INV-OLD", "transfer_item_id", legacyItem,
+                "kind", "DISPATCH", "operation_id", "old-op", "request_key", "old-partial", "source_batch_id", "RAW-OLD",
+                "quantity", BigDecimal.ONE, "unit", "kg", "created_at", day.atTime(10, 0)));
+        assertThatThrownBy(() -> ledger.getLedger(FACTORY, day, day, "M1"))
+                .isInstanceOfSatisfying(BusinessException.class, error ->
+                        assertThat(error.getErrorCode()).isEqualTo("INVENTORY_LEDGER_TRANSFER_INCOMPLETE"));
+        outside.update("DELETE FROM warehouse_transfer_movements WHERE request_key='old-partial'");
         insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "RAW-OLD", "material_type_id", "M1",
                 "source_type", "TRANSFER_OUT", "quantity", new BigDecimal("2"), "consumed_at", day.atTime(12, 0),
                 "notes", "调拨出库 INV-OLD"));
