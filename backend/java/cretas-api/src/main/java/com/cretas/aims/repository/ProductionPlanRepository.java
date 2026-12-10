@@ -108,11 +108,13 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
     List<ProductionPlan> findByFactoryIdAndIdStartingWith(String factoryId, String idPrefix);
 
     /**
-     * 完整计划 id 半成品锚 (PLAN-ANCHOR-COLLISION-1202) 第一次落库的时刻 = 旧锚停止写入的分界。
-     * 新代码只写完整 id 锚, 所以这一刻之后新建的计划不可能写过旧锚 {@code CLK-SEMI-<前8位>-...}。
+     * 完整计划 id 半成品锚第一次落库的时刻是判断旧锚可能写入者的分界，不是旧锚最后写入时间。
+     * 旧计划可以继续使用已有旧锚；仅在全部写入口切到新代码、旧版本不再并行写入且未回滚的前提下，严格晚于分界
+     * 新建的计划才可视为不可能写过旧锚。新旧版本并行写入或回滚后，这一推断不再可靠，须先停用旧写入口并核对存量。
+     * 等于分界或创建时间未知时保守计为可能写入者，避免同一时间戳的顺序无法证明。
      * {@code null} = 还没有任何完整 id 锚 (新代码还没写过, 分界未知)。长度 > 40 只挑完整 UUID 锚
      * (旧锚连结单序号最长约 30 位), 计划 id 短的新锚不计入, 只会让分界偏晚 (偏保守)。
-     * ⚠ 发布后若回滚到修复前的代码, 旧代码会给分界之后建的计划写旧锚, 这个分界随之失效。
+     * ⚠ 回滚到修复前的代码会给分界之后建的计划写旧锚，不能继续按该分界认定旧锚归属。
      */
     @Query("SELECT MIN(s.createdAt) FROM SemiFinishedInventory s "
             + "WHERE s.intermediateBatchNo LIKE 'CLK-SEMI-%' AND LENGTH(s.intermediateBatchNo) > 40")
@@ -126,9 +128,15 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
             + "AND deleted_at IS NOT NULL", nativeQuery = true)
     long countDeletedByFactoryIdAndIdHead8(@Param("factoryId") String factoryId, @Param("head8") String head8);
 
-    /** 同 {@link #countDeletedByFactoryIdAndIdHead8}, 只数分界之前建的 (分界之后建的不可能写过旧锚)。 */
+    /** 包含软删计划；前缀按字面值比较，避免 % / _ 变成通配符。 */
+    @Query(value = "SELECT id FROM production_plans WHERE factory_id = :factoryId AND deleted_at IS NOT NULL "
+            + "AND LEFT(id, CHAR_LENGTH(:prefix)) = :prefix", nativeQuery = true)
+    List<String> findDeletedIdsByFactoryAndLiteralPrefix(@Param("factoryId") String factoryId,
+                                                          @Param("prefix") String prefix);
+
+    /** 同 {@link #countDeletedByFactoryIdAndIdHead8}，数不晚于分界和创建时间未知的计划。 */
     @Query(value = "SELECT COUNT(*) FROM production_plans WHERE factory_id = :factoryId AND LEFT(id, 8) = :head8 "
-            + "AND deleted_at IS NOT NULL AND created_at < :cutover", nativeQuery = true)
+            + "AND deleted_at IS NOT NULL AND (created_at IS NULL OR created_at <= :cutover)", nativeQuery = true)
     long countDeletedByFactoryIdAndIdHead8CreatedBefore(@Param("factoryId") String factoryId,
                                                         @Param("head8") String head8,
                                                         @Param("cutover") LocalDateTime cutover);

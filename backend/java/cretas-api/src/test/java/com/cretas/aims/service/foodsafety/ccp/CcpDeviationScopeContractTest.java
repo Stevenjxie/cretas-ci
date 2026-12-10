@@ -59,6 +59,7 @@ class CcpDeviationScopeContractTest {
     private static final long INSTANCE = 152L;
 
     @Mock private ProductionBatchRepository productionBatchRepo;
+    @Mock private com.cretas.aims.repository.ProductionPlanRepository planRepo;
     @Mock private WorkProcessTaskRepository taskRepo;
     @Mock private WorkflowTaskPortRepository portRepo;
     @Mock private ProcessSheetRowRepository sheetRowRepo;
@@ -223,7 +224,8 @@ class CcpDeviationScopeContractTest {
         private SemiFinishedInventory downstreamAnchor;
 
         private SemiFinishedInventory semi(long id, String no, int order) {
-            return SemiFinishedInventory.builder().id(id).factoryId(F).intermediateBatchNo(no).processOrder(order)
+            return SemiFinishedInventory.builder().id(id).factoryId(F).intermediateBatchNo(no)
+                    .productTypeId(no.substring(no.lastIndexOf('-') + 1)).processOrder(order)
                     .producedQuantity(new BigDecimal("10")).consumedQuantity(BigDecimal.ZERO)
                     .availableQuantity(new BigDecimal("10")).unit("kg")
                     .status(SemiFinishedInventory.Status.AVAILABLE).build();
@@ -245,6 +247,8 @@ class CcpDeviationScopeContractTest {
             when(semiRepo.findSemiIdsPostedByProductionBatches(eq(F), anyCollection())).thenReturn(List.of());
             when(semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(eq(F), anyCollection(), anyString()))
                     .thenReturn(List.of(upstreamAnchor, downstreamAnchor));
+            when(semiRepo.findExactLegacyAnchorsForHold(eq(F), anyString()))
+                    .thenReturn(List.of(upstreamAnchor, downstreamAnchor));
             when(semiRepo.lockForDeviationHold(eq(F), anyCollection()))
                     .thenReturn(List.of(upstreamAnchor, downstreamAnchor));
             when(materialBatchRepo.lockWipBatchesForDeviationHold(eq(F), anyCollection())).thenAnswer(inv -> {
@@ -261,6 +265,9 @@ class CcpDeviationScopeContractTest {
             });
             when(fgRepo.lockForDeviationHold(eq(F), anyCollection(), anyCollection())).thenReturn(List.of());
             hold = new QcDeviationHold(semiRepo, materialBatchRepo, fgRepo, productionBatchRepo, scope);
+            var plan = new com.cretas.aims.entity.ProductionPlan(); plan.setId(PLAN);
+            when(planRepo.findByFactoryIdAndIdStartingWith(F, "58c806d3")).thenReturn(List.of(plan));
+            hold.setPlanRepo(planRepo);
         }
 
         @SuppressWarnings("unchecked")
@@ -325,6 +332,9 @@ class CcpDeviationScopeContractTest {
             when(sheetRowRepo.findByFactoryIdAndBatchId(F, 30L)).thenReturn(List.of(sheetRow(30L, 3)));
             when(semiRepo.findProductionBatchIdsPostedToSemi(eq(F), any())).thenReturn(List.of());
             lookup = new CcpOpenDeviationLookup(recordRepo, productionBatchRepo);
+            var plan = new com.cretas.aims.entity.ProductionPlan(); plan.setId(PLAN);
+            when(planRepo.findByFactoryIdAndIdStartingWith(F, "58c806d3")).thenReturn(List.of(plan));
+            lookup.setPlanRepo(planRepo);
             lookup.setSemiRepo(semiRepo);
             lookup.setScope(scope);
         }

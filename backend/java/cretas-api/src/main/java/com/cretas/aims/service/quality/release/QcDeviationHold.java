@@ -45,6 +45,13 @@ public class QcDeviationHold {
     private final ProductionBatchRepository productionBatchRepo;
     private final CcpDeviationScope deviationScope;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.ProductionPlanRepository planRepo;
+
+    public void setPlanRepo(com.cretas.aims.repository.ProductionPlanRepository repo) {
+        this.planRepo = repo;
+    }
+
     /** 扣了多少 (给录入人看的回执)。 */
     public record HoldResult(int semiRows, int wipBatches, int finishedGoodsBatches) {
         public int total() {
@@ -89,15 +96,17 @@ public class QcDeviationHold {
             semiIds.addAll(semiRepo.findSemiIdsPostedByProductionBatches(factoryId, pbIds));
         }
         String anchorPrefix = planId == null || planId.isBlank()
-                ? "#NO-ANCHOR#" : "CLK-SEMI-" + head8(planId) + "-";
+                ? "#NO-ANCHOR#" : com.cretas.aims.service.wip.ClerkSemiAnchors.current(planId, "");
         // 哨兵值不能用 NUL 字符: PostgreSQL 文本里不允许 NUL 字节
         semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(factoryId,
-                        batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers, anchorPrefix)
+                        batchNumbers.isEmpty() ? Set.of("#NO-BATCH#") : batchNumbers,
+                        com.cretas.aims.util.SqlLikeEscaper.escape(anchorPrefix))
+                .stream().filter(s -> batchNumbers.contains(s.getIntermediateBatchNo())
+                        || isCurrentPlanAnchor(factoryId, planId, s))
                 .forEach(s -> semiIds.add(s.getId()));
-        // 新锚用完整计划 id (PLAN-ANCHOR-COLLISION-1202): 计划 id 前 8 位后面不是「-」时旧前缀匹配不到新锚, 补扣一遍
-        if (planId != null && !planId.isBlank() && !anchorPrefix.equals("CLK-SEMI-" + planId + "-")) {
-            semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(factoryId, Set.of("#NO-BATCH#"),
-                            "CLK-SEMI-" + planId + "-")
+        if (planId != null && !planId.isBlank()) {
+            semiRepo.findExactLegacyAnchorsForHold(factoryId, "CLK-SEMI-" + head8(planId) + "-")
+                    .stream().filter(s -> isOwnedAnchor(factoryId, planId, s))
                     .forEach(s -> semiIds.add(s.getId()));
         }
         semiIds.remove(null);
@@ -189,6 +198,25 @@ public class QcDeviationHold {
         s.setInspectionStatus(SemiFinishedInventory.InspectionStatus.PENDING);
         s.setInspectionPendingQuantity(balance);
         return true;
+    }
+
+    private boolean isCurrentPlanAnchor(String factoryId, String planId, SemiFinishedInventory stock) {
+        if (!com.cretas.aims.service.wip.ClerkSemiAnchors.matchesCurrentAnchor(stock.getIntermediateBatchNo(), planId)) {
+            return false;
+        }
+        return isOwnedAnchor(factoryId, planId, stock);
+    }
+
+    private boolean isOwnedAnchor(String factoryId, String planId, SemiFinishedInventory stock) {
+        if (planRepo == null) {
+            throw new IllegalStateException("ProductionPlanRepository is required to resolve a clerk anchor");
+        }
+        var owner = com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, stock.getIntermediateBatchNo());
+        if (!owner.resolved()) {
+            log.warn("[CCP偏离扣留] 锚归属不明，保守扣留 factory={} plan={} anchor={}", factoryId, planId, stock.getIntermediateBatchNo());
+            return true;
+        }
+        return planId.equals(owner.planId());
     }
 
     private static String head8(String s) {
