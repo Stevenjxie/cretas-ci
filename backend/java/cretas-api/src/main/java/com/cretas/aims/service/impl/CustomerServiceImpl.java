@@ -1,9 +1,11 @@
 package com.cretas.aims.service.impl;
 
+import com.alibaba.excel.exception.ExcelDataConvertException;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.common.ImportResult;
 import com.cretas.aims.dto.customer.CustomerExportDTO;
+import com.cretas.aims.dto.customer.CustomerImportTemplateDTO;
 import com.cretas.aims.dto.customer.CreateCustomerRequest;
 import com.cretas.aims.dto.customer.UpdateCustomerRequest;
 import com.cretas.aims.dto.customer.CustomerDTO;
@@ -458,19 +460,8 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
-    @Transactional
-    @CacheEvict(value = "customerStats", key = "#factoryId")
     public CustomerDTO updateCurrentBalance(String factoryId, String customerId, BigDecimal balance) {
-        log.info("更新客户当前余额: factoryId={}, customerId={}, balance={}",
-                factoryId, customerId, balance);
-        Customer customer = customerRepository.findByIdAndFactoryId(customerId, factoryId)
-                .orElseThrow(() -> new EntityNotFoundException("Customer", customerId));
-        CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId, CounterpartyAmountWriteGate.change(
-                CounterpartyAmountWriteGate.CURRENT_BALANCE, balance, customer.getCurrentBalance()));
-        customer.setCurrentBalance(balance);
-        customer = customerRepository.save(customer);
-        log.info("客户余额更新成功: id={}, balance={}", customer.getId(), balance);
-        return customerMapper.toDTO(customer);
+        throw directBalanceWriteDenied("不支持直接修改客户余额");
     }
 
     @Override
@@ -566,7 +557,7 @@ public class CustomerServiceImpl implements CustomerService {
 
         // 使用ExcelUtil生成空模板
         byte[] templateBytes = excelUtil.generateTemplate(
-                com.cretas.aims.dto.customer.CustomerExportDTO.class,
+                CustomerImportTemplateDTO.class,
                 "客户导入模板"
         );
 
@@ -583,7 +574,30 @@ public class CustomerServiceImpl implements CustomerService {
     public ImportResult<CustomerDTO> importCustomersFromExcel(String factoryId, InputStream inputStream, Long userId) {
         log.info("开始从Excel批量导入客户: factoryId={}", factoryId);
 
-        List<ExcelRow<CustomerExportDTO>> rows = excelUtil.importRowsFromExcel(inputStream, CustomerExportDTO.class);
+        List<ExcelRow<CustomerExportDTO>> rows;
+        try {
+            rows = excelUtil.importRowsFromExcel(inputStream, CustomerExportDTO.class);
+        } catch (RuntimeException failure) {
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ExcelDataConvertException conversion
+                        && conversion.getColumnIndex() == CustomerExportDTO.CURRENT_BALANCE_COLUMN) {
+                    throw importBalanceWriteDenied(conversion.getRowIndex() + 1);
+                }
+            }
+            throw failure;
+        }
+
+        // Every balance cell must be checked before the repository commits the first row.
+        for (ExcelRow<CustomerExportDTO> row : rows) {
+            if (row.data().getCurrentBalance() != null) {
+                throw importBalanceWriteDenied(row.number());
+            }
+        }
+        for (ExcelRow<CustomerExportDTO> row : rows) {
+            CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
+                    CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
+                            row.data().getCreditLimit(), BigDecimal.ZERO));
+        }
         ImportResult<CustomerDTO> result = ImportResult.create(rows.size());
 
         for (ExcelRow<CustomerExportDTO> row : rows) {
@@ -606,13 +620,6 @@ public class CustomerServiceImpl implements CustomerService {
                     continue;
                 }
 
-                // SEC-CREDIT-WRITE-AMOUNT-1202: this import reports failures per row, so a row that fills the
-                // credit limit / balance columns without the amount view fails alone with the 403 message.
-                CounterpartyAmountWriteGate.require(arApAmountAccess, factoryId,
-                        CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CREDIT_LIMIT,
-                                exportDTO.getCreditLimit(), BigDecimal.ZERO),
-                        CounterpartyAmountWriteGate.change(CounterpartyAmountWriteGate.CURRENT_BALANCE,
-                                exportDTO.getCurrentBalance(), BigDecimal.ZERO));
                 Customer customer = convertFromExportDTO(exportDTO, factoryId, userId);
                 // The repository commits this row before returning. A rejected row cannot poison the next one.
                 Customer saved = customerRepository.saveAndFlush(customer);
@@ -642,6 +649,15 @@ public class CustomerServiceImpl implements CustomerService {
                 ErrorMessages.text("customer.import.codeReserved", "code", code));
     }
 
+    private static BusinessException importBalanceWriteDenied(int rowNumber) {
+        return directBalanceWriteDenied("第" + rowNumber + "行：当前余额必须留空");
+    }
+
+    private static BusinessException directBalanceWriteDenied(String reason) {
+        return new BusinessException(400, reason + "，请使用余额调整申请（POST /finance/adjustment），审批后生成账务流水")
+                .withCode("CUSTOMER_BALANCE_DIRECT_WRITE_DISABLED");
+    }
+
     /**
      * 从ExportDTO转换为Entity
      */
@@ -661,7 +677,6 @@ public class CustomerServiceImpl implements CustomerService {
         customer.setShippingAddress(dto.getShippingAddress());
         customer.setPaymentTerms(dto.getPaymentTerms());
         customer.setCreditLimit(dto.getCreditLimit());
-        customer.setCurrentBalance(dto.getCurrentBalance());
         customer.setRating(dto.getRating());
         customer.setIsActive("启用".equals(dto.getStatus()));
         return customer;
