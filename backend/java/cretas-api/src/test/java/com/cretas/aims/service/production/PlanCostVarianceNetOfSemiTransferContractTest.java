@@ -11,6 +11,9 @@ import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductionSettlement;
 import com.cretas.aims.entity.enums.InventoryOwnership;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
+import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.entity.processentry.ProcessSheetRow;
+import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.production.PlanStandardCostLine;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.MaterialConsumptionRepository;
@@ -20,10 +23,12 @@ import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.ProductionReportRepository;
 import com.cretas.aims.repository.ProductionSettlementRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.bom.BomVersionRepository;
 import com.cretas.aims.repository.production.PlanStandardCostLineRepository;
 import com.cretas.aims.service.UnitConversionService;
 import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
+import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.service.yield.OrderCostBreakdownService;
 import com.cretas.aims.service.yield.YieldReportService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -195,6 +200,65 @@ class PlanCostVarianceNetOfSemiTransferContractTest {
         assertThat(soldCost).isEqualByComparingTo(breakdown.getTotalCost());
         BigDecimal revenue = new BigDecimal("1050");
         assertThat(revenue.subtract(soldCost)).as("毛利 = 收入 − 净成本").isEqualByComparingTo("350");
+    }
+
+    @Test
+    void closedPlanCostsUseTheDeductionDespiteLaterWeightAndPriceChanges() {
+        plan.setStatus(ProductionPlanStatus.COMPLETED);
+        when(settlementRepository.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, PLAN))
+                .thenReturn(Optional.of(new ProductionSettlement()));
+        ProcessSheetRow row = new ProcessSheetRow();
+        row.setBatchId(1L);
+        row.setBatchNumber("FG-BATCH");
+        row.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
+        row.setRowPayload("""
+                {"legacyField":"retained","upstreamSources":[{"semiFinished":true,"sourceBatchNumber":"RW-1",
+                "feedQuantityKg":3,"semiFeedDeduction":{"quantity":6,"unitCost":4}}]}
+                """);
+        ProcessSheetRow producer = new ProcessSheetRow();
+        producer.setPlanId("OTHER-PLAN");
+        ProcessSheetRowRepository rows = mock(ProcessSheetRowRepository.class);
+        when(rows.findByFactoryIdAndBatchId(F, 1L)).thenReturn(List.of(row));
+        when(rows.findByFactoryIdAndPlanId(F, PLAN)).thenReturn(List.of(row));
+        when(rows.findByFactoryIdAndBatchNumberAndRowStatus(F, "RW-1", ProcessSheetRow.STATUS_SAVED_SFI))
+                .thenReturn(List.of(producer));
+        SemiFinishedInventory pool = new SemiFinishedInventory();
+        pool.setIsRework(true);
+        pool.setUnit("盒");
+        SemiFinishedInventoryRepository stocks = mock(SemiFinishedInventoryRepository.class);
+        when(stocks.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, "RW-1"))
+                .thenReturn(Optional.of(pool));
+        WipInventoryService inventory = mock(WipInventoryService.class);
+        ReflectionTestUtils.setField(breakdownService, "processSheetRowRepository", rows);
+        ReflectionTestUtils.setField(breakdownService, "wipInventoryService", inventory);
+        ReflectionTestUtils.setField(varianceService, "processSheetRowRepository", rows);
+        ReflectionTestUtils.setField(varianceService, "sfiRepository", stocks);
+        ReflectionTestUtils.setField(varianceService, "wipInventoryService", inventory);
+        when(inventory.resolveSemiFeedQtyInSourceUnit(F, "RW-1", new BigDecimal("3")))
+                .thenReturn(new BigDecimal("6"));
+        when(inventory.getSemiUnitCost(F, "RW-1")).thenReturn(new BigDecimal("4"));
+
+        OrderCostBreakdownDTO originalCost = breakdownService.computeByPlan(F, PLAN, false);
+        PlanCostVarianceDTO.Line originalRework = reworkLine(varianceService.computeForPlan(F, PLAN, false));
+        // Each box changes from 500 g to 1000 g and its current price changes from 4 to 9.
+        when(inventory.resolveSemiFeedQtyInSourceUnit(F, "RW-1", new BigDecimal("3")))
+                .thenReturn(new BigDecimal("3"));
+        when(inventory.getSemiUnitCost(F, "RW-1")).thenReturn(new BigDecimal("9"));
+        OrderCostBreakdownDTO currentCost = breakdownService.computeByPlan(F, PLAN, false);
+        PlanCostVarianceDTO.Line currentRework = reworkLine(varianceService.computeForPlan(F, PLAN, false));
+
+        assertThat(originalCost.getSemiFeedCost()).isEqualByComparingTo("24");
+        assertThat(currentCost.getSemiFeedCost()).as("closed order feed cost").isEqualByComparingTo("24");
+        assertThat(currentCost.getTotalCost()).isEqualByComparingTo(originalCost.getTotalCost());
+        assertThat(originalRework.getActualAmount()).isEqualByComparingTo("24");
+        assertThat(currentRework.getActualAmount()).as("closed plan rework amount").isEqualByComparingTo("24");
+        assertThat(currentRework.getActualQuantity()).isEqualByComparingTo("6");
+        assertThat(currentRework.getActualUnitPrice()).isEqualByComparingTo("4");
+    }
+
+    private static PlanCostVarianceDTO.Line reworkLine(PlanCostVarianceDTO variance) {
+        return variance.getLines().stream().filter(line -> "REWORK".equals(line.getLineType()))
+                .findFirst().orElseThrow();
     }
 
     @Test

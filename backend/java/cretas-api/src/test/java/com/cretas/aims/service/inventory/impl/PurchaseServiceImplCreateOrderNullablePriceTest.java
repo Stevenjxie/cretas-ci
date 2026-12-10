@@ -95,7 +95,7 @@ class PurchaseServiceImplCreateOrderNullablePriceTest {
         material.setUnit("kg");
         material.setTaxTreatment(TaxTreatment.TAXABLE);
         material.setTaxRate(TaxRate.TAX_13);
-        when(materialTypeRepository.findById("rm_qhj_002")).thenReturn(Optional.of(material));
+        when(materialTypeRepository.findByIdAndFactoryId("rm_qhj_002", FACTORY)).thenReturn(Optional.of(material));
 
         SupplierMaterial relation = new SupplierMaterial();
         relation.setId("REL-qhj-002");
