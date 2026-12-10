@@ -290,7 +290,7 @@ jobs:
   postgres-reversal-concurrency-shard:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.run != 'false' }}
-    name: postgres-reversal-concurrency-shard (${{ matrix.shard }}/5)
+    name: postgres-reversal-concurrency-shard (${{ matrix.shard }}/6)
     # 2026-11-18 (Steve 撤销「公开仓库禁自建 runner」, 前提实测更快): 本仓库分支的 PR 和合并队列跑在
     # canada-mini 自建 runner (共用槽池标签 cretas-mini, 最多 4 槽); fork PR 一律托管 (陌生人代码不上我们的机器)。
     # 逃生口: 给 PR 打 `ci-hosted` 标签 = 回托管 (mini 离线时 job 会一直排队, 不会自动回落)。
@@ -302,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5]
     # 25 -> 40 (2026-11-04): 近 29 次实测 job 总耗时 17-22 分(成功), 3 次 25.x 分被取消且 0 失败用例;
     # 慢的那次 checkout 占 6.2 分(常态 0.3 分, 偶发 2-4 分, 是拉取抖动不是测试变慢)。
     timeout-minutes: 40
@@ -314,6 +314,8 @@ jobs:
     # 机器上还跑着 PostgreSQL 和 Maven 本身 (MAVEN_OPTS 2g), 所以不用 12g。
     # 4 -> 5 片 (2026-11-24): run 45410749778 / 45411059195 的第 2 片 46 个类、32~33 次 Spring 启动, 10g 堆 OOM;
     # 加片让每片上下文变少, 不动堆和 maxSize。mini 仍只派最后两片 (3、4)。
+    # 5 -> 6 片 (2026-12-10): 第 2 片一晚 4 次 10g 堆 OOM (r142b/r143c x2/r156, 如 run 48557058765 PurchaseRequisitionListFilter/SourceIndividualLock、
+    # 48577544509 CostLaborReview 上下文加载失败), 同法加片, 不动堆和 maxSize。
     env:
       CRETAS_JAVA_FORK_XMX: 10g
     steps:
@@ -440,7 +442,7 @@ jobs:
           # 的 .env 设 6g —— 那边的执行顺序下 3g/4g 都在第 324 个类 OOM, 6g/8g 全过 (实测, 见 PR #874)。
           echo "READING: JAVA_FORK_XMX=${CRETAS_JAVA_FORK_XMX:-3g} runner=${RUNNER_NAME:-?}"
           MVN=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-maven.sh")
-          TESTS=$(python3 "$GITHUB_WORKSPACE/scripts/ci/shard-tests.py" --list "$GITHUB_WORKSPACE/scripts/ci/java-gate-pg-tests.txt" --shard "${{ matrix.shard }}" --shards 5 --test-root "$GITHUB_WORKSPACE/backend/java/cretas-api/src/test/java")
+          TESTS=$(python3 "$GITHUB_WORKSPACE/scripts/ci/shard-tests.py" --list "$GITHUB_WORKSPACE/scripts/ci/java-gate-pg-tests.txt" --shard "${{ matrix.shard }}" --shards 6 --test-root "$GITHUB_WORKSPACE/backend/java/cretas-api/src/test/java")
           echo "READING: SHARD=${{ matrix.shard }}/5 CLASSES=$(echo "$TESTS" | tr ',' '\n' | wc -l)"
           bash "$GITHUB_WORKSPACE/scripts/ci/run-with-test-postgres.sh" "$MVN" -B test \
             -Dtest="$TESTS" \
