@@ -537,6 +537,8 @@ class ProductionPlanSettlementTest {
             ProcessSheetRowRequest payload = r2Mapper.readValue(
                     alreadyConsumed.getRowPayload(), ProcessSheetRowRequest.class);
             payload.getUpstreamSources().get(0).setStockConsumedAtSubmit(true);
+            payload.getUpstreamSources().get(0).setSemiFeedDeduction(
+                    new ProcessSheetRowRequest.SemiFeedDeduction(BigDecimal.ONE, BigDecimal.ONE));
             alreadyConsumed.setRowPayload(r2Mapper.writeValueAsString(payload));
         } catch (Exception e) {
             throw new RuntimeException(e);

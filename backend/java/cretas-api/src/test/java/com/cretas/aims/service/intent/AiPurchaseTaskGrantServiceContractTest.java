@@ -660,7 +660,7 @@ class AiPurchaseTaskGrantServiceContractTest {
         Supplier supplier = new Supplier(); supplier.setId("SUP-1"); supplier.setIsActive(true);
         when(suppliers.findByIdAndFactoryId("SUP-1", "F-1")).thenReturn(Optional.of(supplier));
         RawMaterialType material = new RawMaterialType(); material.setId("MAT-1"); material.setFactoryId("F-1"); material.setName("raw"); material.setUnit("kg"); material.setIsActive(true);
-        when(materials.findById("MAT-1")).thenReturn(Optional.of(material));
+        when(materials.findByIdAndFactoryId("MAT-1", "F-1")).thenReturn(Optional.of(material));
         when(materials.lockByFactoryIdAndIdIn("F-1", List.of("MAT-1"))).thenReturn(List.of(material));
         when(materials.findFreshWriteStateByFactoryIdAndIdIn("F-1", List.of("MAT-1")))
                 .thenAnswer(invocation -> {

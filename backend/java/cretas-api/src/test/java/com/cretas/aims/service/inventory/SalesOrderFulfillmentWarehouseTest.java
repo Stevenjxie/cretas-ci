@@ -131,6 +131,7 @@ class SalesOrderFulfillmentWarehouseTest {
         SalesDeliveryItem item = new SalesDeliveryItem();
         item.setProductTypeId(PRODUCT_TYPE);
         item.setDeliveredQuantity(quantity);
+        item.setUnit("box");
         return item;
     }
 
@@ -141,6 +142,7 @@ class SalesOrderFulfillmentWarehouseTest {
         b.setProductTypeId(PRODUCT_TYPE);
         b.setWarehouseId(warehouseId);
         b.setStatus("AVAILABLE");
+        b.setUnit("box");
         b.setProducedQuantity(produced);
         b.setShippedQuantity(BigDecimal.ZERO);
         b.setReservedQuantity(BigDecimal.ZERO);

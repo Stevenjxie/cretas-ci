@@ -3,6 +3,7 @@ package com.cretas.aims.service.workflow;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.service.unit.CanonicalUnit;
@@ -71,7 +72,7 @@ public class WorkflowReportingUnitResolver {
             if (byproductUnit != null) {
                 return massAwareUnit(factoryId, materialKind, skuId, byproductUnit);
             }
-            throw unresolved(materialKind, skuId, "SKU was not found in the factory");
+            throw unresolved(materialKind, skuId, ErrorMessages.text("workflow.reportingUnit.skuUnavailable"));
         }
         return canonical(factoryId, declaredUnit, materialKind, skuId);
     }
@@ -130,22 +131,22 @@ public class WorkflowReportingUnitResolver {
 
     private String canonical(String factoryId, String rawUnit, String materialKind, String skuId) {
         if (rawUnit == null || rawUnit.isBlank()) {
-            throw unresolved(materialKind, skuId, "reporting unit is missing");
+            throw unresolved(materialKind, skuId, ErrorMessages.text("workflow.reportingUnit.missing"));
         }
         var normalized = unitContractService.normalize(factoryId, rawUnit);
         if (!normalized.recognized()) {
             throw unresolved(materialKind, skuId,
-                    "reporting unit is unknown or ambiguous: " + rawUnit);
+                    ErrorMessages.text("workflow.reportingUnit.unknown", "unit", rawUnit));
         }
         return normalized.code();
     }
 
     private BusinessException unresolved(String materialKind, String skuId, String reason) {
         return new BusinessException(409,
-                "Workflow reporting unit cannot be resolved for " + materialKind + " SKU " + skuId
-                        + ": " + reason)
+                ErrorMessages.text("workflow.reportingUnit.unresolved",
+                        "kind", materialKind, "sku", String.valueOf(skuId), "reason", reason))
                 .withCode("WORKFLOW_REPORTING_UNIT_UNRESOLVED")
-                .withHint("Complete the SKU base-unit contract before publishing or reporting this Workflow")
+                .withHint(ErrorMessages.text("workflow.reportingUnit.hint"))
                 .withSeverity("BLOCKING")
                 .withHintTarget("SKU unit");
     }

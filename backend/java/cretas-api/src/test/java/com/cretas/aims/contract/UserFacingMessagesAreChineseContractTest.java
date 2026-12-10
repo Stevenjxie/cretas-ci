@@ -84,7 +84,8 @@ class UserFacingMessagesAreChineseContractTest {
     // 2026-08-18: 45 -> 41, 结算链路上 BYPRODUCT_NRV_REQUIRED /
     // WORKFLOW_OUTPUT_UNIT_MISMATCH / PINNED_BOM_OUTPUT_POLICY_INCOMPLETE /
     // OUTPUT_COST_ALLOCATION_RATIO_REQUIRED 四条已翻成中文并补上下一步。
-    private static final int BASELINE = 36;
+    // 2026-12-11: localize the Workflow reporting error and keep catalog keys out of the message scan.
+    private static final int BASELINE = 35;
 
     private static final Path SERVICE_ROOT =
             Path.of("src/main/java/com/cretas/aims/service");

@@ -173,8 +173,8 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
             String unknown = com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unknownUnit");
             String from = feedUnit == null || feedUnit.isBlank() ? unknown : feedUnit;
             String to = fgUnit == null || fgUnit.isBlank() ? unknown : fgUnit;
-            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
-                    countUnit ? "unitConversion.feedCountMissing" : "unitConversion.feedMismatch",
+            String messageKey = countUnit ? "unitConversion.feedCountMissing" : "unitConversion.feedMismatch";
+            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(messageKey,
                     "subject", batchNumber, "from", from, "to", to))
                     .withCode(countUnit ? "FG_NO_GRAMS_PER_UNIT" : "FG_UNIT_MISMATCH")
                     .withHint(com.cretas.aims.i18n.ErrorMessages.text("unitConversion.hint"))

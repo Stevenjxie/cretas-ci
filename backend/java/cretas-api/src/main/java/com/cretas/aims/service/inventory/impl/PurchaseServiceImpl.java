@@ -4138,8 +4138,8 @@ public class PurchaseServiceImpl implements PurchaseService {
 
     /** Missing historical factors may only be reconstructed from immutable built-in units. */
     private BigDecimal stableHistoricalFactor(String factoryId, PurchaseOrderItem item, String fromUnit, String toUnit) {
-        if (Objects.equals(fromUnit, toUnit) && unitContractService != null
-                && unitContractService.normalize(factoryId, fromUnit).recognized()) {
+        if (unitContractService != null && unitContractService.normalize(factoryId, fromUnit).recognized()
+                && unitContractService.areEquivalent(factoryId, fromUnit, toUnit)) {
             return BigDecimal.ONE.setScale(12);
         }
         BigDecimal factor = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(

@@ -275,6 +275,28 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
     }
 
     @Test
+    void legacySameCustomUnitUsesContractIdentityWithoutCurrentConversion() {
+        var units = mock(com.cretas.aims.service.unit.UnitContractService.class);
+        ReflectionTestUtils.setField(service, "unitContractService", units);
+        String unit = "周转筐";
+        var canonical = new com.cretas.aims.service.unit.CanonicalUnit(
+                unit, null, unit, BigDecimal.ONE, unit, 4);
+        when(units.normalize(FACTORY, unit)).thenReturn(
+                new com.cretas.aims.service.unit.UnitNormalizationResult(unit, unit, canonical));
+        when(units.areEquivalent(FACTORY, unit, unit)).thenReturn(true);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("legacy", "Legacy", unit, unit, null, unit, unit, null, BigDecimal.TEN)));
+        when(materialRepository.findByIdAndFactoryId("legacy", FACTORY))
+                .thenReturn(Optional.of(material("legacy", "Legacy", unit, "10")));
+
+        assertThat(service.getOrderPriceComparison(FACTORY, ORDER_ID).get(0).getCurrentPrice())
+                .isEqualByComparingTo("10");
+        verify(units, org.mockito.Mockito.atLeastOnce()).areEquivalent(FACTORY, unit, unit);
+        verify(units, never()).convert(eq(BigDecimal.ONE), any());
+    }
+
+    @Test
     void legacyWithoutSnapshotsDoesNotRepriceUsingCurrentPackagingFactor() {
         var units = mock(com.cretas.aims.service.unit.UnitContractService.class);
         ReflectionTestUtils.setField(service, "unitContractService", units);
