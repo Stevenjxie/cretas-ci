@@ -608,13 +608,51 @@ class FactoryRecallLineageWritePostgresContractTest {
                     WHERE factory_id = ? AND id = 'qa-b331-late-peer'
                     """, SHIPPED_AT.plusDays(1), FACTORY)).isEqualTo(1);
             boolean possiblePeer = finishedGoods.recallTransferHasPossiblePeer(FACTORY, f.sku(), f.first(), f.second(),
-                    SHIPPED_AT);
+                    SHIPPED_AT, true);
             System.out.println("B331_TIME_GATE_OBS updatedAfterDispatch=true possiblePeer=" + possiblePeer);
             assertThat(possiblePeer).isTrue();
             return null;
         });
         assertThrows(BusinessException.class, () -> recall.create(FACTORY, f.batchId(), "QA-B331-LATE", 7L));
         assertThat(stockStatus(f.second())).isEqualTo("AVAILABLE");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"staged,-1,1,true", "atomic-boundary,0,0,true", "atomic-earlier,-1,0,false"})
+    void transferPeerTimingControlsBothRecallDirections(String scenario, long peerOffsetSeconds,
+                                                        long confirmOffsetSeconds, boolean possible) {
+        String prefix = "B331-TIME-" + scenario;
+        var f = transferFixture(prefix, false);
+        String peerId = prefix + "-peer";
+        long peerProductionId = tx(() -> {
+            var peerProduction = production(prefix + "-PEER", f.sku(), "kg");
+            historicalStock(peerId, prefix + "-PEER", FACTORY, f.sku(), "0", SHIPPED_AT.minusDays(1));
+            edge(peerProduction, peerId);
+            var confirmedAt = SHIPPED_AT.plusSeconds(confirmOffsetSeconds);
+            assertThat(jdbc.update("""
+                    UPDATE internal_transfers SET confirmed_at = ?, received_at = ?
+                    WHERE source_factory_id = ? AND id = ?
+                    """, confirmedAt, confirmedAt, FACTORY, prefix)).isEqualTo(1);
+            assertThat(jdbc.update("""
+                    UPDATE finished_goods_batches SET updated_at = ? WHERE factory_id = ? AND id = ?
+                    """, SHIPPED_AT.plusSeconds(peerOffsetSeconds), FACTORY, peerId)).isEqualTo(1);
+            return peerProduction.getId();
+        });
+
+        var source = recall.preview(FACTORY, f.batchId());
+        assertThat(source.getTrace().transfer().linkedDocuments()).isEqualTo(1);
+        assertThat(source.getTrace().transfer().unresolvedDocuments()).isEqualTo(possible ? 1 : 0);
+        assertThat(source.getScopeIncomplete()).isEqualTo(possible);
+        assertThat(source.getScopedBatches()).extracting(FactoryRecallDTO.ScopedBatch::id)
+                .containsExactlyElementsOf(possible ? List.of(f.first()) : List.of(f.first(), f.second()));
+
+        var peer = recall.preview(FACTORY, peerProductionId);
+        assertThat(peer.getScopeIncomplete()).isEqualTo(possible);
+        if (possible) {
+            assertThat(peer.getTrace().transfer().possibleDocuments()).isEqualTo(1);
+        } else {
+            assertThat(peer.getTrace().transfer()).isNull();
+        }
     }
 
     @ParameterizedTest
@@ -1132,6 +1170,8 @@ class FactoryRecallLineageWritePostgresContractTest {
             transfer.setTransferType(TransferType.WAREHOUSE_TO_WAREHOUSE);
             transfer.setStatus(TransferStatus.CONFIRMED);
             transfer.setShippedAt(SHIPPED_AT);
+            transfer.setReceivedAt(SHIPPED_AT);
+            transfer.setConfirmedAt(SHIPPED_AT);
             em.persist(transfer);
             InternalTransferItem item = new InternalTransferItem();
             item.setTransferId(transfer.getId());

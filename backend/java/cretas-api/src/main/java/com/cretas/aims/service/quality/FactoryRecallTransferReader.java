@@ -139,10 +139,11 @@ class FactoryRecallTransferReader {
 
     private boolean confirmedChild(String factoryId, FinishedGoodsBatch source, FinishedGoodsBatch target,
                                    InternalTransferItem item) {
-        var shippedAt = item.getTransfer().getShippedAt();
+        var transfer = item.getTransfer();
+        var shippedAt = transfer.getShippedAt();
         return shippedAt != null && source.getCreatedAt() != null && !source.getCreatedAt().isAfter(shippedAt)
                 && target.getCreatedAt() != null && !target.getCreatedAt().isBefore(shippedAt)
-                && TransferStatus.CONFIRMED == item.getTransfer().getStatus()
+                && TransferStatus.CONFIRMED == transfer.getStatus()
                 && !FinishedGoodsBatch.Status.REVERSED.equals(target.getStatus())
                 && !target.getBatchNumber().startsWith("RTN-")
                 && Objects.equals(source.getProductTypeId(), item.getProductTypeId())
@@ -150,7 +151,8 @@ class FactoryRecallTransferReader {
                 && item.getReceivedQuantity() != null && item.getQuantity().compareTo(item.getReceivedQuantity()) == 0
                 && items.countRecallTransferSources(factoryId, target.getId(), MOVED) == 1
                 && !batches.recallTransferHasPossiblePeer(factoryId, source.getProductTypeId(),
-                        source.getId(), target.getId(), shippedAt);
+                        source.getId(), target.getId(), shippedAt,
+                        hasAtomicConfirmation(shippedAt, transfer.getReceivedAt(), transfer.getConfirmedAt()));
     }
 
     private void checkPossibleDocuments(String factoryId, Collection<FinishedGoodsBatch> roots,
@@ -163,12 +165,14 @@ class FactoryRecallTransferReader {
         if (byProduct.isEmpty()) return;
         for (var item : reads.possible.computeIfAbsent(Set.copyOf(byProduct.keySet()),
                 ids -> items.findPossibleIntraFactoryFinishedGoodsConsumers(factoryId, ids, MOVED))) {
+            boolean atomicConfirmation = item.getStatus() == TransferStatus.CONFIRMED
+                    && hasAtomicConfirmation(item.getShippedAt(), item.getReceivedAt(), item.getConfirmedAt());
             for (var batch : byProduct.getOrDefault(item.getProductTypeId(), List.of())) {
                 // The transfer stores only the first lot. Even a different recorded source
                 // leaves this lot a candidate when the SKU and warehouse could agree.
                 if (!batch.getId().equals(item.getSourceBatchId())
                         && !batch.getId().equals(item.getTargetBatchId())
-                        && !(item.getStatus() == TransferStatus.CONFIRMED && item.getShippedAt() != null
+                        && !(atomicConfirmation
                             && batch.getUpdatedAt() != null && batch.getUpdatedAt().isBefore(item.getShippedAt()))
                         && couldHaveStockAt(batch, item.getShippedAt())
                         && (!hasText(batch.getWarehouseId()) || !hasText(item.getWarehouseId())
@@ -182,6 +186,13 @@ class FactoryRecallTransferReader {
                 }
             }
         }
+    }
+
+    // Both callers are scoped to same-factory transfers. Only atomic confirmation
+    // sets all three timestamps to the same value captured before moving stock.
+    private static boolean hasAtomicConfirmation(LocalDateTime shippedAt, LocalDateTime receivedAt,
+                                                 LocalDateTime confirmedAt) {
+        return shippedAt != null && shippedAt.equals(receivedAt) && shippedAt.equals(confirmedAt);
     }
 
     private static boolean couldHaveStockAt(FinishedGoodsBatch batch, LocalDateTime shippedAt) {
