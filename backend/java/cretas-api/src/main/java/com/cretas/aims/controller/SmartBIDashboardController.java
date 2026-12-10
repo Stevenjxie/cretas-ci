@@ -27,6 +27,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 
 import jakarta.validation.Valid;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Set;
 import com.cretas.aims.util.ErrorSanitizer;
 
@@ -400,9 +401,25 @@ public class SmartBIDashboardController {
     /** Read-time projection: the cached object stays whole, only this caller's copy loses amounts. */
     private DashboardResponse projectDashboard(String factoryId, DashboardResponse dashboard) {
         if (InsightPriceAccess.platformDashboardReader().isPresent()) {
-            return DashboardInsightProjection.restrict(dashboard);
+            return projectPlatformDashboard(factoryId, dashboard);
         }
         return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
+    }
+
+    private DashboardResponse projectPlatformDashboard(String factoryId, DashboardResponse dashboard) {
+        DashboardResponse sales = DashboardInsightProjection.restrict(dashboard);
+        if (sales == null || sales.getCharts() == null || !InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
+            return sales;
+        }
+        // Keep the global response mask in place and approve only these two charts' amount cells.
+        Set<String> amountKey = Set.of("amount");
+        for (String chartKey : List.of("sales_trend", "category_distribution")) {
+            ChartConfig chart = sales.getCharts().get(chartKey);
+            if (chart != null && chart.getData() != null) {
+                chart.getData().forEach(row -> PriceSensitiveContext.approveKeys(row, amountKey));
+            }
+        }
+        return sales;
     }
 
     private DashboardResponse projectExecutive(String factoryId, DashboardResponse dashboard, LocalDate start, LocalDate end) {
@@ -429,7 +446,7 @@ public class SmartBIDashboardController {
 
     private UnifiedDashboardResponse projectUnified(String factoryId, UnifiedDashboardResponse dashboard) {
         if (InsightPriceAccess.platformDashboardReader().isPresent()) {
-            dashboard.setSales(DashboardInsightProjection.restrict(dashboard.getSales()));
+            dashboard.setSales(projectPlatformDashboard(factoryId, dashboard.getSales()));
             return dashboard;
         }
         if (!purchaseAmountsVisible(factoryId)) {
