@@ -239,7 +239,7 @@ public class AgentOrchestratorImpl implements AgentOrchestrator {
                 return message;
             }
             String analysis = redacted.restore(dashScopeClient.chat(redacted.text(0), redacted.text(1)));
-            message.setAnalysisResult(numberProvenance.enforceText(PROVENANCE_SITE, analysis, userPrompt));
+            message.setAnalysisResult(numberProvenance.enforceTextWithUnits(PROVENANCE_SITE, analysis, userPrompt));
 
             log.debug("分析 Agent 完成: resultLength={}", analysis != null ? analysis.length() : 0);
 

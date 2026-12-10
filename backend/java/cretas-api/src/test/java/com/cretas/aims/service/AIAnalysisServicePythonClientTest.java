@@ -392,6 +392,21 @@ class AIAnalysisServicePythonClientTest {
         assertEquals(1L, gate.total("employee-analysis"));
     }
 
+    @Test
+    void employeeInsightRejectsMoneyForCountSource() throws Exception {
+        FactoryNumberProvenance gate = installGate();
+        User employee = employee(5L, "FACTORY-EMP");
+        when(userRepository.findByIdAndFactoryId(5L, "FACTORY-EMP")).thenReturn(Optional.of(employee));
+        stubEmployeeFacts(employee, List.of(), 120, 2L, 3L, 38L, 180, 2L, 4L, 3L);
+        when(pythonClient.analyzeGeneral(anyString(), anyString(), any()))
+                .thenReturn(PythonGeneralAnalysisResponse.builder().success(true)
+                        .aiAnalysis("金额 38 元。建议关注生产记录并核对相关指标。").build());
+        AIResponseDTO.EmployeeAnalysisResponse result = service.analyzeEmployee(
+                "FACTORY-EMP", 99L, 5L, 30, null, null);
+        assertFalse(result.getAiInsight().contains("38 元"));
+        assertEquals(1L, gate.count("employee-analysis", FactoryNumberProvenance.Decision.REDACTED));
+    }
+
     private FactoryNumberProvenance installGate() {
         FactoryNumberProvenance gate = new FactoryNumberProvenance();
         ReflectionTestUtils.setField(service, "numberProvenance", gate);
