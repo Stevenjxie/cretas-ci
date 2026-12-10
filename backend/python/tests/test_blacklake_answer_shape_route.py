@@ -217,4 +217,5 @@ async def test_overview_names_each_list_and_discloses_units_left_out(route):
     assert '工单生产数量降序（袋）（共3项，按数值从高到低）：WO-B1为3,830袋' in answer
     # Four charts are already shown, so the KG partition cannot be added; it must be disclosed.
     assert '工单生产数量降序（袋）另有 KG 单位的数据未在本次列出，不同单位不合并' in answer
-    assert '需关注（黑湖工单总成本）：最高为2026-11-10 1,000元' in answer
+    attention = next((line for line in answer.splitlines() if line.startswith('需关注：')), '')
+    assert '黑湖工单总成本：最高为2026-11-10 1,000元' in attention, answer

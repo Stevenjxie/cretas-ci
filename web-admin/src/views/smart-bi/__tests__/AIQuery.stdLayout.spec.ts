@@ -299,6 +299,44 @@ describe('E1 / E2: 遥测默认不显示, ?aiDebug=1 才显示', () => {
   });
 });
 
+it('F1: hides both sets of starter questions as soon as the user sends the first message', async () => {
+  listFactoryTemplatesMock.mockResolvedValue({
+    success: true,
+    templates: [{ code: 'sales_summary', title: '销售汇总', isRecommended: true, materializationCount: 1 }],
+  });
+  executeIntentMock.mockResolvedValue(successResponse);
+  const w = await mountPage();
+  expect(w.find('.quick-questions').exists()).toBe(true);
+  expect(w.find('.recommend-area').exists()).toBe(true);
+
+  await send(w, '查一下今天的库存');
+
+  expect(w.find('.quick-questions').exists()).toBe(false);
+  expect(w.find('.recommend-area').exists()).toBe(false);
+  expect(w.text()).toContain('这是答案正文');
+  w.unmount();
+});
+
+it.each([[300, 500], [100, 1_000]])('N1: a completed stream respects a %ipx scroll gap', async (gap, expectedTop) => {
+  executeIntentMock.mockResolvedValue({ status: 'NOT_RECOGNIZED', intentRecognized: false, message: '' });
+  const w = await mountPage();
+  (w.vm as unknown as Vm).selectedUploadId = 1;
+  await send(w, '分析一下销售');
+  await new Promise(requestAnimationFrame);
+
+  const history = w.get('.chat-history');
+  Object.defineProperties(history.element, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+  history.element.scrollTop = 800 - gap;
+  await history.trigger('scroll');
+  const callbacks = chatAnalysisStreamMock.mock.calls[0][1];
+  await callbacks.onDone?.({ success: true, answer: '这是答案正文' });
+  await new Promise(requestAnimationFrame);
+
+  expect(w.text()).toContain('这是答案正文');
+  expect(history.element.scrollTop).toBe(expectedTop);
+  w.unmount();
+});
+
 describe('W1: 骨架屏', () => {
   it('加载中: 3 条骨架 (92/78/62%) + 一行文字, 没有转圈; 结束后消失', async () => {
     let resolveIntent: (v: unknown) => void = () => undefined;

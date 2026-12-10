@@ -19,6 +19,17 @@ def fields(rows):
             for name, value in rows[0].items()]
 
 
+def assert_chart_stream(events, charts):
+    batches = [data for event, data in events if event == "charts"]
+    assert bool(batches) == bool(charts)
+    if batches:
+        assert batches[-1] == charts
+    previous_size = 0
+    for batch in batches:
+        assert previous_size < len(batch) and batch == charts[:len(batch)]
+        previous_size = len(batch)
+
+
 async def run_bound(monkeypatch, query, rows, old_answer, plan, *, locale="zh-CN"):
     cache = MemoryCache()
     monkeypatch.setattr("common.smartbi_analysis_cache.get_cache", lambda: cache)
@@ -27,7 +38,7 @@ async def run_bound(monkeypatch, query, rows, old_answer, plan, *, locale="zh-CN
         answer=old_answer, plans=[{"intent": "compute", **plan}],
     )
     assert done["success"] and not done.get("incompleteReason")
-    assert [data for event, data in events if event == "charts"] == ([done["charts"]] if done["charts"] else [])
+    assert_chart_stream(events, done["charts"])
     [outcome] = executed
     return events, done, outcome
 
@@ -485,6 +496,27 @@ def post_upload(monkeypatch, query, rows, answer, items=(), *, inline=False, aut
     body = response.json()
     assert body["success"] and body["answer"] == body["aiAnalysis"]
     return body
+
+
+def test_json_upload_verifier_failure_marks_answer_incomplete(monkeypatch):
+    from smartbi.services import upload_answer_binding
+
+    rows = [{"温度℃": 43.2}]
+    plan = {"metrics": [{"func": "max", "col": "温度℃"}]}
+    query = "解释最高实测温度。"
+    draft = "温度最高 43.2℃ 属于异常，工艺上限是 38℃。"
+
+    def fail(_outcome):
+        raise RuntimeError("synthetic upload verifier failure")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(upload_answer_binding, "_executed_selections", fail)
+        body = post_upload(fault, query, rows, draft, plan=plan)
+        assert body["incomplete"] is True and body["incompleteReason"] == "verification_failed"
+        assert not body["charts"] and not body["insights"] and not any(c.isdecimal() for c in body["answer"])
+
+    verified = post_upload(monkeypatch, query, rows, draft, plan=plan)
+    assert not verified.get("incomplete") and "43.20" in verified["answer"] and draft not in verified["answer"]
 
 
 @pytest.mark.parametrize("stream", [True, False])

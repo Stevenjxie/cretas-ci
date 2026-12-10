@@ -1008,9 +1008,8 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
     remainder, calendars, periods, separate, bounds = _daily_calendar_scope(
         bare, remainder, bucket, source_dates=date_values if signals == {"mean"} else None,
     )
-    if signals == {"mean"} and filters and (periods or bounds):
-        calendar_label = " / ".join(match[0] for match in calendars) if periods else " – ".join(map(str, bounds))
-        raise DailyScopeError(" / ".join([calendar_label, *filters]))
+    # The product filter has already narrowed `scoped`. The calculator applies
+    # the validated calendar to those rows before counting recorded days.
     calendar = calendars[0] if len(calendars) == 1 else None
     year, month, day = periods[0] if len(periods) == 1 else (None, None, None)
     named = {name for name, pattern in _GROUP_SCOPES.items() if re.search(pattern, remainder, re.I)}
@@ -1085,9 +1084,24 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
     if filters:
         form = re.sub(r"它|\b(?:its|sua)\b", " ", form, flags=re.I)
     if leftover := re.sub(r"[\s@~,.!?，。！？、:：’']", " ", form).strip():
-        if signals == {"mean"} and (periods or bounds or filters) and infer_scope:
+        # Bind a remaining literal only when all other text has already been
+        # accounted for and the upload identifies it as one exact product code.
+        if infer_scope and signals == {"mean"} and calendar and not filters:
+            product = leftover
+            if bare[:calendar.start()].rstrip().endswith("在"):
+                product = product.removesuffix("在").rstrip()
+            code_columns = _product_columns(scoped, "sku") if _CODE_LITERAL.fullmatch(product) else []
+            matches = [(col, _product_value_mask(scoped, col, product, roles))
+                       for col in code_columns if col not in measures | dates]
+            matches = [(col, mask) for col, mask in matches if mask.any()]
+            if len(matches) == 1:
+                col, mask = matches[0]
+                scoped, filters = scoped.loc[mask], [f"{col} = {product}"]
+                leftover = ""
+        if leftover and signals == {"mean"} and (periods or bounds or filters) and infer_scope:
             raise DailyScopeError(leftover)
-        raise PlanError("Unverified restriction or additional operation")
+        if leftover:
+            raise PlanError("Unverified restriction or additional operation")
     if is_rate_column(metric) and (resolved_bucket or "total" in signals):
         raise PlanError("Unsupported grouped or summed daily ratio")
     return dict(frame=scoped, roles=roles, metric=metric, group=group, date_col=date_col,
