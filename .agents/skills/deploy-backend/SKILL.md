@@ -21,9 +21,9 @@ The test environment was decommissioned on 2026-07-13: `47` runs production only
 |---|---|
 | Java | `47.100.235.168`, alternating `10010` / `10020`, runtime `/www/wwwroot/cretas/` |
 | Python | `47.100.235.168:8083` |
-| Web admin | `139.196.165.140:8086` (`/www/wwwroot/web-admin/`), `admin.cretaceousfuture.com` |
+| Web admin | `47.100.235.168` (`/www/wwwroot/web-admin/`, vhost 8086 local), `admin.cretaceousfuture.com` (139 retired 2026-11-12; gateway and web moved to 47) |
 
-Java traffic is routed by `139.196.165.140:/www/server/panel/vhost/nginx/_upstream_cretas.conf`. Read it before any deploy or check; never assume which slot is active.
+Java traffic is routed by `47.100.235.168:/www/server/panel/vhost/nginx/_upstream_cretas.conf` (139 retired 2026-11-12). Read it before any deploy or check; never assume which slot is active.
 
 ## Unified Release (Java / Web)
 
@@ -98,10 +98,10 @@ These keep all backup, blue-green, atomic-swap, health, rollback, no-op and hash
 | Java | `./scripts/deploy/deploy-backend.sh --env prod` (`--rollback` restores the latest backup) | Writes a JSON receipt under `~/.cache/cretas/deploy-reports/`. Idle readiness is three-state: `UP:*` healthy, `TIMEOUT` / `RESTART_LIMIT:*` failed, empty string = ssh dropped, not measured |
 | Java artifact only | `./scripts/deploy/release-jar-manifest.sh build --tests '<tests>'` | Zero or one Maven lifecycle per backend tree + selector; `CRETAS_RELEASE_FORCE_JAVA_BUILD=1` forces one |
 | Java + Web artifacts | `./scripts/deploy/release-cretas-artifacts.sh --tests '<tests>'` | JDK 21 preflight first; a failing side cancels its sibling |
-| Web | `./scripts/deploy/deploy-web-admin.sh --env prod --confirm-prod YES-PROD` | web-admin is on 139, not 47; tar + atomic swap avoids mixed chunks |
+| Web | `./scripts/deploy/deploy-web-admin.sh --env prod --confirm-prod YES-PROD` | web-admin is on 47 (`/www/wwwroot/web-admin/`, backups in `/www/wwwroot/web-admin-backups/`); 139 retired 2026-11-12; tar + atomic swap avoids mixed chunks |
 | Java + Web parallel | `./scripts/deploy/deploy-cretas-parallel.sh --confirm-prod YES-PROD --confirm-independent-services YES-INDEPENDENT-SERVICES` | Only after merge, only when both activation orders are API-compatible |
 | Python | `./scripts/deploy/deploy-smartbi-python.sh --env prod` | Reuses the remote venv when its manifest is valid; migration runner failure aborts before restart. Never overwrite server `.env` |
-| mock-platform | `./scripts/deploy/deploy-mock-platform.sh` | 139 only |
+| mock-platform | `./scripts/deploy/deploy-mock-platform.sh` | Currently nowhere to deploy: the script targets 139, which was retired 2026-11-12, and it forbids 47 (would break our own system); pick another host before using it |
 | Restart only | `ssh root@47.100.235.168 "cd /www/wwwroot/cretas && bash restart.sh prod"` | Incident handling only; read the active slot first |
 
 ## Merge Channel

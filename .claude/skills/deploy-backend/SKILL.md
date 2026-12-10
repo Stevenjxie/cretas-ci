@@ -60,8 +60,8 @@ Windows 同时跑多路 Maven 会把桌面应用拖死（11-18 凌晨 6 路 × 2
 |---|---|---|
 | Java | `./scripts/deploy/deploy-backend.sh --env prod`（`--rollback` 回滚最近备份） | Maven 打包 → rsync（scp 兜底）→ 备份 → 蓝绿 → 健康检查。本地 `cretas-backend-system-1.0.0.jar`，服务器 `aims-0.0.1-SNAPSHOT.jar`；服务器默认 javac 是 17，JAVA_HOME 要显式指 Dragonwell 21 |
 | Python | `./scripts/deploy/deploy-smartbi-python.sh --env prod` | rsync 增量 → `pip install` → migration runner（失败即 ABORT、不重启）→ 重启 → `curl :8083/health`。不覆盖服务器 `.env`；smartbi schema 变更规则见 `server-operations` |
-| Web | `./scripts/deploy/deploy-web-admin.sh --env prod` | web-admin 在 139（`/www/wwwroot/web-admin/`），不在 47。npm build → tar+scp 原子替换，避免新旧 chunk 混合；手动 scp dist 会丢权限变 403，也容易传错服务器；nginx 无需重启 |
-| mock-platform | `./scripts/deploy/deploy-mock-platform.sh` | 只上 139 |
+| Web | `./scripts/deploy/deploy-web-admin.sh --env prod` | web-admin 在 47（`/www/wwwroot/web-admin/`，备份在 `/www/wwwroot/web-admin-backups/`）；139 已于 2026-11-12 停用，网关与 web 并入 47。npm build → tar+scp 原子替换，避免新旧 chunk 混合；手动 scp dist 会丢权限变 403，也容易传错服务器；nginx 无需重启 |
+| mock-platform | `./scripts/deploy/deploy-mock-platform.sh` | ⚠️ 当前无处可部署：脚本目标是 139，139 已于 2026-11-12 停用；脚本写明模拟器绝不上 47（会破坏我们自己的系统），要用先另定一台机器 |
 | 只重启 | `ssh root@47.100.235.168 "systemctl restart cretas-python"` | 只用于故障处置，先确认 active 槽 |
 
 不要手拼 rsync / ssh 部署：那会绕过备份、蓝绿切流和健康检查。test 环境 2026-07-13 已下线（`--env test` / 10011 / 8084 不可用；脚本若打印「防御 ping test 异常」可忽略）。
