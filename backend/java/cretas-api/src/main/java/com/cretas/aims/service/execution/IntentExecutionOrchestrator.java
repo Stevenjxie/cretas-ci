@@ -6,6 +6,7 @@ import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
+import com.cretas.aims.ai.tool.PreviewParameterBinder;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
@@ -1070,7 +1071,10 @@ public class IntentExecutionOrchestrator {
         }
 
         if (previewOnly && intent.getToolName() != null && !intent.getToolName().isEmpty()) {
-            if (boundTool.isPresent() && boundTool.get().supportsPreview()) {
+            if (boundTool.filter(tool -> tool.supportsPreview()
+                    || (request.isDigitalCrewDelegationPreview()
+                            && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE
+                            && tool instanceof PreviewParameterBinder)).isPresent()) {
                 IntentExecuteResponse preview = toolDispatchService.executeToolPreview(
                         boundTool.get(), factoryId, request, intent, userId, userRole);
                 applyAiModeStamp(preview, intent, intent.getToolName());

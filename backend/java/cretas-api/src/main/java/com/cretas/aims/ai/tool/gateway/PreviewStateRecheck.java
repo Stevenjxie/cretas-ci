@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool.gateway;
 
+import com.cretas.aims.ai.tool.PreviewParameterBinder;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -115,7 +116,10 @@ public final class PreviewStateRecheck {
         if (stored == null) {
             stored = Map.of();
         }
-        if (!tool.supportsPreview()) {
+        // Crew-only previews can mint a token only after capturing a bound write snapshot.
+        boolean crewSnapshot = !stored.isEmpty() && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE
+                && tool instanceof PreviewParameterBinder;
+        if (!tool.supportsPreview() && !crewSnapshot) {
             return ConfirmStateCheck.reject(ConfirmStateCheck.NOT_COMPARABLE, List.of(),
                     NOT_COMPARABLE_MESSAGE);
         }
