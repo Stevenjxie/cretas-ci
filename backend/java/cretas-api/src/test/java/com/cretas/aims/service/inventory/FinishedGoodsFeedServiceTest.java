@@ -338,7 +338,7 @@ class FinishedGoodsFeedServiceTest {
         assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-UNKNOWN", BigDecimal.ONE, "kg"))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("未配置").hasMessageContaining("FG-UNKNOWN");
         b.setUnit("unknown");
-        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-UNKNOWN", BigDecimal.ONE, "unknown"))
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-UNKNOWN", BigDecimal.ONE, "other"))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("未配置");
         assertThat(b.getProducedQuantity()).isEqualByComparingTo("50");
         verify(finishedGoodsBatchRepository, never()).save(any());
@@ -401,6 +401,21 @@ class FinishedGoodsFeedServiceTest {
 
         assertThat(drawn).isEqualByComparingTo("10");
         assertThat(b.getProducedQuantity()).isEqualByComparingTo("40");
+        verify(finishedGoodsAdjustmentLogRepository).save(any());
+    }
+
+    @Test
+    void consumeStrictSameCustomUnitDeductsNativeQuantity() {
+        FinishedGoodsBatch stock = fg("FG-CUSTOM", PT_PIG, "50");
+        stock.setUnit("盒(500g)");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-CUSTOM"))
+                .thenReturn(Optional.of(stock));
+
+        BigDecimal drawn = service.consumeForFeedStrict(
+                FACTORY, Owner.COMPANY, "FG-CUSTOM", new BigDecimal("2"), "盒(500g)");
+
+        assertThat(drawn).isEqualByComparingTo("2");
+        assertThat(stock.getProducedQuantity()).isEqualByComparingTo("48");
         verify(finishedGoodsAdjustmentLogRepository).save(any());
     }
 

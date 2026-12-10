@@ -590,7 +590,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
             if (ur.req.getUpstreamSources() != null && ur.req.getUpstreamSources().stream()
                     .anyMatch(ref -> ref != null && ref.isSemiFinished() && !ref.isStockConsumedAtSubmit()
                             && ref.getSemiFeedDeduction() != null)) {
-                ur.row.setRowPayload(objectMapper.valueToTree(ur.req).toString());
+                com.cretas.aims.service.wip.SemiFeedSnapshots.mergeDeferred(ur.row, ur.req);
             }
             rowRepository.save(ur.row);
         }
@@ -1088,7 +1088,9 @@ public class InterimSettleServiceImpl implements InterimSettleService {
             return null;
         }
         try {
-            return objectMapper.readValue(payload, ProcessSheetRowRequest.class);
+            return objectMapper.readerFor(ProcessSheetRowRequest.class)
+                    .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                    .readValue(payload);
         } catch (Exception e) {
             log.warn("[interim-settle] 无法解析 process_sheet_row payload: {}", e.getMessage());
             return null;

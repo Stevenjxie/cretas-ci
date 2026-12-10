@@ -1324,7 +1324,8 @@ public class OrderCostBreakdownService {
                 }
                 any = true;
                 String srcBatchNo = ref.getSourceBatchNumber();
-                var deduction = semi && (ref.isStockConsumedAtSubmit() || row.getInterimSettledAt() != null)
+                var deduction = semi && (ref.getSemiFeedDeduction() != null
+                        || ref.isStockConsumedAtSubmit() || row.getInterimSettledAt() != null)
                         ? com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref) : null;
                 if (semi && ref.isStockConsumedAtSubmit() && !pricedSubmittedBatches.add(srcBatchNo.trim())) {
                     continue;
@@ -1355,8 +1356,9 @@ public class OrderCostBreakdownService {
             return null;
         }
         try {
-            return objectMapper.readValue(payload,
-                    com.cretas.aims.dto.processentry.ProcessSheetRowRequest.class);
+            return objectMapper.readerFor(com.cretas.aims.dto.processentry.ProcessSheetRowRequest.class)
+                    .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                    .readValue(payload);
         } catch (Exception e) {
             log.warn("[M67CostBreakdown] 无法解析 process_sheet_row payload (SFI/FG 投料成本跳过): {}", e.getMessage());
             return null;

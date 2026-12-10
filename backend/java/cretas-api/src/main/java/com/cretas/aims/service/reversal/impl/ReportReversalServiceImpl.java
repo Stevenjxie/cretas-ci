@@ -1883,6 +1883,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
 
     private void markProcessSheetRowsDeleted(List<ProcessSheetRow> rows, LocalDateTime deletedAt) {
         for (ProcessSheetRow row : rows) {
+            com.cretas.aims.service.wip.SemiFeedSnapshots.clear(row, true);
             row.setDeletedAt(deletedAt);
         }
         processSheetRowRepository.saveAll(rows);
@@ -2838,6 +2839,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     planBatchIds.add(row.getBatchId());
                 }
                 row.setInterimSettledAt(null);
+                com.cretas.aims.service.wip.SemiFeedSnapshots.clear(row, false);
             }
             if (!stampedRows.isEmpty()) {
                 processSheetRowRepository.saveAll(stampedRows);

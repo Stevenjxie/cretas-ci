@@ -433,11 +433,16 @@ class InterimSettleServiceTest {
 
     @Test
     @DisplayName("SFI 投料(半成品直接产成品): 成品道吃常驻 SFI → consumeClerkSemi(intermediateBatchNo) 直扣 + FG; 不走 priorStocked anchor")
-    void sfiFeedstockDrawsDownStandingSemiAndCreatesFg() {
+    void sfiFeedstockDrawsDownStandingSemiAndCreatesFg() throws Exception {
         // 成品道 (CLK-B-X, finished) 吃一笔常驻半成品库存 "SFI-STANDING-1" feed 30 (无任何前序小结 → 非 priorStocked)。
         // productWeight 6kg → FG 入库; SFI 直接按 intermediateBatchNo 扣减 (不经 per-(plan,pt) anchor)。
         ProcessSheetRow rX = row(20L, 1, "CLK-B-X", reqFinished(1, "CLK-B-X", new BigDecimal("40"),
                 new BigDecimal("6"), upstreamSemi("SFI-STANDING-1", "30")));
+        var before = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(rX.getRowPayload());
+        before.put("legacyRow", "keep");
+        var originalRef = (com.fasterxml.jackson.databind.node.ObjectNode) before.path("upstreamSources").get(0);
+        originalRef.putObject("legacyRef").put("number", 123);
+        rX.setRowPayload(before.toString());
         when(rowRepository.findByFactoryIdAndPlanId(FACTORY, PLAN_ID)).thenReturn(List.of(rX));
         when(consumptionRepository.findByProductionPlanIdAndFactoryIdAndInterimSettledAtIsNull(PLAN_ID, FACTORY))
                 .thenReturn(new ArrayList<>());
@@ -462,6 +467,13 @@ class InterimSettleServiceTest {
         verify(wipInventoryService, never()).postClerkOutput(any(), any(), any(), any(), any(), any(), any(), any());
         // 行已打戳
         assertThat(rX.getInterimSettledAt()).isNotNull();
+        verify(rowRepository).save(rX);
+        var after = objectMapper.readTree(rX.getRowPayload());
+        var savedRef = (com.fasterxml.jackson.databind.node.ObjectNode) after.path("upstreamSources").get(0);
+        assertThat(savedRef.remove("semiFeedDeduction").path("quantity").decimalValue())
+                .isEqualByComparingTo("30");
+        originalRef.remove("semiFeedDeduction");
+        assertThat(after).as("小结须保留全部历史字段").isEqualTo(before);
         // QC 生产门: 无 FAILED 生产批次 → 成品 AVAILABLE (正常可售)
         assertThat(fgCap.getValue().getStatus()).isEqualTo("AVAILABLE");
     }

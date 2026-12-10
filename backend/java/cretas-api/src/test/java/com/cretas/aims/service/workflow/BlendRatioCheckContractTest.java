@@ -247,6 +247,19 @@ class BlendRatioCheckContractTest {
         }
 
         @Test
+        void sameCustomUnitUsesNativeQuantities() {
+            List<SharePort> ports = List.of(
+                    share("a", "A", "30", "盒(500g)"), share("b", "B", "70", "盒(500g)"));
+
+            BlendRatioDeviation result = BlendRatioCheck.evaluate(ports, List.of(
+                    fed("a", "3", "盒(500g)"), fed("b", "7", "盒(500g)")), TOL);
+
+            assertThat(result.getStatus()).isEqualTo(BlendRatioCheck.STATUS_WITHIN);
+            assertThat(result.getBasis()).isEqualTo("盒(500g)");
+            assertThat(result.getLines().getFirst().getActualSharePercent()).isEqualByComparingTo("30");
+        }
+
+        @Test
         @DisplayName("混合质量单位: 0.3 kg + 700 g 折成克比 (30:70 正好), 不是 0.3:700")
         void mixedMassUnitsAreConvertedToGrams() {
             List<SharePort> ports = List.of(share("a", "A", "30", "kg"), share("b", "B", "70", "g"));

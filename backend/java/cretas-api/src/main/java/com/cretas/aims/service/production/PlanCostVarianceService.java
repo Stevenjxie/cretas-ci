@@ -445,7 +445,7 @@ public class PlanCostVarianceService {
                 JsonNode deduction = ref.path("semiFeedDeduction");
                 BigDecimal inPoolUnit;
                 BigDecimal unitCost;
-                if (posted) {
+                if (posted || !deduction.isMissingNode() && !deduction.isNull()) {
                     inPoolUnit = decimal(deduction, "quantity");
                     if (inPoolUnit == null || inPoolUnit.signum() <= 0) {
                         throw com.cretas.aims.service.wip.SemiFeedSnapshots.missing();

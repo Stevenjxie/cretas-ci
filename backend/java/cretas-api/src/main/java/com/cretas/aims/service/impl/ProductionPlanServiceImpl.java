@@ -5082,7 +5082,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     private ProcessSheetRowRequest parseProcessSheetRowPayload(ProcessSheetRow row,
             List<ProductionSettlementPrefillResponse.Issue> issues) {
         try {
-            return PROCESS_SHEET_ROW_MAPPER.readValue(row.getRowPayload(), ProcessSheetRowRequest.class);
+            return PROCESS_SHEET_ROW_MAPPER.readerFor(ProcessSheetRowRequest.class)
+                    .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                    .readValue(row.getRowPayload());
         } catch (Exception ex) {
             issues.add(issue("PROCESS_SHEET_PAYLOAD_INVALID",
                     "逐道电子表格行 " + row.getClientRowId() + " 的报工内容无法解析, 请重新保存该行后再结单。",
@@ -8228,7 +8230,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 }
             }
             if (savedDeduction) {
-                row.setRowPayload(PROCESS_SHEET_ROW_MAPPER.valueToTree(req).toString());
+                com.cretas.aims.service.wip.SemiFeedSnapshots.mergeDeferred(row, req);
                 processSheetRowRepository.save(row);
             }
         }
