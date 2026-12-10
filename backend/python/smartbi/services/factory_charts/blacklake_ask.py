@@ -94,7 +94,7 @@ _UNIT_WORDS = {
     "桶": ("barrel", "barrels", "fusto", "fusti"),
 }
 # Only generic stage names are translated; customer-defined stage names stay verbatim.
-_GENERIC_STAGES = ("包装",)
+_GENERIC_STAGES = frozenset({"包装", "切配"})
 
 
 def unit_label(unit, locale, singular=False):
@@ -380,7 +380,9 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
             return label
         if label in STAGE_LABELS:
             return tr(*STAGE_LABELS[label])
-        return tr(label, _GLOSSARY[label]["en-US"], _GLOSSARY[label]["it-IT"]) if label in _GENERIC_STAGES else label
+        if label in _GENERIC_STAGES:
+            return _GLOSSARY[label].get(locale, label)
+        return label
 
     if intent.metric in {"defects", "defect_rate"} and intent.kind in {"process", "finished"}:
         return _defect_summary(intent, rows, period, locale, point_label)
