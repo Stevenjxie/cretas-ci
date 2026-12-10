@@ -97,8 +97,10 @@ class SupplyChainOrchestratorRdTrialWarehouseTest {
         when(finishedGoodsBatchRepository
                 .findByFactoryIdAndBatchNumber(anyString(), anyString()))
                 .thenReturn(Optional.empty());
+        var product = new com.cretas.aims.entity.ProductType();
+        product.setUnit("kg");
         when(productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId()))
-                .thenReturn(Optional.empty());   // kg 产品, 不换算
+                .thenReturn(Optional.of(product));
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(warehouseResolver.resolveWorkshopId(anyString())).thenReturn("WH-WKS-F006-ID");

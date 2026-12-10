@@ -187,7 +187,10 @@ class ProductionCompletedActorPropagationTest {
             when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(warehouseResolver.resolveWorkshopId(anyString())).thenReturn(WKS_WAREHOUSE_ID);
-            when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(plan));
+            plan.setStatus(com.cretas.aims.entity.enums.ProductionPlanStatus.IN_PROGRESS);
+            when(productionPlanRepository.lockStatusForUpdate(PLAN_ID, FACTORY_ID))
+                    .thenReturn(Optional.of("IN_PROGRESS"));
+            when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
             when(productionPlanRepository.save(any(ProductionPlan.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             // 0 个未完成批次 ⇒ 计划整体完成 ⇒ 发布 ProductionCompletedEvent

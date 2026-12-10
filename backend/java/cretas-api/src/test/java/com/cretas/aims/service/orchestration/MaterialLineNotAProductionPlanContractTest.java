@@ -157,7 +157,7 @@ class MaterialLineNotAProductionPlanContractTest {
         ProductType pt = new ProductType();
         pt.setId(productTypeId);
         pt.setUnit("kg");
-        when(productTypeRepository.findById(productTypeId)).thenReturn(Optional.of(pt));
+        when(productTypeRepository.findByIdAndFactoryId(productTypeId, FACTORY)).thenReturn(Optional.of(pt));
         when(productionPlanRepository.saveAndFlush(any(ProductionPlan.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         // ⚠️ BOM 展开跑在 TransactionTemplate(transactionManager) 里, 而本测试没有装配
@@ -259,7 +259,7 @@ class MaterialLineNotAProductionPlanContractTest {
         // 让路由判据放行(谎称它是成品), 单独考验 createProductionPlanFromSO 自己
         when(sellableLineDomainResolver.resolve(FACTORY, MATERIAL_ID))
                 .thenReturn(SellableDomain.FINISHED_GOOD);
-        when(productTypeRepository.findById(MATERIAL_ID)).thenReturn(Optional.empty());
+        when(productTypeRepository.findByIdAndFactoryId(MATERIAL_ID, FACTORY)).thenReturn(Optional.empty());
         givenApprovedOrderWithLines(shortLine(MATERIAL_ID, "牛外脊西冷MB2+谷饲100天"));
 
         approve();
@@ -267,33 +267,27 @@ class MaterialLineNotAProductionPlanContractTest {
         verify(productionPlanRepository, never()).saveAndFlush(any());
     }
 
-    /**
-     * 阴性对照：证明「产品存在但没填单位」<b>不</b>被兜底闸拦下。
-     *
-     * <p>没有这一条，兜底闸可能是「只要 unit 为空就拒」——那会误伤一批合法产品。
-     * 原代码把「查不到产品」和「查到了但 unit 为空」折叠成同一个 {@code .orElse("kg")}，
-     * 修复的要点正是把这两件事拆开，所以要各钉一条。
-     */
     @Test
-    @DisplayName("阴性对照: 产品存在但 unit 为空 → 仍然建计划, 单位兜底 kg")
-    void productWithBlankUnitStillGetsAPlanWithKgFallback() {
+    @DisplayName("产品存在但单位为空 → 记录未配置并跳过该行")
+    void productWithBlankUnitDoesNotCreateAKgPlan() {
         when(sellableLineDomainResolver.resolve(FACTORY, PRODUCT_ID))
                 .thenReturn(SellableDomain.FINISHED_GOOD);
         ProductType noUnit = new ProductType();
         noUnit.setId(PRODUCT_ID);
         noUnit.setUnit("   ");
-        when(productTypeRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(noUnit));
-        when(productionPlanRepository.saveAndFlush(any(ProductionPlan.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_ID, FACTORY)).thenReturn(Optional.of(noUnit));
+        var ledger = org.mockito.Mockito.mock(com.cretas.aims.service.asyncops.AsyncTaskFailureLedger.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(orchestrator, "asyncTaskFailureLedger", ledger);
         givenApprovedOrderWithLines(shortLine(PRODUCT_ID, "单位没填的成品"));
 
         approve();
 
-        ArgumentCaptor<ProductionPlan> captor = ArgumentCaptor.forClass(ProductionPlan.class);
-        verify(productionPlanRepository, times(1)).saveAndFlush(captor.capture());
-        assertThat(captor.getValue().getPlannedUnit())
-                .as("「查不到产品」要炸, 「查到了但没填单位」才轮到 kg 兜底 —— 两件事不能再折叠")
-                .isEqualTo("kg");
+        verify(productionPlanRepository, never()).saveAndFlush(any());
+        ArgumentCaptor<Throwable> issue = ArgumentCaptor.forClass(Throwable.class);
+        verify(ledger).record(eq(SupplyChainOrchestrator.class.getName() + ".createProductionPlanFromSO"),
+                eq(FACTORY), eq(SO_ID + ":ITEM-" + PRODUCT_ID), issue.capture(),
+                org.mockito.ArgumentMatchers.anyString());
+        assertThat(issue.getValue()).hasMessageContaining("未配置").hasMessageNotContaining(PRODUCT_ID);
     }
 
     // ───────────── 判据本身: 三态 ↔ isMaterialLine 布尔视图 等价 ─────────────
