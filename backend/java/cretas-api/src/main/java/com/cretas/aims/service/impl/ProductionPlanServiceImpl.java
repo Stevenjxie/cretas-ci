@@ -2234,6 +2234,227 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     }
 
     /**
+     * 一组销售单来源 (主单、合并单、行级明细所属的订单) 去重后的订单 id, 按 id 升序。
+     * 明细查不到或编号不是数字时不猜: 建 / 改计划时主单 id 总是和明细一起回填, 主单那一把锁已经覆盖。
+     */
+    private java.util.TreeSet<String> sourceOrderIdsOf(String sourceOrderId, java.util.List<String> sourceOrderIds,
+                                                       String sourceOrderItemId) {
+        java.util.TreeSet<String> ids = new java.util.TreeSet<>();
+        if (!isBlank(sourceOrderId)) {
+            ids.add(sourceOrderId);
+        }
+        if (sourceOrderIds != null) {
+            sourceOrderIds.stream().filter(id -> !isBlank(id)).forEach(ids::add);
+        }
+        if (!isBlank(sourceOrderItemId) && salesOrderItemRepository != null) {
+            try {
+                salesOrderItemRepository.findById(Long.parseLong(sourceOrderItemId))
+                        .map(SalesOrderItem::getSalesOrderId)
+                        .filter(id -> !isBlank(id))
+                        .ifPresent(ids::add);
+            } catch (NumberFormatException ignored) {
+                // 编号格式错误: 请求里的由后面的校验给 400, 计划里存量的不拦编辑
+            }
+        }
+        return ids;
+    }
+
+    private java.util.TreeSet<String> sourceOrderIdsOf(ProductionPlan plan) {
+        return sourceOrderIdsOf(plan.getSourceOrderId(), plan.getSourceOrderIds(), plan.getSourceOrderItemId());
+    }
+
+    /**
+     * 按 id 升序逐张锁销售单行 (只锁本厂的: 别厂 / 不存在的 id 读不到行), 返回锁内读到的已提交状态,
+     * 读不到的记为 null。与建计划、合并计划、取消销售单是同一把行锁、同一个顺序。
+     */
+    private java.util.Map<String, String> lockSalesOrdersInIdOrder(String factoryId, java.util.SortedSet<String> ids) {
+        java.util.Map<String, String> statuses = new java.util.LinkedHashMap<>();
+        for (String id : ids) {
+            statuses.put(id, salesOrderRepository.lockStatusForUpdate(id, factoryId).orElse(null));
+        }
+        return statuses;
+    }
+
+    private static boolean salesOrderOpenForProduction(String status) {
+        return "FINANCE_APPROVED".equals(status) || "PROCESSING".equals(status)
+                || "PARTIAL_DELIVERED".equals(status) || "COMPLETED".equals(status);
+    }
+
+    private static boolean salesOrderDead(String status) {
+        return status == null || "CANCELLED".equals(status) || "SHORT_CLOSED".equals(status);
+    }
+
+    private static BusinessException planSourceOrdersChanged() {
+        return new BusinessException(409, "生产计划关联的销售订单刚被其他人修改，请刷新后重试")
+                .withCode("PLAN_SOURCE_ORDER_CHANGED")
+                .withHint("请刷新生产计划后重新操作");
+    }
+
+    /** 锁后从库里重读计划 (单测里没有持久化上下文时跳过); lock 非 null 时同时拿计划行锁。 */
+    private void rereadPlanAfterOrderLocks(ProductionPlan plan, jakarta.persistence.LockModeType lock) {
+        if (entityManager == null) {
+            return;
+        }
+        try {
+            if (lock == null) {
+                entityManager.refresh(plan);
+            } else {
+                entityManager.refresh(plan, lock);
+            }
+        } catch (jakarta.persistence.EntityNotFoundException e) {
+            throw new ResourceNotFoundException("生产计划", "id", plan.getId());
+        }
+    }
+
+    private void assertPlanEditable(ProductionPlan plan) {
+        // M-PREP-1: 草稿态 (PREPARED) 也允许更新, 与 PENDING 相同
+        if (plan.getStatus() != ProductionPlanStatus.PENDING
+                && plan.getStatus() != ProductionPlanStatus.PREPARED) {
+            throw new BusinessException(409, "只能修改待处理或草稿态的生产计划")
+                    .withHint("请刷新生产计划列表查看最新状态");
+        }
+        // Issue #759: 锁定的计划不可编辑
+        if (Boolean.TRUE.equals(plan.getIsLocked())) {
+            throw new BusinessException(409, "生产计划已锁定, 不可编辑")
+                    .withHint("先解锁该计划再尝试修改");
+        }
+    }
+
+    /**
+     * B188 改计划: 先按 id 顺序锁住「计划现在挂着的」和「请求要挂上的」全部销售单, 再锁计划行并从库里重读。
+     * 顺序 销售单 → 生产计划, 与取消销售单 ({@code ApprovedSalesOrderCancellation}: 先锁销售单再锁 / 取消计划) 一致。
+     *
+     * <p>为什么旧单也要锁: 取消旧单的事务已经读到「本计划挂在我名下」并在等计划行锁时, 这边把计划改挂到别的单并提交,
+     * 取消就会把已经属于别的订单的计划一起取消。为什么要重读计划: 等销售单锁的时候取消可能已经把本计划置为已取消,
+     * 计划没有版本列, 拿锁前读进来的旧对象整行写回会把「已取消」盖回「待处理」。
+     *
+     * @return 锁住的全部订单 id → 锁内状态 (读不到为 null)
+     */
+    private java.util.Map<String, String> lockSalesOrdersThenPlanForUpdate(String factoryId, ProductionPlan plan,
+                                                                          CreateProductionPlanRequest request) {
+        java.util.TreeSet<String> ids = sourceOrderIdsOf(plan);
+        ids.addAll(sourceOrderIdsOf(request.getSourceOrderId(), request.getSourceOrderIds(),
+                request.getSourceOrderItemId()));
+        java.util.Map<String, String> statuses = lockSalesOrdersInIdOrder(factoryId, ids);
+        rereadPlanAfterOrderLocks(plan, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (!factoryId.equals(plan.getFactoryId())) {
+            throw new BusinessException(403, "无权操作该生产计划")
+                    .withHint("当前生产计划不属于该工厂, 无法操作");
+        }
+        assertPlanEditable(plan);
+        if (!ids.containsAll(sourceOrderIdsOf(plan))) {
+            // 等锁期间计划被改挂到一张这次没锁的销售单: 不带着不完整的锁往下写
+            throw planSourceOrdersChanged();
+        }
+        return statuses;
+    }
+
+    /**
+     * 改计划时<b>新挂上</b>的销售单 (改之前不在计划上的) 必须是本厂存在且没有取消 / 短交结案的单。
+     * 计划原来就挂着的单只加锁不拦状态: 销售单取消后留下的手工计划仍要能编辑 (改数量、改挂别的单)。
+     * 主单是否过财审仍由 {@link #validateAndEnrichSalesOrderSource} 判定, 这里补的是它不看的合并单列表。
+     */
+    private void assertNewlyLinkedOrdersLive(String factoryId, ProductionPlan plan,
+                                             java.util.Set<String> linkedBefore, CreateProductionPlanRequest request,
+                                             java.util.Map<String, String> lockedStatuses) {
+        // 改完之后的主单: 请求给了就是请求的 (行级明细已由上面的校验回填成订单 id), 否则还是计划原来的
+        String primaryAfter = !isBlank(request.getSourceOrderId())
+                ? request.getSourceOrderId() : plan.getSourceOrderId();
+        for (String id : sourceOrderIdsOf(request.getSourceOrderId(), request.getSourceOrderIds(),
+                request.getSourceOrderItemId())) {
+            if (linkedBefore.contains(id)) {
+                continue;
+            }
+            // 不在锁表里 = 校验过程中才回填出来的 id, 没有锁内状态可信 ⇒ 当作读不到拦下
+            if (salesOrderDead(lockedStatuses.get(id))) {
+                throw new BusinessException(409, "销售订单 " + id + " 已取消、已结案或不存在，不能关联到生产计划")
+                        .withCode("PLAN_SOURCE_ORDER_NOT_LIVE")
+                        .withHint("请刷新销售订单后重新选择有效订单")
+                        .withHintTarget("sourceOrderIds");
+            }
+            // M1: 新并进来的额外单与新建走同一道准入 (财审 / 行范围 / 来源类型 / 归属合同)。
+            // 主单由 validateAndEnrichSalesOrderSource 负责。
+            if (!id.equals(primaryAfter)) {
+                assertExtraSourceOrderAllowedOnUpdate(factoryId, plan, request, id);
+            }
+        }
+    }
+
+    /**
+     * H1: 修改请求没有明确给 sourceType 时沿用计划原来的来源 (见 {@link CreateProductionPlanRequest#isSourceTypeExplicit})。
+     *
+     * @return true = 请求完全没碰销售来源 (类型没给, 订单 / 明细 / 合并单也都没给) ⇒ 来源原样保留, 不需要重新校验来源
+     */
+    private boolean keepPlanSourceWhenUpdateOmitsIt(ProductionPlan plan, CreateProductionPlanRequest request) {
+        if (request.isSourceTypeExplicit() && request.getSourceType() != null) {
+            return false;
+        }
+        if (plan.getSourceType() != null) {
+            request.setSourceType(plan.getSourceType());
+        }
+        boolean namesPrimary = !isBlank(request.getSourceOrderId()) || !isBlank(request.getSourceOrderItemId());
+        if (!namesPrimary && request.getSourceOrderIds() == null) {
+            return true;
+        }
+        if (!namesPrimary) {
+            // 只动了合并单列表: 主单 / 明细沿用计划的, 让客户订单来源照常过主单校验
+            request.setSourceOrderId(plan.getSourceOrderId());
+            request.setSourceOrderItemId(plan.getSourceOrderItemId());
+        }
+        return false;
+    }
+
+    private void assertPrimaryOrderPreservesOwnership(ProductionPlan plan, CreateProductionPlanRequest request) {
+        if (plan.getSourceType() != PlanSourceType.CUSTOMER_ORDER
+                || request.getSourceType() != PlanSourceType.CUSTOMER_ORDER
+                || isBlank(plan.getSourceOrderId())) {
+            return;
+        }
+        boolean primaryChanged = !Objects.equals(plan.getSourceOrderId(), request.getSourceOrderId())
+                || (request.getSourceOrderItemId() != null
+                    && !Objects.equals(plan.getSourceOrderItemId(), request.getSourceOrderItemId()));
+        if (primaryChanged && (!Objects.equals(plan.getCustomerId(), request.getCustomerId())
+                || plan.getProcessingMode() != request.getProcessingMode()
+                || plan.getMaterialSupplyMode() != request.getMaterialSupplyMode()
+                || plan.getOutputOwnership() != request.getOutputOwnership())) {
+            throw new BusinessException(409, "新主销售订单的客户或归属合同与生产计划不一致")
+                    .withCode("PLAN_PRIMARY_ORDER_OWNERSHIP_MISMATCH")
+                    .withHint("请取消原生产计划，再按新销售订单创建计划")
+                    .withHintTarget("sourceOrderId");
+        }
+    }
+
+    /**
+     * B188 复制计划: 新计划会挂到源计划的全部销售单上, 等同对这些单新建一张计划 ⇒ 先按 id 顺序锁住它们,
+     * 锁内状态不合格就不复制。取消先提交 → 这里读到 CANCELLED 被拦; 复制先提交 → 取消随后看得见新计划。
+     * 客户订单来源与新建同一道财审闸 (FINANCE_APPROVED 及其后续态); 其它来源只拦取消 / 短交结案 / 读不到。
+     */
+    private void lockAndCheckSalesOrdersForCopy(String factoryId, ProductionPlan source) {
+        java.util.TreeSet<String> ids = sourceOrderIdsOf(source);
+        java.util.Map<String, String> statuses = lockSalesOrdersInIdOrder(factoryId, ids);
+        // 等锁期间源计划可能被改挂 / 取消: 重读后以库里的为准, 改挂到没锁的单就让用户重试
+        rereadPlanAfterOrderLocks(source, null);
+        if (!factoryId.equals(source.getFactoryId())) {
+            throw new BusinessException(403, "无权操作该生产计划")
+                    .withHint("当前生产计划不属于该工厂, 无法复制");
+        }
+        java.util.TreeSet<String> current = sourceOrderIdsOf(source);
+        if (!ids.containsAll(current)) {
+            throw planSourceOrdersChanged();
+        }
+        boolean customerOrder = source.getSourceType() == PlanSourceType.CUSTOMER_ORDER;
+        for (String id : current) {
+            String status = statuses.get(id);
+            boolean ok = customerOrder ? salesOrderOpenForProduction(status) : !salesOrderDead(status);
+            if (!ok) {
+                throw new BusinessException(409, "销售订单 " + id + " 已取消、已结案、未通过财务审核或不存在，不能复制这张生产计划")
+                        .withCode("PLAN_SOURCE_ORDER_NOT_LIVE")
+                        .withHint("请刷新销售订单确认状态; 订单已不再生产时请改用手工新建计划");
+            }
+        }
+    }
+
+    /**
      * 锁住销售单行并返回已提交的最新状态 (手工建计划 / 合并计划读状态前必须先走这里)。
      * 锁顺序: 销售单 → 生产计划 → 日调度计划, 与取消订单 (先锁销售单再取消计划) 和插单
      * ({@link com.cretas.aims.service.scheduling.ProductionPlanScheduleLock}, 计划 → 日调度计划) 一致;
@@ -2317,20 +2538,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             for (int i = 1; i < deduped.size(); i++) {
                 String extraSoId = deduped.get(i);
                 if (extraSoId == null || extraSoId.isBlank()) continue;
-                SalesOrder so = salesOrderRepository.findById(extraSoId)
-                        .orElseThrow(() -> new BusinessException(404,
-                                "追加的销售订单不存在: " + extraSoId)
-                                .withHint("请刷新销售订单列表后重新选择")
-                                .withHintTarget("sourceOrderIds"));
-                if (!factoryId.equals(so.getFactoryId())) {
-                    throw new BusinessException(403,
-                            "追加的销售订单不属于该工厂: " + extraSoId)
-                            .withHint("只能合并本工厂的销售订单")
-                            .withHintTarget("sourceOrderIds");
-                }
-                BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
-                assertSalesOrderFinanceApproved(so, "sourceOrderIds", lockSalesOrderStatus(so));
-                assertCompatibleOwnershipContract(plan, so, extraSoId);
+                assertExtraSourceOrderAllowed(factoryId, plan, extraSoId);
             }
         }
 
@@ -2338,7 +2546,70 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         log.debug("SP5 normalizeSourceOrderIds: planId={}, sourceOrderIds={}", plan.getId(), deduped);
     }
 
-    private void assertCompatibleOwnershipContract(ProductionPlan plan,
+    /**
+     * 合并进计划的额外销售单 (主单以外) 的准入: 本厂存在、调用人行范围内、已过财审 (锁内状态)、
+     * 计划来源是客户订单、客户与加工 / 供料合同和计划一致。修改走 {@link #assertExtraSourceOrderAllowedOnUpdate},
+     * 两边共用同一组检查 —— 修改时新挂上的单不能比新建宽 (B188 M1)。
+     * 调用前销售单行锁应已按 id 顺序拿到; 这里再锁同一行是重入。
+     */
+    private void assertExtraSourceOrderAllowed(String factoryId, ProductionPlan plan, String extraSoId) {
+        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, plan.getSourceType(), extraSoId);
+        assertCompatibleOwnershipContract(plan.getCustomerId(), plan.getProcessingMode(),
+                plan.getMaterialSupplyMode(), plan.getOutputOwnership(), so, extraSoId);
+    }
+
+    /**
+     * 修改计划时新并进来的额外销售单: 与新建同一道准入, 归属合同要同时对上两份 ——
+     * <ol>
+     *   <li>请求经 {@link #validateAndEnrichSalesOrderSource} 回填出来的合同 (新建同样的输入会冻结进计划的那一份,
+     *       即改完之后主单的客户 / 加工 / 供料合同);</li>
+     *   <li>计划已经冻结的客户与归属快照 (修改不重写它)。</li>
+     * </ol>
+     * 只比第 2 份会比新建宽: 主单改挂到另一位客户的订单时, 仍能并入与旧快照一致、与新主单不一致的单。
+     */
+    private void assertExtraSourceOrderAllowedOnUpdate(String factoryId, ProductionPlan plan,
+                                                       CreateProductionPlanRequest request, String extraSoId) {
+        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, request.getSourceType(), extraSoId);
+        assertCompatibleOwnershipContract(request.getCustomerId(), request.getProcessingMode(),
+                request.getMaterialSupplyMode(), request.getOutputOwnership(), so, extraSoId);
+        assertCompatibleOwnershipContract(plan.getCustomerId(), plan.getProcessingMode(),
+                plan.getMaterialSupplyMode(), plan.getOutputOwnership(), so, extraSoId);
+    }
+
+    /**
+     * 额外销售单与合同无关的准入: 本厂存在、调用人行范围内、已过财审 (锁内状态)、计划来源是客户订单。
+     * 非客户订单来源 (手工 / 安全库存等) 的计划没有客户与加工 / 供料合同 (客户为空、产出归公司),
+     * 任何销售单都对不上, 新建一直是拒绝的; 这里单独给出原因, 不让人误以为是两张单的客户不一致。
+     */
+    private SalesOrder requireMergeableExtraSourceOrder(String factoryId, PlanSourceType planSourceType,
+                                                        String extraSoId) {
+        SalesOrder so = salesOrderRepository.findById(extraSoId)
+                .orElseThrow(() -> new BusinessException(404,
+                        "追加的销售订单不存在: " + extraSoId)
+                        .withHint("请刷新销售订单列表后重新选择")
+                        .withHintTarget("sourceOrderIds"));
+        if (!factoryId.equals(so.getFactoryId())) {
+            throw new BusinessException(403,
+                    "追加的销售订单不属于该工厂: " + extraSoId)
+                    .withHint("只能合并本工厂的销售订单")
+                    .withHintTarget("sourceOrderIds");
+        }
+        BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
+        assertSalesOrderFinanceApproved(so, "sourceOrderIds", lockSalesOrderStatus(so));
+        if (planSourceType != PlanSourceType.CUSTOMER_ORDER) {
+            throw new BusinessException(409,
+                    "只有来源为客户订单的生产计划才能合并多张销售订单: " + extraSoId)
+                    .withCode("MERGED_SALES_ORDERS_REQUIRE_CUSTOMER_ORDER_PLAN")
+                    .withHint("请把计划来源改为客户订单并选定主销售订单, 或去掉额外合并的销售订单")
+                    .withHintTarget("sourceOrderIds");
+        }
+        return so;
+    }
+
+    private void assertCompatibleOwnershipContract(String planCustomerId,
+                                                   SalesProcessingMode planProcessingMode,
+                                                   MaterialSupplyMode planMaterialSupplyMode,
+                                                   InventoryOwnership planOutputOwnership,
                                                    SalesOrder salesOrder,
                                                    String salesOrderId) {
         InventoryOwnership extraOutputOwnership = salesOrder.getProcessingMode() == null
@@ -2346,10 +2617,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 : salesOrder.getProcessingMode() == SalesProcessingMode.TOLL_PROCESSING
                         ? InventoryOwnership.CUSTOMER_OWNED
                         : InventoryOwnership.COMPANY_OWNED;
-        boolean compatible = Objects.equals(plan.getCustomerId(), salesOrder.getCustomerId())
-                && plan.getProcessingMode() == salesOrder.getProcessingMode()
-                && plan.getMaterialSupplyMode() == salesOrder.getMaterialSupplyMode()
-                && plan.getOutputOwnership() == extraOutputOwnership;
+        boolean compatible = Objects.equals(planCustomerId, salesOrder.getCustomerId())
+                && planProcessingMode == salesOrder.getProcessingMode()
+                && planMaterialSupplyMode == salesOrder.getMaterialSupplyMode()
+                && planOutputOwnership == extraOutputOwnership;
         if (!compatible) {
             throw new BusinessException(409,
                     "合并生产计划中的销售订单客户或加工/供料合同不一致: " + salesOrderId)
@@ -3037,21 +3308,20 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHint("当前生产计划不属于该工厂, 无法操作");
         }
 
-        // M-PREP-1: 草稿态 (PREPARED) 也允许更新, 与 PENDING 相同
-        if (plan.getStatus() != ProductionPlanStatus.PENDING
-                && plan.getStatus() != ProductionPlanStatus.PREPARED) {
-            throw new BusinessException(409, "只能修改待处理或草稿态的生产计划")
-                    .withHint("请刷新生产计划列表查看最新状态");
-        }
+        // 拿锁前先按读到的状态拦一次 (不为注定失败的请求去排销售单的锁); 锁后还会按库里的真值再拦一次
+        assertPlanEditable(plan);
 
-        // Issue #759: 锁定的计划不可编辑
-        if (Boolean.TRUE.equals(plan.getIsLocked())) {
-            throw new BusinessException(409, "生产计划已锁定, 不可编辑")
-                    .withHint("先解锁该计划再尝试修改");
+        // B188: 销售单 (旧 + 新, 按 id) → 计划行, 锁后重读计划
+        java.util.Map<String, String> lockedOrderStatuses = lockSalesOrdersThenPlanForUpdate(factoryId, plan, request);
+        java.util.Set<String> linkedBefore = sourceOrderIdsOf(plan);
+        // H1: 没明确给来源类型 ⇒ 沿用计划的 (默认值 MANUAL 不能把客户订单计划改成手工计划)
+        boolean sourceUntouched = keepPlanSourceWhenUpdateOmitsIt(plan, request);
+        if (!sourceUntouched) {
+            // P0-12: 校验销售订单来源 + 回填客户名
+            validateAndEnrichSalesOrderSource(factoryId, request);
+            assertNewlyLinkedOrdersLive(factoryId, plan, linkedBefore, request, lockedOrderStatuses);
+            assertPrimaryOrderPreservesOwnership(plan, request);
         }
-
-        // P0-12: 校验销售订单来源 + 回填客户名
-        validateAndEnrichSalesOrderSource(factoryId, request);
 
         boolean productChanged = request.getProductTypeId() != null
                 && !request.getProductTypeId().equals(plan.getProductTypeId());
@@ -3199,6 +3469,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHint("当前生产计划不属于该工厂, 无法复制");
         }
 
+        lockAndCheckSalesOrdersForCopy(factoryId, source);
         ProductionPlan newPlan = new ProductionPlan();
         newPlan.setId(UUID.randomUUID().toString());
         newPlan.setFactoryId(factoryId);
