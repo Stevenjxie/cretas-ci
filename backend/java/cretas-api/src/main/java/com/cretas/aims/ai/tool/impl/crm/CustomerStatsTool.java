@@ -105,7 +105,7 @@ public class CustomerStatsTool extends AbstractBusinessTool {
             // (CustomerController#getCustomerStatistics) — balances only for whole-factory AR/AP scope,
             // ledger (pendingCollection/receivedAmount) only when canViewCounterpartyLedger. ⛔ never the raw map.
             Map<String, Object> customerStats = customerService.getCustomerStatistics(factoryId, customerId);
-            var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+            var access = ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
             var projected = CounterpartyStatisticsResponse.Customer.from(customerStats, access,
                     ArApAmountAccess.canViewCounterpartyLedger(access, counterpartyRowScope));
             result.put("customerId", customerId);
@@ -119,7 +119,7 @@ public class CustomerStatsTool extends AbstractBusinessTool {
             // the factory-wide balance totals only for whole-factory AR/AP scope, omitted otherwise.
             Map<String, Object> overallStats = customerService.getOverallCustomerStatistics(factoryId);
             result.put("overallStatistics", CounterpartyStatisticsResponse.customerOverall(overallStats,
-                    ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)));
+                    ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId)));
             result.put("type", "OVERALL");
 
             if (includeRatingDistribution) {

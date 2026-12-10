@@ -74,7 +74,7 @@ public class SupplierActiveTool extends AbstractBusinessTool {
 
         Integer limit = getInteger(params, "limit", 50);
 
-        List<SupplierDTO> activeSuppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        List<SupplierDTO> activeSuppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         // 应用数量限制
         if (activeSuppliers != null && activeSuppliers.size() > limit) {

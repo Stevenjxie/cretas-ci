@@ -89,7 +89,7 @@ public class CustomerCreateTool extends AbstractBusinessTool {
         request.setType(getString(params, "type"));
 
         Long userId = getLong(context, "userId");
-        CustomerDTO customer = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRow(customerService.createCustomer(factoryId, request, userId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        CustomerDTO customer = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRow(customerService.createCustomer(factoryId, request, userId), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("customer", customer);

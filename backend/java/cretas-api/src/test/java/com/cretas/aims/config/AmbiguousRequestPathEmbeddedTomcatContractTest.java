@@ -13,6 +13,7 @@ import com.cretas.aims.controller.CustomerCreditController;
 import com.cretas.aims.controller.FactoryBlueprintController;
 import com.cretas.aims.controller.ProductCostVarianceConfigController;
 import com.cretas.aims.controller.UserCountController;
+import com.cretas.aims.dto.customer.CreditStatusDTO;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.DataScope;
 import com.cretas.aims.exception.GlobalExceptionHandler;
@@ -432,13 +433,16 @@ class AmbiguousRequestPathEmbeddedTomcatContractTest {
     @Test
     @DisplayName("encoded values real clients send still reach the controller, decoded")
     void legalEncodedValuesStillWork() throws IOException {
+        String decodedCustomerId = "A;b c+%中";
         when(arApAmountAccess.canViewCounterpartyBalance("F001")).thenReturn(true);
+        when(creditCheckService.checkCreditAvailable("F001", decodedCustomerId, BigDecimal.ZERO))
+                .thenReturn(CreditStatusDTO.builder().customerId(decodedCustomerId).customerName("Encoded customer").build());
         // %3B reaches Java as %3B only through a raw-passing vhost; see the filter's javadoc.
         Outcome encodedId = probe("/api/mobile/F001/customers/A%3Bb%20c%2B%25%E4%B8%AD/credit-status",
                 factoryToken, creditCheckService, "checkCreditAvailable");
         assertThat(encodedId.response().status()).isEqualTo(200);
         assertThat(encodedId.ran()).isTrue();
-        verify(creditCheckService).checkCreditAvailable("F001", "A;b c+%中", BigDecimal.ZERO);
+        verify(creditCheckService).checkCreditAvailable("F001", decodedCustomerId, BigDecimal.ZERO);
 
         Outcome encodedQuery = probe("/api/platform/blueprints?industryType=%70;%E9%A3%9F%E5%93%81",
                 platformToken, blueprintService, "getBlueprintsByIndustryType");

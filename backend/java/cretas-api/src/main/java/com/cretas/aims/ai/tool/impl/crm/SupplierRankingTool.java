@@ -113,7 +113,7 @@ public class SupplierRankingTool extends AbstractBusinessTool {
         Boolean includeRatingDistribution = getBoolean(params, "includeRatingDistribution", false);
 
         // 获取所有活跃供应商
-        List<SupplierDTO> suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        List<SupplierDTO> suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         if (suppliers == null) {
             suppliers = Collections.emptyList();

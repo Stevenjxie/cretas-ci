@@ -112,10 +112,10 @@ public class SupplierByCategoryTool extends AbstractBusinessTool {
 
         List<SupplierDTO> suppliers;
         if (category != null && !category.trim().isEmpty()) {
-            suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getSuppliersByMaterialType(factoryId, category), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+            suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getSuppliersByMaterialType(factoryId, category), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
         } else {
             // 如果未指定类别，返回所有活跃供应商
-            suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+            suppliers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(supplierService.getActiveSuppliers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
             Map<String, Object> result = new HashMap<>();
             result.put("suppliers", suppliers != null ? suppliers : Collections.emptyList());
             result.put("count", suppliers != null ? suppliers.size() : 0);

@@ -93,7 +93,7 @@ public class SupplierCreateTool extends AbstractBusinessTool {
         request.setSuppliedMaterials(getString(params, "suppliedMaterials"));
 
         Long userId = getLong(context, "userId");
-        SupplierDTO supplier = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRow(supplierService.createSupplier(factoryId, request, userId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        SupplierDTO supplier = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRow(supplierService.createSupplier(factoryId, request, userId), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         Map<String, Object> result = new HashMap<>();
         result.put("supplier", supplier);

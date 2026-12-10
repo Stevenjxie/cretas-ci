@@ -80,9 +80,6 @@ class CustomerAssignedSalesUserAccessContractTest {
     private static final String BASE = "/api/mobile/" + FACTORY;
     private static final List<String> CUSTOMER_HIDDEN =
             List.of("creditLimit", "currentBalance", "creditStatus", "totalSales", "averageOrderValue");
-    /** Not {@code @PriceSensitive}: only the AR/AP decision can hide them, so platform accounts must see them. */
-    private static final List<String> CUSTOMER_UNPRICED =
-            List.of("creditLimit", "creditStatus", "totalSales", "averageOrderValue");
     private static final long NEW_SALES = 7L;
     private static final long OTHER_FACTORY_USER = 8L;
     private static final long INACTIVE_USER = 9L;
@@ -212,13 +209,15 @@ class CustomerAssignedSalesUserAccessContractTest {
     // ------------------------------------------------------------------ POST: positives
 
     @Test
-    void wholeFactorySalesFinanceAndPlatformReassignAndSeeEveryField() throws Exception {
+    void reassignShowsAmountsToWholeFactorySalesAndFinanceAndMasksPlatform() throws Exception {
         for (AuthenticatedActor actor : List.of(sales, finance)) {
             JsonNode row = okData(change("C1", NEW_SALES, actor));
             assertThat(row.path("assignedSalesUserId").asLong()).as(actor.role()).isEqualTo(NEW_SALES);
             assertShown(row, CUSTOMER_HIDDEN, actor.role());
         }
-        assertShown(okData(change("C1", NEW_SALES, platform)), CUSTOMER_UNPRICED, "platform");
+        JsonNode platformRow = okData(change("C1", NEW_SALES, platform));
+        assertThat(platformRow.path("assignedSalesUserId").asLong()).as("platform").isEqualTo(NEW_SALES);
+        assertHidden(platformRow, CUSTOMER_HIDDEN, "platform");
     }
 
     // ------------------------------------------------------------------ GET history

@@ -352,7 +352,7 @@ public class RawMaterialTypeController {
         List<SupplierDTO> suppliers = supplierService.getSuppliersByMaterialTypeId(factoryId, id);
         // SEC-COUNTERPARTY-FIELDS-1202: same supplier projection as /suppliers (credit/amount/bank/tax).
         return ApiResponse.success(com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.supplierRows(
-                suppliers, com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)));
+                suppliers, com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId)));
     }
 
     // ==================== T159-B-codegen: 编码预览 + 多字段建议 ====================

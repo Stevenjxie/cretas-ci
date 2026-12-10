@@ -79,7 +79,7 @@ public class CustomerActiveTool extends AbstractBusinessTool {
 
         Integer limit = getInteger(params, "limit", 50);
 
-        List<CustomerDTO> activeCustomers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customerService.getActiveCustomers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId));
+        List<CustomerDTO> activeCustomers = com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse.customerRows(customerService.getActiveCustomers(factoryId), com.cretas.aims.security.ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId));
 
         // 应用数量限制
         if (activeCustomers != null && activeCustomers.size() > limit) {

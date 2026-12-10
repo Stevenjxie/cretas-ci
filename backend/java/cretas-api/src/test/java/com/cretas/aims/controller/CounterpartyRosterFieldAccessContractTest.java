@@ -120,7 +120,7 @@ class CounterpartyRosterFieldAccessContractTest {
             List.of("creditLimit", "currentBalance", "totalAmount", "bankName", "bankAccount", "taxNumber");
     private static final List<String> CUSTOMER_HIDDEN =
             List.of("creditLimit", "currentBalance", "creditStatus", "totalSales", "averageOrderValue");
-    /** Not {@code @PriceSensitive}: only the AR/AP decision can hide them, so platform accounts must see them. */
+    /** Fields whose visibility must also be controlled by the counterparty projection. */
     private static final List<String> SUPPLIER_UNPRICED = List.of("creditLimit", "bankName", "bankAccount", "taxNumber");
     private static final List<String> CUSTOMER_UNPRICED =
             List.of("creditLimit", "creditStatus", "totalSales", "averageOrderValue");
@@ -268,18 +268,18 @@ class CounterpartyRosterFieldAccessContractTest {
     // ------------------------------------------------------------------ positives (review P3-4)
 
     @Test
-    void wholeFactorySalesFinanceProcurementAndPlatformSeeEveryField() throws Exception {
+    void factoryRolesSeeFieldsAndPlatformHasCounterpartyAmountsMasked() throws Exception {
         for (String url : SUPPLIER_READS) {
             for (AuthenticatedActor actor : List.of(sales, finance, procurement)) {
                 assertShown(only(call(url, actor), "供应商乙"), SUPPLIER_HIDDEN, url + " " + actor.role());
             }
-            assertShown(only(call(url, platform), "供应商乙"), SUPPLIER_UNPRICED, url + " platform");
+            assertHidden(only(call(url, platform), "供应商乙"), SUPPLIER_UNPRICED, url + " platform");
         }
         for (String url : CUSTOMER_READS) {
             for (AuthenticatedActor actor : List.of(sales, finance)) {
                 assertShown(only(call(url, actor), "客户甲"), CUSTOMER_HIDDEN, url + " " + actor.role());
             }
-            assertShown(only(call(url, platform), "客户甲"), CUSTOMER_UNPRICED, url + " platform");
+            assertHidden(only(call(url, platform), "客户甲"), CUSTOMER_UNPRICED, url + " platform");
         }
     }
 
