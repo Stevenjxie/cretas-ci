@@ -848,5 +848,18 @@
   "warehouse.inventory_query_index.label_ddd5c23f7b9e": "Finished product inventory",
   "warehouse.inventory_query_index.label_fdb1ec4c51a0": "Inventory by warehouse",
   "warehouse.stocktake_query_index.label_811dcca36db1": "Semi-finished product stocktake",
-  "warehouse.stocktake_query_index.label_be6be5e37311": "Stocktaking and opening inventory"
+  "warehouse.stocktake_query_index.label_be6be5e37311": "Stocktaking and opening inventory",
+  "warehouse.ledger.warehouse": "Warehouse",
+  "warehouse.ledger.wholeFactory": "Entire factory",
+  "warehouse.ledger.warehouseOption": "{name} ({code})",
+  "warehouse.ledger.warehouseOptionsFailed": "Could not load warehouses. You can still query the ledger for the entire factory.",
+  "warehouse.ledger.amountUnavailable": "No amount can be calculated for this warehouse yet",
+  "warehouse.ledger.priceUnavailable": "No unit price can be calculated for this warehouse yet",
+  "warehouse.ledger.sampleConsumption": "Sampling consumption",
+  "warehouse.ledger.stale": "Slow-moving stock",
+  "warehouse.ledger.restock": "Replenishment recommendation",
+  "warehouse.ledger.stockPolicy": "The warehouse opening balance is reconstructed from its batches and stock movements. It may differ from the factory-wide month-end snapshot. Stock is flagged as slow-moving when available quantity is above 0 and the last valid outbound movement was at least {days} days ago. The recommended replenishment quantity is safety stock minus available stock and transfers already sent to this warehouse and still awaiting receipt. Replenishment is recommended only if the result is above 0.",
+  "warehouse.ledger.noOutbound": "No valid outbound movement on record",
+  "warehouse.ledger.noSafetyStock": "Safety stock is not configured",
+  "warehouse.ledger.noRestock": "No replenishment needed"
 }

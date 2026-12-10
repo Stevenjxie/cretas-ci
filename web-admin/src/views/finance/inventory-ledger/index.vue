@@ -28,6 +28,9 @@ import type { CsTableColumn } from '@/types/csTable';
 import { maskedAmount } from '../financeDisplay';
 import { get } from '@/api/request';
 import request from '@/api/request';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
 
 // ============================================================
 // Types — mirror InventoryLedgerLineDTO (camelCase, backend truth)
@@ -98,20 +101,27 @@ const ALL_MATERIALS = '__ALL__';
 const materialTypeId = ref('');
 const ALL_WAREHOUSES = '__ALL_WAREHOUSES__';
 const warehouseId = ref(ALL_WAREHOUSES);
-const loadedWarehouse = ref<{ id: string; label: string }>();
+const loadedWarehouse = ref<WarehouseOption>();
 interface WarehouseOption { id: string; name: string; code: string }
-const warehouseItems = ref([{ value: ALL_WAREHOUSES, label: '全厂' }]);
+const warehouseOptions = ref<WarehouseOption[]>([]);
+const warehouseItems = computed(() => [
+  { value: ALL_WAREHOUSES, label: t('warehouse.ledger.wholeFactory') },
+  ...warehouseOptions.value.map(({ id, name, code }) => ({
+    value: id,
+    label: t('warehouse.ledger.warehouseOption', { name, code }),
+  })),
+]);
 const warehouseLoadError = ref(false);
 
 async function loadWarehouseOptions() {
   if (!factoryId.value) return;
   try {
     const res = await get<WarehouseOption[]>(`/${factoryId.value}/factory/warehouses`, { _silent: true } as never);
-    if (!res.success || !Array.isArray(res.data)) throw new Error('仓库选项加载失败');
-    warehouseItems.value = [
-      { value: ALL_WAREHOUSES, label: '全厂' },
-      ...res.data.map(({ id, name, code }) => ({ value: id, label: `${name}（${code}）` })),
-    ];
+    if (!res.success || !Array.isArray(res.data)) {
+      warehouseLoadError.value = true;
+      return;
+    }
+    warehouseOptions.value = res.data;
   } catch {
     warehouseLoadError.value = true;
   }
@@ -169,9 +179,9 @@ function fmtPrice(v: number | null): string {
 
 const isMasked = (v: number | null | undefined) => v === null || v === undefined;
 const amountTip = computed(() => loadedWarehouse.value && canViewPrice.value
-  ? '当前仓库暂无可核算的金额' : '需要财务权限查看金额');
+  ? t('warehouse.ledger.amountUnavailable') : '需要财务权限查看金额');
 const priceTip = computed(() => loadedWarehouse.value && canViewPrice.value
-  ? '当前仓库暂无可核算的单价' : '需要财务权限查看单价');
+  ? t('warehouse.ledger.priceUnavailable') : '需要财务权限查看单价');
 
 // ============================================================
 // Data load
@@ -196,7 +206,7 @@ async function loadData() {
     const [startDate, endDate] = dateRange.value!;
     const params = ledgerParams(startDate, endDate);
     const selectedWarehouse = params.warehouseId
-      ? warehouseItems.value.find((entry) => entry.value === params.warehouseId)
+      ? warehouseOptions.value.find((entry) => entry.id === params.warehouseId)
       : undefined;
 
     const res = await get<InventoryLedgerDTO>(
@@ -204,7 +214,7 @@ async function loadData() {
       { params }
     );
     if (res.success && res.data) {
-      loadedWarehouse.value = selectedWarehouse && { id: selectedWarehouse.value, label: selectedWarehouse.label };
+      loadedWarehouse.value = selectedWarehouse;
       tableData.value = res.data.lines ?? [];
       ledgerPeriod.value = {
         startDate: res.data.startDate,
@@ -311,11 +321,11 @@ const columns = computed<CsTableColumn<InventoryLedgerLineDTO>[]>(() => {
   const scoped = [...baseColumns];
   if (tableData.value.some((row) => row.sampleConsumptionQty != null)) {
     scoped.splice(scoped.findIndex((column) => column.id === 'closingQty'), 0,
-      { id: 'sampleConsumptionQty', header: '抽样消耗', meta: { class: R } });
+      { id: 'sampleConsumptionQty', header: t('warehouse.ledger.sampleConsumption'), meta: { class: R } });
   }
   return [...scoped,
-    { id: 'stale', header: '呆滞' },
-    { id: 'restock', header: '补货建议', meta: { class: R } },
+    { id: 'stale', header: t('warehouse.ledger.stale') },
+    { id: 'restock', header: t('warehouse.ledger.restock'), meta: { class: R } },
   ];
 });
 const staleDays = computed(() => tableData.value.find((row) => row.warehouseStock)?.warehouseStock?.staleDays);
@@ -327,7 +337,7 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
       <header class="cs-card-head">
         <h2>进销存台账</h2>
         <span v-if="periodLabel" class="period" data-testid="ledger-period">{{ periodLabel }}</span>
-        <span v-if="loadedWarehouse" class="muted" data-testid="ledger-loaded-warehouse">{{ loadedWarehouse.label }}</span>
+        <span v-if="loadedWarehouse" class="muted" data-testid="ledger-loaded-warehouse">{{ t('warehouse.ledger.warehouseOption', { name: loadedWarehouse.name, code: loadedWarehouse.code }) }}</span>
       </header>
       <UAlert v-if="ledgerError" color="error" :title="ledgerError" data-testid="ledger-error" />
 
@@ -352,7 +362,7 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
             @update:model-value="materialTypeId = String($event ?? '')"
           />
         </UFormField>
-        <UFormField label="仓库" orientation="horizontal">
+        <UFormField :label="t('warehouse.ledger.warehouse')" orientation="horizontal">
           <USelectMenu v-model="warehouseId" value-key="value" :items="warehouseItems"
             class="w-56" data-testid="ledger-warehouse" />
         </UFormField>
@@ -362,11 +372,9 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
       </div>
 
       <UAlert v-if="warehouseLoadError" color="warning" variant="soft" class="mx-5 mb-3"
-        title="仓库选项加载失败，仍可查询全厂台账" />
+        :title="t('warehouse.ledger.warehouseOptionsFailed')" />
       <p v-if="loadedWarehouse && staleDays !== undefined" class="muted mx-5 mb-3">
-        分仓期初按本仓批次和流水回推。与全厂月结快照可能有差额。
-        呆滞按当前库存判断。可用量大于 0 且最近有效出库距今至少 {{ staleDays }} 天时标记。
-        补货量为安全库存减可用量及已发往本仓的未收调拨量，结果大于 0 时才建议补货。
+        {{ t('warehouse.ledger.stockPolicy', { days: staleDays }) }}
       </p>
 
       <UAlert
@@ -390,17 +398,17 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
           </template>
           <template #stale-cell="{ row }">
             <span :title="row.original.warehouseStock?.lastOutboundDate ?? undefined">
-              {{ row.original.warehouseStock?.stale === true ? '呆滞'
-                : row.original.warehouseStock?.stale === false ? '—' : '无有效出库记录' }}
+              {{ row.original.warehouseStock?.stale === true ? t('warehouse.ledger.stale')
+                : row.original.warehouseStock?.stale === false ? '—' : t('warehouse.ledger.noOutbound') }}
             </span>
           </template>
           <template #restock-cell="{ row }">
             <template v-if="row.original.warehouseStock">
-              <span v-if="row.original.warehouseStock.safetyStock == null">未配置安全库存</span>
+              <span v-if="row.original.warehouseStock.safetyStock == null">{{ t('warehouse.ledger.noSafetyStock') }}</span>
               <span v-else-if="(row.original.warehouseStock.suggestedRestockQty ?? 0) > 0" class="num">
                 {{ fmtQty(row.original.warehouseStock.suggestedRestockQty) }}
               </span>
-              <span v-else>无需补货</span>
+              <span v-else>{{ t('warehouse.ledger.noRestock') }}</span>
             </template>
           </template>
           <template #movingAvgUnitPrice-cell="{ row }">

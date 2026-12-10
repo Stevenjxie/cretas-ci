@@ -7,6 +7,8 @@
  *  - 批量过账失败明细显示凭证字号, 不显示 UUID。
  * vitest 里没有 Nuxt UI 插件, 用共享最小桩 (UTable 真的渲染每行每列)。
  */
+import { loadLocaleModule, whenLocaleReady } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
@@ -316,6 +318,25 @@ describe('inventory-ledger 进销存台账', () => {
     expect(w.get('[data-testid="ledger-loaded-warehouse"]').text()).toBe('原料仓（A）');
     expect(w.text()).toContain('至少 40 天');
     expect(w.findAll('tbody td').map(cell => cell.text())).toContain('未配置安全库存');
+    try {
+      await loadLocaleModule('warehouse');
+      for (const [locale, wholeFactory, restock, safetyStock] of [
+        ['en-US', 'Entire factory', 'Replenishment recommendation', 'Safety stock is not configured'],
+        ['it-IT', 'Intero stabilimento', 'Raccomandazione di riapprovvigionamento', 'Scorta di sicurezza non configurata'],
+      ] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(warehouse.props('items')).toContainEqual({ value: '__ALL_WAREHOUSES__', label: wholeFactory });
+        expect(w.get('[data-testid="ledger-loaded-warehouse"]').text()).toBe('原料仓 (A)');
+        expect(w.findAll('th').map(cell => cell.text())).toContain(restock);
+        expect(w.findAll('tbody td').map(cell => cell.text())).toContain(safetyStock);
+      }
+    } finally {
+      setExplicitLocale();
+      await whenLocaleReady();
+      await flushPromises();
+    }
     warehouse.vm.$emit('update:modelValue', '__ALL_WAREHOUSES__');
     await w.get('[data-testid="ledger-query"]').trigger('click');
     await flushPromises();
