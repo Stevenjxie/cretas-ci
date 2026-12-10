@@ -1749,9 +1749,9 @@ function formatMoney(value: number | null | undefined): string {
   return formatNumber(value, 1);
 }
 
-function formatProcurementAmount(amount: number | null, hidden: boolean): string {
-  if (hidden) return '按权限不显示';
-  return amount === null ? '暂无有价批次' : `¥${formatPlainNumber(amount, 2)}`;
+function formatProcurementAmount(amount: number | null | undefined, hidden: boolean): string {
+  if (hidden) return t('common.dashboard.procurement.amountsHidden');
+  return amount == null ? t('common.dashboard.procurement.noPricedBatches') : `¥${formatPlainNumber(amount, 2)}`;
 }
 
 /**
@@ -2099,34 +2099,40 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
       </el-col>
     </el-row>
 
-    <section v-if="dashboardData?.procurement" class="procurement-section" aria-label="采购概览">
+    <section
+      v-if="dashboardData?.procurement"
+      class="procurement-section"
+      :aria-label="t('common.dashboard.procurement.title')"
+    >
       <el-card>
         <template #header>
           <div class="card-header">
             <el-icon><Goods /></el-icon>
-            <span>采购概览</span>
+            <span>{{ t('common.dashboard.procurement.title') }}</span>
           </div>
         </template>
-        <p v-if="dashboardData.procurement.batchCount === 0" class="procurement-empty">当前区间暂无采购数据</p>
+        <p v-if="dashboardData.procurement.batchCount === 0" class="procurement-empty">
+          {{ t('common.dashboard.procurement.empty') }}
+        </p>
         <dl v-else class="procurement-metrics">
           <div>
-            <dt>采购总额</dt>
+            <dt>{{ t('common.dashboard.procurement.totalAmount') }}</dt>
             <dd>{{ formatProcurementAmount(dashboardData.procurement.totalAmount, dashboardData.procurement.amountsHidden) }}</dd>
           </div>
           <div>
-            <dt>平均批次金额</dt>
+            <dt>{{ t('common.dashboard.procurement.averageBatchAmount') }}</dt>
             <dd>{{ formatProcurementAmount(dashboardData.procurement.averageBatchAmount, dashboardData.procurement.amountsHidden) }}</dd>
           </div>
           <div>
-            <dt>采购批次数</dt>
+            <dt>{{ t('common.dashboard.procurement.batchCount') }}</dt>
             <dd>{{ formatPlainNumber(dashboardData.procurement.batchCount, 0) }}</dd>
           </div>
           <div>
-            <dt>有价批次数</dt>
+            <dt>{{ t('common.dashboard.procurement.pricedBatchCount') }}</dt>
             <dd data-testid="priced-batch-count">{{ formatPlainNumber(dashboardData.procurement.pricedBatchCount, 0) }}</dd>
           </div>
           <div>
-            <dt>缺价批次数</dt>
+            <dt>{{ t('common.dashboard.procurement.unpricedBatchCount') }}</dt>
             <dd data-testid="unpriced-batch-count">{{ formatPlainNumber(dashboardData.procurement.unpricedBatchCount, 0) }}</dd>
           </div>
         </dl>
@@ -2135,7 +2141,9 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             && dashboardData.procurement.pricedBatchCount > 0
             && dashboardData.procurement.unpricedBatchCount > 0"
           class="procurement-empty"
-        >金额仅统计有价批次</p>
+        >
+          {{ t('common.dashboard.procurement.pricedBatchesOnly') }}
+        </p>
       </el-card>
     </section>
 
