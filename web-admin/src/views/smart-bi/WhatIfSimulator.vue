@@ -5,14 +5,13 @@ import { CS_TOKENS } from '@/styles/csTokens';
  * Interactive tool for simulating revenue/profit impact of price, cost, and traffic changes.
  * Features: slider controls, triple-line chart, sensitivity heatmap, scenario comparison.
  */
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { ElMessage } from 'element-plus';
-import { TrendCharts, DataAnalysis, Warning, InfoFilled } from '@element-plus/icons-vue';
+import { TrendCharts, DataAnalysis, InfoFilled } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
 import { useChartResize } from '@/composables/useChartResize';
-import { formatNumber } from '@/utils/format-number';
 import {
   getUploadHistory,
   type UploadHistoryItem,
@@ -31,10 +30,9 @@ import { useChartInsight } from '@/composables/useChartInsight';
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
-// canViewPrice: PR #520 pattern — entire simulator renders revenue/cost/profit;
-// hide for non-PRICE_VIEW_ROLES (e.g. viewer) to avoid misleading empty UI.
-// Defense-in-depth: outer <template v-if> wrapper (this PR) + inner per-cell v-if (#598).
-const canViewPrice = computed(() => permissionStore.canViewPrice);
+const amountsHidden = ref(false);
+const amountsVisible = computed(() => permissionStore.canViewPrice && !amountsHidden.value);
+const hiddenAmountText = '按权限不显示';
 
 // --- Container ref for chart resize ---
 const containerRef = ref<HTMLElement>();
@@ -61,6 +59,7 @@ const scenarioResult = ref<WhatIfScenarioResult | null>(null);
 const sensitivityMatrix = ref<WhatIfSensitivityCell[]>([]);
 const comparisonData = ref<WhatIfComparisonChart | null>(null);
 const error = ref<string | null>(null);
+let simulationId = 0;
 
 // --- Saved scenarios ---
 interface SavedScenario {
@@ -69,7 +68,7 @@ interface SavedScenario {
   priceChangePct: number;
   costChangePct: number;
   trafficChangePct: number;
-  result: WhatIfScenarioResult;
+  result: WhatIfScenarioResult | null;
 }
 const savedScenarios = ref<SavedScenario[]>([]);
 let nextScenarioId = 1;
@@ -105,6 +104,7 @@ async function runSimulation() {
   }
   loading.value = true;
   error.value = null;
+  const id = ++simulationId;
 
   try {
     const res = await simulateWhatIf({
@@ -119,24 +119,21 @@ async function runSimulation() {
       elasticity: elasticity.value,
     });
 
+    if (id !== simulationId) return;
     if (!res.success) {
       error.value = res.error || '模拟失败';
       return;
     }
 
+    amountsHidden.value = res.amountsHidden === true;
     costStructure.value = res.costStructure || null;
     scenarioResult.value = res.scenarios?.[0] || null;
     sensitivityMatrix.value = res.sensitivityMatrix || [];
     comparisonData.value = res.comparisonChart || null;
-
-    await nextTick();
-    renderImpactChart();
-    renderHeatmap();
-    renderComparisonChart();
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '模拟请求失败';
+    if (id === simulationId) error.value = e instanceof Error ? e.message : '模拟请求失败';
   } finally {
-    loading.value = false;
+    if (id === simulationId) loading.value = false;
   }
 }
 
@@ -153,7 +150,7 @@ function saveScenario() {
     priceChangePct: priceChange.value,
     costChangePct: costChange.value,
     trafficChangePct: trafficChange.value,
-    result: { ...scenarioResult.value },
+    result: amountsVisible.value ? { ...scenarioResult.value } : null,
   });
   ElMessage.success(`已保存: ${name}`);
 }
@@ -170,7 +167,8 @@ function loadScenario(s: SavedScenario) {
 }
 
 // --- Format helpers ---
-function fmtMoney(val: number): string {
+function fmtMoney(val: number | null | undefined): string {
+  if (!amountsVisible.value || val == null) return hiddenAmountText;
   if (Math.abs(val) >= 1e8) return (val / 1e8).toFixed(2) + '亿';
   if (Math.abs(val) >= 1e4) return (val / 1e4).toFixed(1) + '万';
   return val.toFixed(0);
@@ -181,43 +179,50 @@ function fmtPct(val: number): string {
   return sign + val.toFixed(1) + '%';
 }
 
-function fmtMargin(val: number): string {
+function fmtAmountPct(val: number | null | undefined): string {
+  return amountsVisible.value && val != null ? fmtPct(val) : hiddenAmountText;
+}
+
+function fmtMargin(val: number | null | undefined): string {
+  if (!amountsVisible.value || val == null) return hiddenAmountText;
   return (val * 100).toFixed(1) + '%';
 }
 
 // --- Impact chart (revenue/cost/profit triple line) ---
-function renderImpactChart() {
-  if (!impactChartRef.value) return;
-  if (!impactChart) {
-    impactChart = echarts.init(impactChartRef.value, 'cretas');
-  }
-
-  // Generate data points across price range
-  const priceSteps = [];
-  for (let p = -30; p <= 30; p += 5) {
-    priceSteps.push(p);
-  }
-
+const priceSteps = Array.from({ length: 13 }, (_, index) => -30 + index * 5);
+const priceLabels = priceSteps.map(p => `${p >= 0 ? '+' : ''}${p}`);
+const impactData = computed(() => {
   const cs = costStructure.value;
-  if (!cs) return;
+  if (!amountsVisible.value || !cs) return null;
 
-  const el = elasticity.value;
-  const costMult = 1 + costChange.value / 100;
+  const { totalRevenue, totalCost } = cs;
+  const trafficMultipliers = priceSteps.map(p => 1 + (trafficChange.value + elasticity.value * p) / 100);
+  const revenues = totalRevenue == null ? null : trafficMultipliers.map((traffic, i) =>
+    totalRevenue * (1 + priceSteps[i] / 100) * traffic);
+  const costs = totalCost == null ? null : trafficMultipliers.map(traffic =>
+    totalCost * (1 + costChange.value / 100) * traffic);
+  return {
+    revenues: revenues?.map(Math.round),
+    costs: costs?.map(Math.round),
+    profits: revenues && costs ? revenues.map((revenue, i) => Math.round(revenue - costs[i])) : undefined,
+  };
+});
 
-  const revenues: number[] = [];
-  const costs: number[] = [];
-  const profits: number[] = [];
+const hasImpactChart = computed(() => !!(impactData.value?.revenues || impactData.value?.costs));
 
-  for (const p of priceSteps) {
-    const priceMult = 1 + p / 100;
-    const trafficAdj = trafficChange.value + el * p;
-    const trafficMult = 1 + trafficAdj / 100;
-    const rev = cs.totalRevenue * priceMult * trafficMult;
-    const cost = cs.totalCost * costMult * trafficMult;
-    revenues.push(Math.round(rev));
-    costs.push(Math.round(cost));
-    profits.push(Math.round(rev - cost));
+function renderImpactChart() {
+  const data = impactData.value;
+  if (!impactChartRef.value || !data) {
+    impactChart?.dispose();
+    impactChart = null;
+    return;
   }
+  impactChart ??= echarts.init(impactChartRef.value, 'cretas');
+
+  const series: echarts.LineSeriesOption[] = [];
+  if (data.revenues) series.push({ name: '收入', type: 'line', data: data.revenues, smooth: true, itemStyle: { color: CS_TOKENS.primary } });
+  if (data.costs) series.push({ name: '成本', type: 'line', data: data.costs, smooth: true, itemStyle: { color: '#E6A23C' } });
+  if (data.profits) series.push({ name: '毛利', type: 'line', data: data.profits, smooth: true, itemStyle: { color: '#67C23A' } });
 
   const option: echarts.EChartsOption = {
     title: { text: '价格变动影响分析', left: 'center', textStyle: { fontSize: 14 } },
@@ -236,7 +241,7 @@ function renderImpactChart() {
     grid: { left: 60, right: 20, top: 40, bottom: 40 },
     xAxis: {
       type: 'category',
-      data: priceSteps.map(p => `${p >= 0 ? '+' : ''}${p}`),
+      data: priceLabels,
       name: '价格变动(%)',
     },
     yAxis: {
@@ -245,22 +250,23 @@ function renderImpactChart() {
         formatter: (v: number) => fmtMoney(v),
       },
     },
-    series: [
-      { name: '收入', type: 'line', data: revenues, smooth: true, itemStyle: { color: CS_TOKENS.primary } },
-      { name: '成本', type: 'line', data: costs, smooth: true, itemStyle: { color: '#E6A23C' } },
-      { name: '毛利', type: 'line', data: profits, smooth: true, itemStyle: { color: '#67C23A' } },
-    ],
+    series,
   };
 
   impactChart.setOption(option, true);
 }
 
 // --- Sensitivity heatmap ---
+const hasHeatmap = computed(() =>
+  amountsVisible.value && sensitivityMatrix.value.some(cell => cell.grossMargin != null));
+
 function renderHeatmap() {
-  if (!heatmapChartRef.value || sensitivityMatrix.value.length === 0) return;
-  if (!heatmapChart) {
-    heatmapChart = echarts.init(heatmapChartRef.value, 'cretas');
+  if (!heatmapChartRef.value) {
+    heatmapChart?.dispose();
+    heatmapChart = null;
+    return;
   }
+  heatmapChart ??= echarts.init(heatmapChartRef.value, 'cretas');
 
   const priceSteps = [...new Set(sensitivityMatrix.value.map(c => c.priceChangePct))].sort((a, b) => a - b);
   const costSteps = [...new Set(sensitivityMatrix.value.map(c => c.costChangePct))].sort((a, b) => a - b);
@@ -271,6 +277,7 @@ function renderHeatmap() {
   let maxVal = -Infinity;
 
   for (const cell of sensitivityMatrix.value) {
+    if (cell.grossMargin == null) continue;
     const xi = priceSteps.indexOf(cell.priceChangePct);
     const yi = costSteps.indexOf(cell.costChangePct);
     const margin = cell.grossMargin * 100;
@@ -336,11 +343,26 @@ function renderHeatmap() {
 }
 
 // --- Comparison chart (optimistic/baseline/pessimistic) ---
+const comparisonSeries = computed<echarts.BarSeriesOption[]>(() => {
+  const cd = comparisonData.value;
+  if (!amountsVisible.value || !cd) return [];
+  return [
+    { name: '收入', values: cd.revenues, color: CS_TOKENS.primary },
+    { name: '成本', values: cd.costs, color: '#E6A23C' },
+    { name: '毛利', values: cd.profits, color: '#67C23A' },
+  ].filter(({ values }) => values.some(value => value != null))
+    .map(({ name, values, color }) => ({
+      name, type: 'bar', data: values.map(value => value ?? '-'), itemStyle: { color },
+    }));
+});
+
 function renderComparisonChart() {
-  if (!comparisonChartRef.value || !comparisonData.value) return;
-  if (!comparisonChart) {
-    comparisonChart = echarts.init(comparisonChartRef.value, 'cretas');
+  if (!comparisonChartRef.value || !comparisonData.value) {
+    comparisonChart?.dispose();
+    comparisonChart = null;
+    return;
   }
+  comparisonChart ??= echarts.init(comparisonChartRef.value, 'cretas');
 
   const cd = comparisonData.value;
 
@@ -352,7 +374,7 @@ function renderComparisonChart() {
         const items = params as Array<{ seriesName: string; value: number; axisValue: string }>;
         let html = `${items[0].axisValue}<br/>`;
         for (const item of items) {
-          html += `${item.seriesName}: ${fmtMoney(item.value)}<br/>`;
+          if (typeof item.value === 'number') html += `${item.seriesName}: ${fmtMoney(item.value)}<br/>`;
         }
         return html;
       },
@@ -364,15 +386,15 @@ function renderComparisonChart() {
       type: 'value',
       axisLabel: { formatter: (v: number) => fmtMoney(v) },
     },
-    series: [
-      { name: '收入', type: 'bar', data: cd.revenues, itemStyle: { color: CS_TOKENS.primary } },
-      { name: '成本', type: 'bar', data: cd.costs, itemStyle: { color: '#E6A23C' } },
-      { name: '毛利', type: 'bar', data: cd.profits, itemStyle: { color: '#67C23A' } },
-    ],
+    series: comparisonSeries.value,
   };
 
   comparisonChart.setOption(option, true);
 }
+
+watch([impactChartRef, impactData], renderImpactChart, { flush: 'post' });
+watch([heatmapChartRef, sensitivityMatrix], renderHeatmap, { flush: 'post' });
+watch([comparisonChartRef, comparisonSeries], renderComparisonChart, { flush: 'post' });
 
 // --- Watch sliders for live update (debounced) ---
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -407,28 +429,15 @@ onUnmounted(() => {
 
 // ==================== Chart Insight ====================
 // Impact LINE chart (revenue series across price-change range, TREND family, domain='finance').
-// We derive the revenue data points the same way renderImpactChart does, using revenue series only.
 const impactLineSource = (): { chart: ChartWithMeta } | null => {
-  const cs = costStructure.value;
-  if (!cs) return null;
-  const priceSteps: number[] = [];
-  for (let p = -30; p <= 30; p += 5) priceSteps.push(p);
-  const el = elasticity.value;
-  const costMult = 1 + costChange.value / 100;
-  void costMult; // cost not needed for revenue-only series
-  const revenues: number[] = priceSteps.map((p) => {
-    const priceMult = 1 + p / 100;
-    const trafficAdj = trafficChange.value + el * p;
-    const trafficMult = 1 + trafficAdj / 100;
-    return Math.round(cs.totalRevenue * priceMult * trafficMult);
-  });
-  if (revenues.length < 4) return null;
+  const revenues = impactData.value?.revenues;
+  if (!revenues) return null;
   return {
     chart: {
       chartType: 'LINE',
       meta: { xDim: 'time', yMetric: 'revenue', aggregation: 'sum', domain: 'finance' },
       config: {
-        xAxis: { data: priceSteps.map((p) => `${p >= 0 ? '+' : ''}${p}`) },
+        xAxis: { data: priceLabels },
         series: [{ name: '收入', type: 'line', data: revenues }],
       },
     },
@@ -438,7 +447,8 @@ const impactLineSource = (): { chart: ChartWithMeta } | null => {
 // Comparison BAR chart (三情景对比: optimistic/baseline/pessimistic, COMPARISON family, domain='finance').
 const comparisonBarSource = (): { chart: ChartWithMeta } | null => {
   const cd = comparisonData.value;
-  if (!cd || cd.labels.length < 2) return null;
+  if (!amountsVisible.value || !cd || cd.labels.length < 2 ||
+    cd.revenues.some(value => value == null) || cd.costs.some(value => value == null)) return null;
   return {
     chart: {
       chartType: 'comparison',
@@ -454,7 +464,7 @@ const comparisonBarSource = (): { chart: ChartWithMeta } | null => {
   };
 };
 
-const whatIfPerms = () => ({ canViewFinance: canViewPrice.value });
+const whatIfPerms = () => ({ canViewFinance: amountsVisible.value });
 
 const { insight: impactLineInsight, loading: impactLineInsightLoading } = useChartInsight(
   impactLineSource,
@@ -480,7 +490,6 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
       <p class="subtitle">调整价格、成本、客流参数，实时查看收入和利润影响</p>
     </div>
 
-    <template v-if="canViewPrice">
     <!-- Data source + controls row -->
     <el-row :gutter="16">
       <!-- Left: Controls -->
@@ -560,7 +569,7 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
         </el-card>
 
         <!-- Cost structure card -->
-        <el-card v-if="costStructure && canViewPrice" shadow="hover" style="margin-top: 16px;">
+        <el-card v-if="costStructure" shadow="hover" style="margin-top: 16px;">
           <template #header>
             <span>成本结构 (自动检测)</span>
           </template>
@@ -598,22 +607,24 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
       <el-col :span="16">
         <!-- KPI impact cards -->
         <el-row :gutter="12" v-if="scenarioResult" class="kpi-row">
-          <el-col v-if="canViewPrice" :span="6">
+          <el-col :span="6">
             <el-card shadow="hover" class="kpi-card">
               <div class="kpi-title">预计收入</div>
               <div class="kpi-value">{{ fmtMoney(scenarioResult.projectedRevenue) }}</div>
-              <div :class="['kpi-delta', scenarioResult.revenueImpact >= 0 ? 'up' : 'down']">
-                {{ fmtPct(scenarioResult.revenueImpactPct) }}
+              <div v-if="amountsVisible && scenarioResult.revenueImpact != null"
+                :class="['kpi-delta', scenarioResult.revenueImpact >= 0 ? 'up' : 'down']">
+                {{ fmtAmountPct(scenarioResult.revenueImpactPct) }}
                 <span class="kpi-abs">({{ scenarioResult.revenueImpact >= 0 ? '+' : '' }}{{ fmtMoney(scenarioResult.revenueImpact) }})</span>
               </div>
             </el-card>
           </el-col>
-          <el-col v-if="canViewPrice" :span="6">
+          <el-col :span="6">
             <el-card shadow="hover" class="kpi-card">
               <div class="kpi-title">预计毛利</div>
               <div class="kpi-value">{{ fmtMoney(scenarioResult.projectedGrossProfit) }}</div>
-              <div :class="['kpi-delta', scenarioResult.grossProfitImpact >= 0 ? 'up' : 'down']">
-                {{ fmtPct(scenarioResult.grossProfitImpactPct) }}
+              <div v-if="amountsVisible && scenarioResult.grossProfitImpact != null"
+                :class="['kpi-delta', scenarioResult.grossProfitImpact >= 0 ? 'up' : 'down']">
+                {{ fmtAmountPct(scenarioResult.grossProfitImpactPct) }}
               </div>
             </el-card>
           </el-col>
@@ -630,7 +641,8 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
             <el-card shadow="hover" class="kpi-card">
               <div class="kpi-title">盈亏平衡点</div>
               <div class="kpi-value">
-                {{ scenarioResult.breakevenPriceChangePct !== null ? fmtPct(scenarioResult.breakevenPriceChangePct) : 'N/A' }}
+                {{ amountsVisible && scenarioResult.breakevenPriceChangePct === null && scenarioResult.projectedGrossProfit != null
+                  ? 'N/A' : fmtAmountPct(scenarioResult.breakevenPriceChangePct) }}
               </div>
               <div class="kpi-delta" style="color: #909399;">
                 价格调整至此毛利不变
@@ -642,21 +654,26 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
         <!-- Error message -->
         <el-alert v-if="error" :title="error" type="error" show-icon style="margin-bottom: 16px;" />
 
+        <el-alert
+          v-if="!amountsVisible || ((costStructure || scenarioResult) && !hasImpactChart && !hasHeatmap && !comparisonSeries.length)"
+          title="图表金额按权限不显示" type="info" show-icon :closable="false" style="margin-bottom: 16px;"
+        />
+
         <!-- Impact chart -->
-        <el-card shadow="hover" style="margin-bottom: 16px;">
+        <el-card v-if="hasImpactChart" shadow="hover" style="margin-bottom: 16px;">
           <div ref="impactChartRef" class="chart-container" />
           <!-- U6: useChartInsight — Tier1 instant, Tier2 auto on null (飞轮接通) -->
           <ChartInsight :insight="impactLineInsight" :loading="impactLineInsightLoading" depth="detailed" />
         </el-card>
 
         <!-- Heatmap + Comparison -->
-        <el-row :gutter="16">
-          <el-col :span="14">
+        <el-row v-if="hasHeatmap || comparisonSeries.length" :gutter="16">
+          <el-col v-if="hasHeatmap" :span="comparisonSeries.length ? 14 : 24">
             <el-card shadow="hover">
               <div ref="heatmapChartRef" class="chart-container" />
             </el-card>
           </el-col>
-          <el-col :span="10">
+          <el-col v-if="comparisonSeries.length" :span="hasHeatmap ? 10 : 24">
             <el-card shadow="hover">
               <div ref="comparisonChartRef" class="chart-container" />
               <!-- U6: useChartInsight — Tier1 instant, Tier2 auto on null (飞轮接通) -->
@@ -699,20 +716,21 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
           </template>
         </el-table-column>
         <el-table-column label="预计收入" align="right">
-          <template #default="{ row }">{{ fmtMoney(row.result.projectedRevenue) }}</template>
+          <template #default="{ row }">{{ fmtMoney(row.result?.projectedRevenue) }}</template>
         </el-table-column>
         <el-table-column label="收入变化" align="right">
           <template #default="{ row }">
-            <span :style="{ color: row.result.revenueImpact >= 0 ? '#67C23A' : '#F56C6C' }">
-              {{ fmtPct(row.result.revenueImpactPct) }}
+            <span :style="{ color: amountsVisible && row.result?.revenueImpact != null
+              ? (row.result.revenueImpact >= 0 ? '#67C23A' : '#F56C6C') : undefined }">
+              {{ fmtAmountPct(row.result?.revenueImpactPct) }}
             </span>
           </template>
         </el-table-column>
         <el-table-column label="预计毛利" align="right">
-          <template #default="{ row }">{{ fmtMoney(row.result.projectedGrossProfit) }}</template>
+          <template #default="{ row }">{{ fmtMoney(row.result?.projectedGrossProfit) }}</template>
         </el-table-column>
         <el-table-column label="毛利率" align="right">
-          <template #default="{ row }">{{ fmtMargin(row.result.projectedGrossMargin) }}</template>
+          <template #default="{ row }">{{ fmtMargin(row.result?.projectedGrossMargin) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="140" align="center">
           <template #default="{ row }">
@@ -722,8 +740,6 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
         </el-table-column>
       </el-table>
     </el-card>
-    </template>
-    <el-empty v-else description="您没有查看价格/成本数据的权限" />
   </div>
 </template>
 
