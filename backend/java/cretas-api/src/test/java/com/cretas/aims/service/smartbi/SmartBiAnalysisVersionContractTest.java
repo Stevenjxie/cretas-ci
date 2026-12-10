@@ -264,6 +264,33 @@ class SmartBiAnalysisVersionContractTest {
     }
 
     @Test
+    void customInsightCannotPromoteSalesReadToPriceAccess() throws Exception {
+        roleConfig.setRoleModuleOverride(Map.of("viewer", Map.of("sales", "r", "finance", "-")));
+        String amount = "Il fatturato è di 4.321 euro.";
+        python.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+            @Override
+            public MockResponse dispatch(okhttp3.mockwebserver.RecordedRequest request) {
+                boolean visible = "true".equals(request.getHeader(PRICE_VIEW));
+                String answer = visible ? amount : "Verifica gli ordini del periodo.";
+                return new MockResponse().setHeader("Content-Type", "text/event-stream")
+                        .setHeader(PRICE_VIEW, Boolean.toString(visible))
+                        .setBody("data: {\"type\":\"delta\",\"text\":\"" + answer + "\"}\n\n"
+                                + "data: {\"type\":\"done\"}\n\n");
+            }
+        });
+        var stream = mvc.perform(signed(get(ROOT + "/custom/stream").param("startDate", "2026-11-01")
+                        .param("endDate", "2026-11-02"), FACTORY, 29, "viewer")
+                        .header(PRICE_VIEW, "true").header("Accept-Language", "it-IT"))
+                .andExpect(request().asyncStarted()).andReturn();
+        String response = mvc.perform(asyncDispatch(stream)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var request = outgoing();
+        assertIdentity(request, FACTORY, "viewer", "29");
+        assertThat(request.getHeader(PRICE_VIEW)).isEqualTo("false");
+        assertThat(response).contains("Verifica gli ordini", "\"type\":\"done\"").doesNotContain(amount);
+    }
+
+    @Test
     void olderUpstreamCannotRelayUnmaskedRestrictedInsight() throws Exception {
         String sensitive = "营业额 4321 元";
         python.enqueue(json("{\"source\":\"llm\",\"answer\":\"" + sensitive + "\"}"));
