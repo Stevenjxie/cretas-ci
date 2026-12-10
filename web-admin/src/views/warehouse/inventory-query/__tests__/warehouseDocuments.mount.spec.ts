@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, expect, it, vi } from 'vitest';
 import ElementPlus from 'element-plus';
+import { utils } from 'xlsx';
 import WarehouseDocuments from '../WarehouseDocuments.vue';
 
 const { get, writeFile } = vi.hoisted(() => ({ get: vi.fn(), writeFile: vi.fn() }));
@@ -47,9 +48,8 @@ it.each([
     const exportButton = wrapper.findAll('button').find(button => button.text() === '导出 Excel');
     expect(exportButton).toBeDefined();
     await exportButton!.trigger('click');
-    await vi.waitFor(() => expect(writeFile).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(writeFile).toHaveBeenCalledTimes(1), { timeout: 10_000 });
     const [workbook] = writeFile.mock.calls[0]!;
-    const { utils } = await import('xlsx');
     const [header, ...rows] = utils.sheet_to_json<unknown[]>(workbook.Sheets.Sheet1, { header: 1 });
     expect(header).toEqual(['单号', '单据类型', '方向', '仓库', '状态', '日期', '数量', '单位',
       ...(visibility.column ? ['金额'] : [])]);

@@ -95,4 +95,24 @@ function syncQuery(name: string | number) {
 .hub-tabs :deep([data-slot="list"]) {
   margin-bottom: 12px;
 }
+
+@media (max-width: 600px) {
+  .hub-tabs :deep([data-slot="list"]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .hub-tabs :deep([data-slot="trigger"]) {
+    justify-content: center;
+    border-bottom: 2px solid transparent;
+  }
+
+  .hub-tabs :deep([data-slot="trigger"][data-state="active"]) {
+    border-bottom-color: var(--ui-primary);
+  }
+
+  .hub-tabs :deep([data-slot="indicator"]) {
+    display: none;
+  }
+}
 </style>
