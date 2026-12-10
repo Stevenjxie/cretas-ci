@@ -1136,7 +1136,7 @@ descriptors:
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
   - toolName: "report_shipped_gross_profit"
-    description: "毛利和毛利率的默认口径：只有全厂合计的发货收入、成本、毛利和毛利率，不能按渠道、客户、产品或其他条件筛选；按产品看毛利选 SKU 毛利率，渠道、客户等维度的毛利系统暂不支持。已发货、发货口径和时间说法不是筛选条件。净利润和利润表使用已过账利润表。"
+    description: "毛利和毛利率的默认口径：只有全厂合计的发货收入、成本、毛利和毛利率，不能按渠道、客户、产品或其他条件筛选；按产品看毛利选 SKU 毛利率，按明确销售渠道查询销售订单明细的销售额、成本或毛利用 report_sales_margin_summary。已发货、发货口径和时间说法不是筛选条件。净利润和利润表使用已过账利润表。"
     examples: ["本月毛利", "发货毛利多少", "本月发货毛利是多少", "上月发货收入和毛利率"]
     implementationClass: "com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool"
     provenance: EXPLICIT
