@@ -2,12 +2,10 @@ package com.cretas.aims.service.wip;
 
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest.UpstreamRef;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.springframework.context.i18n.LocaleContextHolder;
-
-import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -19,8 +17,7 @@ class SemiFeedSnapshotContractTest {
         UpstreamRef legacy = new ObjectMapper().readValue("""
                 {"semiFinished":true,"stockConsumedAtSubmit":true,"sourceBatchNumber":"INTERNAL-SFI-ID","feedQuantityKg":4}
                 """, UpstreamRef.class);
-        try {
-            LocaleContextHolder.setLocale(Locale.forLanguageTag(locale));
+        try (RequestLocaleContext.Scope ignored = RequestLocaleContext.bind(locale)) {
             assertThatThrownBy(() -> SemiFeedSnapshots.require(legacy))
                     .isInstanceOfSatisfying(BusinessException.class, error -> {
                         assertThat(error.getCode()).isEqualTo(409);
@@ -28,8 +25,7 @@ class SemiFeedSnapshotContractTest {
                         assertThat(error.getMessage()).doesNotContain("INTERNAL-SFI-ID", "unitConversion.");
                         assertThat(error.getActionHint()).contains(administrator);
                     });
-        } finally {
-            LocaleContextHolder.resetLocaleContext();
+
         }
     }
 }
