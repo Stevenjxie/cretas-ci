@@ -3,6 +3,7 @@ package com.cretas.aims.client;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.security.PriceVisibility;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -175,10 +176,12 @@ public class AgentInsightsClient {
         boolean canViewPrice = false;
         if (identity.userId() != null) {
             try {
-                canViewPrice = users.findById(Long.valueOf(identity.userId()))
-                        .filter(user -> factoryId.equals(user.getFactoryId())
+                canViewPrice = users.findByIdAndFactoryId(Long.valueOf(identity.userId()), factoryId)
+                        .filter(user -> Boolean.TRUE.equals(user.getIsActive())
                                 && identity.role().equalsIgnoreCase(user.getRoleCode()))
-                        .map(user -> priceVisibility.canView(user, PriceSensitive.SALES_OR_FINANCE))
+                        // Custom JSON is the browser's SSE fallback and must attest the same tier.
+                        .map(user -> priceVisibility.canView(user, PriceSensitive.SALES_OR_FINANCE)
+                                && priceVisibility.canView(user, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))
                         .orElse(false);
             } catch (RuntimeException e) {
                 log.warn("Unable to resolve Agent insight price permission for factory {}", factoryId, e);

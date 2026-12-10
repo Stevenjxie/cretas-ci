@@ -29,15 +29,16 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from common.llm_router import is_complete_finish_reason
-from smartbi.agent.insight_text import dashboard_text
+from smartbi.agent.insight_text import amounts_hidden_notice, dashboard_text, sales_coverage, strip_markdown
 from smartbi.agent.orchestrator import (
     AgentOrchestrator, InsightResponse, RESULT_SOURCE_LLM, compact_data_summary,
-    is_unverified_numeric_text,
+    has_unverified_operating_answer, is_unverified_numeric_text,
 )
-from smartbi.api.gold_reads import _apply_rbac_strip
 from smartbi.config import get_cretas_pool, get_pg_pool, get_settings
 from smartbi_compat.tenant import get_tenant_type
-from common.smartbi_analysis_cache import analysis_result, normalize_question, request_scope, result_key
+from common.smartbi_analysis_cache import (
+    AnalysisCacheUnavailable, analysis_result, invalidate, normalize_question, request_scope, result_key,
+)
 from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
 from smartbi.services.insights.answer_language import MESSAGES
 
@@ -83,7 +84,7 @@ async def _is_restaurant(factory_id: str) -> bool:
 
 
 def _scope_data(data: dict, price_visible: bool, restaurant: bool, period) -> dict:
-    fields = _OPERATIONAL_FIELDS + _SALES_FIELDS
+    fields = _OPERATIONAL_FIELDS + _SALES_FIELDS if price_visible else _OPERATIONAL_FIELDS
     finance = {key: data["finance"][key] for key in fields if key in data["finance"]}
     start, end = period
     coverage = {"window_days": (end - start).days + 1, "data_days": finance.get("day_count") or 0,
@@ -94,12 +95,8 @@ def _scope_data(data: dict, price_visible: bool, restaurant: bool, period) -> di
     if price_visible:
         return {**data, "finance": finance, "coverage": coverage}
 
-    # Omit ranked rows whose ordering is itself price information, then use the
-    # Gold finance-summary mask on the remaining aggregate fields.
-    finance.pop("top_stores", None)
-    stripped = _apply_rbac_strip(finance, None)
     return {
-        "finance": {key: value for key, value in stripped.items() if value is not None},
+        "finance": {key: value for key, value in finance.items() if value is not None},
         "top_products": [],
         "discount_breakdown": [],
         "coverage": coverage,
@@ -127,6 +124,22 @@ def _dashboard_cache_scope(request: Request):
 def _cache_key(scope, price_visible: bool, question: str, period, data, model: str):
     return result_key(scope, "dashboard-executive-insight", (period, data, model, price_visible),
                       prompt_version=PROMPT_VERSION, model_version=MODEL_VERSION, question=question)
+
+
+async def _read_cached_answer(cached, scope, price_visible: bool, coverage: dict, locale: str) -> tuple[str, bool]:
+    answer = cached.entry.value.get("answer")
+    if isinstance(answer, str):
+        if (price_visible or answer == sales_coverage(coverage, locale)
+                or not has_unverified_operating_answer(strip_markdown(answer))):
+            return dashboard_text(answer, coverage, locale), True
+    # Older or malformed entries can bypass generation-time validation.
+    try:
+        await invalidate(scope, cached.entry.token)
+    except AnalysisCacheUnavailable:
+        logger.warning("Could not remove invalid dashboard insight result")
+    message = (MESSAGES.get(locale, {}).get("unavailable", "经营洞察生成失败，请重试。")
+               if price_visible else amounts_hidden_notice(locale))
+    return message, False
 
 
 def _parse_date(s: str, field: str) -> date:
@@ -182,16 +195,18 @@ async def get_insights_custom(
     ) as cached:
         if cached.entry.hit:
             budget = await orch._budget.check_budget(factory_id)
-            result = InsightResponse(dashboard_text(cached.entry.value["answer"], data["coverage"], orch.locale),
-                                     "cache", 0, budget.tokens_used,
+            answer, valid = await _read_cached_answer(cached, cache_scope, price_visible, data["coverage"], orch.locale)
+            result = InsightResponse(answer, "cache" if valid else "degraded", 0, budget.tokens_used,
                                      budget.tokens_cap, int((monotonic() - started) * 1000), data_summary=data)
+            cache_fields = cached.response_fields if valid else {"cacheHit": False}
         else:
             result = await orch.answer_insight(factory_id, q, period, current_data=data)
             if (result.source == RESULT_SOURCE_LLM and result.answer.strip()
                     and is_complete_finish_reason(result.finish_reason)):
                 await cached.store({"answer": result.answer})
+            cache_fields = cached.response_fields
         return JSONResponse(
-            content=jsonable_encoder({**result.to_dict(), **cached.response_fields}),
+            content=jsonable_encoder({**result.to_dict(), **cache_fields}),
             headers={PRICE_VIEW_HEADER: str(price_visible).lower()},
         )
 
@@ -244,13 +259,16 @@ async def get_insights_custom_stream(
             ) as cached:
                 if cached.entry.hit:
                     budget = await orch._budget.check_budget(factory_id)
+                    answer, valid = await _read_cached_answer(cached, cache_scope, price_visible, data["coverage"], locale)
+                    cache_fields = cached.response_fields if valid else {"cacheHit": False, "degraded": True}
                     events = [
-                        {"type": "meta", "source": "cache", "tokens_used_today": budget.tokens_used,
+                        {"type": "meta", "source": "cache" if valid else "degraded",
+                         "tokens_used_today": budget.tokens_used,
                          "tokens_cap": budget.tokens_cap, "data_summary_compact": compact_data_summary(data),
-                         **cached.response_fields},
-                        {"type": "delta", "text": dashboard_text(cached.entry.value["answer"], data["coverage"], locale)},
+                         **cache_fields},
+                        {"type": "delta", "text": answer},
                         {"type": "done", "tokens": 0, "elapsed_ms": int((monotonic() - started) * 1000),
-                         **cached.response_fields},
+                         **cache_fields},
                     ]
                     for event in events:
                         yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"

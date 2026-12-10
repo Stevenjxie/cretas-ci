@@ -49,6 +49,13 @@ def sales_coverage(coverage: dict, locale: str) -> str:
     return f"所选区间共 {window} 天，" + (f"其中 {days} 天有销售数据。" if days else "该区间无销售数据。")
 
 
+def amounts_hidden_notice(locale: str) -> str:
+    return {
+        "en-US": "Amounts are not shown with your current permissions",
+        "it-IT": "Gli importi non sono visibili con le autorizzazioni attuali",
+    }.get(locale, "当前权限下不显示金额")
+
+
 def dashboard_text(answer: str, coverage: dict, locale: str) -> str:
     text = strip_markdown(answer)
     text = validate_coverage(text, coverage["window_days"], coverage["data_days"])
