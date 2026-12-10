@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, reactive, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
@@ -22,6 +23,7 @@ import {
 // 镜像 warehouse/stocktakes/index.vue, 目标改为 SemiFinishedInventory (半成品 WIP)。
 // 无仓库维度 (半成品是工厂级 WIP); 明细行以 工序批次号 / 产品类型 / 单位 展示。
 // ────────────────────────────────────────────────────────────────────────────
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -468,7 +470,7 @@ onMounted(() => loadData());
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="发起人" prop="initiatedByName" width="110">
+        <el-table-column :label="t('common.userDisplay.initiator')" prop="initiatedByName" width="110">
           <template #default="{ row }">{{ userDisplayName(row.initiatedByName) }}</template>
         </el-table-column>
         <el-table-column label="发起时间" prop="initiatedAt" min-width="160">
@@ -476,7 +478,7 @@ onMounted(() => loadData());
             {{ row.initiatedAt ? String(row.initiatedAt).replace('T', ' ').slice(0, 16) : '—' }}
           </template>
         </el-table-column>
-        <el-table-column label="审批人" prop="approvedByName" width="110">
+        <el-table-column :label="t('common.userDisplay.approver')" prop="approvedByName" width="110">
           <template #default="{ row }">{{ row.approvedBy == null && !row.approvedByName ? '—' : userDisplayName(row.approvedByName) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="300" fixed="right">
@@ -567,9 +569,9 @@ onMounted(() => loadData());
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="盘点月份">{{ detailData.periodMonth }}</el-descriptions-item>
-          <el-descriptions-item label="发起人">{{ userDisplayName(detailData.initiatedByName) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.initiator')">{{ userDisplayName(detailData.initiatedByName) }}</el-descriptions-item>
           <el-descriptions-item label="发起时间">{{ detailData.initiatedAt ? String(detailData.initiatedAt).replace('T', ' ').slice(0, 16) : '—' }}</el-descriptions-item>
-          <el-descriptions-item v-if="detailData.approvedBy" label="审批人">{{ userDisplayName(detailData.approvedByName) }}</el-descriptions-item>
+          <el-descriptions-item v-if="detailData.approvedBy" :label="t('common.userDisplay.approver')">{{ userDisplayName(detailData.approvedByName) }}</el-descriptions-item>
           <el-descriptions-item v-if="detailData.rejectReason" label="驳回原因" :span="2">
             <el-text type="danger">{{ detailData.rejectReason }}</el-text>
           </el-descriptions-item>
@@ -706,7 +708,7 @@ onMounted(() => loadData());
         <el-descriptions :column="2" border style="margin-bottom: 16px">
           <el-descriptions-item label="盘点单号">{{ approveRow.stocktakeNo }}</el-descriptions-item>
           <el-descriptions-item label="盘点月份">{{ approveRow.periodMonth }}</el-descriptions-item>
-          <el-descriptions-item label="发起人">{{ userDisplayName(approveRow.initiatedByName) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.initiator')">{{ userDisplayName(approveRow.initiatedByName) }}</el-descriptions-item>
         </el-descriptions>
         <el-form label-width="80px">
           <el-form-item label="审批备注">

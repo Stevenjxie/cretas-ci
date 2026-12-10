@@ -1,4 +1,11 @@
 {
+  "common.userDisplay.unknown": "未知用户",
+  "common.userDisplay.creator": "创建人",
+  "common.userDisplay.requester": "申请人",
+  "common.userDisplay.approver": "审批人",
+  "common.userDisplay.initiator": "发起人",
+  "common.userDisplay.submitter": "提交人",
+  "common.userDisplay.salesCreator": "销售创建人",
   "common.materialAliases.far02": "面粉（FAR02）",
   "common.dashboard.analysisNeedsUpload": "该分析所需的数据维度当前工厂暂未提供，上传相关数据后即可查看",
   "common.dashboard.capabilityNotEnabled": "扩展分析未开通",

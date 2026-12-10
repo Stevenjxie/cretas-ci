@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -43,6 +44,7 @@ function wBadgeTextColor(type: unknown): string | undefined {
 // ────────────────────────────────────────────────────────────────────────────
 const route = useRoute();
 const router = useRouter();
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -1997,7 +1999,7 @@ onMounted(async () => {
             {{ formatBusinessDateTime(detailData.reconciliationStartAt) }} 至
             {{ formatBusinessDateTime(detailData.reconciliationEndAt || detailData.inventoryCutoffAt) }}
           </el-descriptions-item>
-          <el-descriptions-item label="发起人">{{ userDisplayName(detailData.initiatedByDisplay) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.initiator')">{{ userDisplayName(detailData.initiatedByDisplay) }}</el-descriptions-item>
           <el-descriptions-item label="发起时间">{{ formatBusinessDateTime(detailData.initiatedAt) }}</el-descriptions-item>
           <el-descriptions-item v-if="detailData.approvedBy" label="审批人">
             {{ userDisplayName(detailData.approvedByDisplay) }}
@@ -2276,7 +2278,7 @@ onMounted(async () => {
           <el-descriptions-item label="盘点基准">{{ formatBusinessDateTime(approveRow.inventoryCutoffAt || approveRow.initiatedAt) }}</el-descriptions-item>
           <el-descriptions-item label="会计期间">{{ approveRow.periodMonth }}</el-descriptions-item>
           <el-descriptions-item label="执行开始">{{ formatBusinessDateTime(approveRow.countingStartedAt) }}</el-descriptions-item>
-          <el-descriptions-item label="发起人">{{ userDisplayName(approveRow.initiatedByDisplay) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.initiator')">{{ userDisplayName(approveRow.initiatedByDisplay) }}</el-descriptions-item>
           <el-descriptions-item label="对账回溯" :span="2">
             {{ formatBusinessDateTime(approveRow.reconciliationStartAt) }} 至
             {{ formatBusinessDateTime(approveRow.reconciliationEndAt || approveRow.inventoryCutoffAt) }}

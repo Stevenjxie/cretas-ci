@@ -756,7 +756,7 @@ onMounted(async () => {
             <div><dt>仓库</dt><dd>{{ warehouseName(approveRow?.warehouseId) }}</dd></div>
             <div><dt>报损数量</dt><dd class="num">{{ approveRow.wastageQty }}</dd></div>
             <div><dt>报损原因</dt><dd>{{ reasonLabel(String(approveRow.wastageReason)) }}</dd></div>
-            <div><dt>提交人</dt><dd>{{ userDisplayName(approveRow.submittedByName) }}</dd></div>
+            <div><dt>{{ fileText('common.userDisplay.submitter') }}</dt><dd>{{ userDisplayName(approveRow.submittedByName) }}</dd></div>
           </dl>
 
           <!-- Photo thumbnails: photoUrls is a JSON string from the backend DTO -->

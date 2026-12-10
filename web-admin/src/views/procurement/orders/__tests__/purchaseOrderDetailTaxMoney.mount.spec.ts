@@ -13,6 +13,8 @@ import { flushPromises, shallowMount } from '@vue/test-utils';
 import { computed, defineComponent, h, inject, provide, reactive } from 'vue';
 import type { ComputedRef } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { whenLocaleReady } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const harness = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 
@@ -136,8 +138,21 @@ describe('PROTO-DEMO-PO-TAX 采购单详情: 未税 + 税额 = 含税 (挂载真
     const wrapper = mountDetail();
     await flushPromises();
     expect(harness.get).toHaveBeenCalledWith('/F006/purchase/orders/po-1');
-    expect(wrapper.get('[data-desc="创建人"]').text()).toBe(expected);
-    wrapper.unmount();
+    try {
+      expect(wrapper.get('[data-desc="创建人"]').text()).toBe(expected);
+      setExplicitLocale('en-US');
+      await whenLocaleReady();
+      await flushPromises();
+      expect(wrapper.get('[data-desc="Created by"]').text()).toBe(createdByName === '张示范' ? '张示范' : 'Unknown user');
+      setExplicitLocale('it-IT');
+      await whenLocaleReady();
+      await flushPromises();
+      expect(wrapper.get('[data-desc="Creato da"]').text()).toBe(createdByName === '张示范' ? '张示范' : 'Utente sconosciuto');
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+      await whenLocaleReady();
+    }
   });
 
   it('prod 原单 PO-20261118-0001: 单头写清未税总额 20.18 / 税额合计 1.82 / 含税总额 22.00, 行上同口径', async () => {
