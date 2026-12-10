@@ -1,7 +1,9 @@
 package com.cretas.aims.ai.tool;
 
 import com.cretas.aims.ai.dto.Tool;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver;
 import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver.Mode;
+import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate;
 import com.cretas.aims.entity.config.FactoryToolConfig;
 import com.cretas.aims.repository.config.FactoryToolConfigRepository;
 import com.cretas.aims.service.execution.ToolPermissionChain;
@@ -63,13 +65,18 @@ public class ToolRegistry {
     @Autowired(required = false)
     private FactoryToolConfigRepository factoryToolConfigRepository;
 
+    @Autowired(required = false)
+    private ReadPermModeResolver readPermModes;
+
+    // Contexts without the resolver only use legacy discovery and never call these gates.
     @Autowired
-    private com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver readPermModes;
+    @Lazy
+    private ToolReadPermissionGate readPermissionGate;
     @Autowired
-    private com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate readPermissionGate;
-    @Autowired
+    @Lazy
     private ToolRbacEnforcer rbacEnforcer;
     @Autowired
+    @Lazy
     private WriteGuardService writeGuard;
 
     /**
@@ -201,14 +208,17 @@ public class ToolRegistry {
 
     public List<Tool> getToolDefinitionsForActor(Map<String, Object> context) {
         return toolMap.values().stream().filter(e -> visible(e, context, true))
-                .map(e -> Tool.of(e.getToolName(), e.getDescription(), e.getParametersSchema())).toList();
+                .map(e -> Tool.of(e.getToolName(), ToolDiscoveryDescriptions.forTool(e), e.getParametersSchema())).toList();
     }
 
     private boolean visible(ToolExecutor executor, Map<String, Object> context, boolean includeAllWithoutRole) {
         String role = Objects.toString(context.get("userRole"), null);
         String factory = Objects.toString(context.get("factoryId"), null);
         boolean legacy = (includeAllWithoutRole && role == null) || !executor.requiresPermission() || executor.hasPermission(role);
-        var mode = readPermModes.mode(factory);
+        // A slice without the resolver has SHADOW visibility without the comparison logs.
+        if (readPermModes == null) return legacy;
+
+        Mode mode = readPermModes.mode(factory);
         if (mode == Mode.OFF) return legacy;
 
         String denyReason = null;
@@ -237,7 +247,7 @@ public class ToolRegistry {
         return toolMap.values().stream().filter(e -> visible(e, context, false))
                 .filter(e -> prefixes.stream().anyMatch(e.getToolName()::startsWith)
                         || (always != null && always.stream().anyMatch(e.getToolName()::startsWith)))
-                .map(e -> Tool.of(e.getToolName(), e.getDescription(), e.getParametersSchema())).toList();
+                .map(e -> Tool.of(e.getToolName(), ToolDiscoveryDescriptions.forTool(e), e.getParametersSchema())).toList();
     }
 
     /**
