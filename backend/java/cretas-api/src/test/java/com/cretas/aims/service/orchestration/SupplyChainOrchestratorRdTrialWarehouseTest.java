@@ -97,7 +97,7 @@ class SupplyChainOrchestratorRdTrialWarehouseTest {
         when(finishedGoodsBatchRepository
                 .findByFactoryIdAndBatchNumber(anyString(), anyString()))
                 .thenReturn(Optional.empty());
-        when(productTypeRepository.findById(batch.getProductTypeId()))
+        when(productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId()))
                 .thenReturn(Optional.empty());   // kg 产品, 不换算
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
                 .thenAnswer(inv -> inv.getArgument(0));

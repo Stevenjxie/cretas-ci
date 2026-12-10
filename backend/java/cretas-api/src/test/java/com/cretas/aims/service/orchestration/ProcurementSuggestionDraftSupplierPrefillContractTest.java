@@ -1,12 +1,10 @@
 package com.cretas.aims.service.orchestration;
 
 import com.cretas.aims.dto.orchestration.MaterialShortfall;
-import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.entity.SupplierMaterial;
 import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
-import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.SupplierMaterialRepository;
 import com.cretas.aims.repository.SupplierRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderItemRepository;
@@ -44,7 +42,6 @@ class ProcurementSuggestionDraftSupplierPrefillContractTest {
 
     private final PurchaseOrderRepository orders = mock(PurchaseOrderRepository.class);
     private final PurchaseOrderItemRepository items = mock(PurchaseOrderItemRepository.class);
-    private final RawMaterialTypeRepository materials = mock(RawMaterialTypeRepository.class);
     private final SupplierMaterialRepository relations = mock(SupplierMaterialRepository.class);
     private final SupplierRepository suppliers = mock(SupplierRepository.class);
     private ProcurementSuggestionService service;
@@ -53,7 +50,7 @@ class ProcurementSuggestionDraftSupplierPrefillContractTest {
 
     @BeforeEach
     void setUp() {
-        service = new ProcurementSuggestionService(orders, items, materials);
+        service = new ProcurementSuggestionService(orders, items);
         ReflectionTestUtils.setField(service, "supplierMaterialRepository", relations);
         ReflectionTestUtils.setField(service, "supplierRepository", suppliers);
         when(orders.save(any(PurchaseOrder.class))).thenAnswer(inv -> {
@@ -61,10 +58,6 @@ class ProcurementSuggestionDraftSupplierPrefillContractTest {
             po.setId("PO-" + po.getOrderNumber());
             return po;
         });
-        RawMaterialType material = new RawMaterialType();
-        material.setName("QA-盐");
-        material.setUnit("kg");
-        when(materials.findById(MAT)).thenReturn(Optional.of(material));
         when(relations.findByFactoryIdAndMaterialTypeIdOrderByActiveDescPreferredDescCreatedAtDesc(F, MAT))
                 .thenAnswer(inv -> List.copyOf(relationRows));
         when(orders.findRecentSupplierIdsForMaterial(eq(F), eq(MAT), anyCollection(), any(Pageable.class)))
@@ -93,7 +86,7 @@ class ProcurementSuggestionDraftSupplierPrefillContractTest {
 
     private String generatedSupplier() {
         service.generateSuggestions(F, "PP-QA-1", List.of(new MaterialShortfall(MAT, "QA-盐",
-                new BigDecimal("100"), new BigDecimal("20"), new BigDecimal("80"))), 1552L);
+                new BigDecimal("100"), new BigDecimal("20"), new BigDecimal("80"), "kg")), 1552L);
         ArgumentCaptor<PurchaseOrder> saved = ArgumentCaptor.forClass(PurchaseOrder.class);
         verify(orders).save(saved.capture());
         assertThat(saved.getValue().getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);

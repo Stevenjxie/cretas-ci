@@ -83,7 +83,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
         discipline(SWITCH_OFF);
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(anyString(), anyString()))
                 .thenReturn(Optional.empty());
-        when(productTypeRepository.findById(batch.getProductTypeId())).thenReturn(Optional.empty());
+        stubProduct(batch);
         when(warehouseResolver.resolveWorkshopId("F001")).thenReturn("WH-WKS-F001");
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -111,6 +111,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
         com.cretas.aims.entity.ProductionPlan plan = new com.cretas.aims.entity.ProductionPlan();
         plan.setId("PP-A7");
         plan.setFactoryId(batch.getFactoryId());
+        plan.setPlannedUnit(batch.getUnit());
         plan.setPlanNumber("PP-A7");
         plan.setStatus(com.cretas.aims.entity.enums.ProductionPlanStatus.IN_PROGRESS);
         plan.setActualQuantity(BigDecimal.ZERO);
@@ -150,7 +151,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
         discipline(SWITCH_OFF);
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(anyString(), anyString()))
                 .thenReturn(Optional.empty());
-        when(productTypeRepository.findById(batch.getProductTypeId())).thenReturn(Optional.empty());
+        stubProduct(batch);
         when(warehouseResolver.resolveWorkshopId("F001")).thenReturn("WH-WKS-F001");
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -190,7 +191,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
         discipline(SWITCH_OFF);
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(anyString(), anyString()))
                 .thenReturn(Optional.empty());
-        when(productTypeRepository.findById(batch.getProductTypeId())).thenReturn(Optional.empty());
+        stubProduct(batch);
         when(warehouseResolver.resolveWorkshopId("F001")).thenReturn("WH-WKS-F001");
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -215,7 +216,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
         discipline(SWITCH_OFF);
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(anyString(), anyString()))
                 .thenReturn(Optional.empty());
-        when(productTypeRepository.findById(batch.getProductTypeId())).thenReturn(Optional.empty());
+        stubProduct(batch);
         when(warehouseResolver.resolveWorkshopId(batch.getFactoryId())).thenReturn("WH-WKS-F001");
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -227,6 +228,13 @@ class SupplyChainOrchestratorSettlementGuardTest {
                 () -> assertThat(plan.getActualQuantity()).isEqualByComparingTo("7"),
                 () -> verify(productionPlanRepository, never()).save(plan),
                 () -> verify(applicationEventPublisher, never()).publishEvent(any(FinishedGoodsCreatedEvent.class)));
+    }
+
+    private void stubProduct(ProductionBatch batch) {
+        var product = new com.cretas.aims.entity.ProductType();
+        product.setUnit(batch.getUnit());
+        when(productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId()))
+                .thenReturn(Optional.of(product));
     }
 
     private ProductionBatch completedBatch(long batchId, String factoryId) {

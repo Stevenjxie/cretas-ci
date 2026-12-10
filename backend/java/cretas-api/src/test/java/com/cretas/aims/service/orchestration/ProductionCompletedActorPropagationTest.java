@@ -174,13 +174,16 @@ class ProductionCompletedActorPropagationTest {
             plan.setFactoryId(FACTORY_ID);
             plan.setPlanNumber(PLAN_NUMBER);
             plan.setProductTypeId(PRODUCT_TYPE_ID);
+            plan.setPlannedUnit("kg");
             plan.setActualQuantity(BigDecimal.ZERO);
 
             when(factorySettingsRepository.findSkipProcessReportingDefaultByFactoryId(FACTORY_ID))
                     .thenReturn(false);
             when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(anyString(), anyString()))
                     .thenReturn(Optional.empty());
-            when(productTypeRepository.findById(anyString())).thenReturn(Optional.empty());
+            var product = new com.cretas.aims.entity.ProductType();
+            product.setUnit("kg");
+            when(productTypeRepository.findByIdAndFactoryId(PRODUCT_TYPE_ID, FACTORY_ID)).thenReturn(Optional.of(product));
             when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(warehouseResolver.resolveWorkshopId(anyString())).thenReturn(WKS_WAREHOUSE_ID);

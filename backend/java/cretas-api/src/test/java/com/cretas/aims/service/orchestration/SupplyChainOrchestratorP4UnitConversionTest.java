@@ -18,6 +18,7 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.service.BatchConsumptionService;
 import com.cretas.aims.service.LinkArrayService;
 import com.cretas.aims.service.QualityInspectionService;
+import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -47,7 +48,7 @@ import static org.mockito.Mockito.when;
  * <ol>
  *   <li>kg 产出 + 产品 unit=盒 + gramsPerUnit 已配置 → 换算为盒入库</li>
  *   <li>盒 产出 + 产品 unit=盒 → 防双重换算, 原值入库</li>
- *   <li>kg 产出 + gramsPerUnit=null → 不换算, 保持 kg 入库</li>
+ *   <li>kg 产出 + gramsPerUnit=null → 暂停自动入库并登记单位问题</li>
  *   <li>kg 产出 + 产品 unit≠盒 (如 kg 产品) → 不换算, 原值入库</li>
  * </ol>
  */
@@ -68,6 +69,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
     @Mock private ProductTypeRepository productTypeRepository;
     @Mock private WarehouseResolver warehouseResolver;
     @Mock private FactorySettingsRepository factorySettingsRepository;
+    @Mock private AsyncTaskFailureLedger asyncTaskFailureLedger;
 
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
@@ -77,6 +79,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         // warehouseResolver is @Autowired field injection (not in constructor),
         // @InjectMocks won't inject it — use ReflectionTestUtils
         ReflectionTestUtils.setField(orchestrator, "warehouseResolver", warehouseResolver);
+        ReflectionTestUtils.setField(orchestrator, "asyncTaskFailureLedger", asyncTaskFailureLedger);
         // 纪律排查 A7: 这里测的是「不要求先结单」的工厂批次完工时自动建成品 / 结束计划, 显式配成开关关
             ReflectionTestUtils.setField(orchestrator, "disciplinePolicy", com.cretas.aims.service.discipline.DisciplineFixtures.policy(java.util.Map.of(
                 com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_COMPLETION_REQUIRE_SETTLEMENT, "0")));
@@ -112,10 +115,10 @@ class SupplyChainOrchestratorP4UnitConversionTest {
                 .thenReturn(Optional.empty());
         // ProductType 查询
         if (productType != null) {
-            when(productTypeRepository.findById(batch.getProductTypeId()))
+            when(productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId()))
                     .thenReturn(Optional.of(productType));
         } else {
-            when(productTypeRepository.findById(batch.getProductTypeId()))
+            when(productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId()))
                     .thenReturn(Optional.empty());
         }
         // FG save 返回入参
@@ -195,25 +198,25 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         assertThat(fg.getRemark()).isNull();
     }
 
-    @Test
-    @DisplayName("Case3: 540kg + gramsPerUnit=null → 不换算, 保持 kg 入库")
-    void case3_kgWithoutGramsPerUnit_noConversion() {
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.NullAndEmptySource
+    @ValueSource(strings = {"0", "-120"})
+    void kgToBoxWithoutPositiveGramsDoesNotEnterInventory(String grams) {
         ProductionBatch batch = makeBatch(3L, "PT-001",
                 new BigDecimal("540"), "kg");
-        ProductType pt = makeProductType("盒", null);  // gramsPerUnit 未配置
+        ProductType pt = makeProductType("盒", grams == null || grams.isEmpty() ? null : new BigDecimal(grams));
         stubCommon(batch, pt);
 
         BatchCompletedEvent event = new BatchCompletedEvent(this, batch);
         orchestrator.onBatchCompleted(event);
 
-        ArgumentCaptor<FinishedGoodsBatch> cap = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
-        org.mockito.Mockito.verify(finishedGoodsBatchRepository).save(cap.capture());
-        FinishedGoodsBatch fg = cap.getValue();
-
-        // 保持原 kg 入库, 不换算
-        assertThat(fg.getUnit()).isEqualTo("kg");
-        assertThat(fg.getProducedQuantity()).isEqualByComparingTo(new BigDecimal("540"));
-        assertThat(fg.getRemark()).isNull();
+        org.mockito.Mockito.verify(finishedGoodsBatchRepository, org.mockito.Mockito.never()).save(any());
+        ArgumentCaptor<Throwable> failure = ArgumentCaptor.forClass(Throwable.class);
+        org.mockito.Mockito.verify(asyncTaskFailureLedger).record(
+                org.mockito.ArgumentMatchers.eq(SupplyChainOrchestrator.class.getName() + ".onBatchCompleted"),
+                org.mockito.ArgumentMatchers.eq("F006"), org.mockito.ArgumentMatchers.eq("3"),
+                failure.capture(), anyString());
+        assertThat(failure.getValue()).hasMessageContaining("未配置").hasMessageNotContaining("PT-001");
     }
 
     @Test

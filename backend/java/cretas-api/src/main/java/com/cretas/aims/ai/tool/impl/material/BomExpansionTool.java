@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.material;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.orchestration.MaterialCheckResult;
+import com.cretas.aims.dto.orchestration.MaterialCheckResult.UnconfiguredMaterial;
 import com.cretas.aims.dto.orchestration.MaterialRequirement;
 import com.cretas.aims.service.orchestration.BomExpansionService;
 import lombok.extern.slf4j.Slf4j;
@@ -129,8 +130,15 @@ public class BomExpansionTool extends AbstractBusinessTool {
         result.put("materials", materialList);
 
         // Step 2: 库存校验 (可选)
+        List<UnconfiguredMaterial> issues = List.of();
+        boolean stockOk = true;
         if (checkStock) {
-            MaterialCheckResult check = bomExpansionService.checkPickableAvailability(factoryId, requirements);
+            MaterialCheckResult check = bomExpansionService.reportPickableAvailability(factoryId, requirements);
+            issues = check.getUnconfiguredMaterials();
+            stockOk = check.isAllSatisfied();
+            if (!issues.isEmpty()) {
+                result.put("unconfiguredMaterials", issues);
+            }
             result.put("stockCheck", Map.of(
                 "allSatisfied", check.isAllSatisfied(),
                 "shortfallCount", check.getShortfalls() != null ? check.getShortfalls().size() : 0,
@@ -143,18 +151,18 @@ public class BomExpansionTool extends AbstractBusinessTool {
                     "materialName", s.getMaterialTypeName(),
                     "required", s.getRequiredQuantity(),
                     "available", s.getAvailableQuantity(),
-                    "shortfall", s.getShortfallQuantity()
+                    "shortfall", s.getShortfallQuantity(),
+                    "unit", s.getQuantityUnit()
                 )).collect(Collectors.toList()));
             }
         }
 
-        boolean stockOk = true;
-        if (checkStock && result.get("stockCheck") instanceof Map<?,?> sc) {
-            stockOk = Boolean.TRUE.equals(sc.get("allSatisfied"));
-        }
-        String summary = String.format("生产 %s %s 需要 %d 种原辅料%s",
-            quantity, productTypeId, requirements.size(),
+        String summary = String.format("计划生产 %s，需要 %d 种原辅料%s",
+            quantity, requirements.size(),
             checkStock ? (stockOk ? "，库存充足" : "，部分库存不足") : "");
+        if (!issues.isEmpty()) {
+            summary = issues.stream().map(UnconfiguredMaterial::reason).collect(Collectors.joining(" "));
+        }
 
         return buildSimpleResult(summary, result);
     }
