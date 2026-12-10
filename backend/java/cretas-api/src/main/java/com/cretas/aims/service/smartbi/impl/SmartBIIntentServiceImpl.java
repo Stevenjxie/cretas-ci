@@ -1218,7 +1218,12 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
     private void boostIntentByEntityDetection(String query, List<IntentResult.CandidateIntent> candidates) {
         // 使用动态识别器检测各类实体
         List<RegionEntity> regionEntities = regionRecognizer.recognize(query);
-        List<DepartmentEntity> deptEntities = departmentRecognizer.recognize(query);
+        // A shortened name such as 销售 for 销售部 is useful for entity lookup,
+        // but by itself does not establish that the query is scoped to a department.
+        List<DepartmentEntity> deptEntities = departmentRecognizer.recognize(query).stream()
+                .filter(dept -> dept.getText().equals(dept.getNormalizedName())
+                        || !dept.getNormalizedName().startsWith(dept.getText()))
+                .toList();
         List<MetricEntity> metricEntities = metricRecognizer.recognize(query);
 
         boolean hasRegionEntity = !regionEntities.isEmpty();

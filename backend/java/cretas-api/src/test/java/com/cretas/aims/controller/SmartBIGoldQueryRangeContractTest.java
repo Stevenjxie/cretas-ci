@@ -3,13 +3,17 @@ package com.cretas.aims.controller;
 import com.cretas.aims.client.GoldFinanceClient;
 import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
+import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.repository.smartbi.SmartBiBillingConfigRepository;
 import com.cretas.aims.repository.smartbi.SmartBiUsageRecordRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.InsightPriceAccess;
+import com.cretas.aims.service.LlmIntentFallbackClient;
 import com.cretas.aims.service.finance.ShippedGrossProfitChatQuery;
+import com.cretas.aims.service.smartbi.DepartmentAnalysisService;
 import com.cretas.aims.service.smartbi.DepartmentEntityRecognizer;
 import com.cretas.aims.service.smartbi.DashboardPriceProjection;
 import com.cretas.aims.service.smartbi.DimensionEntityRecognizer;
@@ -17,8 +21,8 @@ import com.cretas.aims.service.smartbi.FinanceAnalysisService;
 import com.cretas.aims.service.smartbi.GoldDashboardBuilder;
 import com.cretas.aims.service.smartbi.MetricEntityRecognizer;
 import com.cretas.aims.service.smartbi.RegionEntityRecognizer;
-import com.cretas.aims.service.smartbi.SalesAnalysisService;
 import com.cretas.aims.service.smartbi.TimeEntityRecognizer;
+import com.cretas.aims.service.smartbi.impl.SalesAnalysisServiceImpl;
 import com.cretas.aims.service.smartbi.impl.SmartBIIntentServiceImpl;
 import com.cretas.aims.service.smartbi.impl.SmartBIServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,10 +41,15 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -54,9 +63,13 @@ class SmartBIGoldQueryRangeContractTest {
     private static final LocalDate START = LocalDate.parse("2026-12-01");
     private static final LocalDate END = LocalDate.parse("2026-12-10");
     private static final String QUESTION = "2026年12月1日至12月10日，按发货收入计算的毛利是多少？";
+    private static final String SALES_QUESTION = "2026年10月1日至10月31日销售概况";
+    private static final String FUTURE_SALES_QUESTION = "截至目前，2035年1月1日至1月10日销售概况，有真实数据吗？";
 
     private final GoldFinanceClient gold = mock(GoldFinanceClient.class);
     private final FinanceAnalysisService finance = mock(FinanceAnalysisService.class);
+    private final DepartmentAnalysisService departments = mock(DepartmentAnalysisService.class);
+    private final LlmIntentFallbackClient classifier = mock(LlmIntentFallbackClient.class);
     private final ShippedGrossProfitChatQuery shipments = mock(ShippedGrossProfitChatQuery.class);
     private final InsightPriceAccess prices = mock(InsightPriceAccess.class);
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules()
@@ -69,19 +82,26 @@ class SmartBIGoldQueryRangeContractTest {
         var time = new TimeEntityRecognizer(json);
         ReflectionTestUtils.setField(time, "dictionaryFile", "config/smartbi/time_dictionary.json");
         time.init();
+        var departmentEntities = new DepartmentEntityRecognizer(json);
+        ReflectionTestUtils.setField(departmentEntities, "dictionaryFile", "config/smartbi/department_dictionary.json");
+        departmentEntities.init();
         intents = new SmartBIIntentServiceImpl(json, mock(AIIntentConfigRepository.class),
-                mock(RegionEntityRecognizer.class), mock(DepartmentEntityRecognizer.class),
+                mock(RegionEntityRecognizer.class), departmentEntities,
                 mock(MetricEntityRecognizer.class), time, mock(DimensionEntityRecognizer.class));
+        ReflectionTestUtils.setField(intents, "patternsFile", "config/smartbi/intent_patterns.json");
+        intents.setLLMFallbackThreshold(0.7);
         intents.init();
 
-        var sales = mock(SalesAnalysisService.class);
         var coverage = new GoldDashboardBuilder(gold);
-        when(sales.servesGoldPrimary(FACTORY)).thenAnswer(call -> coverage.hasGoldData(FACTORY));
+        var sales = new SalesAnalysisServiceImpl(null, null, coverage);
+        ReflectionTestUtils.setField(sales, "goldReadPrimaryEnabled", true);
         when(gold.fetchDataRange(FACTORY)).thenReturn(
                 Map.of("day_count", 90, "min_date", "2026-08-08", "max_date", "2026-11-05"));
         var usage = mock(SmartBiUsageRecordRepository.class);
-        service = new SmartBIServiceImpl(sales, null, null, finance, intents, null, null, null,
+        service = new SmartBIServiceImpl(sales, departments, null, finance, intents, null, null, null,
                 usage, mock(SmartBiBillingConfigRepository.class), null, null, json);
+        ReflectionTestUtils.setField(service, "llmEnabled", true);
+        ReflectionTestUtils.setField(service, "llmFallbackClient", classifier);
         ReflectionTestUtils.setField(service, "goldDashboardBuilder", coverage);
         ReflectionTestUtils.setField(service, "shippedGrossProfitChatQuery", shipments);
         var controller = new SmartBIAnalysisController(sales, null, null, finance, intents, null, null, service);
@@ -120,6 +140,69 @@ class SmartBIGoldQueryRangeContractTest {
         ask("2026年9月12日至13日财务概览")
                 .andExpect(jsonPath("$.data.responseText").value(
                         "Gold 数据覆盖 2026-08-08 至 2026-11-05，所问 2026-09-12 至 2026-09-13 无 Gold 数据，无法计算所问指标。"));
+    }
+
+    @Test
+    void salesOverviewUsesTheDecidedIntentAndReturnsGoldFiguresForTheFullPeriod() throws Exception {
+        LocalDate start = LocalDate.parse("2026-10-01");
+        LocalDate end = LocalDate.parse("2026-10-31");
+        decideSalesOverview(SALES_QUESTION);
+        when(gold.fetchDailyTrend(FACTORY, start, end)).thenReturn(Map.of("points",
+                List.of(Map.of("date", start.toString(), "revenue", new BigDecimal("18982.60")))));
+        when(gold.fetchFinanceSummary(eq(FACTORY), eq(start), eq(end), anyInt()))
+                .thenReturn(Map.of("total_revenue", new BigDecimal("18982.60"), "bill_count", 128));
+        when(gold.fetchTopProducts(FACTORY, start, end, 8)).thenReturn(Map.of("top_products", List.of()));
+
+        ask(SALES_QUESTION)
+                .andExpect(jsonPath("$.data.intent").value("sales_overview"))
+                .andExpect(jsonPath("$.data.parameters.timeRange.startDate").value(start.toString()))
+                .andExpect(jsonPath("$.data.parameters.timeRange.endDate").value(end.toString()))
+                .andExpect(jsonPath("$.data.responseText").value(containsString("128单")))
+                .andExpect(jsonPath("$.data.charts[0].data[0].amount").value(18982.60));
+        verifyNoInteractions(departments);
+    }
+
+    @Test
+    void futureSalesOverviewReportsTheGoldCoverageWithoutFiguresOrCharts() throws Exception {
+        LocalDate start = LocalDate.parse("2035-01-01");
+        LocalDate end = LocalDate.parse("2035-01-10");
+        decideSalesOverview(FUTURE_SALES_QUESTION);
+        when(gold.fetchDailyTrend(FACTORY, start, end)).thenReturn(Map.of("points", List.of()));
+
+        ask(FUTURE_SALES_QUESTION)
+                .andExpect(jsonPath("$.data.intent").value("sales_overview"))
+                .andExpect(jsonPath("$.data.responseText").value(
+                        "Gold 数据覆盖 2026-08-08 至 2026-11-05，所问 2035-01-01 至 2035-01-10 无 Gold 数据，无法计算所问指标。"))
+                .andExpect(jsonPath("$.data.charts").isEmpty());
+        verify(gold, never()).fetchFinanceSummary(eq(FACTORY), any(), any(), anyInt());
+        verifyNoInteractions(departments);
+    }
+
+    @Test
+    void departmentQueryWithNullOrEmptyRankingReportsNoDataWithoutAnEmptyChart() throws Exception {
+        LocalDate start = LocalDate.parse("2026-10-01");
+        LocalDate end = LocalDate.parse("2026-10-31");
+        when(departments.getDepartmentRanking(FACTORY, start, end)).thenReturn(null, List.of());
+
+        for (boolean amountsVisible : List.of(true, false)) {
+            when(prices.current(FACTORY)).thenReturn(amountsVisible);
+            ask("2026年10月1日至10月31日各部门业绩")
+                    .andExpect(jsonPath("$.data.intent").value("dept_performance"))
+                    .andExpect(jsonPath("$.data.responseText").value("所问期间无数据。"))
+                    .andExpect(jsonPath("$.data.charts").isEmpty());
+        }
+        verify(departments, times(2)).getDepartmentRanking(FACTORY, start, end);
+    }
+
+    private void decideSalesOverview(String question) {
+        var decision = IntentMatchResult.builder()
+                .bestMatch(AIIntentConfig.builder().intentCode("sales_overview").build())
+                .confidence(0.98)
+                .build();
+        when(classifier.classifyIntent(eq(question), argThat(options -> options.stream().anyMatch(option ->
+                "sales_overview".equals(option.getIntentCode()) && option.getDescription() != null
+                        && option.getDescription().contains("全厂"))), eq(FACTORY), isNull(), isNull()))
+                .thenReturn(decision);
     }
 
     @Test
