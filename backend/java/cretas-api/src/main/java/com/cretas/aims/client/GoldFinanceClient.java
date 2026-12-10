@@ -3,6 +3,7 @@ package com.cretas.aims.client;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisResponse;
+import com.cretas.aims.security.InsightPriceAccess;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -116,6 +117,21 @@ public class GoldFinanceClient {
         }
     }
 
+    private Request dashboardGoldRequest(HttpUrl url, String factoryId) {
+        Request.Builder request = new Request.Builder().url(url).get();
+        if (!internalSecret.isEmpty()) {
+            request.header("X-Internal-Secret", internalSecret).header("X-Factory-Id", factoryId);
+            String role = currentUserRole();
+            if (role != null && !role.isEmpty()) {
+                request.header("X-User-Role", role);
+            }
+            if (InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
+                request.header("X-SmartBI-Platform-Dashboard", "true");
+            }
+        }
+        return request.build();
+    }
+
     @PostConstruct
     public void init() {
         log.info("GoldFinanceClient initialized; python_url={} enabled={} has_secret={}",
@@ -162,18 +178,7 @@ public class GoldFinanceClient {
                 .addQueryParameter("top_n_stores", String.valueOf(topNStores))
                 .build();
 
-        Request.Builder reqBuilder = new Request.Builder().url(url).get();
-        if (!internalSecret.isEmpty()) {
-            reqBuilder.addHeader("X-Internal-Secret", internalSecret);
-            reqBuilder.addHeader("X-Factory-Id", factoryId);
-            // Forward the request user's role so Python RBAC money-strip respects
-            // price-view permission (else total_revenue/avg_bill_value get nulled).
-            String userRole = currentUserRole();
-            if (userRole != null && !userRole.isEmpty()) {
-                reqBuilder.addHeader("X-User-Role", userRole);
-            }
-        }
-        Request req = reqBuilder.build();
+        Request req = dashboardGoldRequest(url, factoryId);
 
         long t0 = System.currentTimeMillis();
         try (Response resp = http.newCall(req).execute()) {
@@ -229,18 +234,7 @@ public class GoldFinanceClient {
                 .addQueryParameter("end_date", endDate.toString())
                 .build();
 
-        Request.Builder reqBuilder = new Request.Builder().url(url).get();
-        if (!internalSecret.isEmpty()) {
-            reqBuilder.addHeader("X-Internal-Secret", internalSecret);
-            reqBuilder.addHeader("X-Factory-Id", factoryId);
-            // Forward the request user's role so Python RBAC money-strip respects
-            // price-view permission (else total_revenue/avg_bill_value get nulled).
-            String userRole = currentUserRole();
-            if (userRole != null && !userRole.isEmpty()) {
-                reqBuilder.addHeader("X-User-Role", userRole);
-            }
-        }
-        Request req = reqBuilder.build();
+        Request req = dashboardGoldRequest(url, factoryId);
 
         long t0 = System.currentTimeMillis();
         try (Response resp = http.newCall(req).execute()) {
@@ -415,18 +409,7 @@ public class GoldFinanceClient {
                 .addQueryParameter("order", normalizedOrder)
                 .build();
 
-        Request.Builder reqBuilder = new Request.Builder().url(url).get();
-        if (!internalSecret.isEmpty()) {
-            reqBuilder.addHeader("X-Internal-Secret", internalSecret);
-            reqBuilder.addHeader("X-Factory-Id", factoryId);
-            // Forward the request user's role so Python RBAC money-strip respects
-            // price-view permission (else total_revenue/avg_bill_value get nulled).
-            String userRole = currentUserRole();
-            if (userRole != null && !userRole.isEmpty()) {
-                reqBuilder.addHeader("X-User-Role", userRole);
-            }
-        }
-        Request req = reqBuilder.build();
+        Request req = dashboardGoldRequest(url, factoryId);
 
         long t0 = System.currentTimeMillis();
         try (Response resp = http.newCall(req).execute()) {
