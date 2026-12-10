@@ -36,7 +36,7 @@ import {
 } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
 import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
-import { formatNumber, formatCount, formatAxisValue } from '@/utils/format-number';
+import { formatNumber, formatPlainNumber, formatCount, formatAxisValue } from '@/utils/format-number';
 import { CHART_COLORS } from '@/constants/chart-colors';
 import { sparklinePath } from '@/utils/sparkline';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
@@ -1749,6 +1749,11 @@ function formatMoney(value: number | null | undefined): string {
   return formatNumber(value, 1);
 }
 
+function formatProcurementAmount(amount: number | null | undefined, hidden: boolean): string {
+  if (hidden) return t('common.dashboard.procurement.amountsHidden');
+  return amount == null ? t('common.dashboard.procurement.noPricedBatches') : `¥${formatPlainNumber(amount, 2)}`;
+}
+
 /**
  * Format amount KPIs, including observed zero and missing data.
  */
@@ -2094,6 +2099,54 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
       </el-col>
     </el-row>
 
+    <section
+      v-if="dashboardData?.procurement"
+      class="procurement-section"
+      :aria-label="t('common.dashboard.procurement.title')"
+    >
+      <el-card>
+        <template #header>
+          <div class="card-header">
+            <el-icon><Goods /></el-icon>
+            <span>{{ t('common.dashboard.procurement.title') }}</span>
+          </div>
+        </template>
+        <p v-if="dashboardData.procurement.batchCount === 0" class="procurement-empty">
+          {{ t('common.dashboard.procurement.empty') }}
+        </p>
+        <dl v-else class="procurement-metrics">
+          <div>
+            <dt>{{ t('common.dashboard.procurement.totalAmount') }}</dt>
+            <dd>{{ formatProcurementAmount(dashboardData.procurement.totalAmount, dashboardData.procurement.amountsHidden) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('common.dashboard.procurement.averageBatchAmount') }}</dt>
+            <dd>{{ formatProcurementAmount(dashboardData.procurement.averageBatchAmount, dashboardData.procurement.amountsHidden) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('common.dashboard.procurement.batchCount') }}</dt>
+            <dd>{{ formatPlainNumber(dashboardData.procurement.batchCount, 0) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('common.dashboard.procurement.pricedBatchCount') }}</dt>
+            <dd data-testid="priced-batch-count">{{ formatPlainNumber(dashboardData.procurement.pricedBatchCount, 0) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('common.dashboard.procurement.unpricedBatchCount') }}</dt>
+            <dd data-testid="unpriced-batch-count">{{ formatPlainNumber(dashboardData.procurement.unpricedBatchCount, 0) }}</dd>
+          </div>
+        </dl>
+        <p
+          v-if="!dashboardData.procurement.amountsHidden
+            && dashboardData.procurement.pricedBatchCount > 0
+            && dashboardData.procurement.unpricedBatchCount > 0"
+          class="procurement-empty"
+        >
+          {{ t('common.dashboard.procurement.pricedBatchesOnly') }}
+        </p>
+      </el-card>
+    </section>
+
     <!-- 排行榜区 -->
     <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="ranking-section" v-loading="loading" aria-label="排行榜">
       <el-col v-if="!isRestaurantTenant && departmentRanking.length > 0" :xs="24" :md="12">
@@ -2337,6 +2390,31 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
 </template>
 
 <style lang="scss" scoped>
+.procurement-section {
+  margin-bottom: 24px;
+}
+
+.procurement-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  gap: 16px;
+  margin: 0;
+
+  dt {
+    color: var(--el-text-color-secondary);
+  }
+
+  dd {
+    margin: 4px 0 0;
+    font-weight: 600;
+  }
+}
+
+.procurement-empty {
+  margin: 8px 0 0;
+  color: var(--el-text-color-secondary);
+}
+
 .smart-bi-dashboard {
   padding: 20px;
 }
