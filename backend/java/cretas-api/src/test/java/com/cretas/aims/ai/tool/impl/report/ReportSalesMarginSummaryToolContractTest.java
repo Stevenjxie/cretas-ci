@@ -147,18 +147,31 @@ class ReportSalesMarginSummaryToolContractTest {
         assertTrue(properties.containsKey(key), "refused filter must be declared so extraction can surface it: " + key);
     }
 
-    @Test
-    void q28_refusesChannelWhenOnlyWholeFactorySalesLinesAreSupported() throws Exception {
-        when(query.fetch(eq("F1"), eq(LocalDate.of(2026, 10, 1)), eq(LocalDate.of(2026, 10, 31))))
+    @ParameterizedTest
+    @CsvSource({
+            "missing-channel,请指定一个明确的销售渠道",
+            "missing-period,请指定完整的销售期间",
+            "partial-period,请指定完整的销售期间"
+    })
+    void incompleteChannelScopeNeverReturnsWholeFactoryAmounts(String scenario, String refusal) throws Exception {
+        var arguments = new LinkedHashMap<String, Object>();
+        arguments.put("channelRequested", true);
+        switch (scenario) {
+            case "missing-channel" -> arguments.put("period", "last_month");
+            case "missing-period" -> arguments.put("channel", "门店");
+            case "partial-period" -> {
+                arguments.put("channel", "门店");
+                arguments.put("startDate", "2026-10-01");
+            }
+            default -> throw new AssertionError(scenario);
+        }
+        when(query.fetch("F1", LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)))
                 .thenReturn(OperatingReportGrossMarginQuery.payload(
                         List.of(row("system-sentinel", "系统哨兵", "2400", "2400", "1340")), false));
-        JsonNode result = run(Map.of("startDate", "2026-10-01", "endDate", "2026-10-31", "channel", "门店"))
-                .path("data");
-        System.out.println("Q28 " + result);
-        assertTrue(result.path("message").asText().contains("无法按指定渠道汇总"));
-        assertEquals("sales_order_line", result.path("data").path("grain").asText());
-        assertFalse(result.path("data").has("cost"));
-        org.mockito.Mockito.verifyNoInteractions(query);
+        JsonNode result = run(arguments).path("data");
+        assertTrue(result.path("message").asText().contains(refusal), result::toString);
+        assertFalse(result.path("data").has("cost"), result::toString);
+        verifyNoInteractions(query);
     }
 
     @Test
