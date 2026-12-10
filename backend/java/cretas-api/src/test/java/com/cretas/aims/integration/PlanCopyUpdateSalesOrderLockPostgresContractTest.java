@@ -37,6 +37,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -69,6 +71,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -605,6 +608,43 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
                 e -> assertThat(e.getErrorCode()).isEqualTo("MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH"));
         assertThat(planQuantity(plan)).isEqualByComparingTo("100");
         assertThat(planOrderIds(plan)).doesNotContain(otherCustomerSo);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"C-OTHER, STANDARD_SALE", "C-1, TOLL_PROCESSING"})
+    void replacingOnlyThePrimaryOrderCannotChangeThePlansOwnership(String customerId, SalesProcessingMode mode) {
+        String originalOrder = contractOrder("C-1");
+        String replacementOrder = contractOrder(customerId);
+        tx.executeWithoutResult(status ->
+                salesOrders.findById(replacementOrder).orElseThrow().setProcessingMode(mode));
+        String plan = contractPlan(originalOrder);
+        CreateProductionPlanRequest request = replacePrimaryOrder(replacementOrder);
+
+        assertThatThrownBy(() -> planService.updateProductionPlan(F, plan, request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_PRIMARY_ORDER_OWNERSHIP_MISMATCH"));
+
+        assertThat(planPrimaryOrder(plan)).isEqualTo(originalOrder);
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
+    }
+
+    @Test
+    void replacingOnlyThePrimaryOrderWithTheSameCustomerAndContractSucceeds() {
+        String originalOrder = contractOrder("C-1");
+        String replacementOrder = contractOrder("C-1");
+        String plan = contractPlan(originalOrder);
+        planService.updateProductionPlan(F, plan, replacePrimaryOrder(replacementOrder));
+
+        assertThat(planPrimaryOrder(plan)).isEqualTo(replacementOrder);
+        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+    }
+
+    private CreateProductionPlanRequest replacePrimaryOrder(String orderId) {
+        CreateProductionPlanRequest request = manualUpdate("150");
+        request.setSourceType(PlanSourceType.CUSTOMER_ORDER);
+        request.setSourceOrderId(orderId);
+        request.setSourceOrderIds(List.of(orderId));
+        return request;
     }
 
     @Test

@@ -2404,6 +2404,26 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         return false;
     }
 
+    private void assertPrimaryOrderPreservesOwnership(ProductionPlan plan, CreateProductionPlanRequest request) {
+        if (plan.getSourceType() != PlanSourceType.CUSTOMER_ORDER
+                || request.getSourceType() != PlanSourceType.CUSTOMER_ORDER
+                || isBlank(plan.getSourceOrderId())) {
+            return;
+        }
+        boolean primaryChanged = !Objects.equals(plan.getSourceOrderId(), request.getSourceOrderId())
+                || (request.getSourceOrderItemId() != null
+                    && !Objects.equals(plan.getSourceOrderItemId(), request.getSourceOrderItemId()));
+        if (primaryChanged && (!Objects.equals(plan.getCustomerId(), request.getCustomerId())
+                || plan.getProcessingMode() != request.getProcessingMode()
+                || plan.getMaterialSupplyMode() != request.getMaterialSupplyMode()
+                || plan.getOutputOwnership() != request.getOutputOwnership())) {
+            throw new BusinessException(409, "新主销售订单的客户或归属合同与生产计划不一致")
+                    .withCode("PLAN_PRIMARY_ORDER_OWNERSHIP_MISMATCH")
+                    .withHint("请取消原生产计划，再按新销售订单创建计划")
+                    .withHintTarget("sourceOrderId");
+        }
+    }
+
     /**
      * B188 复制计划: 新计划会挂到源计划的全部销售单上, 等同对这些单新建一张计划 ⇒ 先按 id 顺序锁住它们,
      * 锁内状态不合格就不复制。取消先提交 → 这里读到 CANCELLED 被拦; 复制先提交 → 取消随后看得见新计划。
@@ -3300,6 +3320,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             // P0-12: 校验销售订单来源 + 回填客户名
             validateAndEnrichSalesOrderSource(factoryId, request);
             assertNewlyLinkedOrdersLive(factoryId, plan, linkedBefore, request, lockedOrderStatuses);
+            assertPrimaryOrderPreservesOwnership(plan, request);
         }
 
         boolean productChanged = request.getProductTypeId() != null
