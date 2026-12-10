@@ -1,6 +1,7 @@
 package com.cretas.aims.controller.inventory;
 
 import com.cretas.aims.dto.common.ApiResponse;
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.factory.FactoryWarehouseRepository;
@@ -9,7 +10,6 @@ import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.security.PriceVisibility;
-import com.cretas.aims.security.RequirePermission;
 import com.cretas.aims.service.inventory.WarehouseDocumentQuery;
 import com.cretas.aims.service.inventory.WarehouseDocumentQuery.DocumentPage;
 import jakarta.servlet.http.HttpServletRequest;
