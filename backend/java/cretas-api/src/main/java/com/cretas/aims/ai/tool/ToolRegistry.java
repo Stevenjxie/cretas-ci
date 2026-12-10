@@ -1,8 +1,10 @@
 package com.cretas.aims.ai.tool;
 
 import com.cretas.aims.ai.dto.Tool;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver.Mode;
 import com.cretas.aims.entity.config.FactoryToolConfig;
 import com.cretas.aims.repository.config.FactoryToolConfigRepository;
+import com.cretas.aims.service.execution.ToolPermissionChain;
 import com.cretas.aims.service.governance.ToolSimilarityService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -207,18 +209,28 @@ public class ToolRegistry {
         String factory = Objects.toString(context.get("factoryId"), null);
         boolean legacy = (includeAllWithoutRole && role == null) || !executor.requiresPermission() || executor.hasPermission(role);
         var mode = readPermModes.mode(factory);
-        if (mode == com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver.Mode.OFF) return legacy;
-        boolean allowed = rbacEnforcer.check(executor, context).isAllowed();
-        if (!writeGuard.isWriteTool(executor)) {
-            allowed = allowed && readPermissionGate.denyReason(executor, context).isEmpty();
+        if (mode == Mode.OFF) return legacy;
+
+        String denyReason = null;
+        // The shared gate checks an immutable set of platform admin roles, so use an empty role when absent.
+        if (ToolPermissionChain.legacyRoleDenied(executor, Objects.toString(role, ""))) {
+            denyReason = "legacy_role_denied";
+        } else if (!rbacEnforcer.check(executor, context).isAllowed()) {
+            denyReason = "rbac_denied";
+        } else if (!writeGuard.isWriteTool(executor)) {
+            denyReason = readPermissionGate.denyReason(executor, context).map(Enum::name).orElse(null);
         }
-        if (mode == com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver.Mode.SHADOW) {
-            if (legacy && !allowed) {
-                log.info("tool_visibility_would_hide tool={} role={} factory={}", executor.getToolName(), role, factory);
+        if (mode == Mode.SHADOW) {
+            if (legacy && denyReason != null) {
+                log.info("tool_visibility_would_hide tool={} role={} factory={} reason={}",
+                        executor.getToolName(), role, factory, denyReason);
+            } else if (!legacy && denyReason == null) {
+                log.info("tool_visibility_would_show tool={} role={} factory={} reason=legacy_visibility_role",
+                        executor.getToolName(), role, factory);
             }
             return legacy;
         }
-        return allowed;
+        return denyReason == null;
     }
 
     public List<Tool> getToolDefinitionsForDomains(Set<String> prefixes, Set<String> always, Map<String, Object> context) {
