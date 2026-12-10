@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.service.inventory.WarehouseDocumentQuery.DocumentRow;
 import com.cretas.aims.service.inventory.WarehouseDocumentQuery.InboundDates;
 import org.junit.jupiter.api.Test;
@@ -150,7 +151,8 @@ class WarehouseDocumentQueryPostgresContractTest {
 
     private static final class Fixture implements AutoCloseable {
         final SingleConnectionDataSource source = new SingleConnectionDataSource(
-                System.getenv("CRETAS_WORKFLOW_PG_URL"), System.getenv("CRETAS_WORKFLOW_PG_USER"),
+                DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL")),
+                System.getenv("CRETAS_WORKFLOW_PG_USER"),
                 System.getenv("CRETAS_WORKFLOW_PG_PASSWORD"), true);
         final JdbcTemplate jdbc = new JdbcTemplate(source);
         final WarehouseDocumentQuery query = new WarehouseDocumentQuery(new NamedParameterJdbcTemplate(jdbc));
