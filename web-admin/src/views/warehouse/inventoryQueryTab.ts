@@ -16,7 +16,7 @@
  *   '/warehouse/inventory'       → tab=batch
  *   '/warehouse/semi-finished'   → tab=semi-finished
  */
-export type InventoryQueryTab = 'by-warehouse' | 'total' | 'batch' | 'semi-finished' | 'finished-goods';
+export type InventoryQueryTab = 'by-warehouse' | 'total' | 'batch' | 'semi-finished' | 'finished-goods' | 'documents';
 
 // Keep the original exported four-tab list stable for existing consumers; the
 // finished-goods pane is an additive hub route handled explicitly below.
@@ -31,7 +31,7 @@ export const DEFAULT_INVENTORY_QUERY_TAB: InventoryQueryTab = 'by-warehouse';
  */
 export function resolveInventoryQueryTab(query: Record<string, unknown> | null | undefined): InventoryQueryTab {
   const t = query?.tab;
-  return (INVENTORY_QUERY_TABS.includes(t as InventoryQueryTab) || t === FINISHED_GOODS_TAB)
+  return (INVENTORY_QUERY_TABS.includes(t as InventoryQueryTab) || t === FINISHED_GOODS_TAB || t === 'documents')
     ? (t as InventoryQueryTab)
     : DEFAULT_INVENTORY_QUERY_TAB;
 }

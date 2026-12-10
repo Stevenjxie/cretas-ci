@@ -61,7 +61,8 @@ class WarehouseFinishedGoodsPriceContractTest {
         WarehouseInventoryController controller = new WarehouseInventoryController(
                 factoryAccessValidator, factoryService, materialBatchRepository,
                 finishedGoodsBatchRepository, factoryWarehouseRepository,
-                materialBatchMapper, materialBatchService);
+                materialBatchMapper, materialBatchService,
+                mock(com.cretas.aims.service.inventory.WarehouseDocumentQuery.class));
         mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
                 .addFilters(new PriceSensitiveContextFilter())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(
