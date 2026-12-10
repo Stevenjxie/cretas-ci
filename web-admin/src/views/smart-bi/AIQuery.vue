@@ -1666,7 +1666,8 @@ async function tryJavaIntentChat(
 
     if (
       responseStatus === 'NEED_MORE_INFO' ||
-      (responseStatus === 'NEED_CLARIFICATION' && res.intentRecognized !== false) ||
+      (responseStatus === 'NEED_CLARIFICATION' &&
+        (res.intentRecognized !== false || res.kbOutcome === 'cannot_confirm')) ||
       responseStatus === 'CONVERSATION_CONTINUE'
     ) {
       // Clarifications are first-class conversational responses too. In
