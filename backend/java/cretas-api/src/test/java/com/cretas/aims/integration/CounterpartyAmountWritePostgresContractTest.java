@@ -41,6 +41,7 @@ import com.cretas.aims.service.supplier.SupplierImportService;
 import com.cretas.aims.utils.ExcelUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,7 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -70,6 +72,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverManager;
@@ -83,6 +86,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
@@ -131,7 +135,7 @@ class CounterpartyAmountWritePostgresContractTest {
         @Bean HibernatePropertiesCustomizer narrowSchema() {
             return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(TABLES);
         }
-        @Bean ExcelUtil excelUtil() { return mock(ExcelUtil.class); }
+        @Bean ExcelUtil excelUtil() { return new ExcelUtil(); }
         @Bean com.cretas.aims.repository.CustomerSalesUserHistoryRepository salesUserHistory() {
             return mock(com.cretas.aims.repository.CustomerSalesUserHistoryRepository.class);
         }
@@ -271,20 +275,36 @@ class CounterpartyAmountWritePostgresContractTest {
         assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("200");
         assertThat(after.get("credit_status")).isEqualTo("WARNING");
 
-        // positive control: finance writes the limit, the status and the balance
+        // Positive control: finance can still write the limit and status.
         ok(send(put("/api/mobile/" + FACTORY + "/customers/C1").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"creditLimit\":12345,\"creditStatus\":\"SUSPENDED\"}"), finance));
-        ok(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), finance));
         after = customerRow();
         assertThat((BigDecimal) after.get("credit_limit")).isEqualByComparingTo("12345");
         assertThat(after.get("credit_status")).isEqualTo("SUSPENDED");
-        assertThat((BigDecimal) after.get("current_balance")).isEqualByComparingTo("-300");
+        assertThat((BigDecimal) after.get("current_balance")).isEqualByComparingTo("42");
     }
 
     @Test
-    void customerBalanceAndCreditLimitEndpointsAndCreateAreRefusedWithoutAmountView() throws Exception {
+    void directBalanceIsRefusedEvenForFinanceAndLeavesNoDatabaseChange() throws Exception {
+        assertThat(permissions.hasPermission(users.findById(finance.id()).orElseThrow(), "finance:read_write"))
+                .as("fixture: factory finance write permission").isTrue();
+        assertThat(amountAccess.forActor(FACTORY, finance).wholeFactory()).isTrue();
+        var before = customerRow();
+        int ledgerBefore = ledgerCount();
+        for (var actor : List.of(finance, sales)) {
+            var response = send(put("/api/mobile/" + FACTORY + "/customers/C1/balance")
+                    .param("balance", "-300"), actor);
+            assertThat(customerRow()).as("customer row after direct PUT").isEqualTo(before);
+            assertThat(ledgerCount()).isEqualTo(ledgerBefore);
+            assertThat(response.getStatus()).isEqualTo(400);
+            assertThat(response.getContentAsString(StandardCharsets.UTF_8))
+                    .contains("CUSTOMER_BALANCE_DIRECT_WRITE_DISABLED", "POST /finance/adjustment");
+        }
+    }
+
+    @Test
+    void customerCreditLimitEndpointAndCreateAreRefusedWithoutAmountView() throws Exception {
         Map<String, Object> before = customerRow();
-        assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/balance").param("balance", "-300"), sales));
         assertDenied(send(put("/api/mobile/" + FACTORY + "/customers/C1/credit-limit").param("creditLimit", "1"), sales));
         assertThat(customerRow()).isEqualTo(before);
         int count = jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class);
@@ -293,6 +313,59 @@ class CounterpartyAmountWritePostgresContractTest {
                 .content("{\"name\":\"新客户\",\"contactPerson\":\"王\",\"phone\":\"13900002222\",\"creditLimit\":5000}"),
                 sales));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM customers", Integer.class)).isEqualTo(count);
+    }
+
+    @Test
+    void excelBalanceRejectionLeavesAllRowsAndColumnsUnwritten() throws Exception {
+        var before = customerRow();
+        int ledgerBefore = ledgerCount();
+        var response = send(multipart("/api/mobile/" + FACTORY + "/customers/import")
+                .file(customerWorkbook(true)), finance);
+        assertThat(importedCustomers()).as("no row or other field from the rejected workbook was persisted").isEmpty();
+        assertThat(customerRow()).isEqualTo(before);
+        assertThat(ledgerCount()).isEqualTo(ledgerBefore);
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getContentAsString(StandardCharsets.UTF_8))
+                .contains("第3行", "当前余额", "POST /finance/adjustment");
+
+        ok(send(multipart("/api/mobile/" + FACTORY + "/customers/import")
+                .file(customerWorkbook(false)), finance));
+        assertThat(importedCustomers()).hasSize(3).allSatisfy(row ->
+                assertThat((BigDecimal) row.get("current_balance")).isEqualByComparingTo("0"));
+        assertThat(importedCustomers().get(1)).containsEntry("phone", "13800000402");
+        assertThat(customerRow()).isEqualTo(before);
+        assertThat(ledgerCount()).isEqualTo(ledgerBefore);
+    }
+
+    private static MockMultipartFile customerWorkbook(boolean withBalance) throws Exception {
+        try (var workbook = new XSSFWorkbook(); var bytes = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet();
+            var head = sheet.createRow(0);
+            head.createCell(0).setCellValue("客户编码");
+            head.createCell(1).setCellValue("客户名称");
+            head.createCell(5).setCellValue("联系电话");
+            head.createCell(10).setCellValue("当前余额");
+            for (int i = 1; i <= 3; i++) {
+                var row = sheet.createRow(i);
+                row.createCell(0).setCellValue("IMPORT-B580-" + i);
+                row.createCell(1).setCellValue("导入客户" + i);
+                row.createCell(5).setCellValue("1380000040" + i);
+            }
+            if (withBalance) {
+                sheet.getRow(2).createCell(10).setCellValue(50);
+            }
+            workbook.write(bytes);
+            return new MockMultipartFile("file", "customers.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes.toByteArray());
+        }
+    }
+
+    private List<Map<String, Object>> importedCustomers() {
+        return jdbc.queryForList("SELECT * FROM customers WHERE factory_id=? AND id <> 'C1' ORDER BY customer_code", FACTORY);
+    }
+
+    private int ledgerCount() {
+        return jdbc.queryForObject("SELECT count(*) FROM ar_ap_transactions WHERE factory_id=?", Integer.class, FACTORY);
     }
 
     @Test
