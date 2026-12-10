@@ -16,7 +16,6 @@ import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
-import com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl;
 import com.cretas.aims.testutil.FactoryCatalogJpaFixtures;
 import jakarta.persistence.EntityManager;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
@@ -50,7 +49,7 @@ import static org.mockito.Mockito.mock;
 @ActiveProfiles("test")
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
-@Import({InventoryLedgerServiceImpl.class, WarehouseLedgerStockPolicy.class, ThresholdResolverServiceImpl.class})
+@Import(WarehouseLedgerTestConfiguration.class)
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class WarehouseInventoryLedgerPostgresContractTest {
     private static final String FACTORY = "F006";

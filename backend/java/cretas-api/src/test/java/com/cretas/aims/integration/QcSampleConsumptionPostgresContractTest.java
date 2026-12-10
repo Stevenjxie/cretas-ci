@@ -174,7 +174,7 @@ class QcSampleConsumptionPostgresContractTest {
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, QualityInspectionServiceImpl.class,
             WastageReportServiceImpl.class, ReturnOrderServiceImpl.class,
             BatchConsumptionServiceImpl.class, TransferServiceImpl.class,
-            com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl.class})
+            com.cretas.aims.service.inventory.impl.WarehouseLedgerTestConfiguration.class})
     static class Runtime {
         @Bean
         ObjectMapper objectMapper() {
