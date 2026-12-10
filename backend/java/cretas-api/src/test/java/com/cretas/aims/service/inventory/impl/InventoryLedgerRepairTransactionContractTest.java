@@ -347,10 +347,10 @@ class InventoryLedgerRepairTransactionContractTest {
     private static BigDecimal invokeInbound(InventoryLedgerServiceImpl service, String methodName) {
         try {
             Method method = InventoryLedgerServiceImpl.class.getDeclaredMethod(
-                    methodName, String.class, String.class, LocalDate.class, LocalDate.class);
+                    methodName, String.class, String.class, LocalDate.class, LocalDate.class, String.class);
             method.setAccessible(true);
             return (BigDecimal) method.invoke(service, "F006", "RMT-INBOUND",
-                    LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31));
+                    LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), null);
         } catch (InvocationTargetException e) {
             throw new IllegalStateException(e.getCause());
         } catch (ReflectiveOperationException e) {

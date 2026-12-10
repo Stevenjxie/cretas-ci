@@ -60,6 +60,7 @@ class WarehouseInventoryControllerTest {
     @Mock private FactoryWarehouseRepository factoryWarehouseRepository;
     @Mock private MaterialBatchMapper materialBatchMapper;
     @Mock private MaterialBatchService materialBatchService;
+    @Mock private com.cretas.aims.service.inventory.WarehouseDocumentQuery warehouseDocuments;
     @Mock private HttpServletRequest request;
 
     private WarehouseInventoryController controller;
@@ -73,7 +74,8 @@ class WarehouseInventoryControllerTest {
                 finishedGoodsBatchRepository,
                 factoryWarehouseRepository,
                 materialBatchMapper,
-                materialBatchService);
+                materialBatchService,
+                warehouseDocuments);
     }
 
     @Test

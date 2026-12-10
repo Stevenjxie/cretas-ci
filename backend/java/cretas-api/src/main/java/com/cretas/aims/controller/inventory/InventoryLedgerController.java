@@ -74,15 +74,22 @@ public class InventoryLedgerController {
      * @param endDate        期间结束 (yyyy-MM-dd)
      * @param materialTypeId 可选: 按物料类型过滤
      */
+    public ResponseEntity<ApiResponse<InventoryLedgerDTO>> getLedger(
+            String factoryId, LocalDate startDate, LocalDate endDate, String materialTypeId) {
+        return getLedger(factoryId, startDate, endDate, materialTypeId, null);
+    }
+
     @GetMapping
     public ResponseEntity<ApiResponse<InventoryLedgerDTO>> getLedger(
             @PathVariable String factoryId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
-            @RequestParam(required = false) String materialTypeId) {
+            @RequestParam(required = false) String materialTypeId,
+            @RequestParam(required = false) String warehouseId) {
 
-        List<InventoryLedgerLineDTO> lines = ledgerService.getLedger(
-                factoryId, startDate, endDate, materialTypeId);
+        List<InventoryLedgerLineDTO> lines = warehouseId == null || warehouseId.isBlank()
+                ? ledgerService.getLedger(factoryId, startDate, endDate, materialTypeId)
+                : ledgerService.getWarehouseLedger(factoryId, startDate, endDate, materialTypeId, warehouseId);
 
         InventoryLedgerDTO dto = InventoryLedgerDTO.builder()
                 .factoryId(factoryId)
@@ -107,21 +114,28 @@ public class InventoryLedgerController {
      * (双权限门 procurement:price:view + finance:read_write, 与 advice "full access" 短路一致),
      * 非财务角色导出的 xlsx 不含金额列. Fail-CLOSED: 用户解析失败 / 权限检查异常 → 不含金额.
      */
+    public void exportLedger(String factoryId, LocalDate startDate, LocalDate endDate, String materialTypeId,
+                             HttpServletRequest request, HttpServletResponse response) throws Exception {
+        exportLedger(factoryId, startDate, endDate, materialTypeId, null, request, response);
+    }
+
     @GetMapping("/export")
     public void exportLedger(
             @PathVariable String factoryId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @RequestParam(required = false) String materialTypeId,
+            @RequestParam(required = false) String warehouseId,
             HttpServletRequest request,
             HttpServletResponse response) throws Exception {
 
         boolean includePrices = resolveCanViewPrices(request);
 
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-        String fileName = ledgerService.exportInventoryLedger(
-                factoryId, startDate, endDate, materialTypeId, includePrices,
-                response.getOutputStream());
+        var out = response.getOutputStream();
+        String fileName = warehouseId == null || warehouseId.isBlank()
+                ? ledgerService.exportInventoryLedger(factoryId, startDate, endDate, materialTypeId, includePrices, out)
+                : ledgerService.exportInventoryLedger(factoryId, startDate, endDate, materialTypeId, includePrices, out, warehouseId);
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
                 "attachment; filename*=UTF-8''" + URLEncoder.encode(fileName, StandardCharsets.UTF_8));
         response.flushBuffer();

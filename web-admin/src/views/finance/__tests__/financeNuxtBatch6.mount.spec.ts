@@ -7,6 +7,8 @@
  *  - 批量过账失败明细显示凭证字号, 不显示 UUID。
  * vitest 里没有 Nuxt UI 插件, 用共享最小桩 (UTable 真的渲染每行每列)。
  */
+import { loadLocaleModule, whenLocaleReady } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
@@ -289,6 +291,58 @@ describe('inventory-ledger 进销存台账', () => {
     await flushPromises();
     expect(w.get('[data-testid="ledger-error"]').text()).toContain('台账结果不完整');
     expect(w.findAll('tbody td').map(cell => cell.text())).not.toContain('牛肉');
+  });
+  it('scopes the ledger query to the chosen warehouse and distinguishes missing safety stock', async () => {
+    mocks.get.mockImplementation(async (url: string, options?: { params?: { warehouseId?: string } }) => {
+      if (url.endsWith('/factory/warehouses')) {
+        return { success: true, data: [{ id: 'wh-a', name: '原料仓', code: 'A' }] };
+      }
+      if (!url.endsWith('/inventory/ledger')) return { success: true, data: [] };
+      const warehouseStock = options?.params?.warehouseId
+        ? { staleDays: 40, stale: true, lastOutboundDate: '2026-10-01', availableQty: 1, inTransitQty: 0,
+          safetyStock: null, suggestedRestockQty: null }
+        : undefined;
+      return { success: true, data: { startDate: '2026-11-01', endDate: '2026-11-17',
+        lines: [{ ...lines[0], warehouseStock }] } };
+    });
+    const w = mount(LedgerPage, { global: { stubs } });
+    await flushPromises();
+    const warehouse = w.findAllComponents({ name: 'USelectMenu' })[1];
+    warehouse.vm.$emit('update:modelValue', 'wh-a');
+    await w.get('[data-testid="ledger-start"]').setValue('2026-11-01');
+    await w.get('[data-testid="ledger-end"]').setValue('2026-11-17');
+    await w.get('[data-testid="ledger-query"]').trigger('click');
+    await flushPromises();
+    expect(mocks.get).toHaveBeenCalledWith('/F006/inventory/ledger',
+      { params: { startDate: '2026-11-01', endDate: '2026-11-17', warehouseId: 'wh-a' } });
+    expect(w.get('[data-testid="ledger-loaded-warehouse"]').text()).toBe('原料仓（A）');
+    expect(w.text()).toContain('至少 40 天');
+    expect(w.findAll('tbody td').map(cell => cell.text())).toContain('未配置安全库存');
+    try {
+      await loadLocaleModule('warehouse');
+      for (const [locale, wholeFactory, restock, safetyStock] of [
+        ['en-US', 'Entire factory', 'Replenishment recommendation', 'Safety stock is not configured'],
+        ['it-IT', 'Intero stabilimento', 'Raccomandazione di riapprovvigionamento', 'Scorta di sicurezza non configurata'],
+      ] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(warehouse.props('items')).toContainEqual({ value: '__ALL_WAREHOUSES__', label: wholeFactory });
+        expect(w.get('[data-testid="ledger-loaded-warehouse"]').text()).toBe('原料仓 (A)');
+        expect(w.findAll('th').map(cell => cell.text())).toContain(restock);
+        expect(w.findAll('tbody td').map(cell => cell.text())).toContain(safetyStock);
+      }
+    } finally {
+      setExplicitLocale();
+      await whenLocaleReady();
+      await flushPromises();
+    }
+    warehouse.vm.$emit('update:modelValue', '__ALL_WAREHOUSES__');
+    await w.get('[data-testid="ledger-query"]').trigger('click');
+    await flushPromises();
+    expect(mocks.get).toHaveBeenLastCalledWith('/F006/inventory/ledger',
+      { params: { startDate: '2026-11-01', endDate: '2026-11-17' } });
+    expect(w.findAll('th').map(cell => cell.text())).not.toContain('补货建议');
   });
 });
 
