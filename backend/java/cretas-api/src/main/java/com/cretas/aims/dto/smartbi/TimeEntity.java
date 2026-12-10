@@ -54,6 +54,7 @@ public class TimeEntity {
         LAST_N_MONTHS,
 
         // Absolute time types
+        ABSOLUTE_DATE_RANGE,
         ABSOLUTE_DATE,
         ABSOLUTE_MONTH,
         ABSOLUTE_YEAR,
