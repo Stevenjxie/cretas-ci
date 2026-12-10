@@ -3,6 +3,9 @@ package com.cretas.aims.service.inventory.impl;
 import com.cretas.aims.controller.inventory.InventoryLedgerController;
 import com.cretas.aims.dto.inventory.InventoryLedgerLineDTO;
 import com.cretas.aims.entity.*;
+import com.cretas.aims.entity.canvas.FactoryThreshold;
+import com.cretas.aims.entity.canvas.ThresholdCategory;
+import com.cretas.aims.entity.canvas.ThresholdValueType;
 import com.cretas.aims.entity.enums.*;
 import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.inventory.InternalTransfer;
@@ -12,6 +15,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl;
 import com.cretas.aims.testutil.FactoryCatalogJpaFixtures;
 import jakarta.persistence.EntityManager;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
@@ -35,7 +40,6 @@ import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,7 +50,7 @@ import static org.mockito.Mockito.mock;
 @ActiveProfiles("test")
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
-@Import({InventoryLedgerServiceImpl.class, WarehouseLedgerStockPolicy.class})
+@Import({InventoryLedgerServiceImpl.class, WarehouseLedgerStockPolicy.class, ThresholdResolverServiceImpl.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class WarehouseInventoryLedgerPostgresContractTest {
     private static final String FACTORY = "F006";
@@ -60,6 +64,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
     @Autowired EntityManager em;
     @Autowired JdbcTemplate jdbc;
     @Autowired InventoryLedgerServiceImpl ledger;
+    @Autowired ThresholdResolverService thresholds;
 
     private InventoryLedgerController controller;
     private RawMaterialType material;
@@ -71,6 +76,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
         registry.add("spring.datasource.username", () -> System.getenv("CRETAS_WORKFLOW_PG_USER"));
         registry.add("spring.datasource.password", () -> System.getenv("CRETAS_WORKFLOW_PG_PASSWORD"));
+        registry.add("spring.datasource.hikari.data-source-properties.stringtype", () -> "unspecified");
         registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
         registry.add("spring.jpa.properties.hibernate.dialect", () -> "org.hibernate.dialect.PostgreSQLDialect");
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "create");
@@ -81,6 +87,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
     @BeforeEach
     void setup() {
         assertThat(jdbc.queryForObject("SELECT version()", String.class)).startsWith("PostgreSQL");
+        thresholds.invalidateAll();
         var owners = FactoryCatalogJpaFixtures.seed(em);
         material = new RawMaterialType();
         material.setId(MATERIAL);
@@ -175,14 +182,17 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(original.suggestedRestockQty()).isNull();
         assertThat(line(TARGET).getWarehouseStock().stale()).isNull();
 
-        var config = new FactoryFeatureConfig();
+        var config = new FactoryThreshold();
         config.setFactoryId(FACTORY);
-        config.setModuleId("inventory");
-        config.setModuleName("库存");
-        config.setConfig(Map.of("warehouseStaleDays", 40));
+        config.setThresholdKey(WarehouseLedgerStockPolicy.STALE_DAYS_KEY);
+        config.setCategory(ThresholdCategory.INVENTORY);
+        config.setValueType(ThresholdValueType.INTEGER);
+        config.setDefaultValue("90");
+        config.setThresholdValue("40");
         em.persist(config);
         em.find(RawMaterialType.class, MATERIAL).setMinStock(new BigDecimal("12"));
         em.flush();
+        thresholds.invalidate(FACTORY, WarehouseLedgerStockPolicy.STALE_DAYS_KEY);
         assertThat(line(SOURCE).getWarehouseStock().staleDays()).isEqualTo(40);
         assertThat(line(SOURCE).getWarehouseStock().stale()).isTrue();
         assertThat(line(SOURCE).getWarehouseStock().availableQty()).isEqualByComparingTo("7");

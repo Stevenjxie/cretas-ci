@@ -2,7 +2,7 @@ package com.cretas.aims.service.inventory.impl;
 
 import com.cretas.aims.dto.inventory.InventoryLedgerLineDTO.WarehouseStock;
 import com.cretas.aims.entity.RawMaterialType;
-import com.cretas.aims.repository.FactoryFeatureConfigRepository;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -17,16 +17,15 @@ import java.util.Map;
 @Component
 @RequiredArgsConstructor
 class WarehouseLedgerStockPolicy {
+    static final String STALE_DAYS_KEY = "inventory.warehouse.stale_days";
     private static final int DEFAULT_STALE_DAYS = 90;
     private final EntityManager em;
-    private final FactoryFeatureConfigRepository factoryConfig;
+    private final ThresholdResolverService thresholds;
 
     StockRead load(String factoryId, String warehouseId) {
         LocalDate today = LocalDate.now();
-        int staleDays = factoryConfig.findByFactoryIdAndModuleIdAndDeletedAtIsNull(factoryId, "inventory")
-                .map(row -> row.getConfig().get("warehouseStaleDays"))
-                .map(WarehouseLedgerStockPolicy::parseDays)
-                .orElse(DEFAULT_STALE_DAYS);
+        int configuredDays = thresholds.getInteger(factoryId, STALE_DAYS_KEY, DEFAULT_STALE_DAYS);
+        int staleDays = configuredDays > 0 ? configuredDays : DEFAULT_STALE_DAYS;
 
         var available = quantities("""
                 SELECT b.materialTypeId, SUM(b.receiptQuantity - b.usedQuantity - b.reservedQuantity)
@@ -86,15 +85,6 @@ class WarehouseLedgerStockPolicy {
                 .getResultList()) {
             LocalDate date = ((LocalDateTime) row[1]).toLocalDate();
             dates.merge((String) row[0], date, (first, second) -> first.isAfter(second) ? first : second);
-        }
-    }
-
-    private static int parseDays(Object value) {
-        try {
-            int days = Integer.parseInt(value.toString());
-            return days > 0 ? days : DEFAULT_STALE_DAYS;
-        } catch (NumberFormatException ignored) {
-            return DEFAULT_STALE_DAYS;
         }
     }
 
