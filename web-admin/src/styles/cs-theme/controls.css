@@ -123,10 +123,17 @@ html:root .el-button--danger.is-plain { --el-button-bg-color: var(--cs-danger-so
 html:root .el-button.is-text, html:root .el-button.is-link { border-color: transparent; background: transparent; box-shadow: none; }
 html:root .el-button.is-text:not(.is-link):not(.is-plain) {
   --el-button-text-color: var(--cs-primary);
+  --el-button-hover-text-color: var(--cs-primary-hover);
+  --el-button-active-text-color: var(--cs-primary);
+  --el-button-disabled-text-color: var(--cs-primary);
 }
 html:root .el-button.is-text:not(.is-disabled):hover { background: var(--cs-primary-soft); }
+/* Element Plus typed disabled variants set color directly. */
+html:root .el-button.is-text.is-disabled:where(:not(.is-link):not(.is-plain)) { color: var(--el-button-disabled-text-color); }
 html:root .el-button.is-link { height: auto; min-height: 0; padding: 0 4px; font-weight: 500; --el-button-text-color: var(--cs-primary); --el-button-hover-link-text-color: var(--cs-primary-hover); }
-html:root .el-button--danger.is-link, html:root .el-button--danger.is-text { color: var(--cs-danger); }
+html:root .el-button--danger.is-link, html:root .el-button--danger.is-text,
+html:root .el-button--danger.is-link:active,
+html:root .el-button--danger:is(.is-link, .is-text).is-disabled { color: var(--cs-danger); }
 html:root .el-button--danger.is-text:not(.is-disabled):hover { background: var(--cs-danger-soft); }
 html:root .el-button.is-circle { width: var(--cs-control-height); padding: 0; border-radius: 50%; }
 html:root .el-button--small.is-circle { width: 32px; }
