@@ -312,7 +312,7 @@ public class ProductionPlanMapper {
     /**
      * 更新实体
      */
-    public void updateEntity(ProductionPlan plan, CreateProductionPlanRequest request) {
+    public void updateEntity(ProductionPlan plan, CreateProductionPlanRequest request, boolean updateOwnershipSnapshot) {
         if (request.getProductTypeId() != null) {
             plan.setProductTypeId(request.getProductTypeId());
         }
@@ -374,11 +374,18 @@ public class ProductionPlanMapper {
         if (request.getSourceType() != null) {
             plan.setSourceType(request.getSourceType());
         }
-        if (request.getSourceOrderItemId() != null) {
+        if (request.getSourceOrderItemId() != null
+                || (request.getSourceOrderId() != null && !request.getSourceOrderId().equals(plan.getSourceOrderId()))) {
             plan.setSourceOrderItemId(request.getSourceOrderItemId());
         }
         if (request.getSourceOrderId() != null) {
             plan.setSourceOrderId(request.getSourceOrderId());
+        }
+        if (updateOwnershipSnapshot) {
+            plan.setCustomerId(request.getCustomerId());
+            plan.setProcessingMode(request.getProcessingMode());
+            plan.setMaterialSupplyMode(request.getMaterialSupplyMode());
+            plan.setOutputOwnership(request.getOutputOwnership());
         }
         // SP5 多 SO 合并: 显式传非空列表时才覆盖 (null = 保留原值; 空列表 = 清空)
         if (request.getSourceOrderIds() != null) {

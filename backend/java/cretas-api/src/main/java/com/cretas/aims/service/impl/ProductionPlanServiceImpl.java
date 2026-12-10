@@ -42,6 +42,7 @@ import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.repository.factory.FactoryMaterialRequisitionRepository;
 import com.cretas.aims.service.workprocess.TaskSoftReferences;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
@@ -139,6 +140,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             repinWorkflowTaskPortRepository;
     private final MaterialBatchRepository materialBatchRepository;
     private final MaterialConsumptionRepository materialConsumptionRepository;
+
+    @Autowired(required = false)
+    private FactoryMaterialRequisitionRepository factoryMaterialRequisitionRepository;
     private final ProductionPlanBatchUsageRepository planBatchUsageRepository;
     private final ProductTypeRepository productTypeRepository;
     @Autowired(required = false)
@@ -2350,23 +2354,24 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     }
 
     /**
-     * 改计划时<b>新挂上</b>的销售单 (改之前不在计划上的) 必须是本厂存在且没有取消 / 短交结案的单。
-     * 计划原来就挂着的单只加锁不拦状态: 销售单取消后留下的手工计划仍要能编辑 (改数量、改挂别的单)。
+     * 新挂的销售单须在本厂且状态有效。归属变更时，保留的额外销售单也须符合新合同。
+     * 只修改数量等字段时，保留现有关联和原来的状态准入。
      * 主单是否过财审仍由 {@link #validateAndEnrichSalesOrderSource} 判定, 这里补的是它不看的合并单列表。
      */
-    private void assertNewlyLinkedOrdersLive(String factoryId, ProductionPlan plan,
+    private void assertUpdatedSourceOrdersLive(String factoryId, ProductionPlan plan,
                                              java.util.Set<String> linkedBefore, CreateProductionPlanRequest request,
-                                             java.util.Map<String, String> lockedStatuses) {
+                                             java.util.Map<String, String> lockedStatuses, boolean ownershipChanged) {
         // 改完之后的主单: 请求给了就是请求的 (行级明细已由上面的校验回填成订单 id), 否则还是计划原来的
         String primaryAfter = !isBlank(request.getSourceOrderId())
                 ? request.getSourceOrderId() : plan.getSourceOrderId();
         for (String id : sourceOrderIdsOf(request.getSourceOrderId(), request.getSourceOrderIds(),
                 request.getSourceOrderItemId())) {
-            if (linkedBefore.contains(id)) {
+            boolean newlyLinked = !linkedBefore.contains(id);
+            if (!newlyLinked && !ownershipChanged) {
                 continue;
             }
             // 不在锁表里 = 校验过程中才回填出来的 id, 没有锁内状态可信 ⇒ 当作读不到拦下
-            if (salesOrderDead(lockedStatuses.get(id))) {
+            if (newlyLinked && salesOrderDead(lockedStatuses.get(id))) {
                 throw new BusinessException(409, "销售订单 " + id + " 已取消、已结案或不存在，不能关联到生产计划")
                         .withCode("PLAN_SOURCE_ORDER_NOT_LIVE")
                         .withHint("请刷新销售订单后重新选择有效订单")
@@ -2374,8 +2379,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             }
             // M1: 新并进来的额外单与新建走同一道准入 (财审 / 行范围 / 来源类型 / 归属合同)。
             // 主单由 validateAndEnrichSalesOrderSource 负责。
-            if (!id.equals(primaryAfter)) {
-                assertExtraSourceOrderAllowedOnUpdate(factoryId, plan, request, id);
+            if (!id.equals(primaryAfter)
+                    && (newlyLinked || request.getSourceType() == PlanSourceType.CUSTOMER_ORDER)) {
+                assertExtraSourceOrderAllowedOnUpdate(factoryId, request, id);
             }
         }
     }
@@ -2404,24 +2410,55 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         return false;
     }
 
-    private void assertPrimaryOrderPreservesOwnership(ProductionPlan plan, CreateProductionPlanRequest request) {
-        if (plan.getSourceType() != PlanSourceType.CUSTOMER_ORDER
-                || request.getSourceType() != PlanSourceType.CUSTOMER_ORDER
-                || isBlank(plan.getSourceOrderId())) {
-            return;
-        }
-        boolean primaryChanged = !Objects.equals(plan.getSourceOrderId(), request.getSourceOrderId())
-                || (request.getSourceOrderItemId() != null
-                    && !Objects.equals(plan.getSourceOrderItemId(), request.getSourceOrderItemId()));
-        if (primaryChanged && (!Objects.equals(plan.getCustomerId(), request.getCustomerId())
+    private boolean ownershipSnapshotChanged(ProductionPlan plan, CreateProductionPlanRequest request) {
+        return !Objects.equals(plan.getCustomerId(), request.getCustomerId())
                 || plan.getProcessingMode() != request.getProcessingMode()
                 || plan.getMaterialSupplyMode() != request.getMaterialSupplyMode()
-                || plan.getOutputOwnership() != request.getOutputOwnership())) {
-            throw new BusinessException(409, "新主销售订单的客户或归属合同与生产计划不一致")
-                    .withCode("PLAN_PRIMARY_ORDER_OWNERSHIP_MISMATCH")
-                    .withHint("请取消原生产计划，再按新销售订单创建计划")
-                    .withHintTarget("sourceOrderId");
+                || plan.getOutputOwnership() != request.getOutputOwnership();
+    }
+
+    private void assertOwnershipSnapshotEditable(String factoryId, ProductionPlan plan) {
+        String planId = plan.getId();
+        if (plan.getStartTime() != null
+                || zeroIfNull(plan.getActualQuantity()).signum() != 0
+                || zeroIfNull(plan.getActualMaterialCost()).signum() != 0
+                || zeroIfNull(plan.getActualLaborCost()).signum() != 0
+                || zeroIfNull(plan.getActualEquipmentCost()).signum() != 0
+                || zeroIfNull(plan.getActualOtherCost()).signum() != 0
+                || startedByProcessSheetRows(factoryId, planId)
+                || !remainingProductionData(factoryId, planId, plan, true).isEmpty()
+                || productionBatchRepository.findByFactoryIdAndProductionPlanId(factoryId, planId).stream()
+                    .anyMatch(batch -> batch.getStatus() != ProductionBatchStatus.CANCELLED
+                            && zeroIfNull(batch.getActualQuantity()).signum() != 0)
+                || hasIssuedRequisition(factoryId, planId)) {
+            throw new BusinessException(409, ErrorMessages.text("productionPlan.ownershipSnapshotLocked"))
+                    .withCode("PLAN_OWNERSHIP_SNAPSHOT_LOCKED")
+                    .withHint(ErrorMessages.text("productionPlan.ownershipSnapshotLockedHint"))
+                    .withHintTarget("sourceType");
         }
+    }
+
+    private boolean hasIssuedRequisition(String factoryId, String planId) {
+        return factoryMaterialRequisitionRepository != null && factoryMaterialRequisitionRepository
+                .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, planId).stream()
+                .anyMatch(requisition -> switch (requisition.getStatus()) {
+                    case TRANSFERRED, ISSUED, IN_USE, CLOSED -> true;
+                    default -> false;
+                });
+    }
+
+    private void retainSourceOrdersOnUpdate(ProductionPlan plan, CreateProductionPlanRequest request) {
+        if (request.getSourceType() != PlanSourceType.CUSTOMER_ORDER || request.getSourceOrderIds() != null) {
+            return;
+        }
+        List<String> ids = plan.getSourceOrderIds() == null ? List.of() : plan.getSourceOrderIds();
+        List<String> retained = new ArrayList<>();
+        retained.add(request.getSourceOrderId());
+        ids.stream()
+                .filter(id -> !isBlank(id) && !Objects.equals(id, plan.getSourceOrderId()))
+                .filter(id -> !retained.contains(id))
+                .forEach(retained::add);
+        request.setSourceOrderIds(retained);
     }
 
     /**
@@ -2558,22 +2595,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 plan.getMaterialSupplyMode(), plan.getOutputOwnership(), so, extraSoId);
     }
 
-    /**
-     * 修改计划时新并进来的额外销售单: 与新建同一道准入, 归属合同要同时对上两份 ——
-     * <ol>
-     *   <li>请求经 {@link #validateAndEnrichSalesOrderSource} 回填出来的合同 (新建同样的输入会冻结进计划的那一份,
-     *       即改完之后主单的客户 / 加工 / 供料合同);</li>
-     *   <li>计划已经冻结的客户与归属快照 (修改不重写它)。</li>
-     * </ol>
-     * 只比第 2 份会比新建宽: 主单改挂到另一位客户的订单时, 仍能并入与旧快照一致、与新主单不一致的单。
-     */
-    private void assertExtraSourceOrderAllowedOnUpdate(String factoryId, ProductionPlan plan,
-                                                       CreateProductionPlanRequest request, String extraSoId) {
+    /** 新增的额外单和归属变更后保留的额外单，都必须符合改完后的合同。 */
+    private void assertExtraSourceOrderAllowedOnUpdate(String factoryId, CreateProductionPlanRequest request,
+                                                        String extraSoId) {
         SalesOrder so = requireMergeableExtraSourceOrder(factoryId, request.getSourceType(), extraSoId);
         assertCompatibleOwnershipContract(request.getCustomerId(), request.getProcessingMode(),
                 request.getMaterialSupplyMode(), request.getOutputOwnership(), so, extraSoId);
-        assertCompatibleOwnershipContract(plan.getCustomerId(), plan.getProcessingMode(),
-                plan.getMaterialSupplyMode(), plan.getOutputOwnership(), so, extraSoId);
     }
 
     /**
@@ -3317,10 +3344,19 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         // H1: 没明确给来源类型 ⇒ 沿用计划的 (默认值 MANUAL 不能把客户订单计划改成手工计划)
         boolean sourceUntouched = keepPlanSourceWhenUpdateOmitsIt(plan, request);
         if (!sourceUntouched) {
-            // P0-12: 校验销售订单来源 + 回填客户名
+            if (request.getSourceType() == PlanSourceType.CUSTOMER_ORDER
+                    && isBlank(request.getSourceOrderItemId())
+                    && !isBlank(request.getSourceOrderId())
+                    && Objects.equals(request.getSourceOrderId(), plan.getSourceOrderId())) {
+                request.setSourceOrderItemId(plan.getSourceOrderItemId());
+            }
             validateAndEnrichSalesOrderSource(factoryId, request);
-            assertNewlyLinkedOrdersLive(factoryId, plan, linkedBefore, request, lockedOrderStatuses);
-            assertPrimaryOrderPreservesOwnership(plan, request);
+            retainSourceOrdersOnUpdate(plan, request);
+            boolean ownershipChanged = ownershipSnapshotChanged(plan, request);
+            if (ownershipChanged) {
+                assertOwnershipSnapshotEditable(factoryId, plan);
+            }
+            assertUpdatedSourceOrdersLive(factoryId, plan, linkedBefore, request, lockedOrderStatuses, ownershipChanged);
         }
 
         boolean productChanged = request.getProductTypeId() != null
@@ -3342,7 +3378,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
 
         // 更新计划信息
-        productionPlanMapper.updateEntity(plan, request);
+        productionPlanMapper.updateEntity(plan, request, !sourceUntouched);
         if (updatedAuthority != null) applyPlanUnitAuthority(plan, updatedAuthority);
         plan = productionPlanRepository.save(plan);
 

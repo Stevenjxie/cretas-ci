@@ -438,9 +438,8 @@ class PlanCopyUpdateSalesOrderLockContractTest {
     }
 
     @Test
-    void updateCannotMergeAnOrderThatMatchesThePrimaryButNotThePlansFrozenSnapshot() {
-        // 计划建的时候主单是代加工 (产出归客户, 快照已冻结), 之后主单被改成普通销售。
-        // SO-9 与主单现在的合同一致, 与计划冻结的归属不一致 ⇒ 不能并 (修改不重写快照)。
+    void updateCanMergeAnOrderThatMatchesThePrimaryAfterRewritingAnUnusedSnapshot() {
+        // Unused plan: the primary and the extra order both agree with the new snapshot.
         ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
         plan.setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
         plan.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
@@ -448,8 +447,12 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         contractOrder("SO-1", "FINANCE_APPROVED");
         contractOrder("SO-9", "FINANCE_APPROVED");
 
-        assertMergeRefused(plan, customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")),
-                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+        service.updateProductionPlan(F, "P1", customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")));
+
+        assertThat(plan.getSourceOrderIds()).containsExactly("SO-1", "SO-9");
+        assertThat(plan.getProcessingMode()).isEqualTo(SalesProcessingMode.STANDARD_SALE);
+        assertThat(plan.getMaterialSupplyMode()).isEqualTo(MaterialSupplyMode.FACTORY_SUPPLIED);
+        assertThat(plan.getOutputOwnership()).isEqualTo(InventoryOwnership.COMPANY_OWNED);
     }
 
     @Test
