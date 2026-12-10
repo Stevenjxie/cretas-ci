@@ -53,6 +53,7 @@ class WipClerkOutputTest {
                 .factoryId(FACTORY)
                 .intermediateBatchNo(ANCHOR)
                 .productTypeId("PT1")
+                .unit("kg")
                 .producedQuantity(BigDecimal.ZERO)
                 .consumedQuantity(BigDecimal.ZERO)
                 .availableQuantity(BigDecimal.ZERO)
@@ -73,8 +74,9 @@ class WipClerkOutputTest {
     private void stubGrams(String grams) {
         ProductType pt = new ProductType();
         pt.setId("PT1");
+        pt.setUnit("盒");
         pt.setGramsPerUnit(new BigDecimal(grams));
-        when(productTypeRepo.findById("PT1")).thenReturn(Optional.of(pt));
+        when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.of(pt));
     }
 
     @Test
@@ -291,7 +293,7 @@ class WipClerkOutputTest {
         SemiFinishedInventory row = boxRow("50");
         when(wipRepo.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, ANCHOR))
                 .thenReturn(Optional.of(row));
-        when(productTypeRepo.findById("PT1")).thenReturn(Optional.empty());   // 未配每盒克重
+        when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.empty());   // 未配每盒克重
 
         assertThatThrownBy(() -> service.consumeClerkSemiStrict(FACTORY, Owner.COMPANY, ANCHOR, new BigDecimal("2")))
                 .isInstanceOf(BusinessException.class)
@@ -326,7 +328,7 @@ class WipClerkOutputTest {
                 .isEqualByComparingTo("10");
 
         // kg 源: 原样 (5kg → 5)
-        SemiFinishedInventory kg = freshRow();   // unit null → 非计数
+        SemiFinishedInventory kg = freshRow();   // 显式 kg，缺单位不再假定为 kg
         kg.setProducedQuantity(new BigDecimal("50"));
         when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, "KGSFI")).thenReturn(Optional.of(kg));
         assertThat(service.resolveSemiFeedQtyInSourceUnit(FACTORY, "KGSFI", new BigDecimal("5")))
@@ -335,7 +337,7 @@ class WipClerkOutputTest {
         // 盒装缺克重: 诚实 null
         SemiFinishedInventory boxNoGrams = boxRow("50");
         when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, "BOXNG")).thenReturn(Optional.of(boxNoGrams));
-        when(productTypeRepo.findById("PT1")).thenReturn(Optional.empty());
+        when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.empty());
         assertThat(service.resolveSemiFeedQtyInSourceUnit(FACTORY, "BOXNG", new BigDecimal("2"))).isNull();
 
         // 批次缺失: 诚实 null

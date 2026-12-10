@@ -284,15 +284,8 @@ public interface WipInventoryService {
     BigDecimal consumeClerkSemiStrict(String factoryId, Owner consumer, String intermediateBatchNo, BigDecimal qty);
 
     /**
-     * {@link #consumeClerkSemiStrict} 的<b>成对</b>逆操作 (整单撤回还回正式报工时扣掉的回料)。
-     *
-     * <p>入参与扣减同为 <b>kg 投料量</b>; 计数单位来源 (盒/个) 走<b>同一段</b> {@code FeedUnitConverter} 折算成原生单位再反冲
-     * consumed —— ⛔ 不在撤回侧另抄一遍折算 (终审 #527: 扣 8 盒还 4kg 会让 4 盒永久蒸发)。还量超过已消耗 ⇒ 抛
-     * SFI_REVERSE_OVER_CONSUMED (不 clamp); 源行不在 ⇒ 返回 null 让调用方登记, 不造库存。
-     * 写一条 REVERSE/REVERSAL 流水: {@code reportId=null} (⛔ 不挂报工 —— validateReportWipTransactions 的批次作用域
-     * 校验对报工上每条流水都成立, 常驻回料是别的批产的), 血缘由 {@code sourceRef} 承担。
-     *
-     * @return 实际还回量 (来源原生单位) + 流水 id; 源行不存在时 null
+     * Legacy entry point for reversals that have only the submitted kg.
+     * Rejects requests because kg alone cannot establish the original native-unit deduction.
      */
     ClerkSemiRestore restoreClerkSemiStrict(String factoryId, String intermediateBatchNo, BigDecimal feedKg,
                                             String sourceRef, Long operatorId);
@@ -300,7 +293,7 @@ public interface WipInventoryService {
     /**
      * 按<b>当时实际扣下的原生单位数量</b>还回 (结单撤回用): 量取自结单落下的投料明细
      * ({@link #consumeClerkSemiStrict} 的返回值), ⛔ 不按 kg 再折算一次 —— 结单到撤回之间每盒克重改了,
-     * 再折一次还回的盒数就和扣掉的对不上。其余与 {@link #restoreClerkSemiStrict} 相同: 还量超过已消耗即抛,
+     * 再折一次还回的盒数就和扣掉的对不上。 还量超过已消耗即抛,
      * 源行不在返回 null 由调用方登记, 写一条正量 REVERSE/REVERSAL 流水 ({@code reportId=null})。
      */
     ClerkSemiRestore restoreClerkSemiExact(String factoryId, String intermediateBatchNo, BigDecimal quantityInSourceUnit,

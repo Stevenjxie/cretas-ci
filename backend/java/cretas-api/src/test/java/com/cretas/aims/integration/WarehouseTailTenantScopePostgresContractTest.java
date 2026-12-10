@@ -94,6 +94,7 @@ class WarehouseTailTenantScopePostgresContractTest {
     }
 
     @Autowired FinishedGoodsBatchRepository finishedGoods;
+    @Autowired ProductTypeRepository productTypes;
     @Autowired FinishedGoodsAdjustmentLogRepository adjustmentLogs;
     @Autowired SourceIndividualRepository individuals;
     @Autowired OperationLogRepository operationLogs;
@@ -115,6 +116,16 @@ class WarehouseTailTenantScopePostgresContractTest {
                 mock(ProductTypeRepository.class), mock(ArApService.class), mock(ApplicationEventPublisher.class));
         ReflectionTestUtils.setField(sales, "finishedGoodsAdjustmentLogRepository", adjustmentLogs);
         sourceIndividuals = new SourceIndividualService(individuals, operationLogs);
+    }
+
+    @Test
+    void productWeightLookupRequiresMatchingFactory() {
+        Tenant a = newTenant("UTA");
+        Tenant b = newTenant("UTB");
+        assertThat(productTypes.findByIdAndFactoryId(a.product(), a.id())).isPresent();
+        assertThat(productTypes.findByIdAndFactoryId(a.product(), b.id())).isEmpty();
+        assertThat(productTypes.findByFactoryIdAndIdIn(a.id(), List.of(a.product(), b.product())))
+                .extracting(ProductType::getId).containsExactly(a.product());
     }
 
     @Test

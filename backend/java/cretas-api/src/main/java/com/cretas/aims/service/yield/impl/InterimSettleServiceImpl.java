@@ -392,7 +392,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                 if (ref.isSemiFinished()) {
                     if (ref.isStockConsumedAtSubmit()) {
                         // 回料 (手工选的 / 按配比自动追加的) 已在正式报工事务内严格扣减 —— 与结单同一道守卫。
-                        // 成本仍在下方 stockFeedCost 段按 feedKg × unitCost 计入 (那一段不看这个标记)。
+                        com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
                         continue;
                     }
                     if (srcBatchNo != null && feed.signum() > 0) {
@@ -400,6 +400,8 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                         BigDecimal drawn = wipInventoryService
                                 .consumeClerkSemiStrict(factoryId, IntermediateOwnershipGuard.ofPlan(plan),
                                         srcBatchNo, feed);
+                        ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                                drawn, wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo)));
                         semiOutQuantity = semiOutQuantity.add(nz(drawn)); // 实际出库量, 非 pre-clamp feed
                         sfiOutStrictDetail.add(qtyDetail("batchNo", srcBatchNo, nz(drawn)));
                         recordSemiFeedLineage(factoryId, planId, sessionSeq, ur, srcBatchNo, drawn, userId);
@@ -585,6 +587,11 @@ public class InterimSettleServiceImpl implements InterimSettleService {
         // ── 打戳: 全部未结产出行标记已结 (产出侧幂等) ──
         for (UnsettledRow ur : unsettledRows) {
             ur.row.setInterimSettledAt(now);
+            if (ur.req.getUpstreamSources() != null && ur.req.getUpstreamSources().stream()
+                    .anyMatch(ref -> ref != null && ref.isSemiFinished() && !ref.isStockConsumedAtSubmit()
+                            && ref.getSemiFeedDeduction() != null)) {
+                com.cretas.aims.service.wip.SemiFeedSnapshots.mergeDeferred(ur.row, ur.req);
+            }
             rowRepository.save(ur.row);
         }
 
@@ -952,6 +959,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
         //   两者都不在 ProductionBatch.totalCost 内 (投料边不写 MaterialConsumption), 故此处单独补进。
         BigDecimal stockFeedCost = BigDecimal.ZERO;
         if (ur.req.getUpstreamSources() != null) {
+            Set<String> pricedSubmittedBatches = new HashSet<>();
             for (ProcessSheetRowRequest.UpstreamRef ref : ur.req.getUpstreamSources()) {
                 boolean semi = ref.isSemiFinished();
                 boolean fg = ref.isFinishedGoods();
@@ -959,21 +967,32 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                     continue; // 在制 WIP 投料的成本已在 ProductionBatch.totalCost (MaterialConsumption 边) 内
                 }
                 BigDecimal feed = nz(ref.getFeedQuantityKg());
+                String sourceBatch = ref.getSourceBatchNumber();
                 if (feed.signum() <= 0) {
+                    continue;
+                }
+                if (semi && ref.isStockConsumedAtSubmit()) {
+                    var deduction = com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
+                    if (pricedSubmittedBatches.add(sourceBatch.trim())) {
+                        if (deduction.unitCost() == null) {
+                            return null;
+                        }
+                        stockFeedCost = stockFeedCost.add(deduction.quantity().multiply(deduction.unitCost()));
+                    }
                     continue;
                 }
                 // 盒⇄kg 折算: 计数单位来源 (盒装成品/半成品) 把 kg 投料折算为原生单位数量 (盒数), 成本 = 盒数 × 每盒 unitCost;
                 //   kg 源 → feed 原值 × 每kg unitCost (行为不变)。与扣减侧 consumeForFeedStrict/consumeClerkSemiStrict 折算同源。
                 //   🔴 诚实 null: 盒装来源缺每盒克重 → 无法折算 → 整道产出成本未知 (禁止臆造)。
-                BigDecimal feedInSourceUnit = fg
-                        ? finishedGoodsFeedService.resolveFeedQtyInSourceUnit(factoryId, ref.getSourceBatchNumber(), feed)
-                        : wipInventoryService.resolveSemiFeedQtyInSourceUnit(factoryId, ref.getSourceBatchNumber(), feed);
+                var deduction = semi
+                        ? com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref) : null;
+                BigDecimal feedInSourceUnit = semi ? deduction.quantity()
+                        : finishedGoodsFeedService.resolveFeedQtyInSourceUnit(factoryId, sourceBatch, feed);
                 if (feedInSourceUnit == null) {
                     return null; // 🔴 诚实 null: 盒装来源缺每盒克重折算 → 本道产出成本未知, 不伪造
                 }
-                BigDecimal inputUnitCost = fg
-                        ? finishedGoodsFeedService.getFeedUnitCost(factoryId, ref.getSourceBatchNumber())
-                        : wipInventoryService.getSemiUnitCost(factoryId, ref.getSourceBatchNumber());
+                BigDecimal inputUnitCost = semi ? deduction.unitCost()
+                        : finishedGoodsFeedService.getFeedUnitCost(factoryId, sourceBatch);
                 if (inputUnitCost == null) {
                     return null; // 🔴 诚实 null: 输入半成品/成品无成本 → 本道产出成本未知, 不伪造 ¥0
                 }
@@ -1069,7 +1088,9 @@ public class InterimSettleServiceImpl implements InterimSettleService {
             return null;
         }
         try {
-            return objectMapper.readValue(payload, ProcessSheetRowRequest.class);
+            return objectMapper.readerFor(ProcessSheetRowRequest.class)
+                    .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                    .readValue(payload);
         } catch (Exception e) {
             log.warn("[interim-settle] 无法解析 process_sheet_row payload: {}", e.getMessage());
             return null;

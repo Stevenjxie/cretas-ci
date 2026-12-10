@@ -11,6 +11,7 @@ import com.cretas.aims.service.unit.CanonicalUnit;
 import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.unit.UnitConversionContext;
 import com.cretas.aims.service.unit.UnitConversionResult;
+import com.cretas.aims.service.unit.UnitConversionGateway;
 import com.cretas.aims.service.unit.UnitGovernanceAuditService;
 import com.cretas.aims.service.unit.UnitUsageScope;
 import jakarta.validation.Valid;
@@ -71,7 +72,7 @@ public class UnitContractController {
                 request.scene(),
                 request.scale(),
                 request.roundingMode() == null ? RoundingMode.HALF_UP : request.roundingMode());
-        return ResponseEntity.ok(ApiResponse.success(unitContractService.convert(request.quantity(), context)));
+        return ResponseEntity.ok(ApiResponse.success(new UnitConversionGateway(unitContractService).tryConvert(request.quantity(), context)));
     }
 
     @GetMapping("/product-types/{productTypeId}/unit-conversions")

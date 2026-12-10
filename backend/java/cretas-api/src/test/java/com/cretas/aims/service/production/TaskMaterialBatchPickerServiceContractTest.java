@@ -205,6 +205,23 @@ class TaskMaterialBatchPickerServiceContractTest {
         assertEquals("kg", refs.get(1).getUnit());
     }
 
+    @Test void sameCustomUnitCanBeSelectedAndIssued() {
+        actor(1686L, "F006", "operator");
+        WorkProcessTask task = task(1989L, 10944L, "F006");
+        MaterialBatch stock = batch("MB-CUSTOM", "F006", "RMT-1", "WH-WKS",
+                InventoryOwnership.COMPANY_OWNED, "PURCHASE_RECEIVE", "5");
+        stock.setQuantityUnit("盒(500g)");
+        prepareList(task, List.of(port(1989L, "RMT-1", "盒(500g)")), List.of(stock));
+        when(materials.findByIdAndFactoryId(stock.getId(), "F006")).thenReturn(Optional.of(stock));
+
+        assertEquals(List.of(stock.getId()), service().list("F006", 10944L, 1989L).stream()
+                .map(option -> option.getId()).toList());
+        MaterialBatchRef input = ref(stock.getId(), "2", "盒(500g)");
+        assertEquals(0, service().validateMaterialBatchRefs("F006", 10944L, 1989L, List.of(input))
+                .compareTo(new BigDecimal("2")));
+        assertEquals("盒(500g)", input.getUnit());
+    }
+
     private TaskMaterialBatchPickerService service() { return new TaskMaterialBatchPickerService(tasks, batches, materials, assignees, ports, warehouse); }
 
     private void prepareList(WorkProcessTask task, List<WorkflowTaskPort> taskPorts, List<MaterialBatch> returned) {

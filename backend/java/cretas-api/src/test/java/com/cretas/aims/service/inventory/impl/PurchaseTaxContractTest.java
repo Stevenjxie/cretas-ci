@@ -42,7 +42,8 @@ class PurchaseTaxContractTest {
         material.setFactoryId("F006");
         material.setName("原料A");
         material.setUnit("kg");
-        when(materials.findById(material.getId())).thenReturn(Optional.of(material));
+        when(materials.findByIdAndFactoryId(material.getId(), material.getFactoryId()))
+                .thenReturn(Optional.of(material));
         when(orders.save(any(PurchaseOrder.class))).thenAnswer(call -> call.getArgument(0));
     }
 

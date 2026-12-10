@@ -2,6 +2,9 @@ package com.cretas.aims.service.production;
 
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.production.ProductionSettlementRequest;
+import com.cretas.aims.dto.report.PlanCostVarianceDTO;
+import com.cretas.aims.dto.yield.BatchYieldDTO;
+import com.cretas.aims.dto.yield.StepYieldDTO;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductionReport;
@@ -9,25 +12,35 @@ import com.cretas.aims.entity.ProductionSettlement;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.SemiFinishedInventoryTransaction;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.ProcessSheetRowRepository;
+import com.cretas.aims.repository.MaterialBatchRepository;
+import com.cretas.aims.repository.MaterialConsumptionRepository;
+import com.cretas.aims.repository.ProductionReportRepository;
+import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
-import com.cretas.aims.repository.ProductionReportRepository;
 import com.cretas.aims.repository.ProductionSettlementConsumptionRepository;
 import com.cretas.aims.repository.ProductionSettlementLaborRepository;
 import com.cretas.aims.repository.ProductionSettlementRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
+import com.cretas.aims.repository.bom.BomVersionRepository;
+import com.cretas.aims.repository.production.PlanStandardCostLineRepository;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.UnitConversionService;
 import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
 import com.cretas.aims.service.inventory.FinishedGoodsFeedService;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.wip.WipInventoryService;
+import com.cretas.aims.service.yield.OrderCostBreakdownService;
+import com.cretas.aims.service.yield.YieldReportService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Constructor;
@@ -39,6 +52,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -162,8 +176,6 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
             public String getUnit() { return "kg"; }
         };
         when(semis.findSourceRefById(SEMI_ID)).thenReturn(Optional.of(ref));
-        // 结单扣逐道投料时按 findById 认「这一批已走手工领用」(resolveManualSemiBatchNumbers)
-        when(semis.findById(SEMI_ID)).thenReturn(Optional.of(semi));
     }
 
     /** App 在本计划批次 31 上报工, 过账时从 SFI-R3 扣掉 qty。 */
@@ -180,12 +192,15 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
         when(ledger.findByFactoryIdAndReportId(F, 501L)).thenReturn(List.of(out));
     }
 
-    private void rowFeed(String kg, boolean consumedAtSubmit) throws Exception {
+    private ProcessSheetRow rowFeed(String kg, boolean consumedAtSubmit) throws Exception {
         ProcessSheetRowRequest.UpstreamRef ref = new ProcessSheetRowRequest.UpstreamRef();
         ref.setSourceBatchNumber(SEMI_NO);
         ref.setFeedQuantityKg(new BigDecimal(kg));
         ref.setSemiFinished(true);
         ref.setStockConsumedAtSubmit(consumedAtSubmit);
+        if (consumedAtSubmit) {
+            ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(new BigDecimal(kg), BigDecimal.ONE));
+        }
         ProcessSheetRowRequest req = new ProcessSheetRowRequest();
         req.setClientRowId("r3-row");
         req.setUpstreamSources(List.of(ref));
@@ -194,10 +209,12 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
         row.setFactoryId(F);
         row.setPlanId(PLAN);
         row.setBatchId(31L);
+        row.setBatchNumber("FG-R3");
         row.setRowStatus("SAVED");
         row.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
         row.setRowPayload(JSON.writeValueAsString(req));
         when(rows.findByFactoryIdAndPlanId(F, PLAN)).thenReturn(List.of(row));
+        return row;
     }
 
     private ProductionSettlementRequest manual(String qty, boolean confirm) {
@@ -276,5 +293,124 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
         service.settleProduction(F, PLAN, manual("15", true), 10L);
 
         assertThat(semi.getConsumedQuantity()).isEqualByComparingTo("45");
+    }
+
+    @Test
+    void manualReplacementCostsThePostedOutExactlyOnce() throws Exception {
+        ProcessSheetRow first = rowFeed("12", false);
+        ProcessSheetRow second = rowFeed("18", false);
+        second.setId(42L);
+        List<ProcessSheetRow> planRows = List.of(first, second);
+        Costs costs = wireCosts(planRows);
+        semi.setUnitCost(new BigDecimal("4"));
+
+        service.settleProduction(F, PLAN, manual("30", true), 10L);
+
+        verify(rows).save(first);
+        verify(rows).save(second);
+        ArgumentCaptor<SemiFinishedInventoryTransaction> posted =
+                ArgumentCaptor.forClass(SemiFinishedInventoryTransaction.class);
+        verify(ledger).save(posted.capture());
+        SemiFinishedInventoryTransaction out = posted.getValue();
+        when(ledger.findByFactoryIdAndSourceRefAndTxnType(F, out.getSourceRef(), "OUT"))
+                .thenReturn(Optional.of(out));
+        assertThat(out.getQuantity()).isEqualByComparingTo("-30");
+        assertThat(JSON.readTree(first.getRowPayload()).path("upstreamSources").get(0)
+                .path("manualSemiFeedLedgerRefs").path(0).asText()).isEqualTo(out.getSourceRef());
+        assertThat(JSON.readTree(second.getRowPayload()).path("upstreamSources").get(0)
+                .path("manualSemiFeedLedgerRefs").size()).isZero();
+        semi.setUnitCost(new BigDecimal("9"));
+        assertFeedCosts(costs, "30", "120");
+    }
+
+    @Test
+    void settlementStampsDraftButBothCostsUseOnlyTheSubmittedSnapshot() throws Exception {
+        ProcessSheetRow submitted = rowFeed("3", false);
+        ProcessSheetRow draft = rowFeed("99", false);
+        draft.setId(42L);
+        draft.setSubmissionStatus(ProcessSheetRow.SUBMISSION_DRAFT);
+        Costs costs = wireCosts(List.of(submitted, draft));
+        when(wip.consumeClerkSemiStrict(eq(F), any(), eq(SEMI_NO), eq(new BigDecimal("3"))))
+                .thenReturn(new BigDecimal("6"));
+        when(wip.getSemiUnitCost(F, SEMI_NO)).thenReturn(new BigDecimal("4"));
+        var request = manual("1", true);
+        request.setSemiFinishedConsumptions(List.of());
+        request.setMaterialVarianceReason("按逐道报工过账");
+
+        service.settleProduction(F, PLAN, request, 10L);
+
+        assertThat(draft.getInterimSettledAt()).isNotNull();
+        verify(rows).save(draft);
+        var draftPayload = JSON.readTree(draft.getRowPayload());
+        assertThat(draftPayload.path("semiFeedSettlementExclusion").asText()).isEqualTo("DRAFT");
+        assertThat(draftPayload.path("upstreamSources").path(0).hasNonNull("semiFeedDeduction")).isFalse();
+        verify(wip, never()).consumeClerkSemiStrict(eq(F), any(), eq(SEMI_NO), eq(new BigDecimal("99")));
+        when(wip.getSemiUnitCost(F, SEMI_NO)).thenReturn(new BigDecimal("9"));
+        assertThatCode(() -> assertFeedCosts(costs, "6", "24")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void historicalSettledFeedWithoutSnapshotStillReturnsActionable409InBothCosts() throws Exception {
+        ProcessSheetRow row = rowFeed("3", false);
+        row.setInterimSettledAt(java.time.LocalDateTime.of(2026, 12, 9, 8, 0));
+        Costs costs = wireCosts(List.of(row));
+
+        assertMissingSnapshot(() -> costs.order().computeByPlan(F, PLAN, false));
+        assertMissingSnapshot(() -> costs.variance().computeForPlan(F, PLAN, false));
+    }
+
+    private static void assertMissingSnapshot(org.assertj.core.api.ThrowableAssert.ThrowingCallable read) {
+        assertThatThrownBy(read).isInstanceOfSatisfying(BusinessException.class, ex -> {
+            assertThat(ex.getCode()).isEqualTo(409);
+            assertThat(ex.getErrorCode()).isEqualTo("SFI_REVERSE_SNAPSHOT_REQUIRED");
+            assertThat(ex.getActionHint()).isNotBlank();
+        });
+    }
+
+    private Costs wireCosts(List<ProcessSheetRow> planRows) {
+        when(rows.findByFactoryIdAndPlanId(F, PLAN)).thenReturn(planRows);
+        when(rows.findByFactoryIdAndBatchId(F, 31L)).thenReturn(planRows);
+        when(rows.stampInterimSettledForPlan(eq(F), eq(PLAN), any())).thenAnswer(inv -> {
+            planRows.forEach(row -> row.setInterimSettledAt(inv.getArgument(2)));
+            return planRows.size();
+        });
+        ProductionBatch batch = batches.findByFactoryIdAndProductionPlanId(F, PLAN).getFirst();
+        batch.setStatus(ProductionBatchStatus.COMPLETED);
+        batch.setQuantity(new BigDecimal("90"));
+        semi.setIsRework(true);
+        when(semis.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, SEMI_NO))
+                .thenReturn(Optional.of(semi));
+        ProcessSheetRow producer = new ProcessSheetRow();
+        producer.setPlanId("OTHER-PLAN");
+        when(rows.findByFactoryIdAndBatchNumberAndRowStatus(F, SEMI_NO, ProcessSheetRow.STATUS_SAVED_SFI))
+                .thenReturn(List.of(producer));
+        YieldReportService yield = mock(YieldReportService.class);
+        when(yield.getYield(F, 31L)).thenReturn(BatchYieldDTO.builder().totalLaborCost(BigDecimal.ZERO)
+                .steps(List.of(StepYieldDTO.builder().processOrder(1).materialCost(BigDecimal.ZERO).build()))
+                .build());
+        MaterialConsumptionRepository usage = mock(MaterialConsumptionRepository.class);
+        MaterialBatchRepository material = mock(MaterialBatchRepository.class);
+        OrderCostBreakdownService order = new OrderCostBreakdownService(plans, batches, usage, material,
+                reports, yield, rows, wip, mock(FinishedGoodsFeedService.class), JSON, mock(BomVersionRepository.class));
+        ReflectionTestUtils.setField(order, "semiFeedLedger", ledger);
+        PlanCostVarianceService variance = new PlanCostVarianceService(mock(PlanStandardCostLineRepository.class),
+                plans, batches, usage, material, mock(RawMaterialTypeRepository.class), order,
+                mock(UnitConversionService.class));
+        ReflectionTestUtils.setField(variance, "processSheetRowRepository", rows);
+        ReflectionTestUtils.setField(variance, "sfiRepository", semis);
+        ReflectionTestUtils.setField(variance, "wipInventoryService", wip);
+        ReflectionTestUtils.setField(variance, "semiFeedLedger", ledger);
+        return new Costs(order, variance);
+    }
+
+    private static void assertFeedCosts(Costs costs, String quantity, String amount) {
+        assertThat(costs.order().computeByPlan(F, PLAN, false).getSemiFeedCost()).isEqualByComparingTo(amount);
+        PlanCostVarianceDTO.Line rework = costs.variance().computeForPlan(F, PLAN, false).getLines().stream()
+                .filter(line -> "REWORK".equals(line.getLineType())).findFirst().orElseThrow();
+        assertThat(rework.getActualQuantity()).isEqualByComparingTo(quantity);
+        assertThat(rework.getActualAmount()).isEqualByComparingTo(amount);
+    }
+
+    private record Costs(OrderCostBreakdownService order, PlanCostVarianceService variance) {
     }
 }

@@ -104,7 +104,7 @@ class PurchaseServiceImplContractNumberRoundtripTest {
         // 采购税率必须显式配置 —— 生产代码拒绝「默认 0% 下单」, 夹具也不能留空
         material.setTaxTreatment(TaxTreatment.TAXABLE);
         material.setTaxRate(TaxRate.TAX_13);
-        when(materialTypeRepository.findById("MAT-001")).thenReturn(Optional.of(material));
+        when(materialTypeRepository.findByIdAndFactoryId("MAT-001", FACTORY)).thenReturn(Optional.of(material));
 
         SupplierMaterial relation = new SupplierMaterial();
         relation.setId("REL-001");

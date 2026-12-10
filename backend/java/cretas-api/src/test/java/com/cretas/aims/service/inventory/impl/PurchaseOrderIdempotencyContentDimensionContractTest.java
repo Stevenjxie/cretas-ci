@@ -90,7 +90,7 @@ class PurchaseOrderIdempotencyContentDimensionContractTest {
             material.setUnitPrice(new BigDecimal("9"));
             material.setTaxTreatment(TaxTreatment.TAXABLE);
             material.setTaxRate(TaxRate.TAX_13);
-            when(materialRepository.findById(id)).thenReturn(Optional.of(material));
+            when(materialRepository.findByIdAndFactoryId(id, FACTORY)).thenReturn(Optional.of(material));
 
             SupplierMaterial relation = new SupplierMaterial();
             relation.setId("relation-" + id);
