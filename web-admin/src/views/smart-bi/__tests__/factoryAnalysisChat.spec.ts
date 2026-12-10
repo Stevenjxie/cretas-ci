@@ -6,6 +6,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from '@/api/request';
+import { whenLocaleReady } from '@/i18n';
 import { explicitLocale, setExplicitLocale } from '@/i18n/preferences';
 import { sandboxSession, type SandboxSession } from '@/demo/f006Sandbox';
 
@@ -108,6 +109,32 @@ async function mountChat() {
 }
 
 describe('FactoryAnalysisChat mounted workflow', () => {
+  it.each([
+    ['en-US', 'Factory AI analysis', 'For example: What has changed in production and quality recently?', 'Not helpful', 'Line chart · kg'],
+    ['it-IT', 'Analisi AI di fabbrica', 'Ad esempio: cosa è cambiato di recente nella produzione e nella qualità?', 'Non utile', 'Grafico a linee · kg'],
+  ])('renders the factory question and completed-answer controls in %s', async (locale, heading, placeholder, feedback, chartType) => {
+    const originalLocale = explicitLocale.value;
+    setExplicitLocale(locale);
+    h.post.mockResolvedValue(response({ answer: 'Result FAR02', cacheToken: 'feedback-token' }));
+    try {
+      await whenLocaleReady();
+      const page = await mountChat();
+      expect(page.get('h2').text()).toBe(heading);
+      const input = page.get('[data-testid="factory-analysis-input"]');
+      expect(input.attributes('placeholder')).toBe(placeholder);
+      expect(page.text()).not.toContain(feedback);
+      await input.setValue('Check FAR02');
+      await page.get('form.composer').trigger('submit');
+      await flushPromises();
+      expect(page.get('[data-testid="factory-analysis-answer"]').text()).toBe('Result FAR02');
+      expect(page.get('.answer-chart__heading span').text()).toBe(chartType);
+      expect(page.findAll('button').filter(button => button.text() === feedback)).toHaveLength(1);
+    } finally {
+      setExplicitLocale(originalLocale);
+      await whenLocaleReady();
+    }
+  });
+
   it('keeps an auto-sent seed answer when the picker emits the same initial period', async () => {
     let resolveAnswer!: (value: ReturnType<typeof response>) => void;
     h.post.mockImplementationOnce(() => new Promise(resolve => { resolveAnswer = resolve; }));

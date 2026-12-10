@@ -428,18 +428,19 @@ class DepartmentAnalysisService(BaseAnalysisService):
 
                 if target_col_in_target and target_dept_col:
                     # Merge target data
-                    target_df = target_df.groupby(target_dept_col)[target_col_in_target].sum().reset_index()
+                    target_df[target_col_in_target] = pd.to_numeric(target_df[target_col_in_target], errors='coerce')
+                    target_df = target_df.groupby(target_dept_col)[target_col_in_target].sum(min_count=1).reset_index()
                     target_df.columns = [dept_col, 'target']
                     target_col = 'target'
 
                     # Aggregate actuals
                     if actual_col:
-                        df[actual_col] = pd.to_numeric(df[actual_col], errors='coerce').fillna(0)
-                        df = df.groupby(dept_col)[actual_col].sum().reset_index()
+                        df[actual_col] = pd.to_numeric(df[actual_col], errors='coerce')
+                        df = df.groupby(dept_col)[actual_col].sum(min_count=1).reset_index()
                         df.columns = [dept_col, 'actual']
                         actual_col = 'actual'
 
-                    df = df.merge(target_df, on=dept_col, how='outer').fillna(0)
+                    df = df.merge(target_df, on=dept_col, how='outer')
 
             if not target_col:
                 return self._error_response("Target column not found")
@@ -448,52 +449,40 @@ class DepartmentAnalysisService(BaseAnalysisService):
                 return self._error_response("Actual/Sales column not found")
 
             # Convert to numeric
-            df[target_col] = pd.to_numeric(df[target_col], errors='coerce').fillna(0)
-            df[actual_col] = pd.to_numeric(df[actual_col], errors='coerce').fillna(0)
+            df[target_col] = pd.to_numeric(df[target_col], errors='coerce')
+            df[actual_col] = pd.to_numeric(df[actual_col], errors='coerce')
 
-            # Aggregate by department
-            grouped = df.groupby(dept_col).agg({
-                target_col: 'sum',
-                actual_col: 'sum'
-            }).reset_index()
+            departments = df.groupby(dept_col).size().index
+            paired = df.dropna(subset=[target_col, actual_col])
+            grouped = paired.groupby(dept_col)[[target_col, actual_col]].sum().reindex(departments)
 
-            # Calculate completion rate and variance
             completion_rates = []
-            total_target = 0
-            total_actual = 0
-
-            for _, row in grouped.iterrows():
-                dept = str(row[dept_col])
-                target = float(row[target_col])
-                actual = float(row[actual_col])
-                variance = actual - target
-                rate = self._safe_divide(actual * 100, target) if target > 0 else 0
-
+            for dept, row in grouped.iterrows():
+                target = row[target_col] if pd.notna(row[target_col]) else None
+                actual = row[actual_col] if pd.notna(row[actual_col]) else None
+                variance = actual - target if target is not None else None
+                rate = actual * 100 / target if target is not None and target > 0 else None
                 completion_rates.append({
-                    "department": dept,
+                    "department": str(dept),
                     "target": self._round_value(target),
                     "actual": self._round_value(actual),
                     "completion_rate": self._round_value(rate),
                     "variance": self._round_value(variance)
                 })
 
-                total_target += target
-                total_actual += actual
-
-            # Sort by completion rate descending
-            completion_rates.sort(key=lambda x: x['completion_rate'], reverse=True)
-
-            # Summary
-            overall_rate = self._safe_divide(total_actual * 100, total_target) if total_target > 0 else 0
-
+            completion_rates.sort(key=lambda row: (row['completion_rate'] is None, -(row['completion_rate'] or 0)))
+            total_target = grouped[target_col].sum(min_count=1)
+            total_actual = grouped[actual_col].sum(min_count=1)
+            comparable = pd.notna(total_target)
+            overall_rate = total_actual * 100 / total_target if comparable and total_target > 0 else None
             return self._success_response({
                 "completion_rates": completion_rates,
                 "summary": {
-                    "total_target": self._round_value(total_target),
-                    "total_actual": self._round_value(total_actual),
+                    "total_target": self._round_value(total_target) if comparable else None,
+                    "total_actual": self._round_value(total_actual) if comparable else None,
                     "overall_completion_rate": self._round_value(overall_rate),
-                    "total_variance": self._round_value(total_actual - total_target),
-                    "departments_meeting_target": sum(1 for cr in completion_rates if cr['completion_rate'] >= 100)
+                    "total_variance": self._round_value(total_actual - total_target) if comparable else None,
+                    "departments_meeting_target": sum((row['completion_rate'] or 0) >= 100 for row in completion_rates)
                 }
             })
 
@@ -551,49 +540,53 @@ class DepartmentAnalysisService(BaseAnalysisService):
                 return self._error_response("Headcount column not found")
 
             # Convert to numeric
-            df[sales_col] = pd.to_numeric(df[sales_col], errors='coerce').fillna(0)
-            df[headcount_col] = pd.to_numeric(df[headcount_col], errors='coerce').fillna(0)
+            df[sales_col] = pd.to_numeric(df[sales_col], errors='coerce')
+            df[headcount_col] = pd.to_numeric(df[headcount_col], errors='coerce')
 
             # Aggregate by department
-            grouped = df.groupby(dept_col).agg({
-                sales_col: 'sum',
-                headcount_col: 'mean'  # Use average headcount if multiple records
-            }).reset_index()
+            departments = df.groupby(dept_col)
+            grouped = pd.concat([
+                departments[sales_col].sum(min_count=1), departments[headcount_col].mean(),
+            ], axis=1).reset_index()
 
             # Calculate per capita sales
-            grouped['per_capita_sales'] = grouped[sales_col] / grouped[headcount_col].replace(0, 1)
+            grouped['per_capita_sales'] = grouped[sales_col] / grouped[headcount_col].where(grouped[headcount_col] > 0)
 
             # Calculate efficiency score (normalized)
             max_per_capita = grouped['per_capita_sales'].max()
-            grouped['efficiency_score'] = (grouped['per_capita_sales'] / max_per_capita * 100) if max_per_capita > 0 else 0  # noqa: E501
+            grouped['efficiency_score'] = (
+                grouped['per_capita_sales'] / max_per_capita * 100 if max_per_capita > 0
+                else grouped['per_capita_sales'] * 0
+            )
 
             # Build matrix
             matrix = []
-            for _, row in grouped.iterrows():
+            for _, row in grouped.sort_values('efficiency_score', ascending=False).iterrows():
                 matrix.append({
                     "department": str(row[dept_col]),
-                    "headcount": int(row[headcount_col]),
-                    "sales": self._round_value(float(row[sales_col])),
-                    "per_capita_sales": self._round_value(float(row['per_capita_sales'])),
-                    "efficiency_score": self._round_value(float(row['efficiency_score']))
+                    "headcount": int(row[headcount_col]) if pd.notna(row[headcount_col]) else None,
+                    "sales": self._round_value(row[sales_col]) if pd.notna(row[sales_col]) else None,
+                    "per_capita_sales": self._round_value(row['per_capita_sales']) if pd.notna(row['per_capita_sales']) else None,
+                    "efficiency_score": self._round_value(row['efficiency_score']) if pd.notna(row['efficiency_score']) else None,
                 })
 
-            # Sort by efficiency score
-            matrix.sort(key=lambda x: x['efficiency_score'], reverse=True)
-
             # Summary statistics
-            total_headcount = grouped[headcount_col].sum()
-            total_sales = grouped[sales_col].sum()
-            avg_per_capita = self._safe_divide(total_sales, total_headcount)
+            total_headcount = grouped[headcount_col].sum(min_count=1)
+            total_sales = grouped[sales_col].sum(min_count=1)
+            comparable = grouped.dropna(subset=['per_capita_sales'])
+            avg_per_capita = (
+                comparable[sales_col].sum() / comparable[headcount_col].sum() if not comparable.empty else None
+            )
+            ranked = [row for row in matrix if row['efficiency_score'] is not None]
 
             return self._success_response({
                 "matrix": matrix,
                 "summary": {
-                    "total_headcount": int(total_headcount),
-                    "total_sales": self._round_value(total_sales),
+                    "total_headcount": int(total_headcount) if pd.notna(total_headcount) else None,
+                    "total_sales": self._round_value(total_sales) if pd.notna(total_sales) else None,
                     "avg_per_capita_sales": self._round_value(avg_per_capita),
-                    "highest_efficiency_dept": matrix[0]['department'] if matrix else None,
-                    "lowest_efficiency_dept": matrix[-1]['department'] if matrix else None
+                    "highest_efficiency_dept": ranked[0]['department'] if ranked else None,
+                    "lowest_efficiency_dept": ranked[-1]['department'] if ranked else None
                 }
             })
 

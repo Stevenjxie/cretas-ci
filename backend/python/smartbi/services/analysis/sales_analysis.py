@@ -73,28 +73,31 @@ class SalesAnalysisService(BaseAnalysisService):
             ])
 
             # Calculate total sales
-            total_sales = 0
+            total_sales = None
+            observed = df.iloc[:0]
             if amount_col:
-                df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce').fillna(0)
-                total_sales = float(df[amount_col].sum())
+                df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce')
+                observed = df.dropna(subset=[amount_col])
+                if not observed.empty:
+                    total_sales = float(observed[amount_col].sum())
 
             # Calculate order count
             if order_col:
                 order_count = int(df[order_col].nunique())
+                amount_order_count = int(observed[order_col].nunique()) if observed[order_col].notna().all() else 0
             else:
-                order_count = len(df)
+                order_count = amount_order_count = len(observed)
 
             # Calculate average order value
-            avg_order_value = self._safe_divide(total_sales, order_count)
+            avg_order_value = total_sales / amount_order_count if amount_order_count else None
 
             # Calculate daily average sales
-            daily_avg_sales = 0
+            daily_avg_sales = None
             if date_col and amount_col:
                 df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
-                valid_dates = df[date_col].dropna()
-                if len(valid_dates) > 0:
-                    days = valid_dates.nunique()
-                    daily_avg_sales = self._safe_divide(total_sales, days)
+                dated = df.dropna(subset=[date_col, amount_col])
+                if not dated.empty:
+                    daily_avg_sales = dated[amount_col].sum() / dated[date_col].dt.normalize().nunique()
 
             # Calculate growth rate (MoM)
             growth_rate = None
@@ -104,6 +107,7 @@ class SalesAnalysisService(BaseAnalysisService):
             return self._success_response({
                 "total_sales": self._round_value(total_sales),
                 "order_count": order_count,
+                "order_count_basis": "order_id" if order_col else "rows_with_amount",
                 "avg_order_value": self._round_value(avg_order_value),
                 "growth_rate": self._round_value(growth_rate) if growth_rate is not None else None,
                 "daily_avg_sales": self._round_value(daily_avg_sales)
@@ -474,47 +478,46 @@ class SalesAnalysisService(BaseAnalysisService):
             if not amount_col:
                 return self._error_response("Amount column not found")
 
-            df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce').fillna(0)
-
-            # Group by region
-            grouped = df.groupby(region_col).agg({
-                amount_col: 'sum'
-            }).reset_index()
-
-            # Add order count
+            df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce')
+            regions = df.groupby(region_col)
+            amounts = regions[amount_col].sum(min_count=1)
             if order_col:
-                order_counts = df.groupby(region_col)[order_col].nunique().reset_index()
-                order_counts.columns = [region_col, 'order_count']
-                grouped = grouped.merge(order_counts, on=region_col, how='left')
+                order_counts = regions[order_col].nunique()
+                observed = df.dropna(subset=[amount_col])
+                amount_orders = observed.groupby(region_col)[order_col].nunique()
+                amount_orders = amount_orders.drop(index=observed.loc[observed[order_col].isna(), region_col].unique(),
+                                                   errors='ignore')
             else:
-                row_counts = df.groupby(region_col).size().reset_index(name='order_count')
-                grouped = grouped.merge(row_counts, on=region_col, how='left')
+                order_counts = amount_orders = regions[amount_col].count()
+            grouped = pd.concat([
+                amounts, order_counts.rename('order_count'),
+                (amounts / amount_orders.where(amount_orders > 0)).rename('avg_order_value'),
+            ], axis=1).reset_index()
 
             # Sort by sales amount descending
             grouped = grouped.sort_values(by=amount_col, ascending=False)
 
             # Calculate total for percentage
-            total_sales = grouped[amount_col].sum()
+            total_sales = amounts.sum(min_count=1)
 
             # Build distribution list
             distribution = []
             for idx, row in grouped.iterrows():
-                sales_amount = float(row[amount_col])
-                percentage = self._safe_divide(sales_amount * 100, total_sales)
+                sales_amount = row[amount_col] if pd.notna(row[amount_col]) else None
+                percentage = self._safe_divide(sales_amount * 100, total_sales) if sales_amount is not None else None
                 distribution.append({
                     "region": str(row[region_col]),
                     "sales_amount": self._round_value(sales_amount),
                     "order_count": int(row.get('order_count', 0)),
                     "percentage": self._round_value(percentage),
-                    "avg_order_value": self._round_value(
-                        self._safe_divide(sales_amount, row.get('order_count', 1))
-                    )
+                    "avg_order_value": self._round_value(row['avg_order_value']) if pd.notna(row['avg_order_value']) else None,
                 })
 
             return self._success_response({
                 "distribution": distribution,
                 "total_regions": len(distribution),
-                "total_sales": self._round_value(total_sales)
+                "total_sales": self._round_value(total_sales) if pd.notna(total_sales) else None,
+                "order_count_basis": "order_id" if order_col else "rows_with_amount",
             })
 
         except Exception as e:
@@ -709,7 +712,7 @@ class SalesAnalysisService(BaseAnalysisService):
 
             # Group by month
             df['month'] = df[date_col].dt.to_period('M')
-            monthly = df.groupby('month')[amount_col].sum()
+            monthly = df.groupby('month')[amount_col].sum(min_count=1)
 
             if len(monthly) < 2:
                 return None
@@ -719,7 +722,7 @@ class SalesAnalysisService(BaseAnalysisService):
             current = float(sorted_monthly.iloc[-1])
             previous = float(sorted_monthly.iloc[-2])
 
-            if previous == 0:
+            if pd.isna(current) or pd.isna(previous) or previous == 0:
                 return None
 
             return (current - previous) / previous * 100

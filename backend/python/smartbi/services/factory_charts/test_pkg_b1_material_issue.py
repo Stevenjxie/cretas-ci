@@ -20,6 +20,14 @@ def issue(name, code, quantity, cost, day=1):
             'unit': 'KG', 'quantity': Decimal(quantity), 'issue_cost': None if cost is None else Decimal(cost)}
 
 
+def period_decision(body, start, end, label):
+    item = next(item for item in body['catalog'] if item['familyId'] == 'blacklake.period')
+    content = json.dumps({'selected_ids': [item['id']], 'periods': [
+        {'start': start, 'end': end, 'label': label},
+    ]})
+    return {'choices': [{'message': {'content': content}}]}
+
+
 @pytest.mark.asyncio
 async def test_november_issue_ranking_snapshot_and_authorization(monkeypatch):
     # Aggregated November snapshot values from organizer's read-only SQL.
@@ -66,6 +74,8 @@ async def test_factory_analysis_route_exposes_material_ranking(monkeypatch, anal
         if isinstance(body, list):
             return {'choices': [{'message': {'content': json.dumps({'rankings': [
                 {'id': item['id'], 'reason_code': item['allowed_reason_codes'][0]} for item in body]})}}]}
+        if 'periodContext' in body:
+            return period_decision(body, '2026-11-01', '2026-11-30', '11月')
         item = next(item for item in body['catalog'] if 'material-issue' in item['familyId'])
         return {'choices': [{'message': {'content': json.dumps({'selected_ids': [item['id']]})}}]}
     monkeypatch.setattr('common.llm_router.call_chain', provider)
@@ -108,6 +118,8 @@ async def test_defects_followup_uses_week_across_stages(monkeypatch, analysis_ca
         if isinstance(body, list):
             return {'choices': [{'message': {'content': json.dumps({'rankings': [
                 {'id': item['id'], 'reason_code': item['allowed_reason_codes'][0]} for item in body]})}}]}
+        if 'periodContext' in body:
+            return period_decision(body, '2026-11-16', '2026-11-22', '上周')
         item = next(item for item in body['catalog'] if item['familyId'].endswith('process.defects'))
         return {'choices': [{'message': {'content': json.dumps({'selected_ids': [item['id']]})}}]}
     monkeypatch.setattr('common.llm_router.call_chain', provider)
@@ -162,6 +174,8 @@ async def test_defect_scope_planner_sees_server_descriptions(monkeypatch, analys
         if isinstance(body, list):
             return {'choices': [{'message': {'content': json.dumps({'rankings': [
                 {'id': item['id'], 'reason_code': item['allowed_reason_codes'][0]} for item in body]})}}]}
+        if 'periodContext' in body:
+            return period_decision(body, '2026-11-16', '2026-11-22', '上周')
         by_family = {item['familyId'].split('blacklake-production.')[-1]: item for item in body['catalog']}
         seen.append(by_family)
         # Replay the observed wrong selection when the catalogue loses its

@@ -96,13 +96,15 @@ def comparison_covered(period, snapshot, overview, now):
                 and period[1] < collected.astimezone(now.tzinfo).date() <= now.date())
 
 
-def compare_output(periods, snapshot, overview, rows, tr):
+def compare_output(periods, readings, overview, sku, tr):
     now = datetime.now(timezone(timedelta(hours=8)))
     totals, statuses, lines = [], [], []
-    for start, end in periods:
+    for period, snapshot in zip(periods, readings):
+        start, end = period.start, period.end
         data = defaultdict(Decimal)
-        reports = [row for row in rows if start <= row['report_date'] <= end
-                   and row['process_name'] == external_production.FINISHED_PROCESS]
+        reports = [row for row in (snapshot.rows if snapshot else [])
+                   if row['process_name'] == external_production.FINISHED_PROCESS
+                   and (sku is None or row['product_code'] == sku)]
         for row in reports:
             if row['unit']:
                 data[row['unit']] += row['good_qty']
@@ -124,27 +126,33 @@ def compare_output(periods, snapshot, overview, rows, tr):
         totals.append(data)
         statuses.append(status)
         lines.append(f'{label}：{detail}。')
-    first, second = totals
-    comparable = first.keys() & second.keys()
-    if statuses[0] == 'zero':
-        comparable = second.keys()
-    if statuses[1] == 'zero':
-        comparable = first.keys()
-    changes = ', '.join(f'{unit} {metrics.display(second.get(unit, 0) - first.get(unit, 0))}' for unit in sorted(comparable))
-    if changes:
-        basis = (tr('已记录产量差额', 'Difference in recorded quantities', 'Differenza tra le quantità registrate')
-                 if 'gap' in statuses else tr('同单位对比', 'Change by unit', 'Variazione per unità'))
-        lines.append(tr(f'{basis}（后段减前段）：{changes}。', f'{basis} (second minus first): {changes}.',
-                        f'{basis} (secondo periodo meno il primo): {changes}.'))
-    elif statuses == ['zero', 'zero']:
-        lines.append(tr('两段产量均为 0。', 'Both periods show zero production.', 'Entrambi i periodi mostrano produzione zero.'))
-    else:
-        lines.append(tr('已列出可用产量，两段没有可直接计算差额的同单位数据。',
-                        'Available quantities are shown; there are no comparable units for a difference.',
-                        'Sono riportate le quantità disponibili; mancano unità confrontabili per il calcolo della differenza.'))
-    if snapshot and snapshot.collected_at:
-        collected = snapshot.collected_at.astimezone(now.tzinfo).isoformat(timespec='minutes')
+    first = totals[0]
+    for index, current in enumerate(totals[1:], start=1):
+        comparison_status = (statuses[0], statuses[index])
+        comparable = first.keys() & current.keys()
+        if comparison_status[0] == 'zero':
+            comparable = current.keys()
+        if comparison_status[1] == 'zero':
+            comparable = first.keys()
+        changes = ', '.join(f'{unit} {metrics.display(current.get(unit, 0) - first.get(unit, 0))}'
+                            for unit in sorted(comparable))
+        if len(periods) > 2:
+            lines.append(tr(f'第 {index + 1} 段与第 1 段比较。', f'Period {index + 1} vs period 1.',
+                            f'Periodo {index + 1} rispetto al periodo 1.'))
+        if changes:
+            basis = (tr('已记录产量差额', 'Difference in recorded quantities', 'Differenza tra le quantità registrate')
+                     if 'gap' in comparison_status else tr('同单位对比', 'Change by unit', 'Variazione per unità'))
+            lines.append(tr(f'{basis}（后段减前段）：{changes}。', f'{basis} (later period minus first): {changes}.',
+                            f'{basis} (periodo successivo meno il primo): {changes}.'))
+        elif comparison_status == ('zero', 'zero'):
+            lines.append(tr('两段产量均为 0。', 'Both periods show zero production.', 'Entrambi i periodi mostrano produzione zero.'))
+        else:
+            lines.append(tr('已列出可用产量，两段没有可直接计算差额的同单位数据。',
+                            'Available quantities are shown; there are no comparable units for a difference.',
+                            'Sono riportate le quantità disponibili; mancano unità confrontabili per il calcolo della differenza.'))
+    for stamp in dict.fromkeys(reading.collected_at for reading in readings if reading and reading.collected_at):
+        collected = stamp.astimezone(now.tzinfo).isoformat(timespec='minutes')
         lines.append(tr(f'依据：报工快照采集时间 {collected}。',
                         f'Basis: report snapshot collected at {collected}.',
                         f'Fonte: snapshot dei rapporti acquisito il {collected}.'))
-    return '\n'.join(lines), bool(first or second or 'zero' in statuses)
+    return '\n'.join(lines), any(totals) or 'zero' in statuses

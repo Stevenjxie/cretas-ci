@@ -69,12 +69,15 @@ export function fitCompactCategoryLabels(
     formatter: formatterFor(labels) };
 }
 
-/** Translate known chart captions only. Series, dimensions and category values belong to the data. */
+/** Translate generated captions while keeping the underlying field names and data intact. */
 export function localizeAskChartTitle(title: string): string {
   if (i18n.global.locale.value === defaultLocale) return title;
   const { t } = i18n.global;
   const grouped = /^按「([^」]+)」汇总「([^」]+)」$/.exec(title);
-  if (grouped) return t('common.ask.chartTitle.grouped', { group: grouped[1], metric: grouped[2] });
+  if (grouped) {
+    const group = grouped[1] === '产品ID' ? t('common.ask.chartTitle.productId') : grouped[1];
+    return t('common.ask.chartTitle.grouped', { group, metric: grouped[2] });
+  }
 
   if (title === '数据概览') return t('common.ask.chartTitle.overview');
   const derived = /^(.+?)\s*(趋势|对比|占比|分布|排名)(?:分析)?(\s*\([^)]*\))?$/.exec(title);
