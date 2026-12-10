@@ -2988,7 +2988,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
             );
 
             // 2. 获取可用工具列表（D8v2: 领域过滤，136→20~30 工具）
-            List<Tool> tools = getFilteredToolsForQuery(userInput, suggestedIntentCode, reasoning, userRole);
+            List<Tool> tools = getFilteredToolsForQuery(userInput, suggestedIntentCode, reasoning, userRole, factoryId, userId);
             log.debug("[Tool Calling] Available tools: {}",
                     tools.stream().map(t -> t.getFunction().getName()).collect(Collectors.toList()));
 
@@ -3086,11 +3086,10 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
      *
      * @return 过滤后的工具列表（通常 15~30 个）
      */
-    private List<Tool> getFilteredToolsForQuery(String userInput, String suggestedIntentCode, String reasoning, String userRole) {
+    private List<Tool> getFilteredToolsForQuery(String userInput, String suggestedIntentCode, String reasoning, String userRole, String factoryId, Long userId) {
+        Map<String, Object> context = buildToolExecutionContext(factoryId, userId, userRole);
         if (intentKnowledgeBase == null || toolRegistry == null) {
-            return userRole != null
-                    ? toolRegistry.getToolDefinitionsForRole(userRole)
-                    : toolRegistry.getAllToolDefinitions();
+            return toolRegistry.getToolDefinitionsForActor(context);
         }
 
         // 1. 收集所有匹配的领域（不仅仅是得分最高的那个）
@@ -3124,9 +3123,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         // 如果没匹配到任何领域，回退
         if (domains.isEmpty()) {
             log.info("[Tool Calling] No domain detected, falling back to role-based filtering (role: {})", userRole);
-            return userRole != null
-                    ? toolRegistry.getToolDefinitionsForRole(userRole)
-                    : toolRegistry.getAllToolDefinitions();
+            return toolRegistry.getToolDefinitionsForActor(context);
         }
 
         // 2. 收集工具前缀（直接使用检测到的领域，不做关联扩展以保持工具集精简）
@@ -3139,7 +3136,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         }
 
         // 3. 按前缀过滤
-        List<Tool> filtered = toolRegistry.getToolDefinitionsForDomains(toolPrefixes, META_TOOL_PREFIXES, userRole);
+        List<Tool> filtered = toolRegistry.getToolDefinitionsForDomains(toolPrefixes, META_TOOL_PREFIXES, context);
 
         log.info("[Tool Calling] Domains={}, filtered {} tools (from {}), prefixes={}",
                 domains, filtered.size(), toolRegistry.getToolCount(), toolPrefixes);
@@ -3147,9 +3144,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         // 5. 安全检查
         if (filtered.size() < 5) {
             log.warn("[Tool Calling] Too few tools after domain filter ({}), falling back to role-based", filtered.size());
-            return userRole != null
-                    ? toolRegistry.getToolDefinitionsForRole(userRole)
-                    : toolRegistry.getAllToolDefinitions();
+            return toolRegistry.getToolDefinitionsForActor(context);
         }
 
         return applyFactoryToolFilter(filtered);
