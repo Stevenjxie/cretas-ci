@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.util.*;
 
 /**
@@ -114,37 +115,27 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
         long delivered;
         long returned;
 
-        if (customerId != null && !customerId.trim().isEmpty()) {
-            // 按客户统计
-            List<ShipmentRecord> records = shipmentRecordService.getByCustomer(factoryId, customerId);
-
-            // 如果有日期限制，过滤记录
-            if (startDate != null) {
-                final LocalDate finalStartDate = startDate;
-                records = filterByDateRange(records, finalStartDate, endDate);
+        List<ShipmentRecord> records = new ArrayList<>();
+        int page = 0;
+        org.springframework.data.domain.Page<ShipmentRecord> batch;
+        do {
+            batch = shipmentRecordService.searchFiltered(factoryId,
+                    customerId == null || customerId.isBlank() ? null : customerId, null,
+                    startDate, startDate == null ? null : endDate, page++, 500);
+            batch.getContent().stream().filter(r -> r.getDeletedAt() == null).forEach(records::add);
+        } while (batch.hasNext());
+        total = records.size();
+        pending = countByStatus(records, "pending");
+        shipped = countByStatus(records, "shipped");
+        delivered = countByStatus(records, "delivered");
+        returned = countByStatus(records, "returned");
+        Map<String, BigDecimal> quantitiesByUnit = new TreeMap<>();
+        for (ShipmentRecord record : records) {
+            if (("shipped".equalsIgnoreCase(record.getStatus()) || "delivered".equalsIgnoreCase(record.getStatus()))
+                    && record.getQuantity() != null) {
+                String unit = record.getUnit() == null || record.getUnit().isBlank() ? "单位未记录" : record.getUnit().trim();
+                quantitiesByUnit.merge(unit, record.getQuantity(), BigDecimal::add);
             }
-
-            total = records.size();
-            pending = countByStatus(records, "pending");
-            shipped = countByStatus(records, "shipped");
-            delivered = countByStatus(records, "delivered");
-            returned = countByStatus(records, "returned");
-        } else if (startDate != null) {
-            // 按日期范围统计
-            List<ShipmentRecord> records = shipmentRecordService.getByDateRange(factoryId, startDate, endDate);
-
-            total = records.size();
-            pending = countByStatus(records, "pending");
-            shipped = countByStatus(records, "shipped");
-            delivered = countByStatus(records, "delivered");
-            returned = countByStatus(records, "returned");
-        } else {
-            // 全量统计
-            total = shipmentRecordService.countByFactoryId(factoryId);
-            pending = shipmentRecordService.countByStatus(factoryId, "pending");
-            shipped = shipmentRecordService.countByStatus(factoryId, "shipped");
-            delivered = shipmentRecordService.countByStatus(factoryId, "delivered");
-            returned = shipmentRecordService.countByStatus(factoryId, "returned");
         }
 
         // 4. 计算完成率
@@ -168,12 +159,18 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
         stats.put("completionRate", String.format("%.1f%%", completionRate));
         stats.put("inProgressRate", String.format("%.1f%%", inProgressRate));
         result.put("stats", stats);
+        result.put("quantitiesByUnit", quantitiesByUnit);
 
         // 生成摘要信息
         String summary = String.format(
                 "出货统计（%s）：总计%d条，待发货%d，已发货%d，已送达%d，已退回%d，完成率%.1f%%",
                 getPeriodDescription(period), total, pending, shipped, delivered, returned, completionRate
         );
+        if (!quantitiesByUnit.isEmpty()) {
+            summary += "；已发货及已送达数量：" + quantitiesByUnit.entrySet().stream()
+                    .map(e -> e.getValue().stripTrailingZeros().toPlainString() + e.getKey())
+                    .collect(java.util.stream.Collectors.joining("、"));
+        }
         result.put("summary", summary);
         result.put("message", summary);
 
@@ -183,27 +180,11 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
     }
 
     /**
-     * 按日期范围过滤记录
-     */
-    private List<ShipmentRecord> filterByDateRange(List<ShipmentRecord> records, LocalDate startDate, LocalDate endDate) {
-        List<ShipmentRecord> filtered = new ArrayList<>();
-        for (ShipmentRecord record : records) {
-            if (record.getShipmentDate() != null) {
-                LocalDate shipDate = record.getShipmentDate();
-                if (!shipDate.isBefore(startDate) && !shipDate.isAfter(endDate)) {
-                    filtered.add(record);
-                }
-            }
-        }
-        return filtered;
-    }
-
-    /**
      * 按状态统计数量
      */
     private long countByStatus(List<ShipmentRecord> records, String status) {
         return records.stream()
-                .filter(r -> status.equals(r.getStatus()))
+                .filter(r -> status.equalsIgnoreCase(r.getStatus()))
                 .count();
     }
 
