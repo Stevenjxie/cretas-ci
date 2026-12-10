@@ -508,7 +508,11 @@ public class SmartBIServiceImpl implements SmartBIService {
         DateRange range = intentResult.getTimeRange() != null ? intentResult.getTimeRange() : DateRange.thisMonth();
         LocalDate start = range.getStartDate();
         LocalDate end = range.getEndDate();
-        String goldNotice = intentResult.getIntent() == SmartBIIntent.QUERY_PROFIT_ANALYSIS
+        boolean usesGoldDailyCoverage = switch (intentResult.getIntent()) {
+            case QUERY_SALES_OVERVIEW, QUERY_FINANCE_OVERVIEW, QUERY_PROFIT_ANALYSIS -> true;
+            default -> false;
+        };
+        String goldNotice = usesGoldDailyCoverage
                 && start != null && end != null && !end.isBefore(start)
                 && salesService != null && salesService.servesGoldPrimary(factoryId)
                 ? goldDashboardBuilder.emptyPeriodNotice(factoryId, start, end) : null;
