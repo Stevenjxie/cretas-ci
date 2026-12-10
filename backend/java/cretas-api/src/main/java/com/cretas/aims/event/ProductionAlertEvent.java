@@ -12,6 +12,8 @@ import org.springframework.context.ApplicationEvent;
  * @since 2026-02-09
  */
 public class ProductionAlertEvent extends ApplicationEvent {
+    public static final String BATCH_UNIT_CONFIGURATION = "SUPPLY_CHAIN_BATCH_UNIT_UNCONFIGURED";
+    public static final String ORDER_UNIT_CONFIGURATION = "SUPPLY_CHAIN_ORDER_UNIT_UNCONFIGURED";
 
     private final Long alertId;
     private final String factoryId;

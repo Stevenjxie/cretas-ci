@@ -144,6 +144,7 @@ class ProductionCompletedActorPropagationTest {
         @Mock private BatchConsumptionService batchConsumptionService;
         @Mock private ProductTypeRepository productTypeRepository;
         @Mock private WarehouseResolver warehouseResolver;
+        @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
         @Mock private FactorySettingsRepository factorySettingsRepository;
         @Mock private LinkArrayService linkArrayService;
 
@@ -174,17 +175,23 @@ class ProductionCompletedActorPropagationTest {
             plan.setFactoryId(FACTORY_ID);
             plan.setPlanNumber(PLAN_NUMBER);
             plan.setProductTypeId(PRODUCT_TYPE_ID);
+            plan.setPlannedUnit("kg");
             plan.setActualQuantity(BigDecimal.ZERO);
 
             when(factorySettingsRepository.findSkipProcessReportingDefaultByFactoryId(FACTORY_ID))
                     .thenReturn(false);
             when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(anyString(), anyString()))
                     .thenReturn(Optional.empty());
-            when(productTypeRepository.findById(anyString())).thenReturn(Optional.empty());
+            var product = new com.cretas.aims.entity.ProductType();
+            product.setUnit("kg");
+            when(productTypeRepository.findByIdAndFactoryId(PRODUCT_TYPE_ID, FACTORY_ID)).thenReturn(Optional.of(product));
             when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             when(warehouseResolver.resolveWorkshopId(anyString())).thenReturn(WKS_WAREHOUSE_ID);
-            when(productionPlanRepository.findById(PLAN_ID)).thenReturn(Optional.of(plan));
+            plan.setStatus(com.cretas.aims.entity.enums.ProductionPlanStatus.IN_PROGRESS);
+            when(productionPlanRepository.lockStatusForUpdate(PLAN_ID, FACTORY_ID))
+                    .thenReturn(Optional.of("IN_PROGRESS"));
+            when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
             when(productionPlanRepository.save(any(ProductionPlan.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
             // 0 个未完成批次 ⇒ 计划整体完成 ⇒ 发布 ProductionCompletedEvent
@@ -309,6 +316,7 @@ class ProductionCompletedActorPropagationTest {
             leftover.setId("mb-1");
             leftover.setFactoryId(FACTORY_ID);
             leftover.setMaterialTypeId("mat-A");
+            leftover.setQuantityUnit("kg");
             leftover.setWarehouseId(WKS_WAREHOUSE_ID);
             leftover.setStatus(MaterialBatchStatus.AVAILABLE);
             leftover.setReceiptQuantity(new BigDecimal("100"));
@@ -321,7 +329,7 @@ class ProductionCompletedActorPropagationTest {
             type.setId("mat-A");
             type.setName("面粉");
             type.setUnit("kg");
-            when(rawMaterialTypeRepository.findById("mat-A")).thenReturn(Optional.of(type));
+            when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID)).thenReturn(Optional.of(type));
             when(finishedGoodsBatchRepository
                     .findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                     .thenReturn(List.of());

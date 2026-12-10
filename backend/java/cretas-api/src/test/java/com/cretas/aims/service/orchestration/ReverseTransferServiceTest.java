@@ -97,6 +97,7 @@ class ReverseTransferServiceTest {
         m.setId(java.util.UUID.randomUUID().toString());
         m.setFactoryId(FACTORY_ID);
         m.setMaterialTypeId(materialTypeId);
+        m.setQuantityUnit("kg");
         m.setWarehouseId(WKS_WAREHOUSE_ID);
         m.setStatus(MaterialBatchStatus.AVAILABLE);
         m.setReceiptQuantity(new BigDecimal(receipt));
@@ -138,7 +139,7 @@ class ReverseTransferServiceTest {
         MaterialBatch m1 = newMaterial("mat-A", "100", "20", "0");
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1));
-        when(rawMaterialTypeRepository.findById("mat-A"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-A", "面粉", "kg")));
 
         // 成品: 1 batch
@@ -193,9 +194,9 @@ class ReverseTransferServiceTest {
 
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1, m2, m3, m4));
-        when(rawMaterialTypeRepository.findById("mat-A"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-A", "面粉", "kg")));
-        when(rawMaterialTypeRepository.findById("mat-B"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-B", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-B", "糖", "kg")));
         when(finishedGoodsBatchRepository.findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(Collections.emptyList());
@@ -259,7 +260,7 @@ class ReverseTransferServiceTest {
         MaterialBatch m1 = newMaterial("mat-A", "50", "0", "0");
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1));
-        when(rawMaterialTypeRepository.findById("mat-A"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-A", "面粉", "kg")));
         when(finishedGoodsBatchRepository.findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(Collections.emptyList());
@@ -281,7 +282,7 @@ class ReverseTransferServiceTest {
         MaterialBatch m2 = newMaterial("mat-A", "30", "0", "0");   // 30 available
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1, m2));
-        when(rawMaterialTypeRepository.findById("mat-A"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-A", "面粉", "kg")));
         when(finishedGoodsBatchRepository.findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(Collections.emptyList());
@@ -300,16 +301,17 @@ class ReverseTransferServiceTest {
     }
 
     @Test
-    @DisplayName("RawMaterialType 找不到 → fallback 名称 '未知物料' + 单位 'kg'")
-    void rawMaterialTypeNotFound_fallback() {
+    @DisplayName("单位未配置的余料不造调拨行，成品按实际单位分别累计")
+    void missingMaterialConfigurationKeepsOnlyKnownFinishedUnits() {
         stubWarehouseHappy();
         MaterialBatch m1 = newMaterial("mat-MISSING", "50", "0", "0");
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1));
-        when(rawMaterialTypeRepository.findById("mat-MISSING"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-MISSING", FACTORY_ID))
                 .thenReturn(Optional.empty());
         when(finishedGoodsBatchRepository.findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
-                .thenReturn(Collections.emptyList());
+                .thenReturn(List.of(newFG("prod-X", "面包", "盒", "12"),
+                        newFG("prod-X", "面包", "kg", "2"), newFG("prod-X", "面包", null, "50")));
         when(transferService.createTransfer(eq(FACTORY_ID), any(CreateTransferRequest.class), anyLong()))
                 .thenReturn(mockTransfer("xfer-6", "IT-20260511-0006"));
 
@@ -318,9 +320,11 @@ class ReverseTransferServiceTest {
         ArgumentCaptor<CreateTransferRequest> captor = ArgumentCaptor.forClass(CreateTransferRequest.class);
         verify(transferService).createTransfer(eq(FACTORY_ID), captor.capture(), anyLong());
 
-        CreateTransferRequest.TransferItemDTO item = captor.getValue().getItems().get(0);
-        assertThat(item.getItemName()).isEqualTo("未知物料");
-        assertThat(item.getUnit()).isEqualTo("kg");
+        assertThat(captor.getValue().getItems())
+                .extracting(CreateTransferRequest.TransferItemDTO::getUnit,
+                        CreateTransferRequest.TransferItemDTO::getQuantity)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("盒", new BigDecimal("12")),
+                        org.assertj.core.groups.Tuple.tuple("kg", new BigDecimal("2")));
     }
 
     @Test
@@ -344,7 +348,7 @@ class ReverseTransferServiceTest {
         MaterialBatch m1 = newMaterial("mat-A", "100", "20", "0");
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1));
-        when(rawMaterialTypeRepository.findById("mat-A"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-A", "面粉", "kg")));
         when(finishedGoodsBatchRepository.findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(Collections.emptyList());
@@ -370,7 +374,7 @@ class ReverseTransferServiceTest {
         MaterialBatch m1 = newMaterial("mat-A", "100", "20", "0");
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1));
-        when(rawMaterialTypeRepository.findById("mat-A"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-A", "面粉", "kg")));
         when(finishedGoodsBatchRepository.findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(Collections.emptyList());
@@ -398,7 +402,7 @@ class ReverseTransferServiceTest {
         MaterialBatch m1 = newMaterial("mat-A", "100", "20", "0");
         when(materialBatchRepository.findAllAvailableInWarehouse(FACTORY_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(List.of(m1));
-        when(rawMaterialTypeRepository.findById("mat-A"))
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID))
                 .thenReturn(Optional.of(newRawType("mat-A", "面粉", "kg")));
         when(finishedGoodsBatchRepository.findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                 .thenReturn(Collections.emptyList());

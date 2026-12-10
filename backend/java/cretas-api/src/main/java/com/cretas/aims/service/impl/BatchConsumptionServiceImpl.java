@@ -88,6 +88,12 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
     // 成品静默不创建 (prod E2E 实测). 独立事务隔离扣料失败, 入库在调用方干净事务里照常进行.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void autoConsumeForBatch(ProductionBatch batch) {
+        autoConsumeForBatch(batch, batch.getActualQuantity());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void autoConsumeForBatch(ProductionBatch batch, BigDecimal productionQty) {
         String factoryId = batch.getFactoryId();
         // recorded_by 是 NOT NULL + FK 到 users; 硬编码 0L 是无效用户, save 会抛 FK 违例并污染
         // Hibernate Session, 导致同事务后续 createFinishedGoodsFromBatch 无法 flush -> 自动入库静默失败
@@ -95,8 +101,6 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
         Long recordedBy = batch.getSupervisorId() != null ? batch.getSupervisorId()
                 : (batch.getCreatedBy() != null ? batch.getCreatedBy() : 1L);
         // 排查 2026-11-10 A9: 只按实际产量扣。⛔ 不拿计划量冒充实际 —— 没有实际产量就不扣, 挂待办让人按实际领用补录。
-        BigDecimal productionQty = batch.getActualQuantity();
-
         if (productionQty == null || productionQty.compareTo(BigDecimal.ZERO) <= 0) {
             // 产品没配 BOM 本来就不会自动扣料 —— 那种情况不挂待办 (独立审查 M6: 误报的待办会让人不再信它)
             if (bomExpansionService.expandBOM(factoryId, batch.getProductTypeId(), BigDecimal.ONE).isEmpty()) {
@@ -254,17 +258,34 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void raiseAutoConsumeAlert(ProductionBatch batch, String level, String description) {
+        saveProductionAlert(batch.getFactoryId(), batch.getId(), null, ALERT_AUTO_CONSUME,
+                "auto_bom_consumption", level, description);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void raiseUnitConfigurationAlert(String factoryId, Long batchId, String productName, String description) {
+        String alertType = batchId == null
+                ? com.cretas.aims.event.ProductionAlertEvent.ORDER_UNIT_CONFIGURATION
+                : com.cretas.aims.event.ProductionAlertEvent.BATCH_UNIT_CONFIGURATION;
+        saveProductionAlert(factoryId, batchId, productName, alertType,
+                "supply_chain_unit", "CRITICAL", description);
+    }
+
+    private void saveProductionAlert(String factoryId, Long batchId, String productName, String alertType,
+                                     String metricName, String level, String description) {
         if (productionAlertRepository == null) {
-            throw new IllegalStateException("生产告警仓储未注入, 自动扣料待办挂不上 (排查 A9)");
+            throw new IllegalStateException("生产告警仓储未注入，待办无法创建");
         }
         com.cretas.aims.entity.ProductionAlert saved = productionAlertRepository.save(
                 com.cretas.aims.entity.ProductionAlert.builder()
-                        .factoryId(batch.getFactoryId())
-                        .alertType(ALERT_AUTO_CONSUME)
+                        .factoryId(factoryId)
+                        .alertType(alertType)
                         .level(level)
                         .status("ACTIVE")
-                        .metricName("auto_bom_consumption")
-                        .batchId(batch.getId())
+                        .metricName(metricName)
+                        .batchId(batchId)
+                        .productName(productName)
                         .description(description)
                         .build());
         if (alertEventPublisher != null) {

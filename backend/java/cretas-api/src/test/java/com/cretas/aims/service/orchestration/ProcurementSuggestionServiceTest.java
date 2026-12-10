@@ -1,10 +1,8 @@
 package com.cretas.aims.service.orchestration;
 
 import com.cretas.aims.dto.orchestration.MaterialShortfall;
-import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseOrderItem;
-import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderItemRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderRepository;
 import org.junit.jupiter.api.Test;
@@ -28,7 +26,6 @@ class ProcurementSuggestionServiceTest {
 
     @Mock private PurchaseOrderRepository purchaseOrderRepository;
     @Mock private PurchaseOrderItemRepository purchaseOrderItemRepository;
-    @Mock private RawMaterialTypeRepository rawMaterialTypeRepository;
     @InjectMocks private ProcurementSuggestionService service;
 
     @Test
@@ -37,13 +34,9 @@ class ProcurementSuggestionServiceTest {
         savedOrder.setId("PO-1");
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenReturn(savedOrder);
 
-        RawMaterialType material = new RawMaterialType();
-        material.setName("鸡肉");
-        material.setUnit("kg");
-        when(rawMaterialTypeRepository.findById("MAT-1")).thenReturn(Optional.of(material));
 
         MaterialShortfall shortfall = new MaterialShortfall(
-                "MAT-1", "鸡肉", new BigDecimal("12"), new BigDecimal("2"), new BigDecimal("10"));
+                "MAT-1", "鸡肉", new BigDecimal("12"), new BigDecimal("2"), new BigDecimal("10"), "kg");
 
         // 2026-08-19: createdBy 成为必填参数 —— 它原来写死 SYSTEM_USER_ID = 0L,
         // 而 users 表里没有 id=0 (prod min(id)=1309), purchase_orders.created_by 有外键。

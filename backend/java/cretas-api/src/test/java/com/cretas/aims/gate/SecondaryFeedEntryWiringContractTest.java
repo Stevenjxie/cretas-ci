@@ -3,13 +3,19 @@ package com.cretas.aims.gate;
 import com.cretas.aims.controller.SemiFinishedInventoryController;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.yield.WipRowDTO;
+import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductionSettlement;
 import com.cretas.aims.entity.SemiFinishedInventory;
+import com.cretas.aims.entity.enums.ProductionBatchStatus;
+import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.event.BatchCompletedEvent;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.ProcessSheetRowRepository;
+import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
+import com.cretas.aims.service.orchestration.SupplyChainOrchestrator;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.processentry.impl.ProcessSheetServiceImpl;
 import com.cretas.aims.service.production.SecondaryPlanFeedService;
@@ -238,35 +244,41 @@ class SecondaryFeedEntryWiringContractTest {
     @DisplayName("批次完工把计划结束时: 返工计划的占用还回; 普通计划不碰")
     void batchCompletionClosesTheHold() {
         var planRepo = mock(ProductionPlanRepository.class);
-        var batchRepo = mock(com.cretas.aims.repository.ProductionBatchRepository.class);
+        var batchRepo = mock(ProductionBatchRepository.class);
         ProductionPlan plan = new ProductionPlan();
         plan.setId("P1");
+        plan.setFactoryId(F);
+        plan.setStatus(ProductionPlanStatus.IN_PROGRESS);
         plan.setPlanSourceType("SECONDARY");
         plan.setSecondarySourceWipId(403L);
-        // updateProductionPlanProgress now locks the plan row by factory before reading it (aps-disc-tail).
         when(planRepo.lockStatusForUpdate("P1", F)).thenReturn(Optional.of("IN_PROGRESS"));
         when(planRepo.findByIdAndFactoryId("P1", F)).thenReturn(Optional.of(plan));
-        when(batchRepo.countByProductionPlanIdAndStatusNot(eq("P1"), any())).thenReturn(0L);
+        when(batchRepo.countByProductionPlanIdAndStatusNot("P1", ProductionBatchStatus.COMPLETED)).thenReturn(0L);
         var orchestrator = WorkflowStepUnlockWiringContractTest.construct(
-                com.cretas.aims.service.orchestration.SupplyChainOrchestrator.class,
+                SupplyChainOrchestrator.class,
                 Map.of(ProductionPlanRepository.class, planRepo,
-                        com.cretas.aims.repository.ProductionBatchRepository.class, batchRepo));
+                        ProductionBatchRepository.class, batchRepo));
         ReflectionTestUtils.setField(orchestrator, "secondaryPlanFeedService", feed);
         // 纪律排查 A7: 「批次完工把计划结束」只发生在不要求先结单的工厂 (要求结单时由结单结束计划)
         ReflectionTestUtils.setField(orchestrator, "disciplinePolicy", com.cretas.aims.service.discipline.DisciplineFixtures.policy(java.util.Map.of(
                 com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_COMPLETION_REQUIRE_SETTLEMENT, "0")));
-        var batch = new com.cretas.aims.entity.ProductionBatch();
+        var batch = new ProductionBatch();
         batch.setFactoryId(F);
         batch.setProductionPlanId("P1");
+        batch.setStatus(ProductionBatchStatus.COMPLETED);
+        var event = new BatchCompletedEvent(this, batch);
 
-        ReflectionTestUtils.invokeMethod(orchestrator, "updateProductionPlanProgress", batch);
+        orchestrator.onBatchCompleted(event);
         verify(feed).closeHold(eq(F), eq(plan), any());
+        assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
 
+        plan.setStatus(ProductionPlanStatus.IN_PROGRESS);
         plan.setPlanSourceType("NORMAL");
         plan.setSecondarySourceWipId(null);
         org.mockito.Mockito.clearInvocations(feed);
-        ReflectionTestUtils.invokeMethod(orchestrator, "updateProductionPlanProgress", batch);
+        orchestrator.onBatchCompleted(event);
         verify(feed, never()).closeHold(any(), any(), any());
+        assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
     }
 
     @Test

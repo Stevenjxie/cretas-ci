@@ -9,6 +9,7 @@ import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.bom.BomRecipeItem;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
@@ -25,6 +26,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
@@ -56,7 +58,7 @@ public class BomExpansionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MaterialUomConverter materialUomConverter;
 
-    /** T143: 读库存单位 (RawMaterialType.unit). 字段注入 required=false. */
+    /** 读取物料的显示名称。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RawMaterialTypeRepository rawMaterialTypeRepository;
 
@@ -134,43 +136,6 @@ public class BomExpansionService {
     }
 
     /**
-     * T144: 物料实际库存单位 = AVAILABLE 批次的 {@code MaterialBatch.quantityUnit} (称重口径, e.g. kg),
-     * <b>不是</b> {@code RawMaterialType.unit} (箱). 原料称重入库 — 权威库存量是 kg.
-     *
-     * <p>从已加载的批次列表里取最常见的 quantityUnit (避免额外查询). 各批次单位混用时记 warning.
-     * 批次为空时回退 RawMaterialType.unit (无库存场景).
-     */
-    private String resolveMaterialStockUnit(String materialTypeId, List<MaterialBatch> batches) {
-        if (batches != null && !batches.isEmpty()) {
-            java.util.Map<String, Long> byUnit = batches.stream()
-                    .map(MaterialBatch::getQuantityUnit)
-                    .filter(u -> u != null && !u.isBlank())
-                    .collect(java.util.stream.Collectors.groupingBy(u -> u, java.util.stream.Collectors.counting()));
-            if (!byUnit.isEmpty()) {
-                if (byUnit.size() > 1) {
-                    log.warn("[BOM-CHECK] 物料 {} 可用批次单位混用 {}, 取最常见", materialTypeId, byUnit.keySet());
-                }
-                return byUnit.entrySet().stream()
-                        .max(java.util.Map.Entry.comparingByValue())
-                        .map(java.util.Map.Entry::getKey)
-                        .orElse(null);
-            }
-        }
-        // 无可用批次: 回退 RawMaterialType.unit
-        if (rawMaterialTypeRepository == null || materialTypeId == null) {
-            return null;
-        }
-        try {
-            return rawMaterialTypeRepository.findById(materialTypeId)
-                    .map(RawMaterialType::getUnit)
-                    .orElse(null);
-        } catch (Exception e) {
-            log.debug("[BOM-CHECK] 读取物料库存单位失败: {} ({})", materialTypeId, e.getMessage());
-            return null;
-        }
-    }
-
-    /**
      * 从 BomRecipeItem 的出成率 (yieldRate, 0-100%) 推导损耗率 (wastageRate, 0-100%)。
      * 100 - yieldRate = wastageRate (近似)，仅供展示用，不参与库存检查算术。
      */
@@ -216,8 +181,8 @@ public class BomExpansionService {
     @Transactional(readOnly = true)
     public MaterialCheckResult checkMaterialAvailability(String factoryId,
                                                          List<MaterialRequirement> requirements) {
-        return check(factoryId, requirements, List.of(
-                warehouseResolver.resolveWorkshopId(factoryId), warehouseResolver.resolveLogisticsId(factoryId)));
+        return requireConfigured(check(factoryId, requirements, List.of(
+                warehouseResolver.resolveWorkshopId(factoryId), warehouseResolver.resolveLogisticsId(factoryId))));
     }
 
     /**
@@ -229,7 +194,23 @@ public class BomExpansionService {
     @Transactional(readOnly = true)
     public MaterialCheckResult checkPickableAvailability(String factoryId,
                                                          List<MaterialRequirement> requirements) {
+        return requireConfigured(reportPickableAvailability(factoryId, requirements));
+    }
+
+    @Transactional(readOnly = true)
+    public MaterialCheckResult reportPickableAvailability(String factoryId,
+                                                          List<MaterialRequirement> requirements) {
         return check(factoryId, requirements, warehouseResolver.productionPickingWarehouseIds(factoryId));
+    }
+
+    private MaterialCheckResult requireConfigured(MaterialCheckResult result) {
+        if (!result.getUnconfiguredMaterials().isEmpty()) {
+            throw new BusinessException(409, result.getUnconfiguredMaterials().get(0).reason())
+                    .withCode("MATERIAL_UOM_UNCONFIGURED")
+                    .withHint(ErrorMessages.text("supply_chain.material_uom.hint"))
+                    .withSeverity("BLOCKING");
+        }
+        return result;
     }
 
     private MaterialCheckResult check(String factoryId, List<MaterialRequirement> requirements,
@@ -237,10 +218,12 @@ public class BomExpansionService {
         boolean allSatisfied = true;
         List<MaterialShortfall> shortfalls = new ArrayList<>();
         List<MaterialAllocation> allocations = new ArrayList<>();
+        List<MaterialCheckResult.UnconfiguredMaterial> unconfigured = new ArrayList<>();
 
         // D1: warehouse strategy per PR #310 §5 — 按调用方给的仓顺序 (车间仓在前, 先用车间余料), 逐仓 FEFO.
         LocalDate expiryToday = InventoryExpiry.today();
 
+        materialRows:
         for (MaterialRequirement req : requirements) {
             List<MaterialBatch> batches = new ArrayList<>();
             for (String warehouseId : warehouseIds) {
@@ -251,64 +234,32 @@ public class BomExpansionService {
             // 置 EXPIRED 之前会被查询返回, 且按 FEFO 排在最前 —— 预留 / 插单核对会先吃它。
             // 口径与投料拦截同一个 (InventoryExpiry)。
             batches.removeIf(b -> InventoryExpiry.isExpired(b.getExpireDate(), expiryToday));
+            batches.removeIf(b -> b.getCurrentQuantity().signum() <= 0);
 
-            // 汇总可用数量 (库存单位, e.g. 箱)
-            BigDecimal totalAvailable = batches.stream()
-                    .map(b -> b.getReceiptQuantity()
-                            .subtract(b.getUsedQuantity() != null ? b.getUsedQuantity() : BigDecimal.ZERO)
-                            .subtract(b.getReservedQuantity() != null ? b.getReservedQuantity() : BigDecimal.ZERO))
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-            // T144: 把需求量 (sourceUnit, e.g. g) 换算到称重批次单位 (kg) 再比较 + 分配.
-            // requiredInStockUnit 默认 = req.getRequiredQuantity() (单位一致或无换算器).
-            BigDecimal requiredInStockUnit = req.getRequiredQuantity();
-            boolean converted = false;
-            boolean abacaSkip = false;
-            String stockUnit = resolveMaterialStockUnit(req.getMaterialTypeId(), batches);
             String bomUnit = req.getSourceUnit();
-
-            if (materialUomConverter != null && bomUnit != null && stockUnit != null
-                    && !bomUnit.trim().equalsIgnoreCase(stockUnit.trim())) {
-                MaterialUomConverter.ConversionResult conv = materialUomConverter.toComparableQuantity(
-                        req.getMaterialTypeId(), req.getRequiredQuantity(), bomUnit, stockUnit);
-                if (conv.isAbacaSkip()) {
-                    // 抄码料: 跳过库存校验 (不阻断 transfer 自动生成 / 唤醒).
-                    abacaSkip = true;
-                    log.info("[BOM-CHECK] 抄码料 {} 跳过库存校验", req.getMaterialTypeName());
-                } else if (conv.isUnconvertible()) {
-                    // T144 安全网: BOM 单位与库存批次单位维度不可换算 (e.g. 个 vs kg) → 真实配置错误.
-                    throw new BusinessException(409,
-                            String.format("原料「%s」BOM单位(%s)与库存单位(%s)无法换算，请核对单位配置",
-                                    req.getMaterialTypeName(), bomUnit, stockUnit))
-                            .withCode("MATERIAL_UOM_UNCONFIGURED")
-                            .withHint("请核对该原料 BOM 配方单位与入库称重单位是否同一计量维度")
-                            .withHintTarget(req.getMaterialTypeId())
-                            .withSeverity("BLOCKING");
-                } else {
-                    requiredInStockUnit = conv.getQuantity();
-                    converted = true;
-                }
+            String comparisonUnit = batches.isEmpty() ? bomUnit : batches.get(0).getQuantityUnit();
+            if (batches.stream().anyMatch(b -> !java.util.Objects.equals(
+                    b.getQuantityUnit(), batches.get(0).getQuantityUnit()))) {
+                comparisonUnit = bomUnit;
             }
-
-            if (abacaSkip) {
-                // 抄码料: 不阻断, 把全部可用批次按需 (无法精确分配) 直接列为可用, 不计入短缺.
-                // 仍按 FEFO 顺序逐批次分配 totalAvailable (尽量满足), 但不标记短缺.
-                BigDecimal remaining = totalAvailable;
-                for (MaterialBatch batch : batches) {
-                    if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
-                    BigDecimal available = batch.getReceiptQuantity()
-                            .subtract(batch.getUsedQuantity() != null ? batch.getUsedQuantity() : BigDecimal.ZERO)
-                            .subtract(batch.getReservedQuantity() != null ? batch.getReservedQuantity() : BigDecimal.ZERO);
-                    BigDecimal alloc = remaining.min(available);
-                    MaterialAllocation allocation = new MaterialAllocation();
-                    allocation.setMaterialTypeId(req.getMaterialTypeId());
-                    allocation.setMaterialBatchId(batch.getId());
-                    allocation.setBatchNumber(batch.getBatchNumber());
-                    allocation.setAllocatedQuantity(alloc);
-                    allocations.add(allocation);
-                    remaining = remaining.subtract(alloc);
+            BigDecimal requiredInStockUnit = comparable(req, req.getRequiredQuantity(), bomUnit, comparisonUnit);
+            if (requiredInStockUnit == null) {
+                unconfigured.add(unconfigured(req, bomUnit, comparisonUnit));
+                continue;
+            }
+            var comparableStock = new LinkedHashMap<MaterialBatch, BigDecimal>();
+            BigDecimal totalAvailable = BigDecimal.ZERO;
+            for (MaterialBatch batch : batches) {
+                BigDecimal available = comparable(req, batch.getCurrentQuantity(),
+                        batch.getQuantityUnit(), comparisonUnit);
+                if (available == null) {
+                    unconfigured.add(unconfigured(req, batch.getQuantityUnit(), comparisonUnit));
+                    continue materialRows;
                 }
-            } else if (totalAvailable.compareTo(requiredInStockUnit) < 0) {
+                comparableStock.put(batch, available);
+                totalAvailable = totalAvailable.add(available);
+            }
+            if (totalAvailable.compareTo(requiredInStockUnit) < 0) {
                 // 库存不足，记录短缺 (用换算后的库存单位口径)
                 allSatisfied = false;
 
@@ -318,44 +269,73 @@ public class BomExpansionService {
                 sf.setRequiredQuantity(requiredInStockUnit);
                 sf.setAvailableQuantity(totalAvailable);
                 sf.setShortfallQuantity(requiredInStockUnit.subtract(totalAvailable));
-                // 三个数量所在的单位: 换算过就是库存单位, 没换算 (单位相同 / 无换算器) 就仍是配方单位
-                sf.setQuantityUnit(converted && stockUnit != null
-                        ? stockUnit : (bomUnit != null ? bomUnit : stockUnit));
+                sf.setQuantityUnit(comparisonUnit);
                 shortfalls.add(sf);
             } else {
                 // 库存充足，按FEFO逐批次分配 (库存单位口径)
                 BigDecimal remaining = requiredInStockUnit;
-                for (MaterialBatch batch : batches) {
+                List<MaterialAllocation> rowAllocations = new ArrayList<>();
+                for (var stock : comparableStock.entrySet()) {
                     if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
                         break;
                     }
 
-                    BigDecimal available = batch.getReceiptQuantity()
-                            .subtract(batch.getUsedQuantity() != null ? batch.getUsedQuantity() : BigDecimal.ZERO)
-                            .subtract(batch.getReservedQuantity() != null ? batch.getReservedQuantity() : BigDecimal.ZERO);
-
-                    BigDecimal alloc = remaining.min(available);
+                    MaterialBatch batch = stock.getKey();
+                    if (stock.getValue().signum() <= 0) continue;
+                    BigDecimal alloc = remaining.min(stock.getValue());
+                    BigDecimal nativeAlloc = alloc.compareTo(stock.getValue()) == 0
+                            ? batch.getCurrentQuantity()
+                            : comparable(req, alloc, comparisonUnit, batch.getQuantityUnit());
+                    if (nativeAlloc == null) {
+                        unconfigured.add(unconfigured(req, comparisonUnit, batch.getQuantityUnit()));
+                        continue materialRows;
+                    }
 
                     MaterialAllocation allocation = new MaterialAllocation();
                     allocation.setMaterialTypeId(req.getMaterialTypeId());
                     allocation.setMaterialBatchId(batch.getId());
                     allocation.setBatchNumber(batch.getBatchNumber());
-                    allocation.setAllocatedQuantity(alloc);
-                    allocations.add(allocation);
+                    allocation.setAllocatedQuantity(nativeAlloc.min(batch.getCurrentQuantity()));
+                    rowAllocations.add(allocation);
 
                     remaining = remaining.subtract(alloc);
                 }
+                allocations.addAll(rowAllocations);
             }
         }
 
         MaterialCheckResult result = new MaterialCheckResult();
-        result.setAllSatisfied(allSatisfied);
+        result.setAllSatisfied(allSatisfied && unconfigured.isEmpty());
         result.setShortfalls(shortfalls);
         result.setAllocations(allocations);
+        result.setUnconfiguredMaterials(unconfigured);
 
         log.info("原辅料检查: factoryId={}, 全部满足={}, 短缺种类={}, 分配批次数={}",
                 factoryId, allSatisfied, shortfalls.size(), allocations.size());
         return result;
+    }
+
+    private BigDecimal comparable(MaterialRequirement requirement, BigDecimal quantity, String from, String to) {
+        if (from == null || from.isBlank() || to == null || to.isBlank()) return null;
+        if (from.trim().equalsIgnoreCase(to.trim())) return quantity;
+        if (materialUomConverter == null) return null;
+        var result = materialUomConverter.toComparableQuantity(
+                requirement.getMaterialTypeId(), quantity, from, to);
+        return result != null && result.isConverted() ? result.getQuantity() : null;
+    }
+
+    private MaterialCheckResult.UnconfiguredMaterial unconfigured(MaterialRequirement req, String from, String to) {
+        String name = req.getMaterialTypeName();
+        if (name == null || name.isBlank() || name.equals(req.getMaterialTypeId()) || "?".equals(name)) {
+            name = ErrorMessages.text("supply_chain.material.unnamed");
+        }
+        return new MaterialCheckResult.UnconfiguredMaterial(name,
+                ErrorMessages.text("supply_chain.material_uom.reason",
+                        "material", name, "from", unitLabel(from), "to", unitLabel(to)));
+    }
+
+    private String unitLabel(String unit) {
+        return unit == null || unit.isBlank() ? ErrorMessages.text("supply_chain.unit.missing") : unit;
     }
 
     /**

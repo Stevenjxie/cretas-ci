@@ -63,6 +63,7 @@ class SupplyChainOrchestratorRdTrialWarehouseTest {
     @Mock private BatchConsumptionService batchConsumptionService;
     @Mock private ProductTypeRepository productTypeRepository;
     @Mock private WarehouseResolver warehouseResolver;
+    @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Mock private FactorySettingsRepository factorySettingsRepository;
 
     @InjectMocks
@@ -97,8 +98,10 @@ class SupplyChainOrchestratorRdTrialWarehouseTest {
         when(finishedGoodsBatchRepository
                 .findByFactoryIdAndBatchNumber(anyString(), anyString()))
                 .thenReturn(Optional.empty());
-        when(productTypeRepository.findById(batch.getProductTypeId()))
-                .thenReturn(Optional.empty());   // kg 产品, 不换算
+        var product = new com.cretas.aims.entity.ProductType();
+        product.setUnit("kg");
+        when(productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId()))
+                .thenReturn(Optional.of(product));
         when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(warehouseResolver.resolveWorkshopId(anyString())).thenReturn("WH-WKS-F006-ID");

@@ -90,6 +90,7 @@ class AutoPlanCarriesOrderDeliveryDateContractTest {
         when(salesOrderRepository.findByIdAndFactoryIdForUpdate(SO_ID, FACTORY)).thenReturn(Optional.of(order));
 
         LineItemMatch line = new LineItemMatch();
+        line.setMatchingUnit("盒");
         line.setSalesOrderItemId("ITEM-1");
         line.setProductTypeId(PRODUCT_ID);
         line.setProductTypeName("卤猪蹄 200g");
@@ -108,7 +109,8 @@ class AutoPlanCarriesOrderDeliveryDateContractTest {
         ProductType pt = new ProductType();
         pt.setId(PRODUCT_ID);
         pt.setUnit("kg");
-        when(productTypeRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(pt));
+        pt.setGramsPerUnit(new BigDecimal("200"));
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_ID, FACTORY)).thenReturn(Optional.of(pt));
         when(productionPlanRepository.saveAndFlush(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
 
         orchestrator.onSalesOrderFinanceApproved(new SalesOrderFinanceApprovedEvent(this, FACTORY, SO_ID, 1309L));
@@ -120,6 +122,8 @@ class AutoPlanCarriesOrderDeliveryDateContractTest {
         assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
         assertThat(plan.getSourceOrderId()).isEqualTo(SO_ID);
         assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.PENDING);
+        assertThat(plan.getPlannedUnit()).isEqualTo("kg");
+        assertThat(plan.getPlannedQuantity()).isEqualByComparingTo("10");
         return plan;
     }
 

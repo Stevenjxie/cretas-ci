@@ -10,6 +10,8 @@ import com.cretas.aims.entity.enums.*;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.event.*;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
@@ -20,7 +22,7 @@ import com.cretas.aims.service.BatchConsumptionService;
 import com.cretas.aims.service.LinkArrayService;
 import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.QualityInspectionService;
-import com.cretas.aims.service.restock.RestockUnitConverter;
+import com.cretas.aims.service.inventory.FgQuantityUnitConverter;
 import com.cretas.aims.service.sales.SellableLineDomainResolver;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -35,6 +37,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -240,6 +243,7 @@ public class SupplyChainOrchestrator {
                         return;
                     }
                     for (LineItemMatch match : result.getLineItems()) {
+                        if (recordMissingOrderUnit(sourceOrder, match)) continue;
                         if (!match.isFullySatisfied()) {
                             log.warn("客户已有成品库存不足，不占用公司库存且不自动生产: SO={}, product={}, shortfall={}",
                                     event.getSalesOrderId(), match.getProductTypeId(), match.getShortfallQuantity());
@@ -276,6 +280,7 @@ public class SupplyChainOrchestrator {
                         && !canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match)) {
                     continue;
                 }
+                if (recordMissingOrderUnit(sourceOrder, match)) continue;
                 // ③a 在库有多少预留多少 (per-SO 台账)，否则下一张单会拿走本单没占住的那部分。
                 BigDecimal reserved = inventoryMatchingService.reserveStock(
                         event.getFactoryId(), event.getSalesOrderId(), match.getSalesOrderItemId(),
@@ -295,16 +300,48 @@ public class SupplyChainOrchestrator {
                     // 创建生产计划草稿
                     // approvedBy 一路传到 setCreatedBy —— 事件自带审批人, 不要再写死用户 id。
                     // 系统自动审批时没有审批人, 用事件自带的触发人 (见 planCreatorOf)。
-                    createProductionPlanFromSO(
-                            event.getFactoryId(), sourceOrder,
-                            match.getProductTypeId(), match.getProductTypeName(), shortfall,
-                            planCreatorOf(event), autoApprovalNoteOf(event));
+                    try {
+                        createProductionPlanFromSO(
+                                event.getFactoryId(), sourceOrder,
+                                match.getProductTypeId(), match.getProductTypeName(), shortfall, match.getMatchingUnit(),
+                                planCreatorOf(event), autoApprovalNoteOf(event));
+                    } catch (BusinessException e) {
+                        if (!"PRODUCT_UOM_UNCONFIGURED".equals(e.getErrorCode())) throw e;
+                        recordOrderUnitIssue("createProductionPlanFromSO", sourceOrder, match, e,
+                                "supply_chain.order_uom.plan_pending");
+                    }
                 }
             }
         } catch (Exception e) {
             // Log but never re-throw — approval must succeed even if orchestration fails
             log.error("财务审核通过联动失败(不影响审批状态): SO={}", event.getSalesOrderId(), e);
         }
+    }
+
+    private boolean recordMissingOrderUnit(SalesOrder order, LineItemMatch match) {
+        if (match.getMatchingUnit() != null && !match.getMatchingUnit().isBlank()) return false;
+        recordOrderUnitIssue("onSalesOrderFinanceApproved", order, match,
+                productUnitIssue(ErrorMessages.text("supply_chain.order_uom.missing_source")),
+                "supply_chain.order_uom.match_pending");
+        return true;
+    }
+
+    private void recordOrderUnitIssue(String operation, SalesOrder order, LineItemMatch match,
+                                      BusinessException issue, String messageKey) {
+        String lineLabel = match.getProductTypeName();
+        var items = order.getItems();
+        for (int i = 0; i < items.size(); i++) {
+            var item = items.get(i);
+            if (String.valueOf(item.getId()).equals(match.getSalesOrderItemId())) {
+                lineLabel = ErrorMessages.text("supply_chain.order_uom.line", "line", String.valueOf(i + 1),
+                        "product", item.getProductName(), "unit", item.getUnit());
+                break;
+            }
+        }
+        recordUnitIssue(operation, order.getFactoryId(), order.getId() + ":" + match.getSalesOrderItemId(), issue);
+        raiseUnitTask(order.getFactoryId(), null, match.getProductTypeName(),
+                ErrorMessages.text(messageKey, "order", order.getOrderNumber(),
+                        "line", lineLabel, "hint", issue.getActionHint()));
     }
 
     /**
@@ -461,15 +498,20 @@ public class SupplyChainOrchestrator {
                         batch.getFactoryId(), batch.getId());
             } else {
                 try {
-                    batchConsumptionService.autoConsumeForBatch(batch);
+                    consumeBatchMaterials(batch);
                     log.info("自动扣料成功: batchId={}", batch.getId());
                 } catch (Exception e) {
                     log.error("自动扣料失败(已整段回滚, 挂待办; 不影响后续流程): batchId={}", batch.getId(), e);
                     // 排查 2026-11-10 A9: 扣料事务整段回滚 (一克没扣), 挂待办让人按实际领用补录, ⛔ 不只写日志
                     try {
-                        batchConsumptionService.raiseAutoConsumeAlert(batch, "CRITICAL", "批次 " + batch.getBatchNumber()
-                                + " 完工自动扣料失败, 已整单撤销 (库存未扣、成本未计): " + e.getMessage()
-                                + "。请检查批次后按实际领用补录消耗");
+                        String description = e instanceof BusinessException unitIssue
+                                && ("PRODUCT_UOM_UNCONFIGURED".equals(unitIssue.getErrorCode())
+                                    || "MATERIAL_UOM_UNCONFIGURED".equals(unitIssue.getErrorCode()))
+                                ? unitIssue.getMessage() + " " + unitIssue.getActionHint()
+                                : "批次 " + batch.getBatchNumber()
+                                    + " 完工自动扣料失败, 已整单撤销 (库存未扣、成本未计): " + e.getMessage()
+                                    + "。请检查批次后按实际领用补录消耗";
+                        batchConsumptionService.raiseAutoConsumeAlert(batch, "CRITICAL", description);
                     } catch (Exception alertFailure) {
                         // 待办挂不上也不能挡住后面的成品入库 / 计划进度 (独立审查 M5); 响亮地记一行
                         log.error("自动扣料失败的待办没挂上, 需人工核对: batchId={}", batch.getId(), alertFailure);
@@ -477,22 +519,14 @@ public class SupplyChainOrchestrator {
                 }
             }
 
-            // ⑦a 自动创建成品批次
-            if (batch.getGoodQuantity() != null && batch.getGoodQuantity().compareTo(BigDecimal.ZERO) > 0) {
-                if (settlementMode) {
-                    log.info("Settlement-mode factory skips automatic FG on batch completion; use warehouse receipt path: factoryId={}, batchId={}, goodQty={}",
-                            batch.getFactoryId(), batch.getId(), batch.getGoodQuantity());
-                } else {
-                    FinishedGoodsBatch fg = createFinishedGoodsFromBatch(batch);
-                    if (fg != null) {
-                        log.info("自动创建成品: batchNumber={}, qty={}", fg.getBatchNumber(), fg.getProducedQuantity());
-                    }
-                }
+            // ⑦a 独立提交成品入库，仓储写入失败也能继续推进计划。
+            boolean finishedGoodsStepSucceeded = true;
+            if (!settlementMode && batch.getGoodQuantity() != null && batch.getGoodQuantity().signum() > 0) {
+                finishedGoodsStepSucceeded = receiveFinishedGoods(batch);
             }
-
-            // ⑦b 更新关联的 ProductionPlan
+            // ⑦b 累加产量，独立判断这一计划是否完工。
             if (batch.getProductionPlanId() != null) {
-                updateProductionPlanProgress(batch);
+                updateProductionPlanProgress(batch, settlementMode, finishedGoodsStepSucceeded);
             }
 
             // ⑦c Fix-6: 自动创建质检任务（PENDING状态）
@@ -500,6 +534,44 @@ public class SupplyChainOrchestrator {
         } catch (Exception e) {
             log.error("批次完成联动失败(不影响报工): batchId={}", batch.getId(), e);
         }
+    }
+
+    private void consumeBatchMaterials(ProductionBatch batch) {
+        BigDecimal actual = batch.getActualQuantity();
+        if (actual == null || actual.signum() <= 0) {
+            batchConsumptionService.autoConsumeForBatch(batch);
+            return;
+        }
+        ProductType product = findBatchProduct(batch);
+        BigDecimal actualInProductUnit = convertQuantity(
+                actual, batch.getUnit(), product.getUnit(), product.getGramsPerUnit());
+        batchConsumptionService.autoConsumeForBatch(batch, actualInProductUnit);
+    }
+
+    private void recordUnitIssue(String operation, String factoryId, String rowKey, BusinessException issue) {
+        log.warn("供应链单位配置问题: operation={}, row={}, reason={}", operation, rowKey, issue.getMessage());
+        if (asyncTaskFailureLedger != null) {
+            try {
+                asyncTaskFailureLedger.record(SupplyChainOrchestrator.class.getName() + "." + operation,
+                        factoryId, rowKey, issue, issue.getActionHint());
+            } catch (RuntimeException ledgerFailure) {
+                log.error("供应链单位问题台账事务失败: operation={}, row={}", operation, rowKey, ledgerFailure);
+            }
+        }
+    }
+
+    private void raiseUnitTask(String factoryId, Long batchId, String productName, String description) {
+        try {
+            batchConsumptionService.raiseUnitConfigurationAlert(factoryId, batchId, productName, description);
+        } catch (RuntimeException alertFailure) {
+            log.error("供应链单位待办创建失败: factoryId={}, description={}", factoryId, description, alertFailure);
+        }
+    }
+
+    private BusinessException productUnitIssue(String hint) {
+        return new BusinessException(409, ErrorMessages.text("supply_chain.product_uom.reason"))
+                .withCode("PRODUCT_UOM_UNCONFIGURED")
+                .withHint(hint);
     }
 
     /**
@@ -558,7 +630,7 @@ public class SupplyChainOrchestrator {
 
     private void createProductionPlanFromSO(String factoryId, SalesOrder sourceOrder,
                                             String productTypeId, String productTypeName,
-                                            BigDecimal shortfallQuantity,
+                                            BigDecimal shortfallQuantity, String shortfallUnit,
                                             Long createdBy, String autoApprovalNote) {
         String salesOrderId = sourceOrder.getId();
         // 创建PP草稿（PENDING状态，需调度员确认后排产）
@@ -567,33 +639,15 @@ public class SupplyChainOrchestrator {
         plan.setFactoryId(factoryId);
         plan.setPlanNumber(generatePlanNumber(factoryId));
         plan.setProductTypeId(productTypeId);
-        plan.setPlannedQuantity(shortfallQuantity);
-        // 2026-08-01 incident 关联修复: production_plans.planned_unit 自 V20261028_64
-        // (fail-closed) 起 NOT NULL 且无 DB 默认值 —— 之前这里从不设置该字段, 只是因为
-        // doomed-tx bug(见 expandBomAndCheckMaterialIsolated 文档)让整个联动事务从未真正
-        // commit 过, 所以这个 NOT NULL 违例从未在 prod 暴露过。单独隔离 doomed-tx 后, 若不
-        // 补上这行, PP 仍会在 commit 时因 planned_unit 为 null 而失败(只是换一种失败方式,
-        // 症状不变: 日志说创建了, 库里查无此行)。取 ProductType.unit(NOT NULL, 权威单位),
-        // 查不到时兜底 kg —— 与 V20261027_53 迁移自身的历史数据回填口径一致。
-        //
-        // 🔴 2026-08-19: 这一次 findById 原来写的是 `.orElse("kg")` —— 形态 A¹⁰。
-        //    「查不到这个产品」和「查到了但没填单位」被折叠成同一个分支, 兜底一个 "kg" 继续往下走。
-        //    而**查不到**恰恰就是下面 saveAndFlush 一定会撞 fkde8i961fabdlo5u4g6xiaqmyy 的充要条件：
-        //    代码在崩溃前 8 行已经问过库、已经拿到了「没有这个产品」这个答案, 然后把它丢掉了。
-        //    ⇒ 拆成两问: 查不到 → 显式失败(下面); 查到了但单位为空 → 才轮到 "kg" 兜底。
-        //    ⚠️ 这里是**兜底闸**, 不是主判据。主判据在 canBecomeAProductionPlan(调用方),
-        //       它能分清「物料」和「主数据缺失」并给出可读的日志。本闸只保证
-        //       「将来任何新调用方都不可能再把一个非成品 id 送进这张表」。
-        ProductType planProduct = productTypeRepository.findById(productTypeId).orElseThrow(() ->
-                new IllegalStateException(
-                        "自动创建生产计划的 productTypeId 不在 product_types 里: " + productTypeId
-                                + " (SO=" + salesOrderId + ") —— production_plans.product_type_id 有外键"
-                                + " fkde8i961fabdlo5u4g6xiaqmyy → product_types(id), 建了必违约。"
-                                + " 销售订单行可以卖物料(raw_material_types)且该列无外键, "
-                                + "调用方应先用 SellableLineDomainResolver 分流, ⛔ 不要在这里兜底一个假 id"));
-        plan.setPlannedUnit(java.util.Optional.ofNullable(planProduct.getUnit())
-                .filter(u -> !u.isBlank())
-                .orElse("kg"));
+        ProductType product = productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
+                .orElseThrow(() -> productUnitIssue(ErrorMessages.text("supply_chain.product_uom.missing_product")));
+        String planUnit = product.getUnit();
+        BigDecimal plannedQuantity = convertQuantity(shortfallQuantity, shortfallUnit, planUnit, product.getGramsPerUnit());
+        if (plannedQuantity.setScale(2, RoundingMode.HALF_UP).signum() <= 0) {
+            return;
+        }
+        plan.setPlannedQuantity(plannedQuantity);
+        plan.setPlannedUnit(planUnit);
         plan.setSourceType(PlanSourceType.CUSTOMER_ORDER);
         plan.setSourceOrderId(salesOrderId);
         plan.setCustomerId(sourceOrder.getCustomerId());
@@ -681,7 +735,7 @@ public class SupplyChainOrchestrator {
         //    flush 之后再打日志, 这条 log 才是「它真的落库了」而不是「我提交了一个意图」。
         ProductionPlan saved = productionPlanRepository.saveAndFlush(plan);
         log.info("自动创建生产计划: PP={}, product={}, qty={}, sourceOrder={}, expectedCompletionDate={}",
-                saved.getPlanNumber(), productTypeId, shortfallQuantity, salesOrderId,
+                saved.getPlanNumber(), productTypeId, plannedQuantity, salesOrderId,
                 saved.getExpectedCompletionDate() != null ? saved.getExpectedCompletionDate() : "未定日期(订单无交期)");
 
         // Sprint 3 Track-F (C-LINKARRAY-1): unified BusinessLink for auto-cascade path.
@@ -709,13 +763,20 @@ public class SupplyChainOrchestrator {
         // 生产计划"但库里查无此行, 就是子事务隔离缺失导致联动事务被牵连回滚)。
         try {
             MaterialCheckResult materialResult = expandBomAndCheckMaterialIsolated(
-                    factoryId, productTypeId, shortfallQuantity);
+                    factoryId, productTypeId, plannedQuantity);
 
+            for (int i = 0; i < materialResult.getUnconfiguredMaterials().size(); i++) {
+                var issue = materialResult.getUnconfiguredMaterials().get(i);
+                recordUnitIssue("expandBomAndCheckMaterialIsolated", factoryId, saved.getId() + ":" + i,
+                        new BusinessException(409, issue.reason())
+                                .withCode("MATERIAL_UOM_UNCONFIGURED")
+                                .withHint(ErrorMessages.text("supply_chain.material_uom.hint")));
+            }
             if (materialResult.isAllSatisfied()) {
                 saved.setIsFullyMatched(true);
                 productionPlanRepository.save(saved);
                 log.info("原辅料充足: PP={}", saved.getPlanNumber());
-            } else {
+            } else if (!materialResult.getShortfalls().isEmpty()) {
                 // ⑤b 生成采购建议
                 // createdBy 与上面建计划用的是同一个人(事件自带的 approvedBy) ——
                 // purchase_orders.created_by 也是 NOT NULL + 外键指向 users,
@@ -849,22 +910,53 @@ public class SupplyChainOrchestrator {
         return isolated.execute(status -> {
             List<MaterialRequirement> requirements = bomExpansionService.expandBOM(
                     factoryId, productTypeId, shortfallQuantity);
-            return bomExpansionService.checkPickableAvailability(factoryId, requirements);
+            return bomExpansionService.reportPickableAvailability(factoryId, requirements);
         });
     }
 
     /**
      * 根据完成的生产批次创建成品批次入库记录。
      *
-     * <p>P4 kg↔盒单位标准化 (2026-06-03):
-     * 若报工单位=kg 且产品标准单位=盒 且 gramsPerUnit 已配置, 则自动换算为盒入库.
-     * 防双重换算: 若批次产出单位已是产品单位, 直接原值入库.
-     * 严格条件: 只在产品 unit=盒 且 批次 unit=kg 且 gramsPerUnit!=null 时换算, 不误伤其他产品.
+     * <p>优先按产品单位入库。缺换算配置时保留报工单位和数量。
      *
      * @param batch 已完成的生产批次
-     * @return 持久化后的 {@link FinishedGoodsBatch}
+     * @return 成品入库步骤是否成功
      */
-    private FinishedGoodsBatch createFinishedGoodsFromBatch(ProductionBatch batch) {
+    private boolean receiveFinishedGoods(ProductionBatch batch) {
+        org.springframework.transaction.support.TransactionTemplate isolated =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        isolated.setPropagationBehavior(Propagation.REQUIRES_NEW.value());
+        isolated.setName("SupplyChainOrchestrator.receiveFinishedGoods");
+        try {
+            FinishedGoodsReceipt receipt = isolated.execute(status -> createFinishedGoodsFromBatch(batch));
+            if (receipt != null) {
+                FinishedGoodsBatch fg = receipt.batch();
+                log.info("自动创建成品: batchNumber={}, qty={}", fg.getBatchNumber(), fg.getProducedQuantity());
+                if (receipt.unitIssue() != null) {
+                    recordUnitIssue("receiveFinishedGoods", batch.getFactoryId(),
+                            String.valueOf(batch.getId()), receipt.unitIssue());
+                    raiseUnitTask(batch.getFactoryId(), batch.getId(), batch.getProductName(),
+                            ErrorMessages.text("supply_chain.product_uom.received_native",
+                                    "batch", batch.getBatchNumber(), "quantity", fg.getProducedQuantity().toPlainString(),
+                                    "unit", fg.getUnit(), "hint", receipt.unitIssue().getActionHint()));
+                }
+            }
+            return true;
+        } catch (RuntimeException failure) {
+            if (failure instanceof BusinessException issue && "PRODUCT_UOM_UNCONFIGURED".equals(issue.getErrorCode())) {
+                recordUnitIssue("receiveFinishedGoods", batch.getFactoryId(), String.valueOf(batch.getId()), issue);
+                raiseUnitTask(batch.getFactoryId(), batch.getId(), batch.getProductName(),
+                        ErrorMessages.text("supply_chain.product_uom.receipt_pending",
+                                "batch", batch.getBatchNumber(), "hint", issue.getActionHint()));
+            }
+            log.error("成品自动入库失败: batchId={}", batch.getId(), failure);
+            return false;
+        }
+    }
+
+    private record FinishedGoodsReceipt(FinishedGoodsBatch batch, BusinessException unitIssue) {}
+
+    private FinishedGoodsReceipt createFinishedGoodsFromBatch(ProductionBatch batch) {
         // 幂等性：同一 batch 不重复创建成品
         String fgBatchNumber = generateFGBatchNumber(batch);
         if (finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(batch.getFactoryId(), fgBatchNumber).isPresent()) {
@@ -872,45 +964,24 @@ public class SupplyChainOrchestrator {
             return null;
         }
 
-        // P4: 解析产品标准单位 + gramsPerUnit, 判断是否需要 kg→盒换算
-        String batchUnit = batch.getUnit() != null ? batch.getUnit() : "kg";
-        BigDecimal producedQty = batch.getGoodQuantity();
-        String fgUnit = batchUnit;
-        String conversionRemark = null;
-
-        ProductType productType = batch.getProductTypeId() != null
-                ? productTypeRepository.findById(batch.getProductTypeId()).orElse(null)
-                : null;
-
-        if (productType != null) {
-            String productUnit = productType.getUnit();
-            BigDecimal gramsPerUnit = productType.getGramsPerUnit();
-
-            boolean needsConversion = "kg".equals(batchUnit)
-                    && "盒".equals(productUnit)
-                    && gramsPerUnit != null
-                    && gramsPerUnit.compareTo(BigDecimal.ZERO) > 0;
-
-            if (needsConversion) {
-                // kg → 盒 换算
-                BigDecimal kgQty = producedQty;
-                BigDecimal boxQty = RestockUnitConverter.kgToBox(kgQty, gramsPerUnit);
-                if (boxQty != null) {
-                    conversionRemark = "[P4]原kg=" + kgQty.toPlainString()
-                            + ", gramsPerUnit=" + gramsPerUnit.toPlainString()
-                            + ", 换算=" + boxQty.toPlainString() + "盒";
-                    producedQty = boxQty;
-                    fgUnit = "盒";
-                    log.info("P4 kg→盒换算: batchId={}, {}kg -> {}盒 (gramsPerUnit={})",
-                            batch.getId(), kgQty, boxQty, gramsPerUnit);
-                } else {
-                    log.warn("P4 换算失败(kgToBox返null), 保持kg入库: batchId={}", batch.getId());
-                }
-            } else if ("盒".equals(batchUnit) && "盒".equals(productUnit)) {
-                // 防双重换算: 产出已是盒, 直接原值入库
-                log.debug("P4: 批次单位已是盒, 不重复换算: batchId={}", batch.getId());
-            }
+        ProductType productType = findBatchProduct(batch);
+        String fgUnit = productType.getUnit();
+        BigDecimal producedQty;
+        BusinessException unitIssue = null;
+        try {
+            producedQty = convertOutput(batch, fgUnit, productType.getGramsPerUnit());
+        } catch (BusinessException issue) {
+            if (!"PRODUCT_UOM_UNCONFIGURED".equals(issue.getErrorCode())
+                    || batch.getUnit() == null || batch.getUnit().isBlank()) throw issue;
+            fgUnit = batch.getUnit();
+            producedQty = batch.getGoodQuantity();
+            unitIssue = issue;
         }
+        String conversionRemark = "kg".equals(batch.getUnit()) && "盒".equals(fgUnit)
+                ? "[P4]原kg=" + batch.getGoodQuantity().toPlainString()
+                    + ", gramsPerUnit=" + productType.getGramsPerUnit().toPlainString()
+                    + ", 换算=" + producedQty.toPlainString() + "盒"
+                : null;
 
         FinishedGoodsBatch fg = new FinishedGoodsBatch();
         fg.setFactoryId(batch.getFactoryId());
@@ -979,7 +1050,45 @@ public class SupplyChainOrchestrator {
                     saved.getProducedQuantity(), saved.getUnit(), saved.getCreatedBy(),
                     "finishedBatch:" + saved.getId(), meta);
         }
-        return saved;
+        return new FinishedGoodsReceipt(saved, unitIssue);
+    }
+
+    private BigDecimal convertOutput(ProductionBatch batch, String targetUnit, BigDecimal gramsPerUnit) {
+        String sourceUnit = batch.getUnit();
+        BigDecimal converted = convertQuantity(batch.getGoodQuantity(), sourceUnit, targetUnit, gramsPerUnit);
+        return "kg".equals(sourceUnit) && "盒".equals(targetUnit)
+                ? converted.setScale(2, RoundingMode.HALF_UP) : converted;
+    }
+
+    private ProductType findBatchProduct(ProductionBatch batch) {
+        return productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId())
+                .orElseThrow(() -> productUnitIssue(ErrorMessages.text("supply_chain.product_uom.missing_product")));
+    }
+
+    private BigDecimal convertQuantity(BigDecimal quantity, String sourceUnit, String targetUnit,
+                                       BigDecimal gramsPerUnit) {
+        if (sourceUnit == null || sourceUnit.isBlank() || targetUnit == null || targetUnit.isBlank()) {
+            throw productUnitIssue(ErrorMessages.text(sourceUnit == null || sourceUnit.isBlank()
+                    ? "supply_chain.product_uom.missing_source" : "supply_chain.product_uom.missing_target"));
+        }
+        BigDecimal converted = FgQuantityUnitConverter.convert(
+                quantity, sourceUnit.trim(), targetUnit.trim(), gramsPerUnit);
+        if (converted == null) {
+            String source = sourceUnit.trim();
+            String target = targetUnit.trim();
+            String hintKey = "supply_chain.product_uom.missing_conversion";
+            if (FgQuantityUnitConverter.convert(BigDecimal.ONE, source, target, BigDecimal.ONE) != null) {
+                hintKey = "supply_chain.product_uom.missing_grams";
+            } else if (isCartonUnit(source) || isCartonUnit(target)) {
+                hintKey = "supply_chain.product_uom.missing_packaging";
+            }
+            throw productUnitIssue(ErrorMessages.text(hintKey, "source", source, "target", target));
+        }
+        return converted;
+    }
+
+    private static boolean isCartonUnit(String unit) {
+        return "箱".equals(com.cretas.aims.service.unit.impl.UnitContractServiceImpl.crossLanguageCode(unit));
     }
 
     /**
@@ -1012,7 +1121,8 @@ public class SupplyChainOrchestrator {
      *
      * @param batch 已完成的生产批次
      */
-    private void updateProductionPlanProgress(ProductionBatch batch) {
+    private void updateProductionPlanProgress(ProductionBatch batch, boolean settlementMode,
+                                              boolean finishedGoodsStepSucceeded) {
         String planId = batch.getProductionPlanId();
         String factoryId = batch.getFactoryId();
         ProductionPlan plan = productionPlanRepository.lockStatusForUpdate(planId, factoryId)
@@ -1026,19 +1136,39 @@ public class SupplyChainOrchestrator {
         if (plan.getStatus() == ProductionPlanStatus.CANCELLED) {
             return;
         }
-        boolean wasCompleted = plan.getStatus() == ProductionPlanStatus.COMPLETED;
+        accumulatePlanOutput(batch, plan);
+        completePlanIfReady(batch, plan, settlementMode, finishedGoodsStepSucceeded);
+    }
 
-        // 累加实际产量
+    private void accumulatePlanOutput(ProductionBatch batch, ProductionPlan plan) {
+        if (batch.getGoodQuantity() == null || batch.getGoodQuantity().signum() == 0) return;
         BigDecimal totalActual = plan.getActualQuantity() != null ? plan.getActualQuantity() : BigDecimal.ZERO;
-        plan.setActualQuantity(totalActual.add(
-                batch.getGoodQuantity() != null ? batch.getGoodQuantity() : BigDecimal.ZERO));
+        try {
+            String planUnit = plan.getPlannedUnit();
+            BigDecimal gramsPerUnit = java.util.Objects.equals(
+                    batch.getUnit() == null ? null : batch.getUnit().trim(),
+                    planUnit == null ? null : planUnit.trim()) ? null
+                    : productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId())
+                            .map(ProductType::getGramsPerUnit).orElse(null);
+            plan.setActualQuantity(totalActual.add(convertOutput(batch, planUnit, gramsPerUnit)));
+        } catch (BusinessException issue) {
+            if (!"PRODUCT_UOM_UNCONFIGURED".equals(issue.getErrorCode())) throw issue;
+            recordUnitIssue("accumulatePlanOutput", batch.getFactoryId(), String.valueOf(batch.getId()), issue);
+            raiseUnitTask(batch.getFactoryId(), batch.getId(), batch.getProductName(),
+                    ErrorMessages.text("supply_chain.product_uom.plan_output_pending",
+                            "batch", batch.getBatchNumber(), "plan", plan.getPlanNumber(), "hint", issue.getActionHint()));
+        }
+    }
 
+    private void completePlanIfReady(ProductionBatch batch, ProductionPlan plan, boolean settlementMode,
+                                     boolean finishedGoodsStepSucceeded) {
+        boolean wasCompleted = plan.getStatus() == ProductionPlanStatus.COMPLETED;
         // 检查该PP下是否还有未完成的PB
         long incompleteBatches = productionBatchRepository
                 .countByProductionPlanIdAndStatusNot(batch.getProductionPlanId(), ProductionBatchStatus.COMPLETED);
 
         boolean planJustCompleted = false;
-        if (incompleteBatches == 0 && requiresProductionSettlement(batch.getFactoryId())) {
+        if (incompleteBatches == 0 && settlementMode) {
             // 纪律排查 A7: 本厂要求完工先结单 —— 批次全部完工也不替结单把计划改成完工, 计划保持原状态等「核对结单」
             // (结单会把计划改成完工、入成品库并发完工事件)。⛔ 不在这里自己改 COMPLETED。
             log.info("批次全部完工, 本厂要求先结单, 计划不自动完工: PP={}, actualQty={}",
@@ -1059,13 +1189,13 @@ public class SupplyChainOrchestrator {
 
         productionPlanRepository.save(plan);
         if (!wasCompleted && planJustCompleted && planScheduleCascade != null) {
-            planScheduleCascade.cascadeCompletion(batch.getFactoryId(), planId);
+            planScheduleCascade.cascadeCompletion(batch.getFactoryId(), plan.getId());
         }
 
         // 如果PP来自SO → 发布 FinishedGoodsCreatedEvent 通知出库/发货模块
         // 纪律排查 A7: 本厂要求先结单时批次完工没有建成品 (成品在仓库确认实收时才建), ⛔ 不发「成品已生成」
         if (plan.getSourceOrderId() != null && PlanSourceType.CUSTOMER_ORDER == plan.getSourceType()
-                && !requiresProductionSettlement(batch.getFactoryId())) {
+                && !settlementMode && finishedGoodsStepSucceeded) {
             applicationEventPublisher.publishEvent(new FinishedGoodsCreatedEvent(
                     this,
                     batch.getFactoryId(),
