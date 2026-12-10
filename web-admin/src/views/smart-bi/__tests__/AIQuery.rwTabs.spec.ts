@@ -166,7 +166,7 @@ describe('AIQuery AI read/write tabs (P2)', () => {
   it.each(['system', 'no match', 'clarification', 'transport failure'])('keeps 全部数据 on the READ result (%s)', async mode => {
     await setExplicitLocale('zh-CN');
     getUploadHistoryMock.mockResolvedValue({ success: true, data: [
-      { id: 77, fileName: '工时.xlsx', uploadStatus: 'COMPLETED', rowCount: 100 },
+      { id: 77, fileName: '工时.xlsx', status: 'COMPLETED', rowCount: 100 },
     ] });
     if (mode === 'transport failure') executeIntentMock.mockRejectedValue(new Error('offline'));
     else if (mode === 'no match' || mode === 'clarification') {
@@ -193,9 +193,42 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     }
     if (mode === 'clarification') {
       expect(wrapper.text()).toContain('请选择您实际想做的操作。');
-      expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('利润表');
       expect(wrapper.text()).toContain('换个说法');
+      const option = wrapper.get('[data-testid="suggested-action-0"]');
+      expect(option.text()).toBe('利润表');
+      executeIntentMock.mockResolvedValueOnce(successResponse);
+      await option.trigger('click');
+      await flushPromises();
+      expect(executeIntentMock).toHaveBeenNthCalledWith(2, 'F001', '利润表', expect.objectContaining({ mode: 'READ' }));
+      expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
     }
+    wrapper.unmount();
+  });
+
+  it('auto-selects an upload after Java genuinely falls through on 全部数据', async () => {
+    getUploadHistoryMock.mockResolvedValue({ success: true, data: [
+      { id: 77, fileName: '工时.xlsx', status: 'COMPLETED', rowCount: 100 },
+    ] });
+    executeIntentMock.mockResolvedValue({ status: 'NO_MATCH', intentRecognized: false });
+    const wrapper = await mountWithRole('factory_super_admin');
+    const vm = wrapper.vm as unknown as AIQueryVm;
+    expect(vm.selectedUploadId).toBe(0);
+    vm.setAnalysisContext([{ unrelated: 9 }], []);
+
+    const question = '各车间的实际工时是多少？';
+    await send(wrapper, question);
+
+    expect(executeIntentMock).toHaveBeenCalledOnce();
+    expect(executeIntentMock).toHaveBeenCalledWith('F001', question, expect.objectContaining({ mode: 'READ' }));
+    expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+    const [request] = chatAnalysisStreamMock.mock.calls[0] as unknown[];
+    expect(request).toMatchObject({
+      query: question,
+      autoSelectUpload: true,
+      uploadId: undefined,
+      data: undefined,
+    });
+    expect(request).not.toHaveProperty('allowTenantDataFallback', false);
     wrapper.unmount();
   });
 
