@@ -312,6 +312,7 @@ class ProductionCompletedActorPropagationTest {
             leftover.setId("mb-1");
             leftover.setFactoryId(FACTORY_ID);
             leftover.setMaterialTypeId("mat-A");
+            leftover.setQuantityUnit("kg");
             leftover.setWarehouseId(WKS_WAREHOUSE_ID);
             leftover.setStatus(MaterialBatchStatus.AVAILABLE);
             leftover.setReceiptQuantity(new BigDecimal("100"));
@@ -324,7 +325,7 @@ class ProductionCompletedActorPropagationTest {
             type.setId("mat-A");
             type.setName("面粉");
             type.setUnit("kg");
-            when(rawMaterialTypeRepository.findById("mat-A")).thenReturn(Optional.of(type));
+            when(rawMaterialTypeRepository.findByIdAndFactoryId("mat-A", FACTORY_ID)).thenReturn(Optional.of(type));
             when(finishedGoodsBatchRepository
                     .findAvailableByPlanAndWarehouse(FACTORY_ID, PLAN_ID, WKS_WAREHOUSE_ID))
                     .thenReturn(List.of());

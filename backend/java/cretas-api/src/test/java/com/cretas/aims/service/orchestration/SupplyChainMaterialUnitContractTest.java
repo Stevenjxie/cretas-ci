@@ -113,6 +113,21 @@ class SupplyChainMaterialUnitContractTest {
     }
 
     @Test
+    void mixedStockUnitsAreConvertedBeforeAddingAndAllocationsStayInTheirNativeUnits() {
+        when(recipes.findCurrentByProduct("F006", "product-private"))
+                .thenReturn(List.of(recipe("material-private", "鸡肉", "kg")));
+        when(batches.findAvailableBatchesFEFOByWarehouse("F006", "material-private", "picking"))
+                .thenReturn(List.of(stock(1L, "750", "g"), stock(2L, "2", "kg")));
+
+        var requirements = bom.expandBOM("F006", "product-private", new BigDecimal("2"));
+        var result = bom.checkMaterialAvailability("F006", requirements);
+        assertThat(result.isAllSatisfied()).isTrue();
+        assertThat(result.getAllocations()).satisfiesExactly(
+                allocation -> assertThat(allocation.getAllocatedQuantity()).isEqualByComparingTo("750"),
+                allocation -> assertThat(allocation.getAllocatedQuantity()).isEqualByComparingTo("1.25"));
+    }
+
+    @Test
     void allocationForConsumptionRejectsUnconfiguredRowsBeforeAnyWrite() {
         var requirements = bom.expandBOM("F006", "product-private", new BigDecimal("2"));
         assertThatThrownBy(() -> bom.checkMaterialAvailability("F006", requirements))

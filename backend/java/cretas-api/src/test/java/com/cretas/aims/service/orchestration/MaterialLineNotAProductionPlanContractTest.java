@@ -135,6 +135,7 @@ class MaterialLineNotAProductionPlanContractTest {
     /** 缺口为正 ⇒ isFullySatisfied() 为 false ⇒ 走「建生产计划」那条分支。 */
     private static LineItemMatch shortLine(String productTypeId, String name) {
         LineItemMatch m = new LineItemMatch();
+        m.setMatchingUnit("kg");
         m.setSalesOrderItemId("ITEM-" + productTypeId);
         m.setProductTypeId(productTypeId);
         m.setProductTypeName(name);

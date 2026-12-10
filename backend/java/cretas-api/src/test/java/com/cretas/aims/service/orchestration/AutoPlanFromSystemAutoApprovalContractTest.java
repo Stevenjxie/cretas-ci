@@ -91,6 +91,7 @@ class AutoPlanFromSystemAutoApprovalContractTest {
         when(salesOrderRepository.findByIdAndFactoryIdForUpdate(SO_ID, FACTORY)).thenReturn(Optional.of(order));
 
         LineItemMatch line = new LineItemMatch();
+        line.setMatchingUnit("kg");
         line.setSalesOrderItemId("ITEM-1");
         line.setProductTypeId(PRODUCT_ID);
         line.setProductTypeName("卤猪蹄 200g");

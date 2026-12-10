@@ -240,7 +240,7 @@ public class InventoryMatchingService {
                 required = pending.multiply(item.getPackagingFactor());
             }
 
-            BigDecimal gramsPerUnit = gramsPerUnit(item.getProductTypeId());
+            BigDecimal gramsPerUnit = gramsPerUnit(factoryId, item.getProductTypeId());
             BigDecimal ownReserved = ownReservations.isEmpty() ? BigDecimal.ZERO
                     : ownReservedForLine(so, item, matchingUnit, gramsPerUnit, ownReservations, reservedBatches,
                             remainingReservedByBatch);
@@ -279,6 +279,7 @@ public class InventoryMatchingService {
             match.setRequiredQuantity(required);
             match.setAvailableQuantity(available);
             match.setShortfallQuantity(shortfall);
+            match.setMatchingUnit(matchingUnit);
             matches.add(match);
 
             if (!match.isFullySatisfied()) {
@@ -321,7 +322,7 @@ public class InventoryMatchingService {
                 : (isPackagingLine(sourceOrderItem)
                         ? sourceOrderItem.getPackagingBaseUnit()
                         : sourceOrderItem.getUnit());
-        BigDecimal gramsPerUnit = gramsPerUnit(productTypeId);
+        BigDecimal gramsPerUnit = gramsPerUnit(factoryId, productTypeId);
 
         BigDecimal remaining = quantity.subtract(alreadyReservedForLine(
                 factoryId, salesOrderId, salesOrderItemId, reservationUnit, gramsPerUnit)).max(BigDecimal.ZERO);
@@ -443,9 +444,9 @@ public class InventoryMatchingService {
         return total;
     }
 
-    private BigDecimal gramsPerUnit(String productTypeId) {
+    private BigDecimal gramsPerUnit(String factoryId, String productTypeId) {
         return productTypeRepository == null || productTypeId == null ? null
-                : productTypeRepository.findById(productTypeId)
+                : productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
                         .map(com.cretas.aims.entity.ProductType::getGramsPerUnit).orElse(null);
     }
 

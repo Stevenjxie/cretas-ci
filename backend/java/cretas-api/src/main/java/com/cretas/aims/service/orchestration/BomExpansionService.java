@@ -58,7 +58,7 @@ public class BomExpansionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MaterialUomConverter materialUomConverter;
 
-    /** T143: 读库存单位 (RawMaterialType.unit). 字段注入 required=false. */
+    /** 读取物料的显示名称。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RawMaterialTypeRepository rawMaterialTypeRepository;
 
@@ -321,8 +321,7 @@ public class BomExpansionService {
         if (materialUomConverter == null) return null;
         var result = materialUomConverter.toComparableQuantity(
                 requirement.getMaterialTypeId(), quantity, from, to);
-        return result != null && !result.isUnconvertible() && !result.isAbacaSkip()
-                ? result.getQuantity() : null;
+        return result != null && result.isConverted() ? result.getQuantity() : null;
     }
 
     private MaterialCheckResult.UnconfiguredMaterial unconfigured(MaterialRequirement req, String from, String to) {

@@ -243,6 +243,7 @@ public class SupplyChainOrchestrator {
                         return;
                     }
                     for (LineItemMatch match : result.getLineItems()) {
+                        if (recordMissingOrderUnit(event, match)) continue;
                         if (!match.isFullySatisfied()) {
                             log.warn("客户已有成品库存不足，不占用公司库存且不自动生产: SO={}, product={}, shortfall={}",
                                     event.getSalesOrderId(), match.getProductTypeId(), match.getShortfallQuantity());
@@ -279,6 +280,7 @@ public class SupplyChainOrchestrator {
                         && !canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match)) {
                     continue;
                 }
+                if (recordMissingOrderUnit(event, match)) continue;
                 // ③a 在库有多少预留多少 (per-SO 台账)，否则下一张单会拿走本单没占住的那部分。
                 BigDecimal reserved = inventoryMatchingService.reserveStock(
                         event.getFactoryId(), event.getSalesOrderId(), match.getSalesOrderItemId(),
@@ -301,7 +303,7 @@ public class SupplyChainOrchestrator {
                     try {
                         createProductionPlanFromSO(
                                 event.getFactoryId(), sourceOrder,
-                                match.getProductTypeId(), match.getProductTypeName(), shortfall,
+                                match.getProductTypeId(), match.getProductTypeName(), shortfall, match.getMatchingUnit(),
                                 planCreatorOf(event), autoApprovalNoteOf(event));
                     } catch (BusinessException e) {
                         if (!"PRODUCT_UOM_UNCONFIGURED".equals(e.getErrorCode())) throw e;
@@ -314,6 +316,13 @@ public class SupplyChainOrchestrator {
             // Log but never re-throw — approval must succeed even if orchestration fails
             log.error("财务审核通过联动失败(不影响审批状态): SO={}", event.getSalesOrderId(), e);
         }
+    }
+
+    private boolean recordMissingOrderUnit(SalesOrderFinanceApprovedEvent event, LineItemMatch match) {
+        if (match.getMatchingUnit() != null && !match.getMatchingUnit().isBlank()) return false;
+        recordUnitIssue("onSalesOrderFinanceApproved", event.getFactoryId(),
+                event.getSalesOrderId() + ":" + match.getSalesOrderItemId(), productUnitIssue());
+        return true;
     }
 
     /**
@@ -581,7 +590,7 @@ public class SupplyChainOrchestrator {
 
     private void createProductionPlanFromSO(String factoryId, SalesOrder sourceOrder,
                                             String productTypeId, String productTypeName,
-                                            BigDecimal shortfallQuantity,
+                                            BigDecimal shortfallQuantity, String shortfallUnit,
                                             Long createdBy, String autoApprovalNote) {
         String salesOrderId = sourceOrder.getId();
         // 创建PP草稿（PENDING状态，需调度员确认后排产）
@@ -590,10 +599,14 @@ public class SupplyChainOrchestrator {
         plan.setFactoryId(factoryId);
         plan.setPlanNumber(generatePlanNumber(factoryId));
         plan.setProductTypeId(productTypeId);
-        plan.setPlannedQuantity(shortfallQuantity);
-        String planUnit = productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
-                .map(ProductType::getUnit).filter(u -> !u.isBlank())
+        ProductType product = productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
                 .orElseThrow(this::productUnitIssue);
+        String planUnit = product.getUnit();
+        BigDecimal plannedQuantity = convertQuantity(shortfallQuantity, shortfallUnit, planUnit, product.getGramsPerUnit());
+        if (plannedQuantity.setScale(2, RoundingMode.HALF_UP).signum() <= 0) {
+            return;
+        }
+        plan.setPlannedQuantity(plannedQuantity);
         plan.setPlannedUnit(planUnit);
         plan.setSourceType(PlanSourceType.CUSTOMER_ORDER);
         plan.setSourceOrderId(salesOrderId);
@@ -682,7 +695,7 @@ public class SupplyChainOrchestrator {
         //    flush 之后再打日志, 这条 log 才是「它真的落库了」而不是「我提交了一个意图」。
         ProductionPlan saved = productionPlanRepository.saveAndFlush(plan);
         log.info("自动创建生产计划: PP={}, product={}, qty={}, sourceOrder={}, expectedCompletionDate={}",
-                saved.getPlanNumber(), productTypeId, shortfallQuantity, salesOrderId,
+                saved.getPlanNumber(), productTypeId, plannedQuantity, salesOrderId,
                 saved.getExpectedCompletionDate() != null ? saved.getExpectedCompletionDate() : "未定日期(订单无交期)");
 
         // Sprint 3 Track-F (C-LINKARRAY-1): unified BusinessLink for auto-cascade path.
@@ -710,7 +723,7 @@ public class SupplyChainOrchestrator {
         // 生产计划"但库里查无此行, 就是子事务隔离缺失导致联动事务被牵连回滚)。
         try {
             MaterialCheckResult materialResult = expandBomAndCheckMaterialIsolated(
-                    factoryId, productTypeId, shortfallQuantity);
+                    factoryId, productTypeId, plannedQuantity);
 
             for (int i = 0; i < materialResult.getUnconfiguredMaterials().size(); i++) {
                 var issue = materialResult.getUnconfiguredMaterials().get(i);
@@ -960,14 +973,20 @@ public class SupplyChainOrchestrator {
 
     private BigDecimal convertOutput(ProductionBatch batch, String targetUnit, BigDecimal gramsPerUnit) {
         String sourceUnit = batch.getUnit();
+        BigDecimal converted = convertQuantity(batch.getGoodQuantity(), sourceUnit, targetUnit, gramsPerUnit);
+        return "kg".equals(sourceUnit) && "盒".equals(targetUnit)
+                ? converted.setScale(2, RoundingMode.HALF_UP) : converted;
+    }
+
+    private BigDecimal convertQuantity(BigDecimal quantity, String sourceUnit, String targetUnit,
+                                       BigDecimal gramsPerUnit) {
         if (sourceUnit == null || sourceUnit.isBlank() || targetUnit == null || targetUnit.isBlank()) {
             throw productUnitIssue();
         }
         BigDecimal converted = FgQuantityUnitConverter.convert(
-                batch.getGoodQuantity(), sourceUnit.trim(), targetUnit.trim(), gramsPerUnit);
+                quantity, sourceUnit.trim(), targetUnit.trim(), gramsPerUnit);
         if (converted == null) throw productUnitIssue();
-        return "kg".equals(sourceUnit) && "盒".equals(targetUnit)
-                ? converted.setScale(2, RoundingMode.HALF_UP) : converted;
+        return converted;
     }
 
     /**

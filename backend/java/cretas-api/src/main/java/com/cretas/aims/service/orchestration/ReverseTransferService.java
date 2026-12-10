@@ -1,5 +1,8 @@
 package com.cretas.aims.service.orchestration;
 
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
+
 import com.cretas.aims.dto.inventory.CreateTransferRequest;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.RawMaterialType;
@@ -70,6 +73,9 @@ public class ReverseTransferService {
     private final RawMaterialTypeRepository rawMaterialTypeRepository;
     private final WarehouseResolver warehouseResolver;
     private final TransferService transferService;
+
+    @Autowired(required = false)
+    private AsyncTaskFailureLedger asyncTaskFailureLedger;
 
     /**
      * Self-injection (proxy) 用于触发 {@code REQUIRES_NEW} 事务边界。
@@ -209,22 +215,34 @@ public class ReverseTransferService {
         List<CreateTransferRequest.TransferItemDTO> items = new ArrayList<>();
         List<MaterialBatch> remainingMaterials = materialBatchRepository
                 .findAllAvailableInWarehouse(factoryId, wksWarehouseId);
-        Map<String, BigDecimal> materialQtyByType = aggregateMaterialsByType(remainingMaterials);
-        for (Map.Entry<String, BigDecimal> entry : materialQtyByType.entrySet()) {
-            String materialTypeId = entry.getKey();
-            BigDecimal totalQty = entry.getValue();
-            if (totalQty.compareTo(BigDecimal.ZERO) <= 0) continue;
-            RawMaterialType rawType = rawMaterialTypeRepository.findById(materialTypeId).orElse(null);
-            items.add(buildMaterialItem(materialTypeId, totalQty,
-                    rawType != null ? rawType.getName() : "未知物料",
-                    rawType != null && rawType.getUnit() != null ? rawType.getUnit() : "kg"));
+        Map<StockUnit, BigDecimal> materialQtyByUnit = new LinkedHashMap<>();
+        for (MaterialBatch batch : remainingMaterials) {
+            String materialTypeId = batch.getMaterialTypeId();
+            BigDecimal available = batch.getCurrentQuantity();
+            if (materialTypeId == null || available.signum() <= 0) continue;
+            if (!hasUnit(batch.getQuantityUnit())) {
+                recordMissingUnit(factoryId, planId, "material:" + batch.getId());
+                continue;
+            }
+            materialQtyByUnit.merge(new StockUnit(materialTypeId, batch.getQuantityUnit().trim()),
+                    available, BigDecimal::add);
+        }
+        for (var entry : materialQtyByUnit.entrySet()) {
+            StockUnit stock = entry.getKey();
+            RawMaterialType rawType = rawMaterialTypeRepository
+                    .findByIdAndFactoryId(stock.typeId(), factoryId).orElse(null);
+            if (rawType == null || !hasUnit(rawType.getUnit())) {
+                recordMissingUnit(factoryId, planId, "material-type:" + stock.typeId());
+                continue;
+            }
+            items.add(buildMaterialItem(stock.typeId(), entry.getValue(), rawType.getName(), stock.unit()));
         }
 
         // Step 3: 聚合该 plan 在 WH-WKS 的成品批次
         List<FinishedGoodsBatch> finishedGoods = finishedGoodsBatchRepository
                 .findAvailableByPlanAndWarehouse(factoryId, planId, wksWarehouseId);
-        Map<String, FGAggregate> fgByType = aggregateFinishedGoodsByType(finishedGoods);
-        for (FGAggregate agg : fgByType.values()) {
+        Map<StockUnit, FGAggregate> fgByUnit = aggregateFinishedGoodsByUnit(factoryId, planId, finishedGoods);
+        for (FGAggregate agg : fgByUnit.values()) {
             if (agg.totalQty.compareTo(BigDecimal.ZERO) <= 0) continue;
             items.add(buildFinishedGoodsItem(agg));
         }
@@ -282,36 +300,42 @@ public class ReverseTransferService {
         }
     }
 
-    /** 按 materialTypeId 聚合 (合并多 batch 到一行 item)。 */
-    private Map<String, BigDecimal> aggregateMaterialsByType(List<MaterialBatch> batches) {
-        Map<String, BigDecimal> result = new LinkedHashMap<>();
-        for (MaterialBatch b : batches) {
-            String typeId = b.getMaterialTypeId();
-            if (typeId == null) continue;
-            // MaterialBatch: getRemainingQuantity() = receiptQuantity - usedQuantity - reservedQuantity
-            BigDecimal avail = b.getRemainingQuantity();
-            if (avail == null || avail.compareTo(BigDecimal.ZERO) <= 0) continue;
-            result.merge(typeId, avail, BigDecimal::add);
-        }
-        return result;
+    private boolean hasUnit(String unit) {
+        return unit != null && !unit.isBlank();
     }
 
-    /** 按 productTypeId 聚合 (保留 productName + unit, 数量累加)。 */
-    private Map<String, FGAggregate> aggregateFinishedGoodsByType(List<FinishedGoodsBatch> batches) {
-        Map<String, FGAggregate> result = new LinkedHashMap<>();
+    private void recordMissingUnit(String factoryId, String planId, String row) {
+        String reason = ErrorMessages.text("supply_chain.transfer_uom.reason");
+        log.warn("反向调拨跳过库存行: plan={}, row={}, reason={}", planId, row, reason);
+        if (asyncTaskFailureLedger != null) {
+            asyncTaskFailureLedger.record(ReverseTransferService.class.getName() + ".createReverseTransferDraft",
+                    factoryId, planId + ":" + row, new IllegalStateException(reason),
+                    ErrorMessages.text("supply_chain.transfer_uom.hint"));
+        }
+    }
+
+    private record StockUnit(String typeId, String unit) {}
+
+    /** 同一产品只合计同一库存单位的批次。 */
+    private Map<StockUnit, FGAggregate> aggregateFinishedGoodsByUnit(
+            String factoryId, String planId, List<FinishedGoodsBatch> batches) {
+        Map<StockUnit, FGAggregate> result = new LinkedHashMap<>();
         for (FinishedGoodsBatch b : batches) {
             String typeId = b.getProductTypeId();
             if (typeId == null) continue;
             BigDecimal avail = b.getAvailableQuantity();
             if (avail == null || avail.compareTo(BigDecimal.ZERO) <= 0) continue;
-            FGAggregate agg = result.computeIfAbsent(typeId, k -> new FGAggregate());
+            if (!hasUnit(b.getUnit())) {
+                recordMissingUnit(factoryId, planId, "finished:" + b.getId());
+                continue;
+            }
+            StockUnit unit = new StockUnit(typeId, b.getUnit().trim());
+            FGAggregate agg = result.computeIfAbsent(unit, k -> new FGAggregate());
             agg.productTypeId = typeId;
-            // 保留首个非 null name/unit/unitPrice 作为代表 (同 productType 应该相同, 取首个 OK)
+            agg.unit = unit.unit();
+            // 保留首个非空名称和参考单价。
             if (agg.productName == null && b.getProductName() != null) {
                 agg.productName = b.getProductName();
-            }
-            if (agg.unit == null && b.getUnit() != null) {
-                agg.unit = b.getUnit();
             }
             if (agg.unitPrice == null && b.getUnitPrice() != null) {
                 agg.unitPrice = b.getUnitPrice();
@@ -341,7 +365,7 @@ public class ReverseTransferService {
         item.setProductTypeId(agg.productTypeId);
         item.setItemName(agg.productName != null ? agg.productName : "未知产品");
         item.setQuantity(agg.totalQty);
-        item.setUnit(agg.unit != null ? agg.unit : "kg");
+        item.setUnit(agg.unit);
         item.setUnitPrice(agg.unitPrice);
         item.setRemark("[D1 自动] 生产计划成品");
         return item;
