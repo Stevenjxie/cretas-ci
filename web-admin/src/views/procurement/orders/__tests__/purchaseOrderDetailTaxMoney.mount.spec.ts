@@ -126,6 +126,20 @@ describe('PROTO-DEMO-PO-TAX 采购单详情: 未税 + 税额 = 含税 (挂载真
     vi.clearAllMocks();
   });
 
+  it.each([
+    ['张示范', '张示范'],
+    [undefined, '未知用户'],
+    ['   ', '未知用户'],
+    ['#1309', '未知用户'],
+  ])('采购详情创建人 %j → %s', async (createdByName, expected) => {
+    routeGet(orderPayload({}, { createdBy: 1309, createdByName }));
+    const wrapper = mountDetail();
+    await flushPromises();
+    expect(harness.get).toHaveBeenCalledWith('/F006/purchase/orders/po-1');
+    expect(wrapper.get('[data-desc="创建人"]').text()).toBe(expected);
+    wrapper.unmount();
+  });
+
   it('prod 原单 PO-20261118-0001: 单头写清未税总额 20.18 / 税额合计 1.82 / 含税总额 22.00, 行上同口径', async () => {
     routeGet(orderPayload(
       { unitPrice: 2.0183, taxRate: 9, lineAmount: 20.18, lineAmountWithTax: 22.0 },

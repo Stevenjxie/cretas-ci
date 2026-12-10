@@ -120,6 +120,10 @@ public class PurchaseOrder extends BaseEntity {
     @Column(name = "created_by", nullable = false)
     private Long createdBy;
 
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String createdByName;
+
     /** Optimistic lock version — prevents silent last-write-wins on concurrent edits */
     @Version
     @Column(name = "version", nullable = false)

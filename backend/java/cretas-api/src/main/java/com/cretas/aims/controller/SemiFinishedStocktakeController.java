@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.utils.FactoryUserNames;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.factory.CreateSemiFinishedStocktakeRequest;
 import com.cretas.aims.dto.factory.SemiFinishedStocktakeDiffPreviewDTO;
@@ -20,7 +21,13 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.web.bind.annotation.*;
 
+import com.cretas.aims.entity.User;
+import com.cretas.aims.repository.UserRepository;
+
+import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 import java.util.Map;
 
 /**
@@ -51,6 +58,7 @@ import java.util.Map;
 public class SemiFinishedStocktakeController {
 
     private final SemiFinishedStocktakeService stocktakeService;
+    private final UserRepository userRepository;
 
     @PostMapping
     @Operation(summary = "发起半成品盘点任务", description = "月底约束: 每月29日后才允许发起; 快照工厂全部 AVAILABLE 半成品行")
@@ -73,6 +81,7 @@ public class SemiFinishedStocktakeController {
             @RequestParam(defaultValue = "20") int size) {
         PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
         Page<SemiFinishedStocktakeDTO> result = stocktakeService.list(factoryId, status, pageable);
+        enrichActorNames(factoryId, result.getContent());
         return ApiResponse.success(result);
     }
 
@@ -82,7 +91,25 @@ public class SemiFinishedStocktakeController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "盘点任务ID") String stocktakeId) {
         SemiFinishedStocktakeDTO result = stocktakeService.getDetail(stocktakeId, factoryId);
+        enrichActorNames(factoryId, List.of(result));
         return ApiResponse.success(result);
+    }
+
+    private void enrichActorNames(String factoryId, List<SemiFinishedStocktakeDTO> rows) {
+        List<Long> ids = rows.stream()
+                .flatMap(row -> Stream.of(row.getInitiatedBy(), row.getApprovedBy()))
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) return;
+        Map<Long, String> names = new HashMap<>();
+        for (User user : userRepository.findByFactoryIdAndIdIn(factoryId, ids)) {
+            names.put(user.getId(), FactoryUserNames.fullName(user));
+        }
+        for (SemiFinishedStocktakeDTO row : rows) {
+            row.setInitiatedByName(names.get(row.getInitiatedBy()));
+            row.setApprovedByName(names.get(row.getApprovedBy()));
+        }
     }
 
     @PutMapping("/{stocktakeId}/items")

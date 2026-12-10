@@ -1,5 +1,6 @@
 package com.cretas.aims.controller.inventory;
 
+import com.cretas.aims.utils.FactoryUserNames;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
@@ -264,8 +265,7 @@ public class PurchaseController {
     public ApiResponse<PurchaseOrder> getOrder(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String orderId) {
-        PurchaseOrder order = purchaseService.getPurchaseOrderById(factoryId, orderId);
-        return ApiResponse.success("查询成功", order);
+        return orderDetail(factoryId, purchaseService.getPurchaseOrderById(factoryId, orderId));
     }
 
     /**
@@ -291,7 +291,7 @@ public class PurchaseController {
         if (caller == null || instance == null || !isApproverOf(instance, caller)) {
             throw new BusinessException(404, "没有这张采购单的审批任务");
         }
-        return ApiResponse.success("查询成功", purchaseService.getPurchaseOrderById(factoryId, orderId));
+        return orderDetail(factoryId, purchaseService.getPurchaseOrderById(factoryId, orderId));
     }
 
     @GetMapping("/orders/by-number/{orderNumber}")
@@ -307,7 +307,11 @@ public class PurchaseController {
     public ApiResponse<PurchaseOrder> getOrderByNumber(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String orderNumber) {
-        PurchaseOrder order = purchaseService.getPurchaseOrderByNumber(factoryId, orderNumber);
+        return orderDetail(factoryId, purchaseService.getPurchaseOrderByNumber(factoryId, orderNumber));
+    }
+
+    private ApiResponse<PurchaseOrder> orderDetail(String factoryId, PurchaseOrder order) {
+        order.setCreatedByName(FactoryUserNames.findFullName(userRepository, factoryId, order.getCreatedBy()));
         return ApiResponse.success("查询成功", order);
     }
 

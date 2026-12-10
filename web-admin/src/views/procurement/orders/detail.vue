@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -558,6 +559,7 @@ async function handleDownloadSupplyOrderPdf() {
                ⚠️ 两个字段后端照发 (order.purchaseType / order.expectedDeliveryDate),
                只是这一页不显示 —— ⛔ 不要理解成后端没有它们。 -->
           <el-descriptions-item label="下单日期">{{ order.orderDate }}</el-descriptions-item>
+          <el-descriptions-item label="创建人">{{ userDisplayName(order.createdByName) }}</el-descriptions-item>
           <!-- PROTO-DEMO-PO-TAX (2026-11-18, PO-20261118-0001): 原来只有「总金额 / 税额」两格,
                「总金额」其实是未税 totalAmount, 用户看到 20.18 与 1.82 无从判断。与销售订单同口径:
                未税总额 + 税额合计 = 含税总额, 三格并列。 -->
