@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { ElButton } from 'element-plus';
+import type { Component } from 'vue';
+import type { CapabilityResponse } from '@/composables/useCapability';
 
 const getGoldDataRangeMock = vi.fn(async () => ({ factoryId: 'F006', minDate: '2026-11-01', maxDate: '2026-11-30', dayCount: 30 }));
 vi.mock('@/api/smartbi/dataRange', () => ({
-  getGoldDataRange: (...a: unknown[]) => getGoldDataRangeMock(...a),
+  getGoldDataRange: () => getGoldDataRangeMock(),
 }));
 vi.mock('@/api/smartbi/gold', () => ({ getKpiSummary: vi.fn(), getTrendBundle: vi.fn() }));
 
@@ -71,7 +74,7 @@ vi.mock('@/composables/useCapability', () => ({
     missingOf: (reqs: string[]) => reqs,
     available: { value: new Set<string>() },
     loading: { value: false },
-    suggestions: { value: [] },
+    suggestions: { value: [] as CapabilityResponse['unlock_suggestions'] },
   }),
 }));
 
@@ -161,10 +164,10 @@ const globalStubs = {
   },
 };
 
-async function mountDashboard() {
+async function mountDashboard(stubs: Record<string, Component> = {}) {
   const wrapper = mount(Dashboard, {
     global: {
-      stubs: globalStubs,
+      stubs: { ...globalStubs, ...stubs },
       directives: { loading: () => undefined },
     },
   });
@@ -210,6 +213,34 @@ describe('B589 驾驶舱自定义区间 AI 洞察: 失败要如实显示, 不能
     expect(wrapper.get('.insight-section').text()).toContain('本区间销量稳定');
     expect(wrapper.find('[data-testid="insight-error"]').exists()).toBe(false);
     wrapper.unmount();
+  });
+
+  it('shows a primary-colored tour action that expands the hidden insights', async () => {
+    customInsightMock.mockResolvedValue({
+      success: true,
+      data: { data: Array.from({ length: 5 }, (_, i) => ({
+        level: 'normal', category: '销售', message: `销售洞察 ${i + 1}`,
+      })) },
+    });
+    const wrapper = await mountDashboard({ 'el-button': ElButton });
+    try {
+      const section = wrapper.get('[data-tour="dashboard.insight"]');
+      const toggle = section.get('button[data-tour="dashboard.analysis"]');
+      expect(section.attributes('data-tour-data')).toBe('ready');
+      expect(toggle.attributes('data-tour-action')).toBe('click');
+      // The theme gives link buttons primary text and solid-primary buttons white text.
+      expect(toggle.classes()).toContain('is-link');
+      expect(toggle.classes()).toContain('el-button--primary');
+      expect(toggle.text()).toBe('展开更多 (2 条)');
+      expect(section.findAll('.insight-item')).toHaveLength(3);
+
+      await toggle.trigger('click');
+      expect(toggle.text()).toBe('收起');
+      expect(section.findAll('.insight-item')).toHaveLength(5);
+      expect(section.attributes('data-tour-data')).toBe('ready');
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it('阴性对照: 成功但没有洞察 (无数据) → 显示「暂无分析」空状态, 与错误区分', async () => {
