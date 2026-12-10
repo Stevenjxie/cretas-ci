@@ -15,7 +15,9 @@
  *
  * 安静: 同一级别每个会话只提醒一次; L2 之后每再涨 100K 提醒一次。
  * 失败策略: 全程 fail-silent, 任何异常都输出空, 不影响会话。
- * organizer (标题以「Organizer｜」开头): 首次运行时注入 organizer SKILL.md「交班流程」原文, 过线提醒也带上。
+ * organizer (标题以「Organizer｜」开头): 首次运行时注入 organizer SKILL.md「organizer 不交班」一条原文 (Steve 2026-11-25);
+ *   过线时只重申这一条: 不写交接、不开新 organizer、继续干让自动压缩接上。不给执行会话那套交接步骤, 也不做过硬线后的交接回读。
+ *   12-10 降本第 41 任照旧版过线提示里附带的「交班流程」开了第 42 任, 违反 11-25 口径, 故改。
  * 接线: 项目 settings 的 UserPromptSubmit (原有) + 用户级 ~/.claude/settings.json 的 SessionStart / PostToolUse(*),
  *   用户级 command 指向主目录副本。organizer 多数回合被消息叫醒, 不一定经过 UserPromptSubmit; worktree 里新加的
  *   项目级 PostToolUse 2026-11-13 实测在新会话不触发, 所以挂用户级。状态文件去重, 多处挂载不会重复提醒。
@@ -126,20 +128,20 @@ function leftoverBlock(list) {
   ].join('\n');
 }
 
-// 交班流程原文: 运行时从 organizer SKILL.md 截取, 不另抄一份 (形态 D)
-function handoverSection() {
+// 「organizer 不交班」原文: 运行时从 organizer SKILL.md 截取, 不另抄一份 (形态 D)
+function noHandoffRule() {
   const p = process.env.CRETAS_ORGANIZER_SKILL || path.join(__dirname, '..', 'skills', 'organizer', 'SKILL.md');
   let s;
   try { s = fs.readFileSync(p, 'utf8'); } catch (_) { return null; }
-  const start = s.indexOf('🔴 **交班流程**');
+  const start = s.indexOf('🔴 **organizer 不交班');
   if (start < 0) return null;
-  const end = s.indexOf('\n- **', start + 10);
+  const end = s.indexOf('\n- ', start + 10);
   return s.slice(start, end > start ? end : undefined).trim();
 }
 function organizerBlock(why) {
-  const sec = handoverSection();
-  if (!sec) return `[organizer] ${why}。⚠️ 没量到: 从 .claude/skills/organizer/SKILL.md 截不到「交班流程」一节, 请手动读 origin/main 上的这一节。`;
-  return `[organizer] ${why}。交班流程原文 (organizer SKILL.md, 每一步都要做, 会话 id 只用系统给的):\n${sec}`;
+  const sec = noHandoffRule();
+  if (!sec) return `[organizer] ${why}。⚠️ 没量到: 从 .claude/skills/organizer/SKILL.md 截不到「organizer 不交班」一条; 现行口径是 Steve 2026-11-25「除非我提出来不再交接」: 不写交接、不开新 organizer, 继续干让自动压缩接上。`;
+  return `[organizer] ${why}。规则原文 (organizer SKILL.md):\n${sec}`;
 }
 
 const ROOT = path.join(os.homedir(), '.claude', 'context-handoff');
@@ -213,7 +215,7 @@ function main(input) {
   // 过硬线后回读一次: 上下文又涨了 handoffNagStep 还没看到交接文件就再提醒一次 (11-13 8 小时检查: 硬线提醒后的会话无从核对交接写没写)。
   // 交接不一定按 <sid8>.md 命名 (organizer 常按批次名写), 所以 hardAt 之后 handoff/ 下任何新写的 .md 都算写了。
   let nag = null;
-  if (!speak && level === 2 && st.hardAt && !st.handoffSeenAt && !st.handoffNagged && ctx >= st.remindedAt + CONFIG.handoffNagStep) {
+  if (st.org !== true && !speak && level === 2 && st.hardAt && !st.handoffSeenAt && !st.handoffNagged && ctx >= st.remindedAt + CONFIG.handoffNagStep) {
     const seen = handoffWrittenSince(st.hardAt);
     if (seen) st.handoffSeenAt = seen;
     else {
@@ -233,7 +235,7 @@ function main(input) {
   let brief = null;
   if (st.org === true && !st.briefed) {
     st.briefed = true;
-    brief = organizerBlock('本会话是 organizer: 交班 (含被交班) 时照下面做');
+    brief = organizerBlock('本会话是 organizer: 到 300K/400K 也不交班, 继续干让自动压缩接上');
   }
   // organizer: 每 10 分钟扫一次交班遗留; 名单变了就说, 没变则 6 小时再说一次
   let leftover = null;
@@ -274,8 +276,16 @@ function main(input) {
     '到下一个安全停止点就收口，即使这件事还没做完：先把正在跑的一步做完（不在半截停下，不留未提交的半成品），再写交接换会话。',
     ...how,
   ];
+  if (st.org === true) {
+    // organizer: 不给上面 soft/hard 的交接步骤 (那是给执行会话的), 只重申不交班
+    const orgText = [
+      head + (level === 2 ? '（硬线 400K）' : '（软线 300K）'),
+      'organizer 不交班: 不写交接、不 start_session 开新 organizer、不出交班卡; 手上的事照常做, 让自动压缩接上。',
+      '压缩前把在飞任务、车头/PR SHA、CI 监视、待裁决写进 ACTIVE.md 与台账, 压缩后从那里续接。',
+    ].join('\n');
+    return orgText + '\n' + organizerBlock('organizer 到线了, 照这一条继续') + (leftover ? '\n' + leftover : '');
+  }
   const text = (level === 2 ? hard : soft).join('\n');
-  if (st.org === true) return text + '\n' + organizerBlock('organizer 到线了, 交班按下面的流程走 (上面「交接 ≤ 15 行」同样适用)') + (leftover ? '\n' + leftover : '');
   return brief ? brief + '\n' + text : text;
 }
 
