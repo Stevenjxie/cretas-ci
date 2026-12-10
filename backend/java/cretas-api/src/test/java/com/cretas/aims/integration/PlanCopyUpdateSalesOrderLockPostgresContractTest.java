@@ -1,6 +1,7 @@
 package com.cretas.aims.integration;
 
 import com.cretas.aims.dto.production.CreateProductionPlanRequest;
+import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.User;
@@ -13,6 +14,7 @@ import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
+import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
@@ -30,6 +32,7 @@ import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.wip.ProductFamilyResolver;
 import com.cretas.aims.service.wip.impl.WipInventoryServiceImpl;
 import com.cretas.aims.utils.ExcelUtil;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,12 +48,16 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -81,19 +88,23 @@ import static org.mockito.Mockito.when;
  */
 @SpringBootTest(classes = PlanCopyUpdateSalesOrderLockPostgresContractTest.Runtime.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
-        "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create",
         "spring.sql.init.mode=never", "spring.jpa.show-sql=false",
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
         "management.endpoint.health.validate-group-membership=false",
         "spring.datasource.hikari.data-source-properties.stringtype=unspecified",
-        "spring.datasource.hikari.maximum-pool-size=6"
+        "spring.datasource.hikari.maximum-pool-size=6",
+        "spring.datasource.hikari.connection-init-sql=SET statement_timeout TO 25000"
 })
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PlanCopyUpdateSalesOrderLockPostgresContractTest {
 
     private static final String F = "B188-PG";
     private static final String OTHER_F = "B188-PG-OTHER";
     private static final Long BOSS = 188L;
+    private static final String PRODUCT_ID = "B188-PG-FG-1";
+    private static final String SCHEMA = "b188_lock_" + UUID.randomUUID().toString().replace("-", "");
     /** 「对方还没提交, 这边必须还在等」的观察窗。 */
     private static final long BLOCKED_WINDOW_MS = 700;
 
@@ -114,14 +125,44 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
     static class Runtime { }
 
     @DynamicPropertySource
-    static void database(DynamicPropertyRegistry registry) {
-        String url = DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
-        registry.add("spring.datasource.url", () -> url);
+    static void database(DynamicPropertyRegistry registry) throws SQLException {
+        try (var connection = schemaConnection(); var statement = connection.createStatement()) {
+            statement.execute("CREATE SCHEMA " + SCHEMA);
+        }
+        registry.add("spring.datasource.hikari.schema", () -> SCHEMA);
+        registry.add("spring.jpa.properties.hibernate.default_schema", () -> SCHEMA);
+        registry.add("spring.datasource.url", PlanCopyUpdateSalesOrderLockPostgresContractTest::safeUrl);
         registry.add("spring.datasource.username", () -> System.getenv("CRETAS_WORKFLOW_PG_USER"));
         registry.add("spring.datasource.password",
                 () -> System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
         registry.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+    }
+
+    private static String safeUrl() {
+        return DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
+    }
+
+    private static Connection schemaConnection() throws SQLException {
+        return DriverManager.getConnection(safeUrl(), System.getenv("CRETAS_WORKFLOW_PG_USER"),
+                System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""));
+    }
+
+    @AfterAll
+    static void dropOwnedSchema() throws SQLException {
+        try (var connection = schemaConnection();
+             var listTables = connection.prepareStatement(
+                     "SELECT quote_ident(tablename) FROM pg_tables WHERE schemaname = ?");
+             var drop = connection.createStatement()) {
+            listTables.setString(1, SCHEMA);
+            try (var tables = listTables.executeQuery()) {
+                // Autocommit releases each table's locks before the next drop.
+                while (tables.next()) {
+                    drop.execute("DROP TABLE IF EXISTS " + SCHEMA + "." + tables.getString(1) + " CASCADE");
+                }
+            }
+            drop.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
+        }
     }
 
     // 真 mapper (上面 @Import): updateEntity 的整行写回正是「旧对象盖掉已取消」要验的路径
@@ -150,6 +191,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
     @Autowired ApprovedSalesOrderCancellation cancellation;
     @Autowired SalesOrderRepository salesOrders;
     @Autowired ProductionPlanRepository plans;
+    @Autowired ProductTypeRepository productTypes;
 
     private TransactionTemplate tx;
     private final ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -158,10 +200,18 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
     @BeforeEach
     void setUp() {
         tx = new TransactionTemplate(transactionManager);
+        assertThat(jdbc.queryForObject("SELECT current_schema()", String.class)).isEqualTo(SCHEMA);
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
-                + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
+                + "WHERE contype = 'f' AND connamespace = '" + SCHEMA + "'::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.t, r.conname); END LOOP; END $$");
+        ProductType product = new ProductType();
+        product.setId(PRODUCT_ID);
+        product.setFactoryId(F);
+        product.setCode("FG-1");
+        product.setName("B188 成品");
+        product.setUnit("袋");
+        productTypes.saveAndFlush(product);
         when(disciplinePolicy.cancelApprovedSalesOrderAllowed(F)).thenReturn(true);
         jdbc.update("INSERT INTO users (id, factory_id, username, password_hash, is_active, created_at, updated_at) "
                 + "VALUES (?, ?, 'b188_pg_boss', 'unused', true, now(), now()) ON CONFLICT (id) DO NOTHING", BOSS, F);
@@ -171,9 +221,12 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
     }
 
     @AfterEach
-    void tearDown() {
-        release.countDown();
+    void tearDown() throws InterruptedException {
+        // A test that fails before signaling release must interrupt the holder so its transaction rolls back.
         pool.shutdownNow();
+        assertThat(pool.awaitTermination(30, TimeUnit.SECONDS))
+                .as("all worker transactions ended before the next test").isTrue();
+        productTypes.deleteById(PRODUCT_ID);
     }
 
     // ---------- 夹具 ----------
@@ -201,7 +254,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
             p.setId("PLAN-" + suffix);
             p.setFactoryId(F);
             p.setPlanNumber("B188-PP-" + suffix);
-            p.setProductTypeId("FG-1");
+            p.setProductTypeId(PRODUCT_ID);
             p.setPlannedQuantity(new BigDecimal("100"));
             p.setPlannedUnit("袋");
             p.setWorkflowSelectionMode(ProductionBatch.WorkflowSelectionMode.WORKFLOW);
@@ -474,7 +527,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         String so = order(F, SalesOrderStatus.FINANCE_APPROVED);
         String plan = plan(PlanSourceType.CUSTOMER_ORDER, so);
         CreateProductionPlanRequest request = new CreateProductionPlanRequest();
-        request.setProductTypeId("FG-1");
+        request.setProductTypeId(PRODUCT_ID);
         request.setPlannedQuantity(new BigDecimal("150"));
 
         planService.updateProductionPlan(F, plan, request);
