@@ -366,6 +366,8 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         materials.setAllSatisfied(true);
         when(bom.expandBOM(eq(factory), anyString(), any())).thenReturn(List.of());
         when(bom.reportPickableAvailability(eq(factory), any())).thenReturn(materials);
+        // Shortage analysis goes through the strict wrapper. Auto-planning reads the report directly.
+        org.mockito.Mockito.doCallRealMethod().when(bom).checkPickableAvailability(eq(factory), any());
         doAnswer(call -> {
             String orderId = call.getArgument(1);
             analyzedStatuses.add(orderStatus(orderId));
