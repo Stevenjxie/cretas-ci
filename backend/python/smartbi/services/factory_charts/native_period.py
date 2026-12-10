@@ -330,7 +330,7 @@ def requests_stock_snapshot(question: str) -> bool:
     return stock_question(question) or bool(stock_listing_mode(question))
 
 
-def named_stock_balances(datasets: Iterable[Any], question: str) -> dict[str, list[tuple[str, float]]]:
+def named_stock_balances(datasets: Iterable[Any], sources: set[str]) -> dict[str, list[tuple[str, float]]]:
     """Group complete authorized balances by name and original unit."""
     from .metrics import grouped
 
@@ -342,7 +342,7 @@ def named_stock_balances(datasets: Iterable[Any], question: str) -> dict[str, li
     balances = {}
     for dataset in datasets:
         source = _source_head(dataset)
-        if source not in stock_listing_sources(question):
+        if source not in sources:
             continue
         name, value, unit = columns[source]
         frame = dataset.frame

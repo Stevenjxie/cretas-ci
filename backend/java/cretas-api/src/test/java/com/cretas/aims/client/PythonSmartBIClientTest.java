@@ -274,6 +274,7 @@ class PythonSmartBIClientTest {
         assertEquals("POST", request.getMethod());
         assertEquals("/api/chat/general-analysis-stream", request.getPath());
         assertEquals("text/event-stream", request.getHeader("Accept"));
+        assertNull(request.getHeader("X-SmartBI-Progressive-Charts"));
         assertEquals("REST-STREAM", request.getHeader("X-Factory-Id"));
         assertEquals("22", request.getHeader("X-User-Id"));
         assertEquals("finance_manager", request.getHeader("X-User-Role"));
@@ -308,7 +309,8 @@ class PythonSmartBIClientTest {
                 matcher.match(PythonIntentMatchRequest.builder().factoryId(factory).userId("22").query("fixture").build());
                 assertEquals(ticket, AiLevelRequest.takeResponseTicket());
                 assertDoesNotThrow(() -> client.streamGeneralAnalysis(factory, "22", "operator",
-                        new PythonSmartBIClient.GeneralAnalysisCall("fixture", null, null, null, true, 50, false),
+                        new PythonSmartBIClient.GeneralAnalysisCall(
+                                "fixture", null, null, null, null, true, 50, false, null, "77", true),
                         event -> { }));
             });
         } finally {
@@ -323,6 +325,7 @@ class PythonSmartBIClientTest {
         assertNotNull(upload);
         assertEquals("/api/ai/intent/match", decision.getPath());
         assertEquals("/api/chat/general-analysis-stream", upload.getPath());
+        assertEquals("1", upload.getHeader("X-SmartBI-Progressive-Charts"));
         assertEquals(factory, decision.getHeader("X-Factory-Id"));
         assertEquals(factory, upload.getHeader("X-Factory-Id"));
         assertEquals("22", decision.getHeader("X-User-Id"));

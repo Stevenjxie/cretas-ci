@@ -20,6 +20,7 @@ from smartbi.services.factory_charts import conversation, conversation_store, de
 from smartbi.services.factory_charts import finance_auth, finance_sources, operational_sources, captured_sources, trusted_business_sources
 from smartbi.services.factory_charts.engine import Dataset
 from .test_detail_api import app_for, clean_details  # noqa: F401  (autouse deterministic detail store)
+from .test_currency_details import SOURCE as SKU_SALES_SOURCE
 from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
 
 TODAY = date(2026, 11, 23)  # Monday; last week = 2026-11-16 .. 2026-11-22
@@ -136,6 +137,85 @@ async def ask(question, *, locale="zh-CN", role="factory_super_admin", **extra):
                                      headers={"Accept-Language": locale})
     assert response.status_code == 200, response.text
     return response.json()["data"]
+
+
+@pytest.mark.parametrize(("question", "families", "reason"), [
+    ("当前月饼库存多少", ["finished-goods-inventory.finished_goods.inventory.current"], "filter"),
+    ("规格1.5-2.5kg的产品产量", ["production.products"], "filter"),
+    ("最低库存是多少", ["finished-goods-inventory.finished_goods.inventory.current", "inventory.stock.materials"], None),
+    ("本月发货量", ["sales-sku.sales.sku"], "metric"),
+    ("本月销售金额", ["sales-sku.sales.sku"], None),
+])
+async def test_r2_live_question(harness, monkeypatch, question, families, reason):
+    from common import llm_router
+
+    original_provider = llm_router.call_chain
+    original_load = sources.load
+    pin_today(monkeypatch, date(2026, 12, 10))
+    harness["rows"].extend([("2026-12-01", 30), ("2026-12-10", 40)])
+    seen = []
+
+    async def load(*args, **kwargs):
+        datasets, errors, gaps = await original_load(*args, **kwargs)
+        datasets.append(Dataset(pd.DataFrame([
+            {"日期": "2026-12-01", "产品ID": "A", "产品": "甲", "单位": "袋", "数量": 1,
+             "订单行ID": "L1", "订单ID": "O1", "订单行小计": 18000, "订单总额": 18000},
+            {"日期": "2026-12-02", "产品ID": "B", "产品": "乙", "单位": "袋", "数量": 1,
+             "订单行ID": "L2", "订单ID": "O2", "订单行小计": 1048, "订单总额": 1048},
+        ]), SKU_SALES_SOURCE, currency="CNY"))
+        return datasets, errors, gaps
+
+    async def provider(slot, payload, *, content_validator=None, **kwargs):
+        prompt, request = payload["messages"][:2]
+        body = json.loads(request["content"])
+        if isinstance(body, list):
+            return await original_provider(slot, payload, **kwargs)
+        assert body["question"] == question
+        chosen = [next(item["id"] for item in body["catalog"] if item["familyId"] == family
+                       or item["familyId"].endswith("." + family)) for family in families]
+        seen.append(families)
+        decision = {"selected_ids": chosen}
+        if reason == "filter" and '"unsupportedFilter"' in prompt["content"]:
+            condition = "月饼" if question.startswith("当前") else "1.5-2.5kg"
+            # A refusal must win even if the model also leaves an unfiltered chart selected.
+            decision.update(unsupported="filter", unsupportedFilter=condition)
+        elif question == "最低库存是多少" and '"aggregation":"minimum"' in prompt["content"]:
+            decision["aggregation"] = "minimum"
+        content = json.dumps(decision, ensure_ascii=False)
+        assert content_validator(content) is None
+        return {"choices": [{"message": {"content": content}}]}
+
+    monkeypatch.setattr(sources, "load", load)
+    monkeypatch.setattr(llm_router, "call_chain", provider)
+    result = await ask(question)
+    assert seen == [families], result
+    if reason:
+        assert result["status"] == "unavailable", result["answer"]
+        assert result["facts"] == result["selectedIds"] == result["recommendations"] == []
+        assert "19,048" not in result["answer"]
+        expected = {"当前月饼库存多少": "月饼", "规格1.5-2.5kg的产品产量": "1.5-2.5kg", "本月发货量": "发货量"}
+        assert expected[question] in result["answer"]
+    elif question == "最低库存是多少":
+        assert result["status"] == "answered", result
+        assert result["answer"].startswith("最低库存") and "合计" not in result["answer"]
+        assert {fact["value"] for fact in result["facts"]} >= {"8,000", "123", "456"}
+    else:
+        assert result["status"] == "answered" and "19,048元" in result["answer"]
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("Classifica delle giacenze", "9.000 kg"),
+    ("Quali materiali hanno scorte insufficienti?", "soglia"),
+])
+async def test_r2_italian_stock_prose_with_chinese_ui(harness, monkeypatch, question, expected):
+    async def minimums(_factory):
+        return [{"material_id": "salt", "material_name": "盐", "minimum": 10000, "minimum_unit": "kg",
+                 "available": 9000, "batch_count": 1, "stock_unit": "kg"}]
+
+    monkeypatch.setattr(sources, "load_stock_minimums", minimums)
+    result = await ask(question)
+    assert result["answer"].startswith("Ambito: tutti i materiali dello stabilimento."), result["answer"]
+    assert expected in result["answer"].lower()
 
 
 @pytest.mark.asyncio

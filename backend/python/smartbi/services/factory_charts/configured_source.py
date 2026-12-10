@@ -14,7 +14,8 @@ async def is_blacklake(http_request, factory_id: str) -> bool:
 
 
 async def load(factory_id, request, can_price, http_request):
-    start, end = sources.dates(request)
+    start, end = ((request.start_date, request.end_date)
+                  if request.start_date and request.end_date else sources.dates(request))
     datasets, errors = [], []
     gaps = [{
         "id": "blacklake.coverage", "title": "黑湖同步范围",

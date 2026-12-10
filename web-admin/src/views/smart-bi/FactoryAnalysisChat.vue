@@ -27,7 +27,6 @@ import FactoryChartDetails from './FactoryChartDetails.vue';
 import type { FactoryDetailRefreshScope } from './factoryChartDetailRefresh';
 import { sameJointUploads, validJointUploads } from './factoryJointUploads';
 import { buildFactoryChartExportPayload, captureFactoryChartImages, downloadFactoryChartExport } from './factoryChartExport';
-import { chartTypeNames } from './factoryChartGuide';
 
 interface ChatTurn {
   id: string;
@@ -200,24 +199,26 @@ let identityLoadScheduled = false;
 const filteredCatalog = computed(() => {
   const needle = catalogSearch.value.trim().toLocaleLowerCase();
   if (!needle) return catalog.value;
-  return catalog.value.filter(item => [item.familyLabel, chartTypeNames[item.chartType], item.domain, item.unit]
+  return catalog.value.filter(item => [item.familyLabel, catalogChartTypeLabel(item.chartType), item.domain, item.unit]
     .some(value => String(value || '').toLocaleLowerCase().includes(needle)));
 });
 function catalogChartTypeLabel(chartType: string): string {
-  return chartTypeNames[chartType] || '图表类型未提供';
+  const key = 'common.factoryChat.chartType.' + chartType;
+  const label = t(key);
+  return label === key ? t('common.factoryChat.chartTypeMissing') : label;
 }
-const businessSourceLabel = computed(() => props.blacklake ? t('common.blacklakeFixed.ask.source') : '业务系统');
+const businessSourceLabel = computed(() => props.blacklake ? t('common.blacklakeFixed.ask.source') : t('common.factoryChat.businessSource'));
 const sourceLabel = computed(() => source.value === 'business' ? businessSourceLabel.value : t('common.factoryChat.uploadReport'));
 const selectedJointUploads = computed<FactoryJointUploads | null>(() => {
   const value = { inspectionUploadId: inspectionUploadId.value, costUploadId: costUploadId.value };
   return source.value === 'upload' && jointMode.value && validJointUploads(value, uploadId.value) ? value : null;
 });
 function uploadLabel(item: UploadHistoryItem): string {
-  return `${item.originalFileName || item.fileName || '上传报表'}${item.sheetName ? ` · ${item.sheetName}` : ''}`;
+  return `${item.originalFileName || item.fileName || t('common.factoryChat.uploadReport')}${item.sheetName ? ` · ${item.sheetName}` : ''}`;
 }
 function selectedUploadLabel(selectedId: number): string {
   const item = uploads.value.find(upload => upload.id === selectedId);
-  return item ? uploadLabel(item) : '所选报表';
+  return item ? uploadLabel(item) : t('common.factoryChat.selectedReport');
 }
 /**
  * The server request is scoped by more than the data source. Keep the exact
@@ -370,11 +371,11 @@ async function loadUploads() {
   try {
     const result = await getUploadHistory();
     if (version !== uploadLoadVersion.value || capturedFactory !== factoryId.value || capturedIdentity !== identityKey.value) return;
-    if (!result.success) throw new Error('上传报表列表加载失败');
+    if (!result.success) throw new Error(t('common.factoryChat.loadReportsFailed'));
     uploads.value = result.data;
     if (source.value === 'upload' && !uploadId.value) uploadId.value = uploads.value[0]?.id ?? null;
   } catch (err) {
-    if (version === uploadLoadVersion.value && capturedFactory === factoryId.value && capturedIdentity === identityKey.value) uploadError.value = errorMessage(err, '上传报表列表加载失败');
+    if (version === uploadLoadVersion.value && capturedFactory === factoryId.value && capturedIdentity === identityKey.value) uploadError.value = errorMessage(err, t('common.factoryChat.loadReportsFailed'));
   } finally {
     if (version === uploadLoadVersion.value && capturedFactory === factoryId.value && capturedIdentity === identityKey.value) uploadsLoading.value = false;
   }
@@ -420,7 +421,7 @@ function periodChanged(value: PeriodSelection) {
   const hadConversation = turns.value.length > 0 || pending.value || Boolean(contextId.value);
   period.value = value;
   detailsVisible.value = false;
-  resetConversation(hadConversation ? '期间已切换，请重新提问。' : '');
+  resetConversation(hadConversation ? t('common.factoryChat.periodChanged') : '');
 }
 
 function onSubjectChange(value: string | null | undefined) {
@@ -430,7 +431,7 @@ function onSubjectChange(value: string | null | undefined) {
   const clarificationQuestion = clarification?.question || lastQuestion.value;
   analysisSubject.value = value || null;
   detailsVisible.value = false;
-  resetConversation(clarification ? '产品已选定，请继续分析。' : '产品范围已切换，请重新提问。', {
+  resetConversation(clarification ? t('common.factoryChat.productSelected') : t('common.factoryChat.productChanged'), {
     preserveAcceptedScope: Boolean(clarification),
   });
   if (clarification) {
@@ -446,12 +447,12 @@ function onSubjectChange(value: string | null | undefined) {
 }
 
 function subjectLabel(subjectId: string | null | undefined): string {
-  return subjectOptions.value.find(item => item.id === subjectId)?.label || subjectId || '全厂范围';
+  return subjectOptions.value.find(item => item.id === subjectId)?.label || subjectId || t('common.factoryChat.allFactory');
 }
 
 function openDetails(item: FactoryRecommendation, point?: { name?: string; seriesName?: string; dataIndex?: number }, turn?: ChatTurn) {
   if (!turn?.metadata || !validPeriodSnapshot(turn.metadata.period, 'answered') || !chartPeriod(turn.metadata.period)) {
-    error.value = '当前回答缺少有效期间，无法读取原始明细。';
+    error.value = t('common.factoryChat.detailsPeriodMissing');
     return;
   }
   detailsCandidate.value = item;
@@ -465,8 +466,8 @@ function sourceErrorText(item: FactoryAnalysisData['sourceErrors'][number]): str
   const value = item as { message?: unknown; error?: unknown };
   const detail = typeof value.message === 'string' && value.message.trim()
     ? value.message
-    : typeof value.error === 'string' && value.error.trim() ? value.error : '读取失败';
-  return `${item.source || '数据源'}：${detail}`;
+    : typeof value.error === 'string' && value.error.trim() ? value.error : t('common.factoryChat.sourceReadFailed');
+  return `${item.source || t('common.factoryChat.source')}：${detail}`;
 }
 
 async function sendQuestion(
@@ -479,18 +480,18 @@ async function sendQuestion(
   const text = rawQuestion.trim();
   if (!text || pending.value) return;
   if (!factoryId.value) {
-    error.value = '当前账号没有所属工厂，无法进行工厂分析';
+    error.value = t('common.factoryChat.missingFactoryError');
     return;
   }
   const requestSource = pointFocus ? 'business' : scopeOverride?.source || source.value;
   const requestUploadId = scopeOverride?.uploadId ?? uploadId.value;
   const requestJointUploads = scopeOverride ? scopeOverride.jointUploads : selectedJointUploads.value;
   if (requestSource === 'upload' && !requestUploadId) {
-    error.value = '请选择一份已上传的报表';
+    error.value = t('common.factoryChat.reportRequired');
     return;
   }
   if (requestSource === 'upload' && !scopeOverride && jointMode.value && !requestJointUploads) {
-    error.value = '请分别选择生产、质检和成本三份不同的报表。系统会先核对批次、产品、单位和关联覆盖率。';
+    error.value = t('common.factoryChat.jointReportsRequired');
     return;
   }
   const periodRequest = scopeOverride
@@ -513,7 +514,7 @@ async function sendQuestion(
   detailsTurnKey.value = '';
   const isFollowup = Boolean(contextId.value) && !forceNew;
   const userTurn: ChatTurn = { id: id(), role: 'user', text, question: text };
-  const assistantTurn: ChatTurn = { id: id(), role: 'assistant', text: '正在查找与问题相关的数据…', loading: true, question: text };
+  const assistantTurn: ChatTurn = { id: id(), role: 'assistant', text: t('common.factoryChat.loading'), loading: true, question: text };
   turns.value.push(userTurn, assistantTurn);
   question.value = '';
   pending.value = true;
@@ -535,15 +536,15 @@ async function sendQuestion(
   try {
     const result = await postFactoryAnalysis(factoryId.value, payload);
     if (version !== requestVersion.value || capturedIdentity !== identityKey.value || capturedScope !== activeScopeKey.value) return;
-    if (!result.success || !result.data) throw new Error(result.message || '工厂分析未返回有效结果');
+    if (!result.success || !result.data) throw new Error(result.message || t('common.factoryChat.noResult'));
     const data = result.data;
     if (data.factoryId !== factoryId.value || data.source !== requestSource
       || !sameJointUploads(data.jointUploads, requestJointUploads)
       || (requestJointUploads && data.uploadId !== requestUploadId)) {
-      throw new Error('返回的数据范围与所选报表不一致，已拒绝结果，请重新分析。');
+      throw new Error(t('common.factoryChat.scopeMismatch'));
     }
     if (!validPeriodSnapshot(data.period, data.status)) {
-      throw new Error('工厂分析响应缺少有效期间，已拒绝该结果，请重新提问。');
+      throw new Error(t('common.factoryChat.resultPeriodMissing'));
     }
     const acceptedSubject = data.analysisSubject || (isFollowup
       ? lastAcceptedScope.value?.analysisSubject || null
@@ -562,7 +563,7 @@ async function sendQuestion(
     catalog.value = data.catalog || [];
     subjectOptions.value = data.subjects || subjectOptions.value;
     if (data.analysisSubject) analysisSubject.value = data.analysisSubject;
-    assistantTurn.text = data.answer || result.message || '当前分析没有可显示的结论。';
+    assistantTurn.text = data.answer || result.message || t('common.factoryChat.emptyAnswer');
     assistantTurn.status = data.status;
     assistantTurn.cacheToken = data.status === 'answered' ? data.cacheToken : undefined;
     assistantTurn.recommendations = data.status === 'answered' ? (data.recommendations || []) : [];
@@ -577,7 +578,11 @@ async function sendQuestion(
     assistantTurn.metadata = {
       source: data.source,
       sourceLabel: requestJointUploads
-        ? `生产：${selectedUploadLabel(requestUploadId!)}；质检：${selectedUploadLabel(requestJointUploads.inspectionUploadId)}；成本：${selectedUploadLabel(requestJointUploads.costUploadId)}`
+        ? t('common.factoryChat.jointSourceSummary', {
+          production: selectedUploadLabel(requestUploadId!),
+          quality: selectedUploadLabel(requestJointUploads.inspectionUploadId),
+          cost: selectedUploadLabel(requestJointUploads.costUploadId),
+        })
         : data.sourceLabel || sourceLabel.value,
       periodLabel: data.period.label,
       period: data.period,
@@ -605,10 +610,10 @@ async function sendQuestion(
       contextId.value = null;
       retryQuestion.value = text;
       retryPointFocus.value = pointFocus;
-      assistantTurn.text = '这段分析上下文已过期，未恢复旧答案。请点击“重新发送”后重新读取当前数据。';
-      notice.value = '上下文已过期，需要显式重新发送问题。';
+      assistantTurn.text = t('common.factoryChat.expiredAnswer');
+      notice.value = t('common.factoryChat.expiredNotice');
     } else {
-      assistantTurn.text = errorMessage(err, '工厂分析暂时不可用，请稍后重试。');
+      assistantTurn.text = errorMessage(err, t('common.factoryChat.unavailable'));
       if (!(err instanceof ApiError && err.code === SANDBOX_ANALYSIS_UNAVAILABLE)) {
         error.value = assistantTurn.text;
         retryQuestion.value = text;
@@ -637,7 +642,7 @@ function retryExpired() {
   if (!text) return;
   const acceptedScope = lastAcceptedScope.value;
   const pointFocus = retryPointFocus.value;
-  resetConversation('正在重新读取当前授权数据…', { preserveAcceptedScope: true });
+  resetConversation(t('common.factoryChat.reloading'), { preserveAcceptedScope: true });
   void sendQuestion(text, acceptedScope?.analysisSubject ?? analysisSubject.value, true, acceptedScope || undefined, pointFocus);
 }
 
@@ -655,7 +660,7 @@ async function exportAnswer(turn: ChatTurn, format: 'excel' | 'pdf' | 'ppt') {
     && capturedIdentity === identityKey.value
     && capturedScope === turnScopeKey.value;
   if (!await waitForChartsReady(turn, items, exportScopeValid) || !exportScopeValid()) {
-    if (exportScopeValid()) error.value = '图表仍在绘制，暂时无法导出，请稍后重试。';
+    if (exportScopeValid()) error.value = t('common.factoryChat.chartNotReady');
     return;
   }
   exportLoading.value = format;
@@ -664,7 +669,7 @@ async function exportAnswer(turn: ChatTurn, format: 'excel' | 'pdf' | 'ppt') {
     if (capturedVersion !== requestVersion.value || capturedIdentity !== identityKey.value || capturedScope !== turnScopeKey.value) return;
     const metadata = turn.metadata;
     if (!metadata || !validPeriodSnapshot(metadata.period, 'answered') || !chartPeriod(metadata.period)) {
-      error.value = '当前回答缺少有效期间，无法导出。';
+      error.value = t('common.factoryChat.exportPeriodMissing');
       return;
     }
     const payload = buildFactoryChartExportPayload(items, images, {
@@ -681,9 +686,9 @@ async function exportAnswer(turn: ChatTurn, format: 'excel' | 'pdf' | 'ppt') {
     });
     const extension = format === 'excel' ? 'xlsx' : format === 'pdf' ? 'pdf' : 'pptx';
     if (capturedVersion !== requestVersion.value || capturedIdentity !== identityKey.value || capturedScope !== turnScopeKey.value) return;
-    await downloadFactoryChartExport(format, payload, `工厂AI分析_${toDateString(new Date())}.${extension}`);
+    await downloadFactoryChartExport(format, payload, `${t('common.factoryChat.exportFile')}_${toDateString(new Date())}.${extension}`);
   } catch (err) {
-    ElMessage.error(errorMessage(err, '导出失败，请稍后重试'));
+    ElMessage.error(errorMessage(err, t('common.factoryChat.exportFailed')));
   } finally {
     exportLoading.value = '';
   }
@@ -697,14 +702,14 @@ watch(identityKey, () => {
   inspectionUploadId.value = null;
   costUploadId.value = null;
   uploadError.value = '';
-  resetConversation('登录身份或工厂已变化，已清除旧分析上下文。');
+  resetConversation(t('common.factoryChat.identityChanged'));
   subjectOptions.value = [];
   analysisSubject.value = null;
   scheduleIdentityUploadLoad();
 }, { flush: 'sync' });
 watch([source, uploadId, jointMode, inspectionUploadId, costUploadId], () => {
   detailsVisible.value = false;
-  resetConversation('数据源已变化，请重新提问。');
+  resetConversation(t('common.factoryChat.sourceChanged'));
 }, { flush: 'sync' });
 loadUploads();
 onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
@@ -714,10 +719,10 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
   <section class="factory-analysis-chat" data-testid="factory-analysis-chat">
     <header class="factory-analysis-chat__header" data-tour="ask.examples" data-tour-data="empty">
       <div>
-        <h2><el-icon><ChatDotRound /></el-icon> 工厂 AI 问答分析</h2>
-        <p>可以按日期、产品、工序或计量单位提问。</p>
+        <h2><el-icon><ChatDotRound /></el-icon> {{ t('common.factoryChat.title') }}</h2>
+        <p>{{ t('common.factoryChat.help') }}</p>
       </div>
-      <el-button :icon="Refresh" :disabled="pending" @click="resetConversation('已开启新分析上下文。')">新分析</el-button>
+      <el-button :icon="Refresh" :disabled="pending" @click="resetConversation(t('common.factoryChat.newSession'))">{{ t('common.factoryChat.newAnalysis') }}</el-button>
     </header>
 
     <el-alert v-if="notice" type="warning" show-icon :closable="false" class="state-alert">{{ notice }}</el-alert>
@@ -727,19 +732,19 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
       <template v-for="(turn, index) in turns" :key="turn.id">
       <hr v-if="turn.role === 'user' && index > 0" class="turn-boundary" data-testid="factory-analysis-turn-boundary">
       <article class="turn" :class="`turn--${turn.role}`">
-        <div v-if="turn.metadata" class="turn__scope" data-testid="factory-analysis-turn-scope">工厂{{ factoryId }} · {{ turn.metadata.sourceLabel }} · {{ turn.metadata.periodLabel }} · {{ turn.metadata.scopeLabel || '全厂范围' }}</div>
+        <div v-if="turn.metadata" class="turn__scope" data-testid="factory-analysis-turn-scope">{{ t('common.factoryChat.factoryLabel', { factory: factoryId }) }} · {{ turn.metadata.sourceLabel }} · {{ turn.metadata.periodLabel }} · {{ turn.metadata.scopeLabel || t('common.factoryChat.allFactory') }}</div>
         <div class="turn__text" :data-testid="turn.role === 'assistant' ? 'factory-analysis-answer' : 'factory-analysis-question'">{{ turn.text }}</div>
         <el-skeleton v-if="turn.loading" :rows="2" animated />
         <template v-if="turn.role === 'assistant' && !turn.loading">
-          <div v-if="turn.clarification && turn.clarificationHasSubjects" class="clarification-note">请从上方可搜索的产品目录中明确分析对象，再点击“按当前产品重试”。</div>
-          <div v-else-if="turn.clarification" class="clarification-note">请根据上方 AI 澄清提示输入有效期间后重新提问。</div>
-          <el-button v-if="turn.clarification && turn.clarificationHasSubjects && analysisSubject" size="small" type="primary" @click="sendClarification(turn.question || lastQuestion)">按当前产品重试</el-button>
+          <div v-if="turn.clarification && turn.clarificationHasSubjects" class="clarification-note">{{ t('common.factoryChat.clarifyProduct') }}</div>
+          <div v-else-if="turn.clarification" class="clarification-note">{{ t('common.factoryChat.clarifyPeriod') }}</div>
+          <el-button v-if="turn.clarification && turn.clarificationHasSubjects && analysisSubject" size="small" type="primary" @click="sendClarification(turn.question || lastQuestion)">{{ t('common.factoryChat.retryProduct') }}</el-button>
           <div v-if="turn.facts?.length" class="facts" data-testid="factory-analysis-facts">
             <div v-for="fact in turn.facts" :key="fact.id" class="fact"><span>{{ fact.label }}</span><strong>{{ fact.value ?? '—' }} {{ fact.unit }}</strong><small>{{ fact.source }}</small></div>
           </div>
-          <div v-if="turn.limitations?.length" class="limitations" data-testid="factory-analysis-limitations"><strong>限制与口径</strong><ul><li v-for="item in turn.limitations" :key="item">{{ item }}</li></ul></div>
-          <el-alert v-if="turn.sourceErrors?.length" type="warning" :closable="false" show-icon data-testid="factory-analysis-source-errors"><template #title>部分数据源读取失败</template><ul><li v-for="item in turn.sourceErrors" :key="`${item.source}-${sourceErrorText(item)}`">{{ sourceErrorText(item) }}</li></ul></el-alert>
-          <div v-if="turn.recommendations?.length" class="answer-tools"><span>本次显示 {{ turn.recommendations.length }} 张真实图表</span><el-button size="small" :loading="exportLoading === 'excel'" :icon="Download" @click="exportAnswer(turn, 'excel')">Excel</el-button><el-button size="small" :loading="exportLoading === 'pdf'" @click="exportAnswer(turn, 'pdf')">PDF</el-button><el-button size="small" :loading="exportLoading === 'ppt'" @click="exportAnswer(turn, 'ppt')">PPT</el-button></div>
+          <div v-if="turn.limitations?.length" class="limitations" data-testid="factory-analysis-limitations"><strong>{{ t('common.factoryChat.limitations') }}</strong><ul><li v-for="item in turn.limitations" :key="item">{{ item }}</li></ul></div>
+          <el-alert v-if="turn.sourceErrors?.length" type="warning" :closable="false" show-icon data-testid="factory-analysis-source-errors"><template #title>{{ t('common.factoryChat.partialSourceError') }}</template><ul><li v-for="item in turn.sourceErrors" :key="`${item.source}-${sourceErrorText(item)}`">{{ sourceErrorText(item) }}</li></ul></el-alert>
+          <div v-if="turn.recommendations?.length" class="answer-tools"><span>{{ t('common.factoryChat.chartCount', { count: turn.recommendations.length }) }}</span><el-button size="small" :loading="exportLoading === 'excel'" :icon="Download" @click="exportAnswer(turn, 'excel')">Excel</el-button><el-button size="small" :loading="exportLoading === 'pdf'" @click="exportAnswer(turn, 'pdf')">PDF</el-button><el-button size="small" :loading="exportLoading === 'ppt'" @click="exportAnswer(turn, 'ppt')">PPT</el-button></div>
           <div v-if="turn.id === activeTurnId && turn.recommendations?.length" class="answer-charts">
             <div v-for="item in turn.recommendations" :key="item.id" class="answer-chart" :data-testid="`factory-chart-card-${item.id}`">
               <div class="answer-chart__heading"><strong>{{ item.title }}</strong><span>{{ catalogChartTypeLabel(item.chart.chartType) }} · {{ item.unit }}</span></div>
@@ -747,17 +752,17 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
                 :product-category-labels="item.analysis?.familyId === 'blacklake-production.finished.ranking'
                   || item.analysis?.familyId === 'blacklake-cost.work-order-total.product'"
                 @ready="markChartReady(turn, item)" @click="openDetails(item, $event, turn)" />
-              <el-button link type="primary" @click="openDetails(item, undefined, turn)">查看原始明细</el-button>
+              <el-button link type="primary" @click="openDetails(item, undefined, turn)">{{ t('common.factoryChat.rawDetails') }}</el-button>
               <p v-if="item.detailStatus" class="detail-status">{{ item.detailStatus.message }}</p>
             </div>
           </div>
           <div v-if="turn.followUps?.length" class="followups"><el-button v-for="followUp in turn.followUps" :key="followUp" size="small" plain @click="sendFollowUp(followUp)">{{ followUp }}</el-button></div>
           <div v-if="turn.cacheToken && turn.status === 'answered' && !turn.clarification">
-            <el-button v-if="turn.feedback !== 'sent'" link size="small" :loading="turn.feedback === 'sending'" @click="sendAnalysisFeedback(turn)">无帮助</el-button>
-            <small v-if="turn.feedback === 'sent'" role="status">感谢反馈</small>
-            <small v-if="turn.feedback === 'error'" role="status">反馈未提交，请重试</small>
+            <el-button v-if="turn.feedback !== 'sent'" link size="small" :loading="turn.feedback === 'sending'" @click="sendAnalysisFeedback(turn)">{{ t('common.factoryChat.unhelpful') }}</el-button>
+            <small v-if="turn.feedback === 'sent'" role="status">{{ t('common.factoryChat.feedbackThanks') }}</small>
+            <small v-if="turn.feedback === 'error'" role="status">{{ t('common.factoryChat.feedbackFailed') }}</small>
           </div>
-          <el-button v-if="retryQuestion && turn === turns[turns.length - 1]" size="small" type="primary" @click="retryExpired">重新发送</el-button>
+          <el-button v-if="retryQuestion && turn === turns[turns.length - 1]" size="small" type="primary" @click="retryExpired">{{ t('common.factoryChat.resend') }}</el-button>
         </template>
       </article>
       </template>
@@ -767,49 +772,49 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
       <button type="button" class="scope-toggle" :aria-expanded="scopeOpen" @click="scopeOpen = !scopeOpen">{{ sourceLabel }} · {{ subjectLabel(analysisSubject) }} · {{ t('common.factoryChat.setPeriodAndProduct') }}</button>
     <el-card shadow="never" v-show="scopeOpen" class="factory-analysis-chat__scope">
       <div class="scope-row">
-        <label>数据源</label>
+        <label>{{ t('common.factoryChat.source') }}</label>
         <el-select :model-value="source" data-testid="factory-analysis-source" @update:model-value="onSourceChange">
           <el-option :label="businessSourceLabel" value="business" />
           <el-option :label="t('common.factoryChat.uploadReport')" value="upload" />
         </el-select>
         <template v-if="source === 'upload'">
-          <label>{{ jointMode ? '生产报表' : '报表' }}</label>
-          <el-select v-model="uploadId" filterable :loading="uploadsLoading" placeholder="选择已上传报表" data-testid="factory-analysis-upload">
+          <label>{{ t(jointMode ? 'common.factoryChat.productionReport' : 'common.factoryChat.report') }}</label>
+          <el-select v-model="uploadId" filterable :loading="uploadsLoading" :placeholder="t('common.factoryChat.selectReport')" data-testid="factory-analysis-upload">
             <el-option v-for="item in uploads" :key="item.id" :label="uploadLabel(item)" :value="item.id" />
           </el-select>
-          <el-switch v-model="jointMode" active-text="生产＋质检＋成本联合分析" data-testid="factory-analysis-joint-mode" />
+          <el-switch v-model="jointMode" :active-text="t('common.factoryChat.jointMode')" data-testid="factory-analysis-joint-mode" />
           <span v-if="uploadError" class="scope-error">{{ uploadError }}</span>
         </template>
       </div>
       <p v-if="blacklake && source === 'business'">{{ t('common.blacklakeFixed.ask.help') }}</p>
       <div v-if="source === 'upload' && jointMode" class="scope-row" data-testid="factory-analysis-joint-selection">
-        <label>质检报表</label>
-        <el-select v-model="inspectionUploadId" filterable clearable :loading="uploadsLoading" placeholder="选择质检明细" data-testid="factory-analysis-inspection-upload">
+        <label>{{ t('common.factoryChat.inspectionReport') }}</label>
+        <el-select v-model="inspectionUploadId" filterable clearable :loading="uploadsLoading" :placeholder="t('common.factoryChat.selectInspectionReport')" data-testid="factory-analysis-inspection-upload">
           <el-option v-for="item in uploads" :key="item.id" :label="uploadLabel(item)" :value="item.id" :disabled="item.id === uploadId || item.id === costUploadId" />
         </el-select>
-        <label>成本报表</label>
-        <el-select v-model="costUploadId" filterable clearable :loading="uploadsLoading" placeholder="选择批次成本明细" data-testid="factory-analysis-cost-upload">
+        <label>{{ t('common.factoryChat.costReport') }}</label>
+        <el-select v-model="costUploadId" filterable clearable :loading="uploadsLoading" :placeholder="t('common.factoryChat.selectCostReport')" data-testid="factory-analysis-cost-upload">
           <el-option v-for="item in uploads" :key="item.id" :label="uploadLabel(item)" :value="item.id" :disabled="item.id === uploadId || item.id === inspectionUploadId" />
         </el-select>
-        <span class="scope-hint">先核对批次、产品、计量单位与重复记录，再关联汇总；无法关联时会说明原因。</span>
+        <span class="scope-hint">{{ t('common.factoryChat.joinHint') }}</span>
       </div>
       <div class="scope-row">
-        <label>期间</label>
+        <label>{{ t('common.factoryChat.period') }}</label>
         <PeriodSelector :model-value="period" :show-all-history="true" :show-compare="false" data-testid="factory-analysis-period" @change="periodChanged" />
-        <label>产品</label>
-        <el-select-v2 :model-value="analysisSubject" :options="subjectOptions.map(item => ({ label: item.label, value: item.id }))" filterable clearable placeholder="全部产品 / 全厂范围" data-testid="factory-analysis-subject" @update:model-value="onSubjectChange" />
+        <label>{{ t('common.factoryChat.product') }}</label>
+        <el-select-v2 :model-value="analysisSubject" :options="subjectOptions.map(item => ({ label: item.label, value: item.id }))" filterable clearable :placeholder="t('common.factoryChat.allProducts')" data-testid="factory-analysis-subject" @update:model-value="onSubjectChange" />
       </div>
-      <div class="scope-hint">{{ factoryId ? `当前工厂：${factoryId} · ${subjectLabel(analysisSubject)}` : '当前账号没有所属工厂' }}</div>
+      <div class="scope-hint">{{ factoryId ? t('common.factoryChat.currentFactory', { factory: factoryId, subject: subjectLabel(analysisSubject) }) : t('common.factoryChat.noFactory') }}</div>
     </el-card>
 
     <el-card v-if="catalog.length" shadow="never" class="catalog-card">
-      <div class="catalog-header"><strong>可查看的图表</strong><span>{{ catalog.length }} 项</span><el-button text @click="catalogOpen = !catalogOpen">{{ catalogOpen ? '收起目录' : '展开目录' }}</el-button></div>
-      <div v-if="catalogOpen"><el-input v-model="catalogSearch" clearable :prefix-icon="Search" placeholder="搜索分析主题、领域、画法或单位" aria-label="搜索授权图表目录" /><div class="catalog-list"><div v-for="item in filteredCatalog" :key="item.id" class="catalog-item"><strong>{{ item.familyLabel?.trim() || '分析主题未提供' }}</strong><span>{{ item.domain || '领域未提供' }} · {{ catalogChartTypeLabel(item.chartType) }} · {{ item.unit || '单位未提供' }}</span></div><el-empty v-if="!filteredCatalog.length" description="没有匹配的授权候选" :image-size="50" /></div></div>
+      <div class="catalog-header"><strong>{{ t('common.factoryChat.availableCharts') }}</strong><span>{{ t('common.factoryChat.directoryCount', { count: catalog.length }) }}</span><el-button text @click="catalogOpen = !catalogOpen">{{ t(catalogOpen ? 'common.factoryChat.collapseDirectory' : 'common.factoryChat.expandDirectory') }}</el-button></div>
+      <div v-if="catalogOpen"><el-input v-model="catalogSearch" clearable :prefix-icon="Search" :placeholder="t('common.factoryChat.searchCharts')" :aria-label="t('common.factoryChat.chartDirectorySearch')" /><div class="catalog-list"><div v-for="item in filteredCatalog" :key="item.id" class="catalog-item"><strong>{{ item.familyLabel?.trim() || t('common.factoryChat.missingTopic') }}</strong><span>{{ item.domain || t('common.factoryChat.missingDomain') }} · {{ catalogChartTypeLabel(item.chartType) }} · {{ item.unit || t('common.factoryChat.missingUnit') }}</span></div><el-empty v-if="!filteredCatalog.length" :description="t('common.factoryChat.noChartsMatch')" :image-size="50" /></div></div>
     </el-card>
 
 
-      <el-input data-tour="ask.question" data-tour-control="input" data-tour-action="type" v-model="question" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" maxlength="1000" show-word-limit :disabled="pending" placeholder="例如：最近生产和质量表现有什么值得关注的变化？" data-testid="factory-analysis-input" />
-      <div class="composer__footer"><span>上下文：{{ contextId ? '已建立（仅限当前工厂、用户、角色和数据源）' : '新问题' }}</span><el-button type="primary" native-type="submit" :loading="pending" data-testid="factory-analysis-submit">发送问题</el-button></div>
+      <el-input data-tour="ask.question" data-tour-control="input" data-tour-action="type" v-model="question" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" maxlength="1000" show-word-limit :disabled="pending" :placeholder="t('common.factoryChat.placeholder')" data-testid="factory-analysis-input" />
+      <div class="composer__footer"><span>{{ t(contextId ? 'common.factoryChat.contextExisting' : 'common.factoryChat.contextNew') }}</span><el-button type="primary" native-type="submit" :loading="pending" data-testid="factory-analysis-submit">{{ t('common.factoryChat.submit') }}</el-button></div>
     </form>
     <FactoryChartDetails v-if="detailsVisible" :key="detailsRenderKey" v-model="detailsVisible" :candidate="detailsCandidate" :point="detailsPoint" :refresh-scope="detailsScope" />
   </section>
