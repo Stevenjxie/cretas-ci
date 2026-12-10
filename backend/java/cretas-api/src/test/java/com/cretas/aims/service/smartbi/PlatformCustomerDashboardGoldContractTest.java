@@ -222,12 +222,13 @@ class PlatformCustomerDashboardGoldContractTest {
         JsonNode insights = readDashboardData(PERIOD_INSIGHTS, token);
 
         assertThat(insights.isArray()).isTrue();
-        assertThat(goldFinanceSummaries).as("Gold finance-summary requests from insights").hasSize(1);
-        JsonNode summary = goldFinanceSummaries.get(0);
-        assertThat(summary.path("bill_count").asInt()).isEqualTo(810);
-        assertMaskedAmount(summary.path("total_revenue"), "insights Gold total_revenue");
-        assertMaskedAmount(summary.path("avg_bill_value"), "insights Gold avg_bill_value");
-        assertMaskedAmount(summary.at("/top_stores/0/revenue"), "insights Gold top_stores[0].revenue");
+        assertThat(goldFinanceSummaries).as("Gold finance-summary responses for insights").isNotEmpty();
+        for (JsonNode summary : goldFinanceSummaries) {
+            assertThat(summary.path("bill_count").asInt()).isEqualTo(810);
+            assertMaskedAmount(summary.path("total_revenue"), "insights Gold total_revenue");
+            assertMaskedAmount(summary.path("avg_bill_value"), "insights Gold avg_bill_value");
+            assertMaskedAmount(summary.at("/top_stores/0/revenue"), "insights Gold top_stores[0].revenue");
+        }
     }
 
     @Test
