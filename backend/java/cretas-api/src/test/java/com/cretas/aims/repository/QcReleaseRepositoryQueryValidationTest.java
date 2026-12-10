@@ -3,6 +3,7 @@ package com.cretas.aims.repository;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionReport;
+import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.SemiFinishedInventoryTransaction;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
@@ -56,6 +57,7 @@ class QcReleaseRepositoryQueryValidationTest {
     @Autowired private EntityManager em;
     @Autowired private com.cretas.aims.repository.quality.SemiQcHoldLotRepository lotRepo;
     @Autowired private ProductionBatchRepository productionBatchRepo;
+    @Autowired private ProductionPlanRepository planRepo;
     @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
@@ -118,6 +120,47 @@ class QcReleaseRepositoryQueryValidationTest {
                 .extracting(SemiFinishedInventory::getId)
                 .containsExactlyInAnyOrder(anchor.getId(),
                         semiRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, "SFI-R").orElseThrow().getId());
+    }
+
+    @Test
+    void holdPrefixTreatsSqlWildcardsLiterally() {
+        SemiFinishedInventory wanted = semi(F, "CLK-SEMI-A_%B-PRODUCT", null, null);
+        semi(F, "CLK-SEMI-AXXB-PRODUCT", null, null);
+        em.clear();
+        assertThat(semiRepo.findByFactoryIdAndBatchNoOrAnchorPrefixForHold(F, List.of("#NONE#"),
+                com.cretas.aims.util.SqlLikeEscaper.escape("CLK-SEMI-A_%B-")))
+                .extracting(SemiFinishedInventory::getId).containsExactly(wanted.getId());
+    }
+
+    @Test
+    void legacyHoldUsesTheWholeAnchorAndTheProductSegment() {
+        var legacy = SemiFinishedInventory.builder().factoryId(F).productTypeId("PROD_1234")
+                .intermediateBatchNo("CLK-SEMI-ABCDEFGH-PROD_123").unit("kg")
+                .producedQuantity(BigDecimal.TEN).consumedQuantity(BigDecimal.ZERO).availableQuantity(BigDecimal.TEN).build();
+        semiRepo.saveAndFlush(legacy);
+        var current = SemiFinishedInventory.builder().factoryId(F).productTypeId("PROD_1234")
+                .intermediateBatchNo("CLK-SEMI-ABCDEFGH-other-PROD_123").unit("kg")
+                .producedQuantity(BigDecimal.TEN).consumedQuantity(BigDecimal.ZERO).availableQuantity(BigDecimal.TEN).build();
+        semiRepo.saveAndFlush(current);
+        em.clear();
+        assertThat(semiRepo.findExactLegacyAnchorsForHold(F, "CLK-SEMI-ABCDEFGH-"))
+                .extracting(SemiFinishedInventory::getId).containsExactly(legacy.getId());
+    }
+
+    @Test
+    void deletedPlanPrefixQueryIsTenantScopedAndLiteral() {
+        for (String[] data : List.of(new String[]{F, "P_%A-deleted"}, new String[]{F, "PxxA-deleted"},
+                new String[]{OTHER, "P_%A-other"})) {
+            var plan = new ProductionPlan();
+            plan.setId(data[1]); plan.setFactoryId(data[0]); plan.setPlanNumber(data[1]);
+            plan.setProductTypeId("PT-QCR"); plan.setPlannedQuantity(BigDecimal.ONE);
+            plan.setPlannedUnit("kg"); plan.setCreatedBy(1L);
+            planRepo.saveAndFlush(plan);
+            jdbc.update("UPDATE production_plans SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", data[1]);
+        }
+        em.clear();
+        assertThat(planRepo.findDeletedIdsByFactoryAndLiteralPrefix(F, "P_%A"))
+                .containsExactly("P_%A-deleted");
     }
 
     @Test

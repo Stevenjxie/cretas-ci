@@ -68,9 +68,9 @@ import static org.mockito.Mockito.when;
 class ProcessSheetReworkOutputEntryContractTest {
 
     private static final String FACTORY = "F006";
-    private static final String PLAN_ID = "PLAN-REWORK-OUT-1";
-    private static final String MAIN = "PT-3MIX-SEMI";
-    private static final String REWORK = "PT-3MIX-REWORK";
+    private static final String PLAN_ID = "a73b86f1-e7dc-4fb1-9b86-4be0ab2770c2";
+    private static final String MAIN = "39b5e1fd-4c84-4a32-8245-7ccbd9089980";
+    private static final String REWORK = "da8c7b21-b16c-4014-ad06-0d6f89394b83";
     private static final com.cretas.aims.service.yield.balance.MaterialBalanceCalculator.Thresholds DEFAULT_THRESHOLDS =
             com.cretas.aims.service.yield.balance.MaterialBalanceCalculator.Thresholds.DEFAULT;
 
@@ -107,10 +107,16 @@ class ProcessSheetReworkOutputEntryContractTest {
         plan.setId(PLAN_ID);
         plan.setFactoryId(FACTORY);
         when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY)).thenReturn(Optional.of(plan));
+        when(productionPlanRepository.findByFactoryIdAndIdStartingWith(eq(FACTORY), any()))
+                .thenAnswer(inv -> PLAN_ID.startsWith(inv.getArgument(1)) ? List.of(plan) : List.of());
         when(rowRepo.findByFactoryIdAndPlanIdAndProcessCodeAndClientRowId(any(), any(), any(), any()))
                 .thenReturn(Optional.empty());
-        when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(eq(FACTORY), any()))
-                .thenReturn(Optional.of(new SemiFinishedInventory()));
+        SemiFinishedInventory upstream = new SemiFinishedInventory();
+        upstream.setIntermediateBatchNo("SFI-UP");
+        upstream.setProductTypeId("PT-UP");
+        upstream.setUnit("kg");
+        when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, "SFI-UP"))
+                .thenReturn(Optional.of(upstream));
         when(clerkService.resolveLaborRate(eq(FACTORY), any())).thenReturn(new BigDecimal("20"));
         when(wipInventoryService.resolveSemiFeedQtyInSourceUnit(any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(2));
@@ -201,12 +207,15 @@ class ProcessSheetReworkOutputEntryContractTest {
         ProcessSheetRowRequest req = marinate(line(REWORK, "3", false), line(MAIN, "7", false));
         req.getUpstreamSources().get(0).setWorkflowPortId("input:semi");
         req.getUpstreamSources().get(0).setSkuId("PT-UP");
-        SemiFinishedInventory upstream = new SemiFinishedInventory();
-        upstream.setIntermediateBatchNo("SFI-UP");
-        upstream.setProductTypeId("PT-UP");
-        upstream.setUnit("kg");
-        when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, "SFI-UP"))
-                .thenReturn(Optional.of(upstream));
+        // 已有本计划的回料库存，仍须认出完整计划锚并继续入同一批。
+        String reworkAnchor = WipInventoryService.clerkSemiAnchor(PLAN_ID, REWORK);
+        SemiFinishedInventory existingRework = new SemiFinishedInventory();
+        existingRework.setFactoryId(FACTORY);
+        existingRework.setIntermediateBatchNo(reworkAnchor);
+        existingRework.setProductTypeId(REWORK);
+        existingRework.setUnit("kg");
+        when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, reworkAnchor))
+                .thenReturn(Optional.of(existingRework));
 
         service.saveRow(FACTORY, PLAN_ID, req, 7L);
 

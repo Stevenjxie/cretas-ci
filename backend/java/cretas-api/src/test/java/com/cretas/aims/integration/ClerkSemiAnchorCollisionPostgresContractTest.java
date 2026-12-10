@@ -289,6 +289,38 @@ class ClerkSemiAnchorCollisionPostgresContractTest {
         assertThat(available(F, legacy)).as("旧锚那一行不动").isEqualByComparingTo("6");
     }
 
+    @Test
+    void deletedCurrentAnchorAndLiteralPrefixAreScopedToItsFactory() {
+        String prefix = "T_%" + UUID.randomUUID().toString().replace("-", "").substring(0, 5);
+        String live = plan(F, prefix);
+        String deleted = plan(F, prefix + "-X");
+        String wildcardLookalike = plan(F, prefix.replace('_', 'A').replace('%', 'B') + "-Y");
+        String otherFactory = plan(F2, prefix + "-Z");
+        jdbc.update("UPDATE production_plans SET deleted_at = NOW() WHERE id IN (?, ?, ?)",
+                deleted, wildcardLookalike, otherFactory);
+        assertThat(plans.findDeletedIdsByFactoryAndLiteralPrefix(F, prefix)).containsExactly(deleted);
+        assertThat(plans.findByFactoryIdAndIdStartingWith(F, prefix))
+                .extracting(ProductionPlan::getId).containsExactly(live);
+        assertThat(ClerkSemiAnchors.owner(plans, F, ClerkSemiAnchors.current(deleted, "P1")).resolved()).isFalse();
+    }
+
+    @Test
+    void existingEightCharacterAnchorCannotBePostedOrDeductedWhenLegacyOwnerIsAmbiguous() {
+        String prefix = randomPrefix("E");
+        String shortId = beforeCutover(plan(F, prefix));
+        beforeCutover(plan(F, prefix + "-long-" + UUID.randomUUID().toString().substring(24)));
+        String shared = ClerkSemiAnchors.current(shortId, "SFI-1");
+        assertThatThrownBy(() -> resolve(F, shortId)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getCode()).isEqualTo(409));
+        pool(F, shared, "6");
+        assertThatThrownBy(() -> resolve(F, shortId)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getCode()).isEqualTo(409));
+        assertThatThrownBy(() -> tx.execute(s -> ClerkSemiAnchors.resolveForDeduction(
+                semiFinished, plans, F, shortId, "SFI-1", BigDecimal.ONE)))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+        assertThat(available(F, shared)).isEqualByComparingTo("6");
+    }
+
     /** 跨厂: 别的厂有同前缀的计划和同名旧锚, 不影响本厂的认定, 也领不到对方的行。 */
     @Test
     void samePrefixInAnotherFactoryDoesNotInterfere() {
