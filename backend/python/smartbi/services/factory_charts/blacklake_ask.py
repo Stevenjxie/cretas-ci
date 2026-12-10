@@ -21,6 +21,7 @@ _CHINESE_DAY_RANGE = (
     r"(?P<end_month>\d{1,2})\s*月\s*)?(?P<end_day>\d{1,2})\s*[日号](?:\s*期间)?"
 )
 CHINESE_EXACT_DAY_RANGE = re.compile(_CHINESE_DAY_RANGE.replace("{day_marker}", "[日号]"))
+CHINESE_EXACT_DAY = re.compile(r"(?<!\d)(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]")
 
 
 def follow_up_questions(candidates, selected_ids, locale):

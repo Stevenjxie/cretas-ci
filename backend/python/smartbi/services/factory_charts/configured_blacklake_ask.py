@@ -113,7 +113,7 @@ def _generic_period_is_bounded(question: str, scope: dict) -> bool:
 
 def _unconsumed_period(question, bounded):
     consumed = native_period.calendar_spans(question) + native_period.relative_spans(question)
-    for pattern in (blacklake_ask.CHINESE_EXACT_DAY_RANGE, _ISO_DATE):
+    for pattern in (blacklake_ask.CHINESE_EXACT_DAY_RANGE, blacklake_ask.CHINESE_EXACT_DAY, _ISO_DATE):
         consumed.extend(match.span() for match in pattern.finditer(question))
     return native_period.unconsumed_period(question, consumed, bounded=bounded)
 
@@ -266,6 +266,8 @@ def _period(
             ))
     chinese_ranges = list(blacklake_ask.CHINESE_EXACT_DAY_RANGE.finditer(question))
     remaining = blacklake_ask.CHINESE_EXACT_DAY_RANGE.sub(" ", question)
+    chinese_days = blacklake_ask.CHINESE_EXACT_DAY.findall(remaining)
+    remaining = blacklake_ask.CHINESE_EXACT_DAY.sub(" ", remaining)
     if production:
         recent_days.extend(7 for _ in _ROLLING_WEEK.finditer(remaining))
         remaining = _ROLLING_WEEK.sub(" ", remaining)
@@ -280,7 +282,7 @@ def _period(
     natural_scope, error = conversation.resolve_period(remaining, scope, today=requested_today)
     if error:
         raise ValueError(tr(error, choose_period, choose_period))
-    day_periods = len(short) + len(chinese_ranges) + bool(iso) + len(recent_days)
+    day_periods = len(short) + len(chinese_ranges) + len(chinese_days) + bool(iso) + len(recent_days)
     native_window = None
     if not day_periods and natural_scope == scope and not foreign_month:
         native_scope, native_error = native_period.resolve(remaining, scope, today=today)
@@ -295,10 +297,14 @@ def _period(
     )
     if pending_period and not (day_periods or native_window or explicit or foreign_month or natural_scope != scope):
         raise ValueError(choose_period)
-    if iso or chinese_ranges:
+    if iso or chinese_ranges or chinese_days:
         try:
             if chinese_ranges:
                 start, end = blacklake_ask.chinese_exact_day_bounds(chinese_ranges[0], scope["year"])
+            elif chinese_days:
+                start = end = date(*map(int, chinese_days[0]))
+                if not 2000 <= start.year <= 2100:
+                    raise ValueError("day outside supported years")
             else:
                 start, end = date.fromisoformat(iso[0]), date.fromisoformat(iso[-1])
         except ValueError as exc:
@@ -671,9 +677,12 @@ async def answer(
         )
         display_mode = {key: value for key, value in period_mode.items() if key != "periods"}
         if unsupported := period_mode.get("unsupported"):
-            text = conversation.unsupported_scope_message(unsupported, locale)
+            text = conversation.unsupported_scope_message(unsupported, locale, period_mode.get("unsupportedFilter", ""))
             return respond(scope, period, text, "unavailable", planner_mode=display_mode)
         decided = period_mode.get("mode") == "ai" and "periods" in period_mode
+        if decided and period_mode["periods"] in ([], None) and blacklake_ask.CHINESE_EXACT_DAY.search(period_question):
+            # An empty or unresolved plan cannot widen a written date to the chart's whole period.
+            decided = False
         if decided and period_mode["periods"] is None:
             return ask_for_period(scope)
         try:

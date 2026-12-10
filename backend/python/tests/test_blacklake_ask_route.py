@@ -147,7 +147,7 @@ def period_route(blacklake_route, monkeypatch):
             and (end is None or row['report_date'] <= end)
         ])
 
-    async def ask_periods(question, periods, *, compare=False, unsupported=None, **params):
+    async def ask_periods(question, periods, *, compare=False, unsupported=None, unsupported_filter=None, **params):
         decisions = []
 
         async def decision(slot, payload, *, content_validator, **kwargs):
@@ -156,11 +156,15 @@ def period_route(blacklake_route, monkeypatch):
             assert context['question'] == question
             if 'periodContext' in context:
                 decisions.append(context)
+                if periods is ...:
+                    raise ValueError('Fixture: no usable model decision, as in the live rule response')
                 family = DECISIONS[COMPARE] if compare else 'blacklake.period'
                 item = next(item for item in catalog if item['familyId'] == family)
                 result = {'selected_ids': [item['id']], 'reason': 'period fixture', 'periods': periods}
                 if unsupported:
                     result.update(selected_ids=[], unsupported=unsupported)
+                if unsupported_filter and '"unsupportedFilter"' in payload['messages'][0]['content']:
+                    result.update(unsupported='filter', unsupportedFilter=unsupported_filter)
             else:
                 item = next(item for item in catalog if item['familyId'] == DECISIONS['不良率趋势'])
                 result = {'selected_ids': [item['id']], 'reason': 'chart fixture'}
@@ -175,6 +179,33 @@ def period_route(blacklake_route, monkeypatch):
 
     monkeypatch.setattr(external_production, 'load_external_production', load)
     return ask_periods, reads
+
+
+@pytest.mark.parametrize('periods', [..., [], None], ids=['legacy-rule', 'empty-model-period', 'unresolved-model-period'])
+async def test_r2_exact_chinese_day_through_factory_analysis(period_route, periods):
+    ask_periods, reads = period_route
+    missing, decisions = await ask_periods('2026年11月25日的产量是多少', periods, periodType='all')
+    assert missing['status'] == 'unavailable', missing['answer']
+    assert missing['period']['startDate'] == missing['period']['endDate'] == '2026-11-25'
+    assert reads == [(date(2026, 11, 25), date(2026, 11, 25))] and len(decisions) == 1
+    assert missing['facts'] == [] and '160 KG' not in missing['answer']
+
+
+async def test_r2_exact_chinese_day_with_records(period_route):
+    ask_periods, reads = period_route
+    result, _ = await ask_periods('2026年11月17日的产量是多少', ..., periodType='all')
+    assert result['status'] == 'answered' and '160 KG' in result['answer']
+    assert '260 KG' not in result['answer'] and '100 KG' not in result['answer']
+    assert reads == [(date(2026, 11, 17), date(2026, 11, 17))]
+
+
+async def test_r2_blacklake_spec_does_not_read_all_production(period_route):
+    ask_periods, reads = period_route
+    result, decisions = await ask_periods('规格1.5-2.5kg的产品产量', [], periodType='all',
+                                         unsupported_filter='1.5-2.5kg')
+    assert result['status'] == 'unavailable' and '1.5-2.5kg' in result['answer']
+    assert result['facts'] == result['selectedIds'] == result['recommendations'] == []
+    assert not reads and len(decisions) == 1
 
 
 OCTOBER = {'start': '2026-10-01', 'end': '2026-10-31', 'label': '10月'}
