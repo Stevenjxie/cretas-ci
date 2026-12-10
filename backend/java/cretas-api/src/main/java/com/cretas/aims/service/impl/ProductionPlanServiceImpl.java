@@ -9268,17 +9268,18 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         for (var entry : outputsByProduct.entrySet()) {
             ParsedProcessSheetRow output = entry.getValue().getFirst();
             String productId = entry.getKey();
-            // 只读本计划自己的池 (PLAN-ANCHOR-COLLISION-1202): 新锚用完整计划 id; 旧锚 (计划 id 前 8 位) 只有本厂
-            // 前 8 位只对应本计划时才认 —— 撞前缀的别的计划留下的「成本待补」池不能替本计划下判据。
-            String anchor = WipInventoryService.clerkSemiAnchor(planId, productId);
+            // 只按本计划归属的库存池判断成本待补。
+            String currentAnchor = WipInventoryService.clerkSemiAnchor(planId, productId);
             if (semiFinishedInventoryRepository == null || semiFinishedInventoryTransactionRepository == null) {
                 continue;
             }
-            // main 侧 (停产成本待补): 同一产品多行报工也认, 任一行记着锚即可; 本修复: 新锚没有行记着时,
-            // 才看旧 8 位锚, 且只在旧锚归属唯一 (按分界稳定) 属于本计划时认。
-            if (!anyStopOutputAnchor(entry.getValue(), sessions, anchor)) {
+            // 同一产品任一行记着当前锚即可；只有未记当前锚且旧锚归属唯一时才认旧锚。
+            final String anchor;
+            if (anyStopOutputAnchor(entry.getValue(), sessions, currentAnchor)) {
+                anchor = currentAnchor;
+            } else {
                 String legacy = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(planId, productId);
-                if (legacy.equals(anchor) || !anyStopOutputAnchor(entry.getValue(), sessions, legacy)
+                if (legacy.equals(currentAnchor) || !anyStopOutputAnchor(entry.getValue(), sessions, legacy)
                         || !com.cretas.aims.service.wip.ClerkSemiAnchors.legacyOwnedSolelyBy(
                                 productionPlanRepository, factoryId, planId)) {
                     continue;
