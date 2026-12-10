@@ -7,6 +7,7 @@ import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.enums.MaterialSupplyMode;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
+import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.event.SalesOrderFinanceApprovedEvent;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -17,6 +18,7 @@ import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.BatchConsumptionService;
 import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.QualityInspectionService;
+import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
 import com.cretas.aims.service.sales.SellableLineDomainResolver;
 import com.cretas.aims.service.sales.SellableLineDomainResolver.SellableDomain;
 import org.junit.jupiter.api.DisplayName;
@@ -29,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -107,6 +110,7 @@ class MaterialLineNotAProductionPlanContractTest {
     @Mock private SalesOrderRepository salesOrderRepository;
     @Mock private SellableLineDomainResolver sellableLineDomainResolver;
     @Mock private ProductionPlanService productionPlanService;
+    @Mock private AsyncTaskFailureLedger asyncTaskFailureLedger;
 
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
@@ -116,6 +120,7 @@ class MaterialLineNotAProductionPlanContractTest {
     private void givenApprovedOrderWithLines(LineItemMatch... lines) {
         SalesOrder order = new SalesOrder();
         order.setId(SO_ID);
+        order.setOrderNumber("SO-TEST-0001");
         order.setFactoryId(FACTORY);
         order.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
         order.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
@@ -169,6 +174,38 @@ class MaterialLineNotAProductionPlanContractTest {
     private void approve() {
         orchestrator.onSalesOrderFinanceApproved(
                 new SalesOrderFinanceApprovedEvent(this, FACTORY, SO_ID, 1309L));
+    }
+
+    @Test
+    void orderCartonWithoutPackagingCreatesDispatcherTaskWithBusinessLineIdentity() {
+        ReflectionTestUtils.setField(orchestrator, "asyncTaskFailureLedger", asyncTaskFailureLedger);
+        when(sellableLineDomainResolver.resolve(FACTORY, PRODUCT_ID)).thenReturn(SellableDomain.FINISHED_GOOD);
+        LineItemMatch line = shortLine(PRODUCT_ID, "黄油鸡礼盒");
+        line.setMatchingUnit("箱");
+        line.setSalesOrderItemId("812345");
+        givenApprovedOrderWithLines(line);
+        SalesOrder order = salesOrderRepository.findByIdAndFactoryIdForUpdate(SO_ID, FACTORY).orElseThrow();
+        SalesOrderItem item = new SalesOrderItem();
+        item.setId(812345L);
+        item.setProductName("黄油鸡礼盒");
+        item.setUnit("箱");
+        order.setItems(List.of(new SalesOrderItem(), item));
+        ProductType product = new ProductType();
+        product.setUnit("盒");
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_ID, FACTORY)).thenReturn(Optional.of(product));
+
+        approve();
+
+        verify(productionPlanRepository, never()).saveAndFlush(any());
+        ArgumentCaptor<String> task = ArgumentCaptor.forClass(String.class);
+        verify(batchConsumptionService).raiseUnitConfigurationAlert(
+                eq(FACTORY), org.mockito.ArgumentMatchers.isNull(), eq("黄油鸡礼盒"), task.capture());
+        assertThat(task.getValue()).contains("SO-TEST-0001", "第 2 行", "黄油鸡礼盒", "箱 转 盒", "包装快照")
+                .doesNotContain(SO_ID, PRODUCT_ID, "812345");
+        verify(asyncTaskFailureLedger).record(
+                eq(SupplyChainOrchestrator.class.getName() + ".createProductionPlanFromSO"), eq(FACTORY),
+                eq(SO_ID + ":812345"), any(com.cretas.aims.exception.BusinessException.class),
+                org.mockito.ArgumentMatchers.contains("箱规换算未配置"));
     }
 
     // ───────────────────────── 阳性对照 ─────────────────────────

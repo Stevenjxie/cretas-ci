@@ -144,6 +144,7 @@ class ProductionCompletedActorPropagationTest {
         @Mock private BatchConsumptionService batchConsumptionService;
         @Mock private ProductTypeRepository productTypeRepository;
         @Mock private WarehouseResolver warehouseResolver;
+        @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
         @Mock private FactorySettingsRepository factorySettingsRepository;
         @Mock private LinkArrayService linkArrayService;
 

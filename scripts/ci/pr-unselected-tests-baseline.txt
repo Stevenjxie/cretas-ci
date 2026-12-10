@@ -969,7 +969,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/orchestration/Proc
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/orchestration/ProductionCompletedActorPropagationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/orchestration/ProductionPlanTransferLifecycleListenerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/orchestration/ReverseTransferServiceTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/orchestration/SupplyChainOrchestratorP4UnitConversionTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/orchestration/SupplyChainOrchestratorRdTrialWarehouseTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/pricing/PricingEngineIntegrationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/pricing/impl/PricingEngineImplTest.java

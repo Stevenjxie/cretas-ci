@@ -63,6 +63,7 @@ class SupplyChainOrchestratorRdTrialWarehouseTest {
     @Mock private BatchConsumptionService batchConsumptionService;
     @Mock private ProductTypeRepository productTypeRepository;
     @Mock private WarehouseResolver warehouseResolver;
+    @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Mock private FactorySettingsRepository factorySettingsRepository;
 
     @InjectMocks

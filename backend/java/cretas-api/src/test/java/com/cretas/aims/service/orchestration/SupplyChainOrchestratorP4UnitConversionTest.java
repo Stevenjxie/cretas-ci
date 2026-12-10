@@ -6,10 +6,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
+import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.event.BatchCompletedEvent;
+import com.cretas.aims.event.ProductionCompletedEvent;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -32,6 +35,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.math.BigDecimal;
 import java.util.Optional;
@@ -39,6 +43,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -48,7 +56,7 @@ import static org.mockito.Mockito.when;
  * <ol>
  *   <li>kg 产出 + 产品 unit=盒 + gramsPerUnit 已配置 → 换算为盒入库</li>
  *   <li>盒 产出 + 产品 unit=盒 → 防双重换算, 原值入库</li>
- *   <li>kg 产出 + gramsPerUnit=null → 暂停自动入库并登记单位问题</li>
+ *   <li>kg 产出 + gramsPerUnit=null → 按原值入库并登记单位问题</li>
  *   <li>kg 产出 + 产品 unit≠盒 (如 kg 产品) → 不换算, 原值入库</li>
  * </ol>
  */
@@ -70,6 +78,8 @@ class SupplyChainOrchestratorP4UnitConversionTest {
     @Mock private WarehouseResolver warehouseResolver;
     @Mock private FactorySettingsRepository factorySettingsRepository;
     @Mock private AsyncTaskFailureLedger asyncTaskFailureLedger;
+    @Mock private PlatformTransactionManager transactionManager;
+    @Mock private com.cretas.aims.service.production.SecondaryPlanFeedService secondaryPlanFeedService;
 
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
@@ -80,6 +90,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         // @InjectMocks won't inject it — use ReflectionTestUtils
         ReflectionTestUtils.setField(orchestrator, "warehouseResolver", warehouseResolver);
         ReflectionTestUtils.setField(orchestrator, "asyncTaskFailureLedger", asyncTaskFailureLedger);
+        ReflectionTestUtils.setField(orchestrator, "secondaryPlanFeedService", secondaryPlanFeedService);
         // 纪律排查 A7: 这里测的是「不要求先结单」的工厂批次完工时自动建成品 / 结束计划, 显式配成开关关
             ReflectionTestUtils.setField(orchestrator, "disciplinePolicy", com.cretas.aims.service.discipline.DisciplineFixtures.policy(java.util.Map.of(
                 com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_COMPLETION_REQUIRE_SETTLEMENT, "0")));
@@ -90,6 +101,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
     private ProductionBatch makeBatch(long batchId, String productTypeId, BigDecimal goodQty, String unit) {
         ProductionBatch b = new ProductionBatch();
         b.setId(batchId);
+        b.setBatchNumber("QA-PB-" + batchId);
         b.setFactoryId("F006");
         b.setProductTypeId(productTypeId);
         b.setProductName("测试产品");
@@ -180,6 +192,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         org.mockito.Mockito.verify(batchConsumptionService).autoConsumeForBatch(
                 org.mockito.ArgumentMatchers.eq(batch), productionQuantity.capture());
         assertThat(productionQuantity.getValue()).isEqualByComparingTo("4500");
+        verify(batchConsumptionService, never()).raiseUnitConfigurationAlert(any(), any(), any(), any());
     }
 
     @Test
@@ -206,7 +219,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
     @ParameterizedTest
     @org.junit.jupiter.params.provider.NullAndEmptySource
     @ValueSource(strings = {"0", "-120"})
-    void kgToBoxWithoutPositiveGramsDoesNotEnterInventory(String grams) {
+    void kgToBoxWithoutPositiveGramsEntersInventoryInReportedUnit(String grams) {
         ProductionBatch batch = makeBatch(3L, "PT-001",
                 new BigDecimal("540"), "kg");
         ProductType pt = makeProductType("盒", grams == null || grams.isEmpty() ? null : new BigDecimal(grams));
@@ -215,7 +228,10 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         BatchCompletedEvent event = new BatchCompletedEvent(this, batch);
         orchestrator.onBatchCompleted(event);
 
-        org.mockito.Mockito.verify(finishedGoodsBatchRepository, org.mockito.Mockito.never()).save(any());
+        ArgumentCaptor<FinishedGoodsBatch> receipt = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        verify(finishedGoodsBatchRepository).save(receipt.capture());
+        assertThat(receipt.getValue().getUnit()).isEqualTo("kg");
+        assertThat(receipt.getValue().getProducedQuantity()).isEqualByComparingTo("540");
         org.mockito.Mockito.verify(batchConsumptionService, org.mockito.Mockito.never())
                 .autoConsumeForBatch(any(), any());
         org.mockito.Mockito.verify(batchConsumptionService, org.mockito.Mockito.never()).autoConsumeForBatch(any());
@@ -223,12 +239,89 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         org.mockito.Mockito.verify(batchConsumptionService).raiseAutoConsumeAlert(
                 org.mockito.ArgumentMatchers.eq(batch), org.mockito.ArgumentMatchers.eq("CRITICAL"), alert.capture());
         assertThat(alert.getValue()).contains("未配置").doesNotContain("PT-001");
+        verify(batchConsumptionService).raiseUnitConfigurationAlert(
+                eq("F006"), eq(3L), eq("测试产品"), alert.capture());
+        assertThat(alert.getValue()).contains("QA-PB-3", "540 kg", "已按报工原值", "克重未配置")
+                .doesNotContain("PT-001");
         ArgumentCaptor<Throwable> failure = ArgumentCaptor.forClass(Throwable.class);
         org.mockito.Mockito.verify(asyncTaskFailureLedger).record(
-                org.mockito.ArgumentMatchers.eq(SupplyChainOrchestrator.class.getName() + ".onBatchCompleted"),
+                org.mockito.ArgumentMatchers.eq(SupplyChainOrchestrator.class.getName() + ".receiveFinishedGoods"),
                 org.mockito.ArgumentMatchers.eq("F006"), org.mockito.ArgumentMatchers.eq("3"),
                 failure.capture(), anyString());
         assertThat(failure.getValue()).hasMessageContaining("未配置").hasMessageNotContaining("PT-001");
+    }
+
+    @Test
+    void missingGramsSkipsOnlyPlanOutputAndStillCompletesSecondaryPlan() {
+        ProductionBatch batch = makeBatch(5L, "PT-001", new BigDecimal("540"), "kg");
+        batch.setSupervisorId(7L);
+        stubCommon(batch, makeProductType("盒", null));
+        ProductionPlan plan = stubPlan(batch, "盒");
+        plan.setPlanSourceType("SECONDARY");
+        plan.setSecondarySourceWipId(15L);
+
+        orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
+
+        assertThat(plan.getActualQuantity()).isEqualByComparingTo("22");
+        assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
+        assertThat(plan.getEndTime()).isNotNull();
+        verify(productionPlanRepository).save(plan);
+        verify(secondaryPlanFeedService).closeHold("F006", plan, 7L);
+        verify(applicationEventPublisher).publishEvent(any(ProductionCompletedEvent.class));
+        verify(asyncTaskFailureLedger).record(
+                eq(SupplyChainOrchestrator.class.getName() + ".accumulatePlanOutput"),
+                eq("F006"), eq("5"), any(com.cretas.aims.exception.BusinessException.class), anyString());
+        verify(batchConsumptionService).raiseUnitConfigurationAlert(eq("F006"), eq(5L), eq("测试产品"),
+                argThat(description -> description != null && description.contains("QA-PP-1")
+                        && description.contains("克重未配置")));
+    }
+
+    @Test
+    void finishedGoodsWriteFailureDoesNotBlockSameUnitPlanProgress() {
+        ProductionBatch batch = makeBatch(6L, "PT-001", new BigDecimal("540"), "kg");
+        stubCommon(batch, makeProductType("盒", null));
+        ProductionPlan plan = stubPlan(batch, "kg");
+        when(finishedGoodsBatchRepository.save(any(FinishedGoodsBatch.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("receipt failed"));
+
+        orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
+
+        assertThat(plan.getActualQuantity()).isEqualByComparingTo("562");
+        assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
+        verify(applicationEventPublisher).publishEvent(any(ProductionCompletedEvent.class));
+        verify(batchConsumptionService, never()).raiseUnitConfigurationAlert(any(), any(), any(), any());
+    }
+
+    @Test
+    void remainingBatchKeepsPlanOpenWhenConversionIsUnavailable() {
+        ProductionBatch batch = makeBatch(7L, "PT-001", new BigDecimal("540"), "kg");
+        stubCommon(batch, makeProductType("盒", null));
+        ProductionPlan plan = stubPlan(batch, "盒");
+        when(productionBatchRepository.countByProductionPlanIdAndStatusNot(
+                plan.getId(), ProductionBatchStatus.COMPLETED)).thenReturn(1L);
+
+        orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
+
+        assertThat(plan.getActualQuantity()).isEqualByComparingTo("22");
+        assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.IN_PROGRESS);
+        assertThat(plan.getEndTime()).isNull();
+        verify(applicationEventPublisher, never()).publishEvent(any(ProductionCompletedEvent.class));
+    }
+
+    private ProductionPlan stubPlan(ProductionBatch batch, String unit) {
+        ProductionPlan plan = new ProductionPlan();
+        plan.setId("PLAN-INTERNAL");
+        plan.setFactoryId("F006");
+        plan.setPlanNumber("QA-PP-1");
+        plan.setStatus(ProductionPlanStatus.IN_PROGRESS);
+        plan.setActualQuantity(new BigDecimal("22"));
+        plan.setPlannedUnit(unit);
+        batch.setProductionPlanId(plan.getId());
+        when(productionPlanRepository.lockStatusForUpdate(plan.getId(), "F006"))
+                .thenReturn(Optional.of(ProductionPlanStatus.IN_PROGRESS.name()));
+        when(productionPlanRepository.findByIdAndFactoryId(plan.getId(), "F006"))
+                .thenReturn(Optional.of(plan));
+        return plan;
     }
 
     @Test

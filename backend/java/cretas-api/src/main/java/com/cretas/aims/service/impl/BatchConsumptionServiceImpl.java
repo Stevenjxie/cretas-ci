@@ -258,17 +258,34 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void raiseAutoConsumeAlert(ProductionBatch batch, String level, String description) {
+        saveProductionAlert(batch.getFactoryId(), batch.getId(), null, ALERT_AUTO_CONSUME,
+                "auto_bom_consumption", level, description);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void raiseUnitConfigurationAlert(String factoryId, Long batchId, String productName, String description) {
+        String alertType = batchId == null
+                ? com.cretas.aims.event.ProductionAlertEvent.ORDER_UNIT_CONFIGURATION
+                : com.cretas.aims.event.ProductionAlertEvent.BATCH_UNIT_CONFIGURATION;
+        saveProductionAlert(factoryId, batchId, productName, alertType,
+                "supply_chain_unit", "CRITICAL", description);
+    }
+
+    private void saveProductionAlert(String factoryId, Long batchId, String productName, String alertType,
+                                     String metricName, String level, String description) {
         if (productionAlertRepository == null) {
-            throw new IllegalStateException("生产告警仓储未注入, 自动扣料待办挂不上 (排查 A9)");
+            throw new IllegalStateException("生产告警仓储未注入，待办无法创建");
         }
         com.cretas.aims.entity.ProductionAlert saved = productionAlertRepository.save(
                 com.cretas.aims.entity.ProductionAlert.builder()
-                        .factoryId(batch.getFactoryId())
-                        .alertType(ALERT_AUTO_CONSUME)
+                        .factoryId(factoryId)
+                        .alertType(alertType)
                         .level(level)
                         .status("ACTIVE")
-                        .metricName("auto_bom_consumption")
-                        .batchId(batch.getId())
+                        .metricName(metricName)
+                        .batchId(batchId)
+                        .productName(productName)
                         .description(description)
                         .build());
         if (alertEventPublisher != null) {

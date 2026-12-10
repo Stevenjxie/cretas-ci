@@ -54,6 +54,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
     @Mock private BatchConsumptionService batchConsumptionService;
     @Mock private ProductTypeRepository productTypeRepository;
     @Mock private WarehouseResolver warehouseResolver;
+    @Mock private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
