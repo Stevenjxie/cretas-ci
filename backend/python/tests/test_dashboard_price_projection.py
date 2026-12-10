@@ -339,10 +339,17 @@ async def test_platform_customer_dashboard_gold_amounts_are_scoped_and_cache_sep
         return {"total_revenue": 7833.47, "avg_bill_value": 9.67, "bill_count": 810, "store_count": 3,
                 "top_stores": [{"store_name": "Fixture store", "revenue": 2612.15}]}
 
+    async def daily_trend(*_args, **_kwargs):
+        return {"points": [{"date": "2026-11-01", "revenue": 16.25}, {"date": "2026-11-02", "revenue": 27.50}]}
+
+    async def top_products(*_args, **_kwargs):
+        return {"top_products": [{"product_name": "Fixture A", "revenue": 12.75},
+                                 {"product_name": "Fixture B", "revenue": 9.50}]}
+
     monkeypatch.setattr(gold_reads, "_get_cache", lambda _pool: Cache())
     monkeypatch.setattr(gold_reads, "finance_summary", finance_summary)
-    monkeypatch.setattr(gold_reads, "daily_trend", finance_summary)
-    monkeypatch.setattr(gold_reads, "top_products", finance_summary)
+    monkeypatch.setattr(gold_reads, "daily_trend", daily_trend)
+    monkeypatch.setattr(gold_reads, "top_products", top_products)
     _, path, dates = GOLD_ROUTES[0]
     ordinary = {**SERVICE, "X-User-Role": "super_admin"}
     dashboard = {**ordinary, "X-SmartBI-Platform-Dashboard": "true"}
@@ -356,9 +363,26 @@ async def test_platform_customer_dashboard_gold_amounts_are_scoped_and_cache_sep
         assert data["top_stores"][0]["revenue"] == (2612.15 if visible else None)
     assert len(rows) == 2
 
-    for endpoint in ("daily-trend", "top-products"):
-        response = await client.get(f"/api/smartbi/gold/{endpoint}", params=dates, headers=dashboard)
-        assert response.status_code == 200 and response.json()["total_revenue"] == 7833.47
+    for endpoint, key, expected in (
+        ("daily-trend", "points", [16.25, 27.50]),
+        ("top-products", "top_products", [12.75, 9.50]),
+    ):
+        chart = f"/api/smartbi/gold/{endpoint}"
+        for auth, revenues in ((dashboard, expected), (ordinary, [None, None]), (dashboard, expected)):
+            response = await client.get(chart, params=dates, headers=auth)
+            assert response.status_code == 200, response.text
+            assert [row["revenue"] for row in response.json()[key]] == revenues
+
+        marker = {"X-SmartBI-Platform-Dashboard": "true"}
+        for forged in (marker, {**marker, "X-Internal-Secret": "invalid"}):
+            response = await client.get(chart, params=dates, headers=forged)
+            assert response.status_code == 401, response.text
+            response = await client.get(chart, params=dates, headers={**headers(role=ROLE), **forged})
+            assert response.status_code == 200, response.text
+            data = response.json()
+            assert data["amountsHidden"] is True
+            assert all(row.get("revenue") is None for row in data.get(key, []))
+            assert all(str(amount) not in json.dumps(data.get(key)) for amount in expected)
 
     response = await client.get(path, params=dates, headers={
         **headers(role=ROLE), "X-SmartBI-Platform-Dashboard": "true",
