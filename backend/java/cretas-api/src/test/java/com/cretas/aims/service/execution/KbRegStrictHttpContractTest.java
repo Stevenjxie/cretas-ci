@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -193,7 +194,7 @@ class KbRegStrictHttpContractTest {
             boolean conflict = scenario.startsWith("conflict_");
             boolean confirmation = scenario.equals("confirmation") || scenario.equals("abstain_confirmation") || conflict;
             boolean rejected = scenario.equals("rejected") || scenario.equals("abstain_rejected");
-            h.recognizerAnswers(IntentMatchResult.builder().userInput(input)
+            var recognition = IntentMatchResult.builder().userInput(input)
                     .matchMethod(rejected ? IntentMatchResult.MatchMethod.REJECTED : IntentMatchResult.MatchMethod.NONE)
                     .confidence(scenario.equals("abstain_read") || scenario.equals("abstain_write") ? 0.9 : 0.0)
                     .bestMatch(scenario.equals("abstain_read") ? h.readIntent : scenario.equals("abstain_write") ? h.writeIntent : null)
@@ -204,8 +205,22 @@ class KbRegStrictHttpContractTest {
                     .timingMs(conflict ? Map.of("purposeConfirmationOnly", 1L, "kbClarificationNoneWinner", 1L)
                             : !abstainCase ? Map.of("requestPurposeConsultation", 1L)
                             : !scenario.equals("abstain_cancel") && !scenario.equals("abstain_unavailable")
-                            ? Map.of("decisionNone", 1L, "decisionModelAbstained", 1L) : Map.of("decisionNone", 1L)).build());
+                            ? Map.of("decisionNone", 1L, "decisionModelAbstained", 1L) : Map.of("decisionNone", 1L));
+            if (notice) {
+                recognition.topCandidates(List.of(IntentMatchResult.CandidateIntent.builder()
+                        .intentCode(h.readIntent.getIntentCode()).confidence(0.6).build()));
+                when(h.permissionGate.check(any(), eq(1707L), eq(role)))
+                        .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+            }
+            h.recognizerAnswers(recognition.build());
             var facade = h.facade();
+            if (notice) {
+                var writeGuard = new com.cretas.aims.ai.tool.WriteGuardService();
+                var modeFilter = new com.cretas.aims.service.intent.IntentAccessModeFilter(
+                        h.configService, writeGuard, h.toolRegistry);
+                ReflectionTestUtils.setField(h.sse, "clarificationCandidateService",
+                        new ClarificationCandidateService(h.configService, h.permissionGate, modeFilter, writeGuard));
+            }
             ReflectionTestUtils.setField(h.sse, "askChartClient", generalAnalysisClient);
             if (scenario.matches("gb_hit|law_hit|analysis_hit|standard_nohit|refused")) {
                 var rag = new com.cretas.aims.service.impl.AgenticRAGRouterServiceImpl();
@@ -289,7 +304,10 @@ class KbRegStrictHttpContractTest {
                     assertThat(response.path("kbOutcome").asText()).isEqualTo("cannot_confirm");
                     assertThat(response.path("message").asText()).startsWith(KB_NOTICE);
                     assertThat(response.path("formattedText").asText()).isEqualTo(response.path("message").asText());
-                    assertThat(response.path("suggestedActions").isEmpty()).isFalse();
+                    assertThat(response.path("suggestedActions").get(0).path("actionCode").asText())
+                            .isEqualTo("SELECT_INTENT");
+                    assertThat(response.path("suggestedActions").get(0).path("actionName").asText())
+                            .isEqualTo(h.readIntent.getIntentName());
                 } else {
                     assertThat(response.has("kbOutcome")).isFalse();
                     if (!scenario.equals("notice_hit")) {
@@ -300,8 +318,10 @@ class KbRegStrictHttpContractTest {
             }
             if (conflict) {
                 if (scenario.equals("conflict_hit")) assertThat(output).contains("法规答案", "42108", "kb-answer");
-                else if (scenario.equals("conflict_insufficient")) assertThat(output).contains("NEED_CLARIFICATION", "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：");
-                else assertThat(output).contains("NEED_CLARIFICATION").doesNotContain("法规答案", "知识库中没有找到这个问题的确切依据");
+                else if (scenario.equals("conflict_insufficient")) assertThat(output)
+                        .contains("NEED_CLARIFICATION", KB_NOTICE, "\"kbOutcome\":\"cannot_confirm\"");
+                else assertThat(output).contains("NEED_CLARIFICATION")
+                        .doesNotContain("法规答案", "知识库中没有找到这个问题的确切依据", "\"kbOutcome\"");
                 assertThat(kbCalls.get()).isEqualTo(1);
                 assertThat(legacyCalls.get()).isZero();
                 assertThat(miniCalls.get()).isZero();
@@ -310,8 +330,10 @@ class KbRegStrictHttpContractTest {
                 return;
             }
             if (abstainCase) {
+                boolean executeNotice = !stream && scenario.equals("abstain_insufficient");
                 if (scenario.equals("abstain_hit")) assertThat(output).contains("法规答案", "42108");
                 else if (scenario.equals("abstain_cancel")) assertThat(output).contains("好的，这件事先不办了");
+                else if (executeNotice) assertThat(output).contains(KB_NOTICE, "\"kbOutcome\":\"cannot_confirm\"");
                 else if (!scenario.equals("abstain_read") && !scenario.equals("abstain_write")) assertThat(output).contains(NONE);
                 if (scenario.matches("abstain_nohit|abstain_insufficient|abstain_failure|abstain_refused|abstain_route_off|abstain_unavailable|abstain_off|abstain_shadow|abstain_confirmation|abstain_rejected")) {
                     com.fasterxml.jackson.databind.JsonNode response;
@@ -322,7 +344,12 @@ class KbRegStrictHttpContractTest {
                     } else {
                         response = mapper.readTree(output).path("data");
                     }
-                    assertThat(response.path("message").asText()).isEqualTo(NONE);
+                    if (executeNotice) {
+                        assertThat(response.path("message").asText()).startsWith(KB_NOTICE);
+                    } else {
+                        assertThat(response.path("message").asText()).isEqualTo(NONE);
+                        assertThat(response.has("kbOutcome")).isFalse();
+                    }
                 }
                 if (scenario.equals("abstain_shadow")) {
                     verify(kb, timeout(3000).times(1)).shadow(anyString(), anyString(), anyLong(), anyString(), anyString(), anyString());

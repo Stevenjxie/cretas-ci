@@ -914,18 +914,8 @@ public class SseStreamingService {
                                     userInput, matchResult.getQuestionType(), startTime, new boolean[]{false}, false, true, kbCannotConfirm)) {
                         return;
                     }
-                    IntentExecuteResponse clarification = buildClarificationResponseForStream(
-                            matchResult, factoryId, userId, userRole, request.getMode());
-                    if (kbClarificationNoticeEnabled && kbCannotConfirm[0]) {
-                        String message = "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：\n" + clarification.getMessage();
-                        clarification.setMessage(message);
-                        clarification.setFormattedText(message);
-                    }
-                    if (trustedFactoryActor) {
-                        clarification = ClarificationCandidateService.attachChoiceSession(
-                                conversationService, clarification, factoryId, userId, userInput);
-                    }
-                    streamTerminalResponse(emitter, clarification, startTime);
+                    streamClarification(emitter, matchResult, factoryId, userId, userRole, request.getMode(),
+                            userInput, trustedFactoryActor, kbCannotConfirm[0], startTime);
                 } else {
                     boolean[] kbAttempted = {false};
                     if (matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
@@ -959,9 +949,18 @@ public class SseStreamingService {
                         if (abstained && !"off".equalsIgnoreCase(kbAbstain) && kbAnswerPath != null && !kbAttempted[0]) {
                             String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
                             var mode = kbAnswerPath.mode(factoryId, entry);
+                            boolean[] kbCannotConfirm = {false};
                             if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON
                                     && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
-                                            userInput, matchResult.getQuestionType(), startTime, kbAttempted, true, true)) return;
+                                            userInput, matchResult.getQuestionType(), startTime, kbAttempted, true, true,
+                                            kbCannotConfirm)) return;
+                            // The JSON client can otherwise send this unresolved turn to general analysis.
+                            if (emitter instanceof StreamTurnCollector.CollectingEmitter
+                                    && kbClarificationNoticeEnabled && kbCannotConfirm[0]) {
+                                streamClarification(emitter, matchResult, factoryId, userId, userRole, request.getMode(),
+                                        userInput, trustedFactoryActor, true, startTime);
+                                return;
+                            }
                             if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
                                 var redacted = llmEgressGuard.texts(KB_EGRESS_SITE, factoryId, userInput);
                                 if (!redacted.refused()) kbAnswerPath.shadow(factoryId, entry, userId, userRole,
@@ -3068,6 +3067,25 @@ public class SseStreamingService {
                 .formattedText(message)
                 .executedAt(LocalDateTime.now())
                 .build();
+    }
+
+    private void streamClarification(
+            SseEmitter emitter, IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
+            String mode, String userInput, boolean trustedFactoryActor, boolean kbCannotConfirm, long startTime)
+            throws IOException {
+        IntentExecuteResponse clarification = buildClarificationResponseForStream(
+                matchResult, factoryId, userId, userRole, mode);
+        if (kbClarificationNoticeEnabled && kbCannotConfirm) {
+            String message = "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：\n" + clarification.getMessage();
+            clarification.setMessage(message);
+            clarification.setFormattedText(message);
+            clarification.setKbOutcome("cannot_confirm");
+        }
+        if (trustedFactoryActor) {
+            clarification = ClarificationCandidateService.attachChoiceSession(
+                    conversationService, clarification, factoryId, userId, userInput);
+        }
+        streamTerminalResponse(emitter, clarification, startTime);
     }
 
     private IntentExecuteResponse buildClarificationResponseForStream(
