@@ -395,6 +395,10 @@ async function handleLogout() {
   .header-right .header-action {
     padding: 5px;
   }
+  .header-right :deep(.el-badge__content.is-fixed) {
+    // Keep wide unread counts anchored to the bell when it ends a flex row.
+    transform: translate(50%, -50%);
+  }
   .user-detail {
     display: none !important;
   }
