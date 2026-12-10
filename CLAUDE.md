@@ -17,10 +17,10 @@ This file provides guidance to Claude Code when working with this repository.
 | Service | Port | URL |
 |---------|------|-----|
 | React Native | 3010 | `http://localhost:3010` |
-| Cretas 后端 (Java) | 10010 / 10020 | prod 蓝绿双槽交替 active；哪槽在跑只看 47 网关 `/www/server/panel/vhost/nginx/_upstream_cretas.conf`，不要写死 10010（139 已于 2026-11-12 停用，网关与 web-admin 都在 47） |
+| Cretas 后端 (Java) | 10010 / 10020 | prod 蓝绿双槽交替 active；哪槽在跑只看 47 网关 `_upstream_cretas.conf`，不要写死 10010 |
 | Python 服务 | 8083 | `http://localhost:8083` |
 | Embedding 服务 | 9090 | gRPC |
-| Mall 后端 | — | 已停用：2026-07-26 起 Java 已停，centerapi 返回 410，47:8080 无服务（139 已停用）；匿名路由和 Druid 修好前不得重启 |
+| Mall 后端 | — | 已停用：2026-07-26 起 Java 已停，centerapi 返回 410，47:8080 无服务；匿名路由和 Druid 修好前不得重启 |
 | PostgreSQL | 5432 | `localhost:5432` |
 | Redis | 6379 | `localhost:6379` |
 | FRP | 7501 | 内网穿透 |
