@@ -185,6 +185,52 @@ public class CreateProductionPlanRequest {
     @Schema(description = "产出库存归属。客户订单由服务端派生；SAFETY_STOCK 库存生产可显式选择 COMPANY_OWNED/CUSTOMER_OWNED")
     private InventoryOwnership outputOwnership;
 
+    // Updates distinguish omitted ownership fields from an explicit request to clear them.
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    @lombok.EqualsAndHashCode.Exclude
+    @lombok.ToString.Exclude
+    private boolean customerIdExplicit;
+
+    public void setCustomerId(String customerId) {
+        this.customerId = customerId;
+        this.customerIdExplicit = true;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    @lombok.EqualsAndHashCode.Exclude
+    @lombok.ToString.Exclude
+    private boolean processingModeExplicit;
+
+    public void setProcessingMode(SalesProcessingMode processingMode) {
+        this.processingMode = processingMode;
+        this.processingModeExplicit = true;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    @lombok.EqualsAndHashCode.Exclude
+    @lombok.ToString.Exclude
+    private boolean materialSupplyModeExplicit;
+
+    public void setMaterialSupplyMode(MaterialSupplyMode materialSupplyMode) {
+        this.materialSupplyMode = materialSupplyMode;
+        this.materialSupplyModeExplicit = true;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @lombok.Setter(lombok.AccessLevel.NONE)
+    @lombok.EqualsAndHashCode.Exclude
+    @lombok.ToString.Exclude
+    private boolean outputOwnershipExplicit;
+
+    public void setOutputOwnership(InventoryOwnership outputOwnership) {
+        this.outputOwnership = outputOwnership;
+        this.outputOwnershipExplicit = true;
+    }
+
     @Schema(description = "客户名称")
     @Size(max = 100, message = "客户名称不能超过100个字符")
     private String sourceCustomerName;

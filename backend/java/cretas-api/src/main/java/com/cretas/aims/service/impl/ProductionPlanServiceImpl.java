@@ -2328,6 +2328,14 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
     }
 
+    private void rejectUpdateOfNonEditablePlan(ProductionPlan plan, CreateProductionPlanRequest request) {
+        if ((plan.getStatus() != ProductionPlanStatus.PENDING && plan.getStatus() != ProductionPlanStatus.PREPARED)
+                || Boolean.TRUE.equals(plan.getIsLocked())) {
+            assertLinkedOwnershipUnchanged(plan, request, sourceOrderIdsOf(plan));
+            assertPlanEditable(plan);
+        }
+    }
+
     /**
      * B188 改计划: 先按 id 顺序锁住「计划现在挂着的」和「请求要挂上的」全部销售单, 再锁计划行并从库里重读。
      * 顺序 销售单 → 生产计划, 与取消销售单 ({@code ApprovedSalesOrderCancellation}: 先锁销售单再锁 / 取消计划) 一致。
@@ -2349,7 +2357,6 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             throw new BusinessException(403, "无权操作该生产计划")
                     .withHint("当前生产计划不属于该工厂, 无法操作");
         }
-        assertPlanEditable(plan);
         if (!ids.containsAll(sourceOrderIdsOf(plan))) {
             // 等锁期间计划被改挂到一张这次没锁的销售单: 不带着不完整的锁往下写
             throw planSourceOrdersChanged();
@@ -2418,6 +2425,36 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 || plan.getProcessingMode() != request.getProcessingMode()
                 || plan.getMaterialSupplyMode() != request.getMaterialSupplyMode()
                 || plan.getOutputOwnership() != request.getOutputOwnership();
+    }
+
+    private static BusinessException linkedOwnershipSnapshotLocked() {
+        return new BusinessException(409, ErrorMessages.text("productionPlan.linkedOwnershipSnapshotLocked"))
+                .withCode("PLAN_OWNERSHIP_SNAPSHOT_LOCKED")
+                .withHint(ErrorMessages.text("productionPlan.linkedOwnershipSnapshotLockedHint"))
+                .withHintTarget("sourceType");
+    }
+
+    private void assertLinkedOwnershipUnchanged(ProductionPlan plan, CreateProductionPlanRequest request,
+                                               java.util.Set<String> linkedBefore) {
+        if (linkedBefore.isEmpty()) {
+            return;
+        }
+        // Same-contract consolidation may add orders, but cannot replace or remove existing sources.
+        if ((request.isSourceTypeExplicit() && request.getSourceType() != null
+                    && request.getSourceType() != plan.getSourceType())
+                || (request.getSourceOrderId() != null
+                    && !Objects.equals(request.getSourceOrderId(), plan.getSourceOrderId()))
+                || (request.getSourceOrderItemId() != null
+                    && !Objects.equals(request.getSourceOrderItemId(), plan.getSourceOrderItemId()))
+                || (request.getSourceOrderIds() != null && !sourceOrderIdsOf(
+                    plan.getSourceOrderId(), request.getSourceOrderIds(), plan.getSourceOrderItemId())
+                    .containsAll(linkedBefore))
+                || (request.isCustomerIdExplicit() && !Objects.equals(plan.getCustomerId(), request.getCustomerId()))
+                || (request.isProcessingModeExplicit() && plan.getProcessingMode() != request.getProcessingMode())
+                || (request.isMaterialSupplyModeExplicit() && plan.getMaterialSupplyMode() != request.getMaterialSupplyMode())
+                || (request.isOutputOwnershipExplicit() && plan.getOutputOwnership() != request.getOutputOwnership())) {
+            throw linkedOwnershipSnapshotLocked();
+        }
     }
 
     private void assertOwnershipSnapshotEditable(String factoryId, ProductionPlan plan) {
@@ -3384,14 +3421,23 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHint("当前生产计划不属于该工厂, 无法操作");
         }
 
-        // 拿锁前先按读到的状态拦一次 (不为注定失败的请求去排销售单的锁); 锁后还会按库里的真值再拦一次
-        assertPlanEditable(plan);
+        // Avoid queuing for order locks when the current status already precludes the update.
+        rejectUpdateOfNonEditablePlan(plan, request);
 
         // B188: 销售单 (旧 + 新, 按 id) → 计划行, 锁后重读计划
         java.util.Map<String, String> lockedOrderStatuses = lockSalesOrdersThenPlanForUpdate(factoryId, plan, request);
         java.util.Set<String> linkedBefore = sourceOrderIdsOf(plan);
         boolean sourceChanged = planSourceChanged(plan, request);
+        assertLinkedOwnershipUnchanged(plan, request, linkedBefore);
+        assertPlanEditable(plan);
+        boolean updateOwnershipSnapshot = false;
         if (sourceChanged) {
+            boolean stockPlan = plan.getSourceType() == PlanSourceType.MANUAL
+                    || plan.getSourceType() == PlanSourceType.SAFETY_STOCK;
+            if (stockPlan && linkedBefore.isEmpty() && request.getSourceType() != PlanSourceType.CUSTOMER_ORDER
+                    && !lockedOrderStatuses.isEmpty()) {
+                throw linkedOwnershipSnapshotLocked();
+            }
             if (request.getSourceType() == PlanSourceType.CUSTOMER_ORDER
                     && isBlank(request.getSourceOrderItemId())
                     && !isBlank(request.getSourceOrderId())
@@ -3401,11 +3447,21 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             validateAndEnrichSalesOrderSource(factoryId, request);
             retainSourceOrdersOnUpdate(plan, request);
             boolean ownershipChanged = ownershipSnapshotChanged(plan, request);
-            if (ownershipChanged) {
+            if (request.getSourceType() == PlanSourceType.CUSTOMER_ORDER) {
+                assertLinkedOwnershipUnchanged(plan, request, linkedBefore);
+                if (stockPlan && ownershipChanged && request.getProcessingMode() == SalesProcessingMode.TOLL_PROCESSING) {
+                    throw linkedOwnershipSnapshotLocked();
+                }
+            }
+            updateOwnershipSnapshot = linkedBefore.isEmpty();
+            if (updateOwnershipSnapshot && ownershipChanged) {
                 assertOwnershipSnapshotEditable(factoryId, plan);
             }
-            assertAssignedBatchesMatchNewOwnership(plan, request);
-            assertUpdatedSourceOrdersLive(factoryId, plan, linkedBefore, request, lockedOrderStatuses, ownershipChanged);
+            if (updateOwnershipSnapshot) {
+                assertAssignedBatchesMatchNewOwnership(plan, request);
+            }
+            assertUpdatedSourceOrdersLive(factoryId, plan, linkedBefore, request, lockedOrderStatuses,
+                    updateOwnershipSnapshot && ownershipChanged);
         }
 
         boolean productChanged = request.getProductTypeId() != null
@@ -3427,7 +3483,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
 
         // 更新计划信息
-        productionPlanMapper.updateEntity(plan, request, sourceChanged);
+        productionPlanMapper.updateEntity(plan, request, sourceChanged, updateOwnershipSnapshot);
         if (updatedAuthority != null) applyPlanUnitAuthority(plan, updatedAuthority);
         plan = productionPlanRepository.save(plan);
 

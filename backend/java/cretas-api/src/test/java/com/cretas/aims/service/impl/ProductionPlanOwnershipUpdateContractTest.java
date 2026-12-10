@@ -92,18 +92,17 @@ class ProductionPlanOwnershipUpdateContractTest {
     }
 
     @Test
-    void manualPlanCanTakeOwnershipFromACustomerOrderBeforeProduction() {
+    void manualPlanCannotTakeTollOwnershipFromACustomerOrderBeforeProduction() {
         ProductionPlan plan = plan(PlanSourceType.MANUAL);
-        service.updateProductionPlan(FACTORY, PLAN, customerOrder(MaterialSupplyMode.CUSTOMER_SUPPLIED));
+        assertOwnershipLocked(customerOrder(MaterialSupplyMode.CUSTOMER_SUPPLIED));
 
-        assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
-        assertThat(plan.getSourceOrderId()).isEqualTo(ORDER);
-        assertThat(plan.getSourceOrderIds()).containsExactly(ORDER);
-        assertTollSnapshot(plan, MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.MANUAL);
+        assertThat(plan.getSourceOrderId()).isNull();
+        assertThat(plan.getOutputOwnership()).isEqualTo(InventoryOwnership.COMPANY_OWNED);
     }
 
     @Test
-    void manualConversionClearsTheCustomerOwnershipSnapshot() {
+    void onlyAnUnlinkedLegacyPlanCanConvertToManualAndClearItsCustomerOwnership() {
         ProductionPlan plan = plan(PlanSourceType.CUSTOMER_ORDER);
         CreateProductionPlanRequest request = manualRequest();
         request.setCustomerId("C-NEW");
@@ -182,16 +181,17 @@ class ProductionPlanOwnershipUpdateContractTest {
     }
 
     @Test
-    void anUpdateThatOmitsSourceDoesNotAcceptSnapshotFields() {
+    void anUpdateThatOmitsSourceCannotRequestADifferentLinkedSnapshot() {
         ProductionPlan plan = plan(PlanSourceType.CUSTOMER_ORDER);
+        plan.setSourceOrderId(ORDER);
         CreateProductionPlanRequest request = new CreateProductionPlanRequest();
         request.setCustomerId("C-NEW");
         request.setPlannedQuantity(BigDecimal.TEN);
-        service.updateProductionPlan(FACTORY, PLAN, request);
+        assertOwnershipLocked(request);
 
         assertThat(plan.getCustomerId()).isEqualTo("C-OLD");
         assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
-        assertThat(plan.getPlannedQuantity()).isEqualByComparingTo(BigDecimal.TEN);
+        assertThat(plan.getPlannedQuantity()).isEqualByComparingTo("100");
     }
 
     @ParameterizedTest
