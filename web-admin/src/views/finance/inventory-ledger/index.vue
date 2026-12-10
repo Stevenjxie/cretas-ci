@@ -168,8 +168,10 @@ function fmtPrice(v: number | null): string {
 }
 
 const isMasked = (v: number | null | undefined) => v === null || v === undefined;
-const AMT_TIP = '需要财务权限查看金额';
-const PRICE_TIP = '需要财务权限查看单价';
+const amountTip = computed(() => loadedWarehouse.value && canViewPrice.value
+  ? '当前仓库暂无可核算的金额' : '需要财务权限查看金额');
+const priceTip = computed(() => loadedWarehouse.value && canViewPrice.value
+  ? '当前仓库暂无可核算的单价' : '需要财务权限查看单价');
 
 // ============================================================
 // Data load
@@ -362,6 +364,7 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
       <UAlert v-if="warehouseLoadError" color="warning" variant="soft" class="mx-5 mb-3"
         title="仓库选项加载失败，仍可查询全厂台账" />
       <p v-if="loadedWarehouse && staleDays !== undefined" class="muted mx-5 mb-3">
+        分仓期初按本仓批次和流水回推。与全厂月结快照可能有差额。
         呆滞按当前库存判断。可用量大于 0 且最近有效出库距今至少 {{ staleDays }} 天时标记。
         补货量为安全库存减可用量及已发往本仓的未收调拨量，结果大于 0 时才建议补货。
       </p>
@@ -382,7 +385,7 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
           </template>
           <template v-for="k in AMT_KEYS" :key="k" #[`${k}-cell`]="{ row }">
             <!-- 遮蔽 (null) 只显示「—」+ 原生 title; 真实 0 金额显示 0.00。UTooltip 需全局 UApp, 暂用 title -->
-            <span v-if="isMasked(row.original[k])" class="num masked" :title="AMT_TIP" data-testid="ledger-masked">{{ fmtAmt(row.original[k]) }}</span>
+            <span v-if="isMasked(row.original[k])" class="num masked" :title="amountTip" data-testid="ledger-masked">{{ fmtAmt(row.original[k]) }}</span>
             <span v-else class="num" :class="{ 'text-danger': k === 'adjustAmount' && (row.original.adjustAmount ?? 0) < 0 }">{{ fmtAmt(row.original[k]) }}</span>
           </template>
           <template #stale-cell="{ row }">
@@ -401,7 +404,7 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
             </template>
           </template>
           <template #movingAvgUnitPrice-cell="{ row }">
-            <span v-if="isMasked(row.original.movingAvgUnitPrice)" class="num masked" :title="PRICE_TIP" data-testid="ledger-masked">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
+            <span v-if="isMasked(row.original.movingAvgUnitPrice)" class="num masked" :title="priceTip" data-testid="ledger-masked">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
             <span v-else class="num">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
           </template>
         </UTable>
