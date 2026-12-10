@@ -1566,14 +1566,17 @@ public class ArApServiceImpl implements ArApService {
         // 获取所有挂账交易（未完全冲销的）
         List<ArApTransaction> invoices;
         var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
-        List<Long> owners = decision.requireOwners(factoryId);
-        if (!decision.wholeFactory() && owners.isEmpty()) return List.of();
+        // B646/B647: a rows-only reader (platform actor) gets the factory's rows, amounts withheld below.
+        boolean rowsOnly = decision.rowsOnly() && factoryId != null && factoryId.equals(decision.factoryId());
+        List<Long> owners = rowsOnly ? List.of() : decision.requireOwners(factoryId);
+        boolean wholeFactory = rowsOnly || decision.wholeFactory();
+        if (!wholeFactory && owners.isEmpty()) return List.of();
         if (counterpartyType == CounterpartyType.CUSTOMER) {
-            invoices = decision.wholeFactory()
+            invoices = wholeFactory
                     ? transactionRepository.findOverdueReceivables(factoryId, LocalDate.of(9999, 12, 31))
                     : transactionRepository.findScopedOverdueReceivables(factoryId, LocalDate.of(9999, 12, 31), owners);
         } else {
-            invoices = decision.wholeFactory()
+            invoices = wholeFactory
                     ? transactionRepository.findOverduePayables(factoryId, LocalDate.of(9999, 12, 31))
                     : transactionRepository.findScopedOverduePayables(factoryId, LocalDate.of(9999, 12, 31), owners);
         }
@@ -1606,7 +1609,44 @@ public class ArApServiceImpl implements ArApService {
             row.put("total", ((BigDecimal) row.get("total")).add(amt));
         }
 
+        if (rowsOnly) {
+            for (Map<String, Object> row : agingMap.values()) {
+                row.keySet().removeIf(key -> !ROWS_ONLY_AGING_KEYS.contains(key));
+            }
+        }
         return new ArrayList<>(agingMap.values());
+    }
+
+    /** What a rows-only reader may receive; anything not listed here (every amount) is withheld. */
+    private static final java.util.Set<String> ROWS_ONLY_AGING_KEYS = java.util.Set.of("counterpartyId", "counterpartyName");
+    private static final java.util.Set<String> ROWS_ONLY_OVERVIEW_KEYS = java.util.Set.of(
+            "overdueARCount", "overdueAPCount", "payableCount", "receivableCount", "monthlyTransactionCount",
+            "customerCount", "supplierCount", "transactionsByType", "ledgerEntryCount", "hasLedgerEntries");
+    private static final java.util.Set<String> ROWS_ONLY_TYPE_KEYS = java.util.Set.of("type", "count");
+
+    private static Map<String, Object> withoutAmounts(Map<String, Object> overview) {
+        Map<String, Object> kept = new LinkedHashMap<>();
+        for (String key : ROWS_ONLY_OVERVIEW_KEYS) {
+            if (!overview.containsKey(key)) continue;
+            Object value = overview.get(key);
+            if ("transactionsByType".equals(key)) {
+                List<Map<String, Object>> types = new ArrayList<>();
+                if (value instanceof List<?> rows) {
+                    for (Object row : rows) {
+                        Map<String, Object> type = new LinkedHashMap<>();
+                        if (row instanceof Map<?, ?> source) {
+                            for (String typeKey : ROWS_ONLY_TYPE_KEYS) {
+                                if (source.containsKey(typeKey)) type.put(typeKey, source.get(typeKey));
+                            }
+                        }
+                        types.add(type);
+                    }
+                }
+                value = types;
+            }
+            kept.put(key, value);
+        }
+        return kept;
     }
 
     @Override
@@ -1650,6 +1690,9 @@ public class ArApServiceImpl implements ArApService {
 
     @Override
     public Map<String, Object> getFinanceRecordOverview(String factoryId, com.cretas.aims.security.ArApAmountAccess.Decision access) {
+        if (access.rowsOnly() && factoryId != null && factoryId.equals(access.factoryId())) {
+            return withoutAmounts(buildFinanceOverview(factoryId, null));
+        }
         List<Long> owners = access.requireOwners(factoryId);
         return buildFinanceOverview(factoryId, access.wholeFactory() ? null : owners);
     }

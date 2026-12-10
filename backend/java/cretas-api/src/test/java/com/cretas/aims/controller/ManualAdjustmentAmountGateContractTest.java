@@ -227,6 +227,18 @@ class ManualAdjustmentAmountGateContractTest {
     void platformAccountWithFactoryBypassMaySubmitLikeTheReadSide() throws Exception {
         okData(send(submit("30"), platform));
         assertThat(saved).hasSize(1);
+        assertThat(saved.get(0).getApprovalStatus()).isEqualTo(ArApApprovalStatus.PENDING);
+        assertThat(saved.get(0).getOperatedBy()).isEqualTo(platform.id());
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("42");
+    }
+
+    @Test
+    void platformApprovalAppliesPendingAdjustmentAsPlatformActor() throws Exception {
+        ArApTransaction row = pending("TX-PLATFORM");
+        okData(send(post(BASE + "/adjustment/TX-PLATFORM/approve"), platform));
+        assertThat(row.getApprovalStatus()).isEqualTo(ArApApprovalStatus.APPROVED);
+        assertThat(row.getApprovedBy()).isEqualTo(platform.id());
+        assertThat(customer.getCurrentBalance()).isEqualByComparingTo("72");
     }
 
     @Test

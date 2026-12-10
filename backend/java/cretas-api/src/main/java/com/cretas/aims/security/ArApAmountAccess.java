@@ -26,14 +26,20 @@ public class ArApAmountAccess {
     private final DataScopeResolver scopes;
     private static final ThreadLocal<Decision> WORKER = new ThreadLocal<>();
 
-    public enum Scope { DENIED, OWNERS, FACTORY }
+    /**
+     * ROWS_ONLY (B646/B647): the reader may list ledger rows and counts, every amount is withheld.
+     * It is neither {@link Decision#visible()} nor {@link Decision#wholeFactory()}, so every reader
+     * that does not ask {@link Decision#rowsOnly()} keeps treating it as denied.
+     */
+    public enum Scope { DENIED, OWNERS, FACTORY, ROWS_ONLY }
 
     public record Decision(String factoryId, AuthenticatedActor actor, Scope scope, List<Long> owners) {
         public Decision {
             owners = List.copyOf(owners);
         }
 
-        public boolean visible() { return scope != Scope.DENIED; }
+        public boolean visible() { return scope == Scope.OWNERS || scope == Scope.FACTORY; }
+        public boolean rowsOnly() { return scope == Scope.ROWS_ONLY; }
         public boolean wholeFactory() { return scope == Scope.FACTORY; }
 
         public List<Long> requireOwners(String targetFactory) {
@@ -47,7 +53,8 @@ public class ArApAmountAccess {
     public static String deniedMessage() { return ErrorMessages.text("finance.arApAmount.denied"); }
 
     public static Decision currentOrDenied(ArApAmountAccess access, String factoryId) {
-        return access == null ? new Decision(factoryId, null, Scope.DENIED, List.of()) : access.current(factoryId);
+        Decision decision = access == null ? null : access.current(factoryId);
+        return decision == null ? denied(factoryId, null) : decision;
     }
 
     public static Decision counterpartyOrDenied(ArApAmountAccess access, String factoryId) {
@@ -61,6 +68,37 @@ public class ArApAmountAccess {
             return denied(factoryId, decision == null ? null : decision.actor());
         }
         return decision;
+    }
+
+    public static Decision rowsOnlyOrDenied(ArApAmountAccess access, String factoryId) {
+        Decision decision = access == null ? null : access.currentRowsOnly(factoryId);
+        return decision == null ? denied(factoryId, null) : decision;
+    }
+
+    /**
+     * B646/B647 (Steve 12-09): a platform actor inside a factory gets the ledger overview and aging
+     * rows with amounts withheld. Resolved from the HTTP request only, never from a worker scope.
+     */
+    public Decision currentRowsOnly(String factoryId) {
+        var actor = WORKER.get() != null ? null : AuthenticatedActor.fromCurrentRequest().orElse(null);
+        if (actor == null || factoryId == null || factoryId.isBlank() || !actor.hasFactoryBypass()) {
+            return denied(factoryId, actor);
+        }
+        return new Decision(factoryId, actor, Scope.ROWS_ONLY, List.of());
+    }
+
+    /**
+     * Customer dashboard only (Steve 11-24, #2072): a platform actor keeps the receivable figures the
+     * dashboard showed before B647. Reports, exports and AI tools resolve {@link #current} and stay masked.
+     */
+    public Decision currentForCustomerDashboard(String factoryId) {
+        var decision = currentOrDenied(this, factoryId);
+        var actor = decision.actor();
+        if (decision.visible() || WORKER.get() != null || actor == null || !actor.hasFactoryBypass()
+                || factoryId == null || factoryId.isBlank()) {
+            return decision;
+        }
+        return new Decision(factoryId, actor, Scope.FACTORY, List.of());
     }
 
     /** Master-data balances are factory-wide snapshots and require whole-factory scope. */
@@ -112,7 +150,10 @@ public class ArApAmountAccess {
         var denied = denied(factoryId, actor);
         if (actor == null || factoryId == null || factoryId.isBlank()) return denied;
         if (actor.isPlatformAdmin()) {
-            return actor.hasFactoryBypass() ? new Decision(factoryId, actor, Scope.FACTORY, List.of()) : denied;
+            // Counterparty authority is also the established balance-write gate. Report/ledger
+            // reads must not inherit that authority for a cross-factory platform actor.
+            return counterpartyView && actor.hasFactoryBypass()
+                    ? new Decision(factoryId, actor, Scope.FACTORY, List.of()) : denied;
         }
         if (!factoryId.equals(actor.factoryId())) return denied;
         try {
