@@ -159,8 +159,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/client/LabelQcAnalysisClie
 backend/java/cretas-api/src/test/java/com/cretas/aims/client/ParsedHeaderRestorerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/client/PythonAiMatcherClientTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/client/PythonServiceCircuitBreakerTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/client/PythonSmartBIClientFoodKBTenantHeaderTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/client/PythonSmartBIClientTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/client/agentops/AgentOpsClientTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/DemoFactoryGateConfigTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/DemoReadOnlyInterceptorTest.java

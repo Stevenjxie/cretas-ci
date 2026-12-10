@@ -81,3 +81,6 @@ ToolInvocationEntryWiringTest
 IntentAutoCreateFrozenTest
 # PLAN-ANCHOR-COLLISION-1202: 半成品锚造锚/认锚单测进 PR 快检 (pr-test-selection 棘轮 unselected 1241 > 基线 1240)
 ClerkSemiAnchorsTest
+# BI-FASTPAT-1211: r149c 合前发现 PythonSmartBIClientTest 从未被 PR 门禁选中 (BI 第32任 / 降本42), 与租户头回归一并进快检
+PythonSmartBIClientTest
+PythonSmartBIClientFoodKBTenantHeaderTest
