@@ -274,6 +274,7 @@
   "common.ask.downloadFailed": "Download failed: {detail}",
   "common.ask.handled": "Request processed.",
   "common.ask.moreDetails": "Add more information to continue.",
+  "common.ask.rephrase": "You can also try rephrasing your question.",
   "common.ask.analysisFailed": "I understood your question, but I can’t complete the analysis right now.",
   "common.ask.unrecognized": "I didn’t understand your question. Specify the store, dish, metric, and time period.",
   "common.ask.previousChart": "About the previous chart: {detail}",

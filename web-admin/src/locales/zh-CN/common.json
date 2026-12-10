@@ -274,6 +274,7 @@
   "common.ask.downloadFailed": "下载失败: {detail}",
   "common.ask.handled": "已为您处理。",
   "common.ask.moreDetails": "请补充信息后继续。",
+  "common.ask.rephrase": "也可以换个说法再问。",
   "common.ask.analysisFailed": "已理解您的问题，但暂时无法完成分析。",
   "common.ask.unrecognized": "没有理解您的问题，请补充具体的门店、菜品、指标和时间范围。",
   "common.ask.previousChart": "关于上一张图：{detail}",

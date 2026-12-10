@@ -274,6 +274,7 @@
   "common.ask.downloadFailed": "Download non riuscito: {detail}",
   "common.ask.handled": "Richiesta elaborata.",
   "common.ask.moreDetails": "Aggiungi altre informazioni per continuare.",
+  "common.ask.rephrase": "Puoi anche riformulare la domanda.",
   "common.ask.analysisFailed": "Ho capito la domanda, ma al momento non riesco a completare l’analisi.",
   "common.ask.unrecognized": "Non ho capito la domanda. Specifica il negozio, il piatto, l’indicatore e il periodo.",
   "common.ask.previousChart": "Sul grafico precedente: {detail}",
