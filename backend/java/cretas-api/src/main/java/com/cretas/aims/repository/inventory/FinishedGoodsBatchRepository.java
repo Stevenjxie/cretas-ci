@@ -71,26 +71,22 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
 
     // A physically possible historical peer (including a deleted lot) prevents assigning
     // the entire legacy transfer to the first batch recorded on its item.
-    // The latest row can rule a peer out only if it predates the transfer. A later
-    // warehouse change or reduction cannot prove what was available at dispatch.
+    // Atomic confirmation records dispatch time before deducting stock. Staged dispatch
+    // records it afterward, so only atomic moves can rule out an earlier peer update.
     @Query(value = """
             SELECT EXISTS (SELECT 1 FROM finished_goods_batches
               WHERE factory_id = :factoryId AND product_type_id = :productId
                 AND id <> :sourceId AND id <> :targetId
                 AND (created_at IS NULL OR created_at <= :shippedAt)
                 AND (deleted_at IS NULL OR deleted_at > :shippedAt)
-                AND NOT (updated_at IS NOT NULL AND updated_at < :shippedAt AND (
-                    (warehouse_id IS NOT NULL AND warehouse_id <> '' AND
-                        COALESCE(:sourceWarehouse, '') <> '' AND warehouse_id <> :sourceWarehouse)
-                    OR (produced_quantity IS NOT NULL AND produced_quantity
-                        <= COALESCE(shipped_quantity, 0) + COALESCE(sample_consumed_quantity, 0)))))
+                AND (NOT :atomicConfirmation OR updated_at IS NULL OR updated_at >= :shippedAt))
             """, nativeQuery = true)
     boolean recallTransferHasPossiblePeer(@Param("factoryId") String factoryId,
                                           @Param("productId") String productId,
                                           @Param("sourceId") String sourceId,
                                           @Param("targetId") String targetId,
-                                          @Param("sourceWarehouse") String sourceWarehouse,
-                                          @Param("shippedAt") java.time.LocalDateTime shippedAt);
+                                          @Param("shippedAt") java.time.LocalDateTime shippedAt,
+                                          @Param("atomicConfirmation") boolean atomicConfirmation);
 
     List<FinishedGoodsBatch> findByFactoryIdAndReturnOrderItemId(
             String factoryId, Long returnOrderItemId);

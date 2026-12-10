@@ -95,7 +95,8 @@ public interface InternalTransferItemRepository extends JpaRepository<InternalTr
     /** A different recorded first batch does not rule out consumption from this SKU/warehouse. */
     @Query("SELECT DISTINCT i.sourceBatchId AS sourceBatchId, i.targetBatchId AS targetBatchId, "
             + "t.id AS transferId, t.status AS status, i.productTypeId AS productTypeId, "
-            + "t.sourceWarehouseId AS warehouseId, t.shippedAt AS shippedAt "
+            + "t.sourceWarehouseId AS warehouseId, t.shippedAt AS shippedAt, "
+            + "t.receivedAt AS receivedAt, t.confirmedAt AS confirmedAt "
             + "FROM InternalTransferItem i JOIN i.transfer t WHERE i.productTypeId IN :productIds"
             + FACTORY_FINISHED_GOODS + "AND t.status IN :statuses")
     List<PossibleFinishedGoodsConsumer> findPossibleIntraFactoryFinishedGoodsConsumers(
@@ -110,5 +111,7 @@ public interface InternalTransferItemRepository extends JpaRepository<InternalTr
         String getProductTypeId();
         String getWarehouseId();
         java.time.LocalDateTime getShippedAt();
+        java.time.LocalDateTime getReceivedAt();
+        java.time.LocalDateTime getConfirmedAt();
     }
 }

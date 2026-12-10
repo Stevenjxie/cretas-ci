@@ -132,7 +132,8 @@ public final class FactoryRecallDTO {
                                 int receivedWithoutChild, int unresolvedDocuments, int cancelledDocuments,
                                 int rejectedDocuments, int reversedDocuments, boolean traversalLimited) {
         public boolean affectsCoverage() {
-            return linkedDocuments > 0 || possibleDocuments > 0 || reversedDocuments > 0 || traversalLimited;
+            return possibleDocuments > 0 || shippedWithoutChild > 0 || receivedWithoutChild > 0
+                    || unresolvedDocuments > 0 || reversedDocuments > 0 || traversalLimited;
         }
     }
 

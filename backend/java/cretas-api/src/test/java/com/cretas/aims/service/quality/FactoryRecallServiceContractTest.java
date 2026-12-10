@@ -1120,6 +1120,16 @@ class FactoryRecallServiceContractTest {
         public java.time.LocalDateTime getShippedAt() {
             return null;
         }
+
+        @Override
+        public java.time.LocalDateTime getReceivedAt() {
+            return null;
+        }
+
+        @Override
+        public java.time.LocalDateTime getConfirmedAt() {
+            return null;
+        }
     }
 
     private InternalTransferItem transfer(String number, String sourceId, String targetId, TransferStatus status) {
