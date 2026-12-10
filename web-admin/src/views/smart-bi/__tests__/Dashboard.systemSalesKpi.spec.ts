@@ -126,7 +126,8 @@ vi.mock('@/components/CapabilityGate.vue', () => ({
 
 import Dashboard from '../Dashboard.vue';
 import { factorySalesOverview } from '../components/analysis/factoryOverviewBullets';
-import { i18n } from '@/i18n';
+import { i18n, whenLocaleReady } from '@/i18n';
+import { explicitLocale, setExplicitLocale } from '@/i18n/preferences';
 import Home from '@/views/dashboard/index.vue';
 
 // Element Plus stubs — keep slots rendering, expose v-model where it matters.
@@ -378,6 +379,37 @@ describe('后端按价格权限去掉金额 (amountsHidden)', () => {
     // 金额图是按权限去掉的, 不是没有数据: 不再去找别的区间
     expect(getMock.mock.calls.filter(([url]) => url.includes('/dashboard/executive/custom'))).toHaveLength(0);
     wrapper.unmount();
+  });
+
+  it('updates the mounted dashboard and stable KPI titles when switching to English and Italian', async () => {
+    uploadHistoryMock.mockResolvedValue({ success: true, data: [] });
+    respond({ amountsHidden: true, kpiCards: counts });
+    const initialLocale = explicitLocale.value;
+    const wrapper = await mountDashboard();
+    try {
+      expect(wrapper.get('h1').text()).toBe('经营驾驶舱');
+      for (const [locale, expected] of [
+        ['en-US', ['Business dashboard', 'Refresh data', 'Order count', 'Sales outlets']],
+        ['it-IT', ['Cruscotto aziendale', 'Aggiorna dati', 'Numero di ordini', 'Punti vendita']],
+      ] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(i18n.global.locale.value).toBe(locale);
+        const values = [
+          wrapper.get('h1').text(),
+          wrapper.findAll('.header-right button')[1].text(),
+          wrapper.get('.kpi-card.orders .kpi-label').text(),
+          wrapper.get('.kpi-card.customers .kpi-label').text(),
+        ];
+        expect.soft(values, locale).toEqual(expected);
+        for (const text of values) expect.soft(text, locale).not.toMatch(/[\u4e00-\u9fff]/);
+      }
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale(initialLocale);
+      await whenLocaleReady();
+    }
   });
 
   it('认不出的计数卡不会被当成销售额', async () => {

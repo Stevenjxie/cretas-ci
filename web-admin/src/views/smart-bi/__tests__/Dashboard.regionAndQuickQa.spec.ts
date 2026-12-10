@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { mount } from '@vue/test-utils';
+import { useT } from '@/i18n-pilot/useT';
 import RegionSalesList from '../components/RegionSalesList.vue';
 import { buildRegionShares } from '../components/regionShare';
 import { manufacturingQuickQuestions } from '../components/dashboardQuickQuestions';
@@ -132,7 +133,8 @@ describe('LSM-REGION-FALLBACK-1130: 顶部指标回退到系统销售订单时�
 });
 
 describe('快捷问答', () => {
-  const texts = manufacturingQuickQuestions.map((q) => q.text);
+  const { zh } = useT();
+  const texts = manufacturingQuickQuestions.map((q) => zh(q.labelKey));
   it('是食品工厂问法, 不再有餐饮/部门业绩问法', () => {
     expect(texts).toEqual([
       '本月产量和出成率如何?',
@@ -146,6 +148,6 @@ describe('快捷问答', () => {
     const src = readFileSync(resolve(__dirname, '../Dashboard.vue'), 'utf-8');
     expect(src).toContain("import { manufacturingQuickQuestions } from './components/dashboardQuickQuestions'");
     expect(src).not.toContain('哪个部门业绩最好');
-    expect(src).toContain('@click="goToAIQuery(q.text)"');
+    expect(src).toContain('@click="goToAIQuery(zh(q.labelKey))"');
   });
 });
