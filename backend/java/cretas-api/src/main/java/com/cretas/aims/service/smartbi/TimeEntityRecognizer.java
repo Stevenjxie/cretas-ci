@@ -44,6 +44,12 @@ import java.util.regex.Pattern;
 @Service
 public class TimeEntityRecognizer extends BaseEntityRecognizer<TimeEntity, TimeEntityRecognizer.TimeTrieNode> {
 
+    private static final Pattern CHINESE_DATE_RANGE = Pattern.compile(
+            "(\\d{4})年\\s*(\\d{1,2})月\\s*(\\d{1,2})[日号]\\s*[至到~～—-]\\s*"
+                    + "(?:(\\d{4})年\\s*)?(?:(\\d{1,2})月\\s*)?(\\d{1,2})[日号]");
+    private static final Pattern ISO_DATE_RANGE = Pattern.compile(
+            "(\\d{4})-(\\d{1,2})-(\\d{1,2})\\s*[至到~～—-]\\s*(\\d{4})-(\\d{1,2})-(\\d{1,2})(?!\\d)");
+
     // ==================== Configuration ====================
 
     @Value("${smartbi.time.dictionary-file:config/smartbi/time_dictionary.json}")
@@ -405,12 +411,35 @@ public class TimeEntityRecognizer extends BaseEntityRecognizer<TimeEntity, TimeE
         matchDynamicPattern(text, "LAST_N_MONTHS", TimeType.LAST_N_MONTHS, TimeGranularity.MONTH, entities);
 
         // Match absolute dates
+        matchAbsoluteDateRanges(text, CHINESE_DATE_RANGE, entities);
+        matchAbsoluteDateRanges(text, ISO_DATE_RANGE, entities);
         matchAbsoluteDate(text, entities);
         matchIsoDate(text, entities);
         matchAbsoluteMonth(text, entities);
         matchAbsoluteYear(text, entities);
 
         return entities;
+    }
+
+    private void matchAbsoluteDateRanges(String text, Pattern pattern, List<TimeEntity> entities) {
+        Matcher matcher = pattern.matcher(text);
+        while (matcher.find()) {
+            int year = Integer.parseInt(matcher.group(1));
+            int month = Integer.parseInt(matcher.group(2));
+            int endYear = matcher.group(4) == null ? year : Integer.parseInt(matcher.group(4));
+            int endMonth = matcher.group(5) == null ? month : Integer.parseInt(matcher.group(5));
+            entities.add(TimeEntity.builder()
+                    .text(matcher.group())
+                    .timeType(TimeType.ABSOLUTE_DATE_RANGE)
+                    .granularity(TimeGranularity.DAY)
+                    .startDate(LocalDate.of(year, month, Integer.parseInt(matcher.group(3))))
+                    .endDate(LocalDate.of(endYear, endMonth, Integer.parseInt(matcher.group(6))))
+                    .startIndex(matcher.start())
+                    .endIndex(matcher.end())
+                    .relative(false)
+                    .confidence(1.0)
+                    .build());
+        }
     }
 
     private void matchDynamicPattern(String text, String patternName, TimeType timeType,
