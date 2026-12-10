@@ -595,8 +595,8 @@ class FinanceStatementReplyContractTest {
             assertThat(visibleData(result).path("amountsHidden").asBoolean()).isTrue();
             CASH_AMOUNTS.keySet().forEach(key -> assertThat(visibleData(result).has(key)).as(key).isFalse());
             assertThat(result.getFormattedText()).isEqualTo(locale.equals("en-US")
-                    ? "2026-05 – 2026-06 Cash flow statement: There are no amounts to show for this statement."
-                    : "2026-05 – 2026-06 Rendiconto finanziario: Non ci sono importi da mostrare per questo prospetto.");
+                    ? "2026-05 – 2026-06 Cash flow statement: Amounts are hidden under this account’s permissions."
+                    : "2026-05 – 2026-06 Rendiconto finanziario: Gli importi non sono visibili con le autorizzazioni di questo account.");
             assertThat(result.getMessage()).isEqualTo(result.getFormattedText());
         }
     }
@@ -615,7 +615,7 @@ class FinanceStatementReplyContractTest {
     }
 
     private void assertNoAmounts(IntentExecuteResponse result) {
-        assertThat(result.getFormattedText()).contains("没有可显示的金额").doesNotContain("暂无", "¥", "%");
+        assertThat(result.getFormattedText()).contains("按当前账号权限不显示金额").doesNotContain("暂无", "¥", "%");
         assertThat(result.getMessage()).isEqualTo(result.getFormattedText());
         JsonNode envelope = mapper.valueToTree(result.getResultData());
         assertThat(envelope.path("message").asText()).isEqualTo(result.getMessage());
