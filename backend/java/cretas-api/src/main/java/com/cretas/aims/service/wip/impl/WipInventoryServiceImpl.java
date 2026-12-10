@@ -1253,11 +1253,11 @@ public class WipInventoryServiceImpl implements WipInventoryService {
         // 🟠 盒⇄kg 折算: 计数单位半成品 (盒/个/件/只) 作 kg 道投料来源时, 把 kg 投料量折算为盒数扣减
         //   (依据 ProductType.gramsPerUnit)。质量单位也经统一入口换算；不查产品避免多余 IO。
         //   🔴 诚实 null (禁止降级): 计数单位来源缺每盒克重 → 无法折算 → loud-fail, 绝不臆造 1盒=1kg。
-        // 盒⇄kg 折算收成一条路径 (终审 #527 跟进 2): 与 resolveSemiFeedQtyInSourceUnit / restoreClerkSemiStrict 同源。
+        // 盒⇄kg 折算收成一条路径 (终审 #527 跟进 2): 与 resolveSemiFeedQtyInSourceUnit 同源。
         //   kg/重量单位源按实际单位换算；未知单位或计数单位缺克重 → null ⇒ loud-fail。
         BigDecimal deductQty = toSourceUnit(factoryId, sfi, qty);
         if (deductQty == null) {
-            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unconfigured",
+            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text("unitConversion.feedUnavailable",
                     "subject", intermediateBatchNo, "from", "kg", "to",
                     conversionUnitDisplay(sfi.getUnit())))
                     .withCode("SFI_NO_GRAMS_PER_UNIT")
@@ -1288,6 +1288,12 @@ public class WipInventoryServiceImpl implements WipInventoryService {
                     .withHintTarget(intermediateBatchNo)
                     .withDiagnosis(GateDiagnosis.of(GateId.INSUFFICIENT_BALANCE, "SFI_INSUFFICIENT", "SEMI_BATCH", intermediateBatchNo).qty(deductQty, available).unit(u).resolve("刷新半成品下拉后改选批次, 或减少投料量", null).build());
         }
+        if (available.subtract(deductQty).abs().compareTo(new BigDecimal("1000000")) >= 0) {
+            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text("unitConversion.ledgerRange",
+                    "subject", intermediateBatchNo, "unit", conversionUnitDisplay(sfi.getUnit())))
+                    .withCode("SFI_LEDGER_RANGE_EXCEEDED")
+                    .withHint(com.cretas.aims.i18n.ErrorMessages.text("unitConversion.ledgerRangeHint"));
+        }
         sfi.setConsumedQuantity(nz(sfi.getConsumedQuantity()).add(deductQty));
         sfi.refreshAvailableQuantity();
         if (sfi.getAvailableQuantity().compareTo(BigDecimal.ZERO) <= 0
@@ -1312,39 +1318,11 @@ public class WipInventoryServiceImpl implements WipInventoryService {
         return deductQty;
     }
 
-    /** {@link #consumeClerkSemiStrict} 的成对逆操作, 见接口 Javadoc。折算与扣减侧同一段代码路径 (resolveSemiFeedQtyInSourceUnit)。 */
+    /** Historical callers providing only kg cannot establish the original deducted quantity. */
     @Override
-    @Transactional
     public ClerkSemiRestore restoreClerkSemiStrict(String factoryId, String intermediateBatchNo, BigDecimal feedKg,
-                                                   String sourceRef, Long operatorId) {
-        if (feedKg == null || feedKg.signum() <= 0) {
-            return new ClerkSemiRestore(BigDecimal.ZERO, null);
-        }
-        SemiFinishedInventory sfi = wipRepo
-                .findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, intermediateBatchNo)
-                .orElse(null);
-        if (sfi == null) {
-            log.warn("[wip] restoreClerkSemiStrict: no SFI row for batchNo={} (factory={}) — nothing to restore",
-                    intermediateBatchNo, factoryId);
-            return null;
-        }
-        // 与扣减同一段折算 (toSourceUnit): kg 源原样; 计数单位源 → 盒数 (缺每盒克重 ⇒ 与扣减侧同样 loud-fail)
-        BigDecimal restoreQty = toSourceUnit(factoryId, sfi, feedKg);
-        if (restoreQty == null) {
-            // 用户可见文案不拼裸单位 (UserFacingUnitTranslationRatchetContractTest 棘轮): 走 UnitDisplayNames.display
-            throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text("unitConversion.unconfigured",
-                    "subject", intermediateBatchNo, "from", "kg", "to",
-                    conversionUnitDisplay(sfi.getUnit())))
-                    .withCode("SFI_NO_GRAMS_PER_UNIT")
-                    .withSeverity("BLOCKING")
-                    .withHintTarget(intermediateBatchNo);
-        }
-        ClerkSemiRestore receipt = restoreLockedConsumption(factoryId, sfi, intermediateBatchNo, restoreQty,
-                sourceRef, operatorId);
-        log.info("[wip] restoreClerkSemiStrict SFI RESTORE: factory={}, batchNo={}, feedKg={}, restored={}{}, consumed={}, available={}",
-                factoryId, intermediateBatchNo, feedKg, restoreQty, sfi.getUnit() != null ? sfi.getUnit() : "",
-                sfi.getConsumedQuantity(), sfi.getAvailableQuantity());
-        return receipt;
+                                                    String sourceRef, Long operatorId) {
+        throw com.cretas.aims.service.wip.SemiFeedSnapshots.missing();
     }
 
     @Override
@@ -1434,10 +1412,14 @@ public class WipInventoryServiceImpl implements WipInventoryService {
      * 扣减/还回已经持有 findForUpdate 的行, 重查一次既多一次 IO, 也让只桩了 findForUpdate 的测试读成「缺克重」。
      */
     private BigDecimal toSourceUnit(String factoryId, SemiFinishedInventory sfi, BigDecimal feedKg) {
-        if (!FeedUnitConverter.isCountUnit(sfi.getUnit())) {
-            return FeedUnitConverter.feedKgToSourceUnit(feedKg, sfi.getUnit(), null);
-        }
-        return FeedUnitConverter.feedKgToSourceUnit(feedKg, sfi.getUnit(), resolveGramsPerUnit(factoryId, sfi.getProductTypeId()));
+        BigDecimal grams = FeedUnitConverter.isCountUnit(sfi.getUnit())
+                ? resolveGramsPerUnit(factoryId, sfi.getProductTypeId(), sfi.getUnit()) : null;
+        BigDecimal quantity = FeedUnitConverter.feedKgToSourceUnit(feedKg, sfi.getUnit(), grams);
+        if (quantity == null) return null;
+        BigDecimal rounded = quantity.setScale(2, java.math.RoundingMode.HALF_UP);
+        // The paired ledger quantity is numeric(12,6): at most six integer digits.
+        return quantity.signum() > 0 && rounded.signum() == 0
+                || rounded.abs().compareTo(new BigDecimal("1000000")) >= 0 ? null : rounded;
     }
 
     private String conversionUnitDisplay(String unit) {
@@ -1447,11 +1429,14 @@ public class WipInventoryServiceImpl implements WipInventoryService {
     }
 
     /** 读产品每盒标准克重 (ProductType.gramsPerUnit); 缺 productTypeId / 产品缺失 / 未配 → null (诚实 null)。 */
-    private BigDecimal resolveGramsPerUnit(String factoryId, String productTypeId) {
-        if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()) {
+    private BigDecimal resolveGramsPerUnit(String factoryId, String productTypeId, String sourceUnit) {
+        if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()
+                || sourceUnit == null || sourceUnit.isBlank()) {
             return null;
         }
-        return productTypeRepo.findByIdAndFactoryId(productTypeId, factoryId).map(ProductType::getGramsPerUnit).orElse(null);
+        return productTypeRepo.findByIdAndFactoryId(productTypeId, factoryId)
+                .map(product -> com.cretas.aims.service.unit.UnitConversionGateway.recordedMassForUnit(
+                        product.getUnit(), product.getGramsPerUnit(), sourceUnit)).orElse(null);
     }
 
     /**
@@ -2686,7 +2671,7 @@ public class WipInventoryServiceImpl implements WipInventoryService {
         Map<String, BigDecimal> ptGramsMap = new HashMap<>();
         Map<String, ProductType> ptById = new HashMap<>();
         if (!ptLookupIds.isEmpty()) {
-            productTypeRepo.findByIdIn(ptLookupIds).forEach(pt -> {
+            productTypeRepo.findByFactoryIdAndIdIn(factoryId, ptLookupIds).forEach(pt -> {
                 ptById.put(pt.getId(), pt);
                 ptNameMap.put(pt.getId(), pt.getName());
                 ptGramsMap.put(pt.getId(), pt.getGramsPerUnit());
@@ -2761,7 +2746,10 @@ public class WipInventoryServiceImpl implements WipInventoryService {
                 .productionDate(pickerContext && w.getCreatedAt() != null ? w.getCreatedAt().toLocalDate() : null)
                 .unitCost(pickerContext ? w.getUnitCost() : null)
                 // ② picker-only: 每盒克重 (盒装半成品作 kg 道投料来源时前端 kg⇄盒 折算; 诚实 null)
-                .gramsPerUnit(pickerContext ? ptGramsMap.get(w.getProductTypeId()) : null)
+                .gramsPerUnit(pickerContext && ptById.get(w.getProductTypeId()) != null
+                        ? com.cretas.aims.service.unit.UnitConversionGateway.recordedMassForUnit(
+                                ptById.get(w.getProductTypeId()).getUnit(), ptGramsMap.get(w.getProductTypeId()), w.getUnit())
+                        : null)
                 // 回料标记 —— 无参快照也给, 它不是成本信息, 看板同样需要区分回料池和良品。
                 .isRework(w.getIsRework())
                 // 纯度判定标记: 只有 picker 上下文 (有目标产品) 才谈得上判定; 非回料行恒 null。

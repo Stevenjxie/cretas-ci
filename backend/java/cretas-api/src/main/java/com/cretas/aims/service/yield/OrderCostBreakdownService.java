@@ -1311,6 +1311,7 @@ public class OrderCostBreakdownService {
             if (req == null || req.getUpstreamSources() == null) {
                 continue;
             }
+            java.util.Set<String> pricedSubmittedBatches = new java.util.HashSet<>();
             for (com.cretas.aims.dto.processentry.ProcessSheetRowRequest.UpstreamRef ref : req.getUpstreamSources()) {
                 boolean semi = ref.isSemiFinished();
                 boolean fg = ref.isFinishedGoods();
@@ -1323,15 +1324,19 @@ public class OrderCostBreakdownService {
                 }
                 any = true;
                 String srcBatchNo = ref.getSourceBatchNumber();
-                // 盒⇄kg 折算 (计数单位来源缺每盒克重 → null → 诚实 unknown); 与扣减/小结成本同源。
-                BigDecimal feedInSourceUnit = fg
+                var deduction = semi && (ref.isStockConsumedAtSubmit() || row.getInterimSettledAt() != null)
+                        ? com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref) : null;
+                if (semi && ref.isStockConsumedAtSubmit() && !pricedSubmittedBatches.add(srcBatchNo.trim())) {
+                    continue;
+                }
+                BigDecimal feedInSourceUnit = deduction != null ? deduction.quantity() : fg
                         ? finishedGoodsFeedService.resolveFeedQtyInSourceUnit(factoryId, srcBatchNo, feed)
                         : wipInventoryService.resolveSemiFeedQtyInSourceUnit(factoryId, srcBatchNo, feed);
                 if (feedInSourceUnit == null) {
                     unknown = true;
                     continue;
                 }
-                BigDecimal inputUnitCost = fg
+                BigDecimal inputUnitCost = deduction != null ? deduction.unitCost() : fg
                         ? finishedGoodsFeedService.getFeedUnitCost(factoryId, srcBatchNo)
                         : wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo);
                 if (inputUnitCost == null) {

@@ -4051,7 +4051,7 @@ public class PurchaseServiceImpl implements PurchaseService {
      * 单价按物料库存基本单位（例如 元/kg）存储。优先使用订单行落库时的两个快照：
      * {@code quantityToPriceFactor} 表示采购数量单位到计价单位，
      * {@code packageToBaseFactorSnapshot} 表示采购包装到库存基本单位。这样历史订单
-     * 不会因当前主数据换算关系变化而漂移；存量缺少快照时才复用现有单位契约。
+     * 不会因当前主数据换算关系变化而漂移；存量缺少快照时仅允许可证实的固有换算。
      */
     private BigDecimal normalizeOrderPriceForComparison(String factoryId, PurchaseOrderItem item) {
         BigDecimal unitPrice = item.getUnitPrice();

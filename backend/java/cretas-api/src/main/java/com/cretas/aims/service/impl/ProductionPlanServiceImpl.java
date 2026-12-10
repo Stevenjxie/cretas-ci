@@ -4108,6 +4108,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             if (req == null || isEmpty(req.getUpstreamSources())) {
                 continue;
             }
+            Set<String> postedBatches = new HashSet<>();
             for (ProcessSheetRowRequest.UpstreamRef ref : req.getUpstreamSources()) {
                 if (!ref.isSemiFinished()
                         || !manualByBatchNo.containsKey(ref.getSourceBatchNumber())
@@ -4118,6 +4119,13 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     throw new BusinessException(500, "半成品服务未初始化, 不能核对手工领用")
                             .withHintTarget("半成品领用");
                 }
+                if (ref.isStockConsumedAtSubmit()) {
+                    var deduction = com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
+                    if (postedBatches.add(ref.getSourceBatchNumber())) {
+                        postedRowsByBatchNo.merge(ref.getSourceBatchNumber(), deduction.quantity(), BigDecimal::add);
+                    }
+                    continue;
+                }
                 BigDecimal inSourceUnit = wipInventoryService.resolveSemiFeedQtyInSourceUnit(
                         factoryId, ref.getSourceBatchNumber(), ref.getFeedQuantityKg());
                 if (inSourceUnit == null) {
@@ -4127,8 +4135,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                             .withHint("请先在产品配置为该半成品设置标准克重(每盒克重), 再重试")
                             .withHintTarget("半成品领用");
                 }
-                (ref.isStockConsumedAtSubmit() ? postedRowsByBatchNo : reportedByBatchNo)
-                        .merge(ref.getSourceBatchNumber(), inSourceUnit, BigDecimal::add);
+                reportedByBatchNo.merge(ref.getSourceBatchNumber(), inSourceUnit, BigDecimal::add);
             }
         }
         Map<String, BigDecimal> postedAppByBatchNo = appReportedSemiConsumption(factoryId, plan, semiIdsByBatchNo);
@@ -8168,6 +8175,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             if (req == null || isEmpty(req.getUpstreamSources())) {
                 continue;
             }
+            boolean savedDeduction = false;
             for (ProcessSheetRowRequest.UpstreamRef ref : req.getUpstreamSources()) {
                 BigDecimal feed = zeroIfNull(ref.getFeedQuantityKg());
                 if (feed.compareTo(BigDecimal.ZERO) <= 0) {
@@ -8190,6 +8198,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                             srcBatchNo, feed, drawn, row.getId()));
                 } else if (ref.isSemiFinished()) {
                     if (ref.isStockConsumedAtSubmit()) {
+                        com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
                         continue;   // 回料已在正式报工事务内严格扣减；结单只做一次消费
                     }
                     if (manuallyPostedSemiBatchNumbers.contains(srcBatchNo)) {
@@ -8201,6 +8210,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     }
                     BigDecimal drawn = wipInventoryService.consumeClerkSemiStrict(factoryId,
                             com.cretas.aims.service.processentry.IntermediateOwnershipGuard.ofPlan(plan), srcBatchNo, feed);
+                    ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                            drawn, wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo)));
+                    savedDeduction = true;
                     sfiOut = sfiOut.add(zeroIfNull(drawn));
                     sfiCount++;
                     deducted.add(new com.cretas.aims.service.production.SettlementStockFeedDetail.Entry(
@@ -8214,6 +8226,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                                 "SETTLEMENT_SFI_FEED");
                     }
                 }
+            }
+            if (savedDeduction) {
+                row.setRowPayload(PROCESS_SHEET_ROW_MAPPER.valueToTree(req).toString());
+                processSheetRowRepository.save(row);
             }
         }
         if (sfiCount > 0 || fgCount > 0) {

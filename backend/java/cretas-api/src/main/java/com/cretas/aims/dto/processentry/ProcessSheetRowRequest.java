@@ -292,6 +292,9 @@ public class ProcessSheetRowRequest {
          */
         private boolean stockConsumedAtSubmit;
 
+        /** Server-side snapshot of the actual grouped deduction for this row and source batch. */
+        private SemiFeedDeduction semiFeedDeduction;
+
         /**
          * 这条回料投料是服务端按画布 {@code reworkPolicy}（主料 × 比例）<b>自动追加</b>的，不是操作员选的。
          *
@@ -326,5 +329,7 @@ public class ProcessSheetRowRequest {
         private String materialNodeId;
         /** 该端口物料 SKU (半成品/成品 ProductType id)。 */
         private String skuId;
+    }
+    public record SemiFeedDeduction(BigDecimal quantity, BigDecimal unitCost) {
     }
 }

@@ -200,6 +200,7 @@ class ClerkLedgerPairingContractTest {
         Rig rig = new Rig(row);
         ProductType boxed = new ProductType();
         boxed.setId("RMT_2ac4");
+        boxed.setUnit("盒");
         boxed.setGramsPerUnit(new BigDecimal("500"));   // 每盒 500g
         when(rig.productTypeRepo.findByIdAndFactoryId("RMT_2ac4", FACTORY)).thenReturn(Optional.of(boxed));
 

@@ -165,8 +165,6 @@ class InterimSettleServiceTest {
         // 盒⇄kg 成本口径折算: 默认 kg 源原样透传 (feedKg → feedKg); 盒装测试可覆写返回盒数/null。
         when(finishedGoodsFeedService.resolveFeedQtyInSourceUnit(any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(2));
-        when(wipInventoryService.resolveSemiFeedQtyInSourceUnit(any(), any(), any()))
-                .thenAnswer(inv -> inv.getArgument(2));
     }
 
     @Test
@@ -383,12 +381,39 @@ class InterimSettleServiceTest {
     }
 
     @Test
+    void submittedReworkOfSameBatchIsCostedWithTheAggregatedDeduction() {
+        List<UpstreamRef> feeds = new ArrayList<>(upstreamSemi(" REWORK-1 ", "0.005"));
+        feeds.addAll(upstreamSemi("REWORK-1", "0.005"));
+        feeds.forEach(ref -> {
+            ref.setStockConsumedAtSubmit(true);
+            ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                    new BigDecimal("0.01"), new BigDecimal("100")));
+        });
+        ProcessSheetRow row = row(121L, 1, "CLK-REWORK-COST", reqFinished(1, "CLK-REWORK-COST",
+                new BigDecimal("50"), new BigDecimal("10"), feeds));
+        when(rowRepository.findByFactoryIdAndPlanId(FACTORY, PLAN_ID)).thenReturn(List.of(row));
+        when(consumptionRepository.findByProductionPlanIdAndFactoryIdAndInterimSettledAtIsNull(PLAN_ID, FACTORY))
+                .thenReturn(new ArrayList<>());
+        ProductionBatch batch = new ProductionBatch();
+        batch.setId(121L); batch.setFactoryId(FACTORY); batch.setTotalCost(BigDecimal.ZERO);
+        when(batchRepository.findByIdAndFactoryId(121L, FACTORY)).thenReturn(Optional.of(batch));
+        service.interimSettle(FACTORY, PLAN_ID, 7L);
+        verify(wipInventoryService, never()).resolveSemiFeedQtyInSourceUnit(any(), any(), any());
+        verify(wipInventoryService, never()).getSemiUnitCost(FACTORY, "REWORK-1");
+        ArgumentCaptor<FinishedGoodsBatch> fg = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        verify(finishedGoodsBatchRepository).save(fg.capture());
+        assertThat(fg.getValue().getUnitCost()).isEqualByComparingTo("0.02");
+    }
+
+    @Test
     @DisplayName("回料已在正式报工扣过 (stockConsumedAtSubmit=true): 小结不再二扣; 没标记的同类来源照扣 (阴性对照)")
     void sfiFeedAlreadyConsumedAtSubmitIsNotDrawnAgain() {
         // 同一成品道两笔常驻 SFI 投料: REWORK-1 已在报工时严格扣减 (手工选的回料 / 按配比自动追加的都长这样),
         //   SFI-PLAIN 是普通半成品 (报工不扣, 小结扣)。结单早有这道守卫, 小结此前没有 → 回料被扣两次。
         List<UpstreamRef> feeds = new ArrayList<>(upstreamSemi("REWORK-1", "8.5"));
         feeds.get(0).setStockConsumedAtSubmit(true);
+        feeds.get(0).setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                new BigDecimal("8.5"), null));
         feeds.get(0).setAutomaticRework(true);
         feeds.addAll(upstreamSemi("SFI-PLAIN", "30"));
         ProcessSheetRow rX = row(21L, 1, "CLK-B-Y", reqFinished(1, "CLK-B-Y", new BigDecimal("40"),

@@ -38,7 +38,8 @@ public class UnitConversionGateway {
             boolean ambiguous = result.status() == UnitConversionStatus.AMBIGUOUS_CONVERSION;
             throw new BusinessException(409, ErrorMessages.text(ambiguous ? "unitConversion.ambiguous" : "unitConversion.unconfigured",
                     "subject", subjectName, "from", context.fromUnit(), "to", context.toUnit()))
-                    .withCode(ambiguous ? "UNIT_CONVERSION_AMBIGUOUS" : "UNIT_CONVERSION_MISSING");
+                    .withCode(ambiguous ? "UNIT_CONVERSION_AMBIGUOUS" : "UNIT_CONVERSION_MISSING")
+                    .withHint(ErrorMessages.text("unitConversion.hint"));
         }
         return result.quantity();
     }

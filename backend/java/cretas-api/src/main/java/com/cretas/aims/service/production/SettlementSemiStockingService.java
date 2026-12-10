@@ -254,6 +254,7 @@ public class SettlementSemiStockingService {
     /** 这一道吃的常驻库存投料摊到每单位产出上是多少; 没有投料是 0, 算不出来是 null。 */
     private BigDecimal stockFeedUnitCost(String factoryId, ProcessSheetRowRequest req) {
         BigDecimal total = BigDecimal.ZERO;
+        java.util.Set<String> pricedSubmittedBatches = new java.util.HashSet<>();
         for (ProcessSheetRowRequest.UpstreamRef ref
                 : req.getUpstreamSources() == null ? List.<ProcessSheetRowRequest.UpstreamRef>of()
                         : req.getUpstreamSources()) {
@@ -263,9 +264,16 @@ public class SettlementSemiStockingService {
             if (!ref.isSemiFinished() || !positive(ref.getFeedQuantityKg())) {
                 continue;
             }
-            BigDecimal quantity = wipInventoryService.resolveSemiFeedQtyInSourceUnit(
-                    factoryId, ref.getSourceBatchNumber(), ref.getFeedQuantityKg());
-            BigDecimal unitCost = wipInventoryService.getSemiUnitCost(factoryId, ref.getSourceBatchNumber());
+            var deduction = ref.isStockConsumedAtSubmit()
+                    ? com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref) : null;
+            if (ref.isStockConsumedAtSubmit() && !pricedSubmittedBatches.add(ref.getSourceBatchNumber().trim())) {
+                continue;
+            }
+            BigDecimal quantity = deduction != null ? deduction.quantity()
+                    : wipInventoryService.resolveSemiFeedQtyInSourceUnit(
+                            factoryId, ref.getSourceBatchNumber(), ref.getFeedQuantityKg());
+            BigDecimal unitCost = deduction != null ? deduction.unitCost()
+                    : wipInventoryService.getSemiUnitCost(factoryId, ref.getSourceBatchNumber());
             if (quantity == null || unitCost == null) {
                 return null;
             }

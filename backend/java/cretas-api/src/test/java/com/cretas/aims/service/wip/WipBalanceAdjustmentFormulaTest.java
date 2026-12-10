@@ -115,6 +115,54 @@ class WipBalanceAdjustmentFormulaTest {
     // ── 严格扣减 (SFI 投料, 小结) ──────────────────────────────────────────────
 
     @Test
+    void nativeStockBalanceCannotOverflowLedgerEvenWhenDeductionFits() {
+        SemiFinishedInventory r = row("g", "2000000", "0", "0");
+        locked(r);
+        assertThatThrownBy(() -> svc.consumeClerkSemiStrict(FACTORY, Owner.COMPANY, ANCHOR, new BigDecimal("500")))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo("SFI_LEDGER_RANGE_EXCEEDED");
+        assertThat(r.getConsumedQuantity()).isEqualByComparingTo("0");
+        verify(wipRepo, never()).save(any());
+        verify(txnRepo, never()).save(any());
+    }
+
+    @Test
+    void nativeStockQuantityCannotOverflowLedger() {
+        SemiFinishedInventory r = row("g", "2000000", "0", "0");
+        locked(r);
+        assertThatThrownBy(() -> svc.consumeClerkSemiStrict(FACTORY, Owner.COMPANY, ANCHOR, new BigDecimal("1000")))
+                .isInstanceOf(BusinessException.class);
+        assertThat(r.getConsumedQuantity()).isEqualByComparingTo("0");
+        verify(wipRepo, never()).save(any());
+        verify(txnRepo, never()).save(any());
+    }
+
+    @Test
+    void nativeStockPrecisionMatchesConsumptionLedgerAndCost() {
+        SemiFinishedInventory r = row("kg", "10", "0", "0");
+        locked(r);
+        when(wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, ANCHOR))
+                .thenReturn(Optional.of(r));
+        assertThat(svc.consumeClerkSemiStrict(FACTORY, Owner.COMPANY, ANCHOR, new BigDecimal("0.005")))
+                .isEqualByComparingTo("0.01");
+        assertThat(r.getConsumedQuantity()).isEqualByComparingTo("0.01");
+        assertThat(onlyLedgerRow().getQuantity()).isEqualByComparingTo("-0.01");
+        assertThat(svc.resolveSemiFeedQtyInSourceUnit(FACTORY, ANCHOR, new BigDecimal("0.005")))
+                .isEqualByComparingTo("0.01");
+    }
+
+    @Test
+    void nativeStockPrecisionRejectsPositiveRoundedToZero() {
+        SemiFinishedInventory r = row("kg", "10", "0", "0");
+        locked(r);
+        assertThatThrownBy(() -> svc.consumeClerkSemiStrict(FACTORY, Owner.COMPANY, ANCHOR, new BigDecimal("0.004")))
+                .isInstanceOf(BusinessException.class);
+        assertThat(r.getConsumedQuantity()).isEqualByComparingTo("0");
+        verify(wipRepo, never()).save(any());
+        verify(txnRepo, never()).save(any());
+    }
+
+    @Test
     @DisplayName("🔴 盘亏 −30: 余额 50, 领 60 必须拒绝, 库存行与流水一行不动")
     void stocktakeLossBlocksOverdraw() {
         SemiFinishedInventory r = row("kg", "100", "20", "-30");
@@ -171,7 +219,7 @@ class WipBalanceAdjustmentFormulaTest {
         r.setStatus(SemiFinishedInventory.Status.AVAILABLE);
         locked(r);
 
-        svc.restoreClerkSemiStrict(FACTORY, ANCHOR, new BigDecimal("100"), "undo-g02", 9L);
+        svc.restoreClerkSemiExact(FACTORY, ANCHOR, new BigDecimal("100"), "undo-g02", 9L);
 
         assertThat(r.getConsumedQuantity()).isEqualByComparingTo("20");
         assertThat(r.getAvailableQuantity()).isEqualByComparingTo("110");
@@ -197,10 +245,24 @@ class WipBalanceAdjustmentFormulaTest {
     }
 
     @Test
+    void legacyKilogramReversalAlsoRequiresSnapshot() {
+        SemiFinishedInventory r = row("kg", "10", "2", "0");
+        assertThatThrownBy(() -> svc.restoreClerkSemiStrict(FACTORY, ANCHOR, BigDecimal.ONE, "old", 9L))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getErrorCode()).isEqualTo("SFI_REVERSE_SNAPSHOT_REQUIRED");
+                    assertThat(error.getMessage()).doesNotContain(ANCHOR);
+                });
+        assertThat(r.getConsumedQuantity()).isEqualByComparingTo("2");
+        verify(wipRepo, never()).save(any());
+        verify(txnRepo, never()).save(any());
+    }
+
+    @Test
     @DisplayName("计数⇄重量换算: 盒装 500g/盒, 产 100 盒、耗 20 盒、盘亏 −30 盒 ⇒ 余 50 盒; 投 30kg(=60 盒) 拒, 投 20kg(=40 盒) 放")
     void countUnitConversionUsesSameBalance() {
         ProductType pt = new ProductType();
         pt.setId("PT1");
+        pt.setUnit("盒");
         pt.setGramsPerUnit(new BigDecimal("500"));
         when(productTypeRepo.findByIdAndFactoryId("PT1", FACTORY)).thenReturn(Optional.of(pt));
         SemiFinishedInventory r = row("盒", "100", "20", "-30");

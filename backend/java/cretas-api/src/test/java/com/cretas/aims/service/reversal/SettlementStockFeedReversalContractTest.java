@@ -301,6 +301,49 @@ class SettlementStockFeedReversalContractTest {
     }
 
     @Test
+    void historicalSubmitWithoutSnapshotBlocksReversal() {
+        ProcessSheetRowRequest.UpstreamRef rework = ref("INTERNAL-SFI-NO", "4", true, false);
+        rework.setStockConsumedAtSubmit(true);
+        ProcessSheetRow row = stampedRow(11L, rework);
+        row.setBatchId(BATCH);
+        row.setInterimSettledAt(null);
+        when(rowRepo.findByFactoryIdAndPlanId(F, PLAN)).thenReturn(List.of(row));
+        settlement.setStockFeedDetail("[]");
+
+        assertThatThrownBy(() -> reversal.executeReversal(LOG, F))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(409);
+                    assertThat(error.getErrorCode()).isEqualTo("SFI_REVERSE_SNAPSHOT_REQUIRED");
+                    assertThat(error.getActionHint()).isNotBlank();
+                    assertThat(error.getMessage()).doesNotContain("INTERNAL-SFI-NO");
+                });
+        verify(wipService, never()).restoreClerkSemiExact(any(), any(), any(), any(), any());
+        assertThat(row.getDeletedAt()).isNull();
+        assertThat(settlement.getDeletedAt()).isNull();
+    }
+
+    @Test
+    void groupedSubmitRestoresOriginalNativeDeductionOnlyOnce() {
+        ProcessSheetRowRequest.UpstreamRef first = ref(" REWORK ", "1", true, false);
+        ProcessSheetRowRequest.UpstreamRef second = ref("REWORK", "3", true, false);
+        for (ProcessSheetRowRequest.UpstreamRef item : List.of(first, second)) {
+            item.setStockConsumedAtSubmit(true);
+            item.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                    new BigDecimal("8"), new BigDecimal("13.25")));
+        }
+        ProcessSheetRow row = stampedRow(11L, first, second);
+        row.setBatchId(BATCH);
+        row.setInterimSettledAt(null);
+        settlement.setStockFeedDetail("[]");
+        when(rowRepo.findByFactoryIdAndPlanId(F, PLAN)).thenReturn(List.of(row));
+
+        reversal.executeReversal(LOG, F);
+
+        verify(wipService).restoreClerkSemiExact(F, "REWORK", new BigDecimal("8"), "reversal-log:" + LOG, 7L);
+        verify(wipService, never()).resolveSemiFeedQtyInSourceUnit(any(), any(), any());
+    }
+
+    @Test
     void finishedGoodsFeedWithoutItsServiceFailsClosedBeforeAnyChange() {
         settlement.setStockFeedDetail(SettlementStockFeedDetail.write(List.of(
                 new SettlementStockFeedDetail.Entry(SettlementStockFeedDetail.KIND_FINISHED, "FGX", new BigDecimal("20"),

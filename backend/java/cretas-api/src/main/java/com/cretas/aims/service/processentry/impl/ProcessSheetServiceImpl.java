@@ -60,6 +60,7 @@ import com.cretas.aims.service.quality.sample.QcSampleNet;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
+import com.cretas.aims.service.wip.SemiFeedSnapshots;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -79,6 +80,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -565,12 +567,18 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
             SemiFinishedInventory source = sourceByBatch.get(batchNo);
             BigDecimal actualSourceQuantity = wipInventoryService.consumeClerkSemiStrict(
                     factoryId, ownershipGuard().ofPlanId(factoryId, planId), batchNo, requestedKg);
+            BigDecimal unitCost = wipInventoryService.getSemiUnitCost(factoryId, batchNo);
+            ProcessSheetRowRequest.SemiFeedDeduction deduction =
+                    new ProcessSheetRowRequest.SemiFeedDeduction(actualSourceQuantity, unitCost);
             req.getUpstreamSources().stream()
                     .filter(Objects::nonNull)
                     .filter(ref -> ref.isSemiFinished()
                             && ref.getSourceBatchNumber() != null
                             && batchNo.equals(ref.getSourceBatchNumber().trim()))
-                    .forEach(ref -> ref.setStockConsumedAtSubmit(true));
+                    .forEach(ref -> {
+                        ref.setStockConsumedAtSubmit(true);
+                        ref.setSemiFeedDeduction(deduction);
+                    });
 
             ProcessSheetRowResult.InputAllocation allocation =
                     new ProcessSheetRowResult.InputAllocation();
@@ -586,7 +594,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                             && ref.getSourceBatchNumber() != null
                             && batchNo.equals(ref.getSourceBatchNumber().trim()));
             allocation.setSourceType(automatic ? ReworkPolicyAutoDeduction.SOURCE_TYPE_AUTO : "REWORK");
-            allocation.setUnitPrice(wipInventoryService.getSemiUnitCost(factoryId, batchNo));
+            allocation.setUnitPrice(unitCost);
             allocation.setTotalCost(allocation.getUnitPrice() == null ? null
                     : allocation.getUnitPrice().multiply(actualSourceQuantity));
             allocation.setAutomatic(automatic);
@@ -1246,7 +1254,10 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
     private static void clearClientStockConsumption(ProcessSheetRowRequest req) {
         if (req.getUpstreamSources() != null) {
             req.getUpstreamSources().stream().filter(Objects::nonNull)
-                    .forEach(ref -> ref.setStockConsumedAtSubmit(false));
+                    .forEach(ref -> {
+                        ref.setStockConsumedAtSubmit(false);
+                        ref.setSemiFeedDeduction(null);
+                    });
         }
     }
 
@@ -5631,6 +5642,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         BigDecimal baseTotal = nz(clerkService.computeLaborCost(req.getLaborSegments(), laborRate));
 
         BigDecimal stockFeedCost = BigDecimal.ZERO;
+        Set<String> pricedSubmittedBatches = new HashSet<>();
         if (req.getUpstreamSources() != null) {
             for (ProcessSheetRowRequest.UpstreamRef ref : req.getUpstreamSources()) {
                 boolean semi = ref.isSemiFinished();
@@ -5640,6 +5652,16 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                 }
                 BigDecimal feed = nz(ref.getFeedQuantityKg());
                 if (feed.signum() <= 0) {
+                    continue;
+                }
+                if (semi && ref.isStockConsumedAtSubmit()) {
+                    var deduction = SemiFeedSnapshots.require(ref);
+                    if (pricedSubmittedBatches.add(ref.getSourceBatchNumber().trim())) {
+                        if (deduction.unitCost() == null) {
+                            return null;
+                        }
+                        stockFeedCost = stockFeedCost.add(deduction.quantity().multiply(deduction.unitCost()));
+                    }
                     continue;
                 }
                 BigDecimal feedInSourceUnit = fg

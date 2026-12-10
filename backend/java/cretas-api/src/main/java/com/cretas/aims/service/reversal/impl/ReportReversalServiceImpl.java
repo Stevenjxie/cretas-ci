@@ -1781,8 +1781,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
      * 还回正式报工时扣掉的回料 (手工选的 / 按配比自动追加的都长一样: {@code semiFinished && stockConsumedAtSubmit})。
      *
      * <p>行的选择与 {@link #softDeleteProcessSheetRows} 完全相同 (同一个 {@link #rowsOfReversedStep}), 必须在软删之前读。
-     * 每条引用经 {@link WipInventoryService#restoreClerkSemiStrict} 还回 —— 与扣减 {@code consumeClerkSemiStrict}
-     * <b>成对</b>, 计数单位 (盒/个) 的折算在那一边只写一次 (终审 #527 ①)。REVERSE 流水 {@code reportId=null},
+     * 同一行同一来源只还回一次，数量取正式提交时的原始扣减快照。REVERSE 流水 {@code reportId=null},
      * 血缘由 {@code sourceRef=reversal-log:<id>} 承担 (终审 #527 ②: 挂报工会让本批此后每次 executeReversal 撞
      * WIP_SCOPE_INVALID)。还回流水 id 进 {@code revertedTxnIds}; 源行不在的引用跳过并写进 reason 后缀, 不只留日志。
      * 幂等靠 {@code deletedAt} 过滤 (撤回软删过的行不再读到), ⛔ 不靠 sourceRef 判重。
@@ -1817,6 +1816,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             if (req.getUpstreamSources() == null) {
                 continue;
             }
+            Set<String> restoredBatches = new HashSet<>();
             for (com.cretas.aims.dto.processentry.ProcessSheetRowRequest.UpstreamRef ref : req.getUpstreamSources()) {
                 if (ref == null || !ref.isSemiFinished() || !ref.isStockConsumedAtSubmit()
                         || ref.getSourceBatchNumber() == null || ref.getSourceBatchNumber().isBlank()
@@ -1828,8 +1828,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                             "batch", String.valueOf(ref.getSourceBatchNumber()))).withCode("WIP_SERVICE_UNAVAILABLE");
                 }
                 String batchNo = ref.getSourceBatchNumber().trim();
-                com.cretas.aims.service.wip.WipInventoryService.ClerkSemiRestore restore = wipInventoryService.restoreClerkSemiStrict(
-                        factoryId, batchNo, ref.getFeedQuantityKg(),
+                var deduction = com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
+                restoredKg = restoredKg.add(ref.getFeedQuantityKg());
+                if (!restoredBatches.add(batchNo)) {
+                    continue;
+                }
+                com.cretas.aims.service.wip.WipInventoryService.ClerkSemiRestore restore = wipInventoryService.restoreClerkSemiExact(
+                        factoryId, batchNo, deduction.quantity(),
                         "reversal-log:" + log_.getId(), reversalOperatorId(log_));
                 if (restore == null) {
                     // 源行已不在 (被删/盘掉): 无处可还, 登记而不阻塞撤回, ⛔ 不造库存
@@ -1840,7 +1845,6 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     revertedTxnIds.add(restore.ledgerTxnId());
                 }
                 restoredRefs++;
-                restoredKg = restoredKg.add(ref.getFeedQuantityKg());
             }
         }
         if (!skipped.isEmpty()) {

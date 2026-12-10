@@ -118,7 +118,7 @@ class WipInventoryReworkPurityWiringTest {
      */
     private void stub(List<SemiFinishedInventory> rows, List<ProductType> products) {
         when(wipRepo.findByFactoryIdForWeightView(FACTORY)).thenReturn(new ArrayList<>(rows));
-        when(productTypeRepo.findByIdIn(anyCollection())).thenReturn(products);
+        when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY), anyCollection())).thenReturn(products);
         when(productFamilyResolver.resolveFamilies(anyString(), any())).thenReturn(Map.of());
         when(productProcessWorkflowRepo.findByFactoryIdOrderByProductTypeIdAscDefinitionVersionDesc(FACTORY))
                 .thenReturn(List.of());
