@@ -32,8 +32,6 @@ FROZEN = {
     'silver-train.jsonl': '832046677ade3dc7c3f24fe37bf15095956d1e657b29f70ae5024b86efe72d0e',
     'silver-validation.jsonl': '48fa304762d6a1e96e333c857fd9f00461195f4f33e8f350249476611d651729',
     'silver-calibration.jsonl': 'e2c6f0df21f490a7aeb4c7468702189126f0ed6da47a3ab2b36058cbfe1c72e1',
-    'silver-adjudicated.jsonl': '7953f12c810b5e4435dbb8313d2a89edd33ab547028ad418aab9e44e39a1012c',
-    'review-queue-after-claude.jsonl': 'a2ae4468b85bd2ffd9e8a3a10171a57c7895c8a5077874a58238395567a13d04',
 }
 
 # Adjudicated (2-of-3) rows are the hard/ambiguous cases by construction: half weight.
@@ -78,11 +76,13 @@ def load_splits(root=DATA, extra=(), verify=True, mode='known'):
     for s in ('train', 'validation', 'calibration'):
         for r in read_jsonl(root / ('silver-%s.jsonl' % s)):
             out[s].append(dict(r, weight=1.0, adjudicated=False))
-    for r in read_jsonl(root / 'silver-adjudicated.jsonl'):
-        r = dict(r, weight=ADJUDICATED_WEIGHT, adjudicated=True)
-        out['train' if r['split'] == 'train' else 'adjudicated_' + r['split']].append(r)
+    # silver-adjudicated.jsonl (Claude 2-of-3 tie-break) is quarantined 2026-12-10 and never loaded.
+    import distill_common as dc
     extra_rows = [dict(r, weight=1.0, adjudicated=False) for path in extra for r in read_jsonl(path)]
-    excluded = read_jsonl(root / 'review-queue-after-claude.jsonl')
+    for r in [r for rows in out.values() for r in rows] + extra_rows:
+        if dc.has_anthropic_label(r):
+            raise dc.ClaudeOutputForbidden('row %s carries a Claude label' % r.get('id'))
+    excluded = read_jsonl(root / 'review-queue.jsonl')
     if mode == 'unseen':
         out['train'] += [r for r in extra_rows if r['family'] not in {x['family'] for n in SPLIT_NAMES[1:] for x in out[n]}]
         check_disjoint(out, excluded)
@@ -550,6 +550,9 @@ def load_pool(path, version=3, split_field='split_known'):
     out = {s: [] for s in SPLIT_NAMES}
     dropped = Counter()
     for r in read_jsonl(path):
+        if dc.has_anthropic_label(r) or r.get('batch') == 'v2-adjudicated':
+            dropped['claude_output'] += 1
+            continue
         v = v4.label_view(r, version)
         if v is None:
             dropped['no_label_set'] += 1
