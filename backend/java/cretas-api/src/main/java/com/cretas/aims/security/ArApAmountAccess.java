@@ -53,7 +53,8 @@ public class ArApAmountAccess {
     public static String deniedMessage() { return ErrorMessages.text("finance.arApAmount.denied"); }
 
     public static Decision currentOrDenied(ArApAmountAccess access, String factoryId) {
-        return access == null ? new Decision(factoryId, null, Scope.DENIED, List.of()) : access.current(factoryId);
+        Decision decision = access == null ? null : access.current(factoryId);
+        return decision == null ? denied(factoryId, null) : decision;
     }
 
     public static Decision counterpartyOrDenied(ArApAmountAccess access, String factoryId) {
@@ -61,7 +62,8 @@ public class ArApAmountAccess {
     }
 
     public static Decision rowsOnlyOrDenied(ArApAmountAccess access, String factoryId) {
-        return access == null ? denied(factoryId, null) : access.currentRowsOnly(factoryId);
+        Decision decision = access == null ? null : access.currentRowsOnly(factoryId);
+        return decision == null ? denied(factoryId, null) : decision;
     }
 
     /**
@@ -81,7 +83,7 @@ public class ArApAmountAccess {
      * dashboard showed before B647. Reports, exports and AI tools resolve {@link #current} and stay masked.
      */
     public Decision currentForCustomerDashboard(String factoryId) {
-        var decision = current(factoryId);
+        var decision = currentOrDenied(this, factoryId);
         var actor = decision.actor();
         if (decision.visible() || WORKER.get() != null || actor == null || !actor.hasFactoryBypass()
                 || factoryId == null || factoryId.isBlank()) {

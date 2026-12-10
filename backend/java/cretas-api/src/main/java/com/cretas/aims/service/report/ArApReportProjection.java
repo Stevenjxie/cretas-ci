@@ -24,7 +24,7 @@ public class ArApReportProjection {
     }
 
     public void appendTo(Map<String, Object> report, String factoryId) {
-        var decision = access.current(factoryId);
+        var decision = ArApAmountAccess.currentOrDenied(access, factoryId);
         if (!decision.visible()) {
             report.put(NOTICE, ArApAmountAccess.deniedMessage());
             return;
