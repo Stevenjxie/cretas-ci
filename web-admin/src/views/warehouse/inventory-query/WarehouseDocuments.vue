@@ -123,7 +123,7 @@ watch(() => auth.factoryId, async (factoryId) => {
   }
 }, { immediate: true });
 
-const columns = [
+const columns: { field: keyof DocumentRow; label: string; width: number }[] = [
   { field: 'documentNumber', label: '单号', width: 170 },
   { field: 'documentType', label: '单据类型', width: 110 },
   { field: 'direction', label: '方向', width: 110 },
@@ -133,8 +133,10 @@ const columns = [
   { field: 'quantity', label: '数量', width: 100 },
   { field: 'unit', label: '单位', width: 80 },
 ];
-const amountColumn = { field: 'amount', label: '金额', width: 110 };
+const amountColumn = { field: 'amount', label: '金额', width: 110 } as const;
 const visibleColumns = computed(() => result.value?.showAmount ? [...columns, amountColumn] : columns);
+const tableRows = computed(() => result.value?.rows.map(row => displayRow(row, result.value?.showAmount === true)) ?? []);
+const tableWidth = computed(() => visibleColumns.value.reduce((width, column) => width + column.width, 0));
 
 function displayRow(row: DocumentRow, showAmount: boolean) {
   const { amount, ...fields } = row;
@@ -205,13 +207,26 @@ async function exportDocuments() {
       </form>
       <el-alert v-if="invalidPeriod" title="结束日期须等于或晚于开始日期" type="error" :closable="false" show-icon />
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <el-table v-loading="loading" :data="result?.rows.map(row => displayRow(row, result?.showAmount === true)) ?? []"
-        stripe empty-text="暂无符合条件的单据">
-        <el-table-column v-for="column in visibleColumns" :key="column.field" :prop="column.field"
-          :label="column.label" :width="column.width" show-overflow-tooltip>
-          <template #default="{ row }">{{ row[column.field] ?? '—' }}</template>
-        </el-table-column>
-      </el-table>
+      <div v-loading="loading" class="document-table-scroll" role="region" aria-label="单据列表" tabindex="0">
+        <table class="document-table" :style="{ minWidth: `${tableWidth}px` }">
+          <colgroup>
+            <col v-for="column in visibleColumns" :key="column.field" :style="{ width: `${column.width}px` }" />
+          </colgroup>
+          <thead>
+            <tr><th v-for="column in visibleColumns" :key="column.field" scope="col">{{ column.label }}</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, index) in tableRows" :key="index">
+              <td v-for="column in visibleColumns" :key="column.field" :title="String(row[column.field] ?? '')">
+                {{ row[column.field] ?? '—' }}
+              </td>
+            </tr>
+            <tr v-if="!loading && tableRows.length === 0">
+              <td :colspan="visibleColumns.length" class="document-empty">暂无符合条件的单据</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <div v-if="result?.hasNext || currentPage > 0" class="page-controls">
         <el-button :disabled="loading || !applied || currentPage === 0"
           @click="applied && load(applied, currentPage - 1)">上一页</el-button>
@@ -232,6 +247,19 @@ async function exportDocuments() {
 .actions :deep(.el-button + .el-button), .page-controls :deep(.el-button + .el-button) { margin-left: 0; }
 .page-controls { margin-top: 12px; justify-content: flex-end; }
 .el-alert { margin-bottom: 12px; }
+.document-table-scroll { overflow-x: auto; }
+.document-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.document-table th, .document-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.document-table th { color: var(--el-text-color-secondary); background: var(--el-fill-color-light); }
+.document-table tbody tr:nth-child(even) { background: var(--el-fill-color-lighter); }
+.document-table .document-empty { text-align: center; color: var(--el-text-color-secondary); }
 @media (max-width: 600px) {
   .filter { width: calc(50% - 6px); }
   .filter:first-child { width: 100%; }
