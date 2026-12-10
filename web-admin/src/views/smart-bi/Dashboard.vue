@@ -36,7 +36,7 @@ import {
 } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
 import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
-import { formatNumber, formatCount, formatAxisValue } from '@/utils/format-number';
+import { formatNumber, formatPlainNumber, formatCount, formatAxisValue } from '@/utils/format-number';
 import { CHART_COLORS } from '@/constants/chart-colors';
 import { sparklinePath } from '@/utils/sparkline';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
@@ -1749,6 +1749,11 @@ function formatMoney(value: number | null | undefined): string {
   return formatNumber(value, 1);
 }
 
+function formatProcurementAmount(amount: number | null, hidden: boolean): string {
+  if (hidden) return '按权限不显示';
+  return amount === null ? '暂无有价批次' : `¥${formatPlainNumber(amount, 2)}`;
+}
+
 /**
  * Format amount KPIs, including observed zero and missing data.
  */
@@ -2094,6 +2099,46 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
       </el-col>
     </el-row>
 
+    <section v-if="dashboardData?.procurement" class="procurement-section" aria-label="采购概览">
+      <el-card>
+        <template #header>
+          <div class="card-header">
+            <el-icon><Goods /></el-icon>
+            <span>采购概览</span>
+          </div>
+        </template>
+        <p v-if="dashboardData.procurement.batchCount === 0" class="procurement-empty">当前区间暂无采购数据</p>
+        <dl v-else class="procurement-metrics">
+          <div>
+            <dt>采购总额</dt>
+            <dd>{{ formatProcurementAmount(dashboardData.procurement.totalAmount, dashboardData.procurement.amountsHidden) }}</dd>
+          </div>
+          <div>
+            <dt>平均批次金额</dt>
+            <dd>{{ formatProcurementAmount(dashboardData.procurement.averageBatchAmount, dashboardData.procurement.amountsHidden) }}</dd>
+          </div>
+          <div>
+            <dt>采购批次数</dt>
+            <dd>{{ formatPlainNumber(dashboardData.procurement.batchCount, 0) }}</dd>
+          </div>
+          <div>
+            <dt>有价批次数</dt>
+            <dd data-testid="priced-batch-count">{{ formatPlainNumber(dashboardData.procurement.pricedBatchCount, 0) }}</dd>
+          </div>
+          <div>
+            <dt>缺价批次数</dt>
+            <dd data-testid="unpriced-batch-count">{{ formatPlainNumber(dashboardData.procurement.unpricedBatchCount, 0) }}</dd>
+          </div>
+        </dl>
+        <p
+          v-if="!dashboardData.procurement.amountsHidden
+            && dashboardData.procurement.pricedBatchCount > 0
+            && dashboardData.procurement.unpricedBatchCount > 0"
+          class="procurement-empty"
+        >金额仅统计有价批次</p>
+      </el-card>
+    </section>
+
     <!-- 排行榜区 -->
     <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="ranking-section" v-loading="loading" aria-label="排行榜">
       <el-col v-if="!isRestaurantTenant && departmentRanking.length > 0" :xs="24" :md="12">
@@ -2337,6 +2382,31 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
 </template>
 
 <style lang="scss" scoped>
+.procurement-section {
+  margin-bottom: 24px;
+}
+
+.procurement-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  gap: 16px;
+  margin: 0;
+
+  dt {
+    color: var(--el-text-color-secondary);
+  }
+
+  dd {
+    margin: 4px 0 0;
+    font-weight: 600;
+  }
+}
+
+.procurement-empty {
+  margin: 8px 0 0;
+  color: var(--el-text-color-secondary);
+}
+
 .smart-bi-dashboard {
   padding: 20px;
 }

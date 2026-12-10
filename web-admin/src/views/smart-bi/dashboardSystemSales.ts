@@ -46,6 +46,7 @@ export function buildSystemSalesDashboard(
 ): DashboardResponse {
   return {
     amountsHidden: prev?.amountsHidden,
+    procurement: prev?.procurement,
     period: SYSTEM_SALES_PERIOD,
     startDate: '',
     endDate: '',

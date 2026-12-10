@@ -5,6 +5,7 @@ import com.cretas.aims.dto.smartbi.ChartConfig;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.KPICard;
 import com.cretas.aims.dto.smartbi.MetricResult;
+import com.cretas.aims.dto.smartbi.ProcurementSummary;
 import com.cretas.aims.dto.smartbi.RankingItem;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.Supplier;
@@ -114,33 +115,36 @@ public class ProcurementAnalysisServiceImpl implements ProcurementAnalysisServic
             return buildEmptyDashboard();
         }
 
-        // 计算 KPI 卡片
-        List<MetricResult> metricResults = calculateKpiCards(batches, factoryId, startDate, endDate);
+        List<MaterialBatch> priced = pricedBatches(batches);
+        var summary = summarize(batches.size(), priced);
+        List<MetricResult> metricResults = calculateKpiCards(summary, priced, factoryId, startDate, endDate);
         List<KPICard> kpiCards = convertToKPICards(metricResults);
 
         // 生成图表
         List<ChartConfig> chartList = new ArrayList<>();
-        chartList.add(buildProcurementTrendChartFromData(batches, "DAY"));
-        chartList.add(buildSupplierPieChart(batches));
-        chartList.add(buildMaterialCategoryChart(batches));
+        chartList.add(buildProcurementTrendChartFromData(priced, "DAY"));
+        chartList.add(buildSupplierPieChart(priced));
+        chartList.add(buildMaterialCategoryChart(priced));
         Map<String, ChartConfig> charts = new LinkedHashMap<>();
         for (ChartConfig chart : chartList) {
             charts.put(chart.getTitle() != null ? chart.getTitle().replace(" ", "_") : "chart_" + charts.size(), chart);
         }
 
         // 生成排名
-        List<RankingItem> supplierRankings = calculateSupplierRankingFromData(factoryId, batches);
+        List<RankingItem> supplierRankings = calculateSupplierRankingFromData(factoryId, batches, priced);
         Map<String, List<RankingItem>> rankings = new LinkedHashMap<>();
         rankings.put("supplier", supplierRankings);
 
         // 生成 AI 洞察
-        List<AIInsight> aiInsights = generateAiInsights(factoryId, batches, metricResults);
+        List<AIInsight> aiInsights = generateAiInsights(factoryId, priced, metricResults);
 
         // 生成建议
         List<String> suggestions = generateSuggestions(batches, metricResults);
 
         return DashboardResponse.builder()
                 .kpiCards(kpiCards)
+                .pricedBatchCount(summary.pricedBatchCount())
+                .unpricedBatchCount(summary.unpricedBatchCount())
                 .charts(charts)
                 .rankings(rankings)
                 .aiInsights(aiInsights)
@@ -149,7 +153,29 @@ public class ProcurementAnalysisServiceImpl implements ProcurementAnalysisServic
                 .build();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public ProcurementSummary getProcurementSummary(String factoryId, LocalDate startDate, LocalDate endDate) {
+        List<MaterialBatch> batches = getBatchesInDateRange(factoryId, startDate, endDate);
+        return summarize(batches.size(), pricedBatches(batches));
+    }
+
     // ==================== 私有辅助方法 ====================
+
+    private List<MaterialBatch> pricedBatches(List<MaterialBatch> batches) {
+        return batches.stream().filter(batch -> batch.getTotalValue() != null).toList();
+    }
+
+    private ProcurementSummary summarize(int batchCount, List<MaterialBatch> priced) {
+        BigDecimal total = priced.isEmpty() ? null : calculateTotalValue(priced);
+        BigDecimal average = total == null ? null : total.divide(BigDecimal.valueOf(priced.size()), SCALE, ROUNDING_MODE);
+        return new ProcurementSummary(batchCount, priced.size(), batchCount - priced.size(),
+                displayAmount(total), displayAmount(average), false);
+    }
+
+    private BigDecimal displayAmount(BigDecimal amount) {
+        return amount == null ? null : amount.setScale(DISPLAY_SCALE, ROUNDING_MODE);
+    }
 
     /**
      * 获取指定日期范围内的批次
@@ -165,16 +191,16 @@ public class ProcurementAnalysisServiceImpl implements ProcurementAnalysisServic
     /**
      * 计算 KPI 卡片
      */
-    private List<MetricResult> calculateKpiCards(List<MaterialBatch> batches, String factoryId,
-                                                  LocalDate startDate, LocalDate endDate) {
+    private List<MetricResult> calculateKpiCards(ProcurementSummary summary, List<MaterialBatch> priced,
+                                                String factoryId, LocalDate startDate, LocalDate endDate) {
         List<MetricResult> kpiCards = new ArrayList<>();
 
         // 采购总额
-        BigDecimal totalAmount = calculateTotalValue(batches);
+        BigDecimal totalAmount = summary.totalAmount();
         kpiCards.add(MetricResult.builder()
                 .metricCode(PROCUREMENT_AMOUNT)
                 .metricName("采购总额")
-                .value(totalAmount.setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .value(totalAmount)
                 .formattedValue(formatCurrency(totalAmount))
                 .unit("元")
                 .alertLevel(MetricResult.AlertLevel.GREEN.name())
@@ -184,26 +210,25 @@ public class ProcurementAnalysisServiceImpl implements ProcurementAnalysisServic
         kpiCards.add(MetricResult.builder()
                 .metricCode(BATCH_COUNT)
                 .metricName("采购批次")
-                .value(new BigDecimal(batches.size()))
-                .formattedValue(String.format("%,d", batches.size()))
+                .value(BigDecimal.valueOf(summary.batchCount()))
+                .formattedValue(String.format("%,d", summary.batchCount()))
                 .unit("批")
                 .alertLevel(MetricResult.AlertLevel.GREEN.name())
                 .build());
 
         // 平均批次金额
-        BigDecimal avgAmount = batches.isEmpty() ? BigDecimal.ZERO :
-                totalAmount.divide(new BigDecimal(batches.size()), SCALE, ROUNDING_MODE);
+        BigDecimal avgAmount = summary.averageBatchAmount();
         kpiCards.add(MetricResult.builder()
                 .metricCode(AVG_BATCH_AMOUNT)
                 .metricName("平均批次金额")
-                .value(avgAmount.setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .value(avgAmount)
                 .formattedValue(formatCurrency(avgAmount))
                 .unit("元")
                 .alertLevel(MetricResult.AlertLevel.GREEN.name())
                 .build());
 
         // 供应商集中度
-        BigDecimal concentration = calculateSupplierConcentration(batches);
+        BigDecimal concentration = calculateSupplierConcentration(priced);
         String concentrationAlert = determineConcentrationAlertLevel(factoryId, concentration);
         kpiCards.add(MetricResult.builder()
                 .metricCode(SUPPLIER_CONCENTRATION)
@@ -218,11 +243,11 @@ public class ProcurementAnalysisServiceImpl implements ProcurementAnalysisServic
         // 环比增长
         LocalDate previousStart = startDate.minusMonths(1);
         LocalDate previousEnd = endDate.minusMonths(1);
-        List<MaterialBatch> previousBatches = getBatchesInDateRange(factoryId, previousStart, previousEnd);
+        List<MaterialBatch> previousBatches = pricedBatches(getBatchesInDateRange(factoryId, previousStart, previousEnd));
 
-        if (!previousBatches.isEmpty()) {
+        if (totalAmount != null && !previousBatches.isEmpty()) {
             BigDecimal previousAmount = calculateTotalValue(previousBatches);
-            BigDecimal momGrowth = metricCalculatorService.calculateMomGrowth(totalAmount, previousAmount);
+            BigDecimal momGrowth = metricCalculatorService.calculateMomGrowth(calculateTotalValue(priced), previousAmount);
             String direction = determineChangeDirection(momGrowth);
 
             kpiCards.add(MetricResult.builder()
@@ -315,8 +340,9 @@ public class ProcurementAnalysisServiceImpl implements ProcurementAnalysisServic
     /**
      * 从数据构建供应商排名
      */
-    private List<RankingItem> calculateSupplierRankingFromData(String factoryId, List<MaterialBatch> batches) {
-        Map<String, BigDecimal> supplierValues = batches.stream()
+    private List<RankingItem> calculateSupplierRankingFromData(String factoryId, List<MaterialBatch> batches,
+                                                               List<MaterialBatch> priced) {
+        Map<String, BigDecimal> supplierValues = priced.stream()
                 .filter(b -> b.getSupplierId() != null)
                 .collect(Collectors.groupingBy(
                         MaterialBatch::getSupplierId,
@@ -644,6 +670,8 @@ public class ProcurementAnalysisServiceImpl implements ProcurementAnalysisServic
      */
     private DashboardResponse buildEmptyDashboard() {
         return DashboardResponse.builder()
+                .pricedBatchCount(0)
+                .unpricedBatchCount(0)
                 .kpiCards(Collections.emptyList())
                 .charts(Collections.emptyMap())
                 .rankings(Collections.emptyMap())
