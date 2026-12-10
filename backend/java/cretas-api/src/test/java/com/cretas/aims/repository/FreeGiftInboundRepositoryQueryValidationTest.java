@@ -75,13 +75,13 @@ class FreeGiftInboundRepositoryQueryValidationTest {
         ReflectionTestUtils.setField(ledger, "em", entityManager);
 
         BigDecimal mixedQty = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundQty",
-                "F006", "MAT-MIXED", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+                "F006", "MAT-MIXED", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
         BigDecimal mixedAmount = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundAmount",
-                "F006", "MAT-MIXED", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+                "F006", "MAT-MIXED", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
         BigDecimal giftOnlyQty = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundQty",
-                "F006", "MAT-GIFT-ONLY", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+                "F006", "MAT-GIFT-ONLY", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
         BigDecimal giftOnlyAmount = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundAmount",
-                "F006", "MAT-GIFT-ONLY", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
+                "F006", "MAT-GIFT-ONLY", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
 
         assertThat(mixedQty).isEqualByComparingTo("8");
         assertThat(mixedAmount).isEqualByComparingTo("23.00");

@@ -41,6 +41,9 @@ public interface InventoryLedgerService {
     List<InventoryLedgerLineDTO> getLedger(String factoryId, LocalDate startDate,
                                            LocalDate endDate, String materialTypeId);
 
+    List<InventoryLedgerLineDTO> getWarehouseLedger(String factoryId, LocalDate startDate,
+                                                    LocalDate endDate, String materialTypeId, String warehouseId);
+
     /**
      * Read the ledger with an explicit fallback policy. Existing callers use
      * {@link #getLedger(String, LocalDate, LocalDate, String)} and retain the
@@ -92,6 +95,10 @@ public interface InventoryLedgerService {
     String exportInventoryLedger(String factoryId, LocalDate startDate, LocalDate endDate,
                                  String materialTypeId, boolean includePrices,
                                  OutputStream out) throws Exception;
+
+    String exportInventoryLedger(String factoryId, LocalDate startDate, LocalDate endDate,
+                                 String materialTypeId, boolean includePrices,
+                                 OutputStream out, String warehouseId) throws Exception;
 
     /**
      * P11: 导出进销存台账 xlsx — 按物料大类筛选版本.

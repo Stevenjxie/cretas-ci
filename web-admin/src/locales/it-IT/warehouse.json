@@ -905,5 +905,18 @@
   "warehouse.inventory_query_index.label_ddd5c23f7b9e": "Scorte di prodotti finiti",
   "warehouse.inventory_query_index.label_fdb1ec4c51a0": "Scorte per magazzino",
   "warehouse.stocktake_query_index.label_811dcca36db1": "Inventario dei semilavorati",
-  "warehouse.stocktake_query_index.label_be6be5e37311": "Inventario fisico e scorte iniziali"
+  "warehouse.stocktake_query_index.label_be6be5e37311": "Inventario fisico e scorte iniziali",
+  "warehouse.ledger.warehouse": "Magazzino",
+  "warehouse.ledger.wholeFactory": "Intero stabilimento",
+  "warehouse.ledger.warehouseOption": "{name} ({code})",
+  "warehouse.ledger.warehouseOptionsFailed": "Impossibile caricare i magazzini. Puoi comunque consultare il registro dell'intero stabilimento.",
+  "warehouse.ledger.amountUnavailable": "Al momento non è possibile calcolare l'importo per questo magazzino",
+  "warehouse.ledger.priceUnavailable": "Al momento non è possibile calcolare il prezzo unitario per questo magazzino",
+  "warehouse.ledger.sampleConsumption": "Consumo per campionamento",
+  "warehouse.ledger.stale": "Scorte a lenta rotazione",
+  "warehouse.ledger.restock": "Raccomandazione di riapprovvigionamento",
+  "warehouse.ledger.stockPolicy": "Il saldo iniziale del magazzino viene ricostruito a partire dai lotti e dai movimenti di questo magazzino. Può differire dalla situazione di fine mese dell'intero stabilimento. Le scorte sono segnalate come a lenta rotazione se la quantità disponibile è maggiore di 0 e sono trascorsi almeno {days} giorni dall'ultimo movimento di uscita valido. La quantità da riapprovvigionare è pari alla scorta di sicurezza meno la quantità disponibile e i trasferimenti già spediti a questo magazzino e non ancora ricevuti. Il riapprovvigionamento è consigliato solo se il risultato è maggiore di 0.",
+  "warehouse.ledger.noOutbound": "Nessun movimento di uscita valido registrato",
+  "warehouse.ledger.noSafetyStock": "Scorta di sicurezza non configurata",
+  "warehouse.ledger.noRestock": "Riapprovvigionamento non necessario"
 }

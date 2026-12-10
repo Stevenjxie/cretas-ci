@@ -85,4 +85,10 @@ public class InventoryLedgerLineDTO {
     /** 移动均价 (period 末) */
     @PriceSensitive
     private BigDecimal movingAvgUnitPrice;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private WarehouseStock warehouseStock;
+
+    public record WarehouseStock(int staleDays, java.time.LocalDate lastOutboundDate, Boolean stale,
+                                 BigDecimal availableQty, BigDecimal inTransitQty, BigDecimal safetyStock,
+                                 BigDecimal suggestedRestockQty) {}
 }
