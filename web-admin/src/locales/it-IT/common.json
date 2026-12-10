@@ -1,4 +1,11 @@
 {
+  "common.userDisplay.unknown": "Utente sconosciuto",
+  "common.userDisplay.creator": "Creato da",
+  "common.userDisplay.requester": "Richiesto da",
+  "common.userDisplay.approver": "Approvato da",
+  "common.userDisplay.initiator": "Avviato da",
+  "common.userDisplay.submitter": "Inviato da",
+  "common.userDisplay.salesCreator": "Creato da (vendite)",
   "common.materialAliases.far02": "Farina (FAR02)",
   "common.dashboard.analysisNeedsUpload": "Carica i dati con i campi richiesti per visualizzare questa analisi.",
   "common.dashboard.capabilityNotEnabled": "L’analisi avanzata non è attiva.",

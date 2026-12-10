@@ -21,10 +21,12 @@ public class SemiFinishedStocktakeDTO {
     private String periodMonth;
     private String status;
     private Long initiatedBy;
+    private String initiatedByName;
     private LocalDateTime initiatedAt;
     private Long submittedBy;
     private LocalDateTime submittedAt;
     private Long approvedBy;
+    private String approvedByName;
     private LocalDateTime approvedAt;
     private String rejectReason;
     private LocalDateTime appliedAt;

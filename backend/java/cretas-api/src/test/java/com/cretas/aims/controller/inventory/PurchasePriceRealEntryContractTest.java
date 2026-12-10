@@ -4,6 +4,7 @@ import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.dto.inventory.MaterialPriceComparisonDTO;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
@@ -61,6 +62,34 @@ class PurchasePriceRealEntryContractTest {
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .addInterceptors(auth, new PermissionInterceptor(permissions, users, json))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    @Test
+    void purchaseDetailReturnsCreatorFullNameFromOrderFactory() throws Exception {
+        var creator = new User();
+        creator.setFullName("张示范");
+        when(users.findByIdAndFactoryId(1309L, FACTORY)).thenReturn(Optional.of(creator));
+
+        assertThat(purchaseDetail().path("createdByName").asText()).isEqualTo("张示范");
+    }
+
+    @Test
+    void purchaseDetailDoesNotSendAnIdAsTheCreatorNameWhenUserIsMissing() throws Exception {
+        assertThat(purchaseDetail().path("createdByName").isMissingNode()).isTrue();
+        verify(users).findByIdAndFactoryId(1309L, FACTORY);
+        verify(users, never()).findById(1309L);
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode purchaseDetail() throws Exception {
+        var order = new PurchaseOrder();
+        order.setId("PO-1");
+        order.setCreatedBy(1309L);
+        when(purchase.getPurchaseOrderById(FACTORY, "PO-1")).thenReturn(order);
+        var result = mvc.perform(get("/api/mobile/" + FACTORY + "/purchase/orders/PO-1")
+                .header("Authorization", "Bearer " + jwt.generateToken(42L, FACTORY, "buyer", "procurement_manager")))
+                .andReturn();
+        assertThat(result.getResponse().getStatus()).as(result.getResponse().getContentAsString()).isEqualTo(200);
+        return json.readTree(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).path("data");
     }
 
     @Test

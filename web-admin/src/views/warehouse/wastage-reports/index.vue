@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -632,7 +633,7 @@ onMounted(async () => {
           </UBadge>
         </template>
         <!-- fool-proof-design Rule 2: 后端已批量解析 submittedByName (userId→姓名), 不再显裸 userId. -->
-        <template #submitter-cell="{ row }">{{ row.original.submittedByName || row.original.submittedBy || '—' }}</template>
+        <template #submitter-cell="{ row }">{{ userDisplayName(row.original.submittedByName) }}</template>
         <template #createdAt-cell="{ row }">
           {{ row.original.createdAt ? String(row.original.createdAt).replace('T', ' ').slice(0, 16) : '—' }}
         </template>
@@ -755,7 +756,7 @@ onMounted(async () => {
             <div><dt>仓库</dt><dd>{{ warehouseName(approveRow?.warehouseId) }}</dd></div>
             <div><dt>报损数量</dt><dd class="num">{{ approveRow.wastageQty }}</dd></div>
             <div><dt>报损原因</dt><dd>{{ reasonLabel(String(approveRow.wastageReason)) }}</dd></div>
-            <div><dt>提交人</dt><dd>{{ approveRow.submittedByName || approveRow.submittedBy || '—' }}</dd></div>
+            <div><dt>{{ fileText('common.userDisplay.submitter') }}</dt><dd>{{ userDisplayName(approveRow.submittedByName) }}</dd></div>
           </dl>
 
           <!-- Photo thumbnails: photoUrls is a JSON string from the backend DTO -->

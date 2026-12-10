@@ -11,10 +11,7 @@
  * 要完整用户信息 (含手机邮箱) 仍然只能走 `GET /users`, 那个照旧要 hr。
  * 详见 `UserController#getUserDirectory` 头部说明。
  *
- * ⚠️ 该端点**只返回在职用户**。离职/停用的请购人查不到 ⇒ 回退显示 `#id`。
- *
- * ▎回退口径 (三处调用方共用, 这也是把它抽成一份的理由):
- * ▎**查不到名字回退显示 `#id`, ⛔ 绝不回退成空白。**
+ * 该端点**只返回在职用户**。查不到姓名时显示「未知用户」。
  * ▎「查不到这个人」和「这一格没有值」是两件事; 回退成空白会把前者伪装成后者,
  * ▎正是本仓形态 A¹⁰ 说的「兜底的默认值会把『我不知道』翻译成一个假读数」。
  *
@@ -24,6 +21,7 @@
  */
 import { ref, type Ref } from 'vue';
 import { get } from '@/api/request';
+import { userDisplayName } from '@/utils/userDisplayName';
 
 export interface DirectoryUser {
   id: number | string;
@@ -43,7 +41,7 @@ export interface UserDirectoryHandle {
    * 人名显示。
    * - 无 id → `'-'`
    * - 查得到 → 姓名 (fullName 优先, 退 username)
-   * - 查不到 → `#${id}` (⛔ 不是空白, 见文件头「回退口径」)
+   * - 查不到 → 未知用户
    */
   personLabel: (userId: number | string | null | undefined) => string;
   /**
@@ -62,7 +60,7 @@ export function useUserDirectory(): UserDirectoryHandle {
       const res = await get<DirectoryUser[]>(`/${factoryId}/users/directory`);
       users.value = Array.isArray(res?.data) ? res.data : [];
     } catch {
-      // request 拦截器已提示; personLabel 按回退口径显示 #id
+      // request 拦截器已提示; personLabel 显示未知用户
     }
   }
 
@@ -70,7 +68,7 @@ export function useUserDirectory(): UserDirectoryHandle {
     if (userId === null || userId === undefined || userId === '') return '-';
     const hit = users.value.find((u) => String(u.id) === String(userId));
     const name = hit?.fullName || hit?.username;
-    return name ? String(name) : `#${userId}`;
+    return userDisplayName(name);
   }
 
   /**

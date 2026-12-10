@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -42,6 +44,7 @@ function wBadgeTextColor(type: unknown): string | undefined {
 // ────────────────────────────────────────────────────────────────────────────
 const route = useRoute();
 const router = useRouter();
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -1515,7 +1518,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
         <el-table-column label="发起人" min-width="150">
-          <template #default="{ row }">{{ row.initiatedByDisplay || `用户 ${row.initiatedBy}` }}</template>
+          <template #default="{ row }">{{ userDisplayName(row.initiatedByDisplay) }}</template>
         </el-table-column>
         <el-table-column label="发起时间" prop="initiatedAt" min-width="160">
           <template #default="{ row }">
@@ -1523,7 +1526,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
         <el-table-column label="审批人" prop="approvedBy" width="110">
-          <template #default="{ row }">{{ row.approvedByDisplay || (row.approvedBy ? `用户 ${row.approvedBy}` : '—') }}</template>
+          <template #default="{ row }">{{ row.approvedBy == null && !row.approvedByDisplay ? '—' : userDisplayName(row.approvedByDisplay) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="280" fixed="right">
           <template #default="{ row }">
@@ -1971,7 +1974,7 @@ onMounted(async () => {
               </el-descriptions-item>
               <el-descriptions-item label="修正原因" :span="2">{{ correction.reason || '—' }}</el-descriptions-item>
               <el-descriptions-item label="修正人 / 时间" :span="2">
-                {{ correction.submittedByName || `用户 ${correction.submittedBy}` }} / {{ formatBusinessDateTime(correction.submittedAt) }}
+                {{ userDisplayName(correction.submittedByName) }} / {{ formatBusinessDateTime(correction.submittedAt) }}
               </el-descriptions-item>
               <el-descriptions-item label="审批实例" :span="2">{{ correction.workflowInstanceId || '—' }}</el-descriptions-item>
             </el-descriptions>
@@ -1996,15 +1999,15 @@ onMounted(async () => {
             {{ formatBusinessDateTime(detailData.reconciliationStartAt) }} 至
             {{ formatBusinessDateTime(detailData.reconciliationEndAt || detailData.inventoryCutoffAt) }}
           </el-descriptions-item>
-          <el-descriptions-item label="发起人">{{ detailData.initiatedByDisplay || `用户 ${detailData.initiatedBy}` }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.initiator')">{{ userDisplayName(detailData.initiatedByDisplay) }}</el-descriptions-item>
           <el-descriptions-item label="发起时间">{{ formatBusinessDateTime(detailData.initiatedAt) }}</el-descriptions-item>
           <el-descriptions-item v-if="detailData.approvedBy" label="审批人">
-            {{ detailData.approvedByDisplay || `用户 ${detailData.approvedBy}` }}
+            {{ userDisplayName(detailData.approvedByDisplay) }}
             <el-tag v-if="detailData.selfConfirmedZeroDifference" type="warning" size="small">零差异自确认</el-tag>
           </el-descriptions-item>
           <el-descriptions-item v-if="detailData.appliedAt" label="应用时间">{{ formatBusinessDateTime(detailData.appliedAt) }}</el-descriptions-item>
           <el-descriptions-item v-if="detailData.cancelledBy" label="取消人">
-            用户 {{ detailData.cancelledBy }}
+            {{ userDisplayName(detailData.cancelledByDisplay) }}
           </el-descriptions-item>
           <el-descriptions-item v-if="detailData.cancelledAt" label="取消时间">
             {{ formatBusinessDateTime(detailData.cancelledAt) }}
@@ -2275,7 +2278,7 @@ onMounted(async () => {
           <el-descriptions-item label="盘点基准">{{ formatBusinessDateTime(approveRow.inventoryCutoffAt || approveRow.initiatedAt) }}</el-descriptions-item>
           <el-descriptions-item label="会计期间">{{ approveRow.periodMonth }}</el-descriptions-item>
           <el-descriptions-item label="执行开始">{{ formatBusinessDateTime(approveRow.countingStartedAt) }}</el-descriptions-item>
-          <el-descriptions-item label="发起人">{{ approveRow.initiatedByDisplay || `用户 ${approveRow.initiatedBy}` }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.initiator')">{{ userDisplayName(approveRow.initiatedByDisplay) }}</el-descriptions-item>
           <el-descriptions-item label="对账回溯" :span="2">
             {{ formatBusinessDateTime(approveRow.reconciliationStartAt) }} 至
             {{ formatBusinessDateTime(approveRow.reconciliationEndAt || approveRow.inventoryCutoffAt) }}

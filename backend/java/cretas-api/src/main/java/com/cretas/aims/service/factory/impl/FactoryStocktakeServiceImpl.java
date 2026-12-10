@@ -1879,6 +1879,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
         dto.setSubmittedByDisplay(actorDisplay(factoryId, stocktake.getSubmittedBy()));
         dto.setApprovedByDisplay(actorDisplay(factoryId, stocktake.getApprovedBy()));
         dto.setAppliedByDisplay(actorDisplay(factoryId, stocktake.getAppliedBy()));
+        dto.setCancelledByDisplay(actorDisplay(factoryId, stocktake.getCancelledBy()));
         return dto;
     }
 
