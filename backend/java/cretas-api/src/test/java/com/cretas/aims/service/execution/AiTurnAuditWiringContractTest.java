@@ -1,0 +1,229 @@
+package com.cretas.aims.service.execution;
+
+import com.cretas.aims.ai.audit.AiTurnAuditRowWriter;
+import com.cretas.aims.ai.audit.AiTurnTraceCleanupFilter;
+import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.ai.dto.ChatMessage;
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.gateway.ToolInvocationEntry;
+import com.cretas.aims.controller.AIIntentConfigController;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
+import com.cretas.aims.entity.AIAuditLog;
+import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.repository.AIAuditLogRepository;
+import com.cretas.aims.service.ConversationMemoryService;
+import com.cretas.aims.service.impl.IntentExecutorServiceImpl;
+import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/** HTTP routes, real turn collection and writer, with model transport and repository at the test boundaries. */
+class AiTurnAuditWiringContractTest {
+    private static final String EXECUTE = "/api/mobile/F-AUDIT/ai-intents/execute";
+    private static final String TOOL = "production_batch_count";
+    private static final String INTENT = "PRODUCTION_BATCH_COUNT_QUERY";
+    private static final String DENIAL = "当前账号没有生产计划查看权限。";
+    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+
+    private final LinkedBlockingQueue<AIAuditLog> rows = new LinkedBlockingQueue<>();
+    private MockWebServer python;
+    private MockMvc mvc;
+    private SseStreamingService stream;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        python = new MockWebServer();
+        python.start();
+        String pythonUrl = python.url("/").toString().replaceFirst("/$", "");
+        PythonLLMClient llm = new PythonLLMClient(pythonUrl, new OkHttpClient(), JSON);
+        ToolDispatchService dispatch = new ToolDispatchService(null, JSON, null, null, null,
+                null, null, null, null);
+        ToolExecutor tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn(TOOL);
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.execute(any(), any())).thenAnswer(call -> {
+            Map<?, ?> context = call.getArgument(1);
+            return Boolean.TRUE.equals(context.get("deny"))
+                    ? JSON.writeValueAsString(Map.of("success", false, "errorCode", 403, "error", DENIAL))
+                    : "{\"success\":true,\"data\":{\"count\":58}}";
+        });
+        AIIntentConfig intent = AIIntentConfig.builder().intentCode(INTENT).toolName(TOOL).build();
+
+        AIAuditLogRepository repository = mock(AIAuditLogRepository.class);
+        when(repository.saveAndFlush(any(AIAuditLog.class))).thenAnswer(call -> {
+            AIAuditLog row = call.getArgument(0);
+            rows.add(row);
+            return row;
+        });
+        PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+        when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
+        AiTurnAuditRowWriter writer = new AiTurnAuditRowWriter(repository, transactions);
+
+        stream = spy(new SseStreamingService(null, null, null, null, JSON, null, null, null, null, null));
+        ReflectionTestUtils.setField(stream, "turnAuditRowWriter", writer);
+        // Stub routing at the recognized intent. The HTTP/SSE emitter, LLM transport, tool invocation,
+        // tool JSON to terminal status mapping and audit collection are real.
+        doAnswer(call -> {
+            SseEmitter emitter = call.getArgument(0);
+            IntentExecuteRequest input = call.getArgument(2);
+            boolean earlyDenial = Boolean.TRUE.equals(input.getContext().get("earlyDenial"));
+            IntentExecuteResponse answer;
+            if (earlyDenial) {
+                answer = IntentExecuteResponse.builder().status("NO_PERMISSION").intentCode(INTENT).message(DENIAL).build();
+            } else {
+                var completion = llm.chatCompletionWithTools(List.of(ChatMessage.user(input.getUserInput())),
+                        List.of(), "auto");
+                assertThat(completion.hasError()).isFalse();
+                String result = ToolInvocationEntry.invoke(ToolInvocationEntry.Invocation.of(
+                                ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, new ToolCall(), input.getContext())
+                        .readOnly(new WriteGuardService()).role(Optional::empty));
+                answer = dispatch.parseToolResultToResponse(result, intent);
+            }
+            stream.sendSseEvent(emitter, "result", answer);
+            stream.sendSseEvent(emitter, "complete", Map.of("status", answer.getStatus()));
+            stream.completeStream(emitter);
+            return null;
+        }).when(stream).executeStreamAsync(any(), anyString(), any(), any(), any(), any());
+
+        IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
+        IntentExecutorServiceImpl executor = new IntentExecutorServiceImpl(orchestrator, stream,
+                mock(MultiIntentExecutionService.class), mock(ConversationMemoryService.class));
+        ReflectionTestUtils.setField(executor, "turnAuditRowWriter", writer);
+        ReflectionTestUtils.setField(executor, "streamTurnCollector", new StreamTurnCollector(stream, orchestrator));
+
+        JwtUtil jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test")).thenReturn(31L);
+        when(jwt.getRoleFromToken("test")).thenReturn("warehouse_mgr");
+        var controller = new AIIntentConfigController(null, executor, null, null, null, jwt, null);
+        mvc = MockMvcBuilders.standaloneSetup(controller).addFilters(new AiTurnTraceCleanupFilter()).build();
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        stream.destroy();
+        python.shutdown();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reportsExactToolCallUsage(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"model":"deepseek-v4.1-flash","usage":{"prompt_tokens":588,"completion_tokens":42,"total_tokens":630}}
+                """);
+        AIAuditLog row = execute(sse, Map.of(), "SUCCESS");
+        assertThat(row.getIsSuccess()).isTrue();
+        assertThat(row.getToolCalls()).contains("\"status\":\"OK\"");
+        assertThat(row.getInputTokens()).isEqualTo(588);
+        assertThat(row.getOutputTokens()).isEqualTo(42);
+        assertThat(row.getModelProvider()).isEqualTo("deepseek");
+        assertThat(row.getModelName()).isEqualTo("deepseek-v4.1-flash");
+        assertThat(python.takeRequest(2, TimeUnit.SECONDS).getPath()).isEqualTo("/api/llm/tool-call");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unreportedTokensStayNull(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"model":"deepseek-v4.1-flash"}
+                """);
+        AIAuditLog row = execute(sse, Map.of(), "SUCCESS");
+        assertThat(row.getIsSuccess()).isTrue();
+        assertThat(row.getInputTokens()).isNull();
+        assertThat(row.getOutputTokens()).isNull();
+        assertThat(python.takeRequest(2, TimeUnit.SECONDS).getPath()).isEqualTo("/api/llm/tool-call");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void permissionDeniedBeforeAnyToolIsAnUnsuccessfulTurn(boolean sse) throws Exception {
+        AIAuditLog row = execute(sse, Map.of("earlyDenial", true), "NO_PERMISSION");
+        assertThat(row.getIsSuccess()).isFalse();
+        assertThat(row.getErrorMessage()).contains("NO_PERMISSION", DENIAL);
+        assertThat(row.getToolCalls()).isNull();
+        assertThat(row.getInputTokens()).isNull();
+        assertThat(row.getOutputTokens()).isNull();
+        assertThat(row.getModelProvider()).isNull();
+        assertThat(row.getModelName()).isNull();
+        assertThat(python.getRequestCount()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void businessPermissionDenialAgreesWithTerminalStatusAndToolAudit(boolean sse) throws Exception {
+        enqueueCompletion("""
+                {"model":"deepseek-v4.1-flash","usage":{"prompt_tokens":588,"completion_tokens":42}}
+                """);
+        AIAuditLog row = execute(sse, Map.of("deny", true), "PERMISSION_DENIED");
+        assertThat(row.getToolCalls()).contains("\"tool\":\"" + TOOL + "\"", "\"status\":\"REFUSED_PERMISSION\"");
+        assertThat(row.getIsSuccess()).isFalse();
+        assertThat(row.getErrorMessage()).contains("PERMISSION_DENIED", DENIAL);
+        assertThat(row.getInputTokens()).isEqualTo(588);
+        assertThat(row.getOutputTokens()).isEqualTo(42);
+    }
+
+    private void enqueueCompletion(String body) {
+        python.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
+                .setHeader("X-LLM-Provider", "deepseek").setBody(body));
+    }
+
+    private AIAuditLog execute(boolean sse, Map<String, Object> context, String expectedStatus) throws Exception {
+        var result = mvc.perform(post(sse ? EXECUTE + "/stream" : EXECUTE)
+                .header("Authorization", "Bearer test")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsString(Map.of("userInput", "生产批次有多少", "context", context))));
+        if (sse) {
+            MvcResult pending = result.andExpect(request().asyncStarted()).andReturn();
+            pending.getAsyncResult(10_000);
+            mvc.perform(asyncDispatch(pending)).andExpect(status().isOk())
+                    .andExpect(content().string(containsString("event:complete")))
+                    .andExpect(content().string(containsString("\"status\":\"" + expectedStatus + "\"")));
+        } else {
+            result.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(expectedStatus));
+        }
+        AIAuditLog row = rows.poll(10, TimeUnit.SECONDS);
+        assertThat(row).isNotNull();
+        assertThat(row.getQuestionType()).isEqualTo("AI_TURN");
+        assertThat(row.getFactoryId()).isEqualTo("F-AUDIT");
+        assertThat(row.getIntentCode()).isEqualTo(INTENT);
+        assertThat(rows).isEmpty();
+        return row;
+    }
+}

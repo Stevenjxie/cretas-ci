@@ -150,8 +150,10 @@ class AiTurnAuditRowJpaTest {
         assertThat(row.getConsumedQuota()).isFalse();
         assertThat(row.getQuotaCost()).isZero();
         assertThat(row.getToolCalls()).contains("\"tool\":\"material_batch_query\"");
+        assertThat(row.getModelProvider()).isEqualTo("dashscope");
         assertThat(row.getModelName()).isEqualTo("qwen-plus");
         assertThat(row.getInputTokens()).isEqualTo(100);
+        assertThat(row.getOutputTokens()).isEqualTo(20);
         // no question text, no parameters
         Object[] nativeRow = (Object[]) entityManager.createNativeQuery(
                 "SELECT question, intent_code FROM ai_audit_logs WHERE id = :id")
@@ -159,6 +161,28 @@ class AiTurnAuditRowJpaTest {
         assertThat(nativeRow[0]).isNull();
         assertThat(nativeRow[1]).isEqualTo("MATERIAL_BATCH_QUERY");
         assertThat(repository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void deniedExecutePersistsReasonAndNullUsage() throws Exception {
+        IntentExecutionOrchestrator orchestrator = mock(IntentExecutionOrchestrator.class);
+        when(orchestrator.execute(eq(FACTORY), any(), eq(USER_ID), eq(ROLE))).thenReturn(
+                IntentExecuteResponse.builder().intentCode("MATERIAL_BATCH_QUERY")
+                        .status("NO_PERMISSION").message("没有查看此数据的权限").build());
+        IntentExecutorServiceImpl service = facade(orchestrator);
+
+        httpRequest("/api/mobile/" + FACTORY + "/ai-intents/execute",
+                (req, res) -> service.execute(FACTORY, request("查一下物料批次"), USER_ID, ROLE));
+
+        assertThat(turnRows()).singleElement().satisfies(row -> {
+            assertThat(row.getIsSuccess()).isFalse();
+            assertThat(row.getErrorMessage()).contains("NO_PERMISSION", "没有查看此数据的权限");
+            assertThat(row.getToolCalls()).isNull();
+            assertThat(row.getModelProvider()).isNull();
+            assertThat(row.getModelName()).isNull();
+            assertThat(row.getInputTokens()).isNull();
+            assertThat(row.getOutputTokens()).isNull();
+        });
     }
 
     @Test

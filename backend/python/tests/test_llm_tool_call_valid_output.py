@@ -295,6 +295,26 @@ def test_endpoint_returns_tool_calls_to_the_caller(monkeypatch):
     assert client.call_log == [_CHAIN[0]]
 
 
+@pytest.mark.parametrize("usage", [{"prompt_tokens": 588, "completion_tokens": 42}, None])
+def test_endpoint_reports_the_serving_provider_and_preserves_usage(monkeypatch, usage):
+    completion = _completion("", _qwen_tool_call())
+    if usage is not None:
+        completion["usage"] = usage
+    client = _install(monkeypatch, {
+        "aliyun_a_vl": _resp(401, "invalid api key"),
+        "aliyun_c_vl": _resp(200, payload=completion),
+    })
+
+    with _http_client() as http:
+        response = http.post("/api/llm/tool-call", json=_tool_call_body())
+
+    assert response.status_code == 200, response.text
+    assert client.call_log == _CHAIN
+    assert response.json().get("usage") == usage
+    assert response.json()["model"] == completion["model"]
+    assert response.headers.get("X-LLM-Provider") == "aliyun_c_vl"
+
+
 def test_endpoint_exhaustion_is_an_explicit_503_not_a_bare_500(monkeypatch):
     """生产那一刻的形状: 每家都没给出可用答案。
 
@@ -315,6 +335,7 @@ def test_endpoint_exhaustion_is_an_explicit_503_not_a_bare_500(monkeypatch):
 
     assert client.call_log == _CHAIN, "两家都应被尝试过, 否则不是「耗尽」"
     assert resp.status_code == 503, f"耗尽必须是 503 不是 500, 实际 {resp.status_code}: {resp.text}"
+    assert "X-LLM-Provider" not in resp.headers
     body = resp.json()
     assert body["success"] is False
     assert body["code"] == "SERVICE_UNAVAILABLE"
