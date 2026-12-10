@@ -27,6 +27,7 @@ import java.time.LocalDateTime;
 @HeadRowHeight(20)
 @ContentRowHeight(18)
 public class CustomerExportDTO {
+    public static final int CURRENT_BALANCE_COLUMN = 10;
 
     @ExcelProperty(value = "客户编码", index = 0)
     @ColumnWidth(15)
@@ -68,7 +69,7 @@ public class CustomerExportDTO {
     @ColumnWidth(12)
     private BigDecimal creditLimit;
 
-    @ExcelProperty(value = "当前余额", index = 10)
+    @ExcelProperty(value = "当前余额", index = CURRENT_BALANCE_COLUMN)
     @ColumnWidth(12)
     private BigDecimal currentBalance;
 

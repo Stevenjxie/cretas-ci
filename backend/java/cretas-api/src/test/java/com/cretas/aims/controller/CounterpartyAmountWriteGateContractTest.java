@@ -2,7 +2,6 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.config.PriceSensitiveContextFilter;
-import com.cretas.aims.dto.customer.CustomerExportDTO;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.Supplier;
@@ -42,6 +41,7 @@ import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -52,6 +52,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -81,7 +82,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  *
  * <p>Real HTTP through MockMvc into the real {@link CustomerController} / {@link SupplierController} with the real
  * {@link PermissionInterceptor}, {@link ArApAmountAccess}, {@link CustomerServiceImpl}, {@link SupplierServiceImpl}
- * and the real mappers; only repositories / JDBC / Excel parsing are mocked. The repository hands back one stored
+ * and the real mappers and Excel parser; repositories and JDBC are mocked. The repository hands back one stored
  * entity instance, so "nothing stored" is read off that instance (every field) plus {@code save} never called.</p>
  */
 class CounterpartyAmountWriteGateContractTest {
@@ -93,7 +94,7 @@ class CounterpartyAmountWriteGateContractTest {
     private final ThresholdResolverService thresholds = mock(ThresholdResolverService.class);
     private final CustomerRepository customerRepo = mock(CustomerRepository.class);
     private final SupplierRepository supplierRepo = mock(SupplierRepository.class);
-    private final ExcelUtil excel = mock(ExcelUtil.class);
+    private final ExcelUtil excel = new ExcelUtil();
     private final ObjectMapper reader = new ObjectMapper();
     private MockMvc mvc;
     private Customer storedCustomer;
@@ -267,11 +268,14 @@ class CounterpartyAmountWriteGateContractTest {
     }
 
     @Test
-    void customerBalanceEndpointIsGated() throws Exception {
-        assertDenied(send(put(BASE + "/customers/C1/balance").param("balance", "-5000"), sales), "当前余额");
-        assertCustomerUntouched();
-        okData(send(put(BASE + "/customers/C1/balance").param("balance", "-5000"), finance));
-        assertThat(storedCustomer.getCurrentBalance()).isEqualByComparingTo("-5000");
+    void customerBalanceEndpointRejectsEvenFinanceWrites() throws Exception {
+        for (var actor : List.of(finance, sales)) {
+            var response = send(put(BASE + "/customers/C1/balance").param("balance", "-5000"), actor);
+            assertThat(response.getStatus()).isEqualTo(400);
+            assertThat(body(response)).contains("CUSTOMER_BALANCE_DIRECT_WRITE_DISABLED", "余额调整",
+                    "POST /finance/adjustment");
+            assertCustomerUntouched();
+        }
     }
 
     // ================================================================== customer create / imports
@@ -309,30 +313,53 @@ class CounterpartyAmountWriteGateContractTest {
     }
 
     @Test
-    void customerExcelImportFailsOnlyTheRowThatFillsAmountColumns() throws Exception {
-        var plain = new CustomerExportDTO();
-        plain.setName("表内甲");
-        var withAmounts = new CustomerExportDTO();
-        withAmounts.setName("表内乙");
-        withAmounts.setCreditLimit(new BigDecimal("1000"));
-        withAmounts.setCurrentBalance(new BigDecimal("50"));
-        when(excel.importRowsFromExcel(any(), eq(CustomerExportDTO.class))).thenReturn(List.of(
-                new ExcelUtil.ExcelRow<>(2, plain), new ExcelUtil.ExcelRow<>(3, withAmounts)));
-        var file = new MockMultipartFile("file", "customers.xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", new byte[] {1});
+    void customerExcelBalanceRejectsWholeBatchIncludingZero() throws Exception {
+        var response = send(multipart(BASE + "/customers/import").file(customerExcel(0)), finance);
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(body(response)).contains("第3行", "当前余额", "POST /finance/adjustment");
+        verify(customerRepo, never()).saveAndFlush(any(Customer.class));
+    }
 
-        JsonNode result = okData(send(multipart(BASE + "/customers/import").file(file), sales));
-        assertThat(result.path("successCount").asInt()).as(result.toString()).isEqualTo(1);
-        assertThat(result.path("failureCount").asInt()).as(result.toString()).isEqualTo(1);
-        assertThat(result.toString()).contains("第3行").contains("信用额度").contains("当前余额")
-                .contains(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION);
-        var saved = org.mockito.ArgumentCaptor.forClass(Customer.class);
-        verify(customerRepo, times(1)).saveAndFlush(saved.capture());
-        assertThat(saved.getValue().getName()).isEqualTo("表内甲");
+    @Test
+    void customerExcelTextBalanceAlsoRejectsWholeBatch() throws Exception {
+        var response = send(multipart(BASE + "/customers/import").file(customerExcel("旧余额")), finance);
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(body(response)).contains("第3行", "当前余额", "POST /finance/adjustment");
+        verify(customerRepo, never()).saveAndFlush(any(Customer.class));
+    }
 
-        clearInvocations(customerRepo);
+    @Test
+    void customerExcelBlankBalanceRetainsCreditLimitPermissionCheck() throws Exception {
+        var file = customerExcel(null);
+        assertDenied(send(multipart(BASE + "/customers/import").file(file), sales), "信用额度");
+        verify(customerRepo, never()).saveAndFlush(any(Customer.class));
         JsonNode privileged = okData(send(multipart(BASE + "/customers/import").file(file), finance));
         assertThat(privileged.path("successCount").asInt()).as(privileged.toString()).isEqualTo(2);
+        assertThat(privileged.path("failureCount").asInt()).isZero();
+        assertThat(privileged.path("successData").get(1).path("name").asText()).isEqualTo("表内乙");
+        assertThat(privileged.path("successData").get(1).path("creditLimit").decimalValue()).isEqualByComparingTo("1000");
+    }
+
+    private MockMultipartFile customerExcel(Object balance) throws Exception {
+        try (var workbook = new XSSFWorkbook(); var bytes = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet();
+            var head = sheet.createRow(0);
+            head.createCell(1).setCellValue("客户名称");
+            head.createCell(9).setCellValue("信用额度");
+            head.createCell(10).setCellValue("当前余额");
+            sheet.createRow(1).createCell(1).setCellValue("表内甲");
+            var row = sheet.createRow(2);
+            row.createCell(1).setCellValue("表内乙");
+            row.createCell(9).setCellValue(1000);
+            if (balance instanceof Number number) {
+                row.createCell(10).setCellValue(number.doubleValue());
+            } else if (balance instanceof String value) {
+                row.createCell(10).setCellValue(value);
+            }
+            workbook.write(bytes);
+            return new MockMultipartFile("file", "customers.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes.toByteArray());
+        }
     }
 
     // ================================================================== supplier PUT /suppliers/{id}

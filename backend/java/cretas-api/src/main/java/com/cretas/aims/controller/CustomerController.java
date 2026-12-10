@@ -589,11 +589,12 @@ public class CustomerController {
     }
 
     /**
-     * 更新客户当前余额
+     * 兼容旧客户端的直接余额修改入口，返回余额调整申请指引。
      */
     @RequirePermission({"sales:read_write", "finance:read_write"})
     @PutMapping("/{customerId}/balance")
-    @Operation(summary = "更新客户当前余额", description = "更新客户账户的当前余额，用于记录客户的预付款或欠款情况")
+    @Operation(summary = "旧版客户余额修改入口", description = "请通过 POST /finance/adjustment 提交余额调整申请",
+            deprecated = true)
     public ApiResponse<CustomerDTO> updateCurrentBalance(
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId,
@@ -602,8 +603,6 @@ public class CustomerController {
             @Parameter(description = "当前余额（元），正数表示预付款，负数表示欠款", example = "5000.00", required = true)
             @RequestParam @NotNull BigDecimal balance) {
 
-        log.info("更新客户当前余额: factoryId={}, customerId={}, balance={}",
-                factoryId, customerId, balance);
         CustomerDTO customer = customerService.updateCurrentBalance(factoryId, customerId, balance);
         return ApiResponse.success("客户余额更新成功", CounterpartyStatisticsResponse.customerRow(customer, counterpartyAccess(factoryId)));
     }
