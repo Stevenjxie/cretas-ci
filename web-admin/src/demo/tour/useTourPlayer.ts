@@ -81,7 +81,7 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
     const companion = current.highlightWith && findMarker(target.focus.ownerDocument, current.highlightWith);
     // A teleported input can extend beyond the dialog. Keep its field label in view.
     (companion || target.focus).scrollIntoView({ behavior: 'instant',
-      block: current.action?.type === 'hover' ? 'center' : 'nearest', inline: companion ? 'center' : 'nearest' });
+      block: current.action?.type === 'hover' || current.id === 'bi-analysis' ? 'center' : 'nearest', inline: companion ? 'center' : 'nearest' });
     const viewport = frameElement.getBoundingClientRect();
     const from = cursor.value ?? { x: viewport.left + viewport.width * 0.18, y: viewport.top + viewport.height * 0.28 };
     const center = ({ x, y, width, height }: Highlight): Point => ({ x: x + width / 2, y: y + height / 2 });
@@ -127,13 +127,19 @@ export function useTourPlayer(steps: readonly TourStep[], translate: (key: strin
       }
       elapsed += dt;
       focusVisible.value = state?.kind === 'ready';
-      focusBox.value = companion ? combineBounds(rect, measureFocus(companion, frameElement)) : rect;
+      const tooltip = action?.type === 'hover' && actionSent
+        ? target.focus.ownerDocument.querySelector<HTMLElement>('.tour-chart-tooltip') : null;
+      const tooltipRect = tooltip?.getBoundingClientRect();
+      const visibleTooltip = tooltip && tooltipRect && tooltipRect.width > 0 && tooltipRect.height > 0
+        && getComputedStyle(tooltip).visibility !== 'hidden' && getComputedStyle(tooltip).opacity !== '0';
+      focusBox.value = companion ? combineBounds(rect, measureFocus(companion, frameElement))
+        : visibleTooltip ? combineBounds(rect, measureFocus(tooltip, frameElement)) : rect;
       arrived.value = elapsed >= duration;
       cue.value = elapsed >= pressAt;
       cursor.value = pointerPosition(from, center(rect), duration ? Math.min(1, elapsed / duration) : 1);
       pressed.value = cue.value && elapsed < pressAt + PRESS_FEEDBACK_MS
         && (action?.type === 'click' || action?.type === 'type' || action?.type === 'select');
-      if (state?.kind === 'ready' && !actionSent && elapsed >= pressAt + PRESS_COMMIT_MS && !isPaused) {
+      if (state?.kind === 'ready' && !actionSent && elapsed >= (action?.type === 'hover' ? duration : pressAt + PRESS_COMMIT_MS) && !isPaused) {
         actionSent = true;
         if (action?.type === 'type') {
           setTourInput(state.focus, '');
