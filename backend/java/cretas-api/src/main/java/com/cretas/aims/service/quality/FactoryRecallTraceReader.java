@@ -148,7 +148,8 @@ class FactoryRecallTraceReader {
                 continue;
             }
             ShipmentRead shipment = evidence == null ? ShipmentRead.NOT_CHECKED : shipments(factoryId, fg, evidence);
-            boolean historical = FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus()) || retired(fg) && !affected;
+            boolean historical = FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus())
+                    || retired(fg) && !affected && !transfer.movedSources().contains(fg.getId());
             if (historical && !forFreeze) {
                 if (!affected && (!batch.getBatchNumber().equals(fg.getBatchNumber())
                         || (shipment.rows().isEmpty() && !positive(fg.getShippedQuantity())))) continue;
@@ -166,11 +167,7 @@ class FactoryRecallTraceReader {
         rows.sort(Comparator.comparing(FinishedBatchTrace::batchNumber).thenComparing(FinishedBatchTrace::id));
         if (transfer.summary() != null) {
             var summary = transfer.summary();
-            boolean incomplete = forFreeze ? summary.possibleDocuments() > 0 || summary.reversedDocuments() > 0
-                    || summary.traversalLimited() || summary.shippedWithoutChild() > 0
-                    || summary.receivedWithoutChild() > 0 || summary.unresolvedDocuments() > 0
-                    : summary.affectsCoverage();
-            if (incomplete) {
+            if (summary.affectsCoverage()) {
                 String reason = summarize(factoryId, rows, discovery.unavailableTarget()).reason();
                 if (reason == null) reason = RecallMessages.text("trace.transferIncomplete");
                 return new TraceMatch(MatchStatus.PARTIAL, reason, rows, null, null, transfer.summary());
