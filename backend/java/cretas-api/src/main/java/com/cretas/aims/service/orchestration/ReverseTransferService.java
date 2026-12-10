@@ -241,6 +241,7 @@ public class ReverseTransferService {
         // Step 3: 聚合该 plan 在 WH-WKS 的成品批次
         List<FinishedGoodsBatch> finishedGoods = finishedGoodsBatchRepository
                 .findAvailableByPlanAndWarehouse(factoryId, planId, wksWarehouseId);
+        int materialLineCount = items.size();
         Map<StockUnit, FGAggregate> fgByUnit = aggregateFinishedGoodsByUnit(factoryId, planId, finishedGoods);
         for (FGAggregate agg : fgByUnit.values()) {
             if (agg.totalQty.compareTo(BigDecimal.ZERO) <= 0) continue;
@@ -263,10 +264,9 @@ public class ReverseTransferService {
         request.setTargetWarehouseId(logWarehouseId);
         request.setTransferDate(LocalDate.now());
         request.setExpectedArrivalDate(LocalDate.now());
-        request.setRemark(String.format("[D1 自动] 生产计划 %s 完成, 自动调回总仓 (余料 %d 种, 成品 %d 种). PR #309 A3=A.",
-                event.getPlanNumber() != null ? event.getPlanNumber() : planId,
-                materialQtyByType.size(),
-                fgByType.size()));
+        request.setRemark(String.format("[D1 自动] 生产计划 %s 完成，自动调回总仓（余料 %d 行，成品 %d 行）",
+                event.getPlanNumber() != null ? event.getPlanNumber() : "",
+                materialLineCount, items.size() - materialLineCount));
         request.setItems(items);
 
         // 申请人 = 让这个计划完工的那个人 (生产负责人 → 批次建单人 → null)。
