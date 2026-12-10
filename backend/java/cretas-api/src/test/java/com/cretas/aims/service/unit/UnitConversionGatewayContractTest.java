@@ -80,8 +80,9 @@ class UnitConversionGatewayContractTest {
                 assertFalse(message.contains("{subject}"));
             }
             String reversal = ErrorMessages.textIn(language, "unitConversion.reverseSnapshotRequired",
-                    "subject", "batch", "unit", "g");
-            assertTrue(reversal.contains("batch") && reversal.contains("g"));
+                    "subject", "SFI-INTERNAL-TEST-ID", "unit", "INTERNAL-UNIT-TEST-ID");
+            assertFalse(reversal.isBlank());
+            assertFalse(reversal.contains("SFI-INTERNAL-TEST-ID") || reversal.contains("INTERNAL-UNIT-TEST-ID"));
         }
     }
 

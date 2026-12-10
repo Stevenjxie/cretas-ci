@@ -143,7 +143,12 @@ class FeedTenantIsolationContractTest {
         when(wip.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull("A", "batch"))
                 .thenReturn(Optional.of(row));
         assertThatThrownBy(() -> wipService.restoreClerkSemiStrict("A", "batch", BigDecimal.ONE, "legacy", 1L))
-                .hasMessageContaining("快照未配置");
+                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(409);
+                    assertThat(error.getErrorCode()).isEqualTo("SFI_REVERSE_SNAPSHOT_REQUIRED");
+                    assertThat(error.getMessage()).contains("缺少当时的单位换算记录").doesNotContain("batch");
+                    assertThat(error.getActionHint()).contains("管理员");
+                });
         assertThat(row.getConsumedQuantity()).isEqualByComparingTo("2000");
         verify(wip, never()).save(any());
         when(transactions.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
