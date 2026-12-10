@@ -1,6 +1,6 @@
 # 黑湖只读连接器：测试环境 PoC
 
-本地分析蒸馏：[Claude 教师实验](CLAUDE-TEACHER-EXPERIMENT.md) · [结果与费用](CLAUDE-TEACHER-REPORT.md)。
+本地分析蒸馏：Claude 教师实验已于 2026-12-10 删除（Claude 输出不进训练，见 `.claude/rules/no-claude-output-in-training.md`）。
 
 最新切片：[成本差异追溯与来源补查](COST-TRACE-REPORT.md)，已复用现有SmartBI候选与事实生成模块，并核实225条用料父级查询；142连接器/分析测试与72现有SmartBI测试通过，最终UI/构建证据见对应JSON。
 

@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from distill_common import (ACTS, NONE_KEY, PARAM_SOURCES, ApiStop, DollarClient, SchemaError, build_intent_table,  # noqa: E402
-                            derive_read_only, read_jsonl, validate_sample, write_jsonl)
+                            derive_read_only, read_jsonl, validate_sample, write_jsonl, ClaudeOutputForbidden, forbid_anthropic, has_anthropic_label)
 import distill_pipeline as dp  # noqa: E402
 import teacher_bakeoff as tb  # noqa: E402
 
@@ -157,42 +157,9 @@ def valid_item(item, plan_slot, table):
 
 # ---------------------------------------------------------------- claude generation
 def claude_generate(plans, table, model, work, cap, concurrency=4):
-    import anthropic
-    from distill_claude_teacher import load_key
-    cl = anthropic.Anthropic(api_key=load_key(), max_retries=2, timeout=300, default_headers={'Accept-Encoding': 'gzip'})
-    pi, po = GEN_PRICES[model]
-    path = Path(work) / 'gen-results.jsonl'
-    done = {r['call']: r for r in read_jsonl(path) if r.get('ok')}
-    spent = sum(r.get('cost', 0) for r in read_jsonl(path))
-    sch = gen_schema()
-
-    def one(p):
-        nonlocal spent
-        if p['call'] in done:
-            return done[p['call']]
-        if spent + (12000 * pi + 4000 * po) / 1e6 > cap:
-            return dict(call=p['call'], ok=False, error='cap')
-        rec = dict(call=p['call'], family=p['family'], model=model, ok=False)
-        try:
-            m = cl.messages.create(model=model, max_tokens=4000, system='你是严谨的数据编写员，只输出符合 schema 的 JSON。',
-                                   messages=[dict(role='user', content=gen_prompt(p, table))],
-                                   output_config=dict(effort='low', format=dict(type='json_schema', schema=sch)))
-            u = m.usage
-            rec.update(ok=m.stop_reason == 'end_turn', stop_reason=m.stop_reason, served_model=m.model,
-                       input_tokens=u.input_tokens, output_tokens=u.output_tokens,
-                       cost=(u.input_tokens * pi + u.output_tokens * po) / 1e6,
-                       text=''.join(b.text for b in m.content if b.type == 'text'))
-        except anthropic.APIStatusError as e:
-            rec.update(status=e.status_code, error=str(e.message)[:200])
-        except anthropic.APIConnectionError as e:
-            rec.update(error='connection: ' + str(e)[:200])
-        spent += rec.get('cost', 0)
-        with open(path, 'a', encoding='utf-8', newline='') as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
-        return rec
-    with ThreadPoolExecutor(concurrency) as ex:
-        recs = list(ex.map(one, plans))
-    return recs, spent
+    """Disabled 2026-12-10: Claude may not generate training samples (Anthropic terms)."""
+    forbid_anthropic(model)
+    raise ClaudeOutputForbidden('generation must use a non-Anthropic model')
 
 
 # ---------------------------------------------------------------- labelling
@@ -200,6 +167,8 @@ def label_rows(rows, table, work, cap_openai, cap_anthropic, luna_share=.25, pai
     """Luna (DollarClient, own ledger) + Terra and Opus (bake-off Runner, own receipts).
     The OpenAI cap is split: luna_share for Luna's ledger, the rest for Terra in the Runner."""
     import threading
+    for m, _effort in (pair or (MAIN, SECOND)):
+        forbid_anthropic(m)
     if not use_luna:
         luna_share = 0.0          # the whole OpenAI cap goes to the hard teacher
     work = Path(work)
@@ -383,11 +352,10 @@ def dataset(work, table):
     d = DOCS
     exclude = set(json.loads((d / 'teacher-bakeoff' / 'steve-answers.json').read_text(encoding='utf-8')))
     sources = [('v2', d / 'v2/silver.jsonl', d / 'v2/review-queue.jsonl', 'gpt-6-luna+gpt-6.1-terra@low|rubric-v1'),
-               ('v2-adjudicated', d / 'v2/silver-adjudicated.jsonl', None, 'gpt-6-luna+gpt-6.1-terra@low+claude-fable-5-2@high(2of3)|rubric-v1'),
-               ('v3-topup', d / 'v3-topup/silver.jsonl', d / 'v3-topup/review-queue.jsonl', 'gpt-6-luna+gpt-6.1-terra@low|rubric-v1'),
-               ('v4-topup-rest', d / 'v4/topup-rest/silver.jsonl', d / 'v4/topup-rest/review-queue.jsonl', None)]
-    relabel = [p for p in (d / 'v4/relabel-v3/labeled-raw.jsonl', d / 'v4/new-label-main/labeled-raw.jsonl',
-                           d / 'v4/new-label-second/labeled-raw.jsonl') if p.exists()]
+               ('v3-topup', d / 'v3-topup/silver.jsonl', d / 'v3-topup/review-queue.jsonl', 'gpt-6-luna+gpt-6.1-terra@low|rubric-v1')]
+    # v2-adjudicated (Claude tie-break) and everything under v4/ (Claude-generated, Claude-labelled) are
+    # quarantined 2026-12-10 and never enter a pool.
+    relabel = []
     pool = build_dataset(sources, relabel, exclude, table)
     for r in pool:                                   # split key: the label we would train on (v3 view, else v1)
         v = label_view(r, 3)

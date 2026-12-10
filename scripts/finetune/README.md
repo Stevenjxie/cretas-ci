@@ -1,5 +1,7 @@
 # 意图分类器增量微调
 
+> ⛔ 2026-12-10 起 Claude 输出不进任何训练数据（`.claude/rules/no-claude-output-in-training.md`）。下文提到的 Claude 生成/标注/裁决（`distill_claude_teacher.py`、`distill_v4.py` 的 Claude 生成与 `claude-opus-5-5` 主老师、老师对比里的 Claude 选手）已删除或封死，相关数据与 student-v1/v2 已隔离，仅作历史记录。
+
 ## 概述
 
 ### 审核后的飞轮数据入口

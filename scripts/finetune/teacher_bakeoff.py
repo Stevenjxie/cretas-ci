@@ -39,9 +39,6 @@ CONTESTANTS = {
     'gpt-6.1-sol': dict(provider='openai', price=(2.0, 0.10, 10.0), efforts=('low', 'medium', 'high', 'xhigh', 'max')),
     'gpt-6-sol': dict(provider='openai', price=(2.0, 0.20, 10.0), efforts=('none', 'low', 'medium', 'high', 'xhigh', 'max')),
     'gpt-6.1-terra': dict(provider='openai', price=(1.0, 0.05, 5.0), efforts=('none', 'low', 'medium', 'high', 'xhigh', 'max')),
-    'claude-fable-5-2': dict(provider='anthropic', price=(8.0, 0.20, 40.0), efforts=('low', 'medium', 'high', 'xhigh', 'max')),
-    'claude-opus-5-5': dict(provider='anthropic', price=(4.0, 0.20, 20.0), efforts=('low', 'medium', 'high', 'xhigh', 'max')),
-    'claude-sonnet-5-5': dict(provider='anthropic', price=(2.0, 0.10, 10.0), efforts=('low', 'medium', 'high', 'xhigh', 'max')),
 }
 MAX_OUT = 4000
 
@@ -55,14 +52,6 @@ def openai_payload(row, table, model, effort):
     t = dp.terra_payload(row, table)
     return dict(model=model, store=False, reasoning=dict(effort=effort), instructions=t['instructions'], input=t['input'],
                 max_output_tokens=MAX_OUT, text=dict(format=dict(type='json_schema', name='distill_label', strict=True, schema=schema(row))))
-
-
-def anthropic_payload(row, table, model, effort):
-    t = dp.terra_payload(row, table)
-    # identical instruction text; the long shared prefix is cached (cost only, no behaviour change)
-    return dict(model=model, max_tokens=MAX_OUT, system=[dict(type='text', text=t['instructions'], cache_control=dict(type='ephemeral'))],
-                messages=[dict(role='user', content=t['input'])],
-                output_config=dict(effort=effort, format=dict(type='json_schema', schema=schema(row))))
 
 
 def load_env(path, key):
@@ -89,7 +78,7 @@ class Runner:
         self.caps, self.reserved = caps, Counter()
         self.lock = threading.Lock()
         self.sems = {p: threading.Semaphore(concurrency[p]) for p in concurrency}
-        self.openai = self.anthropic = None
+        self.openai = None
 
     def _openai(self):
         if self.openai is None:
@@ -106,21 +95,17 @@ class Runner:
             self.openai = httpx.Client(headers=h, timeout=300)
         return self.openai
 
-    def _anthropic(self):
-        if self.anthropic is None:
-            import anthropic
-            from distill_claude_teacher import load_key
-            self.anthropic = anthropic.Anthropic(api_key=load_key(), max_retries=2, timeout=300,
-                                                 default_headers={'Accept-Encoding': 'gzip'})
-        return self.anthropic
-
     def call(self, row, table, model, effort):
         k = (model, effort, row['id'])
         if k in self.done and self.done[k].get('ok'):
             return self.done[k]
         c = CONTESTANTS[model]
+        from distill_common import forbid_anthropic
+        forbid_anthropic(model)
         prov, (pi, pc, po) = c['provider'], c['price']
-        payload = (openai_payload if prov == 'openai' else anthropic_payload)(row, table, model, effort)
+        if prov != 'openai':                 # Claude contestants removed 2026-12-10 (Anthropic terms)
+            raise CapReached('unsupported provider %s' % prov)
+        payload = openai_payload(row, table, model, effort)
         reserve = (len(json.dumps(payload, ensure_ascii=False)) * pi + MAX_OUT * po) / 1e6
         with self.lock:
             if self.spent[prov] + self.reserved[prov] + reserve > self.caps[prov]:
@@ -147,21 +132,6 @@ class Runner:
                         rec['text'] = ''.join(p.get('text', '') for it in body.get('output', []) for p in it.get('content', []) or []
                                               if p.get('type') == 'output_text')
                         rec['ok'] = True
-                else:
-                    an = self._anthropic()
-                    import anthropic
-                    try:
-                        m = an.messages.create(**payload)
-                        rec['latency_ms'] = (time.perf_counter() - t0) * 1000
-                        u = m.usage
-                        cw, cr = u.cache_creation_input_tokens or 0, u.cache_read_input_tokens or 0
-                        rec.update(status=200, input_tokens=u.input_tokens, cache_write_tokens=cw, cached_tokens=cr,
-                                   output_tokens=u.output_tokens, served_model=m.model, stop_reason=m.stop_reason)
-                        rec['cost'] = (u.input_tokens * pi + cw * pi * 1.25 + cr * pc + u.output_tokens * po) / 1e6
-                        rec['text'] = ''.join(b.text for b in m.content if b.type == 'text')
-                        rec['ok'] = True
-                    except anthropic.APIStatusError as e:
-                        rec.update(status=e.status_code, error=str(e.message)[:300], latency_ms=(time.perf_counter() - t0) * 1000)
         except Exception as e:                       # connection errors etc.: recorded, never fatal
             rec.update(error='%s: %s' % (type(e).__name__, str(e)[:200]))
         finally:

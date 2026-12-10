@@ -225,6 +225,37 @@ class ApiStop(RuntimeError):
     """Stop the whole run (rejected call, spend cap, unknown result)."""
 
 
+# ---------------------------------------------------------------- no Claude output in training data
+# Anthropic's terms do not allow Claude outputs to be used to train our own models. Steve 2026-12-10:
+# Claude (any claude-* / Fable model, Claude Code / subagents) never generates, labels, adjudicates or
+# grades rows that can reach a training / distillation / calibration set. See
+# .claude/rules/no-claude-output-in-training.md.
+ANTHROPIC_MARKERS = ('claude', 'anthropic', 'fable')
+
+
+class ClaudeOutputForbidden(ApiStop):
+    """A Claude model was asked to produce training data, or a row carries a Claude label."""
+
+
+def is_anthropic_model(name):
+    s = str(name or '').lower()
+    return any(m in s for m in ANTHROPIC_MARKERS)
+
+
+def forbid_anthropic(model):
+    """Raise before any call that would make a Claude model a generator / teacher / judge."""
+    if is_anthropic_model(model):
+        raise ClaudeOutputForbidden('Claude output may not be used for training data: %s' % model)
+
+
+def has_anthropic_label(row):
+    """True when any provenance field of a sample names a Claude model."""
+    if row.get('claude') is not None:          # distill_claude_teacher wrote its answer under this key
+        return True
+    keys = ('teachers', 'teacher_set', 'teacher_model', 'model', 'gen_model', 'generator_plan', 'label_source')
+    return any(is_anthropic_model(json.dumps(row.get(k), ensure_ascii=False)) for k in keys if row.get(k) is not None)
+
+
 class DollarClient:
     """Resumable client with a hard USD upper-bound cap and a persistent ledger.
 
