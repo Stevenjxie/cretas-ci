@@ -189,7 +189,10 @@ class PlanCopyUpdateSalesOrderLockContractTest {
 
     @Test
     void copyLocksEveryLinkedOrderInAscendingIdOrderBeforeSavingTheNewPlan() {
-        plan(PlanSourceType.CUSTOMER_ORDER, "SO-3", List.of("SO-3", "SO-1", "SO-2", "SO-1"));
+        ProductionPlan source = plan(PlanSourceType.CUSTOMER_ORDER, "SO-3", List.of("SO-3", "SO-1", "SO-2", "SO-1"));
+        source.setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
+        source.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        source.setOutputOwnership(InventoryOwnership.CUSTOMER_OWNED);
         orderStatus("SO-1", "FINANCE_APPROVED");
         orderStatus("SO-2", "PROCESSING");
         orderStatus("SO-3", "PARTIAL_DELIVERED");
@@ -200,7 +203,16 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         order.verify(orders).lockStatusForUpdate("SO-1", F);
         order.verify(orders).lockStatusForUpdate("SO-2", F);
         order.verify(orders).lockStatusForUpdate("SO-3", F);
-        order.verify(plans).save(any(ProductionPlan.class));
+        var saved = org.mockito.ArgumentCaptor.forClass(ProductionPlan.class);
+        order.verify(plans).save(saved.capture());
+        ProductionPlan copy = saved.getValue();
+        assertThat(copy.getSourceType()).isEqualTo(source.getSourceType());
+        assertThat(copy.getSourceOrderId()).isEqualTo(source.getSourceOrderId());
+        assertThat(copy.getSourceOrderIds()).containsExactlyElementsOf(source.getSourceOrderIds());
+        assertThat(copy.getCustomerId()).isEqualTo(source.getCustomerId());
+        assertThat(copy.getProcessingMode()).isEqualTo(source.getProcessingMode());
+        assertThat(copy.getMaterialSupplyMode()).isEqualTo(source.getMaterialSupplyMode());
+        assertThat(copy.getOutputOwnership()).isEqualTo(source.getOutputOwnership());
     }
 
     @Test
@@ -246,14 +258,12 @@ class PlanCopyUpdateSalesOrderLockContractTest {
 
     @Test
     void updateLocksTheOldAndTheNewOrdersInOneAscendingPassBeforeSaving() {
-        // 客户订单计划原来挂在 SO-3 上, 现在改挂到 SO-1 并合并 SO-2: 三张单同客户、同加工 / 供料合同、都已过财审。
-        // (手工计划不能合并额外销售单 —— 见 updateOfAManualPlanCannotMergeInExtraOrders; 这里要的是一个准入全过的场景,
-        //  好让「旧单 + 新单一次按 id 升序加锁、都在落库之前」不被准入拦在半路。)
+        // 保留主单 SO-3，并入同客户、同合同、已财审的 SO-1 与 SO-2。
         ProductionPlan plan = customerOrderPlan("SO-3", List.of("SO-3"));
         contractOrder("SO-1", "FINANCE_APPROVED");
         contractOrder("SO-2", "FINANCE_APPROVED");
         contractOrder("SO-3", "FINANCE_APPROVED");
-        CreateProductionPlanRequest request = customerOrderUpdate("SO-1", List.of("SO-1", "SO-2"));
+        CreateProductionPlanRequest request = customerOrderUpdate("SO-3", List.of("SO-3", "SO-1", "SO-2"));
 
         service.updateProductionPlan(F, "P1", request);
 
@@ -269,8 +279,8 @@ class PlanCopyUpdateSalesOrderLockContractTest {
                 .toList();
         assertThat(lockCalls.subList(0, 3)).containsExactly("SO-1", "SO-2", "SO-3");
         assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
-        assertThat(plan.getSourceOrderId()).isEqualTo("SO-1");
-        assertThat(plan.getSourceOrderIds()).containsExactly("SO-1", "SO-2");
+        assertThat(plan.getSourceOrderId()).isEqualTo("SO-3");
+        assertThat(plan.getSourceOrderIds()).containsExactly("SO-3", "SO-1", "SO-2");
     }
 
     @Test
@@ -425,21 +435,19 @@ class PlanCopyUpdateSalesOrderLockContractTest {
     }
 
     @Test
-    void updateThatMovesThePrimaryToAnotherCustomerCannotKeepMergingOrdersOfTheOldCustomer() {
-        // 主单改挂到客户 C-OTHER 的 SO-2, 同时想并入仍与计划旧快照 (C-1) 一致的 SO-9。
-        // 新建「主单 SO-2 + 额外 SO-9」会因客户不同被拒 ⇒ 修改也必须拒 (不能只拿计划的旧快照去比)。
+    void mergingOrdersCannotBeUsedToReplaceThePrimaryOrder() {
         ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
         contractOrder("SO-1", "FINANCE_APPROVED");
         contractOrder("SO-2", "FINANCE_APPROVED").setCustomerId("C-OTHER");
         contractOrder("SO-9", "FINANCE_APPROVED");
 
         assertMergeRefused(plan, customerOrderUpdate("SO-2", List.of("SO-2", "SO-9")),
-                "MERGED_SALES_OWNERSHIP_CONTRACT_MISMATCH", "SO-9");
+                "PLAN_OWNERSHIP_SNAPSHOT_LOCKED", "销售订单来源或归属");
+        assertThat(plan.getSourceOrderId()).isEqualTo("SO-1");
     }
 
     @Test
-    void updateCanMergeAnOrderThatMatchesThePrimaryAfterRewritingAnUnusedSnapshot() {
-        // Unused plan: the primary and the extra order both agree with the new snapshot.
+    void mergingOrdersCannotRewriteAnUnusedSnapshotEvenIfTheOrdersAgree() {
         ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
         plan.setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
         plan.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
@@ -447,12 +455,11 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         contractOrder("SO-1", "FINANCE_APPROVED");
         contractOrder("SO-9", "FINANCE_APPROVED");
 
-        service.updateProductionPlan(F, "P1", customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")));
-
-        assertThat(plan.getSourceOrderIds()).containsExactly("SO-1", "SO-9");
-        assertThat(plan.getProcessingMode()).isEqualTo(SalesProcessingMode.STANDARD_SALE);
-        assertThat(plan.getMaterialSupplyMode()).isEqualTo(MaterialSupplyMode.FACTORY_SUPPLIED);
-        assertThat(plan.getOutputOwnership()).isEqualTo(InventoryOwnership.COMPANY_OWNED);
+        assertMergeRefused(plan, customerOrderUpdate("SO-1", List.of("SO-1", "SO-9")),
+                "PLAN_OWNERSHIP_SNAPSHOT_LOCKED", "销售订单来源或归属");
+        assertThat(plan.getProcessingMode()).isEqualTo(SalesProcessingMode.TOLL_PROCESSING);
+        assertThat(plan.getMaterialSupplyMode()).isEqualTo(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        assertThat(plan.getOutputOwnership()).isEqualTo(InventoryOwnership.CUSTOMER_OWNED);
     }
 
     @Test
@@ -470,8 +477,7 @@ class PlanCopyUpdateSalesOrderLockContractTest {
     }
 
     @Test
-    void controlAManualPlanCanStillBeMovedToAnotherSingleOrder() {
-        // 阴性对照: 上一条拦的是「合并额外的单」, 不是手工计划改挂主单
+    void aLegacyManualPlanWithAnOrderCannotReplaceItsPrimaryOrder() {
         ProductionPlan plan = customerOrderPlan("SO-1", List.of("SO-1"));
         plan.setSourceType(PlanSourceType.MANUAL);
         contractOrder("SO-1", "FINANCE_APPROVED");
@@ -480,11 +486,8 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         request.setSourceOrderId("SO-9");
         request.setSourceOrderIds(List.of("SO-9"));
 
-        service.updateProductionPlan(F, "P1", request);
-
-        verify(plans).save(plan);
-        assertThat(plan.getSourceOrderId()).isEqualTo("SO-9");
-        assertThat(plan.getSourceOrderIds()).containsExactly("SO-9");
+        assertMergeRefused(plan, request, "PLAN_OWNERSHIP_SNAPSHOT_LOCKED", "销售订单来源或归属");
+        assertThat(plan.getSourceOrderId()).isEqualTo("SO-1");
     }
 
     @Test
@@ -543,13 +546,12 @@ class PlanCopyUpdateSalesOrderLockContractTest {
     }
 
     @Test
-    void anExplicitlySentSourceTypeIsStillHonoured() {
+    void explicitlyChangingALinkedPlanToManualIsRejected() {
         ProductionPlan plan = plan(PlanSourceType.CUSTOMER_ORDER, "SO-1", List.of("SO-1"));
         orderStatus("SO-1", "FINANCE_APPROVED");
 
-        service.updateProductionPlan(F, "P1", manualUpdate());
-
-        assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.MANUAL);
+        assertMergeRefused(plan, manualUpdate(), "PLAN_OWNERSHIP_SNAPSHOT_LOCKED", "销售订单来源或归属");
+        assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
     }
 
     /** 真的 ApprovedSalesOrderCancellation, 依赖全是桩: 只看它把这张计划归到「连带取消」还是「手工计划留下」。 */
@@ -593,11 +595,10 @@ class PlanCopyUpdateSalesOrderLockContractTest {
     }
 
     @Test
-    void controlAPlanExplicitlyTurnedManualIsLeftBehindByTheOrderCancellation() {
-        // 阴性对照: 同一条断言在「来源真的变成手工」时会红 —— 上一条用例不是恒真
-        ProductionPlan plan = plan(PlanSourceType.CUSTOMER_ORDER, "SO-1", List.of("SO-1"));
+    void controlAHistoricalManualPlanWithALeftoverOrderIsExcludedFromOrderCancellation() {
+        // 存量反例：直接构造修复前已经留下的 MANUAL + sourceOrderId 组合。
+        ProductionPlan plan = plan(PlanSourceType.MANUAL, "SO-1", List.of("SO-1"));
         orderStatus("SO-1", "FINANCE_APPROVED");
-        service.updateProductionPlan(F, "P1", manualUpdate());
 
         ProductionPlanService planCanceller = mock(ProductionPlanService.class);
         ApprovedSalesOrderCancellation.Outcome outcome = cancelOrderSo1AfterApproval(plan, planCanceller);
