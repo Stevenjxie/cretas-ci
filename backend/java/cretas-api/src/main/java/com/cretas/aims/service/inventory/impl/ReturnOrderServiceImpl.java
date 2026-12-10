@@ -22,7 +22,6 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.MaterialBatchAdjustmentRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
-import com.cretas.aims.repository.quality.QcSampleStockMovementRepository;
 import com.cretas.aims.service.quality.sample.QcSampleNet;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.ReturnOrderItemRepository;
@@ -56,7 +55,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -138,8 +136,6 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MaterialBatchRepository materialBatchRepository;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private QcSampleStockMovementRepository sampleMovementRepository;
 
     /**
      * BLOCKER 2 fix: PURCHASE_RETURN with-goods 完成时从源库存扣减 (货物理离开退回供应商),
@@ -1770,7 +1766,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
      */
     private void deductMaterialForPurchaseReturn(String factoryId, ReturnOrder order, ReturnOrderItem item,
                                                  String rawWarehouseId) {
-        BigDecimal returnQty = item.getQuantity().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal returnQty = item.getQuantity();
 
         // #2 fix: 优先按【采购入库仓】warehouse-scoped FEFO 取批次 — 排除车间仓 (WH-WKS) 领料搬库批次,
         // 只扣物理退回供应商的原料仓库存。rawWarehouseId 为 null (单测无 resolver) 才回退跨仓 FEFO。
@@ -1813,9 +1809,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             adj.setId(UUID.randomUUID().toString());
             adj.setMaterialBatchId(batch.getId());
             adj.setAdjustmentType("PURCHASE_RETURN");
-            adj.setQuantityBefore(available.setScale(2, RoundingMode.HALF_UP));
+            adj.setQuantityBefore(available);
             adj.setAdjustmentQuantity(deductFromBatch.negate()); // 负数 (出库)
-            adj.setQuantityAfter(availableAfter.setScale(2, RoundingMode.HALF_UP));
+            adj.setQuantityAfter(availableAfter);
             adj.setReason("采购退货出库 [退货单 " + order.getReturnNumber() + "] 货退回供应商"
                     + (order.getReason() != null ? " - " + order.getReason() : ""));
             adj.setAdjustmentTime(LocalDateTime.now());
@@ -1825,8 +1821,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                 materialBatchAdjustmentRepository.save(adj);
             }
 
-            BigDecimal sampled = QcSampleNet.ofMaterial(sampleMovementRepository, factoryId, batch.getId());
-            batch.setUsedQuantity(QcSampleNet.materialUsedQuantity(usedAfter, sampled));
+            batch.setUsedQuantity(usedAfter);
             batch.setLastUsedAt(LocalDateTime.now());
             // 批次扣空 → 标 USED_UP (与领料/报损一致, FEFO 查询自动排除)。
             if (batch.getCurrentQuantity() != null

@@ -98,7 +98,7 @@ public class DisposalRecord extends BaseEntity {
     /**
      * 报废数量
      */
-    @Column(name = "disposal_quantity", nullable = false, precision = 12, scale = 2)
+    @Column(name = "disposal_quantity", nullable = false, precision = 18, scale = 6)
     private BigDecimal disposalQuantity;
 
     /**

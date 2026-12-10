@@ -78,7 +78,7 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
             // 快照同口径。不用 gross receiptQuantity (已领用量会被误计为盘亏, #1201), 也不用可用量
             // getCurrentQuantity()(含 −reserved)(预留量会被误计为盘盈, #1201 overshoot 本次修):
             // 预留货物物理仍在货架, 仓管照实物数, 账面须= receipt − used (见 MaterialBatch.getPhysicalQuantity)。
-            row.setSystemQty(scale4(batch.getPhysicalQuantity()));
+            row.setSystemQty(scaleQuantity(batch.getPhysicalQuantity()));
             row.setUnit(batch.getQuantityUnit());
             row.setActualQty(null); // 留空待仓管填写
             rows.add(row);
@@ -276,9 +276,9 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
                     dto.getErrors().add(new RowError(rowNum, batchNo, rowMaterialName, "实盘数量不能为负数"));
                     continue;
                 }
-                if (hasMoreThanTwoDecimals(actual)) {
+                if (hasMoreThanDecimals(actual, 6)) {
                     dto.getErrors().add(new RowError(rowNum, batchNo, rowMaterialName,
-                            "实盘数量最多保留2位小数，请改为两位以内后再导入（当前: " + actual.toPlainString() + "）"));
+                            "实盘数量最多保留6位小数，请改为六位以内后再导入（当前: " + actual.toPlainString() + "）"));
                     continue;
                 }
                 MatchedLine line = new MatchedLine();
@@ -290,7 +290,7 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
                 // (receipt − used), 与 initiate() 快照 + updateItems() 重算 + apply 生效口径一致。
                 // 不用 gross (已领用误计盘亏, #1201), 也不用可用量 getCurrentQuantity()(预留误计盘盈,
                 // #1201 overshoot 本次修) —— 否则预览差异与 apply 实际生效差异不一致, 误导仓管 + 假盘盈/盘亏。
-                BigDecimal systemQty = scale4(batch.getPhysicalQuantity());
+                BigDecimal systemQty = scaleQuantity(batch.getPhysicalQuantity());
                 line.setSystemQty(systemQty);
                 if (actual == null) {
                     line.setActualQty(null);
@@ -298,9 +298,9 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
                     line.setDifferenceType(null);
                     dto.setSkippedCount(dto.getSkippedCount() + 1);
                 } else {
-                    BigDecimal actual4 = scale4(actual);
-                    BigDecimal diff = actual4.subtract(systemQty).setScale(4, RoundingMode.HALF_UP);
-                    line.setActualQty(actual4);
+                    BigDecimal actualQty = scaleQuantity(actual);
+                    BigDecimal diff = actualQty.subtract(systemQty).setScale(6, RoundingMode.HALF_UP);
+                    line.setActualQty(actualQty);
                     line.setDifferenceQty(diff);
                     int cmp = diff.compareTo(BigDecimal.ZERO);
                     if (cmp > 0) {
@@ -348,12 +348,12 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
                         "期初新建物料的数量必须大于 0"));
                 continue;
             }
-            if (hasMoreThanTwoDecimals(actual)) {
+            if (hasMoreThanDecimals(actual, 6)) {
                 dto.getErrors().add(new RowError(rowNum, batchNo, rowMaterialName,
-                        "期初数量最多保留2位小数，请改为两位以内后再导入（当前: " + actual.toPlainString() + "）"));
+                        "期初数量最多保留6位小数，请改为六位以内后再导入（当前: " + actual.toPlainString() + "）"));
                 continue;
             }
-            if (hasMoreThanTwoDecimals(row.getUnitPrice())) {
+            if (hasMoreThanDecimals(row.getUnitPrice(), 2)) {
                 dto.getErrors().add(new RowError(rowNum, batchNo, rowMaterialName,
                         "期初单价最多保留2位小数，请改为两位以内后再导入（当前: " + row.getUnitPrice().toPlainString() + "）"));
                 continue;
@@ -368,10 +368,10 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
                     ? row.getUnit()
                     : (type.getUnit() != null ? type.getUnit() : "kg");
             line.setUnit(unit);
-            line.setSystemQty(BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP));
-            BigDecimal actual4 = scale4(actual);
-            line.setActualQty(actual4);
-            line.setDifferenceQty(actual4);   // 从 0 盘盈
+            line.setSystemQty(BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP));
+            BigDecimal actualQty = scaleQuantity(actual);
+            line.setActualQty(actualQty);
+            line.setDifferenceQty(actualQty);   // 从 0 盘盈
             line.setDifferenceType("SURPLUS");
             line.setUnitPrice(row.getUnitPrice());   // 诚实-null
             line.setWillCreate(true);
@@ -462,11 +462,11 @@ public class StocktakeBulkImportServiceImpl implements StocktakeBulkImportServic
         return nameById;
     }
 
-    private static BigDecimal scale4(BigDecimal v) {
-        return v != null ? v.setScale(4, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+    private static BigDecimal scaleQuantity(BigDecimal v) {
+        return v != null ? v.setScale(6, RoundingMode.HALF_UP) : BigDecimal.ZERO;
     }
 
-    private static boolean hasMoreThanTwoDecimals(BigDecimal value) {
-        return value != null && value.stripTrailingZeros().scale() > 2;
+    private static boolean hasMoreThanDecimals(BigDecimal value, int scale) {
+        return value != null && value.stripTrailingZeros().scale() > scale;
     }
 }

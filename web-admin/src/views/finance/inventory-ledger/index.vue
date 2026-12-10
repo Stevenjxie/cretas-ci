@@ -76,6 +76,7 @@ const canViewPrice = computed(() => permissionStore.canViewPrice);
 const loading = ref(false);
 const exportLoading = ref(false);
 const tableData = ref<InventoryLedgerLineDTO[]>([]);
+const ledgerError = ref('');
 const ledgerPeriod = ref({ startDate: '', endDate: '' });
 
 // Filters
@@ -151,6 +152,7 @@ async function loadData() {
   if (!factoryId.value) return;
 
   loading.value = true;
+  ledgerError.value = '';
   try {
     const [startDate, endDate] = dateRange.value!;
     const params: Record<string, string> = { startDate, endDate };
@@ -167,8 +169,10 @@ async function loadData() {
         endDate: res.data.endDate,
       };
     }
-  } catch {
-    // 拦截器已 toast
+  } catch (error: unknown) {
+    tableData.value = [];
+    ledgerPeriod.value = { startDate: '', endDate: '' };
+    ledgerError.value = error instanceof Error ? error.message : '';
   } finally {
     loading.value = false;
   }
@@ -229,6 +233,7 @@ function handleReset() {
   endDate.value = '';
   materialTypeId.value = '';
   tableData.value = [];
+  ledgerError.value = '';
   ledgerPeriod.value = { startDate: '', endDate: '' };
 }
 
@@ -268,6 +273,7 @@ const columns: CsTableColumn<InventoryLedgerLineDTO>[] = [
         <h2>进销存台账</h2>
         <span v-if="periodLabel" class="period" data-testid="ledger-period">{{ periodLabel }}</span>
       </header>
+      <UAlert v-if="ledgerError" color="error" :title="ledgerError" data-testid="ledger-error" />
 
       <!-- 筛选栏 -->
       <div class="filter-bar">

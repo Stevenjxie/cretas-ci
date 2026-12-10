@@ -146,6 +146,7 @@ public class DisposalRecordService implements IDisposalRecordService {
             record.setIsApproved(false);
         }
         log.info("创建报废记录: 工厂={}, 类型={}", record.getFactoryId(), record.getDisposalType());
+        normalizeDisposalQuantity(record);
         return hydrateReadback(disposalRecordRepository.save(record));
     }
 
@@ -244,8 +245,8 @@ public class DisposalRecordService implements IDisposalRecordService {
         }
         BigDecimal available = batch.getAvailableQuantity();
         assertOwnershipDisposalRules(record, batch);
-        if (returned && available != null && quantity.compareTo(resubmittableQuantity(available)) > 0) {
-            throw resubmissionExceedsBalance(available, batch.getUnit());
+        if (returned && available != null && quantity.compareTo(resubmittableQuantity(record, available)) > 0) {
+            throw resubmissionExceedsBalance(record, available, batch.getUnit());
         }
         if (batch.getStatus() == null || !DISPOSAL_ELIGIBLE_FG_STATUSES.contains(batch.getStatus())
                 || available == null || available.signum() <= 0
@@ -405,7 +406,7 @@ public class DisposalRecordService implements IDisposalRecordService {
             throw new BusinessException(422, "报损数量必须大于0")
                     .withHint("请核实报损数量").withHintTarget("disposalQuantity");
         }
-        BigDecimal disposalQty = qty.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal disposalQty = qty.setScale(disposalQuantityScale(record), RoundingMode.HALF_UP);
 
         // 原料报损 → 扣 MaterialBatch (按可用量 currentQuantity 把关, 增 usedQuantity 扣减) + 写 adjustment 负数
         if (record.getMaterialBatchId() != null && !record.getMaterialBatchId().isBlank()) {
@@ -450,9 +451,9 @@ public class DisposalRecordService implements IDisposalRecordService {
             adj.setId(UUID.randomUUID().toString());
             adj.setMaterialBatchId(batch.getId());
             adj.setAdjustmentType("DISPOSAL");
-            adj.setQuantityBefore(available.setScale(2, RoundingMode.HALF_UP));
+            adj.setQuantityBefore(available);
             adj.setAdjustmentQuantity(disposalQty.negate()); // 负数
-            adj.setQuantityAfter(availableAfter.setScale(2, RoundingMode.HALF_UP));
+            adj.setQuantityAfter(availableAfter);
             adj.setReason("报损审批 [id=" + record.getId() + "] 类型: " + record.getDisposalType()
                     + (record.getDisposalReason() != null ? " - " + record.getDisposalReason() : ""));
             adj.setAdjustmentTime(LocalDateTime.now());
@@ -460,7 +461,7 @@ public class DisposalRecordService implements IDisposalRecordService {
             adj.setNotes("disposalRecordId=" + record.getId() + " approverRole=" + requestRole);
             materialBatchAdjustmentRepository.save(adj);
 
-            batch.setUsedQuantity(QcSampleNet.materialUsedQuantity(usedAfter, sampledMaterial));
+            batch.setUsedQuantity(usedAfter);
             batch.setLastUsedAt(LocalDateTime.now());
             if (availableAfter.compareTo(BigDecimal.ZERO) <= 0) {
                 // 交接单 11-11 二.1: 数量用尽不盖掉质量结论 (不良品/质检中/过期/报废保持原状态)
@@ -648,7 +649,7 @@ public class DisposalRecordService implements IDisposalRecordService {
     private DisposalReturnedException returnToApplicant(DisposalRecord record, BigDecimal requested,
                                                         BigDecimal remaining, BigDecimal sampled, String unit) {
         String u = unit == null ? "" : com.cretas.aims.service.unit.UnitDisplayNames.display(unit);
-        String left = resubmittableQuantity(remaining).stripTrailingZeros().toPlainString() + u;
+        String left = resubmittableQuantity(record, remaining).stripTrailingZeros().toPlainString() + u;
         String message = "申请报损 " + requested.stripTrailingZeros().toPlainString() + u + " 超过剩余实物 " + left
                 + "（已抽样消耗 " + sampled.stripTrailingZeros().toPlainString() + u + "），已退回申请人改量重提";
         record.returnForChange(message);
@@ -906,6 +907,7 @@ public class DisposalRecordService implements IDisposalRecordService {
             existing.resubmit();
         }
 
+        normalizeDisposalQuantity(existing);
         log.info("更新报废记录: id={}", id);
         return hydrateReadback(disposalRecordRepository.save(existing));
     }
@@ -921,18 +923,28 @@ public class DisposalRecordService implements IDisposalRecordService {
         if (record.getDisposalQuantity().signum() <= 0) {
             throw new BusinessException(422, "报损数量必须大于0").withHintTarget("disposalQuantity");
         }
-        if (record.getDisposalQuantity().compareTo(resubmittableQuantity(available)) > 0) {
-            throw resubmissionExceedsBalance(available, batch.getQuantityUnit());
+        if (record.getDisposalQuantity().compareTo(resubmittableQuantity(record, available)) > 0) {
+            throw resubmissionExceedsBalance(record, available, batch.getQuantityUnit());
         }
     }
 
-    private static BigDecimal resubmittableQuantity(BigDecimal available) {
-        return available.max(BigDecimal.ZERO).setScale(2, RoundingMode.DOWN);
+    private static int disposalQuantityScale(DisposalRecord record) {
+        return record.getMaterialBatchId() != null && !record.getMaterialBatchId().isBlank() ? 6 : 2;
     }
 
-    private static BusinessException resubmissionExceedsBalance(BigDecimal available, String unit) {
+    private static void normalizeDisposalQuantity(DisposalRecord record) {
+        if (record.getDisposalQuantity() != null) {
+            record.setDisposalQuantity(record.getDisposalQuantity().setScale(disposalQuantityScale(record), RoundingMode.HALF_UP));
+        }
+    }
+
+    private static BigDecimal resubmittableQuantity(DisposalRecord record, BigDecimal available) {
+        return available.max(BigDecimal.ZERO).setScale(disposalQuantityScale(record), RoundingMode.DOWN);
+    }
+
+    private static BusinessException resubmissionExceedsBalance(DisposalRecord record, BigDecimal available, String unit) {
         return new BusinessException(409, "报损数量超过批次剩余 "
-                + resubmittableQuantity(available).stripTrailingZeros().toPlainString()
+                + resubmittableQuantity(record, available).stripTrailingZeros().toPlainString()
                 + com.cretas.aims.service.unit.UnitDisplayNames.display(unit))
                 .withHint("请改到剩余数量以内再提交")
                 .withHintTarget("disposalQuantity");

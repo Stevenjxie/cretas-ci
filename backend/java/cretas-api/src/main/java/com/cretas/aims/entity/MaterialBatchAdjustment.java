@@ -34,11 +34,11 @@ public class MaterialBatchAdjustment extends BaseEntity {
     private String materialBatchId;
     @Column(name = "adjustment_type", nullable = false, length = 50)
     private String adjustmentType; // loss, damage, correction, return
-    @Column(name = "quantity_before", nullable = false, precision = 10, scale = 2)
+    @Column(name = "quantity_before", nullable = false, precision = 18, scale = 6)
     private BigDecimal quantityBefore;
-    @Column(name = "adjustment_quantity", nullable = false, precision = 10, scale = 2)
+    @Column(name = "adjustment_quantity", nullable = false, precision = 18, scale = 6)
     private BigDecimal adjustmentQuantity;
-    @Column(name = "quantity_after", nullable = false, precision = 10, scale = 2)
+    @Column(name = "quantity_after", nullable = false, precision = 18, scale = 6)
     private BigDecimal quantityAfter;
     @Column(name = "reason", nullable = false)
     private String reason;
