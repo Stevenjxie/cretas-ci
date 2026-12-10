@@ -102,6 +102,10 @@ public class IntentExecuteResponse {
      */
     private String formattedText;
 
+    /** Knowledge-base outcome when the response asks the user to clarify. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String kbOutcome;
+
     /**
      * 澄清问题列表 (当 status=NEED_MORE_INFO 时返回)
      * 用于引导用户提供缺失的必需参数
