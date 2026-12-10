@@ -20,7 +20,8 @@ from smartbi.services.insights.answer_language import ANSWER_TERMS
 from smartbi.services.question_chart import _QUERY_DIM_WORDS, dimension_column, is_rate_column, is_product_revenue_share
 from smartbi.services.row_level_qa import (
     MAX_TIE_ROWS, PlanError, RowLevelOutcome, _apply_filter, _date_column, _has_date_role, _metric_base,
-    all_field_names, execute_plan, hash_escaped_column, identifier_columns, render_upload_facts, strip_code_hash,
+    all_field_names, dropped_named_value, execute_plan, hash_escaped_column, identifier_columns, render_upload_facts,
+    strip_code_hash,
     validate_plan, _FACT_UNAVAILABLE, _measure_values, _numeric_literal, _validate_plan_comparisons,
 )
 from smartbi.services.upload_summary_rows import ambiguous_total_note, summary_rows, summary_warning, total_label
@@ -761,9 +762,10 @@ def _daily_missing_refusal(locale, field):
 class DailyScopeError(PlanError):
     """A user-supplied filter could not be applied in full."""
 
-    def __init__(self, scope, reason="unresolved"):
+    def __init__(self, scope, reason="unresolved", *, calendar_retry=None):
         super().__init__(scope)
         self.reason = reason
+        self.calendar_retry = calendar_retry
 
 
 def _bind_product_scope(question, filters, frame, roles):
@@ -1099,7 +1101,19 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
                 scoped, filters = scoped.loc[mask], [f"{col} = {product}"]
                 leftover = ""
         if leftover and signals == {"mean"} and (periods or bounds or filters) and infer_scope:
-            raise DailyScopeError(leftover)
+            # The calendar and metric are known. Leave the remaining language
+            # to the planner, and keep these bounds mandatory during execution.
+            retry = None
+            if year is not None and month is not None and day is None and not filters and not resolved_bucket:
+                leftover_codes = _CODE_LITERAL.findall(leftover)
+                code_columns = _product_columns(scoped, "sku")
+                named_product = any(_product_value_mask(scoped, col, code, roles).any()
+                                    for code in leftover_codes for col in code_columns)
+                if not named_product and not dropped_named_value(leftover, scoped, field_meta, {}):
+                    retry = {"kind": "calendar", "aggregate": "mean_day_total", "col": metric,
+                             "window": {"col": date_col, "start": date(year, month, 1).isoformat(),
+                                        "end": date(year, month, monthrange(year, month)[1]).isoformat()}}
+            raise DailyScopeError(leftover, calendar_retry=retry)
         if leftover:
             raise PlanError("Unverified restriction or additional operation")
     if is_rate_column(metric) and (resolved_bucket or "total" in signals):
@@ -1124,12 +1138,19 @@ def _ambiguous_rows(frame, summary, locale):
     return labels, RowLevelOutcome("text_listing", ambiguous_total_note(summary, locale), native_refusal=True)
 
 
-def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False, bound_plan=False):
+def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False, bound_plan=False,
+                      required_calendar=None):
+    if required_calendar is not None and "operation" not in plan:
+        raise PlanError("日均计划须保留已核实的指标和完整月份窗口")
     if "operation" in plan:
         validated = validate_plan(plan, frame)
         if bound_plan:
             _validate_plan_comparisons(validated, question, bound=True)
         operation = validated["operation"]
+        if required_calendar is not None:
+            required = validate_plan({"operation": required_calendar}, frame)["operation"]
+            if operation != required:
+                raise PlanError("日均计划须保留已核实的指标和完整月份窗口")
         if operation.kind not in {"calendar", "unsupported_calendar"}:
             raise PlanError("日级统计需要日历或日级计划")
         if operation.kind == "calendar":
@@ -1151,7 +1172,8 @@ def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=
             return RowLevelOutcome("uncomputed", answer=_FACT_UNAVAILABLE["adjusted_workdays"][lang],
                                    result=result)
         return RowLevelOutcome("computed", plan=validated, result=result, facts=result.facts,
-                               exact_plan=plan.get("publish") == "exact", answer=render_upload_facts(result.facts, locale))
+                               exact_plan=required_calendar is None and plan.get("publish") == "exact",
+                               answer=render_upload_facts(result.facts, locale))
     summary = summary_rows(frame, field_meta)
     parsed = validate_daily_plan(plan, question, summary.details(frame), field_meta, infer_scope=infer_scope)
     if parsed["signals"] == {"total"} and parsed["bucket"] is None:
@@ -1184,7 +1206,10 @@ def _answer_scoped_daily(question, frame, field_meta, locale):
     try:
         return answer_daily_plan(plan, normalized, frame, field_meta, locale, infer_scope=True)
     except DailyScopeError as error:
-        return _daily_scope_refusal(locale, str(error), error.reason)
+        refusal = _daily_scope_refusal(locale, str(error), error.reason)
+        if error.calendar_retry is not None:
+            refusal.refusal = {"required_calendar": error.calendar_retry}
+        return refusal
     except PlanError:
         return None
 
