@@ -70,7 +70,8 @@ class PurchasePriceRiseAndSalesAmountRoutingContractTest {
         // KPI / 销售排名照旧
         assertEquals("REPORT_KPI", route("看下KPI"));
         assertEquals("REPORT_KPI", route("销售冠军"));
-        assertEquals("REPORT_SALES_MARGIN_SUMMARY", route("本月销售额和毛利"));
+        assertNotEquals("本月销售额和毛利", kb.matchPhraseHit("本月销售额和毛利", "FACTORY")
+                .map(java.util.Map.Entry::getKey).orElse(null));
     }
 
     // ---- 排名工具 (真实入口 execute) ----

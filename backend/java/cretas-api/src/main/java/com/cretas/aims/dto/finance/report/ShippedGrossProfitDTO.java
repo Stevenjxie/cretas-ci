@@ -8,8 +8,8 @@ import java.time.LocalDate;
 /**
  * 经营分析「财务」区块的系统毛利汇总，发货收入按工厂口径计算。
  *
- * <p>收入 / 成本 / 毛利 / 毛利率是 {@code @PriceSensitive}; 接口上的 {@code @PriceScope("finance:read")}
- * 把它们的口径换成工厂权限配置的财务读 (走 {@link com.cretas.aims.security.PriceVisibility}):
+ * <p>收入 / 成本 / 毛利 / 毛利率是 {@code @PriceSensitive}，按工厂配置的价格权限判定
+ * (走 {@link com.cretas.aims.security.PriceVisibility}):
  * 无权时由响应拦截置为 null, 状态 / 条数 / 原因仍返回。
  */
 @Data @Builder @NoArgsConstructor @AllArgsConstructor

@@ -3473,9 +3473,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         ProductionPlan newPlan = new ProductionPlan();
         newPlan.setId(UUID.randomUUID().toString());
         newPlan.setFactoryId(factoryId);
-        // planNumber: 复用 ProductionPlanMapper 的 generatePlanNumber 模式 (PLAN-{ts}-{uuid8})
-        newPlan.setPlanNumber("PLAN-" + System.currentTimeMillis()
-                + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+        newPlan.setPlanNumber(ProductionPlanMapper.generatePlanNumber());
         // 复制业务字段
         newPlan.setProductTypeId(source.getProductTypeId());
         newPlan.setPlannedQuantity(source.getPlannedQuantity());

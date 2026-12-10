@@ -131,6 +131,20 @@ class BusinessRowScopeContractTest {
     }
 
     @RowScopeSupported static class ScopedProbe { public void run() {} }
+    @Test void rowScopedCallerCannotReadFactoryShipmentCount() throws Exception {
+        DataScopeContext context=context(DataScope.SELF);
+        when(resolver.resolve(56L)).thenReturn(context);
+        when(resolver.resolveCreatedByChain(context)).thenReturn(List.of(56L));
+        when(jdbc.queryForObject(anyString(),eq(Long.class),eq("F1"),eq("finance_manager"))).thenReturn(1L);
+        var controller=new com.cretas.aims.controller.finance.FinanceReportController(null,null,null,null);
+        var method=controller.getClass().getMethod("shippedGrossProfit",String.class,java.time.LocalDate.class,java.time.LocalDate.class);
+        MockHttpServletRequest request=request();
+        request.setMethod("GET");
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE,"/api/mobile/{factoryId}/finance/report/shipped-gross-profit");
+        request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE,Map.of("factoryId","F1"));
+        assertThatThrownBy(()->new DataScopeRouteInterceptor(resolver,jdbc).preHandle(request,new MockHttpServletResponse(),new HandlerMethod(controller,method)))
+                .isInstanceOfSatisfying(BusinessException.class,e->assertThat(e.getCode()).isEqualTo(403));
+    }
     @Test void onlyTheConnectedProductionSummaryIsOpenedForExplicitScopes() throws Exception {
         DataScopeContext context=context(DataScope.SELF);
         when(resolver.resolve(56L)).thenReturn(context);

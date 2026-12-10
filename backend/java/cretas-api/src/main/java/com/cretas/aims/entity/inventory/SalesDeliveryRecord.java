@@ -137,6 +137,9 @@ public class SalesDeliveryRecord extends BaseEntity {
     @Column(name = "shipped_by", nullable = false)
     private Long shippedBy;
 
+    @Formula("(SELECT NULLIF(TRIM(u.full_name), '') FROM users u WHERE u.id = shipped_by AND u.factory_id = factory_id)")
+    private String shippedByName;
+
     @Column(name = "total_amount", precision = 15, scale = 2)
     @PriceSensitive
     private BigDecimal totalAmount = BigDecimal.ZERO;
