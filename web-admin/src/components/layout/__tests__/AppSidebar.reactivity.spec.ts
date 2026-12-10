@@ -35,8 +35,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { useAuthStore } from '@/store/modules/auth';
-import { usePermissionStore } from '@/store/modules/permission';
-import { menuConfig, financeManagerMenu, type MenuItem } from '../menuConfig';
+import { usePermissionStore, PERMISSION_MATRIX } from '@/store/modules/permission';
+import { menuConfig, financeManagerMenu, factoryMenuForType, type MenuItem } from '../menuConfig';
 import type { User } from '@/types/auth';
 
 function factoryUser(role: string, factoryId = 'F001', factoryType = 'FACTORY'): User {
@@ -92,6 +92,51 @@ describe('sidebar filteredMenu — reactivity (WS6, no manual refresh)', () => {
   beforeEach(() => {
     localStorage.clear();
     setActivePinia(createPinia());
+  });
+
+  it('keeps cost menu visibility equal for every configured role', async () => {
+    const auth = useAuthStore();
+    const perm = usePermissionStore();
+    const menu = buildFilteredMenu();
+    const paths = (items: MenuItem[]): string[] => items.flatMap(item => [item.path, ...paths(item.children || [])]);
+    for (const role of Object.keys(PERMISSION_MATRIX)) {
+      auth.setUser(factoryUser(role));
+      perm.setRole(role, 'F001', 'FACTORY');
+      await nextTick();
+      const visible = paths(menu.value);
+      expect(visible.includes('/production-analytics/cost-by-product'), role)
+        .toBe(visible.includes('/production-analytics/cost-summary'));
+    }
+  });
+
+  it.each(['FACTORY', 'RESTAURANT', 'LOGISTICS'])('shows both cost pages with analytics but without production in %s', (type) => {
+    const visible = (items: MenuItem[], analytics = true): string[] => items.flatMap(item => {
+      const allowed = (node: MenuItem) => node.container || (analytics && node.module === 'analytics');
+      if (!allowed(item) || !(item.guardAncestors ?? []).every(allowed)) return [];
+      return [item.path, ...visible(item.children ?? [], analytics)];
+    });
+    const paths = visible(factoryMenuForType(type));
+    expect(paths).toContain('/production-analytics/cost-summary');
+    expect(paths).toContain('/production-analytics/cost-by-product');
+    const denied = visible(factoryMenuForType(type), false);
+    expect(denied).not.toContain('/production-analytics/cost-summary');
+    expect(denied).not.toContain('/production-analytics/cost-by-product');
+  });
+
+  it('shows both cost entries for finance and hides them from quality without analytics', async () => {
+    const auth = useAuthStore();
+    const perm = usePermissionStore();
+    const menu = buildFilteredMenu();
+    const paths = (items: MenuItem[]): string[] => items.flatMap(item => [item.path, ...paths(item.children || [])]);
+    auth.setUser(factoryUser('finance_manager'));
+    perm.setRole('finance_manager', 'F001', 'FACTORY');
+    await nextTick();
+    expect(paths(menu.value)).toEqual(expect.arrayContaining(['/production-analytics/cost-summary', '/production-analytics/cost-by-product']));
+    auth.setUser(factoryUser('quality_manager'));
+    perm.setRole('quality_manager', 'F001', 'FACTORY');
+    await nextTick();
+    expect(paths(menu.value)).not.toContain('/production-analytics/cost-summary');
+    expect(paths(menu.value)).not.toContain('/production-analytics/cost-by-product');
   });
 
   it('re-evaluates when permission role changes after first evaluation (no remount)', async () => {

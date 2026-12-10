@@ -3,6 +3,7 @@
  * 注意：不在顶层导入 store，避免在 pinia 初始化前访问
  */
 import type { RouteMeta, Router } from 'vue-router';
+import { COST_PAGE_PATHS } from './costPagePaths';
 import { isTourFrame } from '@/demo/tour/frame';
 import type { ModuleName } from '@/store/modules/permission';
 import type { User } from '@/types/auth';
@@ -54,8 +55,9 @@ export function hasAnyWebBusinessModule(perm: WebAccessPermissionView): boolean 
 
 // 角色路由白名单 — 限制特定角色只能访问指定路径前缀
 // 防止通过 URL 直接访问超出菜单范围的路由
-const ROLE_PATH_WHITELIST: Record<string, string[]> = {
+export const ROLE_PATH_WHITELIST: Record<string, string[]> = {
   finance_manager: [
+    ...COST_PAGE_PATHS,
     '/dashboard',
     // P3：顶层「今天」「待办」入口，只读聚合；各来源按自己的模块权限读，不放开其它路径
     '/today',

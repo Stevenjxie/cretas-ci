@@ -2,7 +2,8 @@ import type { ModuleName } from '@/store/modules/permission';
 import { digitalSpecialistTitles } from '@/components/workdesk/digitalSpecialistRoles';
 import { processChecksRoles, processChecksTitle } from '@/router/processChecks';
 import { sampleConsumptionsRoles, sampleConsumptionsTitle } from '@/router/sampleConsumptions';
-import { productCostTitle, systemRuntimeLogTitle } from '@/i18n/navigation';
+import { costSummaryTitle, productCostTitle, shortageTitle, systemRuntimeLogTitle } from '@/i18n/navigation';
+import { COST_SUMMARY_PATH, COST_PRODUCT_PATH } from '@/router/costPagePaths';
 // 菜单配置
 export interface MenuItem {
   path: string;
@@ -53,6 +54,8 @@ const FACTORY_ASSEMBLY_ROLES = ['platform_admin'];
 // 财务主管专用菜单 - 简化版
 // WS4: 财务看板/财务分析/销售分析 合并为单一「经营分析」hub (财务/销售/趋势/KPI tab)。
 export const financeManagerMenu: MenuItem[] = [
+  { path: COST_SUMMARY_PATH, title: costSummaryTitle, icon: 'Tickets', module: 'analytics' },
+  { path: COST_PRODUCT_PATH, title: productCostTitle, icon: 'Tickets', module: 'analytics' },
   { path: '/analytics/ai-reports', title: 'AI经营报告', icon: 'Document', module: 'analytics', hideForFactoryTypes: ['RESTAURANT', 'LOGISTICS'] },
   {
     path: '/workflow', title: '个人 OA', icon: 'Checked', module: 'dashboard',
@@ -175,6 +178,8 @@ const rawMenuConfig: MenuItem[] = [
     ],
   },
 
+  { path: COST_SUMMARY_PATH, title: costSummaryTitle, icon: 'Tickets', module: 'analytics' },
+  { path: COST_PRODUCT_PATH, title: productCostTitle, icon: 'Tickets', module: 'analytics' },
   {
     // P1-5: restaurants 默认不见 "生产管理" (BOM/批次是 manufacturing 语言,
     // 餐饮用配方/备餐在 /restaurant/recipes)
@@ -316,8 +321,6 @@ const rawMenuConfig: MenuItem[] = [
       // 食品 DAG 缺口 09: 与财务管理 → 成本差异同一页, 生产经理从这里进
       { path: '/production/cost-variance', title: '成本差异', icon: '', module: 'production' },
       { path: '/production/cost-deviation-cases', title: '成本损耗异常', icon: '', module: 'production' },
-      { path: '/production-analytics/cost-summary', title: '成本汇总', icon: '', module: 'analytics' },
-      { path: '/production-analytics/cost-by-product', title: productCostTitle, icon: '', module: 'analytics' },
     ]
   },
   {
@@ -361,6 +364,7 @@ const rawMenuConfig: MenuItem[] = [
     // P1-5: restaurants 默认不见 "质量管理" (食品安全走 食检,不是 ISO 质检)
     path: '/quality', title: '质量管理', icon: 'Checked', module: 'quality',
     children: [
+      { path: '/quality/shortage-cases', title: shortageTitle, icon: '', module: 'quality' },
       { path: '/quality/inspections', title: '质检记录', icon: '', module: 'quality', groupLabel: '质量检验' },
       { path: '/quality/process-checks', title: processChecksTitle, icon: '', module: 'quality', roles: processChecksRoles },
       { path: '/quality/sample-consumptions', title: sampleConsumptionsTitle, icon: '', module: 'quality', roles: sampleConsumptionsRoles },
@@ -405,6 +409,7 @@ const rawMenuConfig: MenuItem[] = [
       { path: '/procurement/requisitions', title: '全部请购单', icon: '', module: 'procurement',
         roles: ['factory_super_admin', 'platform_admin', 'procurement_manager', 'permission_admin'] },
       { path: '/procurement/orders', title: '采购订单', icon: '', module: 'procurement', groupLabel: '采购执行' },
+      { path: '/procurement/shortage-cases', title: shortageTitle, icon: '', module: 'procurement' },
       { path: '/procurement/ai-purchase', title: 'AI受控采购', icon: '', module: 'procurement' },
       { path: '/procurement/suppliers', title: '供应商管理', icon: '', module: 'procurement', groupLabel: '供应商与价格' },
       { path: '/procurement/price-lists', title: '价格表管理', icon: '', module: 'procurement' }
@@ -414,6 +419,7 @@ const rawMenuConfig: MenuItem[] = [
     path: '/sales', title: '销售管理', icon: 'Goods', module: 'sales',
     children: [
       { path: '/sales/orders', title: '销售订单', icon: '', module: 'sales', groupLabel: '销售业务', badgeKey: 'salesOrders' },
+      { path: '/sales/shortage-cases', title: shortageTitle, icon: '', module: 'sales' },
       // 2026-06-17: 「成品库存」从销售菜单移除 (Steve: 不需要留在销售)。
       // 成品/库存归仓储管理口径; 路由 /sales/finished-goods 保留 (深链可达), 仅撤销售侧入口。
       // Apr 24 UX: /sales/shipments 等 manufacturing-only 概念对餐饮隐藏 (无批次/发货)。

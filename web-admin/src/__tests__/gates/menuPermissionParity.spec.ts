@@ -119,11 +119,16 @@ function applyExpectedChanges(base: Map<string, Guard[]>): Map<string, Guard[]> 
 }
 
 const before = applyExpectedChanges(snapshot);
+// WEB-B168-F1: cost summary follows its analytics route, without a production parent gate.
+const summaryChain = before.get('/production-analytics/cost-summary');
+if (summaryChain?.[0]?.path !== '/production' || summaryChain[1]?.module !== 'analytics') {
+  throw new Error('cost summary snapshot no longer has the expected production ancestor');
+}
+before.set('/production-analytics/cost-summary', summaryChain.slice(1));
 
 // PROTO-PROCESS-IO-NO-QC：两种菜单都挂在质量管理下，叶子的岗位名单与只读接口一致。
 const SHARED_ADDITIONS: Record<string, Guard[]> = {
   '/production-analytics/cost-by-product': [
-    { path: '/production', module: 'production' },
     { path: '/production-analytics/cost-by-product', module: 'analytics' },
   ],
   '/quality/process-checks': [
@@ -179,7 +184,7 @@ const ADDED = new Set(Object.keys(EXPECTED_ADDITIONS));
  * P4 预期从原型分组侧栏拿掉的叶子（快照里有）：「异常中心」由顶层「发现的问题」取代，旧路由跳到 /issues。
  * 只从 groupedMenuConfig 拿掉；原分组 menuConfig（餐饮 / 物流在用）仍保留该叶子。
  */
-const SHORTAGE_REMOVALS = ['/quality/shortage-cases', '/procurement/shortage-cases', '/sales/shortage-cases'];
+const SHORTAGE_REMOVALS: string[] = [];
 const EXPECTED_REMOVALS = new Set<string>(['/workspaces/exceptions', ...SHORTAGE_REMOVALS]);
 
 describe('P2 菜单改组：每个菜单 path 的权限字段改前改后逐项相等（P2b 只多出 EXPECTED_CHANGES 列的那几条；P3/P4 只多出 EXPECTED_ADDITIONS 的 今天/待办/发现的问题，P4 只少 EXPECTED_REMOVALS 的异常中心）', () => {
@@ -203,7 +208,7 @@ describe('P2 菜单改组：每个菜单 path 的权限字段改前改后逐项�
     const changed = [...snapshot.entries()]
       .filter(([path, chain]) => JSON.stringify(before.get(path)) !== JSON.stringify(chain))
       .map(([path]) => path).sort();
-    expect(changed).toEqual([...affected, PERMISSION_MATRIX_LEAF].sort());
+    expect(changed).toEqual([...affected, PERMISSION_MATRIX_LEAF, '/production-analytics/cost-summary'].sort());
     expect(before.get('/smart-bi/fallback-log')?.at(-1)?.roles).toEqual(['platform_admin']);
     // 叶子自身的工厂隐藏不在白名单里：收入管理报表仍对工厂隐藏
     expect(before.get('/smart-bi/revenue-report')?.at(-1)).toMatchObject({ hideForFactoryTypes: ['FACTORY'] });
