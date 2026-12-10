@@ -203,7 +203,10 @@ class ToolAccessModeDeclarationTest {
     @DisplayName("存量全覆盖: 每个工具都有访问模式声明 (类内覆写 或 迁移种子表)")
     void everyToolDeclaresItsAccessMode() {
         List<ToolInfo> tools = scanRegisteredTools();
-        assertThat(tools).as("classpath 上应扫到大量工具, 扫不到说明包名或过滤器坏了").hasSize(511);
+        // The shipped-profit and explicit uploaded-sheet-profit readers add two tools to the 511-tool baseline.
+        assertThat(tools).as("classpath 上应扫到全部工具, 扫不到说明包名或过滤器坏了").hasSize(513);
+        assertThat(tools).extracting(ToolInfo::toolName)
+                .contains("report_shipped_gross_profit", "report_sheet_gross_profit");
 
         List<String> undeclared = new ArrayList<>();
         for (ToolInfo t : tools) {

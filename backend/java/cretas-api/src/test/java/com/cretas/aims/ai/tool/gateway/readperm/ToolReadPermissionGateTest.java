@@ -122,6 +122,18 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
+    void statutoryStatementFieldsUseOnlyStatementAmountPermission() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        String data = "{\"revenue\":100,\"cost\":40,\"accountsReceivable\":20}";
+        for (String name : java.util.List.of("income_statement_query", "balance_sheet_query", "cashflow_statement_query")) {
+            assertThat(run(readTool(name, Set.of("finance:read"), data))).contains("revenue", "cost", "accountsReceivable");
+            when(statements.canView(FACTORY, 7L)).thenReturn(false);
+            assertThat(run(readTool(name, Set.of("finance:read"), data))).doesNotContain("revenue", "accountsReceivable");
+            when(statements.canView(FACTORY, 7L)).thenReturn(true);
+        }
+    }
+
+    @Test
     @DisplayName("enforce: 应收被剔除, 收入 (有报表金额权限) 保留")
     void enforceStripsReceivableOnly() throws Exception {
         env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");

@@ -18,7 +18,7 @@ import { ref, computed, watch, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import { ElMessage } from 'element-plus';
-import { Search, Refresh } from '@element-plus/icons-vue';
+import { Download, Search, Refresh } from '@element-plus/icons-vue';
 // 2026-07-02 fix: warehouseDisplayName now shows the warehouse's real DB
 // `name` (customer-configured) instead of a hardcoded WH-WKS/WH-LOG label —
 // see utils/warehouse.ts for the LIUSHANMEN "同仓库多名字" incident.
@@ -26,12 +26,26 @@ import { warehouseDisplayName } from '@/utils/warehouse';
 import { localizedUnit } from '@/utils/localizedUnit';
 import { resolveWarehouseInventoryEmpty } from './warehouseInventoryEmptyState';
 import { aggregateInventory, isCompleteInventory, numericQuantity } from './inventoryAggregation';
-import { usePermissionStore } from '@/store/modules/permission';
 import { formatAmount, fmtQty } from '@/utils/tableFormatters';
+import { toUtcDateString } from '@/utils/dateFormat';
+import { relativeRange } from '@/utils/listFilters';
+import { i18n } from '@/i18n';
 
+const { t } = i18n.global;
 const authStore = useAuthStore();
-const permissionStore = usePermissionStore();
 const ownFactoryId = computed(() => authStore.factoryId);
+const priceVisible = ref(false);
+
+async function readPriceVisibility(): Promise<boolean> {
+  const factoryId = ownFactoryId.value;
+  if (!factoryId) return false;
+  try {
+    const response = await get<boolean>(`/${encodeURIComponent(factoryId)}/permissions/current/price-visibility`);
+    return factoryId === ownFactoryId.value && response.success === true && response.data === true;
+  } catch {
+    return false;
+  }
+}
 
 // ==================== 工厂下拉 ====================
 
@@ -138,6 +152,7 @@ interface MaterialBatchRow {
   warehouseCode?: string;
   warehouseName?: string;
   warehouseId?: string;
+  receiptDate?: string | null;
   expireDate?: string;
   expirationDate?: string;
   expiryDate?: string;
@@ -186,6 +201,8 @@ const activeTab = ref('materials');
 const keywordFilter = ref('');
 const viewMode = ref('summary');
 const inventoryError = ref('');
+const exporting = ref(false);
+const receiptAgeAsOf = computed(() => data.value ? Date.parse(relativeRange('today').from) : NaN);
 
 const aggregateRows = computed(() => {
   const snapshot = data.value;
@@ -212,6 +229,48 @@ const aggregateRows = computed(() => {
         value: quantity == null || price == null ? null : quantity * price };
     }));
 });
+
+const canExportFinishedSummary = computed(() =>
+  activeTab.value === 'products' && viewMode.value === 'summary'
+  && !loading.value && !exporting.value && aggregateRows.value.length > 0
+  && data.value?.factoryId === selectedFactoryId.value
+  && data.value?.warehouseId === selectedWarehouseId.value,
+);
+
+async function exportFinishedSummary() {
+  const snapshot = data.value;
+  if (!snapshot || !canExportFinishedSummary.value) return;
+  const rows = aggregateRows.value;
+  exporting.value = true;
+  try {
+    const xlsx = await import('xlsx');
+    if (snapshot !== data.value || rows !== aggregateRows.value || activeTab.value !== 'products'
+      || viewMode.value !== 'summary' || snapshot.factoryId !== selectedFactoryId.value
+      || snapshot.warehouseId !== selectedWarehouseId.value) return;
+    const canViewPrice = await readPriceVisibility();
+    if (snapshot !== data.value || rows !== aggregateRows.value || activeTab.value !== 'products'
+      || viewMode.value !== 'summary' || snapshot.factoryId !== selectedFactoryId.value
+      || snapshot.warehouseId !== selectedWarehouseId.value) return;
+    priceVisible.value = canViewPrice;
+    const columns = ['factory', 'warehouse', 'product', 'unit', 'status', 'ownership', 'owner', 'batches', 'quantity', 'available'];
+    if (canViewPrice) columns.push('value');
+    const workbook = xlsx.utils.book_new();
+    const sheet = xlsx.utils.aoa_to_sheet([
+      columns.map(column => t(`warehouse.finishedSummaryExport.${column}`)),
+      ...rows.map(row => [
+        row.factoryId, snapshot.warehouseCode, row.name ?? row.itemId, localizedUnit(row.unit),
+        row.status, row.ownership, row.ownerCustomerId, row.batchCount, row.quantity, row.available,
+        ...(canViewPrice ? [row.value] : []),
+      ]),
+    ]);
+    xlsx.utils.book_append_sheet(workbook, sheet);
+    xlsx.writeFile(workbook, `finished-inventory_${snapshot.factoryId}_${snapshot.warehouseCode}.xlsx`);
+  } catch {
+    ElMessage.error({ message: t('warehouse.finishedSummaryExport.failed'), duration: 0, showClose: true });
+  } finally {
+    exporting.value = false;
+  }
+}
 
 let inventoryRequest = 0;
 async function loadInventory() {
@@ -341,6 +400,15 @@ function getMaterialLedgerQty(row: MaterialBatchRow): number | null {
   return row.currentQuantity == null ? null : Number(row.currentQuantity);
 }
 
+function getMaterialReceiptAge(receiptDate?: string | null): number | null {
+  if (!receiptDate || !/^\d{4}-\d{2}-\d{2}$/.test(receiptDate)) return null;
+  const receiptTime = Date.parse(receiptDate);
+  const today = receiptAgeAsOf.value;
+  if (!Number.isFinite(receiptTime) || toUtcDateString(new Date(receiptTime)) !== receiptDate
+    || receiptTime > today) return null;
+  return (today - receiptTime) / 86_400_000;
+}
+
 /** 可用数量 = 账面 − 报工在途未结单预扣, clamp ≥ 0 (与 wastage-reports「货架实物」同一口径)。 */
 function getMaterialAvailableQty(row: MaterialBatchRow): number | null {
   const ledger = getMaterialLedgerQty(row);
@@ -423,6 +491,12 @@ function handleRefresh() {
   keywordFilter.value = '';
   loadInventory();
 }
+
+watch(ownFactoryId, async (factoryId) => {
+  priceVisible.value = false;
+  const visible = await readPriceVisibility();
+  if (factoryId === ownFactoryId.value) priceVisible.value = visible;
+}, { immediate: true });
 
 onMounted(async () => {
   await loadFactoryNetwork();
@@ -518,10 +592,15 @@ onMounted(async () => {
 
     <el-card class="result-card" shadow="never">
       <el-alert v-if="inventoryError" :title="inventoryError" type="error" :closable="false" show-icon />
-      <el-radio-group v-if="activeTab !== 'overview'" v-model="viewMode" aria-label="库存展示方式" style="margin-bottom: 12px">
-        <el-radio-button value="summary">按物品汇总</el-radio-button>
-        <el-radio-button value="batches">批次明细</el-radio-button>
-      </el-radio-group>
+      <div v-if="activeTab !== 'overview'" class="view-controls">
+        <el-radio-group v-model="viewMode" aria-label="库存展示方式">
+          <el-radio-button value="summary">按物品汇总</el-radio-button>
+          <el-radio-button value="batches">批次明细</el-radio-button>
+        </el-radio-group>
+        <el-button v-if="activeTab === 'products' && viewMode === 'summary'" :icon="Download"
+          data-testid="finished-summary-export" :disabled="!canExportFinishedSummary" :loading="exporting"
+          @click="exportFinishedSummary">{{ t('warehouse.finishedSummaryExport.action') }}</el-button>
+      </div>
       <template v-if="viewMode === 'summary' && activeTab !== 'overview' && data">
         <p class="hint">当前仓库全部批次，按筛选结果汇总；不同物品、单位与状态分别列出。原料余量扣除在途消耗，成品余量扣除预留；余量不代表质量放行。未提供的成本估值显示“—”。</p>
         <el-table :data="aggregateRows" :empty-text="activeTab === 'products' ? productEmptyText : materialEmptyText" border stripe data-testid="inventory-aggregate">
@@ -534,7 +613,7 @@ onMounted(async () => {
           <el-table-column label="扣减后余量" width="130"><template #default="{ row }">{{ row.available == null ? '—' : fmtQty(row.available) }}</template></el-table-column>
           <el-table-column label="单位" width="80"><template #default="{ row }">{{ localizedUnit(row.unit) || '—' }}</template></el-table-column>
           <el-table-column label="状态" width="110"><template #default="{ row }">{{ getStatusText(row.status) }}</template></el-table-column>
-          <el-table-column v-if="permissionStore.canViewPrice" label="库存成本估值" width="140"><template #default="{ row }">{{ row.value == null ? '—' : formatAmount(row.value) }}</template></el-table-column>
+          <el-table-column v-if="priceVisible" label="库存成本估值" width="140"><template #default="{ row }">{{ row.value == null ? '—' : formatAmount(row.value) }}</template></el-table-column>
         </el-table>
       </template>
       <el-tabs v-model="activeTab">
@@ -595,6 +674,9 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column prop="storageLocation" label="存储位置" width="130" show-overflow-tooltip />
             <el-table-column prop="supplierName" label="供应商" width="140" show-overflow-tooltip />
+            <el-table-column :label="t('warehouse.materialReceiptAge')" width="120" align="right">
+              <template #default="{ row }"><span data-testid="receipt-age">{{ getMaterialReceiptAge(row.receiptDate) ?? '—' }}</span></template>
+            </el-table-column>
             <el-table-column label="过期日期" width="120">
               <template #default="{ row }">
                 <span :class="getExpireDateClass(row)">
@@ -698,6 +780,13 @@ onMounted(async () => {
 </template>
 
 <style lang="scss" scoped>
+.view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
 .page-wrapper {
   height: 100%;
   display: flex;

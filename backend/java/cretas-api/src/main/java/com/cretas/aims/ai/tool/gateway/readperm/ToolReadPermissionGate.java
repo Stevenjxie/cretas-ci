@@ -121,7 +121,10 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 .map(ToolReadPermission::fields).orElse(Set.of());
         Map<SensitiveField, Boolean> visible = new EnumMap<>(SensitiveField.class);
         List<String> stripped = new ArrayList<>();
-        collect(root, "$", declared, actor, visible, stripped, mode == ReadPermModeResolver.Mode.ENFORCE);
+        collect(root, "$", declared, actor, visible, stripped, mode == ReadPermModeResolver.Mode.ENFORCE,
+                "report_shipped_gross_profit".equals(tool.getToolName()),
+                Set.of("income_statement_query", "balance_sheet_query", "cashflow_statement_query")
+                        .contains(tool.getToolName()));
         if (stripped.isEmpty()) {
             return result;
         }
@@ -179,7 +182,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     }
 
     private void collect(JsonNode node, String path, Set<SensitiveField> declared, Actor actor,
-                         Map<SensitiveField, Boolean> visible, List<String> stripped, boolean remove) {
+                         Map<SensitiveField, Boolean> visible, List<String> stripped, boolean remove,
+                         boolean shippedProfit, boolean statement) {
         if (node instanceof ObjectNode object) {
             Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
             List<String> toRemove = new ArrayList<>();
@@ -189,11 +193,15 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 JsonNode value = entry.getValue();
                 if (field.isPresent() && (field.get().global() || declared.contains(field.get()))
                         && value != null && !value.isNull() && value.isValueNode()
-                        && !visible.computeIfAbsent(field.get(), f -> canView(f, actor))) {
+                        && !visible.computeIfAbsent(field.get(), f -> statement
+                                ? actor.user() != null && statementAmounts.canView(actor.factoryId(), actor.user().getId())
+                                : shippedProfit && (f == SensitiveField.AMOUNT || f == SensitiveField.COST)
+                                    ? priceVisibility.canView(actor.user(), PriceSensitive.FINANCE)
+                                    : canView(f, actor))) {
                     stripped.add(path + "." + entry.getKey() + "[" + field.get() + "]");
                     toRemove.add(entry.getKey());
                 } else {
-                    collect(value, path + "." + entry.getKey(), declared, actor, visible, stripped, remove);
+                    collect(value, path + "." + entry.getKey(), declared, actor, visible, stripped, remove, shippedProfit, statement);
                 }
             }
             if (remove) {
@@ -201,7 +209,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             }
         } else if (node instanceof ArrayNode array) {
             for (int i = 0; i < array.size(); i++) {
-                collect(array.get(i), path + "[" + i + "]", declared, actor, visible, stripped, remove);
+                collect(array.get(i), path + "[" + i + "]", declared, actor, visible, stripped, remove, shippedProfit, statement);
             }
         }
     }

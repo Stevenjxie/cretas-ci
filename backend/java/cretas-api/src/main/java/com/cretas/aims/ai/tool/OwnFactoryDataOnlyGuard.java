@@ -19,7 +19,7 @@ public final class OwnFactoryDataOnlyGuard {
     /** 只读、数据全部来自本厂批次 / 订单 / BOM 的工具。 */
     private static final Set<String> OWN_DATA_TOOLS = Set.of(
             "report_cost_query", "report_sku_gross_margin", "report_batch_yield_rank", "report_cost_variance",
-            "report_bom_cost", "report_bom_cost_rank", "report_labor_cost_share", "report_sales_margin_summary",
+            "report_bom_cost", "report_bom_cost_rank", "report_labor_cost_share", "report_sales_margin_summary", "report_shipped_gross_profit", "report_sheet_gross_profit",
             "report_cost_trend_analysis", "report_finance", "report_finance_ratio", "report_sales", "efficiency_comparison");
 
     /** 清单是否都是已注册工具由 AiBiFinanceFollowupContractTest.everyGuardedToolNameIsARealRegisteredTool 钉住 (扫工具源码里的 getToolName 返回值, 工具改名时清单不会悄悄失效)。 */

@@ -49,6 +49,7 @@ V51_DESCRIPTIONS = {
     # (FactoryIntentCatalog description_override); the applied V51 payload keeps the old text.
     "COST_QUERY": "查询成本数据，包括生产成本、原料成本、人工成本、制造费用等",
     "INCOME_STATEMENT_QUERY": "生成 factory 期间内利润表 (4 层: 收入 → 成本 → 毛利 → 净利润). read-only.（餐饮租户的菜品毛利、门店毛利分析有专用餐饮意图，不属于本意图）",
+    "SKU_GROSS_MARGIN": None,
     # B291 gave ABACA_WEIGHT_SUMMARY / MATERIAL_BATCH_QUERY / REPORT_INVENTORY runtime description overrides.
     "ABACA_WEIGHT_SUMMARY": "查询某批次抄码品的全部称重记录 + 总重量 + 箱数汇总",
 }

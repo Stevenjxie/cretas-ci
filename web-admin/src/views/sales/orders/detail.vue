@@ -1429,7 +1429,7 @@ function deliveryAuditSummary(row: TableRow): string {
     return `客户签收：${row.signedByName || '未记录签收人'} · ${row.signedAt ? formatBusinessDateTime(row.signedAt) : '未记录签收时间'}`;
   }
   const shipped = ['SHIPPED', 'DELIVERED', 'SIGNED'].includes(String(row.status || ''));
-  const operator = row.shippedByName || (row.shippedBy ? `用户 #${row.shippedBy}` : '待仓库处理');
+  const operator = row.shippedByName || t('sales.orderEntry.deliveryOperatorUnavailable');
   const time = shipped ? (row.updatedAt || row.shippedAt || '时间待记录') : (row.createdAt || '时间待记录');
   return `${shipped ? '仓库确认' : '销售创建'}：${operator} · ${time}`;
 }

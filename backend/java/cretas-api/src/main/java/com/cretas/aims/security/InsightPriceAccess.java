@@ -28,6 +28,25 @@ public class InsightPriceAccess {
         return current(factoryId, PriceSensitive.PURCHASE);
     }
 
+    public boolean currentFinance(String factoryId) {
+        if (AuthenticatedActor.fromCurrentExecution().filter(AuthenticatedActor::hasFactoryBypass).isPresent()) return true;
+        try {
+            var identity = PythonAnalysisIdentity.forFactory(factoryId);
+            if (identity.userId() == null) return false;
+            return users.findByIdAndFactoryId(Long.valueOf(identity.userId()), factoryId)
+                    .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && identity.role().equalsIgnoreCase(user.getRoleCode()))
+                    .map(user -> prices.canReadFinanceReport(user)
+                            && prices.canView(user, PriceSensitive.FINANCE)).orElse(false);
+        } catch (IOException | RuntimeException denied) {
+            return false;
+        }
+    }
+
+    public boolean currentPrice(String factoryId) {
+        return AuthenticatedActor.fromCurrentExecution().filter(AuthenticatedActor::hasFactoryBypass).isPresent()
+                || current(factoryId, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
+    }
+
     private boolean current(String factoryId, String spec) {
         try {
             var identity = PythonAnalysisIdentity.forFactory(factoryId);

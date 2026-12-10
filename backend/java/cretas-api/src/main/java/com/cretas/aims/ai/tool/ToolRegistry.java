@@ -158,7 +158,7 @@ public class ToolRegistry {
         for (ToolExecutor executor : toolMap.values()) {
             Tool tool = Tool.of(
                     executor.getToolName(),
-                    executor.getDescription(),
+                    ToolDiscoveryDescriptions.forTool(executor),
                     executor.getParametersSchema()
             );
             tools.add(tool);
@@ -179,7 +179,7 @@ public class ToolRegistry {
             if (!executor.requiresPermission() || executor.hasPermission(userRole)) {
                 Tool tool = Tool.of(
                         executor.getToolName(),
-                        executor.getDescription(),
+                        ToolDiscoveryDescriptions.forTool(executor),
                         executor.getParametersSchema()
                 );
                 tools.add(tool);
@@ -255,7 +255,7 @@ public class ToolRegistry {
             if (matched) {
                 tools.add(Tool.of(
                         executor.getToolName(),
-                        executor.getDescription(),
+                        ToolDiscoveryDescriptions.forTool(executor),
                         executor.getParametersSchema()
                 ));
             }
@@ -320,7 +320,7 @@ public class ToolRegistry {
             }
             tools.add(Tool.of(
                     executor.getToolName(),
-                    executor.getDescription(),
+                    ToolDiscoveryDescriptions.forTool(executor),
                     executor.getParametersSchema()
             ));
             count++;
@@ -505,7 +505,7 @@ public class ToolRegistry {
         return getToolNamesByActionType(actionType).stream()
                 .map(toolMap::get)
                 .filter(Objects::nonNull)
-                .map(e -> Tool.of(e.getToolName(), e.getDescription(), e.getParametersSchema()))
+                .map(e -> Tool.of(e.getToolName(), ToolDiscoveryDescriptions.forTool(e), e.getParametersSchema()))
                 .collect(Collectors.toList());
     }
 
@@ -516,7 +516,7 @@ public class ToolRegistry {
         return getToolNamesByRiskLevel(riskLevel).stream()
                 .map(toolMap::get)
                 .filter(Objects::nonNull)
-                .map(e -> Tool.of(e.getToolName(), e.getDescription(), e.getParametersSchema()))
+                .map(e -> Tool.of(e.getToolName(), ToolDiscoveryDescriptions.forTool(e), e.getParametersSchema()))
                 .collect(Collectors.toList());
     }
 
@@ -537,7 +537,7 @@ public class ToolRegistry {
         return intersection.stream()
                 .map(toolMap::get)
                 .filter(Objects::nonNull)
-                .map(e -> Tool.of(e.getToolName(), e.getDescription(), e.getParametersSchema()))
+                .map(e -> Tool.of(e.getToolName(), ToolDiscoveryDescriptions.forTool(e), e.getParametersSchema()))
                 .collect(Collectors.toList());
     }
 

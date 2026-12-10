@@ -15,13 +15,15 @@ import InventoryByWarehouse from '../index.vue';
 vi.mock('@/store/modules/auth', () => ({
   useAuthStore: () => ({ factoryId: 'F001' }),
 }));
-vi.mock('@/store/modules/permission', () => ({
-  usePermissionStore: () => ({ canViewPrice: false }),
-}));
 
 const apiGet = vi.fn();
+const { writeWorkbook } = vi.hoisted(() => ({ writeWorkbook: vi.fn() }));
 vi.mock('@/api/request', () => ({
   get: (...args: unknown[]) => apiGet(...args),
+}));
+vi.mock('xlsx', async (importOriginal) => ({
+  ...await importOriginal<typeof import('xlsx')>(),
+  writeFile: writeWorkbook,
 }));
 
 const NETWORK_RESP = {
@@ -69,9 +71,74 @@ async function settle() {
 
 beforeEach(() => {
   apiGet.mockReset();
+  writeWorkbook.mockClear();
+});
+
+it.each([false, true])('exports filtered finished goods with server price visibility %s', async (visible) => {
+  const base = inventoryResp([]);
+  const product = {
+    id: 'fg-1', batchNumber: 'FG-001', productTypeId: 'P-1', productName: 'Roast',
+    unit: 'g', producedQuantity: 20, shippedQuantity: 3, sampleConsumedQuantity: 2,
+    reservedQuantity: 4, unitCost: 9, status: 'AVAILABLE',
+  };
+  apiGet.mockImplementation(async (url: string) => {
+    if (url.includes('/permissions/current/price-visibility')) return { success: true, data: visible };
+    if (url.includes('/factories/network')) return NETWORK_RESP;
+    if (url.includes('/factory/warehouses')) return WAREHOUSE_RESP;
+    return {
+      ...base,
+      data: {
+        ...base.data, productCount: 3,
+        products: [
+          product,
+          { ...product, id: 'fg-2', batchNumber: 'FG-002' },
+          { ...product, id: 'fg-3', batchNumber: 'FG-003', productTypeId: 'P-2', productName: 'Other' },
+        ],
+      },
+    };
+  });
+  const wrapper = mount(InventoryByWarehouse, { global: { plugins: [ElementPlus] } });
+  await settle();
+  await wrapper.get('#tab-products').trigger('click');
+  await wrapper.get('input[placeholder="批次号 / 物料编码 / 物料名称"]').setValue('Roast');
+  await wrapper.get('[data-testid="finished-summary-export"]').trigger('click');
+  await vi.waitFor(() => expect(writeWorkbook).toHaveBeenCalledTimes(1));
+  const [workbook, filename] = writeWorkbook.mock.calls[0]!;
+  const xlsx = await import('xlsx');
+  const [headers, data, ...rest] = xlsx.utils.sheet_to_json<unknown[]>(
+    workbook.Sheets[workbook.SheetNames[0]], { header: 1 },
+  );
+  expect(filename).toBe('finished-inventory_F001_WH-WKS.xlsx');
+  expect(headers).toHaveLength(visible ? 11 : 10);
+  expect(data?.slice(0, 3)).toEqual(['F001', 'WH-WKS', 'Roast']);
+  expect(data?.slice(7)).toEqual(visible ? [2, 30, 22, 270] : [2, 30, 22]);
+  expect(rest).toEqual([]);
+  wrapper.unmount();
 });
 
 describe('分仓库存查询 —— 缺陷 A: 账面/可用并排显示，各自标清口径', () => {
+  it('shows material receipt age by business date and leaves missing or invalid dates unknown', async () => {
+    const receipt = { id: 'age-1', batchNumber: 'AGE-1', materialName: 'A' };
+    apiGet.mockImplementation(async (url: string) => {
+      if (url.includes('/factories/network')) return NETWORK_RESP;
+      if (url.includes('/factory/warehouses')) return WAREHOUSE_RESP;
+      return inventoryResp([
+        { ...receipt, receiptDate: '2026-11-25' },
+        { ...receipt, id: 'age-2' },
+        { ...receipt, id: 'age-3', receiptDate: '2026-11-27' },
+        { ...receipt, id: 'age-4', receiptDate: '2026-02-30' },
+      ]);
+    });
+    vi.setSystemTime(new Date('2026-11-26T16:01:00Z'));
+    const wrapper = mountPage();
+    try {
+      await settle();
+      expect(wrapper.findAll('[data-testid="receipt-age"]').map(cell => cell.text())).toEqual(['2', '—', '0', '—']);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
   it('批次 1399 场景: 账面 5900 / 已预扣 100 → 表格同时渲染 5900 与 5800，且各自带上标签', async () => {
     apiGet.mockImplementation((url: string) => {
       if (url.includes('/factories/network')) return Promise.resolve(NETWORK_RESP);
