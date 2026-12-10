@@ -5,8 +5,10 @@ import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.smartbi.SmartBiDictionary;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.repository.smartbi.SmartBiBillingConfigRepository;
+import com.cretas.aims.repository.smartbi.SmartBiDictionaryRepository;
 import com.cretas.aims.repository.smartbi.SmartBiUsageRecordRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
@@ -29,6 +31,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -47,8 +51,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -64,7 +70,6 @@ class SmartBIGoldQueryRangeContractTest {
     private static final LocalDate END = LocalDate.parse("2026-12-10");
     private static final String QUESTION = "2026年12月1日至12月10日，按发货收入计算的毛利是多少？";
     private static final String SALES_QUESTION = "2026年10月1日至10月31日销售概况";
-    private static final String FUTURE_SALES_QUESTION = "截至目前，2035年1月1日至1月10日销售概况，有真实数据吗？";
 
     private final GoldFinanceClient gold = mock(GoldFinanceClient.class);
     private final FinanceAnalysisService finance = mock(FinanceAnalysisService.class);
@@ -75,16 +80,31 @@ class SmartBIGoldQueryRangeContractTest {
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules()
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private final SmartBIIntentServiceImpl intents;
+    private final SalesAnalysisServiceImpl sales;
     private final SmartBIServiceImpl service;
     private final MockMvc mvc;
 
     SmartBIGoldQueryRangeContractTest() throws Exception {
         var time = new TimeEntityRecognizer(json);
         ReflectionTestUtils.setField(time, "dictionaryFile", "config/smartbi/time_dictionary.json");
-        time.init();
         var departmentEntities = new DepartmentEntityRecognizer(json);
         ReflectionTestUtils.setField(departmentEntities, "dictionaryFile", "config/smartbi/department_dictionary.json");
+        boolean loadDatabaseDictionary = Boolean.getBoolean("smartbi.test.loadDatabaseDictionary");
+        if (loadDatabaseDictionary) {
+            var dictionary = mock(SmartBiDictionaryRepository.class);
+            when(dictionary.findByDictTypeAndIsActiveTrueOrderByPriorityAsc("time")).thenReturn(List.of(
+                    SmartBiDictionary.builder().name("库字典测试日").build()));
+            when(dictionary.findByDictTypeAndIsActiveTrueOrderByPriorityAsc("department")).thenReturn(List.of(
+                    SmartBiDictionary.builder().name("库字典测试部门").build()));
+            ReflectionTestUtils.setField(time, "dictionaryRepository", dictionary);
+            ReflectionTestUtils.setField(departmentEntities, "dictionaryRepository", dictionary);
+        }
+        time.init();
         departmentEntities.init();
+        assertThat(time.recognize("库字典测试日")).hasSize(loadDatabaseDictionary ? 1 : 0);
+        assertThat(departmentEntities.recognize("库字典测试部门").stream()
+                .anyMatch(entity -> "库字典测试部门".equals(entity.getNormalizedName())))
+                .isEqualTo(loadDatabaseDictionary);
         intents = new SmartBIIntentServiceImpl(json, mock(AIIntentConfigRepository.class),
                 mock(RegionEntityRecognizer.class), departmentEntities,
                 mock(MetricEntityRecognizer.class), time, mock(DimensionEntityRecognizer.class));
@@ -93,7 +113,7 @@ class SmartBIGoldQueryRangeContractTest {
         intents.init();
 
         var coverage = new GoldDashboardBuilder(gold);
-        var sales = new SalesAnalysisServiceImpl(null, null, coverage);
+        sales = spy(new SalesAnalysisServiceImpl(null, null, coverage));
         ReflectionTestUtils.setField(sales, "goldReadPrimaryEnabled", true);
         when(gold.fetchDataRange(FACTORY)).thenReturn(
                 Map.of("day_count", 90, "min_date", "2026-08-08", "max_date", "2026-11-05"));
@@ -162,20 +182,40 @@ class SmartBIGoldQueryRangeContractTest {
         verifyNoInteractions(departments);
     }
 
-    @Test
-    void futureSalesOverviewReportsTheGoldCoverageWithoutFiguresOrCharts() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "截至目前，2035年1月1日至1月10日销售概况，有真实数据吗？",
+            "截至目前2035年1月1日至1月10日销售概况",
+            "2035年1月1日至1月10日销售概况，第一季度也想核对。"
+    })
+    void futureSalesOverviewReportsTheGoldCoverageWithoutFiguresOrCharts(String question) throws Exception {
         LocalDate start = LocalDate.parse("2035-01-01");
         LocalDate end = LocalDate.parse("2035-01-10");
-        decideSalesOverview(FUTURE_SALES_QUESTION);
+        decideSalesOverview(question);
         when(gold.fetchDailyTrend(FACTORY, start, end)).thenReturn(Map.of("points", List.of()));
 
-        ask(FUTURE_SALES_QUESTION)
+        ask(question)
                 .andExpect(jsonPath("$.data.intent").value("sales_overview"))
+                .andExpect(jsonPath("$.data.parameters.topN").doesNotExist())
                 .andExpect(jsonPath("$.data.responseText").value(
                         "Gold 数据覆盖 2026-08-08 至 2026-11-05，所问 2035-01-01 至 2035-01-10 无 Gold 数据，无法计算所问指标。"))
                 .andExpect(jsonPath("$.data.charts").isEmpty());
         verify(gold, never()).fetchFinanceSummary(eq(FACTORY), any(), any(), anyInt());
         verifyNoInteractions(departments);
+    }
+
+    @Test
+    void explicitSalesRankingKeepsTheRequestedLimitInsteadOfUsingAYear() throws Exception {
+        LocalDate start = LocalDate.parse("2026-10-01");
+        LocalDate end = LocalDate.parse("2026-10-31");
+        doReturn(List.of()).when(sales).getSalespersonRanking(FACTORY, start, end);
+
+        ask("截至目前2026年10月1日至10月31日，销售排名前3名")
+                .andExpect(jsonPath("$.data.intent").value("sales_ranking"))
+                .andExpect(jsonPath("$.data.parameters.topN").value(3))
+                .andExpect(jsonPath("$.data.responseText").value("所问期间无数据。"))
+                .andExpect(jsonPath("$.data.charts").isEmpty());
+        verify(sales).getSalespersonRanking(FACTORY, start, end);
     }
 
     @Test

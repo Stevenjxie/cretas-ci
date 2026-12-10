@@ -722,6 +722,8 @@ public class SmartBIServiceImpl implements SmartBIService {
                     .intentCategory(intent.getCategory())
                     .description(switch (intent) {
                         case QUERY_SALES_OVERVIEW -> "查询指定期间全厂的销售总况，包括总营收和账单数，按全厂汇总。";
+                        case QUERY_SALES_RANKING -> "查询指定期间按销售员排序的销售业绩、名次或前几名。"
+                                + "日期区间是查询范围，查询全厂销售汇总用销售概览。";
                         case QUERY_DEPARTMENT_PERFORMANCE -> "查询明确点名的部门或团队的业绩，或要求按部门分组比较业绩。"
                                 + "仅指定期间和销售主题时请选择全厂销售概览。";
                         default -> null;

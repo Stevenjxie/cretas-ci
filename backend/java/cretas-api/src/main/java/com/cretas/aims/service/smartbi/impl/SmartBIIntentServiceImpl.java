@@ -97,6 +97,9 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
      */
     private final Map<SmartBIIntent, Double> intentWeights = new ConcurrentHashMap<>();
 
+    private static final Pattern TOP_N_PATTERN = Pattern.compile("top\\s*(\\d+)|前\\s*(\\d+)",
+            Pattern.CASE_INSENSITIVE);
+
     // ==================== 时间解析模式 ====================
 
     private static final Map<Pattern, String> TIME_PATTERNS = new LinkedHashMap<>();
@@ -741,13 +744,6 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
             params.put("metric", metricMatcher.group(1));
         }
 
-        // 提取 TOP N
-        Matcher topNMatcher = Pattern.compile("top\\s*(\\d+)|前\\s*(\\d+)").matcher(normalizedQuery);
-        if (topNMatcher.find()) {
-            String num = topNMatcher.group(1) != null ? topNMatcher.group(1) : topNMatcher.group(2);
-            params.put("topN", Integer.parseInt(num));
-        }
-
         // 提取排序方式
         if (normalizedQuery.contains("升序") || normalizedQuery.contains("从低到高")) {
             params.put("sortOrder", "ASC");
@@ -779,9 +775,7 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
                 break;
             case QUERY_SALES_RANKING:
             case QUERY_DEPARTMENT_PERFORMANCE:
-                if (!params.containsKey("topN")) {
-                    params.put("topN", 10); // 默认 TOP 10
-                }
+                params.put("topN", extractRankingLimit(userQuery));
                 if (!params.containsKey("sortOrder")) {
                     params.put("sortOrder", "DESC"); // 默认降序
                 }
@@ -791,6 +785,24 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
         }
 
         return params;
+    }
+
+    private int extractRankingLimit(String query) {
+        // Keep punctuation boundaries and distinguish dates from ranking limits.
+        Matcher matcher = TOP_N_PATTERN.matcher(query);
+        if (!matcher.find()) {
+            return 10;
+        }
+        var times = timeRecognizer.recognize(query);
+        do {
+            int numberGroup = matcher.group(1) != null ? 1 : 2;
+            int start = matcher.start(numberGroup);
+            int end = matcher.end(numberGroup);
+            if (times.stream().noneMatch(time -> time.getStartIndex() < end && start < time.getEndIndex())) {
+                return Integer.parseInt(matcher.group(numberGroup));
+            }
+        } while (matcher.find());
+        return 10;
     }
 
     // ==================== 时间解析实现 ====================
