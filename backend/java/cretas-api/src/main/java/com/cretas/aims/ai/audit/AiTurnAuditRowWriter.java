@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.audit;
 
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.AIAuditLog;
 import com.cretas.aims.repository.AIAuditLogRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +35,7 @@ public class AiTurnAuditRowWriter {
 
     static final int INTENT_CODE_MAX = 100;
     static final int SESSION_ID_MAX = 100;
+    static final int ERROR_MESSAGE_MAX = 500;
 
     private final AIAuditLogRepository repository;
     /** REQUIRES_NEW: the row commits or rolls back on its own, never touching the caller's transaction. */
@@ -59,6 +61,24 @@ public class AiTurnAuditRowWriter {
      */
     public boolean record(String factoryId, Long userId, String intentCode, String sessionId,
                           boolean success, long responseTimeMs) {
+        return record(factoryId, userId, intentCode, sessionId, success, null, responseTimeMs);
+    }
+
+    /** Record the existing permission outcome. The completion event can carry an SSE-only denial. */
+    public boolean recordOutcome(String factoryId, Long userId, String intentCode, String sessionId,
+                                 IntentExecuteResponse response, String terminalStatus, long responseTimeMs) {
+        String status = response == null ? null : response.getStatus();
+        boolean responseDenied = isPermissionDenial(status);
+        String denial = responseDenied ? status
+                : isPermissionDenial(terminalStatus) ? terminalStatus : null;
+        String message = responseDenied ? response.getMessage() : null;
+        String reason = denial == null || message == null || message.isBlank() ? denial : denial + ": " + message;
+        boolean success = response != null && denial == null && !"FAILED".equals(status) && !"ERROR".equals(status);
+        return record(factoryId, userId, intentCode, sessionId, success, reason, responseTimeMs);
+    }
+
+    private boolean record(String factoryId, Long userId, String intentCode, String sessionId,
+                           boolean success, String errorMessage, long responseTimeMs) {
         if (!turnOpen() || factoryId == null || factoryId.isBlank()) {
             return false;
         }
@@ -72,6 +92,7 @@ public class AiTurnAuditRowWriter {
                     .consumedQuota(false)
                     .quotaCost(0)
                     .isSuccess(success)
+                    .errorMessage(cut(errorMessage, ERROR_MESSAGE_MAX))
                     .responseTimeMs(Math.max(0L, responseTimeMs))
                     .cacheHit(false)
                     .build();
@@ -85,13 +106,11 @@ public class AiTurnAuditRowWriter {
         }
     }
 
-    /** null (no answer / threw) / FAILED / ERROR = not successful; clarifications and refusals are answered turns. */
-    public static boolean succeeded(com.cretas.aims.dto.ai.IntentExecuteResponse response) {
-        if (response == null) {
-            return false;
-        }
-        String status = response.getStatus();
-        return !"FAILED".equals(status) && !"ERROR".equals(status);
+    private static boolean isPermissionDenial(String status) {
+        return status != null && switch (status) {
+            case "PERMISSION_DENIED", "NO_PERMISSION", "SESSION_OWNERSHIP_DENIED", "FORBIDDEN", "DENIED" -> true;
+            default -> false;
+        };
     }
 
     private static String cut(String value, int max) {

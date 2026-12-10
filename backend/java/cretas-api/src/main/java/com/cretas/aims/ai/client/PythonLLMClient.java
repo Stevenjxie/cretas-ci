@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.client;
 
+import com.cretas.aims.ai.audit.AiTurnLlmUsage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
@@ -56,6 +57,9 @@ import java.util.function.Consumer;
 @Slf4j
 @Component
 public class PythonLLMClient {
+
+    private static final String TOOL_CALL_PATH = "/api/llm/tool-call";
+    private static final String PROVIDER_HEADER = "X-LLM-Provider";
 
     private final String baseUrl;
     private final OkHttpClient httpClient;
@@ -344,7 +348,7 @@ public class PythonLLMClient {
         String visionFactory = llmReq.hasMedia() ? requireVisionFactory(currentActorFactory(), false) : null;
 
         try {
-            return post("/api/llm/tool-call", llmReq, ChatCompletionResponse.class, "tool-call", null, visionFactory);
+            return post(TOOL_CALL_PATH, llmReq, ChatCompletionResponse.class, "tool-call", null, visionFactory);
         } catch (Exception e) {
             if (visionFactory != null) {
                 log.error("PythonLLMClient media tool-call failed: {}", e.getClass().getSimpleName());
@@ -818,6 +822,7 @@ public class PythonLLMClient {
 
         OkHttpClient transport = visionFactory != null ? visionHttpClient
                 : identity == null ? httpClient : analysisHttpClient;
+        long startedNanos = System.nanoTime();
         try (Response response = transport.newCall(builder.build()).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "{}";
             if (media) {
@@ -830,6 +835,11 @@ public class PythonLLMClient {
                 T result = objectMapper.readValue(responseBody, responseType);
                 if (result instanceof ChatCompletionResponse ccr) {
                     logLlmUsage(slot, path, ccr, media);
+                    if (TOOL_CALL_PATH.equals(path)) {
+                        // This HTTP response arrives while the caller's audit turn is still open.
+                        recordToolCallUsage(ccr, response.header(PROVIDER_HEADER),
+                                (System.nanoTime() - startedNanos) / 1_000_000L);
+                    }
                 }
                 return result;
             }
@@ -841,6 +851,13 @@ public class PythonLLMClient {
             log.error("PythonLLMClient HTTP error: {} {} - {}", response.code(), path, responseBody);
             throw new IOException("HTTP " + response.code() + ": " + responseBody);
         }
+    }
+
+    private static void recordToolCallUsage(ChatCompletionResponse response, String provider, long elapsedMs) {
+        ChatCompletionResponse.Usage usage = response.getUsage();
+        AiTurnLlmUsage.recordCall(provider, response.getModel(),
+                usage == null ? null : usage.getPromptTokens(),
+                usage == null ? null : usage.getCompletionTokens(), elapsedMs);
     }
 
     private static RequestBody oneShotAnalysisBody(RequestBody body) {

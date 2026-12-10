@@ -2890,7 +2890,7 @@ public class SseStreamingService {
         IntentExecuteResponse streamed = lastStreamedResult.remove(emitter);
         String resolvedIntent = streamedIntentCode.remove(emitter);
         String completeStatus = streamedCompleteStatus.remove(emitter);
-        recordStreamedTurnAuditRow(factoryId, userId, streamed, resolvedIntent, startedNanos);
+        recordStreamedTurnAuditRow(factoryId, userId, streamed, resolvedIntent, completeStatus, startedNanos);
         if (factoryTraceRecorder == null || streamed == null) {
             return;
         }
@@ -2911,15 +2911,15 @@ public class SseStreamingService {
      * worker while it still carries the request's turn (tools / model calls). Never throws.
      */
     private void recordStreamedTurnAuditRow(String factoryId, Long userId, IntentExecuteResponse streamed,
-                                            String resolvedIntent, long startedNanos) {
+                                            String resolvedIntent, String completeStatus, long startedNanos) {
         if (turnAuditRowWriter == null) {
             return;
         }
         try {
             String intentCode = streamed != null && streamed.getIntentCode() != null
                     ? streamed.getIntentCode() : resolvedIntent;
-            turnAuditRowWriter.record(factoryId, userId, intentCode, streamed == null ? null : streamed.getSessionId(),
-                    com.cretas.aims.ai.audit.AiTurnAuditRowWriter.succeeded(streamed),
+            turnAuditRowWriter.recordOutcome(factoryId, userId, intentCode, streamed == null ? null : streamed.getSessionId(),
+                    streamed, completeStatus,
                     (System.nanoTime() - startedNanos) / 1_000_000L);
         } catch (RuntimeException e) {
             log.warn("[ai-turn-audit] 流式每轮审计行失败 (不影响回答): factory={}, reason={}",

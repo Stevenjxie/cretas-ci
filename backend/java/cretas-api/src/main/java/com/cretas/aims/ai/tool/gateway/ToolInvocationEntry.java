@@ -7,6 +7,11 @@ import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.service.execution.ToolPermissionChain;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BooleanNode;
+import com.fasterxml.jackson.databind.node.IntNode;
 
 import java.util.Map;
 import java.util.Objects;
@@ -36,6 +41,7 @@ import java.util.Set;
 public final class ToolInvocationEntry {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ToolInvocationEntry.class);
+    private static final ObjectMapper AUDIT_JSON = new ObjectMapper();
 
     private ToolInvocationEntry() {
     }
@@ -267,10 +273,28 @@ public final class ToolInvocationEntry {
         String status = AiTurnToolTrace.STATUS_FAILED;
         try {
             String result = tool.execute(call, context);
-            status = AiTurnToolTrace.STATUS_OK;
+            status = auditStatus(result);
             return result;
         } finally {
             AiTurnToolTrace.record(toolName, (System.nanoTime() - start) / 1_000_000L, status);
         }
+    }
+
+    /** Business tools can return a structured 403 after invocation instead of throwing a refusal. */
+    private static String auditStatus(String result) {
+        if (AiTurnToolTrace.active() && result != null) {
+            try {
+                JsonNode body = AUDIT_JSON.readTree(result);
+                if (body != null && BooleanNode.FALSE.equals(body.get("success"))
+                        && IntNode.valueOf(403).equals(body.get("errorCode"))
+                        && !body.path("needMoreInfo").asBoolean()
+                        && !"NEED_MORE_INFO".equals(body.path("status").textValue())) {
+                    return AiTurnToolTrace.STATUS_REFUSED_PERMISSION;
+                }
+            } catch (JsonProcessingException ignored) {
+                // An unstructured tool response retains its invocation status.
+            }
+        }
+        return AiTurnToolTrace.STATUS_OK;
     }
 }
