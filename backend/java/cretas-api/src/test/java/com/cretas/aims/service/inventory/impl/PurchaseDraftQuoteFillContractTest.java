@@ -216,7 +216,7 @@ class PurchaseDraftQuoteFillContractTest {
         material.setTaxTreatment(TaxTreatment.TAXABLE);
         material.setTaxRate(TaxRate.TAX_13);
         materials.put(id, material);
-        when(materialRepository.findById(id)).thenReturn(Optional.of(material));
+        when(materialRepository.findByIdAndFactoryId(id, FACTORY)).thenReturn(Optional.of(material));
     }
 
     private RawMaterialTypeRepository.WriteStateProjection activeWriteState(String id) {

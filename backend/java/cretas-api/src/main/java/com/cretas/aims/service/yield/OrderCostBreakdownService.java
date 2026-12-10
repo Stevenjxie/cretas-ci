@@ -21,6 +21,9 @@ import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.MaterialConsumptionRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
+import com.cretas.aims.service.production.SettlementStockFeedDetail;
+import com.cretas.aims.service.wip.SemiFeedSnapshots;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -94,6 +97,9 @@ public class OrderCostBreakdownService {
     /** 结单转入半成品库时划走的成本 (见 settledSemiTransfer); 字段注入, 理由同上。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.repository.ProductionSettlementRepository settlementRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SemiFinishedInventoryTransactionRepository semiFeedLedger;
 
     /**
      * pinned BOM 快照缺失时的回退来源 —— 画布那条路<b>不写</b> {@code bom_versions}。
@@ -1307,10 +1313,14 @@ public class OrderCostBreakdownService {
         boolean unknown = false;
         for (com.cretas.aims.entity.processentry.ProcessSheetRow row :
                 processSheetRowRepository.findByFactoryIdAndBatchId(factoryId, b.getId())) {
+            if (SettlementStockFeedDetail.isDraft(row)) {
+                continue;
+            }
             com.cretas.aims.dto.processentry.ProcessSheetRowRequest req = parseRowPayload(row.getRowPayload());
             if (req == null || req.getUpstreamSources() == null) {
                 continue;
             }
+            java.util.Set<String> pricedSubmittedBatches = new java.util.HashSet<>();
             for (com.cretas.aims.dto.processentry.ProcessSheetRowRequest.UpstreamRef ref : req.getUpstreamSources()) {
                 boolean semi = ref.isSemiFinished();
                 boolean fg = ref.isFinishedGoods();
@@ -1323,15 +1333,31 @@ public class OrderCostBreakdownService {
                 }
                 any = true;
                 String srcBatchNo = ref.getSourceBatchNumber();
-                // 盒⇄kg 折算 (计数单位来源缺每盒克重 → null → 诚实 unknown); 与扣减/小结成本同源。
-                BigDecimal feedInSourceUnit = fg
+                if (semi && row.getInterimSettledAt() != null && !ref.isStockConsumedAtSubmit()
+                        && ref.getManualSemiFeedLedgerRefs() != null) {
+                    BigDecimal manualAmount = SemiFeedSnapshots.manualCost(
+                            factoryId, ref.getManualSemiFeedLedgerRefs(), semiFeedLedger).amount();
+                    if (manualAmount == null) {
+                        unknown = true;
+                    } else {
+                        known = known.add(manualAmount);
+                    }
+                    continue;
+                }
+                var deduction = semi && (ref.getSemiFeedDeduction() != null
+                        || ref.isStockConsumedAtSubmit() || row.getInterimSettledAt() != null)
+                        ? com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref) : null;
+                if (semi && ref.isStockConsumedAtSubmit() && !pricedSubmittedBatches.add(srcBatchNo.trim())) {
+                    continue;
+                }
+                BigDecimal feedInSourceUnit = deduction != null ? deduction.quantity() : fg
                         ? finishedGoodsFeedService.resolveFeedQtyInSourceUnit(factoryId, srcBatchNo, feed)
                         : wipInventoryService.resolveSemiFeedQtyInSourceUnit(factoryId, srcBatchNo, feed);
                 if (feedInSourceUnit == null) {
                     unknown = true;
                     continue;
                 }
-                BigDecimal inputUnitCost = fg
+                BigDecimal inputUnitCost = deduction != null ? deduction.unitCost() : fg
                         ? finishedGoodsFeedService.getFeedUnitCost(factoryId, srcBatchNo)
                         : wipInventoryService.getSemiUnitCost(factoryId, srcBatchNo);
                 if (inputUnitCost == null) {
@@ -1350,8 +1376,9 @@ public class OrderCostBreakdownService {
             return null;
         }
         try {
-            return objectMapper.readValue(payload,
-                    com.cretas.aims.dto.processentry.ProcessSheetRowRequest.class);
+            return objectMapper.readerFor(com.cretas.aims.dto.processentry.ProcessSheetRowRequest.class)
+                    .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                    .readValue(payload);
         } catch (Exception e) {
             log.warn("[M67CostBreakdown] 无法解析 process_sheet_row payload (SFI/FG 投料成本跳过): {}", e.getMessage());
             return null;

@@ -99,7 +99,7 @@ class PurchaseSubmitPriceBackfillContractTest {
         material.setUnitPrice(null);
         material.setTaxTreatment(TaxTreatment.TAXABLE);
         material.setTaxRate(TaxRate.TAX_13);
-        when(materialRepository.findById(MATERIAL)).thenReturn(Optional.of(material));
+        when(materialRepository.findByIdAndFactoryId(MATERIAL, FACTORY)).thenReturn(Optional.of(material));
 
         relation = new SupplierMaterial();
         relation.setId("relation-1");

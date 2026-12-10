@@ -313,8 +313,9 @@ class ControlledPurchaseScopeBoundaryContractTest {
     }
     private PurchaseServiceImpl realPurchaseService() {
         var lookup = mock(RawMaterialTypeRepository.class);
-        when(lookup.findById(anyString())).thenAnswer(call -> Optional.ofNullable(
-                entityManager.getEntityManager().find(RawMaterialType.class, call.getArgument(0))));
+        when(lookup.findByIdAndFactoryId(anyString(), eq(FACTORY))).thenAnswer(call -> Optional.ofNullable(
+                entityManager.getEntityManager().find(RawMaterialType.class, call.getArgument(0)))
+                .filter(material -> FACTORY.equals(material.getFactoryId())));
         when(lookup.lockByFactoryIdAndIdIn(eq(FACTORY), anyCollection())).thenAnswer(inv -> {
             Collection<?> ids = inv.getArgument(1);
             return ids.stream()

@@ -111,6 +111,17 @@ class YieldAnalysisServiceImplTest {
     }
 
     @Test
+    void aggregate_sameCustomUnitIsComparable() {
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
+                .thenReturn(List.of(row("处理", "10", "8", "盒(500g)", "盒(500g)", 1L)));
+
+        ProcessYieldAggDTO dto = service.aggregateByProcess("F006", null, null, null).getFirst();
+
+        assertThat(dto.getUnitComparable()).isTrue();
+        assertThat(dto.getConversionRate()).isEqualByComparingTo("80.0");
+    }
+
+    @Test
     void aggregate_crossUnit_conversionNull() {
         when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(row("末道", "998", "3184", "kg", "盒", 1L)));

@@ -3,6 +3,7 @@ package com.cretas.aims.service.workflow;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.service.unit.CanonicalUnit;
@@ -11,9 +12,12 @@ import com.cretas.aims.service.unit.UnitDimension;
 import com.cretas.aims.service.unit.UnitNormalizationResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -172,5 +176,26 @@ class WorkflowReportingUnitResolverTest {
                 () -> resolver.resolve("F006", "FINISHED_GOOD", "PT-MISSING", "g"));
 
         assertEquals("WORKFLOW_REPORTING_UNIT_UNRESOLVED", error.getErrorCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN, 当前工厂找不到该 SKU, 请在发布工艺或报工前",
+            "en-US, SKU is unavailable in this factory, Before publishing or reporting",
+            "it-IT, SKU non disponibile in questo stabilimento, Prima di pubblicare o registrare"
+    })
+    void unresolvedReportingUnitProvidesLocalizedConflictAndNextStep(
+            String language, String expectedReason, String expectedHint) {
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            BusinessException error = assertThrows(BusinessException.class,
+                    () -> resolver.resolve("F006", "FINISHED_GOOD", "PT-MISSING", "g"));
+
+            assertEquals(409, error.getCode());
+            assertEquals("WORKFLOW_REPORTING_UNIT_UNRESOLVED", error.getErrorCode());
+            assertEquals("BLOCKING", error.getSeverity());
+            assertEquals("SKU unit", error.getHintTarget());
+            assertThat(error.getMessage()).contains("PT-MISSING", expectedReason);
+            assertThat(error.getActionHint()).startsWith(expectedHint);
+        }
     }
 }

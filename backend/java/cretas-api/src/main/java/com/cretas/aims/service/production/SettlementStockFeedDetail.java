@@ -1,6 +1,7 @@
 package com.cretas.aims.service.production;
 
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -67,6 +68,13 @@ public final class SettlementStockFeedDetail {
         boolean legacy = submission == null
                 || com.cretas.aims.entity.processentry.ProcessSheetRow.SUBMISSION_LEGACY.equals(submission);
         return legacy && (status == null || "SAVED".equals(status) || "SUBMITTED".equals(status));
+    }
+
+    public static boolean isDraft(ProcessSheetRow row) {
+        String submission = trimToNull(row.getSubmissionStatus());
+        return ProcessSheetRow.SUBMISSION_DRAFT.equals(submission)
+                || ((submission == null || ProcessSheetRow.SUBMISSION_LEGACY.equals(submission))
+                    && ProcessSheetRow.SUBMISSION_DRAFT.equals(trimToNull(row.getRowStatus())));
     }
 
     private static String trimToNull(String value) {

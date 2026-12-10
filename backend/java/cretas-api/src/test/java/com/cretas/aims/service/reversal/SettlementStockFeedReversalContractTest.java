@@ -201,14 +201,19 @@ class SettlementStockFeedReversalContractTest {
     }
 
     @Test
-    void reversalRestoresExactlyWhatTheSettlementDeductedAndMarksSurvivingRowsPendingAgain() {
+    void reversalRestoresExactlyWhatTheSettlementDeductedAndMarksSurvivingRowsPendingAgain() throws Exception {
         // 结单当时: 半成品 30kg 折成 3 盒扣掉, 成品 20 —— 撤回按当时扣的 3 盒还, ⛔ 不按 30kg 重折
         settlement.setStockFeedDetail(SettlementStockFeedDetail.write(List.of(
                 new SettlementStockFeedDetail.Entry(SettlementStockFeedDetail.KIND_SEMI, "SRC", new BigDecimal("30"),
                         new BigDecimal("3"), 11L),
                 new SettlementStockFeedDetail.Entry(SettlementStockFeedDetail.KIND_FINISHED, "FGX", new BigDecimal("20"),
                         new BigDecimal("20"), 12L))));
-        ProcessSheetRow survivor = stampedRow(11L, ref("SRC", "30", true, false));
+        var deferred = ref("SRC", "30", true, false);
+        deferred.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(new BigDecimal("3"), BigDecimal.ONE));
+        var submitted = ref("SUBMIT", "5", true, false);
+        submitted.setStockConsumedAtSubmit(true);
+        submitted.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(BigDecimal.ONE, BigDecimal.TEN));
+        ProcessSheetRow survivor = stampedRow(11L, deferred, submitted);
         when(rowRepo.findByFactoryIdAndPlanIdAndInterimSettledAt(F, PLAN, SETTLED_AT)).thenReturn(List.of(survivor));
         MaterialConsumption stampedConsumption = new MaterialConsumption();
         stampedConsumption.setInterimSettledAt(SETTLED_AT);
@@ -222,6 +227,10 @@ class SettlementStockFeedReversalContractTest {
         verify(fgFeed).restoreForSettlementReversal(F, "FGX", new BigDecimal("20"), 7L);
         verify(fgFeed, never()).restoreForFeed(any(), any(), any(), any());
         assertThat(survivor.getInterimSettledAt()).as("没撤的那道重新待扣").isNull();
+        var refs = JSON.readTree(survivor.getRowPayload()).path("upstreamSources");
+        assertThat(refs.get(0).has("semiFeedDeduction")).as("结单扣减快照清空").isFalse();
+        assertThat(refs.get(1).path("semiFeedDeduction").path("quantity").decimalValue())
+                .as("存续行尚未还回的报工扣减保留").isEqualByComparingTo("1");
         assertThat(stampedConsumption.getInterimSettledAt()).as("报工消耗重新待扣").isNull();
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<Long>> batchIds = ArgumentCaptor.forClass(List.class);
@@ -301,6 +310,52 @@ class SettlementStockFeedReversalContractTest {
     }
 
     @Test
+    void historicalSubmitWithoutSnapshotBlocksReversal() {
+        ProcessSheetRowRequest.UpstreamRef rework = ref("INTERNAL-SFI-NO", "4", true, false);
+        rework.setStockConsumedAtSubmit(true);
+        ProcessSheetRow row = stampedRow(11L, rework);
+        row.setBatchId(BATCH);
+        row.setInterimSettledAt(null);
+        when(rowRepo.findByFactoryIdAndPlanId(F, PLAN)).thenReturn(List.of(row));
+        settlement.setStockFeedDetail("[]");
+
+        assertThatThrownBy(() -> reversal.executeReversal(LOG, F))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(409);
+                    assertThat(error.getErrorCode()).isEqualTo("SFI_REVERSE_SNAPSHOT_REQUIRED");
+                    assertThat(error.getActionHint()).isNotBlank();
+                    assertThat(error.getMessage()).doesNotContain("INTERNAL-SFI-NO");
+                });
+        verify(wipService, never()).restoreClerkSemiExact(any(), any(), any(), any(), any());
+        assertThat(row.getDeletedAt()).isNull();
+        assertThat(settlement.getDeletedAt()).isNull();
+    }
+
+    @Test
+    void groupedSubmitRestoresOriginalNativeDeductionOnlyOnce() throws Exception {
+        ProcessSheetRowRequest.UpstreamRef first = ref(" REWORK ", "1", true, false);
+        ProcessSheetRowRequest.UpstreamRef second = ref("REWORK", "3", true, false);
+        for (ProcessSheetRowRequest.UpstreamRef item : List.of(first, second)) {
+            item.setStockConsumedAtSubmit(true);
+            item.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                    new BigDecimal("8"), new BigDecimal("13.25")));
+        }
+        ProcessSheetRow row = stampedRow(11L, first, second);
+        row.setBatchId(BATCH);
+        row.setInterimSettledAt(null);
+        settlement.setStockFeedDetail("[]");
+        when(rowRepo.findByFactoryIdAndPlanId(F, PLAN)).thenReturn(List.of(row));
+
+        reversal.executeReversal(LOG, F);
+
+        verify(wipService).restoreClerkSemiExact(F, "REWORK", new BigDecimal("8"), "reversal-log:" + LOG, 7L);
+        verify(wipService, never()).resolveSemiFeedQtyInSourceUnit(any(), any(), any());
+        assertThat(row.getDeletedAt()).isNotNull();
+        assertThat(JSON.readTree(row.getRowPayload()).path("upstreamSources"))
+                .allSatisfy(item -> assertThat(item.has("semiFeedDeduction")).as("报工扣减快照清空").isFalse());
+    }
+
+    @Test
     void finishedGoodsFeedWithoutItsServiceFailsClosedBeforeAnyChange() {
         settlement.setStockFeedDetail(SettlementStockFeedDetail.write(List.of(
                 new SettlementStockFeedDetail.Entry(SettlementStockFeedDetail.KIND_FINISHED, "FGX", new BigDecimal("20"),
@@ -333,6 +388,11 @@ class SettlementStockFeedReversalContractTest {
         ProcessSheetRow semiRow = stampedRow(11L, ref("SRC", "30", true, false));
         semiRow.setInterimSettledAt(null);
         semiRow.setRowStatus("SAVED");
+        var original = (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(semiRow.getRowPayload());
+        original.putObject("legacyRow").put("confirmed", true);
+        var source = (com.fasterxml.jackson.databind.node.ObjectNode) original.path("upstreamSources").get(0);
+        source.putArray("legacyRef").add("original");
+        semiRow.setRowPayload(original.toString());
         ProcessSheetRow fgRow = stampedRow(12L, ref("FGX", "20", false, true));
         fgRow.setInterimSettledAt(null);
         fgRow.setRowStatus("SAVED");
@@ -341,6 +401,7 @@ class SettlementStockFeedReversalContractTest {
         WipInventoryService wip = (WipInventoryService) ReflectionTestUtils.getField(service, "wipInventoryService");
         // 盒装来源: 30kg 折成 3 盒
         when(wip.consumeClerkSemiStrict(eq(F), any(), eq("SRC"), eq(new BigDecimal("30")))).thenReturn(new BigDecimal("3"));
+        when(wip.getSemiUnitCost(F, "SRC")).thenReturn(new BigDecimal("7.25"));
         FinishedGoodsFeedService feed = (FinishedGoodsFeedService) ReflectionTestUtils.getField(service, "finishedGoodsFeedService");
         when(feed.consumeForFeedStrict(eq(F), any(), eq("FGX"), eq(new BigDecimal("20")), eq("kg")))
                 .thenReturn(new BigDecimal("20"));
@@ -363,6 +424,14 @@ class SettlementStockFeedReversalContractTest {
                         new BigDecimal("3"), 11L),
                 new SettlementStockFeedDetail.Entry(SettlementStockFeedDetail.KIND_FINISHED, "FGX", new BigDecimal("20"),
                         new BigDecimal("20"), 12L));
+        verify(rows).save(semiRow);
+        var savedPayload = JSON.readTree(semiRow.getRowPayload());
+        var savedSource = (com.fasterxml.jackson.databind.node.ObjectNode) savedPayload.path("upstreamSources").get(0);
+        var snapshot = savedSource.remove("semiFeedDeduction");
+        assertThat(snapshot.path("quantity").decimalValue()).isEqualByComparingTo("3");
+        assertThat(snapshot.path("unitCost").decimalValue()).isEqualByComparingTo("7.25");
+        source.remove("semiFeedDeduction");
+        assertThat(savedPayload).as("结单须保留全部历史字段").isEqualTo(original);
     }
 
     @Test

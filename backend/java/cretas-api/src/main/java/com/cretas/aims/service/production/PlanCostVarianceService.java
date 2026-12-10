@@ -23,9 +23,11 @@ import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.bom.BomRecipeItemRepository;
 import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
+import com.cretas.aims.service.wip.SemiFeedSnapshots;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.repository.production.PlanStandardCostLineRepository;
 import com.cretas.aims.service.UnitConversionService;
@@ -33,6 +35,7 @@ import com.cretas.aims.service.bom.PlanBomItems;
 import com.cretas.aims.service.yield.OrderCostBreakdownService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -59,8 +62,8 @@ import java.util.Set;
  *
  * <p>回料 (缺口 09 补齐, 2026-11-09): 回料投料不写领用记录, 而是报工行 {@code upstreamSources} 里
  * {@code semiFinished=true} 指向回料池 ({@code is_rework}) 的那几条 —— 与成本核算
- * {@code OrderCostBreakdownService#accumulateStockFeedCost} 读同一份数据, 折算用同一个
- * {@link WipInventoryService#resolveSemiFeedQtyInSourceUnit}, 计价用同一个 {@link WipInventoryService#getSemiUnitCost}。
+ * {@code OrderCostBreakdownService#accumulateStockFeedCost} 读同一份数据。
+ * 报工或结算已扣的记录使用原始扣减量及单价；待扣记录仍使用当前库存资料。
  * 来源批次取回料池先进先出归属 (#1395, {@code REWORK_POOL_FIFO}) 写下的追溯边, 与追溯页同一份。</p>
  */
 @Slf4j
@@ -89,6 +92,8 @@ public class PlanCostVarianceService {
     /** 回料: 回料池、折算与单价 (与成本核算同源)、追溯边、锁定配方。required=false: 纯单测可不给, 给不齐时回料如实标无法比较。 */
     @Autowired(required = false)
     private SemiFinishedInventoryRepository sfiRepository;
+    @Autowired(required = false)
+    private SemiFinishedInventoryTransactionRepository semiFeedLedger;
     @Autowired(required = false)
     private WipInventoryService wipInventoryService;
     @Autowired(required = false)
@@ -343,6 +348,7 @@ public class PlanCostVarianceService {
         final String poolNo;
         final SemiFinishedInventory pool;
         BigDecimal quantity = BigDecimal.ZERO;
+        BigDecimal totalCost = BigDecimal.ZERO;
         BigDecimal feedKg = BigDecimal.ZERO;
         /** 有批次的回投行的 kg (纯库存行没有批次, 不写追溯边, 不拿来比来源合计)。 */
         BigDecimal tracedFeedKg = BigDecimal.ZERO;
@@ -378,7 +384,7 @@ public class PlanCostVarianceService {
         // 与小结 InterimSettleServiceImpl 过账同一判据: 草稿不算; 没物化 (batchId 空) 又不是纯半成品行 (SAVED_SFI) 的
         // 旧式 DRAFT 行, 回料从没从池里扣过, 也不算
         List<ProcessSheetRow> rows = processSheetRowRepository.findByFactoryIdAndPlanId(factoryId, planId).stream()
-                .filter(r -> !ProcessSheetRow.SUBMISSION_DRAFT.equals(r.getSubmissionStatus()))
+                .filter(r -> !SettlementStockFeedDetail.isDraft(r))
                 .filter(r -> (r.getBatchId() != null || ProcessSheetRow.STATUS_SAVED_SFI.equals(r.getRowStatus()))
                         && r.getBatchNumber() != null)
                 .toList();
@@ -414,6 +420,7 @@ public class PlanCostVarianceService {
             if (!ups.isArray()) {
                 continue;
             }
+            Set<String> countedSubmitBatches = new HashSet<>();
             for (JsonNode ref : ups) {
                 if (!ref.path("semiFinished").asBoolean(false)) {
                     continue;
@@ -438,14 +445,47 @@ public class PlanCostVarianceService {
                     agg.feedingBatchIds.add(row.getBatchId());
                     agg.tracedFeedKg = agg.tracedFeedKg.add(feedKg);
                 }
-                BigDecimal inPoolUnit = wipInventoryService == null ? null
-                        : wipInventoryService.resolveSemiFeedQtyInSourceUnit(factoryId, poolNo, feedKg);
+                boolean submitted = ref.path("stockConsumedAtSubmit").asBoolean(false);
+                JsonNode manualLedgerRefs = ref.path(SemiFeedSnapshots.MANUAL_LEDGER_REFS);
+                if (!submitted && row.getInterimSettledAt() != null && manualLedgerRefs.isArray()) {
+                    SemiFeedSnapshots.ManualCost manual = SemiFeedSnapshots.manualCost(factoryId,
+                            MAPPER.convertValue(manualLedgerRefs, new TypeReference<List<String>>() {}), semiFeedLedger);
+                    if (agg.quantity != null) {
+                        agg.quantity = agg.quantity.add(manual.quantity());
+                    }
+                    if (agg.totalCost != null) {
+                        agg.totalCost = manual.amount() == null ? null : agg.totalCost.add(manual.amount());
+                    }
+                    continue;
+                }
+                boolean posted = submitted || row.getInterimSettledAt() != null;
+                JsonNode deduction = ref.path("semiFeedDeduction");
+                BigDecimal inPoolUnit;
+                BigDecimal unitCost;
+                if (posted || !deduction.isMissingNode() && !deduction.isNull()) {
+                    inPoolUnit = decimal(deduction, "quantity");
+                    if (inPoolUnit == null || inPoolUnit.signum() <= 0) {
+                        throw com.cretas.aims.service.wip.SemiFeedSnapshots.missing();
+                    }
+                    if (submitted && !countedSubmitBatches.add(poolNo)) {
+                        continue;
+                    }
+                    unitCost = decimal(deduction, "unitCost");
+                } else {
+                    inPoolUnit = wipInventoryService == null ? null
+                            : wipInventoryService.resolveSemiFeedQtyInSourceUnit(factoryId, poolNo, feedKg);
+                    unitCost = wipInventoryService == null ? null : wipInventoryService.getSemiUnitCost(factoryId, poolNo);
+                }
                 if (inPoolUnit == null) {
                     agg.reasons.add("有一笔回投 " + feedKg.stripTrailingZeros().toPlainString()
                             + " kg 折算不到回料池单位 " + pool.getUnit() + " (计数单位缺每件克重)");
                     agg.quantity = null;
                 } else if (agg.quantity != null) {
                     agg.quantity = agg.quantity.add(inPoolUnit);
+                }
+                if (agg.totalCost != null) {
+                    agg.totalCost = unitCost == null || inPoolUnit == null ? null
+                            : agg.totalCost.add(inPoolUnit.multiply(unitCost));
                 }
             }
         }
@@ -461,8 +501,8 @@ public class PlanCostVarianceService {
             } else if (producingPlans.contains(planId) && producingPlans.size() > 1) {
                 agg.reasons.add("回料池里既有本计划又有别的计划产出的回料, 拆不开内部转移和外来回料, 无法比较");
             }
-            BigDecimal unitCost = wipInventoryService == null ? null
-                    : wipInventoryService.getSemiUnitCost(factoryId, agg.poolNo);
+            BigDecimal unitCost = agg.totalCost != null && agg.quantity != null && agg.quantity.signum() > 0
+                    ? agg.totalCost.divide(agg.quantity, java.math.MathContext.DECIMAL128) : null;
             String name = productName(factoryId, agg.pool.getProductTypeId());
             List<PlanCostVarianceDTO.ReworkSource> poolSources = sources.getOrDefault(agg.poolNo, List.of());
             String mismatch = agg.feedingBatchIds.isEmpty() ? null : sourcesMismatch(poolSources, agg.tracedFeedKg);

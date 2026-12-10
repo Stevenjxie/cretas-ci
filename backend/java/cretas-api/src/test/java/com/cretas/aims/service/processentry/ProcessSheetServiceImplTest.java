@@ -652,6 +652,11 @@ class ProcessSheetServiceImplTest {
         assertThat(persisted.getRowPayload())
                 .as("结单必须能识别该回料已在正式报工时扣减")
                 .contains("\"stockConsumedAtSubmit\":true");
+        var deduction = processSheetService.getRows(FACTORY_ID, planId, "qidiao", 2).stream()
+                .filter(row -> "row-rework-submit".equals(row.getPayload().getClientRowId()))
+                .findFirst().orElseThrow().getPayload().getUpstreamSources().getFirst().getSemiFeedDeduction();
+        assertThat(deduction).as("实际扣减量随报工行落库").isNotNull();
+        assertThat(deduction.quantity()).isEqualByComparingTo("1");
 
         assertThatThrownBy(() -> processSheetService.submitRow(
                 FACTORY_ID, planId, req, operatorId))
@@ -973,6 +978,8 @@ class ProcessSheetServiceImplTest {
         assertThat(afterSubmit.getConsumedQuantity()).as("4kg ÷ 500g = 8 盒").isEqualByComparingTo("8");
         assertThat(afterSubmit.getAvailableQuantity()).isEqualByComparingTo("12");
 
+        box.setGramsPerUnit(new BigDecimal("1000"));
+        productTypeRepo.saveAndFlush(box);
         reverseWholeBatch(submitted.getBatchId());
 
         SemiFinishedInventory restored = sfiRepo

@@ -108,12 +108,12 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
         when(itemRepository.findByPurchaseOrderId(ORDER_ID))
                 .thenReturn(List.of(flour, bag, legacy, ordinary, grams, basePricedBox));
-        when(materialRepository.findById("flour")).thenReturn(Optional.of(material("flour", "面粉", "kg", "4.66")));
-        when(materialRepository.findById("bag2")).thenReturn(Optional.of(material("bag2", "Bag2", "个", "0.28")));
-        when(materialRepository.findById("legacy")).thenReturn(Optional.of(material("legacy", "Legacy", "kg", "4.66")));
-        when(materialRepository.findById("ordinary")).thenReturn(Optional.of(material("ordinary", "普通基本单位", "kg", "7.50")));
-        when(materialRepository.findById("grams")).thenReturn(Optional.of(material("grams", "克计量", "kg", "4.66")));
-        when(materialRepository.findById("box")).thenReturn(Optional.of(material("box", "按基本单位计价", "kg", "4.66")));
+        when(materialRepository.findByIdAndFactoryId("flour", FACTORY)).thenReturn(Optional.of(material("flour", "面粉", "kg", "4.66")));
+        when(materialRepository.findByIdAndFactoryId("bag2", FACTORY)).thenReturn(Optional.of(material("bag2", "Bag2", "个", "0.28")));
+        when(materialRepository.findByIdAndFactoryId("legacy", FACTORY)).thenReturn(Optional.of(material("legacy", "Legacy", "kg", "4.66")));
+        when(materialRepository.findByIdAndFactoryId("ordinary", FACTORY)).thenReturn(Optional.of(material("ordinary", "普通基本单位", "kg", "7.50")));
+        when(materialRepository.findByIdAndFactoryId("grams", FACTORY)).thenReturn(Optional.of(material("grams", "克计量", "kg", "4.66")));
+        when(materialRepository.findByIdAndFactoryId("box", FACTORY)).thenReturn(Optional.of(material("box", "按基本单位计价", "kg", "4.66")));
 
         var result = service.getOrderPriceComparison(FACTORY, ORDER_ID);
 
@@ -136,7 +136,7 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
                 "箱", "kg", new BigDecimal("10"), new BigDecimal("44.2478"));
         when(orderRepository.findByIdAndFactoryIdForUpdate(ORDER_ID, FACTORY)).thenReturn(Optional.of(order));
         when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(flour));
-        when(materialRepository.findById("flour")).thenReturn(Optional.of(material("flour", "面粉", "kg", "4.66")));
+        when(materialRepository.findByIdAndFactoryId("flour", FACTORY)).thenReturn(Optional.of(material("flour", "面粉", "kg", "4.66")));
         Supplier supplier = new Supplier();
         supplier.setId("supplier-1");
         supplier.setFactoryId(FACTORY);
@@ -199,7 +199,7 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
                 "箱", "kg", new BigDecimal("10"), new BigDecimal("44.2478"));
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
         when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(flour));
-        when(materialRepository.findById("flour")).thenReturn(Optional.of(material("flour", "面粉", "kg", "4.66")));
+        when(materialRepository.findByIdAndFactoryId("flour", FACTORY)).thenReturn(Optional.of(material("flour", "面粉", "kg", "4.66")));
 
         PurchaseOrder result = service.approveOrder(FACTORY, ORDER_ID, 1400L);
 
@@ -222,7 +222,82 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
     }
 
     @Test
-    void legacyWithoutSnapshotsRequiresMaterialBaseAndAuthoritativeConversion() {
+    void orphanHistoricalFactorCannotBeAppliedToCurrentStockUnit() {
+        var item = line("flour", "面粉", "case", "case", BigDecimal.ONE,
+                "case", null, BigDecimal.TEN, new BigDecimal("100"));
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(item));
+        when(materialRepository.findByIdAndFactoryId("flour", FACTORY))
+                .thenReturn(Optional.of(material("flour", "面粉", "g", "0.01")));
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("面粉")
+                .hasMessageContaining("case").hasMessageContaining("g").hasMessageContaining("未配置");
+    }
+
+    @Test
+    void changedStockBaseUnitCannotBeComparedWithoutHistoricalBridge() {
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("flour", "面粉", "case", "case", BigDecimal.ONE,
+                        "case", "kg", BigDecimal.TEN, new BigDecimal("100"))));
+        when(materialRepository.findByIdAndFactoryId("flour", FACTORY))
+                .thenReturn(Optional.of(material("flour", "面粉", "g", "0.01")));
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("面粉")
+                .hasMessageContaining("kg").hasMessageContaining("g").hasMessageContaining("未配置");
+    }
+
+    @Test
+    void completeSnapshotsDoNotExposeAnotherFactoryMaterial() {
+        var foreign = material("foreign", "Other factory", "kg", "99");
+        foreign.setFactoryId("other");
+        lenient().when(materialRepository.findById("foreign")).thenReturn(Optional.of(foreign));
+        when(materialRepository.findByIdAndFactoryId("foreign", FACTORY)).thenReturn(Optional.empty());
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("foreign", "Foreign", "case", "case", BigDecimal.ONE,
+                        "case", "kg", BigDecimal.TEN, new BigDecimal("100"))));
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("物料不存在或不可用");
+        verify(materialRepository, never()).findById("foreign");
+    }
+
+    @Test
+    void legacyIntrinsicMassConversionRemainsStableWithoutSnapshot() {
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("grams", "克计量", "g", "g", BigDecimal.ONE,
+                        "g", "kg", null, new BigDecimal("0.01"))));
+        when(materialRepository.findByIdAndFactoryId("grams", FACTORY))
+                .thenReturn(Optional.of(material("grams", "克计量", "kg", "10")));
+        assertThat(service.getOrderPriceComparison(FACTORY, ORDER_ID).get(0).getCurrentPrice())
+                .isEqualByComparingTo("10");
+    }
+
+    @Test
+    void legacySameCustomUnitUsesContractIdentityWithoutCurrentConversion() {
+        var units = mock(com.cretas.aims.service.unit.UnitContractService.class);
+        ReflectionTestUtils.setField(service, "unitContractService", units);
+        String unit = "周转筐";
+        var canonical = new com.cretas.aims.service.unit.CanonicalUnit(
+                unit, null, unit, BigDecimal.ONE, unit, 4);
+        when(units.normalize(FACTORY, unit)).thenReturn(
+                new com.cretas.aims.service.unit.UnitNormalizationResult(unit, unit, canonical));
+        when(units.areEquivalent(FACTORY, unit, unit)).thenReturn(true);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("legacy", "Legacy", unit, unit, null, unit, unit, null, BigDecimal.TEN)));
+        when(materialRepository.findByIdAndFactoryId("legacy", FACTORY))
+                .thenReturn(Optional.of(material("legacy", "Legacy", unit, "10")));
+
+        assertThat(service.getOrderPriceComparison(FACTORY, ORDER_ID).get(0).getCurrentPrice())
+                .isEqualByComparingTo("10");
+        verify(units, org.mockito.Mockito.atLeastOnce()).areEquivalent(FACTORY, unit, unit);
+        verify(units, never()).convert(eq(BigDecimal.ONE), any());
+    }
+
+    @Test
+    void legacyWithoutSnapshotsDoesNotRepriceUsingCurrentPackagingFactor() {
         var units = mock(com.cretas.aims.service.unit.UnitContractService.class);
         ReflectionTestUtils.setField(service, "unitContractService", units);
         when(units.normalize(eq(FACTORY), anyString())).thenAnswer(invocation -> {
@@ -231,24 +306,39 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
                     new com.cretas.aims.service.unit.CanonicalUnit(unit, null, unit,
                             BigDecimal.ONE, unit, 4));
         });
-        when(units.convert(eq(BigDecimal.ONE), any())).thenAnswer(invocation -> {
-            com.cretas.aims.service.unit.UnitConversionContext context = invocation.getArgument(1);
-            assertThat(context.factoryId()).isEqualTo(FACTORY);
-            assertThat(context.productTypeId()).isEqualTo("legacy");
-            assertThat(context.fromUnit()).isEqualTo("case");
-            assertThat(context.toUnit()).isEqualTo("kg");
-            return new com.cretas.aims.service.unit.UnitConversionResult(
-                    com.cretas.aims.service.unit.UnitConversionStatus.CONVERTED,
-                    new BigDecimal("10"), "case", "kg", List.of(), null, null, null);
-        });
+        lenient().when(units.convert(eq(BigDecimal.ONE), any())).thenReturn(
+                new com.cretas.aims.service.unit.UnitConversionResult(
+                        com.cretas.aims.service.unit.UnitConversionStatus.CONVERTED,
+                        BigDecimal.TEN, "case", "kg", List.of(), null, null, null));
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
         when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
                 line("legacy", "Legacy", "case", null, null, null, null, null, new BigDecimal("44.2478"))));
-        when(materialRepository.findById("legacy"))
+        when(materialRepository.findByIdAndFactoryId("legacy", FACTORY))
                 .thenReturn(Optional.of(material("legacy", "Legacy", "kg", "4.66")));
 
-        assertThat(service.getOrderPriceComparison(FACTORY, ORDER_ID).get(0).getCurrentPrice())
-                .isEqualByComparingTo("4.42478");
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("快照未配置");
+        verify(units, never()).convert(eq(BigDecimal.ONE), any());
+    }
+
+    @Test
+    void legacyMissingConversionReportsMaterialAndUnitsFromScopedLookup() {
+        var units = mock(com.cretas.aims.service.unit.UnitContractService.class);
+        ReflectionTestUtils.setField(service, "unitContractService", units);
+        when(units.normalize(eq(FACTORY), anyString())).thenAnswer(invocation -> {
+            String unit = invocation.getArgument(1);
+            return new com.cretas.aims.service.unit.UnitNormalizationResult(unit, unit,
+                    new com.cretas.aims.service.unit.CanonicalUnit(unit, null, unit, BigDecimal.ONE, unit, 4));
+        });
+        var material = material("legacy", "Legacy", "kg", "4.66");
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
+        when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
+                line("legacy", "Legacy", "case", null, null, null, null, null, new BigDecimal("44.2478"))));
+        when(materialRepository.findByIdAndFactoryId("legacy", FACTORY)).thenReturn(Optional.of(material));
+        assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("Legacy")
+                .hasMessageContaining("case").hasMessageContaining("kg").hasMessageContaining("未配置");
+        verify(materialRepository).findByIdAndFactoryId("legacy", FACTORY);
     }
 
     @Test
@@ -256,7 +346,7 @@ class PurchaseServiceImplPurchasePriceBaseUnitContractTest {
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order()));
         when(itemRepository.findByPurchaseOrderId(ORDER_ID)).thenReturn(List.of(
                 line("legacy", "Legacy", "case", null, null, null, null, null, new BigDecimal("44.2478"))));
-        when(materialRepository.findById("legacy"))
+        when(materialRepository.findByIdAndFactoryId("legacy", FACTORY))
                 .thenReturn(Optional.of(material("legacy", "Legacy", "kg", "4.66")));
         assertThatThrownBy(() -> service.getOrderPriceComparison(FACTORY, ORDER_ID))
                 .isInstanceOf(BusinessException.class).extracting("errorCode")

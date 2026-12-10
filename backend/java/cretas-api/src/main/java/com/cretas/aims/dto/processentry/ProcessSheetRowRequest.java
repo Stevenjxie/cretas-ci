@@ -1,5 +1,6 @@
 package com.cretas.aims.dto.processentry;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -292,6 +293,13 @@ public class ProcessSheetRowRequest {
          */
         private boolean stockConsumedAtSubmit;
 
+        /** Server-side snapshot of the actual grouped deduction for this row and source batch. */
+        private SemiFeedDeduction semiFeedDeduction;
+
+        /** Settlement OUT references for a manual replacement. An empty list means another row owns the cost. */
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private List<String> manualSemiFeedLedgerRefs;
+
         /**
          * 这条回料投料是服务端按画布 {@code reworkPolicy}（主料 × 比例）<b>自动追加</b>的，不是操作员选的。
          *
@@ -326,5 +334,7 @@ public class ProcessSheetRowRequest {
         private String materialNodeId;
         /** 该端口物料 SKU (半成品/成品 ProductType id)。 */
         private String skuId;
+    }
+    public record SemiFeedDeduction(BigDecimal quantity, BigDecimal unitCost) {
     }
 }
