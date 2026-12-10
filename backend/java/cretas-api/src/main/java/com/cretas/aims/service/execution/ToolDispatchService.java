@@ -1743,14 +1743,17 @@ public class ToolDispatchService {
                             previewData, "currentValues", "currentValue", "current");
                     Map<String, Object> tokenNewValues = extractPreviewSection(
                             previewData, "newValues", "newValue", "proposed");
-                    PreviewSubject subject = previewSubject(tool, params, previewData);
+                    Map<String, Object> boundParams =
+                            tool instanceof com.cretas.aims.ai.tool.PreviewParameterBinder binder
+                                    ? binder.bindPreviewParameters(params, tokenCurrentValues) : params;
+                    PreviewSubject subject = previewSubject(tool, boundParams, previewData);
                     PreviewTokenService.BoundTokenRequest tokenRequest = new PreviewTokenService.BoundTokenRequest(
                                             factoryId, userId, null,
                                             intent.getIntentCode(), intent.getIntentName(),
                                             tool.getToolName(), tool.getVersion(),
                                             ToolExecutionMode.EXECUTE,
                                             subject.entityType(), subject.entityId(), subject.operation(),
-                                            params,
+                                            boundParams,
                                             priorStateSnapshot(tool, previewData),
                                             tokenNewValues != null ? tokenNewValues : java.util.Map.of(),
                                             300);
