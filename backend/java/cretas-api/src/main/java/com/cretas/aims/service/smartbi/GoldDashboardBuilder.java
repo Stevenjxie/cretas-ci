@@ -8,6 +8,7 @@ import com.cretas.aims.dto.smartbi.ChartConfig;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.KPICard;
 import com.cretas.aims.dto.smartbi.RankingItem;
+import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.security.AuthenticatedActor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -108,6 +109,38 @@ public class GoldDashboardBuilder {
         } catch (Exception e) {
             log.warn("[gold-builder] data-range check failed factory={}", factoryId, e);
             throw new GoldReadException("数据源检查失败，请稍后重试", e);
+        }
+    }
+
+    /** Read the requested period and the factory-wide span from the same daily aggregate. */
+    public String emptyPeriodNotice(String factoryId, LocalDate start, LocalDate end) {
+        try {
+            Map<String, Object> trend = goldFinanceClient.fetchDailyTrend(factoryId, start, end);
+            if (trend == null || !(trend.get("points") instanceof List<?> points)) {
+                throw new IOException("Invalid Gold daily-trend response");
+            }
+            if (!points.isEmpty()) {
+                return null;
+            }
+            Map<String, Object> coverage = goldFinanceClient.fetchDataRange(factoryId);
+            if (coverage == null || !(coverage.get("day_count") instanceof Number days) || days.longValue() < 0) {
+                throw new IOException("Invalid Gold data-range response");
+            }
+            if (days.longValue() == 0 && coverage.get("min_date") == null && coverage.get("max_date") == null) {
+                return ChatReadMessages.text("gold.noCoverage", start, end);
+            }
+            if (days.longValue() > 0 && coverage.get("min_date") instanceof String minDate
+                    && coverage.get("max_date") instanceof String maxDate) {
+                LocalDate min = LocalDate.parse(minDate);
+                LocalDate max = LocalDate.parse(maxDate);
+                if (!max.isBefore(min)) {
+                    return ChatReadMessages.text("gold.emptyPeriod", min, max, start, end);
+                }
+            }
+            throw new IOException("Invalid Gold data-range bounds");
+        } catch (IOException | java.time.DateTimeException e) {
+            log.warn("[gold-builder] period coverage read failed factory={} range={}..{}", factoryId, start, end, e);
+            throw GoldReadException.queryFailed(e);
         }
     }
 

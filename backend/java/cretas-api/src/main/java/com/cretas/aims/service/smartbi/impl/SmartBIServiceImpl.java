@@ -128,6 +128,9 @@ public class SmartBIServiceImpl implements SmartBIService {
     @Autowired
     private ShippedGrossProfitChatQuery shippedGrossProfitChatQuery;
 
+    @Autowired
+    private GoldDashboardBuilder goldDashboardBuilder;
+
     /** LLM 洞察发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @Autowired
     private LlmEgressGuard llmEgressGuard = LlmEgressGuard.standalone();
@@ -503,15 +506,25 @@ public class SmartBIServiceImpl implements SmartBIService {
         // 5. 根据意图执行查询
         boolean shipmentProfit = ShippedGrossProfitChatQuery.handles(intentResult);
         DateRange range = intentResult.getTimeRange() != null ? intentResult.getTimeRange() : DateRange.thisMonth();
-        Object data = shipmentProfit
-                ? shippedGrossProfitChatQuery.load(factoryId, range.getStartDate(), range.getEndDate())
-                : executeIntent(factoryId, intentResult);
+        LocalDate start = range.getStartDate();
+        LocalDate end = range.getEndDate();
+        String goldNotice = intentResult.getIntent() == SmartBIIntent.QUERY_PROFIT_ANALYSIS
+                && start != null && end != null && !end.isBefore(start)
+                && salesService != null && salesService.servesGoldPrimary(factoryId)
+                ? goldDashboardBuilder.emptyPeriodNotice(factoryId, start, end) : null;
+        Object data = null;
+        if (goldNotice == null) {
+            data = shipmentProfit ? shippedGrossProfitChatQuery.load(factoryId, start, end)
+                    : executeIntent(factoryId, intentResult);
+        }
 
         // 6. 生成响应文本
         // FIX BUG #5 (Apr 15 2026): try LLM-summarized analysis first; fall back to template only if LLM fails
-        String responseText = shipmentProfit
-                ? shippedGrossProfitChatQuery.answer((ShippedGrossProfitDTO) data)
-                : generateLLMResponseText(factoryId, request.getEffectiveQuery(), intentResult, data);
+        String responseText = goldNotice;
+        if (responseText == null) {
+            responseText = shipmentProfit ? shippedGrossProfitChatQuery.answer((ShippedGrossProfitDTO) data)
+                    : generateLLMResponseText(factoryId, request.getEffectiveQuery(), intentResult, data);
+        }
         if (responseText == null || responseText.isBlank()) {
             responseText = generateResponseText(intentResult, data);
         }
