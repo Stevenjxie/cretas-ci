@@ -6,6 +6,8 @@ import { useTourPlayer } from '../useTourPlayer';
 import { clearTourProgress } from '../storage';
 import { installTourFrameNetworkGuard } from '../frame';
 import { tourPageSettled } from '../target';
+import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
+import type echarts from '@/utils/echarts';
 
 // Drives the real composable against a real (jsdom) iframe whose document plays the part
 // of the preview page. Layout is mocked per element because jsdom has no layout engine.
@@ -165,6 +167,17 @@ describe('step entered by a click on the previous step', () => {
 });
 
 describe('target outside the visible area', () => {
+  it('centers the analysis button even when it lies at the bottom of the frame', async () => {
+    start([step('bi-analysis', { anchor: 'dashboard.analysis', focus: 'dashboard.analysis', dataAnchor: 'dashboard.insight', requiresData: true, action: { type: 'click' } })]);
+    await nextTick();
+    boot('/page', '<div data-tour="dashboard.insight" data-tour-data="ready"><button data-tour="dashboard.analysis" data-tour-action="click">展开更多</button></div>');
+    const button = frameDoc().querySelector('button')!;
+    await advance(300);
+    expect(frameWindow().Element.prototype.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+    expect(api.focusBox.value).toBeDefined();
+    expect(button.textContent).toContain('展开更多');
+  });
+
   it('scrolls the trace node into view before it is highlighted, even after the graph moves it', async () => {
     const node = step('trace-node', { route: '/production/traceability', anchor: 'trace.node', focus: 'trace.node', action: { type: 'click' } });
     start([node]);
@@ -192,6 +205,30 @@ describe('target outside the visible area', () => {
     expect(box.x).toBeGreaterThanOrEqual(100);
     expect(box.x + box.width).toBeLessThanOrEqual(700);
     expect(api.focusVisible.value).toBe(true);
+  });
+});
+
+describe('chart hover', () => {
+  it('shows the chart tooltip when the pointer arrives and includes it in the highlight', async () => {
+    start([step('bi-hover', { anchor: 'dashboard.chart', focus: 'dashboard.chart-point', action: { type: 'hover' } })]);
+    await nextTick();
+    boot('/page', '<div data-tour="dashboard.chart"><div id="point"></div><div class="tour-chart-tooltip">2026-08-09 1702</div></div>');
+    const chart = { isDisposed: () => false, getOption: () => ({ series: [{ data: [10, 1702] }] }),
+      convertToPixel: (_finder: unknown, point: number[]) => [point[0] * 20 + 40, 80], containPixel: () => true,
+      on: vi.fn(), off: vi.fn(), dispatchAction: vi.fn() };
+    const pointWrapper = mount(TourChartPoint, { props: { chart: chart as unknown as echarts.ECharts }, attachTo: frameDoc().getElementById('point')! });
+    await nextTick();
+    // Vue creates the component in the parent document before attaching it to the iframe.
+    // jsdom has no layout, so give that adopted element the same geometry as the frame elements.
+    pointWrapper.element.getBoundingClientRect = () => new DOMRect(60, 70, 18, 18);
+    pointWrapper.element.scrollIntoView = vi.fn();
+    const tooltip = frameDoc().querySelector('.tour-chart-tooltip')!;
+    rects.set(tooltip, () => ({ left: 200, top: 40, width: 180, height: 80 }));
+    await runUntil(() => api.arrived.value);
+    expect(chart.dispatchAction).toHaveBeenCalledWith({ type: 'showTip', seriesIndex: 0, dataIndex: 1 });
+    await advance(50);
+    expect(api.focusBox.value!.x + api.focusBox.value!.width).toBeGreaterThanOrEqual(380);
+    pointWrapper.unmount();
   });
 });
 
