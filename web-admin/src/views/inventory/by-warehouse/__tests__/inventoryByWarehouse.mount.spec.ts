@@ -117,6 +117,36 @@ it.each([false, true])('exports filtered finished goods with server price visibi
 });
 
 describe('分仓库存查询 —— 缺陷 A: 账面/可用并排显示，各自标清口径', () => {
+  it('renders both finished-goods ages and keeps a dated legacy batch uncomputable', async () => {
+    const base = inventoryResp([]);
+    const product = { batchNumber: 'FG-AGE', productName: '成品', productionDate: '2026-11-01' };
+    apiGet.mockImplementation(async (url: string) => {
+      if (url.includes('/factories/network')) return NETWORK_RESP;
+      if (url.includes('/factory/warehouses')) return WAREHOUSE_RESP;
+      return {
+        ...base,
+        data: {
+          ...base.data, productCount: 2,
+          products: [{ ...product, id: 'fg-known' }, { ...product, id: 'fg-legacy', batchNumber: 'FG-OLD' }],
+          finishedGoodsInboundDates: { 'fg-known': { warehouseDate: '2026-11-27', originalDate: '2026-11-20' } },
+        },
+      };
+    });
+    vi.setSystemTime(new Date('2026-11-26T16:01:00Z'));
+    const wrapper = mountPage();
+    try {
+      await settle();
+      await wrapper.get('#tab-products').trigger('click');
+      expect(wrapper.text()).toContain('入本仓天数（天）');
+      expect(wrapper.text()).toContain('原始入库天数（天）');
+      expect(wrapper.findAll('[data-testid="warehouse-age"]').map(cell => cell.text())).toEqual(['0', '无法计算']);
+      expect(wrapper.findAll('[data-testid="original-age"]').map(cell => cell.text())).toEqual(['7', '无法计算']);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('shows material receipt age by business date and leaves missing or invalid dates unknown', async () => {
     const receipt = { id: 'age-1', batchNumber: 'AGE-1', materialName: 'A' };
     apiGet.mockImplementation(async (url: string) => {

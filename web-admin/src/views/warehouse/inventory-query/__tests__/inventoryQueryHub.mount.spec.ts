@@ -129,8 +129,12 @@ describe('库存查询 hub —— 4 个视角逐一挂载真实子页面 (LIUSHA
     wrapper.unmount();
   });
 
-  it('保留原 4 个顶层 tab，并追加成品库存入口，顺序及数量准确', async () => {
+  it('保留原有顶层 tab，并在最后提供本厂单据查询入口', async () => {
     mockRoute.query = { tab: 'by-warehouse' };
+    apiGet.mockImplementation(async (url: string) => ({
+      success: true,
+      data: url.includes('/inventory/documents') ? { rows: [], hasNext: false, showAmount: false } : [],
+    }));
     const wrapper = mountHub();
     await flushPromises();
     // 只看**最外层** .el-tabs__header (第一个匹配), by-warehouse 页面自己内部
@@ -140,7 +144,12 @@ describe('库存查询 hub —— 4 个视角逐一挂载真实子页面 (LIUSHA
     const outerHeader = wrapper.find('[role="tablist"]');
     expect(outerHeader.exists()).toBe(true);
     const labels = outerHeader.findAll('[role="tab"]').map((n) => n.text());
-    expect(labels).toEqual(['分仓库存查询', '总库存查询', '库存批次查询', '半成品库存', '成品库存']);
+    expect(labels).toEqual(['分仓库存查询', '总库存查询', '库存批次查询', '半成品库存', '成品库存', '单据查询']);
+    await outerHeader.findAll('[role="tab"]')[5].trigger('click');
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('暂无符合条件的单据');
+      expect(apiGet).toHaveBeenCalledWith('/LIUSHANMEN/inventory/documents?page=0&size=50');
+    });
     wrapper.unmount();
   });
 
