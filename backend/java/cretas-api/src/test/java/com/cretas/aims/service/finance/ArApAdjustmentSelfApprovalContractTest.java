@@ -1,6 +1,7 @@
 package com.cretas.aims.service.finance;
 
 import com.cretas.aims.entity.Customer;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.ArApApprovalStatus;
 import com.cretas.aims.entity.enums.ArApTransactionType;
 import com.cretas.aims.entity.enums.CounterpartyType;
@@ -8,20 +9,32 @@ import com.cretas.aims.entity.finance.ArApTransaction;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.repository.RoleDefinitionRepository;
 import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.finance.ArApTransactionRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.finance.impl.ArApServiceImpl;
 import com.cretas.aims.service.workflow.FactorySelfApprovalGate;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -33,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -198,26 +212,40 @@ class ArApAdjustmentSelfApprovalContractTest {
                 new com.fasterxml.jackson.databind.ObjectMapper(), mobile,
                 mock(com.cretas.aims.service.config.FactoryConfigService.class),
                 mock(com.cretas.aims.service.inventory.OpeningInventoryService.class));
-        // SEC-ADJUST-AMOUNT-1202: approving now also needs the counterparty amount view (covered by
-        // ManualAdjustmentAmountGateContractTest); this class tests the self-approval switch, so the caller is a
-        // platform account with factory bypass, which the shared decision grants whole-factory scope.
+        // Approving requires factory-wide amount access. Resolve it for the same finance user as the maker.
+        var user = new User();
+        user.setId(MAKER);
+        user.setFactoryId(F);
+        user.setRoleCode("finance_manager");
+        user.setIsActive(true);
+        var users = mock(UserRepository.class);
+        when(users.findByIdAndFactoryId(MAKER, F)).thenReturn(Optional.of(user));
+        var permissions = mock(PermissionService.class);
+        when(permissions.hasFreshFinanceRead(user)).thenReturn(true);
+        var jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(F), eq(user.getRoleCode()))).thenReturn("ALL");
+        var scopes = new DataScopeResolver(users, mock(RoleDefinitionRepository.class), jdbc);
         ReflectionTestUtils.setField(controller, "amountAccess",
-                new com.cretas.aims.security.ArApAmountAccess(null, null, null));
+                new ArApAmountAccess(new PriceVisibility(permissions), users, scopes));
         return controller;
     }
 
-    private com.cretas.aims.security.AuthenticatedActor.ActorScope amountViewer;
+    private AuthenticatedActor.ActorScope amountViewer;
+    private RequestAttributes previousRequest;
 
     @BeforeEach
     void bindAmountViewer() {
-        amountViewer = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
-                new com.cretas.aims.security.AuthenticatedActor(
-                        com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 900L, null, "platform_admin"));
+        // These direct controller calls have no servlet request. A leftover request would shadow this actor.
+        previousRequest = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.resetRequestAttributes();
+        amountViewer = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, MAKER, F, "finance_manager"));
     }
 
-    @org.junit.jupiter.api.AfterEach
+    @AfterEach
     void unbindAmountViewer() {
         amountViewer.close();
+        RequestContextHolder.setRequestAttributes(previousRequest);
     }
 
     @Test

@@ -674,7 +674,8 @@ public class SmartBIDashboardController {
     private void enrichUnifiedDashboard(UnifiedDashboardResponse response, String factoryId,
                                          LocalDate startDate, LocalDate endDate, String period) {
         final RequestAttributes capturedAttrs = RequestContextHolder.getRequestAttributes();
-        var ledgerAccess = arApAmounts == null ? null : arApAmounts.current(factoryId);
+        // The customer dashboard is the one place a platform actor keeps ledger amounts (#2072).
+        var ledgerAccess = arApAmounts == null ? null : arApAmounts.currentForCustomerDashboard(factoryId);
 
         // Parallel enrichment — all queries are independent, each with its own try-catch
         java.util.concurrent.CompletableFuture<?>[] futures = {

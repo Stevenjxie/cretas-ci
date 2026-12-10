@@ -346,12 +346,12 @@ class ArApAmountScopePostgresContractTest {
     @Test
     void jsonAndCustomReportsUsePagePolicyAndPreserveOperatingReceipts() throws Exception {
         for (AuthenticatedActor actor : List.of(finance, priceHidden, noLedger, platform)) {
-            boolean visible = actor != noLedger;
+            boolean visible = actor != noLedger && actor != platform;
             JsonNode report = getData(actor, "reports/finance");
             assertBalances(report, visible);
             if (actor == platform) {
                 // B646 (Steve 12-09): 平台账号跨厂看应收/应付总览、账龄金额遮盖并带提示, 笔数照常。
-                // 报表和自定义报表出口暂未遮盖, 按 B647 另行处理。
+                // B647: 报表和自定义报表也遮盖。
                 JsonNode overview = getData(actor, "finance/overview");
                 assertThat(overview.path("receivableCount").isNumber()).as("overview was served: %s", overview).isTrue();
                 for (String key : List.of("totalReceivable", "totalPayable", "netPosition", "overdueReceivable",
@@ -440,7 +440,7 @@ class ArApAmountScopePostgresContractTest {
 
     @Test
     void monthlyYearlyAndExcelKeepTheProjection() throws Exception {
-        for (AuthenticatedActor actor : List.of(finance, priceHidden, noLedger)) {
+        for (AuthenticatedActor actor : List.of(finance, priceHidden, noLedger, platform)) {
             var request = new org.springframework.mock.web.MockHttpServletRequest();
             request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
             var previous = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
@@ -449,7 +449,7 @@ class ArApAmountScopePostgresContractTest {
             var decision = amountAccess.forActor(FACTORY, actor);
             try (var actorScope = AuthenticatedActor.trustedAsyncScope(actor);
                  var readScope = ArApAmountAccess.bind(decision)) {
-                boolean visible = actor != noLedger;
+                boolean visible = actor != noLedger && actor != platform;
                 JsonNode month = mapper.valueToTree(reports.getMonthlyReport(FACTORY, TODAY.getYear(), TODAY.getMonthValue()));
                 assertBalances(month.path("finance"), visible);
                 JsonNode year = mapper.valueToTree(reports.getYearlyReport(FACTORY, TODAY.getYear()));
@@ -513,8 +513,7 @@ class ArApAmountScopePostgresContractTest {
         var intent = AIIntentConfig.builder().intentCode("REPORT_FINANCE").intentName("Report")
                 .intentCategory("REPORT").toolName(tool.getToolName()).build();
         assertBalances(financeData(stream(tool, intent, UUID.randomUUID().toString(), finance)), true);
-        assertThat(getData(platform, "reports/finance").path("accountsReceivable").decimalValue())
-                .isEqualByComparingTo("14080.10");
+        assertBalances(getData(platform, "reports/finance"), false);
     }
 
     @Test
@@ -857,8 +856,7 @@ class ArApAmountScopePostgresContractTest {
                     .isEqualByComparingTo("14080.10");
             assertBalances(financeData(financeTurn(streamed, identityProbe, noLedger, UUID.randomUUID().toString(), null)), false);
             var platformReply = financeTurn(streamed, identityProbe, platform, null, null);
-            assertThat(financeData(platformReply).path("accountsReceivable").decimalValue())
-                    .isEqualByComparingTo("14080.10");
+            assertBalances(financeData(platformReply), false);
             assertThat(financeTurn(streamed, tool, platform, null, null).getStatus())
                     .isEqualTo("PERMISSION_DENIED");
         }
