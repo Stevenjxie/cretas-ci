@@ -1,8 +1,12 @@
 package com.cretas.aims.ai.tool;
 
 import com.cretas.aims.ai.dto.Tool;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver.Mode;
+import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate;
 import com.cretas.aims.entity.config.FactoryToolConfig;
 import com.cretas.aims.repository.config.FactoryToolConfigRepository;
+import com.cretas.aims.service.execution.ToolPermissionChain;
 import com.cretas.aims.service.governance.ToolSimilarityService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,6 +64,20 @@ public class ToolRegistry {
 
     @Autowired(required = false)
     private FactoryToolConfigRepository factoryToolConfigRepository;
+
+    @Autowired(required = false)
+    private ReadPermModeResolver readPermModes;
+
+    // Contexts without the resolver only use legacy discovery and never call these gates.
+    @Autowired
+    @Lazy
+    private ToolReadPermissionGate readPermissionGate;
+    @Autowired
+    @Lazy
+    private ToolRbacEnforcer rbacEnforcer;
+    @Autowired
+    @Lazy
+    private WriteGuardService writeGuard;
 
     /**
      * 初始化时注册所有工具
@@ -186,6 +204,50 @@ public class ToolRegistry {
             }
         }
         return tools;
+    }
+
+    public List<Tool> getToolDefinitionsForActor(Map<String, Object> context) {
+        return toolMap.values().stream().filter(e -> visible(e, context, true))
+                .map(e -> Tool.of(e.getToolName(), ToolDiscoveryDescriptions.forTool(e), e.getParametersSchema())).toList();
+    }
+
+    private boolean visible(ToolExecutor executor, Map<String, Object> context, boolean includeAllWithoutRole) {
+        String role = Objects.toString(context.get("userRole"), null);
+        String factory = Objects.toString(context.get("factoryId"), null);
+        boolean legacy = (includeAllWithoutRole && role == null) || !executor.requiresPermission() || executor.hasPermission(role);
+        // A slice without the resolver has SHADOW visibility without the comparison logs.
+        if (readPermModes == null) return legacy;
+
+        Mode mode = readPermModes.mode(factory);
+        if (mode == Mode.OFF) return legacy;
+
+        String denyReason = null;
+        // The shared gate checks an immutable set of platform admin roles, so use an empty role when absent.
+        if (ToolPermissionChain.legacyRoleDenied(executor, Objects.toString(role, ""))) {
+            denyReason = "legacy_role_denied";
+        } else if (!rbacEnforcer.check(executor, context).isAllowed()) {
+            denyReason = "rbac_denied";
+        } else if (!writeGuard.isWriteTool(executor)) {
+            denyReason = readPermissionGate.denyReason(executor, context).map(Enum::name).orElse(null);
+        }
+        if (mode == Mode.SHADOW) {
+            if (legacy && denyReason != null) {
+                log.info("tool_visibility_would_hide tool={} role={} factory={} reason={}",
+                        executor.getToolName(), role, factory, denyReason);
+            } else if (!legacy && denyReason == null) {
+                log.info("tool_visibility_would_show tool={} role={} factory={} reason=legacy_visibility_role",
+                        executor.getToolName(), role, factory);
+            }
+            return legacy;
+        }
+        return denyReason == null;
+    }
+
+    public List<Tool> getToolDefinitionsForDomains(Set<String> prefixes, Set<String> always, Map<String, Object> context) {
+        return toolMap.values().stream().filter(e -> visible(e, context, false))
+                .filter(e -> prefixes.stream().anyMatch(e.getToolName()::startsWith)
+                        || (always != null && always.stream().anyMatch(e.getToolName()::startsWith)))
+                .map(e -> Tool.of(e.getToolName(), ToolDiscoveryDescriptions.forTool(e), e.getParametersSchema())).toList();
     }
 
     /**

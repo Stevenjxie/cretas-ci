@@ -1,6 +1,7 @@
 package com.cretas.aims.service.config;
 
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver;
 import com.cretas.aims.ai.tool.impl.canvas.CanvasApplyTemplateTool;
 import com.cretas.aims.ai.tool.impl.canvas.CanvasToggleModuleTool;
 import com.cretas.aims.ai.tool.impl.canvas.CanvasToggleSkillTool;
@@ -21,6 +22,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
@@ -60,6 +62,17 @@ class CanvasBoundToolRegistryStartupGuardTest {
             assertThat(registry.getAllToolNames()).containsExactlyInAnyOrder(
                     "canvas_toggle_module", "canvas_update_field", "canvas_apply_template",
                     "canvas_toggle_tool", "canvas_toggle_skill", "canvas_update_trigger_chain");
+            assertThat(context.getBeansOfType(ReadPermModeResolver.class)).isEmpty();
+            Map<String, Object> admin = Map.of("factoryId", "LOCAL_CTX", "userRole", "factory_super_admin");
+            Map<String, Object> worker = Map.of("factoryId", "LOCAL_CTX", "userRole", "warehouse_manager");
+            assertThat(registry.getToolDefinitionsForActor(admin))
+                    .extracting(tool -> tool.getFunction().getName())
+                    .containsExactlyInAnyOrderElementsOf(registry.getAllToolNames());
+            assertThat(registry.getToolDefinitionsForActor(worker)).isEmpty();
+            assertThat(registry.getToolDefinitionsForDomains(Set.of("canvas_toggle_tool"), Set.of(), admin))
+                    .extracting(tool -> tool.getFunction().getName())
+                    .containsExactly("canvas_toggle_tool");
+            assertThat(registry.getToolDefinitionsForDomains(Set.of("canvas_toggle_tool"), Set.of(), worker)).isEmpty();
             registry.getAllToolNames().forEach(name -> {
                 Object tool = registry.getExecutor(name).orElseThrow();
                 assertThat(ReflectionTestUtils.getField(tool, "commandExecutor"))
