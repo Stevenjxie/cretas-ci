@@ -113,6 +113,16 @@ export interface DashboardChartConfig {
 /** 统一图表配置类型 */
 export type ChartConfig = LegacyChartConfig | DynamicChartConfig | DashboardChartConfig;
 
+/** 经营驾驶舱采购摘要，金额按采购单价权限返回。 */
+export interface ProcurementSummary {
+  batchCount: number;
+  pricedBatchCount: number;
+  unpricedBatchCount: number;
+  totalAmount: number | null;
+  averageBatchAmount: number | null;
+  amountsHidden: boolean;
+}
+
 /** 后端返回的 Dashboard 响应 */
 export interface DashboardResponse {
   period: string;
@@ -126,6 +136,7 @@ export interface DashboardResponse {
   generatedAt: string;
   /** 后端按价格权限去掉了金额 (只在受限响应里出现) */
   amountsHidden?: boolean;
+  procurement?: ProcurementSummary;
 }
 
 /** 判断图表是否有可渲染的数据 */

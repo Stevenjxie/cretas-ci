@@ -171,11 +171,20 @@ public final class DashboardPriceProjection {
 
     public static UnifiedDashboardResponse restrict(UnifiedDashboardResponse unified) {
         if (unified == null) return null;
+        return restrict(unified, restrict(unified.getProcurement()));
+    }
+
+    /** Procurement has its own permission decision before the other amounts are removed. */
+    public static UnifiedDashboardResponse restrictNonProcurement(UnifiedDashboardResponse unified) {
+        return restrict(unified, unified.getProcurement());
+    }
+
+    private static UnifiedDashboardResponse restrict(UnifiedDashboardResponse unified, DashboardResponse procurement) {
         return UnifiedDashboardResponse.builder()
                 .period(unified.getPeriod()).startDate(unified.getStartDate()).endDate(unified.getEndDate())
                 .sales(restrict(unified.getSales())).finance(restrict(unified.getFinance()))
                 .inventory(restrict(unified.getInventory())).production(restrict(unified.getProduction()))
-                .quality(restrict(unified.getQuality())).procurement(restrict(unified.getProcurement()))
+                .quality(restrict(unified.getQuality())).procurement(procurement)
                 .departmentRanking(unified.getDepartmentRanking() == null ? null : List.of())
                 .regionRanking(unified.getRegionRanking() == null ? null : List.of())
                 .alerts(alerts(unified.getAlerts()))

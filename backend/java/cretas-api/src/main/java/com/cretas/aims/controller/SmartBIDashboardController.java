@@ -17,6 +17,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.cretas.aims.security.InsightPriceAccess;
+import com.cretas.aims.security.PriceSensitiveContext;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
@@ -26,6 +27,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 
 import jakarta.validation.Valid;
 import java.time.LocalDate;
+import java.util.Set;
 import com.cretas.aims.util.ErrorSanitizer;
 
 /**
@@ -182,12 +184,15 @@ public class SmartBIDashboardController {
         try {
             if (smartBIService != null) {
                 DashboardResponse dashboard = smartBIService.getExecutiveDashboard(factoryId, period);
-                return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
+                LocalDate[] dates = DateRangeUtils.getDateRangeByPeriod(period);
+                LocalDate start = dashboard != null && dashboard.getStartDate() != null ? dashboard.getStartDate() : dates[0];
+                LocalDate end = dashboard != null && dashboard.getEndDate() != null ? dashboard.getEndDate() : dates[1];
+                return ResponseEntity.ok(ApiResponse.success(projectExecutive(factoryId, dashboard, start, end)));
             }
 
             LocalDate[] dateRange = DateRangeUtils.getDateRangeByPeriod(period);
             DashboardResponse dashboard = salesAnalysisService.getSalesOverview(factoryId, dateRange[0], dateRange[1]);
-            return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
+            return ResponseEntity.ok(ApiResponse.success(projectExecutive(factoryId, dashboard, dateRange[0], dateRange[1])));
         } catch (GoldReadException e) {
             throw e;
         } catch (Exception e) {
@@ -370,7 +375,7 @@ public class SmartBIDashboardController {
 
         try {
             DashboardResponse dashboard = smartBIService.getExecutiveDashboardForRange(factoryId, startDate, endDate);
-            return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
+            return ResponseEntity.ok(ApiResponse.success(projectExecutive(factoryId, dashboard, startDate, endDate)));
         } catch (GoldReadException e) {
             throw e;
         } catch (Exception e) {
@@ -400,15 +405,44 @@ public class SmartBIDashboardController {
         return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
     }
 
+    private DashboardResponse projectExecutive(String factoryId, DashboardResponse dashboard, LocalDate start, LocalDate end) {
+        DashboardResponse sales = projectDashboard(factoryId, dashboard);
+        if (sales == null || InsightPriceAccess.platformDashboardReader().isPresent()) {
+            return sales;
+        }
+        ProcurementSummary procurement;
+        try {
+            procurement = procurementAnalysisService.getProcurementSummary(factoryId, start, end);
+        } catch (Exception e) {
+            log.warn("Get executive procurement summary failed: {}", ErrorSanitizer.sanitize(e));
+            return sales;
+        }
+        if (procurement != null && !purchaseAmountsVisible(factoryId)) {
+            procurement = procurement.hideAmounts();
+        }
+        return sales.toBuilder().procurement(procurement).build();
+    }
+
+    private boolean purchaseAmountsVisible(String factoryId) {
+        return insightPrices != null && insightPrices.currentPurchase(factoryId);
+    }
+
     private UnifiedDashboardResponse projectUnified(String factoryId, UnifiedDashboardResponse dashboard) {
         if (InsightPriceAccess.platformDashboardReader().isPresent()) {
             dashboard.setSales(DashboardInsightProjection.restrict(dashboard.getSales()));
             return dashboard;
         }
-        if (insightPrices == null || !insightPrices.currentPurchase(factoryId)) {
+        if (!purchaseAmountsVisible(factoryId)) {
             dashboard.setProcurement(DashboardPriceProjection.restrict(dashboard.getProcurement()));
+        } else if (dashboard.getProcurement() != null && dashboard.getProcurement().getCharts() != null) {
+            // Preserve the independently authorized raw amount in these purchase chart rows.
+            for (ChartConfig chart : dashboard.getProcurement().getCharts().values()) {
+                if (chart.getData() != null) {
+                    chart.getData().forEach(row -> PriceSensitiveContext.approveKeys(row, Set.of("amount")));
+                }
+            }
         }
-        return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
+        return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrictNonProcurement(dashboard);
     }
 
     private DynamicAnalysisService.DashboardResponse projectDynamic(

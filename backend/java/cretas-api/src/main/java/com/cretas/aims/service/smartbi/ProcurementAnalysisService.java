@@ -3,6 +3,7 @@ package com.cretas.aims.service.smartbi;
 import com.cretas.aims.dto.smartbi.ChartConfig;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.MetricResult;
+import com.cretas.aims.dto.smartbi.ProcurementSummary;
 import com.cretas.aims.dto.smartbi.RankingItem;
 
 import java.time.LocalDate;
@@ -75,4 +76,6 @@ public interface ProcurementAnalysisService {
      * @return 仪表盘响应数据
      */
     DashboardResponse getProcurementOverview(String factoryId, LocalDate startDate, LocalDate endDate);
+
+    ProcurementSummary getProcurementSummary(String factoryId, LocalDate startDate, LocalDate endDate);
 }
