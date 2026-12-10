@@ -52,6 +52,7 @@ public class StocktakeDTO {
     private ApprovalEvidence approvalEvidence;
     private String notes;
     private Long cancelledBy;
+    private String cancelledByDisplay;
     private LocalDateTime cancelledAt;
     private String cancelReason;
     private LocalDateTime createdAt;

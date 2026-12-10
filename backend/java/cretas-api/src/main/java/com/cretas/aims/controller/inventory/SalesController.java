@@ -1,5 +1,6 @@
 package com.cretas.aims.controller.inventory;
 
+import com.cretas.aims.utils.FactoryUserNames;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.AdjustFinishedGoodsRequest;
@@ -583,11 +584,7 @@ public class SalesController {
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String orderId) {
         SalesOrder order = salesService.getSalesOrderById(factoryId, orderId);
-        String name = order.getCreatedBy() == null ? null :
-                userRepository.findByIdAndFactoryId(order.getCreatedBy(), factoryId)
-                        .map(User::getFullName)
-                        .filter(value -> !value.isBlank())
-                        .orElse(null);
+        String name = FactoryUserNames.findFullName(userRepository, factoryId, order.getCreatedBy());
         return ApiResponse.success("查询成功", name);
     }
 

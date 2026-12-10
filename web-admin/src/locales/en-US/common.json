@@ -1,4 +1,11 @@
 {
+  "common.userDisplay.unknown": "Unknown user",
+  "common.userDisplay.creator": "Created by",
+  "common.userDisplay.requester": "Requested by",
+  "common.userDisplay.approver": "Approved by",
+  "common.userDisplay.initiator": "Initiated by",
+  "common.userDisplay.submitter": "Submitted by",
+  "common.userDisplay.salesCreator": "Created by (sales)",
   "common.materialAliases.far02": "Flour (FAR02)",
   "common.dashboard.analysisNeedsUpload": "Upload data with the required fields to view this analysis.",
   "common.dashboard.capabilityNotEnabled": "Extended analytics is not enabled.",

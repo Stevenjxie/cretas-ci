@@ -2,6 +2,7 @@
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import FormalDeliveries from '@/views/sales/shipments/FormalDeliveries.vue';
 import { useT } from '@/i18n-pilot/useT';
+import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -62,7 +63,7 @@ const pendingColumns = computed<TableColumn<TableRow>[]>(() => [
   { id: 'customer', header: '客户' },
   { accessorKey: 'deliveryDate', header: '计划发货日期' },
   { id: 'nextStep', header: '下一步' },
-  { id: 'creator', header: '销售创建人' },
+  { id: 'creator', header: t('common.userDisplay.salesCreator') },
   { id: 'method', header: '配送方式' },
   { accessorKey: 'logisticsCompany', header: '物流公司' },
   { accessorKey: 'trackingNumber', header: '运单号' },
@@ -461,7 +462,7 @@ function getStatusText(status: string) {
             <template #customer-cell="{ row }">{{ row.original.customer?.name || row.original.customerName || row.original.customerId || '-' }}</template>
             <template #deliveryDate-cell="{ row }">{{ dash(row.original.deliveryDate) }}</template>
             <template #nextStep-cell>仓管核量并出库</template>
-            <template #creator-cell="{ row }">用户 #{{ row.original.shippedBy || '-' }}</template>
+            <template #creator-cell="{ row }">{{ userDisplayName(row.original.shippedByName) }}</template>
             <template #method-cell="{ row }">{{ deliveryMethodText(row.original.deliveryMethod) }}</template>
             <template #logisticsCompany-cell="{ row }">{{ dash(row.original.logisticsCompany) }}</template>
             <template #trackingNumber-cell="{ row }">{{ dash(row.original.trackingNumber) }}</template>
@@ -553,7 +554,7 @@ function getStatusText(status: string) {
             <div><dt>客户</dt><dd>{{ confirmingDelivery.customer?.name || confirmingDelivery.customerName || confirmingDelivery.customerId || '-' }}</dd></div>
             <div><dt>销售订单</dt><dd>{{ confirmingDelivery.orderNumber || confirmingDelivery.salesOrder?.orderNumber || confirmingDelivery.salesOrderId || '-' }}</dd></div>
             <div><dt>计划日期</dt><dd>{{ confirmingDelivery.deliveryDate || '-' }}</dd></div>
-            <div><dt>销售创建人</dt><dd>用户 #{{ confirmingDelivery.shippedBy || '-' }}</dd></div>
+            <div><dt>{{ t('common.userDisplay.salesCreator') }}</dt><dd>{{ userDisplayName(confirmingDelivery.shippedByName) }}</dd></div>
             <div><dt>配送方式</dt><dd>{{ deliveryMethodText(confirmingDelivery.deliveryMethod) }}</dd></div>
             <div><dt>物流公司</dt><dd>{{ confirmingDelivery.logisticsCompany || '-' }}</dd></div>
             <div><dt>运单号</dt><dd>{{ confirmingDelivery.trackingNumber || '-' }}</dd></div>

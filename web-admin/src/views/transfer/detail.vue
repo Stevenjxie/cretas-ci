@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -22,6 +24,7 @@ import {
   type TransferDetailItemRow,
 } from './transferCreate';
 
+const { t } = useT();
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -579,8 +582,8 @@ async function submitDecide() {
           <el-descriptions-item label="调拨日期">{{ transfer.transferDate }}</el-descriptions-item>
           <el-descriptions-item label="预计到达">{{ transfer.expectedArrivalDate || '-' }}</el-descriptions-item>
           <!-- fool-proof-design Rule 2: 后端 getTransferById 已解析 requestedByName/approvedByName (userId→姓名). -->
-          <el-descriptions-item label="申请人">{{ transfer.requestedByName || transfer.requestedBy || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="审批人">{{ transfer.approvedByName || transfer.approvedBy || '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.requester')">{{ userDisplayName(transfer.requestedByName) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('common.userDisplay.approver')">{{ transfer.approvedBy == null && !transfer.approvedByName ? '-' : userDisplayName(transfer.approvedByName) }}</el-descriptions-item>
           <el-descriptions-item label="备注" :span="3">{{ transfer.remark || '-' }}</el-descriptions-item>
         </el-descriptions>
 

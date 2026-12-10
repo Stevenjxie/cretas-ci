@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * 财务侧的「订单速览」只读抽屉。
  *
@@ -16,6 +17,7 @@
  *    正是因为那个页面有十几个写操作按钮, 逐个挡漏一个就是权限漏洞。
  *    ▎**能力不是靠挡出来的, 是靠一开始就不给。**
  */
+import { userDisplayName } from '@/utils/userDisplayName';
 import { ref, watch, computed } from 'vue';
 import { get } from '@/api/request';
 import { useAuthStore } from '@/store/modules/auth';
@@ -157,6 +159,8 @@ function lineUnitPriceLabel(row: Record<string, unknown>): string {
 }
 
 /** 头部信息: 含税领先、未税殿后 (owner 裁定); 状态走中文枚举。 */
+const { t } = useT();
+
 const descItems = computed<Array<{ label: string; value: string }>>(() => {
   const o = order.value;
   if (!o) return [];
@@ -166,6 +170,7 @@ const descItems = computed<Array<{ label: string; value: string }>>(() => {
     { label: props.kind === 'purchase' ? '供应商' : '客户', value: text(o.customerName ?? o.supplierName) },
     { label: '状态', value: enumLabel(o.status, statusLabels, '-') },
     { label: '下单日期', value: text(o.orderDate) },
+    ...(props.kind === 'purchase' ? [{ label: t('common.userDisplay.creator'), value: userDisplayName(o.createdByName) }] : []),
     { label: '含税总额', value: moneyIfKnown(taxInclusiveTotal.value) },
     { label: '税率', value: formatAuthoritativeTaxRate(lineTaxRates.value) },
     { label: '未税总额', value: money(o.totalAmount) },
