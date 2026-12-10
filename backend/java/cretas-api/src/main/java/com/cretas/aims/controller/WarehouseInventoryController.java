@@ -13,6 +13,7 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.FactoryService;
 import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.inventory.WarehouseDocumentQuery;
 import com.cretas.aims.utils.FactoryAccessValidator;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -67,6 +68,7 @@ public class WarehouseInventoryController {
     private final FactoryWarehouseRepository factoryWarehouseRepository;
     private final MaterialBatchMapper materialBatchMapper;
     private final MaterialBatchService materialBatchService;
+    private final WarehouseDocumentQuery warehouseDocuments;
 
     /**
      * 分仓库存查询 — 返回指定 factory × warehouse 的 material + finished-goods 批次。
@@ -206,6 +208,8 @@ public class WarehouseInventoryController {
         data.put("warehouseType", warehouse.getType() != null ? warehouse.getType().name() : null);
         data.put("materials", materials);
         data.put("products", products);
+        data.put("finishedGoodsInboundDates", products.isEmpty() ? Map.of()
+                : warehouseDocuments.inboundDates(effectiveFactoryId, warehouseId));
         data.put("materialCount", materials.size());
         data.put("productCount", products.size());
 

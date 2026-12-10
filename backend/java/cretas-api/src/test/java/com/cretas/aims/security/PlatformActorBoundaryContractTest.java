@@ -77,7 +77,8 @@ class PlatformActorBoundaryContractTest {
                 .thenThrow(new ResourceNotFoundException("组织不存在，ID: PLATFORM"));
         var inventory = new WarehouseInventoryController(new FactoryAccessValidator(users), factoryService,
                 mock(MaterialBatchRepository.class), mock(FinishedGoodsBatchRepository.class), warehouseRepo,
-                mock(MaterialBatchMapper.class), mock(MaterialBatchService.class));
+                mock(MaterialBatchMapper.class), mock(MaterialBatchService.class),
+                mock(com.cretas.aims.service.inventory.WarehouseDocumentQuery.class));
         mvc = MockMvcBuilders.standaloneSetup(controller, inventory).setControllerAdvice(new GlobalExceptionHandler())
                 .addInterceptors(interceptor, new PermissionInterceptor(permissionService, users,
                         new com.fasterxml.jackson.databind.ObjectMapper())).build();

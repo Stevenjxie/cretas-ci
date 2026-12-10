@@ -33,6 +33,7 @@ import { resolveInventoryQueryTab, type InventoryQueryTab } from '../inventoryQu
 
 // A lazy tab must also defer the child module and its chart dependencies.
 const FinishedGoodsInventory = defineAsyncComponent(() => import('@/views/sales/finished-goods/list.vue'));
+const WarehouseDocuments = defineAsyncComponent(() => import('./WarehouseDocuments.vue'));
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -79,6 +80,9 @@ function syncQuery(name: string | number) {
       <CompatTabPane v-if="showFinishedGoods" :label="t('warehouse.inventory_query_index.label_ddd5c23f7b9e')" name="finished-goods" lazy>
         <FinishedGoodsInventory />
       </CompatTabPane>
+      <CompatTabPane label="单据查询" name="documents" lazy>
+        <WarehouseDocuments />
+      </CompatTabPane>
     </CompatTabs>
   </div>
 </template>
@@ -90,5 +94,25 @@ function syncQuery(name: string | number) {
 
 .hub-tabs :deep([data-slot="list"]) {
   margin-bottom: 12px;
+}
+
+@media (max-width: 600px) {
+  .hub-tabs :deep([data-slot="list"]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .hub-tabs :deep([data-slot="trigger"]) {
+    justify-content: center;
+    border-bottom: 2px solid transparent;
+  }
+
+  .hub-tabs :deep([data-slot="trigger"][data-state="active"]) {
+    border-bottom-color: var(--ui-primary);
+  }
+
+  .hub-tabs :deep([data-slot="indicator"]) {
+    display: none;
+  }
 }
 </style>
