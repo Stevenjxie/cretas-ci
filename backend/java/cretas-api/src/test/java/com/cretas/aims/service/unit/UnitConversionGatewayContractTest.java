@@ -97,7 +97,9 @@ class UnitConversionGatewayContractTest {
         assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
                 BigDecimal.ONE, "", "", null));
         assertNull(com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
-                BigDecimal.ONE, "unknown", "unknown", null));
+                BigDecimal.ONE, "unknown", "other", null));
+        assertEquals(BigDecimal.ONE, com.cretas.aims.service.inventory.FgQuantityUnitConverter.convert(
+                BigDecimal.ONE, " CUSTOM-UNIT ", "custom-unit", null));
     }
 
     @Test void feedAndRestockEntriesUseRecordedMassAndRejectUnknown() {

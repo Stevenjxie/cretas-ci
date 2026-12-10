@@ -100,7 +100,7 @@ class FeedTenantIsolationContractTest {
                 "batch", BigDecimal.ONE, "kg")).hasMessageContaining("未配置").hasMessageContaining("batch");
         row.setUnit("unknown");
         assertThatThrownBy(() -> service.consumeForFeedStrict("A", IntermediateOwnershipGuard.Owner.COMPANY,
-                "batch", BigDecimal.ONE, "unknown")).hasMessageContaining("未配置");
+                "batch", BigDecimal.ONE, "other")).hasMessageContaining("未配置");
         assertThat(row.getProducedQuantity()).isEqualByComparingTo("50");
         verify(finished, never()).save(any());
     }

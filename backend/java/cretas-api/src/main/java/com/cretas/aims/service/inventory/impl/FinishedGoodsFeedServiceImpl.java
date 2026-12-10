@@ -18,6 +18,7 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
 import com.cretas.aims.repository.inventory.InternalTransferRepository;
 import com.cretas.aims.service.inventory.FeedUnitConverter;
+import com.cretas.aims.service.unit.UnitConversionGateway;
 import com.cretas.aims.service.inventory.FinishedGoodsFeedService;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard.Owner;
@@ -161,15 +162,11 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         // Convert the declared input unit before deducting in the batch's native unit.
         String fgUnit = fg.getUnit();
         boolean countUnit = FeedUnitConverter.isCountUnit(fgUnit);
-        BigDecimal deductQty;
-        if (countUnit) {
-            BigDecimal inputKg = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
-                    qty, feedUnit, "kg", null);
+        BigDecimal deductQty = UnitConversionGateway.convertWithRecordedGrams(qty, feedUnit, fgUnit, null);
+        if (deductQty == null && countUnit) {
+            BigDecimal inputKg = UnitConversionGateway.convertWithRecordedGrams(qty, feedUnit, "kg", null);
             deductQty = FeedUnitConverter.feedKgToSourceUnit(inputKg, fgUnit,
                     resolveGramsPerUnit(factoryId, fg.getProductTypeId(), fgUnit));
-        } else {
-            deductQty = com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
-                    qty, feedUnit, fgUnit, null);
         }
         deductQty = stockPrecision(deductQty);
         if (deductQty == null) {

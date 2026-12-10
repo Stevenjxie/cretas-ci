@@ -411,8 +411,8 @@ class FinishedGoodsFeedServiceTest {
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-CUSTOM"))
                 .thenReturn(Optional.of(stock));
 
-        BigDecimal drawn = service.consumeForFeedStrict(
-                FACTORY, Owner.COMPANY, "FG-CUSTOM", new BigDecimal("2"), "盒(500g)");
+        BigDecimal drawn = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> service.consumeForFeedStrict(
+                FACTORY, Owner.COMPANY, "FG-CUSTOM", new BigDecimal("2"), "盒(500g)"));
 
         assertThat(drawn).isEqualByComparingTo("2");
         assertThat(stock.getProducedQuantity()).isEqualByComparingTo("48");
