@@ -324,6 +324,52 @@ async def test_platform_dashboard_can_still_get_customer_gold_facts_over_the_exi
     assert "amountsHidden" not in response.text and policy.calls == 0
 
 
+async def test_platform_customer_dashboard_gold_amounts_are_scoped_and_cache_separated(entry):
+    client, policy, monkeypatch = entry
+    rows = {}
+
+    class Cache:
+        async def get(self, factory, key):
+            return copy.deepcopy(rows.get((factory, key)))
+
+        async def put(self, factory, key, value):
+            rows[(factory, key)] = copy.deepcopy(value)
+
+    async def finance_summary(*_args, **_kwargs):
+        return {"total_revenue": 7833.47, "avg_bill_value": 9.67, "bill_count": 810, "store_count": 3,
+                "top_stores": [{"store_name": "Fixture store", "revenue": 2612.15}]}
+
+    monkeypatch.setattr(gold_reads, "_get_cache", lambda _pool: Cache())
+    monkeypatch.setattr(gold_reads, "finance_summary", finance_summary)
+    monkeypatch.setattr(gold_reads, "daily_trend", finance_summary)
+    monkeypatch.setattr(gold_reads, "top_products", finance_summary)
+    _, path, dates = GOLD_ROUTES[0]
+    ordinary = {**SERVICE, "X-User-Role": "super_admin"}
+    dashboard = {**ordinary, "X-SmartBI-Platform-Dashboard": "true"}
+    for auth, visible in ((ordinary, False), (dashboard, True), (ordinary, False), (dashboard, True)):
+        response = await client.get(path, params=dates, headers=auth)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["bill_count"] == 810 and data["store_count"] == 3
+        assert data["total_revenue"] == (7833.47 if visible else None)
+        assert data["avg_bill_value"] == (9.67 if visible else None)
+        assert data["top_stores"][0]["revenue"] == (2612.15 if visible else None)
+    assert len(rows) == 2
+
+    for endpoint in ("daily-trend", "top-products"):
+        response = await client.get(f"/api/smartbi/gold/{endpoint}", params=dates, headers=dashboard)
+        assert response.status_code == 200 and response.json()["total_revenue"] == 7833.47
+
+    response = await client.get(path, params=dates, headers={
+        **headers(role=ROLE), "X-SmartBI-Platform-Dashboard": "true",
+    })
+    assert response.status_code == 200 and response.json()["amountsHidden"] is True
+    response = await client.get(path, params=dates, headers={**dashboard, "X-User-Id": "42", "X-User-Role": ROLE})
+    assert response.status_code == 200 and response.json()["amountsHidden"] is True
+    response = await client.get("/api/smartbi/gold/kpi-summary", params=dates, headers=dashboard)
+    assert response.status_code == 200 and response.json()["amountsHidden"] is True
+
+
 async def call(client, route, **extra):
     method, path, args = route
     kwargs = {"json": args} if method == "POST" else {"params": args}
