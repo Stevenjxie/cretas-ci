@@ -27,6 +27,10 @@ import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.service.TraceabilityService;
+import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
+import com.cretas.aims.service.factory.WarehouseResolver;
+import com.cretas.aims.service.inventory.TransferService;
 import com.cretas.aims.service.DisposalRecordService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.finance.AccountingPeriodService;
@@ -35,6 +39,7 @@ import com.cretas.aims.service.finance.DisposalCostAccountingService;
 import com.cretas.aims.service.voucher.VoucherService;
 import com.cretas.aims.service.impl.LinkArrayServiceImpl;
 import com.cretas.aims.service.inventory.impl.ReturnOrderServiceImpl;
+import com.cretas.aims.service.inventory.impl.TransferServiceImpl;
 import com.cretas.aims.service.inventory.impl.FinishedGoodsFeedServiceImpl;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
@@ -101,7 +106,8 @@ import static org.mockito.Mockito.when;
         QualityDispositionInventoryService.class, FinishedGoodsRecallGuard.class,
         com.cretas.aims.service.quality.release.QcReleaseService.class,
         FinishedGoodsFeedServiceImpl.class, IntermediateOwnershipGuard.class,
-        DisposalRecordService.class, DisposalCostAccountingService.class, QualityDispositionDecisionGuard.class})
+        DisposalRecordService.class, DisposalCostAccountingService.class, QualityDispositionDecisionGuard.class,
+        TransferServiceImpl.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class FactoryRecallLineageWritePostgresContractTest {
     private static final String FACTORY = "QA-RECALL-WRITE";
@@ -118,6 +124,10 @@ class FactoryRecallLineageWritePostgresContractTest {
     @MockBean private VoucherService vouchers;
     @MockBean private ProductFamilyResolver productFamilies;
     @MockBean private PermissionService permissions;
+    @MockBean private MaterialBatchService materialBatches;
+    @MockBean private InventoryLowStockEventPublisher lowStockEvents;
+    @MockBean private WarehouseResolver warehouseResolver;
+    @Autowired private TransferService transfers;
     @Autowired private FactoryRecallService recall;
     @Autowired private FactoryRecallFollowUpService followUp;
     @Autowired private QualityDispositionInventoryService disposition;
@@ -598,13 +608,100 @@ class FactoryRecallLineageWritePostgresContractTest {
                     WHERE factory_id = ? AND id = 'qa-b331-late-peer'
                     """, SHIPPED_AT.plusDays(1), FACTORY)).isEqualTo(1);
             boolean possiblePeer = finishedGoods.recallTransferHasPossiblePeer(FACTORY, f.sku(), f.first(), f.second(),
-                    "QA-WH-1", SHIPPED_AT);
+                    SHIPPED_AT);
             System.out.println("B331_TIME_GATE_OBS updatedAfterDispatch=true possiblePeer=" + possiblePeer);
             assertThat(possiblePeer).isTrue();
             return null;
         });
         assertThrows(BusinessException.class, () -> recall.create(FACTORY, f.batchId(), "QA-B331-LATE", 7L));
         assertThat(stockStatus(f.second())).isEqualTo("AVAILABLE");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"partial,1", "full,2", "mixed,3"})
+    void previewDistinguishesExactPartialMoveFromMixedSameNumberMove(String scenario, int quantity) {
+        boolean mixed = quantity == 3;
+        String prefix = "B331-" + scenario;
+        String sku = "SKU-" + prefix;
+        long productionId = tx(() -> {
+            var production = production(prefix, sku, "盒");
+            var source = stock(prefix + "-source", prefix, FACTORY, sku, "盒", "0");
+            source.setProducedQuantity(new BigDecimal("2"));
+            var peer = stock(prefix + "-peer", prefix + "-OTHER", FACTORY, sku, "盒", "0");
+            peer.setProducedQuantity(new BigDecimal("2"));
+            var doc = new InternalTransfer();
+            doc.setId(prefix);
+            doc.setTransferNumber(prefix);
+            doc.setSourceFactoryId(FACTORY);
+            doc.setTargetFactoryId(FACTORY);
+            doc.setSourceWarehouseId("QA-WH-1");
+            doc.setTargetWarehouseId("QA-WH-2");
+            doc.setTransferDate(LocalDate.now());
+            doc.setTransferType(TransferType.WAREHOUSE_TO_WAREHOUSE);
+            doc.setStatus(TransferStatus.APPROVED);
+            em.persist(doc);
+            var line = new InternalTransferItem();
+            line.setTransferId(prefix);
+            line.setItemType(TransferItemType.FINISHED_GOODS);
+            line.setProductTypeId(sku);
+            line.setSourceBatchId(source.getId());
+            line.setQuantity(BigDecimal.valueOf(quantity));
+            line.setUnit("盒");
+            em.persist(line);
+            return production.getId();
+        });
+        assertThat(recall.preview(FACTORY, productionId).getScopeIncomplete()).isFalse();
+        assertThat(transfers.confirmTransfer(FACTORY, prefix, 7L).getStatus()).isEqualTo(TransferStatus.CONFIRMED);
+        String childId = jdbc.queryForObject("SELECT target_batch_id FROM internal_transfer_items WHERE transfer_id = ?",
+                String.class, prefix);
+        assertThat(childId).isNotBlank();
+        if (mixed) {
+            tx(() -> {
+                var child = em.find(FinishedGoodsBatch.class, childId);
+                child.setShippedQuantity(BigDecimal.ONE);
+                var order = orderLine(prefix, sku, "盒");
+                shipmentLine(delivery(prefix + "-sale", order, "SHIPMENT"), order,
+                        childId, child.getBatchNumber(), "盒", "1");
+                return null;
+            });
+        }
+
+        var preview = recall.preview(FACTORY, productionId);
+        assertThat(preview.getTrace().transfer().linkedDocuments()).isEqualTo(1);
+        if (mixed) {
+            assertThat(preview.getTrace().status()).isEqualTo(FactoryRecallDTO.MatchStatus.PARTIAL);
+            assertThat(preview.getScopeIncomplete()).isTrue();
+            assertThat(preview.getTrace().transfer().unresolvedDocuments()).isEqualTo(1);
+            assertThat(preview.getScopedBatches()).extracting(FactoryRecallDTO.ScopedBatch::id)
+                    .containsExactly(prefix + "-source");
+            assertThat(conflict(() -> recall.create(FACTORY, productionId, "混批待核对", 7L)))
+                    .isEqualTo("RECALL_SHIPMENT_EVIDENCE_REQUIRED");
+        } else {
+            assertThat(preview.getTrace().status()).isEqualTo(FactoryRecallDTO.MatchStatus.MATCHED);
+            assertThat(preview.getScopeIncomplete()).isFalse();
+            assertThat(preview.getTraceWarning()).isNull();
+            assertThat(preview.getTrace().transfer().unresolvedDocuments()).isZero();
+            assertThat(preview.getScopedBatches()).extracting(FactoryRecallDTO.ScopedBatch::id)
+                    .containsExactlyInAnyOrder(prefix + "-source", childId);
+            assertThat(preview.getTrace().finishedBatches()).allSatisfy(row -> {
+                int expected = row.id().equals(childId) ? quantity : 2 - quantity;
+                assertThat(row.remainingInventory()).isEqualByComparingTo(BigDecimal.valueOf(expected));
+                assertThat(row.shipmentCoverage()).isEqualTo(FactoryRecallDTO.ShipmentCoverage.COMPLETE);
+            }).anySatisfy(row -> {
+                assertThat(row.id()).isEqualTo(childId);
+                assertThat(row.basis()).isEqualTo(FactoryRecallDTO.MatchBasis.TRANSFER_CHILD);
+            });
+
+            // Historical confirmed documents can have a source but no surviving destination detail.
+            assertThat(jdbc.update("UPDATE internal_transfer_items SET target_batch_id = NULL WHERE transfer_id = ?",
+                    prefix)).isEqualTo(1);
+            var missingTarget = recall.preview(FACTORY, productionId);
+            assertThat(missingTarget.getTrace().status()).isEqualTo(FactoryRecallDTO.MatchStatus.PARTIAL);
+            assertThat(missingTarget.getScopeIncomplete()).isTrue();
+            assertThat(missingTarget.getTrace().transfer().unresolvedDocuments()).isEqualTo(1);
+            assertThat(missingTarget.getScopedBatches()).extracting(FactoryRecallDTO.ScopedBatch::id)
+                    .containsExactly(prefix + "-source");
+        }
     }
 
     @Test
