@@ -355,6 +355,16 @@ public class DigitalCrewService {
                                 + "没法判断谁有权确认，所以不交办。没有执行任何写操作。请管理员检查这项意图的写权限登记。",
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
+            if ("clerk".equals(memberKey) && !executionGate.supportsWritePreview(intent)) {
+                String page = switch (resp.getIntentCode()) {
+                    case "SALES_NEED_CONVERT" -> "销售管理 › 客户需求";
+                    default -> "procurement".equals(module) ? "采购员工作台" : "销售老板工作台";
+                };
+                return new AskView("REFUSED", memberKey, "PREVIEW_UNSUPPORTED",
+                        "这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）数字文员目前不能代办，"
+                                + "请到「" + page + "」操作。",
+                        resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
+            }
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);
             String who = deniedWrite ? "你没有这项写权限，" : "";
             return new AskView("DELEGATED", memberKey, resp.getStatus(),
@@ -484,7 +494,8 @@ public class DigitalCrewService {
         // 作废时看到的那张 (null = 没有): 落库时库里还得是它, 否则说明别人在我等预览的这段时间里预览过了
         Long expectedOld = retirePreviousToken(factoryId, w);
         IntentExecuteRequest req = IntentExecuteRequest.builder()
-                .userInput(w.getUserInput()).intentCode(w.getIntentCode()).build();
+                .userInput(w.getUserInput()).intentCode(w.getIntentCode())
+                .digitalCrewDelegationPreview(true).build();
         IntentExecuteResponse resp = intents.preview(factoryId, req, actor.id(), actor.role());
         if (resp == null) throw new BusinessException(502, "没有收到预览，没有执行任何写操作，请重试");
         IntentExecuteResponse.ConfirmableAction action = resp.getConfirmableAction();
