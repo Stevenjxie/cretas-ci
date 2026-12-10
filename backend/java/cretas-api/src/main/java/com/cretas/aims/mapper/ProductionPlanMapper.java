@@ -315,7 +315,8 @@ public class ProductionPlanMapper {
     /**
      * 更新实体
      */
-    public void updateEntity(ProductionPlan plan, CreateProductionPlanRequest request, boolean updateOwnershipSnapshot) {
+    public void updateEntity(ProductionPlan plan, CreateProductionPlanRequest request,
+                             boolean updateSource, boolean updateOwnershipSnapshot) {
         if (request.getProductTypeId() != null) {
             plan.setProductTypeId(request.getProductTypeId());
         }
@@ -374,25 +375,24 @@ public class ProductionPlanMapper {
             plan.setAssignedSupervisorId(request.getAssignedSupervisorId());
         }
         // 更新调度员模块扩展字段
-        if (request.getSourceType() != null) {
+        if (updateSource) {
             plan.setSourceType(request.getSourceType());
-        }
-        if (request.getSourceOrderItemId() != null
-                || (request.getSourceOrderId() != null && !request.getSourceOrderId().equals(plan.getSourceOrderId()))) {
-            plan.setSourceOrderItemId(request.getSourceOrderItemId());
-        }
-        if (request.getSourceOrderId() != null) {
-            plan.setSourceOrderId(request.getSourceOrderId());
+            if (request.getSourceOrderItemId() != null
+                    || (request.getSourceOrderId() != null && !request.getSourceOrderId().equals(plan.getSourceOrderId()))) {
+                plan.setSourceOrderItemId(request.getSourceOrderItemId());
+            }
+            if (request.getSourceOrderId() != null) {
+                plan.setSourceOrderId(request.getSourceOrderId());
+            }
+            if (request.getSourceOrderIds() != null) {
+                plan.setSourceOrderIds(new java.util.ArrayList<>(request.getSourceOrderIds()));
+            }
         }
         if (updateOwnershipSnapshot) {
             plan.setCustomerId(request.getCustomerId());
             plan.setProcessingMode(request.getProcessingMode());
             plan.setMaterialSupplyMode(request.getMaterialSupplyMode());
             plan.setOutputOwnership(request.getOutputOwnership());
-        }
-        // SP5 多 SO 合并: 显式传非空列表时才覆盖 (null = 保留原值; 空列表 = 清空)
-        if (request.getSourceOrderIds() != null) {
-            plan.setSourceOrderIds(new java.util.ArrayList<>(request.getSourceOrderIds()));
         }
         // raw-centric 多成品: 显式传值才覆盖 (null = 保留原值)
         if (request.getTargetFinishedGoodIds() != null) {

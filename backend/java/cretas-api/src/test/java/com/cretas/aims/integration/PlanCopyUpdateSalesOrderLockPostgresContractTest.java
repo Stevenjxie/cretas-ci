@@ -1,5 +1,6 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.controller.ProductionPlanController;
 import com.cretas.aims.dto.production.CreateProductionPlanRequest;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
@@ -13,11 +14,13 @@ import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.mapper.ProductionPlanMapper;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.SchedulingService;
@@ -39,6 +42,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -50,9 +55,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -75,6 +83,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * B188 真 PostgreSQL + 真 Hibernate + 真事务: 复制计划 / 改计划要等销售单行锁, 锁后看库里的真值。
@@ -185,6 +196,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
     @MockBean com.cretas.aims.service.scheduling.core.SchedulingAIService schedulingAIService;
     @MockBean FactoryDisciplinePolicy disciplinePolicy;
     @MockBean PermissionService permissionService;
+    @MockBean BusinessRowScope businessRowScope;
     @MockBean com.cretas.aims.service.shortage.ShortageCaseActionService shortageCaseActionService;
     @Autowired UserRepository userRepository;
 
@@ -216,6 +228,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         product.setUnit("袋");
         productTypes.saveAndFlush(product);
         when(disciplinePolicy.cancelApprovedSalesOrderAllowed(F)).thenReturn(true);
+        when(businessRowScope.creatorIds(F)).thenReturn(List.of(BOSS));
         jdbc.update("INSERT INTO users (id, factory_id, username, password_hash, is_active, created_at, updated_at) "
                 + "VALUES (?, ?, 'b188_pg_boss', 'unused', true, now(), now()) ON CONFLICT (id) DO NOTHING", BOSS, F);
         assertThat(userRepository.findByIdAndFactoryId(BOSS, F)).as("boss row visible to the real repository").isPresent();
@@ -266,8 +279,11 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
             p.setPlanSourceType("NORMAL");
             p.setSourceType(sourceType);
             p.setSourceOrderId(soId);
-            p.setSourceOrderIds(new java.util.ArrayList<>(List.of(soId)));
-            p.setCustomerId("C-1");
+            p.setSourceOrderIds(soId == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(List.of(soId)));
+            p.setCustomerId(soId == null ? null : "C-1");
+            if (soId == null) {
+                p.setOutputOwnership(InventoryOwnership.COMPANY_OWNED);
+            }
             p.setIsLocked(false);
             return plans.save(p).getId();
         });
@@ -408,7 +424,7 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
 
     @Test
     void updateWaitsForTheLockOfTheOrderThePlanAlreadyHangsOn() throws Exception {
-        // 改挂: 请求里只有新单, 旧单只在计划上 —— 旧单那把锁也必须等
+        // 请求换单时，仍要等旧单的锁，锁后按当前计划的快照拒绝。
         String oldSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
         String newSo = order(F, SalesOrderStatus.FINANCE_APPROVED);
         String plan = plan(PlanSourceType.MANUAL, oldSo);
@@ -425,9 +441,10 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         holder.get(10, TimeUnit.SECONDS);
         Object result = updater.get(20, TimeUnit.SECONDS);
 
-        assertThat(result).as("对方提交后改挂成功").isNotInstanceOf(Throwable.class);
-        assertThat(planPrimaryOrder(plan)).isEqualTo(newSo);
-        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+        assertThat(result).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_OWNERSHIP_SNAPSHOT_LOCKED"));
+        assertThat(planPrimaryOrder(plan)).isEqualTo(oldSo);
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
     }
 
     @Test
@@ -630,18 +647,19 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
     }
 
     @Test
-    void replacingOnlyThePrimaryOrderWithTheSameCustomerAndContractSucceeds() {
+    void replacingThePrimaryOrderIsLockedEvenForTheSameCustomerAndContract() {
         String originalOrder = contractOrder("C-1");
         String replacementOrder = contractOrder("C-1");
         String plan = contractPlan(originalOrder);
-        planService.updateProductionPlan(F, plan, replacePrimaryOrder(replacementOrder));
-
-        assertThat(planPrimaryOrder(plan)).isEqualTo(replacementOrder);
-        assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+        assertThatThrownBy(() -> planService.updateProductionPlan(F, plan, replacePrimaryOrder(replacementOrder)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_OWNERSHIP_SNAPSHOT_LOCKED"));
+        assertThat(planPrimaryOrder(plan)).isEqualTo(originalOrder);
+        assertThat(planQuantity(plan)).isEqualByComparingTo("100");
     }
 
     @Test
-    void unusedPlanPersistsAllFourOwnershipFieldsAsThePrimaryOrderChanges() {
+    void unusedLinkedPlanPreservesAllFourOwnershipFieldsWhenAnotherCustomerIsRequested() {
         String originalOrder = contractOrder("C-1");
         String replacementOrder = contractOrder("C-OTHER");
         tx.executeWithoutResult(status -> {
@@ -651,17 +669,129 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         });
         String plan = contractPlan(originalOrder);
 
-        planService.updateProductionPlan(F, plan, replacePrimaryOrder(replacementOrder));
+        assertThatThrownBy(() -> planService.updateProductionPlan(F, plan, replacePrimaryOrder(replacementOrder)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_OWNERSHIP_SNAPSHOT_LOCKED"));
 
         assertThat(jdbc.queryForMap("""
                 select source_order_id, customer_id, processing_mode, material_supply_mode, output_ownership
                 from production_plans where id = ?
                 """, plan))
-                .containsEntry("source_order_id", replacementOrder)
-                .containsEntry("customer_id", "C-OTHER")
-                .containsEntry("processing_mode", "TOLL_PROCESSING")
-                .containsEntry("material_supply_mode", "CUSTOMER_SUPPLIED")
-                .containsEntry("output_ownership", "CUSTOMER_OWNED");
+                .containsEntry("source_order_id", originalOrder)
+                .containsEntry("customer_id", "C-1")
+                .containsEntry("processing_mode", "STANDARD_SALE")
+                .containsEntry("material_supply_mode", "FACTORY_SUPPLIED")
+                .containsEntry("output_ownership", "COMPANY_OWNED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unused", "started", "bound"})
+    void linkedTollPlanCannotBecomeManualThroughPut(String state) throws Exception {
+        String plan = tollPlan();
+        if ("started".equals(state)) {
+            assertThat(jdbc.update("update production_plans set status = 'IN_PROGRESS', start_time = now() where id = ?",
+                    plan)).isEqualTo(1);
+        }
+        if ("bound".equals(state)) {
+            String batch = "B659-" + plan;
+            assertThat(jdbc.update("""
+                    insert into material_batches (id, factory_id, batch_number, inbound_date, warehouse_id, version,
+                        receipt_quantity, quantity_unit, used_quantity, reserved_quantity, status, ownership, created_by,
+                        created_at, updated_at)
+                    values (?, ?, ?, current_date, 'W-B659', 0, 1, 'kg', 0, 1, 'AVAILABLE', 'CUSTOMER_OWNED', ?, now(), now())
+                    """, batch, F, batch, BOSS)).isEqualTo(1);
+            assertThat(jdbc.update("""
+                    insert into production_plan_batch_usages (id, production_plan_id, material_batch_id, planned_quantity,
+                        created_at, updated_at)
+                    values (?, ?, ?, 1, now(), now())
+                    """, batch, plan, batch)).isEqualTo(1);
+        }
+        assertPutLocked(plan, ", \"sourceType\": \"MANUAL\"");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PlanSourceType.class, names = {"MANUAL", "SAFETY_STOCK"})
+    void anExistingStockPlanCannotTakeAnotherCustomersTollOrderThroughPut(PlanSourceType source) throws Exception {
+        String plan = plan(source, null);
+        String order = tollOrder("C-OTHER");
+        assertPutLocked(plan, ", \"sourceType\": \"CUSTOMER_ORDER\", \"sourceOrderId\": \"" + order + "\"");
+        assertPutLocked(plan, ", \"sourceOrderId\": \"" + order + "\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "\"customerId\": null",
+            "\"processingMode\": \"STANDARD_SALE\"",
+            "\"materialSupplyMode\": \"FACTORY_SUPPLIED\"",
+            "\"outputOwnership\": \"COMPANY_OWNED\""
+    })
+    void eachMismatchedSnapshotFieldIsRejectedThroughPut(String field) throws Exception {
+        assertPutLocked(tollPlan(), ", " + field);
+    }
+
+    @Test
+    void ordinaryPutUpdatesDateQuantityAndNotesWhileKeepingTheLinkedSnapshot() throws Exception {
+        String plan = tollPlan();
+        String order = planPrimaryOrder(plan);
+
+        putPlan(plan, ", \"notes\": \"排产日期调整\"")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sourceOrderId").value(order));
+
+        ProductionPlan persisted = plans.findById(plan).orElseThrow();
+        assertThat(persisted.getPlannedDate()).isEqualTo(LocalDate.of(2026, 12, 16));
+        assertThat(persisted.getPlannedQuantity()).isEqualByComparingTo("150");
+        assertThat(persisted.getNotes()).isEqualTo("排产日期调整");
+        assertThat(persisted.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
+        assertThat(persisted.getSourceOrderId()).isEqualTo(order);
+        assertThat(persisted.getSourceOrderIds()).containsExactly(order);
+        assertThat(persisted.getCustomerId()).isEqualTo("C-1");
+        assertThat(persisted.getProcessingMode()).isEqualTo(SalesProcessingMode.TOLL_PROCESSING);
+        assertThat(persisted.getMaterialSupplyMode()).isEqualTo(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        assertThat(persisted.getOutputOwnership()).isEqualTo(InventoryOwnership.CUSTOMER_OWNED);
+    }
+
+    private String tollOrder(String customer) {
+        String order = contractOrder(customer);
+        tx.executeWithoutResult(status -> {
+            SalesOrder persisted = salesOrders.findById(order).orElseThrow();
+            persisted.setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
+            persisted.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        });
+        return order;
+    }
+
+    private String tollPlan() {
+        String plan = contractPlan(tollOrder("C-1"));
+        assertThat(jdbc.update("""
+                update production_plans set processing_mode = 'TOLL_PROCESSING',
+                    material_supply_mode = 'CUSTOMER_SUPPLIED', output_ownership = 'CUSTOMER_OWNED'
+                where id = ?
+                """, plan)).isEqualTo(1);
+        return plan;
+    }
+
+    private ResultActions putPlan(String plan, String additionalFields) throws Exception {
+        var controller = new ProductionPlanController(planService, null, plans, null, null, null,
+                salesOrders, null, null, null, null, null);
+        return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(put("/api/mobile/{factoryId}/production-plans/{planId}", F, plan)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"productTypeId":"%s","plannedQuantity":150,"plannedDate":"2026-12-16"%s}
+                                """.formatted(PRODUCT_ID, additionalFields)));
+    }
+
+    private void assertPutLocked(String plan, String additionalFields) throws Exception {
+        String snapshotSql = "select to_jsonb(p)::text from production_plans p where id = ?";
+        String before = jdbc.queryForObject(snapshotSql, String.class, plan);
+        assertThat(before).isNotBlank();
+        putPlan(plan, additionalFields)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("PLAN_OWNERSHIP_SNAPSHOT_LOCKED"))
+                .andExpect(jsonPath("$.message").value("不能变更该计划的销售订单来源或归属。"))
+                .andExpect(jsonPath("$.actionHint").value("请取消本计划后按新来源重新创建生产计划。"));
+        assertThat(jdbc.queryForObject(snapshotSql, String.class, plan)).isEqualTo(before);
     }
 
     private CreateProductionPlanRequest replacePrimaryOrder(String orderId) {

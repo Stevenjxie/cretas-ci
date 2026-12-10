@@ -227,5 +227,5 @@ StreamFlywheelConfirmPostgresContractTest
 VoucherSalesApprovalGatePostgresContractTest
 ArPostingConcurrentCustomerPostgresContractTest
 PurchaseRequisitionResubmitConcurrencyPostgresContractTest
-# B188/B659: order locks, ownership snapshot write/readback and output guard.
+# B188/B659: order locks, linked ownership PUT conflicts and persisted snapshot readback.
 PlanCopyUpdateSalesOrderLockPostgresContractTest
