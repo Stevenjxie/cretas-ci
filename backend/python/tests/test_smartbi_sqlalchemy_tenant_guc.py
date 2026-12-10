@@ -117,27 +117,48 @@ def test_connection_py_wires_hook_into_main_engine_only():
 SECRET = "test-only-b655-tenant-guc-signing-key"
 
 
-def _bearer(factory):
+def _bearer(factory, **overrides):
     claims = {"userId": 7, "role": "factory_super_admin", "exp": int(time.time()) + 3600, "factoryId": factory}
+    claims.update(overrides)
     return {"Authorization": "Bearer " + jwt.encode(claims, SECRET, algorithm="HS256")}
 
 
-@pytest.fixture
-def probe_client():
+def _platform_bearer(**overrides):
+    claims = {"actorType": "PLATFORM_ADMIN", "role": "super_admin"}
+    claims.update(overrides)
+    return _bearer("PLATFORM", **claims)
+
+
+def _view_bearer(target, **overrides):
+    now = int(time.time())
+    claims = {"platformFactoryView": True, "viewReadOnly": True, "viewFactoryId": target, "iat": now, "exp": now + 600}
+    claims.update(overrides)
+    return _platform_bearer(**claims)
+
+
+def _probe_client(probe):
     from auth_middleware import JWTAuthMiddleware
 
     app = FastAPI()
+    from client_requirement import wizard_api
 
-    @app.get("/api/smartbi/b655-probe")
-    def probe():  # sync on purpose: runs in the threadpool like the DB routes
-        return {"reason": get_cross_tenant_reason(), "factory": tenant_ctx.get_factory_id()}
-
+    app.add_api_route("/api/smartbi/b655-probe", probe, methods=["GET", "POST"])
+    app.add_api_route("/api/smartbi/b655-probe/{factory_id}", probe, methods=["GET", "POST"],
+                      dependencies=wizard_api.router.dependencies)
     app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET, enabled=True)
     return TestClient(app)
 
 
+@pytest.fixture
+def probe_client():
+    def probe():  # sync on purpose: runs in the threadpool like the DB routes
+        return {"reason": get_cross_tenant_reason(), "factory": tenant_ctx.get_factory_id()}
+
+    return _probe_client(probe)
+
+
 def test_platform_jwt_runs_inside_logged_cross_tenant_scope(probe_client):
-    body = probe_client.get("/api/smartbi/b655-probe", headers=_bearer("PLATFORM")).json()
+    body = probe_client.get("/api/smartbi/b655-probe", headers=_platform_bearer()).json()
     assert body["factory"] == "PLATFORM"
     assert body["reason"] and "verified platform JWT request /api/smartbi/b655-probe" in body["reason"]
 
@@ -145,6 +166,27 @@ def test_platform_jwt_runs_inside_logged_cross_tenant_scope(probe_client):
 def test_factory_jwt_never_gets_cross_tenant_scope(probe_client):
     body = probe_client.get("/api/smartbi/b655-probe", headers=_bearer(FA)).json()
     assert body == {"reason": None, "factory": FA}
+
+
+@pytest.mark.parametrize("claims", [{"role": "platform_admin"}, {"actorType": "FACTORY_USER"}, {"actorType": "PLATFORM_ADMIN", "userId": 0}])
+def test_platform_claim_without_verified_actor_does_not_enter_scope(probe_client, claims):
+    body = probe_client.get("/api/smartbi/b655-probe", headers=_bearer("PLATFORM", **claims)).json()
+    assert body == {"reason": None, "factory": "PLATFORM"}
+
+
+def test_signed_factory_view_requires_an_authorized_named_route(probe_client):
+    path = "/api/smartbi/b655-probe"
+    assert probe_client.get(path, headers=_view_bearer(FB)).json() == {"reason": None, "factory": "PLATFORM"}
+    assert probe_client.get(f"{path}/{FB}", headers=_view_bearer(FB)).json() == {"reason": None, "factory": FB}
+
+
+@pytest.mark.parametrize(
+    ("method", "target", "claims"),
+    [("POST", FB, {}), ("GET", FB, {"viewReadOnly": False}), ("GET", FA, {}), ("GET", "PLATFORM", {})],
+)
+def test_invalid_or_write_factory_view_cannot_use_named_route(probe_client, method, target, claims):
+    response = probe_client.request(method, f"/api/smartbi/b655-probe/{FB}", headers=_view_bearer(target, **claims))
+    assert response.status_code == 403
 
 
 # --------------------------------------------------------------------------
@@ -259,6 +301,14 @@ def test_fake_rollback_on_same_connection_keeps_current_tenant(fake_pool):
         assert _set_calls(raw)[-2:] == [("execute", EXPECTED_SET_SQL, (FB,)), ("commit",)]
     finally:
         proxied.close()
+
+
+def test_fake_checkin_clears_previous_tenant(fake_pool):
+    pool, raw = fake_pool
+    with request_tenant(FA):
+        pool.connect().close()
+    assert raw.committed_guc == "__internal__"
+    assert _set_calls(raw)[-2:] == [("execute", EXPECTED_SET_SQL, ("__internal__",)), ("commit",)]
 
 
 # --------------------------------------------------------------------------
@@ -391,6 +441,68 @@ def test_pg_cross_tenant_scope_sees_all_rows_and_logs_reason(rls_table, caplog):
         assert guc == ""
         assert rows == [FA, FA, FB]
         assert any("b655 pg contract: platform list" in r.getMessage() for r in caplog.records)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+def test_pg_jwt_entry_point_controls_tenant_checkout(rls_table, monkeypatch):
+    from fastapi import HTTPException
+
+    url, table = rls_table
+    engine = _hooked_engine(url)
+    monkeypatch.setenv("INTERNAL_API_SECRET", "local-test-internal")
+
+    def probe():
+        try:
+            guc, _, rows = _read(engine, table)
+        except TenantContextMissingError as exc:
+            raise HTTPException(status_code=403, detail="tenant context required") from exc
+        return {"guc": guc, "rows": rows}
+
+    path = "/api/smartbi/b655-probe"
+    try:
+        with _probe_client(probe) as client:
+            assert client.get(path, headers=_bearer(FA)).json() == {"guc": FA, "rows": [FA, FA]}
+            assert client.get(path, headers=_platform_bearer()).json() == {"guc": "", "rows": [FA, FA, FB]}
+            assert client.get(f"{path}/{FB}", headers=_platform_bearer()).json() == {"guc": FB, "rows": [FB]}
+            assert client.get(f"{path}/{FB}", headers=_view_bearer(FB)).json() == {"guc": FB, "rows": [FB]}
+            assert client.get(path, headers=_view_bearer(FB)).status_code == 403
+            assert client.get(path, headers=_bearer("PLATFORM", role="platform_admin")).status_code == 403
+            assert client.post(path, headers=_view_bearer(FB)).status_code == 403
+            internal = {"X-Internal-Secret": "local-test-internal"}
+            assert client.get(path, headers=internal).status_code == 403
+            internal["X-Factory-Id"] = FB
+            assert client.get(path, headers=internal).json() == {"guc": FB, "rows": [FB]}
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+def test_pg_checkin_clears_previous_tenant_before_next_checkout(rls_table):
+    from sqlalchemy import event
+
+    url, table = rls_table
+    engine = _hooked_engine(url)
+    before_checkout = []
+
+    @event.listens_for(engine.pool, "checkout", insert=True)
+    def capture_previous_value(dbapi_connection, connection_record, connection_proxy):
+        with dbapi_connection.cursor() as cursor:
+            cursor.execute("SELECT pg_backend_pid(), current_setting('app.factory_id', true)")
+            before_checkout.append(cursor.fetchone())
+        dbapi_connection.rollback()
+
+    try:
+        with request_tenant(FA):
+            _, pid_a, rows_a = _read(engine, table)
+        with request_tenant("PLATFORM"), cross_tenant_scope("test platform list"):
+            _, pid_platform, rows_platform = _read(engine, table)
+        with request_tenant(FB):
+            _, pid_b, rows_b = _read(engine, table)
+        assert pid_a == pid_platform == pid_b
+        assert (rows_a, rows_platform, rows_b) == ([FA, FA], [FA, FA, FB], [FB])
+        assert before_checkout[1:] == [(pid_a, "__internal__"), (pid_a, "__internal__")]
     finally:
         engine.dispose()
 

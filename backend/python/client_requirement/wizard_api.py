@@ -10,13 +10,14 @@ from datetime import datetime
 from typing import List, Optional, Dict
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from common.tenant_identity import require_platform_or_own_factory
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from smartbi.database.connection import get_db
+from smartbi.tenant_ctx import is_real_factory, reset_factory_id, set_factory_id
 from .models import ClientRequirementCompany, ClientRequirementFeedback, Base
 from .ai_consultant import AIConsultant
 
@@ -26,7 +27,27 @@ logger = logging.getLogger(__name__)
 # (含联系人电话)、改任意公司的反馈、把调研公司绑到任意工厂 (再用内部密钥改那家工厂的字段可见性)、
 # 甚至匿名建厂。现在一律要登录; 只有平台角色能做管理动作, 带 factory_id 的查询还允许该厂本身。
 # (公开问卷页调用的 /api/public/client-requirement 在统一服务里本就未挂载。)
-router = APIRouter(dependencies=[Depends(require_platform_or_own_factory)])
+async def _wizard_db_scope(request: Request):
+    factory_id = request.path_params.get("factory_id")
+    if getattr(request.state, "platform_view_marker", False) and (
+        not factory_id
+        or factory_id != getattr(request.state, "verified_platform_view_target", None)
+        or request.method != "GET"
+    ):
+        raise HTTPException(status_code=403, detail="Platform view requires its signed factory and a read route")
+    if not factory_id or not getattr(request.state, "verified_platform_actor", False):
+        yield
+        return
+    if not is_real_factory(factory_id):
+        raise HTTPException(status_code=400, detail="A factory ID is required")
+    token = set_factory_id(factory_id)
+    try:
+        yield
+    finally:
+        reset_factory_id(token)
+
+
+router = APIRouter(dependencies=[Depends(require_platform_or_own_factory), Depends(_wizard_db_scope)])
 
 TOTAL_SPEC_FIELDS = 243
 
@@ -97,12 +118,8 @@ def ensure_tables(db: Session):
     """Create tables if they don't exist"""
     try:
         from smartbi.database.connection import engine
-        from smartbi.tenant_ctx import cross_tenant_scope
         if engine:
-            # DDL (CREATE TABLE IF NOT EXISTS) is not tenant data; B655 checkout
-            # hook would otherwise reject a platform caller's checkout.
-            with cross_tenant_scope("client-requirement ensure_tables DDL (create_all)"):
-                Base.metadata.create_all(bind=engine)
+            Base.metadata.create_all(bind=engine)
     except Exception as e:
         logger.warning(f"Table creation skipped: {e}")
 
