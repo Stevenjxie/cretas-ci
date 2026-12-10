@@ -22,7 +22,9 @@ describe('PROTO-DEMO-LAST 追加：纯前端文案', () => {
     const zh = JSON.parse(read('../../../../locales/zh-CN/common.json'));
     expect(zh[key]).toContain('当前工厂暂未提供');
     const dash = read('../../../smart-bi/Dashboard.vue');
-    expect(dash).toContain("'门店数' : '销售网点数'");
-    expect(dash).not.toContain("'门店数' : '网点数'");
+    expect(dash).toContain("label(isRestaurantTenant.value ? 'kpi.stores' : 'kpi.outlets')");
+    const dashboardZh = JSON.parse(read('../../../../locales/zh-CN/smartbi.json'));
+    expect(dashboardZh['smartbi.dashboard.kpi.stores']).toBe('门店数');
+    expect(dashboardZh['smartbi.dashboard.kpi.outlets']).toBe('销售网点数');
   });
 });

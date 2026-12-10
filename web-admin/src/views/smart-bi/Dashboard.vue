@@ -11,6 +11,7 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
 import { isTourFrame } from '@/demo/tour/frame';
 import { i18n } from '@/i18n';
+import { useT } from '@/i18n-pilot/useT';
 import { Translation } from 'vue-i18n';
 import { getGoldDataRange } from '@/api/smartbi/dataRange';
 import { getKpiSummary, getTrendBundle } from '@/api/smartbi/gold';
@@ -59,7 +60,7 @@ import UnlockMoreCTA from '@/components/UnlockMoreCTA.vue';
 const router = useRouter();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
-const { t } = i18n.global;
+const { t, zh } = useT();
 const factoryId = computed(() => authStore.factoryId);
 const blacklake = useBlacklakeOverview(computed(() => authStore.isFactoryViewReadOnly ? '' : factoryId.value));
 const { data: blacklakeData, cost: blacklakeCost, error: blacklakeError, costError, costLoading, showNative } = blacklake;
@@ -155,7 +156,15 @@ function toggleDarkMode() {
 // 加载状态
 const loading = ref(false);
 const hasError = ref(false);
-const errorMessage = ref('');
+const errorDetail = ref<{ message?: string; fallbackKey: string } | null>(null);
+const errorMessage = computed(() => errorDetail.value
+  ? errorDetail.value.message || t(errorDetail.value.fallbackKey)
+  : '');
+
+function reportDashboardError(error: unknown, fallbackKey = 'smartbi.dashboard.error.load') {
+  errorDetail.value = { message: error instanceof Error ? error.message : undefined, fallbackKey };
+  ElMessage.error(errorMessage.value);
+}
 // Apr 24 UX: separate LLM insights loading state so insight card shows
 // skeleton/"生成中" instead of the "暂无分析" empty state during the 1-8s
 // async LLM call (Python cold-start on first visit of day is 5-10s).
@@ -192,8 +201,26 @@ function getSignal(): AbortSignal {
   return abortController.signal;
 }
 
+const kpiTitleKeys = new Map([
+  ['SALES_AMOUNT', 'kpi.sales'], ['REVENUE', 'kpi.revenue'], ['销售额', 'kpi.sales'],
+  ['PROFIT', 'kpi.profit'], ['PROFIT_AMOUNT', 'kpi.profit'], ['利润', 'kpi.profit'],
+  ['ORDER_COUNT', 'kpi.orders'], ['ORDERS', 'kpi.orders'], ['订单数', 'kpi.orders'],
+  ['CUSTOMER_COUNT', 'kpi.customers'], ['ACTIVE_CUSTOMERS', 'kpi.activeCustomers'], ['客户数', 'kpi.customers'],
+  ['TARGET_COMPLETION', 'kpi.target'], ['MOM_GROWTH', 'kpi.growth'],
+  ['total_revenue', 'kpi.revenue'], ['bill_count', 'kpi.orders'],
+  ['avg_bill_value', 'kpi.avgBill'], ['store_count', 'kpi.stores'],
+  [SYS_KEY.amount, 'kpi.orderAmount'], [SYS_KEY.avg, 'kpi.avgOrderAmount'],
+  [SYS_KEY.orders, 'kpi.validOrders'], [SYS_KEY.inFlight, 'kpi.inFlight'],
+]);
+
 // KPI 数据 (从 kpiCards 提取)
-const kpiData = computed(() => {
+const kpiData = computed(() => buildKpiData(t));
+function buildKpiData(translate: typeof t, localizeCardTitles = true) {
+  const label = (key: string, values?: Record<string, unknown>) => translate('smartbi.dashboard.' + key, values);
+  const cardTitle = (card: KPICard | undefined, fallback: string) => {
+    const key = card && kpiTitleKeys.get(card.key);
+    return (key && localizeCardTitles ? label(key) : card?.title) || fallback;
+  };
   // Always-populated default so the template's `kpiData.revenueLabel || ...`
   // chain has a real string to hit instead of `undefined` → Chinese fallback
   // which masked xlsx column titles. If data hasn't loaded yet, labels stay
@@ -201,17 +228,17 @@ const kpiData = computed(() => {
   const defaultKpi = {
     totalRevenue: null as number | null,
     revenueGrowth: null as number | null,
-    revenueLabel: '本月销售额',
+    revenueLabel: label('kpi.monthlySales'),
     totalProfit: null as number | null,
     profitGrowth: null as number | null,
-    profitLabel: '本月利润',
+    profitLabel: label('kpi.monthlyProfit'),
     profitUnit: undefined as string | undefined,
     orderCount: null as number | null,
     orderGrowth: null as number | null,
-    orderLabel: '订单数量',
+    orderLabel: label('kpi.orders'),
     customerCount: null as number | null,
     customerGrowth: null as number | null,
-    customerLabel: '活跃客户',
+    customerLabel: label('kpi.activeCustomers'),
     customerUnit: undefined as string | undefined,
   };
 
@@ -235,18 +262,18 @@ const kpiData = computed(() => {
     return {
       totalRevenue: amt?.rawValue ?? null,
       revenueGrowth: null as number | null,
-      revenueLabel: '订单金额',
+      revenueLabel: cardTitle(amt, label('kpi.orderAmount')),
       totalProfit: avg?.rawValue ?? null,
       profitGrowth: null as number | null,
-      profitLabel: '单均金额',
-      profitUnit: '元',
+      profitLabel: cardTitle(avg, label('kpi.avgOrderAmount')),
+      profitUnit: label('unit.yuan'),
       orderCount: ord?.rawValue ?? null,
       orderGrowth: null as number | null,
-      orderLabel: '有效订单数',
+      orderLabel: cardTitle(ord, label('kpi.validOrders')),
       customerCount: inflight?.rawValue ?? null,
       customerGrowth: null as number | null,
-      customerLabel: '在途订单',
-      customerUnit: '张',
+      customerLabel: cardTitle(inflight, label('kpi.inFlight')),
+      customerUnit: label('unit.orders'),
     };
   }
 
@@ -262,18 +289,19 @@ const kpiData = computed(() => {
       revenueGrowth: null as number | null,
       // 用后端 KPICard title (「总营收」) 而非模板默认「本月销售额」—— 餐厅默认全量
       // 区间下「本月」措辞不准 (May 29 2026, Gold 分支原先漏设此 label)。
-      revenueLabel: goldRev?.title ?? '营业额',
+      revenueLabel: cardTitle(goldRev, label('kpi.turnover')),
       totalProfit: goldAvg?.rawValue ?? null,
       profitGrowth: null as number | null,
       // 非餐饮 (食品厂等) 走 POS gold 时用中性标签, 避免"客单价/门店数"语义错位。
-      profitLabel: authStore.factoryType === 'RESTAURANT' ? '客单价' : '笔均金额',
-      profitUnit: '元',
+      profitLabel: label(isRestaurantTenant.value ? 'kpi.avgBill' : 'kpi.avgTransaction'),
+      profitUnit: label('unit.yuan'),
       orderCount: goldBills.rawValue ?? null,
       orderGrowth: null as number | null,
+      orderLabel: label(isRestaurantTenant.value ? 'kpi.restaurantOrders' : 'kpi.orders'),
       customerCount: goldStores.rawValue ?? null,
       customerGrowth: null as number | null,
-      customerLabel: authStore.factoryType === 'RESTAURANT' ? '门店数' : '销售网点数',
-      customerUnit: '家',
+      customerLabel: label(isRestaurantTenant.value ? 'kpi.stores' : 'kpi.outlets'),
+      customerUnit: label('unit.outlets'),
     };
   }
 
@@ -298,16 +326,18 @@ const kpiData = computed(() => {
     return {
       totalRevenue: slots[0]?.rawValue ?? null,
       revenueGrowth: slots[0]?.changeRate ?? null,
-      revenueLabel: slots[0]?.title || '指标 1',
+      revenueLabel: cardTitle(slots[0], label('kpi.metric', { number: 1 })),
       totalProfit: slots[1]?.rawValue ?? null,
       profitGrowth: slots[1]?.changeRate ?? null,
-      profitLabel: slots[1]?.title || '指标 2',
+      profitLabel: cardTitle(slots[1], label('kpi.metric', { number: 2 })),
+      profitUnit: undefined,
       orderCount: slots[2]?.rawValue ?? null,
       orderGrowth: slots[2]?.changeRate ?? null,
-      orderLabel: slots[2]?.title || '指标 3',
+      orderLabel: cardTitle(slots[2], label('kpi.metric', { number: 3 })),
       customerCount: slots[3]?.rawValue ?? null,
       customerGrowth: slots[3]?.changeRate ?? null,
-      customerLabel: slots[3]?.title || '指标 4',
+      customerLabel: cardTitle(slots[3], label('kpi.metric', { number: 4 })),
+      customerUnit: undefined,
     };
   }
 
@@ -321,20 +351,26 @@ const kpiData = computed(() => {
   return {
     totalRevenue: salesCard?.rawValue ?? null,
     revenueGrowth: salesCard?.changeRate ?? null,
-    revenueLabel: salesCard?.title || '本月销售额',
+    revenueLabel: cardTitle(salesCard, label('kpi.monthlySales')),
     totalProfit: profitCard?.rawValue ?? (targetCard?.rawValue ?? null),
     profitGrowth: profitCard?.changeRate ?? null,
-    profitLabel: profitCard?.title || (targetCard ? '目标完成率' : '本月利润'),
+    profitLabel: cardTitle(
+      profitCard ?? (localizeCardTitles ? targetCard : undefined),
+      label(targetCard ? 'kpi.target' : 'kpi.monthlyProfit'),
+    ),
     profitUnit: profitCard ? '' : (targetCard ? '%' : ''),
     orderCount: orderCard?.rawValue ?? null,
     orderGrowth: orderCard?.changeRate ?? null,
-    orderLabel: orderCard?.title || '订单数量',
+    orderLabel: cardTitle(orderCard, label('kpi.orders')),
     customerCount: customerCard?.rawValue ?? (growthCard?.rawValue ?? null),
     customerGrowth: customerCard?.changeRate ?? null,
-    customerLabel: customerCard?.title || (growthCard ? '环比增长' : '活跃客户'),
+    customerLabel: cardTitle(
+      customerCard ?? (localizeCardTitles ? growthCard : undefined),
+      label(growthCard ? 'kpi.growth' : 'kpi.activeCustomers'),
+    ),
     customerUnit: customerCard ? '' : (growthCard ? '%' : ''),
   };
-});
+}
 
 // WS2 (2026-06-02): gold-mode 检测 — 当后端返回 gold KPI 卡 (total_revenue /
 // bill_count / avg_bill_value / store_count) 时, KPI 区直接出数, 不经
@@ -349,14 +385,24 @@ const isGoldMode = computed(() => {
     || hasSystemSalesCards(cards);
 });
 
+const departmentRankingKeys = ['department', 'sales_person', '部门'];
+const departmentRankingKey = computed(() =>
+  departmentRankingKeys.find(key => dashboardData.value?.rankings?.[key])
+);
+const rankingTitleKeys = new Map([
+  ['department', 'smartbi.dashboard.ranking.department'],
+  ['部门', 'smartbi.dashboard.ranking.department'],
+  ['sales_person', 'smartbi.dashboard.ranking.salesPerson'],
+  ['region', 'smartbi.dashboard.ranking.region'],
+  ['区域', 'smartbi.dashboard.ranking.region'],
+]);
+const regionRankingKey = computed(() => dashboardData.value?.rankings?.region ? 'region' : '区域');
+
 // 部门排行数据 (从 rankings 提取)
 const departmentRanking = computed<DepartmentRank[]>(() => {
   if (!dashboardData.value?.rankings) return [];
 
-  const deptRankings = dashboardData.value.rankings['department']
-    || dashboardData.value.rankings['sales_person']
-    || dashboardData.value.rankings['部门']
-    || [];
+  const deptRankings = dashboardData.value.rankings[departmentRankingKey.value ?? 'department'] || [];
 
   return deptRankings.map(item => ({
     name: item.name,
@@ -371,9 +417,7 @@ const departmentRanking = computed<DepartmentRank[]>(() => {
 const regionRanking = computed<RegionRank[]>(() => {
   if (!dashboardData.value?.rankings) return [];
 
-  const regionRankings = dashboardData.value.rankings['region']
-    || dashboardData.value.rankings['区域']
-    || [];
+  const regionRankings = dashboardData.value.rankings[regionRankingKey.value] || [];
 
   return regionRankings.map(item => ({
     name: item.name,
@@ -441,7 +485,9 @@ const aiInsights = computed<AIInsight[]>(() => {
     })
     .map(insight => ({
       type: mapInsightLevel(insight.level),
-      title: insight.category || getCategoryTitle(insight.level),
+      title: insight.category === zh('smartbi.dashboard.insight.label')
+        ? t('smartbi.dashboard.insight.label')
+        : insight.category || getCategoryTitle(insight.level),
       content: cleanInsightText(insight.message),
       suggestion: insight.actionSuggestion
     }));
@@ -540,14 +586,14 @@ const isRestaurantTenant = computed(() => authStore.factoryType === 'RESTAURANT'
 // 路演 demo 租户: 隐藏空的模板分析区块 (无 xlsx 上传时为占位空卡)。
 const isDemoTenant = computed(() => /^DEMO_/.test(authStore.factoryId || ''));
 const restaurantQuickQuestions = [
-  { text: '畅销品 Top 5', icon: Goods },
-  { text: '哪家店业绩最好', icon: Location },
-  { text: '员工里谁最厉害', icon: Medal },
-  { text: '外卖占比多少', icon: TrendCharts },
-  { text: '慢销菜品', icon: ArrowDown },
-  { text: '周末周中对比', icon: Clock },
-  { text: '峰值月份', icon: DataLine },
-  { text: '优惠券使用情况', icon: Histogram }
+  { labelKey: 'smartbi.dashboard.quick.topProducts', icon: Goods },
+  { labelKey: 'smartbi.dashboard.quick.bestStore', icon: Location },
+  { labelKey: 'smartbi.dashboard.quick.bestEmployee', icon: Medal },
+  { labelKey: 'smartbi.dashboard.quick.deliveryShare', icon: TrendCharts },
+  { labelKey: 'smartbi.dashboard.quick.slowItems', icon: ArrowDown },
+  { labelKey: 'smartbi.dashboard.quick.weekComparison', icon: Clock },
+  { labelKey: 'smartbi.dashboard.quick.peakMonths', icon: DataLine },
+  { labelKey: 'smartbi.dashboard.quick.coupons', icon: Histogram }
 ];
 const quickQuestions = computed(() =>
   isRestaurantTenant.value ? restaurantQuickQuestions : manufacturingQuickQuestions
@@ -566,7 +612,8 @@ const hasTrendData = ref(false);
 const hasPieData = ref(false);
 // C Apr 17 2026: 当上传的数据无时间列 (如销量汇总报表) 时, "销售趋势" 标题误导.
 // 根据 x-axis 第一个值判断: 像日期 → 趋势; 否则 → 按类别分布/排行
-const trendChartTitle = ref('销售趋势');
+const trendChartTitleKey = ref('smartbi.dashboard.chart.salesTrend');
+const trendChartTitle = computed(() => t(trendChartTitleKey.value));
 
 // Cross-filter state
 const crossFilterValue = ref<string | null>(null);
@@ -577,7 +624,18 @@ const insightsExpanded = ref(false);
 const INSIGHT_COLLAPSE_LIMIT = 3;
 
 // Chart titles for citation references
-const chartTitles = ['销售趋势', '产品类别占比'];
+const trendChartTitleKeys = new Map([
+  ['sales_trend', 'smartbi.dashboard.chart.salesTrend'],
+  ['销售趋势', 'smartbi.dashboard.chart.salesTrend'],
+]);
+const categoryChartTitleKeys = new Map([
+  'category_distribution', '产品占比', '类别分布', '产品销售占比', '产品分布',
+].map(key => [key, 'smartbi.dashboard.chart.categoryShare']));
+const categoryChartTitle = ref('');
+const chartTitles = computed(() => [
+  trendChartTitle.value,
+  categoryChartTitle.value || t('smartbi.dashboard.chart.categoryShare'),
+]);
 
 // ==================== 数据驱动图表洞察 (chart-insight engine, Tier 1 + Tier 2 飞轮) ====================
 // U6: migrated to useChartInsight composable (autoTier2=true).
@@ -627,7 +685,7 @@ const trendSource = (): { chart: ChartWithMeta } | null => {
  * Source getter for the revenue share pie. Keep every valid slice, including
  * zero, so the insight uses the displayed denominator.
  */
-const categorySource = (option?: ChartConfig): { chart: ChartWithMeta } | null => {
+const categorySource = (option?: ChartConfig, translate = zh): { chart: ChartWithMeta } | null => {
   const charts = dashboardData.value?.charts as Record<string, unknown> | undefined;
   const raw = option ?? charts?.['category_distribution'] ?? charts?.['产品占比']
     ?? charts?.['类别分布'] ?? charts?.['产品销售占比'] ?? charts?.['产品分布'];
@@ -645,7 +703,7 @@ const categorySource = (option?: ChartConfig): { chart: ChartWithMeta } | null =
     const text = typeof value === 'string' ? value.trim() : '';
     const val = typeof value === 'number' ? value
       : /^[+-]?(?:\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/.test(text) ? Number(text.replaceAll(',', '')) : NaN;
-    const name = obj?.name != null ? String(obj.name) : (labels[i] ?? `类别${i + 1}`);
+    const name = obj?.name != null ? String(obj.name) : (labels[i] ?? translate('smartbi.dashboard.chart.category', { number: i + 1 }));
     if (!Number.isFinite(val) || val <= 0
       || /^(合计|小计|总计|总合计|total|subtotal|grand[_ ]?total|totale|subtotale)$/i.test(name.trim())) continue;
     categoryNames.push(name);
@@ -674,7 +732,8 @@ const categoryInsightChart = computed(() => categorySource()?.chart ?? null);
 
 function formatInsightTime(date: Date | string) {
   const d = new Date(date);
-  return `分析生成于 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const time = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return t('smartbi.dashboard.insight.generatedDate', { time });
 }
 
 /**
@@ -704,7 +763,7 @@ function parseInsightCitations(content: string): Array<{ text: string; chartInde
         result.push({
           text: sentence,
           chartIndex: mapping.chartIndex,
-          chartTitle: chartTitles[mapping.chartIndex]
+          chartTitle: chartTitles.value[mapping.chartIndex]
         });
         matched = true;
         break;
@@ -749,6 +808,14 @@ const dateRange = ref<[string, string] | null>(null);
 // Tag below the picker explains the switch. Pattern mirrors the trend view.
 const fallbackRangeLabel = ref<string>('');
 const fallbackDateRange = ref<[string, string] | null>(null);
+const fallbackRangeDisplay = computed(() => {
+  const label = fallbackRangeLabel.value;
+  if (label === zh('smartbi.dashboard.range.last90Days')) return t('smartbi.dashboard.range.last90Days');
+  const year = fallbackDateRange.value?.[0].slice(0, 4);
+  return year && label === zh('smartbi.dashboard.range.cachedYear', { year })
+    ? t('smartbi.dashboard.range.cachedYear', { year })
+    : label;
+});
 
 // WS follow-up (2026-06-03): gold 层真实 [min,max] 区间, 用于诚实区分「全部历史」与
 // 用户收窄后的「自定义区间」。之前 label 无条件写「全部历史」即使范围已被收窄
@@ -763,9 +830,9 @@ function savedFallbackKey(factoryId: string) {
   return `smartbi-dashboard-fallback:${factoryId}`;
 }
 
-const dateRangeShortcuts = [
+const dateRangeShortcuts = computed(() => [
   {
-    text: '本月',
+    text: t('smartbi.dashboard.range.month'),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -774,7 +841,7 @@ const dateRangeShortcuts = [
     },
   },
   {
-    text: '本年',
+    text: t('smartbi.dashboard.range.year'),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -783,7 +850,7 @@ const dateRangeShortcuts = [
     },
   },
   {
-    text: '近 12 个月',
+    text: t('common.dashboard.last12Months'),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -792,7 +859,7 @@ const dateRangeShortcuts = [
     },
   },
   {
-    text: '近 24 个月',
+    text: t('smartbi.dashboard.range.last24Months'),
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -800,9 +867,9 @@ const dateRangeShortcuts = [
       return [fmtYmd(start), fmtYmd(end)];
     },
   },
-  { text: '2025 全年', value: () => ['2025-01-01', '2025-12-31'] },
-  { text: '2024 全年', value: () => ['2024-01-01', '2024-12-31'] },
-];
+  { text: t('smartbi.dashboard.range.calendarYear', { year: 2025 }), value: () => ['2025-01-01', '2025-12-31'] },
+  { text: t('smartbi.dashboard.range.calendarYear', { year: 2024 }), value: () => ['2024-01-01', '2024-12-31'] },
+]);
 
 function fmtYmd(d: Date): string {
   const y = d.getFullYear();
@@ -829,7 +896,7 @@ function onDateRangeChange(range: [string, string] | null) {
 
 // 导览演示用近 12 个月: 当月常没有上传的销售数据, 选「本月」会让后两步(图表悬停/一图一分析)被跳过。
 function showTourPeriod() {
-  const [start, end] = dateRangeShortcuts[2].value();
+  const [start, end] = dateRangeShortcuts.value[2].value();
   tourTrendChart.value = undefined;
   dateRange.value = [start, end];
   onDateRangeChange(dateRange.value);
@@ -911,7 +978,11 @@ onMounted(async () => {
 
 // P1 PERF fix: Watch only the charts sub-object, not the entire dashboardData deeply.
 // deep:true on dashboardData caused full chart re-init when aiInsights arrived from LLM.
-watch(() => dashboardData.value?.charts, (newCharts) => {
+watch([
+  () => dashboardData.value?.charts,
+  () => i18n.global.locale.value,
+  () => t('smartbi.dashboard.chart.salesTrend'),
+], ([newCharts]) => {
   nextTick(() => initCharts(newCharts));
 });
 
@@ -1002,9 +1073,9 @@ async function tryFallbackRanges(signal: AbortSignal): Promise<boolean> {
 
   // 2. Ladder probes in parallel (cache missed or empty)
   const ladder: ProbeRange[] = [
-    (() => { const e = new Date(); const s = new Date(); s.setDate(s.getDate() - 89); return [iso(s), iso(e), '近90天']; })(),
-    [`${y - 1}-01-01`, `${y - 1}-12-31`, `${y - 1}全年`],
-    [`${y - 2}-01-01`, `${y - 2}-12-31`, `${y - 2}全年`],
+    (() => { const e = new Date(); const s = new Date(); s.setDate(s.getDate() - 89); return [iso(s), iso(e), zh('smartbi.dashboard.range.last90Days')]; })(),
+    [`${y - 1}-01-01`, `${y - 1}-12-31`, zh('smartbi.dashboard.range.cachedYear', { year: y - 1 })],
+    [`${y - 2}-01-01`, `${y - 2}-12-31`, zh('smartbi.dashboard.range.cachedYear', { year: y - 2 })],
   ];
   // De-dupe against cache range (avoid re-firing the probe that just failed)
   const ladderFiltered = cached
@@ -1067,10 +1138,10 @@ async function loadGoldDashboardData(signal: AbortSignal) {
     }
 
     const allCards: KPICard[] = [
-      { key: 'total_revenue', title: '总营收', rawValue: kpi.revenue ?? null, trend: 'flat' },
-      { key: 'bill_count', title: '订单数', rawValue: kpi.billCount, trend: 'flat' },
-      { key: 'avg_bill_value', title: '客单价', rawValue: kpi.avgBillValue ?? null, trend: 'flat' },
-      { key: 'store_count', title: '门店数', rawValue: kpi.storeCount, trend: 'flat' },
+      { key: 'total_revenue', title: zh('smartbi.dashboard.kpi.revenue'), rawValue: kpi.revenue ?? null, trend: 'flat' },
+      { key: 'bill_count', title: zh('smartbi.dashboard.kpi.restaurantOrders'), rawValue: kpi.billCount, trend: 'flat' },
+      { key: 'avg_bill_value', title: zh('smartbi.dashboard.kpi.avgBill'), rawValue: kpi.avgBillValue ?? null, trend: 'flat' },
+      { key: 'store_count', title: zh('smartbi.dashboard.kpi.stores'), rawValue: kpi.storeCount, trend: 'flat' },
     ];
     const kpiCards = allCards.filter(card => !kpi.amountsHidden || card.key === 'bill_count' || card.key === 'store_count');
 
@@ -1079,10 +1150,10 @@ async function loadGoldDashboardData(signal: AbortSignal) {
     if (dailyPoints.length > 0) {
       charts['sales_trend'] = {
         chartType: 'line',
-        title: '销售趋势',
+        title: zh('smartbi.dashboard.chart.salesTrend'),
         xAxis: { data: dailyPoints.map(p => p.date) },
         series: [{
-          name: '营收',
+          name: zh('smartbi.dashboard.chart.revenue'),
           type: 'line',
           data: dailyPoints.map(p => p.revenue ?? null),
         }],
@@ -1113,8 +1184,7 @@ async function loadGoldDashboardData(signal: AbortSignal) {
     if (signal.aborted) return;
     console.error('加载餐饮 Gold 驾驶舱数据失败:', error);
     hasError.value = true;
-    errorMessage.value = error instanceof Error ? error.message : '加载数据失败，请稍后重试';
-    ElMessage.error(errorMessage.value);
+    reportDashboardError(error);
     dashboardData.value = null;
   } finally {
     if (!signal.aborted) loading.value = false;
@@ -1134,7 +1204,7 @@ const isSystemSalesSource = computed(() => dashboardData.value?.period === SYSTE
 
 async function loadDashboardData() {
   if (!factoryId.value) {
-    ElMessage.warning('未获取到工厂ID，请重新登录');
+    ElMessage.warning(t('smartbi.dashboard.error.factory'));
     return;
   }
 
@@ -1142,7 +1212,8 @@ async function loadDashboardData() {
   const signal = getSignal();
   loading.value = true;
   hasError.value = false;
-  errorMessage.value = '';
+  errorDetail.value = null;
+  let fallbackErrorKey = 'smartbi.dashboard.error.load';
 
   // 餐饮租户: 走 Gold 层直连, 不进入下方制造业 Java executive 路径
   // (工厂租户行为完全不变 — 提前 return 之前不触碰任何既有逻辑)。
@@ -1228,14 +1299,14 @@ async function loadDashboardData() {
       // Async load LLM insights (non-blocking, renders after KPIs+charts)
       loadLLMInsights();
     } else {
-      throw new Error(response.message || '获取驾驶舱数据失败');
+      fallbackErrorKey = 'smartbi.dashboard.error.dashboard';
+      throw new Error(response.message);
     }
   } catch (error) {
     if (signal.aborted) return;
     console.error('加载驾驶舱数据失败:', error);
     hasError.value = true;
-    errorMessage.value = error instanceof Error ? error.message : '加载数据失败，请稍后重试';
-    ElMessage.error(errorMessage.value);
+    reportDashboardError(error, fallbackErrorKey);
     dashboardData.value = null;
 
     // Apr 24 2026 UX P0-2/P0-3 fix: don't fallback to upload on error either.
@@ -1380,7 +1451,7 @@ async function loadLLMInsightsStream(
                 ...dashboardData.value,
                 aiInsights: [
                   ...existing,
-                  { level: 'normal', category: 'AI 洞察', message: cleanInsightText(accumulated), actionSuggestion: null } as never
+                  { level: 'normal', category: zh('smartbi.dashboard.insight.label'), message: cleanInsightText(accumulated), actionSuggestion: null } as never
                 ],
               };
               insightTimestamp.value = new Date();
@@ -1413,7 +1484,7 @@ async function loadLLMInsightsStream(
  * DashboardChartConfig format (series[] + xAxis.data) that the render
  * functions expect.
  */
-function normalizeLegacyChart(config: AnyChartConfig): ChartConfig {
+function normalizeLegacyChart(config: AnyChartConfig, translate = zh, titleKey?: string): ChartConfig {
   if ('series' in config && Array.isArray(config.series)) return config as ChartConfig; // already in new format
   if (!('data' in config) || !Array.isArray(config.data) || config.data.length === 0) return config as ChartConfig;
 
@@ -1429,7 +1500,7 @@ function normalizeLegacyChart(config: AnyChartConfig): ChartConfig {
     title: legacy.title,
     xAxis: { data: xData },
     series: [{
-      name: legacy.title || '数据',
+      name: titleKey ? translate(titleKey) : legacy.title || translate('smartbi.dashboard.chart.data'),
       type: (legacy.chartType || 'line').toLowerCase(),
       data: yData,
     }],
@@ -1437,25 +1508,34 @@ function normalizeLegacyChart(config: AnyChartConfig): ChartConfig {
 }
 
 function initCharts(charts?: Record<string, AnyChartConfig>) {
-  const trend = charts?.['sales_trend'] || charts?.['销售趋势'];
-  let pie = charts?.['category_distribution'] || charts?.['产品占比']
-    || charts?.['类别分布'] || charts?.['产品销售占比'] || charts?.['产品分布'];
+  const trendKey = [...trendChartTitleKeys.keys()].find(key => charts?.[key]);
+  const trend = trendKey ? charts?.[trendKey] : undefined;
+  let pieKey = [...categoryChartTitleKeys.keys()].find(key => charts?.[key]);
+  let pie = pieKey ? charts?.[pieKey] : undefined;
   // Fallback: find first pie-type chart by scanning all entries
   if (!pie && charts) {
-    for (const [, cfg] of Object.entries(charts)) {
+    for (const [key, cfg] of Object.entries(charts)) {
       const c = cfg as unknown as Record<string, unknown>;
       if (String(c.chartType).toLowerCase() === 'pie' || (Array.isArray(c.series) && String((c.series as Record<string, unknown>[])[0]?.type).toLowerCase() === 'pie')) {
+        pieKey = key;
         pie = cfg;
         break;
       }
     }
   }
-  initTrendChart(trend ? normalizeLegacyChart(trend) : undefined);
-  initPieChart(pie ? normalizeLegacyChart(pie) : undefined);
+  const pieTitleKey = pieKey && categoryChartTitleKeys.get(pieKey);
+  const pieConfig = pie ? normalizeLegacyChart(pie, t, pieTitleKey) : undefined;
+  categoryChartTitle.value = pieTitleKey ? t(pieTitleKey) : pieConfig?.title || '';
+  const trendTitleKey = trendKey && trendChartTitleKeys.get(trendKey);
+  initTrendChart(
+    trend ? normalizeLegacyChart(trend, t, trendTitleKey) : undefined,
+    trendTitleKey || 'smartbi.dashboard.chart.salesTrend',
+  );
+  initPieChart(pieConfig);
   connectCharts();
 }
 
-function initTrendChart(chartConfig?: ChartConfig) {
+function initTrendChart(chartConfig: ChartConfig | undefined, titleKey: string) {
   if (!trendChartRef.value) return;
   tourTrendChart.value = undefined;
 
@@ -1502,12 +1582,15 @@ function initTrendChart(chartConfig?: ChartConfig) {
                    /\d{1,4}[年月日]/.test(firstX) ||
                    /^Q[1-4]$/i.test(firstX) ||
                    /^\d{4}$/.test(firstX);
-    trendChartTitle.value = isTime ? '销售趋势' : '按类别排行';
+    trendChartTitleKey.value = isTime ? titleKey : 'smartbi.dashboard.chart.categoryRanking';
   } else {
-    trendChartTitle.value = '销售趋势';
+    trendChartTitleKey.value = titleKey;
   }
 
   if (hasTrendData.value) {
+    const seriesName = (name: string) => isGoldTrend && name === zh('smartbi.dashboard.chart.revenue')
+      ? t('smartbi.dashboard.chart.revenue')
+      : name;
     const option: echarts.EChartsOption = {
       tooltip: {
         trigger: 'axis',
@@ -1523,7 +1606,7 @@ function initTrendChart(chartConfig?: ChartConfig) {
         axisPointer: { type: 'cross' }
       },
       legend: {
-        data: chartConfig.legend?.data || chartConfig.series.map(s => s.name),
+        data: (chartConfig.legend?.data || chartConfig.series.map(s => s.name)).map(seriesName),
         bottom: 0
       },
       grid: {
@@ -1541,14 +1624,14 @@ function initTrendChart(chartConfig?: ChartConfig) {
       yAxis: (chartConfig.series.length > 1 && chartConfig.series.some(s => s.yAxisIndex != null)) ? [
         {
           type: 'value',
-          name: chartConfig.series[0]?.name || '销售额',
+          name: seriesName(chartConfig.series[0]?.name || t('smartbi.dashboard.kpi.sales')),
           axisLabel: {
             formatter: formatAxisValue
           }
         },
         {
           type: 'value',
-          name: chartConfig.series[1]?.name || '利润',
+          name: seriesName(chartConfig.series[1]?.name || t('smartbi.dashboard.kpi.profit')),
           axisLabel: {
             formatter: formatAxisValue
           }
@@ -1560,7 +1643,7 @@ function initTrendChart(chartConfig?: ChartConfig) {
         }
       },
       series: chartConfig.series.map((s, index) => ({
-        name: s.name,
+        name: seriesName(s.name),
         type: 'line',
         smooth: true,
         yAxisIndex: s.yAxisIndex ?? 0,
@@ -1592,7 +1675,7 @@ function initPieChart(chartConfig?: ChartConfig) {
   // 如果有后端数据，使用后端数据
   hasPieData.value = !!(chartConfig && chartConfig.series && chartConfig.series.length > 0);
   if (hasPieData.value) {
-    const displayed = categorySource(chartConfig)?.chart.config?.series?.[0].data as
+    const displayed = categorySource(chartConfig, t)?.chart.config?.series?.[0].data as
       Array<{ value: number; name: string }> | undefined;
     const pieData = (displayed ?? []).map((slice, index) => ({
       ...slice, itemStyle: { color: getPieColor(index) },
@@ -1607,7 +1690,7 @@ function initPieChart(chartConfig?: ChartConfig) {
       tooltip: {
         trigger: 'item',
         confine: true,
-        formatter: '{b}: {c}万 ({d}%)'
+        formatter: t('smartbi.dashboard.chart.pieTooltip')
       },
       legend: {
         orient: 'vertical',
@@ -1736,11 +1819,11 @@ function mapInsightLevel(level: string): 'success' | 'warning' | 'danger' | 'inf
 
 function getCategoryTitle(level: string): string {
   switch (level) {
-    case 'GREEN': return '正向趋势';
-    case 'YELLOW': return '需要关注';
-    case 'RED': return '风险预警';
+    case 'GREEN': return t('smartbi.dashboard.insight.positive');
+    case 'YELLOW': return t('smartbi.dashboard.insight.attention');
+    case 'RED': return t('smartbi.dashboard.insight.risk');
     case 'INFO':
-    default: return '数据洞察';
+    default: return t('smartbi.dashboard.insight.data');
   }
 }
 
@@ -1778,16 +1861,16 @@ function sparklineTooltip(data: number[], labels?: string[]): string {
   const pointRows: string[] = [];
   for (let i = startIdx; i < data.length; i++) {
     const label = labels && labels[i] ? labels[i] : `#${i + 1}`;
-    const marker = i === data.length - 1 ? ' <b>(最新)</b>' : '';
+    const marker = i === data.length - 1 ? ` <b>${t('smartbi.dashboard.chart.latest')}</b>` : '';
     pointRows.push(`${label}: ${formatMoney(data[i])}${marker}`);
   }
   if (startIdx > 0) {
-    pointRows.unshift(`<span style="color:#999">...前${startIdx}项已省略</span>`);
+    pointRows.unshift(`<span style="color:#999">${t('smartbi.dashboard.chart.earlierPoints', { count: startIdx })}</span>`);
   }
 
   return pointRows.join('<br>')
     + `<br><hr style="margin:4px 0;border:none;border-top:1px solid rgba(255,255,255,0.15)">`
-    + `最高: ${formatMoney(max)} / 最低: ${formatMoney(min)}`;
+    + t('smartbi.dashboard.chart.extremes', { max: formatMoney(max), min: formatMoney(min) });
 }
 
 function formatPercent(value: number): string {
@@ -1834,19 +1917,19 @@ onUnmounted(() => {
 
 // ==================== 问 AI 上下文 (B525) ====================
 // 页面自带的「AI 问答」按钮照旧; 这里只把驾驶舱上正在显示的数交给统一抽屉。金额跟 amountsHidden 同一开关。
-usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
+usePageAiContexts(zh('smartbi.dashboard.title'), computed(() => buildDashboardAiContexts({
   loading: loading.value,
-  error: hasError.value ? (errorMessage.value || '加载失败') : '',
+  error: hasError.value ? (errorDetail.value?.message || zh(errorDetail.value?.fallbackKey ?? 'smartbi.dashboard.error.context')) : '',
   loaded: dashboardData.value !== null,
   amountsHidden: amountsHidden.value,
   period: dashboardData.value
     ? { startDate: dashboardData.value.startDate, endDate: dashboardData.value.endDate, fallbackLabel: fallbackRangeLabel.value }
     : null,
-  kpi: kpiData.value,
+  kpi: buildKpiData(zh, false),
   departmentRanking: isRestaurantTenant.value ? [] : departmentRanking.value,
   regionRanking: isRestaurantTenant.value ? [] : regionRanking.value,
-  trend: { title: trendChartTitle.value, chart: trendInsightChart.value },
-  category: { title: chartTitles[1], chart: categoryInsightChart.value },
+  trend: { title: zh(trendChartTitleKey.value), chart: trendInsightChart.value },
+  category: { title: zh('smartbi.dashboard.chart.categoryShare'), chart: categoryInsightChart.value },
   blacklake: { error: blacklakeError.value, data: blacklakeData.value },
   money: formatMoney,
   count: formatCount,
@@ -1854,16 +1937,16 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
 </script>
 
 <template>
-  <div ref="dashboardRef" class="smart-bi-dashboard" :data-theme="isDarkMode ? 'dark' : 'light'" role="main" aria-label="经营驾驶舱">
+  <div ref="dashboardRef" class="smart-bi-dashboard" :data-theme="isDarkMode ? 'dark' : 'light'" role="main" :aria-label="t('smartbi.dashboard.title')">
     <div class="page-header">
       <div class="header-left">
-        <h1>经营驾驶舱</h1>
-        <span class="subtitle">智能数据分析 · 业务经营一站式洞察</span>
+        <h1>{{ t('smartbi.dashboard.title') }}</h1>
+        <span class="subtitle">{{ t('smartbi.dashboard.subtitle') }}</span>
       </div>
       <div class="header-right">
- <el-button size="small" @click="toggleDarkMode" :title="isDarkMode ? '切换亮色' : '切换暗色'" :aria-label="isDarkMode ? '切换亮色模式' : '切换暗色模式'">{{ isDarkMode ? '️' : '' }}</el-button>
-        <el-button type="primary" :icon="Refresh" @click="handleRefresh" :loading="loading">刷新数据</el-button>
-        <el-button type="success" :icon="ChatDotRound" @click="goToAIQuery()">AI 问答</el-button>
+ <el-button size="small" @click="toggleDarkMode" :title="isDarkMode ? t('smartbi.dashboard.theme.light') : t('smartbi.dashboard.theme.dark')" :aria-label="isDarkMode ? t('smartbi.dashboard.theme.lightAria') : t('smartbi.dashboard.theme.darkAria')">{{ isDarkMode ? '️' : '' }}</el-button>
+        <el-button type="primary" :icon="Refresh" @click="handleRefresh" :loading="loading">{{ t('smartbi.dashboard.refresh') }}</el-button>
+        <el-button type="success" :icon="ChatDotRound" @click="goToAIQuery()">{{ t('smartbi.dashboard.askAi') }}</el-button>
       </div>
     </div>
 
@@ -1878,14 +1961,14 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
         <div class="datasource-item">
           <span class="datasource-label">
             <el-icon><Clock /></el-icon>
-            时间范围
+            {{ t('smartbi.dashboard.range.title') }}
           </span>
           <el-date-picker
             v-model="dateRange"
             type="daterange"
-            range-separator="至"
-            start-placeholder="开始"
-            end-placeholder="结束"
+            :range-separator="t('smartbi.dashboard.range.to')"
+            :start-placeholder="t('smartbi.dashboard.range.start')"
+            :end-placeholder="t('smartbi.dashboard.range.end')"
             :shortcuts="dateRangeShortcuts"
             value-format="YYYY-MM-DD"
             style="width: 280px"
@@ -1896,10 +1979,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             :data-tour-data="loading || !dashboardData ? 'loading' : hasTrendData ? 'ready' : 'empty'" @click="showTourPeriod">
             {{ t('common.dashboard.last12Months') }}
           </el-button>
-          <span v-if="dateRange && !fallbackRangeLabel && isFullHistory" class="datasource-meta" style="margin-left: 8px;">全部历史 · {{ dateRange[0] }} 至 {{ dateRange[1] }}</span>
-          <span v-else-if="dateRange && !fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px;">自定义区间 · {{ dateRange[0] }} 至 {{ dateRange[1] }}<el-button link type="primary" size="small" style="margin-left: 4px;" @click="resetToFullHistory">查看全部历史</el-button></span>
-          <span v-else-if="fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px; color: #E6A23C;">本月无数据 · 显示 {{ fallbackRangeLabel }}</span>
-          <span v-else class="datasource-meta" style="margin-left: 8px;">默认: 本月</span>
+          <span v-if="dateRange && !fallbackRangeLabel && isFullHistory" class="datasource-meta" style="margin-left: 8px;">{{ t('smartbi.dashboard.range.history', { start: dateRange[0], end: dateRange[1] }) }}</span>
+          <span v-else-if="dateRange && !fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px;">{{ t('smartbi.dashboard.range.custom', { start: dateRange[0], end: dateRange[1] }) }}<el-button link type="primary" size="small" style="margin-left: 4px;" @click="resetToFullHistory">{{ t('smartbi.dashboard.range.viewHistory') }}</el-button></span>
+          <span v-else-if="fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px; color: #E6A23C;">{{ t('smartbi.dashboard.range.fallback', { range: fallbackRangeDisplay }) }}</span>
+          <span v-else class="datasource-meta" style="margin-left: 8px;">{{ t('smartbi.dashboard.range.default') }}</span>
         </div>
       </div>
     </el-card>
@@ -1914,13 +1997,16 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
       class="error-alert"
       @close="hasError = false"
     >
-      <el-button size="small" type="primary" @click="handleRefresh" style="margin-top: 8px;">重试</el-button>
+      <el-button size="small" type="primary" @click="handleRefresh" style="margin-top: 8px;">{{ t('smartbi.dashboard.retry') }}</el-button>
     </el-alert>
 
     <!-- Empty state guidance when no data -->
     <SmartBIEmptyState
       v-if="showNative && !loading && !hasError && noSalesData && !amountsHidden && uploadedTables === 'empty'"
       :type="canUpload ? 'no-data' : 'read-only'"
+      :title="t(canUpload ? 'smartbi.dashboard.kpi.noData' : 'smartbi.dashboard.empty.readOnlyTitle')"
+      :description="t(canUpload ? 'smartbi.dashboard.empty.uploadDescription' : 'smartbi.dashboard.empty.readOnlyDescription')"
+      :action-text="t('smartbi.dashboard.empty.uploadAction')"
       :showAction="canUpload"
       @action="goToUpload"
     />
@@ -1970,17 +2056,19 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
       style="margin-bottom: 12px;"
     >
       <template #title>
-        本月暂无销售数据,已自动显示 <strong>{{ fallbackRangeLabel }}</strong> 的历史数据。如需查看其他区间,请使用上方时间范围选择器。
+        <Translation keypath="smartbi.dashboard.range.fallbackNotice" :i18n="i18n.global">
+          <template #range><strong>{{ fallbackRangeDisplay }}</strong></template>
+        </Translation>
       </template>
     </el-alert>
 
     <!-- KPI 卡片区 -->
-    <el-row v-if="loading && !kpiData.totalRevenue" :gutter="16" class="kpi-section" aria-label="KPI指标加载中">
+    <el-row v-if="loading && !kpiData.totalRevenue" :gutter="16" class="kpi-section" :aria-label="t('smartbi.dashboard.kpi.loading')">
       <el-col :xs="24" :sm="12" :md="6" v-for="i in 4" :key="i">
         <el-card class="kpi-card"><ChartSkeleton type="kpi" /></el-card>
       </el-col>
     </el-row>
-    <el-row v-else-if="!showSalesEmptyNotice" data-tour="dashboard.kpi" :data-tour-data="!dashboardData || loading ? 'loading' : kpiData.totalRevenue != null && showAmounts ? 'ready' : 'empty'" :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
+    <el-row v-else-if="!showSalesEmptyNotice" data-tour="dashboard.kpi" :data-tour-data="!dashboardData || loading ? 'loading' : kpiData.totalRevenue != null && showAmounts ? 'ready' : 'empty'" :gutter="16" class="kpi-section kpi-fade-in" :aria-label="t('smartbi.dashboard.kpi.title')" aria-live="polite" :aria-busy="loading">
       <el-col v-if="showAmounts" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_revenue_month" :requires="['date', 'net_amount']" :force="isGoldMode">
         <el-card class="kpi-card revenue" data-tour="dashboard.revenue">
@@ -1988,7 +2076,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             <el-icon><DataLine /></el-icon>
           </div>
           <div class="kpi-content">
-            <div class="kpi-label">{{ kpiData.revenueLabel || '本月销售额' }}</div>
+            <div class="kpi-label">{{ kpiData.revenueLabel }}</div>
             <div class="kpi-value-row">
               <div class="kpi-value">{{ formatKpiValue(kpiData.totalRevenue) }}</div>
               <el-tooltip v-if="kpiSparklines.revenue.length >= 2" :content="sparklineTooltip(kpiSparklines.revenue, kpiSparklines.labels)" placement="top" :show-after="300" raw-content>
@@ -2001,10 +2089,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               <el-icon v-if="kpiData.revenueGrowth >= 0"><ArrowUp /></el-icon>
               <el-icon v-else><ArrowDown /></el-icon>
               <span>{{ formatPercent(kpiData.revenueGrowth) }}</span>
-              <span class="vs-label">环比</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.mom') }}</span>
             </div>
             <div class="kpi-trend" v-else-if="kpiData.totalRevenue === null">
-              <span class="vs-label">暂无数据</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.noData') }}</span>
             </div>
           </div>
         </el-card>
@@ -2017,7 +2105,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             <el-icon><Histogram /></el-icon>
           </div>
           <div class="kpi-content">
-            <div class="kpi-label">{{ kpiData.profitLabel || '本月利润' }}</div>
+            <div class="kpi-label">{{ kpiData.profitLabel }}</div>
             <div class="kpi-value-row">
               <div class="kpi-value">{{ kpiData.profitUnit === '%' ? (kpiData.totalProfit != null ? kpiData.totalProfit.toFixed(1) + '%' : '--') : formatKpiValue(kpiData.totalProfit) }}</div>
               <el-tooltip v-if="kpiSparklines.profit.length >= 2" :content="sparklineTooltip(kpiSparklines.profit, kpiSparklines.labels)" placement="top" :show-after="300" raw-content>
@@ -2030,10 +2118,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               <el-icon v-if="kpiData.profitGrowth >= 0"><ArrowUp /></el-icon>
               <el-icon v-else><ArrowDown /></el-icon>
               <span>{{ formatPercent(kpiData.profitGrowth) }}</span>
-              <span class="vs-label">环比</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.mom') }}</span>
             </div>
             <div class="kpi-trend" v-else-if="kpiData.totalProfit === null">
-              <span class="vs-label">暂无数据</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.noData') }}</span>
             </div>
           </div>
         </el-card>
@@ -2046,7 +2134,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             <el-icon><Goods /></el-icon>
           </div>
           <div class="kpi-content">
-            <div class="kpi-label">{{ kpiData.orderLabel || '订单数量' }}</div>
+            <div class="kpi-label">{{ kpiData.orderLabel }}</div>
             <div class="kpi-value-row">
               <div class="kpi-value">{{ kpiData.orderCount != null ? formatCount(kpiData.orderCount) : '--' }}</div>
               <el-tooltip v-if="kpiSparklines.orders.length >= 2" :content="sparklineTooltip(kpiSparklines.orders, kpiSparklines.labels)" placement="top" :show-after="300" raw-content>
@@ -2059,10 +2147,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               <el-icon v-if="kpiData.orderGrowth >= 0"><ArrowUp /></el-icon>
               <el-icon v-else><ArrowDown /></el-icon>
               <span>{{ formatPercent(kpiData.orderGrowth) }}</span>
-              <span class="vs-label">环比</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.mom') }}</span>
             </div>
             <div class="kpi-trend" v-else-if="kpiData.orderCount === null">
-              <span class="vs-label">暂无数据</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.noData') }}</span>
             </div>
           </div>
         </el-card>
@@ -2075,7 +2163,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             <el-icon><Medal /></el-icon>
           </div>
           <div class="kpi-content">
-            <div class="kpi-label">{{ kpiData.customerLabel || '活跃客户' }}</div>
+            <div class="kpi-label">{{ kpiData.customerLabel }}</div>
             <div class="kpi-value-row">
               <div class="kpi-value" :class="kpiData.customerUnit === '%' && kpiData.customerCount != null ? getGrowthClass(kpiData.customerCount) : ''">{{ kpiData.customerUnit === '%' ? (kpiData.customerCount != null ? (kpiData.customerCount >= 0 ? '+' : '') + kpiData.customerCount.toFixed(1) + '%' : '--') : (kpiData.customerCount != null ? formatCount(kpiData.customerCount) : '--') }}</div>
               <el-tooltip v-if="kpiSparklines.customers.length >= 2" :content="sparklineTooltip(kpiSparklines.customers, kpiSparklines.labels)" placement="top" :show-after="300" raw-content>
@@ -2088,10 +2176,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               <el-icon v-if="kpiData.customerGrowth >= 0"><ArrowUp /></el-icon>
               <el-icon v-else><ArrowDown /></el-icon>
               <span>{{ formatPercent(kpiData.customerGrowth) }}</span>
-              <span class="vs-label">环比</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.mom') }}</span>
             </div>
             <div class="kpi-trend" v-else-if="kpiData.customerCount === null">
-              <span class="vs-label">暂无数据</span>
+              <span class="vs-label">{{ t('smartbi.dashboard.kpi.noData') }}</span>
             </div>
           </div>
         </el-card>
@@ -2148,14 +2236,14 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
     </section>
 
     <!-- 排行榜区 -->
-    <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="ranking-section" v-loading="loading" aria-label="排行榜">
+    <el-row v-if="!showSalesEmptyNotice" :gutter="16" class="ranking-section" v-loading="loading" :aria-label="t('smartbi.dashboard.ranking.title')">
       <el-col v-if="!isRestaurantTenant && departmentRanking.length > 0" :xs="24" :md="12">
         <CapabilityGate card-id="dashboard_dept_ranking" :requires="['staff_name', 'net_amount']">
         <el-card class="ranking-card">
           <template #header>
             <div class="card-header">
               <el-icon><Medal /></el-icon>
-              <span>部门业绩排行</span>
+              <span>{{ t(rankingTitleKeys.get(departmentRankingKey ?? '') ?? 'smartbi.dashboard.ranking.department') }}</span>
             </div>
           </template>
           <div class="ranking-list">
@@ -2190,7 +2278,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
           <template #header>
             <div class="card-header">
               <el-icon><Location /></el-icon>
-              <span>区域销售分布</span>
+              <span>{{ t(rankingTitleKeys.get(regionRankingKey) ?? 'smartbi.dashboard.ranking.region') }}</span>
             </div>
           </template>
           <div class="ranking-list">
@@ -2203,8 +2291,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
 
     <!-- Cross-filter indicator -->
     <div v-if="crossFilterValue" class="cross-filter-bar">
-      <span>已筛选: <strong>{{ crossFilterValue }}</strong></span>
-      <el-button size="small" text type="primary" @click="crossFilterValue = null; clearCrossFilter()">清除过滤</el-button>
+      <span><Translation keypath="smartbi.dashboard.filter.applied" :i18n="i18n.global">
+        <template #value><strong>{{ crossFilterValue }}</strong></template>
+      </Translation></span>
+      <el-button size="small" text type="primary" @click="crossFilterValue = null; clearCrossFilter()">{{ t('smartbi.dashboard.filter.clear') }}</el-button>
     </div>
 
     <!-- 图表区 -->
@@ -2224,7 +2314,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
       v-show="loading || hasTrendData || hasPieData"
       :gutter="16"
       class="chart-section"
-      aria-label="图表区域"
+      :aria-label="t('smartbi.dashboard.chart.title')"
     >
       <el-col :xs="24" :lg="14" v-show="loading || hasTrendData">
         <CapabilityGate card-id="dashboard_sales_trend" :requires="['date', 'net_amount']" :amounts-hidden="amountsHidden">
@@ -2252,7 +2342,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
           <template #header>
             <div class="card-header">
               <el-icon><Histogram /></el-icon>
-              <span>产品类别占比</span>
+              <span>{{ chartTitles[1] }}</span>
             </div>
           </template>
           <ChartSkeleton v-if="loading && !hasPieData" type="chart" />
@@ -2266,15 +2356,17 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
     </el-row>
 
     <!-- AI 洞察区 -->
-    <el-row v-if="!showSalesEmptyNotice" data-tour="dashboard.insight" :data-tour-data="!dashboardData || loading || insightsLoading ? 'loading' : aiInsights.length > INSIGHT_COLLAPSE_LIMIT ? 'ready' : 'empty'" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
+    <el-row v-if="!showSalesEmptyNotice" data-tour="dashboard.insight" :data-tour-data="!dashboardData || loading || insightsLoading ? 'loading' : aiInsights.length > INSIGHT_COLLAPSE_LIMIT ? 'ready' : 'empty'" :gutter="16" class="insight-section" :aria-label="t('smartbi.dashboard.insight.title')" aria-live="polite" :aria-busy="loading">
       <el-col :span="24">
         <el-card class="insight-card" v-loading="loading">
           <template #header>
             <div class="card-header">
               <el-icon><ChatDotRound /></el-icon>
-              <span>AI 智能洞察</span>
+              <span>{{ t('smartbi.dashboard.insight.title') }}</span>
               <span v-if="insightTimestamp" class="insight-header-timestamp">
-                生成于 {{ insightTimestamp.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}
+                {{ t('smartbi.dashboard.insight.generated', {
+                  time: insightTimestamp.toLocaleTimeString(i18n.global.locale.value, { hour: '2-digit', minute: '2-digit' })
+                }) }}
               </span>
             </div>
           </template>
@@ -2293,7 +2385,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
           <!-- Phase 9 Apr 24: live streaming insight text (SSE) — shows chars arriving -->
           <div v-if="streamingInsightText" class="insight-streaming" role="status">
             <el-tag size="small" type="info">
-              <el-icon class="is-loading"><Loading /></el-icon> 生成中
+              <el-icon class="is-loading"><Loading /></el-icon> {{ t('smartbi.dashboard.insight.generating') }}
             </el-tag>
             <div class="streaming-text">{{ streamingInsightText }}<span class="cursor">▌</span></div>
           </div>
@@ -2303,7 +2395,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             <el-skeleton :rows="3" animated />
             <p class="insight-loading-hint">
               <el-icon class="is-loading"><Loading /></el-icon>
-              {{ insightsTookLong ? 'AI 分析首次运行需 5-10 秒 (大模型冷启动)...' : 'AI 智能洞察生成中...' }}
+              {{ insightsTookLong ? t('smartbi.dashboard.insight.slow') : t('smartbi.dashboard.insight.loading') }}
             </p>
           </div>
 
@@ -2324,7 +2416,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
                     <span
                       v-if="seg.chartIndex != null"
                       class="insight-citation"
-                      :title="'来源: ' + seg.chartTitle"
+                      :title="t('smartbi.dashboard.insight.source', { title: seg.chartTitle })"
                       @click="scrollToChart(seg.chartIndex)"
                     >{{ seg.text }}<sup>[{{ seg.chartIndex + 1 }}]</sup></span>
                     <span v-else>{{ seg.text }}</span>
@@ -2332,7 +2424,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
                 </span>
               </span>
               <span v-if="insight.suggestion" class="insight-suggestion">
-                <el-icon aria-label="建议" role="img"><InfoFilled /></el-icon> {{ insight.suggestion }}
+                <el-icon :aria-label="t('smartbi.dashboard.insight.suggestion')" role="img"><InfoFilled /></el-icon> {{ insight.suggestion }}
               </span>
             </div>
             <div class="insight-meta" v-if="insightTimestamp">
@@ -2346,24 +2438,30 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             </div>
             <div v-if="aiInsights.length > INSIGHT_COLLAPSE_LIMIT" class="insight-toggle">
               <el-button data-tour="dashboard.analysis" data-tour-action="click" text type="primary" size="small" @click="insightsExpanded = !insightsExpanded">
-                {{ insightsExpanded ? '收起' : `展开更多 (${aiInsights.length - INSIGHT_COLLAPSE_LIMIT} 条)` }}
+                {{ insightsExpanded ? t('smartbi.dashboard.insight.collapse') : t('smartbi.dashboard.insight.expand', { count: aiInsights.length - INSIGHT_COLLAPSE_LIMIT }) }}
                 <el-icon class="toggle-icon" :class="{ expanded: insightsExpanded }"><ArrowDown /></el-icon>
               </el-button>
             </div>
           </div>
-          <SmartBIEmptyState v-else-if="!insightsError" type="no-analysis" :show-action="false" />
+          <SmartBIEmptyState
+            v-else-if="!insightsError"
+            type="no-analysis"
+            :title="t('smartbi.dashboard.empty.insightTitle')"
+            :description="t('smartbi.dashboard.empty.insightDescription')"
+            :show-action="false"
+          />
         </el-card>
       </el-col>
     </el-row>
 
     <!-- 快捷问答入口 -->
-    <el-row :gutter="16" class="quick-qa-section" aria-label="快捷问答">
+    <el-row :gutter="16" class="quick-qa-section" :aria-label="t('smartbi.dashboard.quick.title')">
       <el-col :span="24">
         <el-card class="quick-qa-card">
           <template #header>
             <div class="card-header">
               <el-icon><ChatDotRound /></el-icon>
-              <span>快捷问答</span>
+              <span>{{ t('smartbi.dashboard.quick.title') }}</span>
             </div>
           </template>
           <div class="quick-questions">
@@ -2371,10 +2469,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               v-for="(q, index) in quickQuestions"
               :key="index"
               round
-              @click="goToAIQuery(q.text)"
+              @click="goToAIQuery(zh(q.labelKey))"
             >
               <el-icon><component :is="q.icon" /></el-icon>
-              {{ q.text }}
+              {{ t(q.labelKey) }}
             </el-button>
           </div>
         </el-card>
