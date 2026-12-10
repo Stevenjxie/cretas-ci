@@ -1257,6 +1257,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                     .forEach(ref -> {
                         ref.setStockConsumedAtSubmit(false);
                         ref.setSemiFeedDeduction(null);
+                        ref.setManualSemiFeedLedgerRefs(null);
                     });
         }
     }

@@ -3929,7 +3929,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         // N1 (2026-11-09): 扣了什么逐笔记在结单上, 整单撤回照着原样还回并把这些行重新标成待扣。
         //   没有投料也写 "[]" —— 撤回要能分清「没扣过」和「这个功能上线前扣过但没记」。
         settlement.setStockFeedDetail(com.cretas.aims.service.production.SettlementStockFeedDetail.write(
-                deductProcessSheetStockFeeds(factoryId, plan, effectiveRequest)));
+                deductProcessSheetStockFeeds(factoryId, plan, consumptionLines)));
         productionSettlementRepository.save(settlement);
         productionSettlementLaborRepository.saveAll(toLaborLines(factoryId, planId, settlement.getId(), effectiveRequest.getLaborSegments()));
 
@@ -8151,7 +8151,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      * @return 实际扣掉的每一笔 (来源原生单位), 由调用方存到结单上
      */
     private List<com.cretas.aims.service.production.SettlementStockFeedDetail.Entry> deductProcessSheetStockFeeds(
-            String factoryId, ProductionPlan plan, ProductionSettlementRequest request) {
+            String factoryId, ProductionPlan plan, List<ProductionSettlementConsumption> consumptionLines) {
         List<com.cretas.aims.service.production.SettlementStockFeedDetail.Entry> deducted = new ArrayList<>();
         if (plan == null || plan.getSourceType() == PlanSourceType.SAFETY_STOCK) {
             return deducted;   // SAFETY_STOCK 由小结扣减
@@ -8163,7 +8163,15 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (isEmpty(rows)) {
             return deducted;
         }
-        Set<String> manuallyPostedSemiBatchNumbers = resolveManualSemiBatchNumbers(factoryId, request);
+        Map<String, List<String>> manualLedgerRefsByBatch = new HashMap<>();
+        for (ProductionSettlementConsumption line : consumptionLines) {
+            if ("SEMI_FINISHED".equals(line.getSourceType()) && line.getBatchNumber() != null) {
+                manualLedgerRefsByBatch.computeIfAbsent(line.getBatchNumber(), ignored -> new ArrayList<>())
+                        .add(WipLedgerEntries.SETTLEMENT_CONSUMPTION_REF_PREFIX
+                                + line.getSettlementId() + ":" + line.getId());
+            }
+        }
+        Set<String> linkedManualBatches = new HashSet<>();
         BigDecimal sfiOut = BigDecimal.ZERO;
         BigDecimal fgOut = BigDecimal.ZERO;
         int sfiCount = 0;
@@ -8171,6 +8179,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         List<ProductionSettlementPrefillResponse.Issue> ignore = new ArrayList<>();
         for (ProcessSheetRow row : rows) {
             if (!isUsableProcessSheetRow(row)) {
+                if (com.cretas.aims.service.production.SettlementStockFeedDetail.isDraft(row)
+                        && com.cretas.aims.service.wip.SemiFeedSnapshots.markDraftExcluded(row)) {
+                    processSheetRowRepository.save(row);
+                }
                 continue;
             }
             ProcessSheetRowRequest req = parseProcessSheetRowPayload(row, ignore);
@@ -8203,8 +8215,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                         com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
                         continue;   // 回料已在正式报工事务内严格扣减；结单只做一次消费
                     }
-                    if (manuallyPostedSemiBatchNumbers.contains(srcBatchNo)) {
-                        continue;   // 仅该同一 SFI 已走手工领用时跳过，不能全局跳过其他真实投料
+                    if (manualLedgerRefsByBatch.containsKey(srcBatchNo)) {
+                        // All matching references are replaced. Charge the actual OUT lines once per batch.
+                        ref.setManualSemiFeedLedgerRefs(linkedManualBatches.add(srcBatchNo)
+                                ? manualLedgerRefsByBatch.get(srcBatchNo) : List.of());
+                        savedDeduction = true;
+                        continue;
                     }
                     if (wipInventoryService == null) {
                         throw new BusinessException(500, "半成品投料扣减服务未就绪, 无法完成结单 (投料来源: "
@@ -8237,31 +8253,11 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (sfiCount > 0 || fgCount > 0) {
             log.info("结单族 SFI/FG 投料扣减 (R2): factoryId={}, planId={}, SFI {} 笔 ({}), FG {} 笔 ({}){}",
                     factoryId, plan.getId(), sfiCount, sfiOut, fgCount, fgOut,
-                    manuallyPostedSemiBatchNumbers.isEmpty()
+                    manualLedgerRefsByBatch.isEmpty()
                             ? ""
                             : " [同批次 SFI 手工补录已定点替换]");
         }
         return deducted;
-    }
-
-    private Set<String> resolveManualSemiBatchNumbers(String factoryId,
-                                                       ProductionSettlementRequest request) {
-        if (request == null || isEmpty(request.getSemiFinishedConsumptions())
-                || semiFinishedInventoryRepository == null) {
-            return Set.of();
-        }
-        Set<String> result = new HashSet<>();
-        for (ProductionSettlementRequest.ConsumptionLine line : request.getSemiFinishedConsumptions()) {
-            if (line == null || line.getSemiFinishedInventoryId() == null) {
-                continue;
-            }
-            semiFinishedInventoryRepository.findById(line.getSemiFinishedInventoryId())
-                    .filter(inventory -> factoryId.equals(inventory.getFactoryId()))
-                    .map(SemiFinishedInventory::getIntermediateBatchNo)
-                    .map(this::trimToNull)
-                    .ifPresent(result::add);
-        }
-        return result;
     }
 
     private List<ProductionSettlementLabor> toLaborLines(String factoryId, String planId, String settlementId,

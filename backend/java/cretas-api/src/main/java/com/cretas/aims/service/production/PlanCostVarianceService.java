@@ -23,9 +23,11 @@ import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.bom.BomRecipeItemRepository;
 import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
+import com.cretas.aims.service.wip.SemiFeedSnapshots;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.repository.production.PlanStandardCostLineRepository;
 import com.cretas.aims.service.UnitConversionService;
@@ -33,6 +35,7 @@ import com.cretas.aims.service.bom.PlanBomItems;
 import com.cretas.aims.service.yield.OrderCostBreakdownService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -89,6 +92,8 @@ public class PlanCostVarianceService {
     /** 回料: 回料池、折算与单价 (与成本核算同源)、追溯边、锁定配方。required=false: 纯单测可不给, 给不齐时回料如实标无法比较。 */
     @Autowired(required = false)
     private SemiFinishedInventoryRepository sfiRepository;
+    @Autowired(required = false)
+    private SemiFinishedInventoryTransactionRepository semiFeedLedger;
     @Autowired(required = false)
     private WipInventoryService wipInventoryService;
     @Autowired(required = false)
@@ -379,7 +384,7 @@ public class PlanCostVarianceService {
         // 与小结 InterimSettleServiceImpl 过账同一判据: 草稿不算; 没物化 (batchId 空) 又不是纯半成品行 (SAVED_SFI) 的
         // 旧式 DRAFT 行, 回料从没从池里扣过, 也不算
         List<ProcessSheetRow> rows = processSheetRowRepository.findByFactoryIdAndPlanId(factoryId, planId).stream()
-                .filter(r -> !ProcessSheetRow.SUBMISSION_DRAFT.equals(r.getSubmissionStatus()))
+                .filter(r -> !SettlementStockFeedDetail.isDraft(r))
                 .filter(r -> (r.getBatchId() != null || ProcessSheetRow.STATUS_SAVED_SFI.equals(r.getRowStatus()))
                         && r.getBatchNumber() != null)
                 .toList();
@@ -441,6 +446,18 @@ public class PlanCostVarianceService {
                     agg.tracedFeedKg = agg.tracedFeedKg.add(feedKg);
                 }
                 boolean submitted = ref.path("stockConsumedAtSubmit").asBoolean(false);
+                JsonNode manualLedgerRefs = ref.path(SemiFeedSnapshots.MANUAL_LEDGER_REFS);
+                if (!submitted && row.getInterimSettledAt() != null && manualLedgerRefs.isArray()) {
+                    SemiFeedSnapshots.ManualCost manual = SemiFeedSnapshots.manualCost(factoryId,
+                            MAPPER.convertValue(manualLedgerRefs, new TypeReference<List<String>>() {}), semiFeedLedger);
+                    if (agg.quantity != null) {
+                        agg.quantity = agg.quantity.add(manual.quantity());
+                    }
+                    if (agg.totalCost != null) {
+                        agg.totalCost = manual.amount() == null ? null : agg.totalCost.add(manual.amount());
+                    }
+                    continue;
+                }
                 boolean posted = submitted || row.getInterimSettledAt() != null;
                 JsonNode deduction = ref.path("semiFeedDeduction");
                 BigDecimal inPoolUnit;

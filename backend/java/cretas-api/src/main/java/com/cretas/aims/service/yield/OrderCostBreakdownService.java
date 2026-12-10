@@ -21,6 +21,9 @@ import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.MaterialConsumptionRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
+import com.cretas.aims.service.production.SettlementStockFeedDetail;
+import com.cretas.aims.service.wip.SemiFeedSnapshots;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -94,6 +97,9 @@ public class OrderCostBreakdownService {
     /** 结单转入半成品库时划走的成本 (见 settledSemiTransfer); 字段注入, 理由同上。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.repository.ProductionSettlementRepository settlementRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SemiFinishedInventoryTransactionRepository semiFeedLedger;
 
     /**
      * pinned BOM 快照缺失时的回退来源 —— 画布那条路<b>不写</b> {@code bom_versions}。
@@ -1307,6 +1313,9 @@ public class OrderCostBreakdownService {
         boolean unknown = false;
         for (com.cretas.aims.entity.processentry.ProcessSheetRow row :
                 processSheetRowRepository.findByFactoryIdAndBatchId(factoryId, b.getId())) {
+            if (SettlementStockFeedDetail.isDraft(row)) {
+                continue;
+            }
             com.cretas.aims.dto.processentry.ProcessSheetRowRequest req = parseRowPayload(row.getRowPayload());
             if (req == null || req.getUpstreamSources() == null) {
                 continue;
@@ -1324,6 +1333,17 @@ public class OrderCostBreakdownService {
                 }
                 any = true;
                 String srcBatchNo = ref.getSourceBatchNumber();
+                if (semi && row.getInterimSettledAt() != null && !ref.isStockConsumedAtSubmit()
+                        && ref.getManualSemiFeedLedgerRefs() != null) {
+                    BigDecimal manualAmount = SemiFeedSnapshots.manualCost(
+                            factoryId, ref.getManualSemiFeedLedgerRefs(), semiFeedLedger).amount();
+                    if (manualAmount == null) {
+                        unknown = true;
+                    } else {
+                        known = known.add(manualAmount);
+                    }
+                    continue;
+                }
                 var deduction = semi && (ref.getSemiFeedDeduction() != null
                         || ref.isStockConsumedAtSubmit() || row.getInterimSettledAt() != null)
                         ? com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref) : null;
