@@ -669,12 +669,20 @@ async def answer(
         explicit_period = any(value is not None for value in (
             request.period_type, request.year, request.start_month, request.end_month))
         current_window = None if explicit_period else scope.get("blacklakeDates") or scope.get(native_period.WINDOW_KEY)
-        selected_ids, period_mode = await conversation.plan(
-            period_question, _PERIOD_CATALOG, history, factory_id=factory_id, allow_cache=False,
-            period_context={"today": snapshots.business_today().isoformat(), "referenceYear": scope["year"],
-                            "currentPeriod": current_window,
-                            "currentChart": {key: scope[key] for key in ("year", "period_type", "start_month", "end_month")}},
+        # A report selector can use the chart's supplied bounds directly. Keep
+        # date questions and unresolved turns in the period decision path.
+        use_chart_report = (
+            metric == "report" and explicit_period and scope["period_type"] != "all"
+            and not (pending_period or source_pending or _has_period_reference(period_question))
         )
+        selected_ids, period_mode = [], {}
+        if not use_chart_report:
+            selected_ids, period_mode = await conversation.plan(
+                period_question, _PERIOD_CATALOG, history, factory_id=factory_id, allow_cache=False,
+                period_context={"today": snapshots.business_today().isoformat(), "referenceYear": scope["year"],
+                                "currentPeriod": current_window,
+                                "currentChart": {key: scope[key] for key in ("year", "period_type", "start_month", "end_month")}},
+            )
         display_mode = {key: value for key, value in period_mode.items() if key != "periods"}
         if unsupported := period_mode.get("unsupported"):
             text = conversation.unsupported_scope_message(unsupported, locale, period_mode.get("unsupportedFilter", ""))

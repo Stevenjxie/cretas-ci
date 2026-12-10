@@ -237,6 +237,16 @@ async def test_decision_single_exact_period_through_factory_analysis(period_rout
     assert len(decisions) == 1
 
 
+async def test_report_with_date_question_still_uses_period_decision(period_route):
+    ask_periods, reads = period_route
+    days = {'start': '2026-11-16', 'end': '2026-11-18', 'label': '盘点周'}
+    result, decisions = await ask_periods('盘点那三天的成品入库每日良品量趋势', [days],
+                                          periodType='month_range', startMonth=10, endMonth=10)
+    assert len(decisions) == 1
+    assert reads == [(date(2026, 11, 16), date(2026, 11, 18))]
+    assert result['status'] == 'answered' and '160' in result['answer'] and '100' not in result['answer']
+
+
 async def test_decision_period_reaches_generic_blacklake_catalogue(period_route):
     ask_periods, reads = period_route
     days = {'start': '2026-11-16', 'end': '2026-11-18', 'label': '盘点周'}
