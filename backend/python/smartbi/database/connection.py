@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import QueuePool
 
 from config import get_settings
-from smartbi.tenant_ctx import cross_tenant_scope, resolve_sqlalchemy_tenant
+from smartbi.tenant_ctx import INTERNAL_SENTINEL, cross_tenant_scope, resolve_sqlalchemy_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +33,7 @@ settings = get_settings()
 _SET_TENANT_SQL = "SELECT set_config('app.factory_id', %s, false)"
 
 
-def _apply_tenant_on_checkout(dbapi_connection, connection_record, connection_proxy):
-    value = resolve_sqlalchemy_tenant()
+def _set_connection_tenant(dbapi_connection, value: str) -> None:
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute(_SET_TENANT_SQL, (value,))
@@ -45,8 +44,25 @@ def _apply_tenant_on_checkout(dbapi_connection, connection_record, connection_pr
     dbapi_connection.commit()
 
 
+def _apply_tenant_on_checkout(dbapi_connection, connection_record, connection_proxy):
+    _set_connection_tenant(dbapi_connection, resolve_sqlalchemy_tenant())
+
+
+def _clear_tenant_on_checkin(dbapi_connection, connection_record):
+    if dbapi_connection is None:
+        return  # The pool already invalidated this physical connection.
+    try:
+        # Checkin runs after the pool rolls back outstanding work. Use a
+        # non-tenant value because the current policies grant access on ''.
+        _set_connection_tenant(dbapi_connection, INTERNAL_SENTINEL)
+    except Exception as exc:
+        logger.warning("Discarding SmartBI connection after tenant cleanup failed (%s)", type(exc).__name__)
+        connection_record.invalidate(exc)
+
+
 def install_tenant_guc_hook(target_engine) -> None:
     event.listen(target_engine, "checkout", _apply_tenant_on_checkout)
+    event.listen(target_engine, "checkin", _clear_tenant_on_checkin)
 
 
 def _create_smartbi_engine(url, **kwargs):
