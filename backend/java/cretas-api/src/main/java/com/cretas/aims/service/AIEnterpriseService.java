@@ -1498,7 +1498,7 @@ public class AIEnterpriseService {
                 }
                 // 代号换回真名后再过数字出处闸 (闸的源是没脱敏的原数据)
                 answer = redacted.restore(answer);
-                String checked = numberProvenance.enforceText(
+                String checked = numberProvenance.enforceTextWithUnits(
                         STREAM_PROVENANCE_SITE, answer, costSource, llmInput);
                 emitter.send(SseEmitter.event()
                         .name("answer")

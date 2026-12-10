@@ -123,6 +123,29 @@ class AIEnterpriseServiceStreamTest {
     }
 
     @Test
+    void streamRejectsMoneyForWeightSource() throws Exception {
+        Fixture fixture = fixture();
+        var gate = new com.cretas.aims.ai.grounding.FactoryNumberProvenance();
+        ReflectionTestUtils.setField(fixture.service, "numberProvenance", gate);
+        String answer = "金额 38 元。建议核对库存并依据实际记录继续跟踪。";
+        doAnswer(invocation -> {
+            PythonSmartBIClient.GeneralAnalysisEventConsumer consumer = invocation.getArgument(4);
+            consumer.onEvent(new PythonSmartBIClient.GeneralAnalysisStreamEvent("done",
+                    objectMapper.readTree("{\"success\":true,\"answer\":" + objectMapper.writeValueAsString(answer) + "}")));
+            return null;
+        }).when(fixture.pythonClient).streamGeneralAnalysis(
+                anyString(), nullable(String.class), nullable(String.class),
+                any(PythonSmartBIClient.GeneralAnalysisCall.class), any());
+        SseEmitter emitter = fixture.service.analyzeTimeRangeCostStream("FACTORY-SSE", 77L,
+                LocalDateTime.of(2026, 7, 1, 0, 0), LocalDateTime.of(2026, 7, 19, 23, 59),
+                "overall", "库存重量 38 kg", false, 0, fixture.httpRequest);
+        verify(fixture.quotaUsageRepository, timeout(3_000)).incrementUsedCount(eq("FACTORY-SSE"), any(LocalDate.class), eq(1));
+        assertTrue(earlyPayloads(emitter).stream().anyMatch(p -> "answer".equals(p.get("type"))));
+        assertTrue(earlyPayloads(emitter).stream().noneMatch(p -> p.toString().contains("38 元")));
+        assertEquals(1L, gate.count("cost-analysis-stream", com.cretas.aims.ai.grounding.FactoryNumberProvenance.Decision.REDACTED));
+    }
+
+    @Test
     void streamTransportFailureDoesNotConsumeQuotaOrInventSuccess() throws Exception {
         Fixture fixture = fixture();
         doThrow(new IOException("PRIVATE-UPSTREAM-DETAIL"))
