@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * P1 #23 S-CREDIT-1 — 客户信用状态查询 API (2026-05-17).
@@ -41,7 +43,7 @@ public class CustomerCreditController {
             summary = "查询客户信用状态",
             description = "返回 creditLimit / used / available / exceeds / severity / suggestedAction, 供信用面板 + SO 创建前预检."
     )
-    public ApiResponse<CreditStatusDTO> getCreditStatus(
+    public ApiResponse<?> getCreditStatus(
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "客户ID", required = true)
@@ -56,6 +58,13 @@ public class CustomerCreditController {
         log.debug("查询客户信用: factoryId={}, customerId={}, requestedAmount={}",
                 factoryId, customerId, req);
         CreditStatusDTO dto = creditCheckService.checkCreditAvailable(factoryId, customerId, req);
+        if (!ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId).wholeFactory()) {
+            Map<String, Object> masked = new LinkedHashMap<>();
+            masked.put("customerId", dto.getCustomerId());
+            masked.put("customerName", dto.getCustomerName());
+            masked.put("arApAmountNotice", ArApAmountAccess.deniedMessage());
+            return ApiResponse.success("查询成功", masked);
+        }
         if (requestedAmount != null) {
             return ApiResponse.success("查询成功", CreditStatusDTO.builder().exceeds(dto.isExceeds()).build());
         }

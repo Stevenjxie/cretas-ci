@@ -114,7 +114,7 @@ public class CustomerController {
 
     /** SEC-COUNTERPARTY-FIELDS-1202: the AR/AP decision every {@code CustomerDTO} response is projected with. */
     private ArApAmountAccess.Decision counterpartyAccess(String factoryId) {
-        return ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        return ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
     }
 
     // ================================================================
@@ -625,7 +625,7 @@ public class CustomerController {
             @Parameter(description = "客户ID", example = "CUST-001", required = true)
             @PathVariable @NotBlank String customerId) {
 
-        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        var access = ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
         Map<String, Object> statistics = customerService.getCustomerStatistics(factoryId, customerId);
         return ApiResponse.success(CounterpartyStatisticsResponse.Customer.from(statistics, access,
                 ArApAmountAccess.canViewCounterpartyLedger(access, counterpartyRowScope)));
@@ -871,7 +871,7 @@ public class CustomerController {
             @PathVariable @NotBlank String factoryId) {
 
         List<CustomerDTO> customers = customerService.getCustomersWithOutstandingBalance(factoryId);
-        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        var access = ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
         return ApiResponse.success(CounterpartyStatisticsResponse.outstandingCustomers(factoryId, customers, access,
                 counterpartyRowScope.recordCreatorIds(factoryId)));
     }
@@ -955,7 +955,7 @@ public class CustomerController {
      *
      * <p>🔴 SEC-CUSTSTATS-TOTALS-1201: 无客户身份 ≠ 无金额 —— {@code totalOutstandingBalance} /
      * {@code totalCreditLimit} 是全厂余额合计, 只有一家客户时就等于那家的余额。两个合计现与
-     * {@code /{customerId}/statistics} 的余额走同一判定 ({@code ArApAmountAccess.counterpartyOrDenied(..).wholeFactory()}),
+     * {@code /{customerId}/statistics} 的余额走同一判定 ({@code ArApAmountAccess.counterpartyReadOrDenied(..).wholeFactory()}),
      * 不可见时省略这两个 key 并带 {@code arApAmountNotice}; 计数与分布不变。AI {@code customer_stats} 无 customerId
      * 分支用同一投影 {@code CounterpartyStatisticsResponse.customerOverall}。</p>
      *
@@ -970,7 +970,7 @@ public class CustomerController {
 
         // SEC-CUSTSTATS-TOTALS-1201: the two balance totals follow the per-customer balance decision
         // (/{customerId}/statistics); same projection as customer_stats without customerId.
-        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        var access = ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
         Map<String, Object> statistics = customerService.getOverallCustomerStatistics(factoryId);
         return ApiResponse.success(CounterpartyStatisticsResponse.customerOverall(statistics, access));
     }

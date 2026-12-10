@@ -122,6 +122,6 @@ public class CustomerSalesUserHistoryController {
 
         log.info("Customer {} 业务员变更 success: newUserId={}, by={}", customerId, newSalesUserId, userId);
         return ResponseEntity.ok(ApiResponse.success("业务员变更成功", CounterpartyStatisticsResponse.customerRow(
-                updated, ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId))));
+                updated, ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId))));
     }
 }

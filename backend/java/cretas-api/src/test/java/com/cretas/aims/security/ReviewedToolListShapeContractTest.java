@@ -551,7 +551,7 @@ class ReviewedToolListShapeContractTest {
 
     @ParameterizedTest
     @MethodSource("legacyPlatformReads")
-    void trustedLegacyPlatformReadsKeepMainPricesWithoutUsingAFactoryAccount(Case scenario) throws Exception {
+    void trustedLegacyPlatformMasksSupplierAmountsWithoutUsingAFactoryAccount(Case scenario) throws Exception {
         var tool = create(scenario);
         String name = tool.getToolName();
         var registry = mock(ToolRegistry.class);
@@ -578,10 +578,26 @@ class ReviewedToolListShapeContractTest {
         }
         JsonNode unbound = mapper.valueToTree(router.executeToolChain(selection, context));
         assertThat(typed.path(name).path("success").asBoolean()).isTrue();
+        boolean supplierRead = scenario.path().startsWith("crm.Supplier");
+        JsonNode factoryResult = null;
+        if (supplierRead) {
+            Map<String, Object> factoryContext = new HashMap<>(context);
+            factoryContext.put("userId", ADMIN.id());
+            factoryContext.put("userRole", ADMIN.role());
+            var factoryActor = new AuthenticatedActor(ADMIN.type(), ADMIN.id(), FACTORY, ADMIN.role());
+            try (var scope = AuthenticatedActor.trustedAsyncScope(factoryActor)) {
+                factoryResult = mapper.valueToTree(router.executeToolChain(selection, factoryContext)).path(name);
+            }
+            assertThat(factoryResult.path("success").asBoolean()).as("%s factory read", name).isTrue();
+        }
         for (String path : REDACTED.get(name)) {
             JsonNode platformValue = typed.path(name).at(path);
-            if (path.endsWith("/currentBalance")) {
-                assertThat(platformValue.isNull()).as("%s %s", name, path).isTrue();
+            if (supplierRead) {
+                assertThat(platformValue.isNull()).as("%s %s must be masked for platform", name, path).isTrue();
+                JsonNode factoryValue = factoryResult.at(path);
+                assertThat(factoryValue.isNumber()).as("%s %s must be visible to factory admin", name, path).isTrue();
+                assertThat(factoryValue.decimalValue()).as("%s factory %s", name, path)
+                        .isEqualByComparingTo(AMOUNT);
             } else {
                 assertThat(platformValue.isNumber()).as("%s %s", name, path).isTrue();
                 assertThat(platformValue.decimalValue()).as("%s %s", name, path).isEqualByComparingTo(AMOUNT);

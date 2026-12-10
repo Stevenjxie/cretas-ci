@@ -67,7 +67,7 @@ public class SupplierController {
 
     /** SEC-COUNTERPARTY-FIELDS-1202: the AR/AP decision every {@code SupplierDTO} response is projected with. */
     private ArApAmountAccess.Decision counterpartyAccess(String factoryId) {
-        return ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        return ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
     }
 
     /**
@@ -111,7 +111,7 @@ public class SupplierController {
 
         log.info("更新供应商: factoryId={}, supplierId={}", factoryId, supplierId);
         SupplierDTO supplier = supplierService.updateSupplier(factoryId, supplierId,
-                CounterpartyStatisticsResponse.withoutHiddenSupplierWrites(request, counterpartyAccess(factoryId)));
+                CounterpartyStatisticsResponse.withoutHiddenSupplierWrites(request, ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId)));
         return ApiResponse.success("供应商更新成功", CounterpartyStatisticsResponse.supplierRow(supplier, counterpartyAccess(factoryId)));
     }
 
@@ -312,7 +312,7 @@ public class SupplierController {
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "供应商ID", example = "SUP-001", required = true)
             @PathVariable @NotBlank String supplierId) {
-        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        var access = ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
         var statistics = supplierService.getSupplierStatistics(factoryId, supplierId);
         return ApiResponse.success(CounterpartyStatisticsResponse.Supplier.from(statistics, access,
                 ArApAmountAccess.canViewCounterpartyLedger(access, counterpartyRowScope)));
@@ -540,7 +540,7 @@ public class SupplierController {
             @PathVariable @NotBlank String factoryId) {
 
         List<SupplierDTO> suppliers = supplierService.getSuppliersWithOutstandingBalance(factoryId);
-        var access = ArApAmountAccess.counterpartyOrDenied(arApAmountAccess, factoryId);
+        var access = ArApAmountAccess.counterpartyReadOrDenied(arApAmountAccess, factoryId);
         return ApiResponse.success(CounterpartyStatisticsResponse.outstandingSuppliers(suppliers, access));
     }
 }
