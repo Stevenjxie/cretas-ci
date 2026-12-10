@@ -73,8 +73,9 @@ class FinishedGoodsFeedServiceTest {
     private void stubGramsPerUnit(String productTypeId, String grams) {
         ProductType pt = new ProductType();
         pt.setId(productTypeId);
+        pt.setUnit("盒");
         pt.setGramsPerUnit(new BigDecimal(grams));
-        when(productTypeRepository.findById(productTypeId)).thenReturn(Optional.of(pt));
+        when(productTypeRepository.findByIdAndFactoryId(productTypeId, FACTORY)).thenReturn(Optional.of(pt));
     }
 
     @Test
@@ -209,13 +210,56 @@ class FinishedGoodsFeedServiceTest {
     }
 
     @Test
+    void massFeedUsesSameStoragePrecisionForStockLogAndCost() {
+        FinishedGoodsBatch b = fg("FG-KG", PT_PIG, "10");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-KG"))
+                .thenReturn(Optional.of(b));
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "FG-KG"))
+                .thenReturn(Optional.of(b));
+        assertThat(service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-KG", new BigDecimal("0.00005"), "kg"))
+                .isEqualByComparingTo("0.0001");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("9.9999");
+        ArgumentCaptor<FinishedGoodsAdjustmentLog> log = ArgumentCaptor.forClass(FinishedGoodsAdjustmentLog.class);
+        verify(finishedGoodsAdjustmentLogRepository).save(log.capture());
+        assertThat(log.getValue().getAdjustmentQuantity()).isEqualByComparingTo("-0.0001");
+        assertThat(service.resolveFeedQtyInSourceUnit(FACTORY, "FG-KG", new BigDecimal("0.00005")))
+                .isEqualByComparingTo("0.0001");
+    }
+
+    @Test
+    void massFeedBelowStoragePrecisionDoesNotWrite() {
+        FinishedGoodsBatch b = fg("FG-KG", PT_PIG, "10");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-KG"))
+                .thenReturn(Optional.of(b));
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-KG", new BigDecimal("0.00004"), "kg"))
+                .isInstanceOf(BusinessException.class);
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("10");
+        verify(finishedGoodsBatchRepository, never()).save(any());
+        verify(finishedGoodsAdjustmentLogRepository, never()).save(any());
+    }
+
+    @Test
+    void positiveFeedBelowStockPrecisionDoesNotRecordZeroDeduction() {
+        FinishedGoodsBatch b = fg("FG-BOX", PT_PIG, "50");
+        b.setUnit("盒");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-BOX"))
+                .thenReturn(Optional.of(b));
+        stubGramsPerUnit(PT_PIG, "1000");
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-BOX", new BigDecimal("0.001"), "kg"))
+                .isInstanceOf(BusinessException.class);
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("50");
+        verify(finishedGoodsBatchRepository, never()).save(any());
+        verify(finishedGoodsAdjustmentLogRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("🔴 盒装成品缺每盒克重 (honest-null): kg 投料 → FG_NO_GRAMS_PER_UNIT (禁止臆造 1盒=1kg, 不扣)")
     void consumeStrictBoxWithoutGramsThrowsHonestNull() {
         FinishedGoodsBatch b = fg("FG-BOX", PT_PIG, "50");
         b.setUnit("盒");
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-BOX"))
                 .thenReturn(Optional.of(b));
-        when(productTypeRepository.findById(PT_PIG)).thenReturn(Optional.empty());   // 未配每盒克重
+        when(productTypeRepository.findByIdAndFactoryId(PT_PIG, FACTORY)).thenReturn(Optional.empty());   // 未配每盒克重
 
         assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-BOX", new BigDecimal("2"), "kg"))
                 .isInstanceOf(BusinessException.class)
@@ -263,6 +307,45 @@ class FinishedGoodsFeedServiceTest {
     }
 
     @Test
+    void consumeStrictConvertsKilogramsToGramStock() {
+        FinishedGoodsBatch b = fg("FG-G", PT_PIG, "1000");
+        b.setUnit("g");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-G"))
+                .thenReturn(Optional.of(b));
+        assertThat(service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-G", new BigDecimal("0.5"), "kg"))
+                .isEqualByComparingTo("500");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("500");
+    }
+
+    @Test
+    void consumeStrictConvertsGramFeedBeforeBoxDeduction() {
+        FinishedGoodsBatch b = fg("FG-BOX", PT_PIG, "50");
+        b.setUnit("盒");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-BOX"))
+                .thenReturn(Optional.of(b));
+        stubGramsPerUnit(PT_PIG, "200");
+        assertThat(service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-BOX", new BigDecimal("2000"), "g"))
+                .isEqualByComparingTo("10");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("40");
+    }
+
+    @Test
+    void consumeStrictDoesNotDeductWhenUnitsAreMissingOrUnknown() {
+        FinishedGoodsBatch b = fg("FG-UNKNOWN", PT_PIG, "50");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-UNKNOWN"))
+                .thenReturn(Optional.of(b));
+        b.setUnit(null);
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-UNKNOWN", BigDecimal.ONE, "kg"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("未配置").hasMessageContaining("FG-UNKNOWN");
+        b.setUnit("unknown");
+        assertThatThrownBy(() -> service.consumeForFeedStrict(FACTORY, Owner.COMPANY, "FG-UNKNOWN", BigDecimal.ONE, "other"))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("未配置");
+        assertThat(b.getProducedQuantity()).isEqualByComparingTo("50");
+        verify(finishedGoodsBatchRepository, never()).save(any());
+        verify(finishedGoodsAdjustmentLogRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("🟠 非计数单位不一致 (托 vs kg, 无折算依据) → 仍 FG_UNIT_MISMATCH (禁止降级, 不误扣)")
     void consumeStrictNonCountUnitMismatchStillThrows() {
         FinishedGoodsBatch b = fg("FG-PAL", PT_PIG, "50");
@@ -299,7 +382,7 @@ class FinishedGoodsFeedServiceTest {
         FinishedGoodsBatch boxNoGrams = fg("FG-BOX2", PT_BEEF, "50");
         boxNoGrams.setUnit("盒");
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "FG-BOX2")).thenReturn(Optional.of(boxNoGrams));
-        when(productTypeRepository.findById(PT_BEEF)).thenReturn(Optional.empty());
+        when(productTypeRepository.findByIdAndFactoryId(PT_BEEF, FACTORY)).thenReturn(Optional.empty());
         assertThat(service.resolveFeedQtyInSourceUnit(FACTORY, "FG-BOX2", new BigDecimal("2"))).isNull();
 
         // 批次缺失: 诚实 null
@@ -318,6 +401,21 @@ class FinishedGoodsFeedServiceTest {
 
         assertThat(drawn).isEqualByComparingTo("10");
         assertThat(b.getProducedQuantity()).isEqualByComparingTo("40");
+        verify(finishedGoodsAdjustmentLogRepository).save(any());
+    }
+
+    @Test
+    void consumeStrictSameCustomUnitDeductsNativeQuantity() {
+        FinishedGoodsBatch stock = fg("FG-CUSTOM", PT_PIG, "50");
+        stock.setUnit("盒(500g)");
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "FG-CUSTOM"))
+                .thenReturn(Optional.of(stock));
+
+        BigDecimal drawn = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> service.consumeForFeedStrict(
+                FACTORY, Owner.COMPANY, "FG-CUSTOM", new BigDecimal("2"), "盒(500g)"));
+
+        assertThat(drawn).isEqualByComparingTo("2");
+        assertThat(stock.getProducedQuantity()).isEqualByComparingTo("48");
         verify(finishedGoodsAdjustmentLogRepository).save(any());
     }
 

@@ -165,8 +165,6 @@ class InterimSettleServiceTest {
         // 盒⇄kg 成本口径折算: 默认 kg 源原样透传 (feedKg → feedKg); 盒装测试可覆写返回盒数/null。
         when(finishedGoodsFeedService.resolveFeedQtyInSourceUnit(any(), any(), any()))
                 .thenAnswer(inv -> inv.getArgument(2));
-        when(wipInventoryService.resolveSemiFeedQtyInSourceUnit(any(), any(), any()))
-                .thenAnswer(inv -> inv.getArgument(2));
     }
 
     @Test
@@ -383,12 +381,39 @@ class InterimSettleServiceTest {
     }
 
     @Test
+    void submittedReworkOfSameBatchIsCostedWithTheAggregatedDeduction() {
+        List<UpstreamRef> feeds = new ArrayList<>(upstreamSemi(" REWORK-1 ", "0.005"));
+        feeds.addAll(upstreamSemi("REWORK-1", "0.005"));
+        feeds.forEach(ref -> {
+            ref.setStockConsumedAtSubmit(true);
+            ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                    new BigDecimal("0.01"), new BigDecimal("100")));
+        });
+        ProcessSheetRow row = row(121L, 1, "CLK-REWORK-COST", reqFinished(1, "CLK-REWORK-COST",
+                new BigDecimal("50"), new BigDecimal("10"), feeds));
+        when(rowRepository.findByFactoryIdAndPlanId(FACTORY, PLAN_ID)).thenReturn(List.of(row));
+        when(consumptionRepository.findByProductionPlanIdAndFactoryIdAndInterimSettledAtIsNull(PLAN_ID, FACTORY))
+                .thenReturn(new ArrayList<>());
+        ProductionBatch batch = new ProductionBatch();
+        batch.setId(121L); batch.setFactoryId(FACTORY); batch.setTotalCost(BigDecimal.ZERO);
+        when(batchRepository.findByIdAndFactoryId(121L, FACTORY)).thenReturn(Optional.of(batch));
+        service.interimSettle(FACTORY, PLAN_ID, 7L);
+        verify(wipInventoryService, never()).resolveSemiFeedQtyInSourceUnit(any(), any(), any());
+        verify(wipInventoryService, never()).getSemiUnitCost(FACTORY, "REWORK-1");
+        ArgumentCaptor<FinishedGoodsBatch> fg = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        verify(finishedGoodsBatchRepository).save(fg.capture());
+        assertThat(fg.getValue().getUnitCost()).isEqualByComparingTo("0.02");
+    }
+
+    @Test
     @DisplayName("回料已在正式报工扣过 (stockConsumedAtSubmit=true): 小结不再二扣; 没标记的同类来源照扣 (阴性对照)")
     void sfiFeedAlreadyConsumedAtSubmitIsNotDrawnAgain() {
         // 同一成品道两笔常驻 SFI 投料: REWORK-1 已在报工时严格扣减 (手工选的回料 / 按配比自动追加的都长这样),
         //   SFI-PLAIN 是普通半成品 (报工不扣, 小结扣)。结单早有这道守卫, 小结此前没有 → 回料被扣两次。
         List<UpstreamRef> feeds = new ArrayList<>(upstreamSemi("REWORK-1", "8.5"));
         feeds.get(0).setStockConsumedAtSubmit(true);
+        feeds.get(0).setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(
+                new BigDecimal("8.5"), null));
         feeds.get(0).setAutomaticRework(true);
         feeds.addAll(upstreamSemi("SFI-PLAIN", "30"));
         ProcessSheetRow rX = row(21L, 1, "CLK-B-Y", reqFinished(1, "CLK-B-Y", new BigDecimal("40"),
@@ -408,11 +433,16 @@ class InterimSettleServiceTest {
 
     @Test
     @DisplayName("SFI 投料(半成品直接产成品): 成品道吃常驻 SFI → consumeClerkSemi(intermediateBatchNo) 直扣 + FG; 不走 priorStocked anchor")
-    void sfiFeedstockDrawsDownStandingSemiAndCreatesFg() {
+    void sfiFeedstockDrawsDownStandingSemiAndCreatesFg() throws Exception {
         // 成品道 (CLK-B-X, finished) 吃一笔常驻半成品库存 "SFI-STANDING-1" feed 30 (无任何前序小结 → 非 priorStocked)。
         // productWeight 6kg → FG 入库; SFI 直接按 intermediateBatchNo 扣减 (不经 per-(plan,pt) anchor)。
         ProcessSheetRow rX = row(20L, 1, "CLK-B-X", reqFinished(1, "CLK-B-X", new BigDecimal("40"),
                 new BigDecimal("6"), upstreamSemi("SFI-STANDING-1", "30")));
+        var before = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(rX.getRowPayload());
+        before.put("legacyRow", "keep");
+        var originalRef = (com.fasterxml.jackson.databind.node.ObjectNode) before.path("upstreamSources").get(0);
+        originalRef.putObject("legacyRef").put("number", 123);
+        rX.setRowPayload(before.toString());
         when(rowRepository.findByFactoryIdAndPlanId(FACTORY, PLAN_ID)).thenReturn(List.of(rX));
         when(consumptionRepository.findByProductionPlanIdAndFactoryIdAndInterimSettledAtIsNull(PLAN_ID, FACTORY))
                 .thenReturn(new ArrayList<>());
@@ -437,6 +467,13 @@ class InterimSettleServiceTest {
         verify(wipInventoryService, never()).postClerkOutput(any(), any(), any(), any(), any(), any(), any(), any());
         // 行已打戳
         assertThat(rX.getInterimSettledAt()).isNotNull();
+        verify(rowRepository).save(rX);
+        var after = objectMapper.readTree(rX.getRowPayload());
+        var savedRef = (com.fasterxml.jackson.databind.node.ObjectNode) after.path("upstreamSources").get(0);
+        assertThat(savedRef.remove("semiFeedDeduction").path("quantity").decimalValue())
+                .isEqualByComparingTo("30");
+        originalRef.remove("semiFeedDeduction");
+        assertThat(after).as("小结须保留全部历史字段").isEqualTo(before);
         // QC 生产门: 无 FAILED 生产批次 → 成品 AVAILABLE (正常可售)
         assertThat(fgCap.getValue().getStatus()).isEqualTo("AVAILABLE");
     }

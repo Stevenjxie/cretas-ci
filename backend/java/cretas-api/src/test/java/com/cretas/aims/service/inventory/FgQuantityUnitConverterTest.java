@@ -194,9 +194,9 @@ class FgQuantityUnitConverterTest {
     }
 
     @Test
-    @DisplayName("单位都为 null → 视为相等, 原样返回 (向后兼容旧数据缺 unit 的场景)")
-    void bothNullUnit_returnsAsIs() {
+    @DisplayName("单位都为 null → 未知，不能当作相同单位")
+    void bothNullUnit_returnsNull() {
         BigDecimal qty = new BigDecimal("10");
-        assertEquals(0, qty.compareTo(FgQuantityUnitConverter.convert(qty, null, null, null)));
+        assertNull(FgQuantityUnitConverter.convert(qty, null, null, null));
     }
 }

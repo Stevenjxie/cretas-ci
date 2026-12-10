@@ -200,7 +200,7 @@ class InterimSettleReversalServiceTest {
     // ── (c) 还回被扣的上游 SFI/FG + 原料 ──
     @Test
     @DisplayName("(c) 撤销还回消耗: restoreClerkSemi(严格+anchor) + restoreForFeed + 原料 usedQuantity 还回 + 清消耗戳")
-    void reverseRestoresConsumedUpstreamAndRaw() {
+    void reverseRestoresConsumedUpstreamAndRaw() throws Exception {
         LocalDateTime postedAt = LocalDateTime.now();
         Map<String, Object> detail = detail(
                 List.of(),
@@ -214,8 +214,17 @@ class InterimSettleReversalServiceTest {
         //   撤销侧按 (factory, production_batch_id ∈ 本计划各道 batchId) 反查 (mirror 扣减侧)。
         ProcessSheetRow matRow = settledRow(9L, postedAt);
         matRow.setBatchId(555L);
+        matRow.setRowPayload("""
+                {"legacyRow":true,"upstreamSources":[
+                {"semiFinished":true,"sourceBatchNumber":"SFI-STANDING-1",
+                 "semiFeedDeduction":{"quantity":30,"unitCost":4}},
+                {"semiFinished":true,"stockConsumedAtSubmit":true,
+                 "semiFeedDeduction":{"quantity":2,"unitCost":3}}]}
+                """);
         when(rowRepository.findByFactoryIdAndPlanId(FACTORY, PLAN_ID))
                 .thenReturn(new ArrayList<>(List.of(matRow)));
+        when(rowRepository.findByFactoryIdAndPlanIdAndInterimSettledAt(FACTORY, PLAN_ID, postedAt))
+                .thenReturn(List.of(matRow));
         MaterialConsumption mc = consumption("RB1", new BigDecimal("100"), postedAt);
         mc.setProductionBatchId(555L);
         when(consumptionRepository.findByFactoryIdAndProductionBatchIdInAndInterimSettledAt(
@@ -238,6 +247,12 @@ class InterimSettleReversalServiceTest {
         verify(finishedGoodsFeedService, times(1)).restoreForFeed(eq(FACTORY), eq("FG-STANDING-1"), eq(new BigDecimal("20")), eq(7L));
         assertThat(r.get("sfiOutRestored")).isEqualTo(2);
         assertThat(r.get("fgFeedRestored")).isEqualTo(1);
+        var payload = new com.fasterxml.jackson.databind.ObjectMapper().readTree(matRow.getRowPayload());
+        assertThat(payload.path("legacyRow").asBoolean()).isTrue();
+        assertThat(payload.at("/upstreamSources/0/semiFeedDeduction").isMissingNode())
+                .as("小结扣减快照清空").isTrue();
+        assertThat(payload.at("/upstreamSources/1/semiFeedDeduction/quantity").intValue())
+                .as("尚未还回的报工扣减保留").isEqualTo(2);
         // 原料: usedQuantity 150 → 50 (还回 100); 有余量 → USED_UP 恢复 AVAILABLE; 消耗戳清空
         assertThat(rb1.getUsedQuantity()).isEqualByComparingTo("50");
         assertThat(rb1.getStatus()).isEqualTo(MaterialBatchStatus.AVAILABLE);

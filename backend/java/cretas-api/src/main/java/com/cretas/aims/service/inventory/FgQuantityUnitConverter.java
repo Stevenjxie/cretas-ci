@@ -5,7 +5,6 @@ import java.math.MathContext;
 import java.util.Optional;
 
 import com.cretas.aims.service.unit.CanonicalUnit;
-import com.cretas.aims.service.unit.UnitDimension;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 
 /**
@@ -53,81 +52,8 @@ public final class FgQuantityUnitConverter {
      * @return 换算后数量；无法换算时返回 {@code null}
      */
     public static BigDecimal convert(BigDecimal qty, String fromUnit, String toUnit, BigDecimal gramsPerUnit) {
-        if (qty == null) {
-            return null;
-        }
-        if (java.util.Objects.equals(fromUnit, toUnit)) {
-            return qty;
-        }
-        if (fromUnit == null || toUnit == null) {
-            // 一方单位未知 → 无法确定是否需要换算, 诚实失败.
-            return null;
-        }
-        Optional<CanonicalUnit> from = UnitContractServiceImpl.describeBuiltIn(fromUnit);
-        Optional<CanonicalUnit> to = UnitContractServiceImpl.describeBuiltIn(toUnit);
-        if (from.isEmpty() || to.isEmpty()) {
-            return null;
-        }
-
-        CanonicalUnit source = from.get();
-        CanonicalUnit target = to.get();
-        if (source.code().equals(target.code())) {
-            return qty;
-        }
-
-        boolean sourceCountLike = isCountLike(source);
-        boolean targetCountLike = isCountLike(target);
-        if (sourceCountLike || targetCountLike) {
-            if (sourceCountLike && targetCountLike) {
-                // Distinct count/package units have no implicit 1:1 relationship.
-                return null;
-            }
-            if ((sourceCountLike && requiresPackagingSnapshot(source)
-                    && target.dimension() == UnitDimension.MASS)
-                    || (targetCountLike && requiresPackagingSnapshot(target)
-                    && source.dimension() == UnitDimension.MASS)) {
-                // An outer case/carton has no intrinsic net weight; expand it via
-                // the recorded packaging snapshot before applying gramsPerUnit.
-                return null;
-            }
-            if (gramsPerUnit == null || gramsPerUnit.signum() <= 0) {
-                return null;
-            }
-            if (source.dimension() != UnitDimension.MASS && !sourceCountLike
-                    || target.dimension() != UnitDimension.MASS && !targetCountLike) {
-                // In particular, volume ↔ package/count must never borrow SKU mass.
-                return null;
-            }
-            if (sourceCountLike && target.dimension() == UnitDimension.MASS
-                    && target.factorToBase() != null) {
-                return qty.multiply(gramsPerUnit, CONVERSION_CONTEXT)
-                        .divide(target.factorToBase(), CONVERSION_CONTEXT);
-            }
-            if (source.dimension() == UnitDimension.MASS && source.factorToBase() != null
-                    && targetCountLike) {
-                return qty.multiply(source.factorToBase(), CONVERSION_CONTEXT)
-                        .divide(gramsPerUnit, CONVERSION_CONTEXT);
-            }
-            return null;
-        }
-
-        if (source.dimension() != target.dimension()
-                || source.factorToBase() == null || target.factorToBase() == null
-                || (source.dimension() != UnitDimension.MASS
-                    && source.dimension() != UnitDimension.VOLUME
-                    && source.dimension() != UnitDimension.LENGTH)) {
-            return null;
-        }
-        return qty.multiply(source.factorToBase(), CONVERSION_CONTEXT)
-                .divide(target.factorToBase(), CONVERSION_CONTEXT);
-    }
-
-    private static boolean isCountLike(CanonicalUnit unit) {
-        return unit.dimension() == UnitDimension.COUNT || unit.dimension() == UnitDimension.PACKAGE;
-    }
-
-    private static boolean requiresPackagingSnapshot(CanonicalUnit unit) {
-        return unit.dimension() == UnitDimension.PACKAGE && "箱".equals(unit.code());
+        return com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
+                qty, fromUnit, toUnit, gramsPerUnit);
     }
 
     /**

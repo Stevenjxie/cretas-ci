@@ -270,6 +270,7 @@ public class InterimSettleReversalServiceImpl implements InterimSettleReversalSe
         int allocationsReleased = 0;
         for (ProcessSheetRow row : rows) {
             row.setInterimSettledAt(null);
+            com.cretas.aims.service.wip.SemiFeedSnapshots.clear(row, false);
             row.setSubmissionStatus(ProcessSheetRow.SUBMISSION_DRAFT);
             if (inputAllocationRepository != null) {
                 var allocations = inputAllocationRepository

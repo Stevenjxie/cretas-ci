@@ -1,7 +1,6 @@
 package com.cretas.aims.service.inventory;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 
 /**
  * 盒⇄kg 投料折算 — 逐道录入把「计数单位(盒/个/件/只)」的成品(FG)/半成品(SFI)库存来源, 折算为 kg 口径的
@@ -20,9 +19,6 @@ public final class FeedUnitConverter {
 
     private FeedUnitConverter() {}
 
-    /** 折算精度: 盒数保留 2 位小数 (kg-精确; 与 RestockUnitConverter 一致, 允许非整盒 = kg 准确, 见 PR 语义标注)。 */
-    private static final int BOX_SCALE = 2;
-
     /**
      * 计数单位判定 — 与前端 {@code utils/feedUnitConversion.ts#isCountUnit} 同口径。
      * 计数单位库存 (气调成品常按盒计) 与本道 kg 投料口径不同, 需经 gramsPerUnit 折算。
@@ -36,7 +32,7 @@ public final class FeedUnitConverter {
      * <ul>
      *   <li>权威表按 code/别名<b>精确</b>查, 认得 24 组系统单位的中英两种写法;</li>
      *   <li>中文子串那段是<b>模糊</b>匹配, 认得「盒(500g)」「大盒」这类复合标签 —— 权威表查不到。
-     *       两段取<b>或</b>, 所以改动前判为计数单位的, 改动后一定还是计数单位 (只增不减)。</li>
+     *       此匹配方法只用于分类；实际换算还要求精确识别单位，不以模糊匹配作为换算依据。</li>
      * </ul>
      *
      * <p>⚠️ 因此本次<b>新增</b>被判为计数单位的有: 全部英文码, 以及中文的 箱/框/筐/桶/卷/片/项。
@@ -59,7 +55,7 @@ public final class FeedUnitConverter {
      * <ul>
      *   <li><b>计数单位来源</b> (盒/个/件/只): 盒数 = {@code feedKg × 1000 / gramsPerUnit} (scale=2, HALF_UP);
      *       gramsPerUnit 缺失/非正 → 返 {@code null} (诚实 null, 禁止臆造)。</li>
-     *   <li><b>非计数单位</b> (kg/重量单位): 原样返回 {@code feedKg} (kg 直投, 行为不变)。</li>
+     *   <li><b>质量单位</b>: 通过统一入口换算；未知单位及缺包装快照的外箱返回 null。</li>
      * </ul>
      *
      * @param feedKg        本道投料量 (kg)
@@ -71,12 +67,20 @@ public final class FeedUnitConverter {
         if (feedKg == null) {
             return null;
         }
+        if (com.cretas.aims.service.unit.impl.UnitContractServiceImpl.describeBuiltIn(sourceUnit).isEmpty()) {
+            return null;
+        }
+        if ("箱".equals(com.cretas.aims.service.unit.impl.UnitContractServiceImpl.describeBuiltIn(sourceUnit).get().code())) {
+            // An outer case requires its packaging snapshot; per-unit mass is not a case factor.
+            return null;
+        }
         if (!isCountUnit(sourceUnit)) {
-            return feedKg; // kg / 重量单位: 直投, 不折算 (行为不变)
+            return com.cretas.aims.service.unit.UnitConversionGateway.convertWithRecordedGrams(
+                    feedKg, "kg", sourceUnit, gramsPerUnit);
         }
         if (gramsPerUnit == null || gramsPerUnit.compareTo(BigDecimal.ZERO) <= 0) {
             return null; // 🔴 诚实 null: 计数单位来源缺每盒克重 → 无法折算 (禁止降级)
         }
-        return feedKg.multiply(BigDecimal.valueOf(1000)).divide(gramsPerUnit, BOX_SCALE, RoundingMode.HALF_UP);
+        return com.cretas.aims.service.unit.UnitConversionGateway.kilogramsToRecordedUnits(feedKg, gramsPerUnit);
     }
 }

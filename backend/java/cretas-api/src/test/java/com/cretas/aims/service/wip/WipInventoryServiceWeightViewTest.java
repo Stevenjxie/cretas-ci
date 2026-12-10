@@ -140,7 +140,7 @@ class WipInventoryServiceWeightViewTest {
                     new BigDecimal("100.000"), new BigDecimal("30.000"), new BigDecimal("70.000"),
                     "AVAILABLE");
             when(wipRepo.findByFactoryIdForWeightView(FACTORY_ID)).thenReturn(List.of(row));
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt(ptId, "猪舌")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID);
@@ -164,7 +164,7 @@ class WipInventoryServiceWeightViewTest {
             SemiFinishedInventory row = wipRow(2L, "PT-001", 42L,
                     BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, "AVAILABLE");
             when(wipRepo.findByFactoryIdForWeightView(FACTORY_ID)).thenReturn(List.of(row));
-            when(productTypeRepo.findByIdIn(anyCollection())).thenReturn(List.of(pt("PT-001", "牛腱")));
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection())).thenReturn(List.of(pt("PT-001", "牛腱")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID);
 
@@ -183,14 +183,14 @@ class WipInventoryServiceWeightViewTest {
                     BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, "AVAILABLE");
             when(wipRepo.findByFactoryIdForWeightView(FACTORY_ID)).thenReturn(List.of(row));
             // ptIds set will be empty → no call to productTypeRepo
-            when(productTypeRepo.findByIdIn(anyCollection())).thenReturn(Collections.emptyList());
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection())).thenReturn(Collections.emptyList());
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID);
 
             assertThat(result).hasSize(1);
             assertThat(result.get(0).getProductTypeName()).isNull();
             // productTypeRepo should not be called when ptIds is empty
-            verify(productTypeRepo, never()).findByIdIn(anyCollection());
+            verify(productTypeRepo, never()).findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection());
         }
     }
 
@@ -208,7 +208,7 @@ class WipInventoryServiceWeightViewTest {
                     wipRow(6L, ptId, 20L, new BigDecimal("20"), new BigDecimal("20"), BigDecimal.ZERO, "DEPLETED")
             );
             when(wipRepo.findByFactoryIdForWeightView(FACTORY_ID)).thenReturn(rows);
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt(ptId, "掌中宝")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID);
@@ -216,7 +216,7 @@ class WipInventoryServiceWeightViewTest {
             assertThat(result).hasSize(3);
             assertThat(result).extracting(WipRowDTO::getProductTypeName).containsOnly("掌中宝");
             // Only one batched call — not 3 individual calls
-            verify(productTypeRepo, times(1)).findByIdIn(anyCollection());
+            verify(productTypeRepo, times(1)).findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection());
         }
     }
 
@@ -248,7 +248,7 @@ class WipInventoryServiceWeightViewTest {
                     rowWithOrder(1L, "PT-ZHUTI-A", 2),
                     rowWithOrder(2L, "PT-NIUROU", 2));
             when(wipRepo.findByFactoryIdForWeightView(FACTORY_ID)).thenReturn(rows);
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-ZHUTI-A", "卤猪蹄"), pt("PT-NIUROU", "卤牛肉")));
 
             assertThat(service.listWipByFactory(FACTORY_ID, null, null)).hasSize(2);
@@ -267,7 +267,7 @@ class WipInventoryServiceWeightViewTest {
                     "PT-ZHUTI-A", FAM_ZHUTI,
                     "PT-ZHUTI-B", FAM_ZHUTI,
                     "PT-NIUROU", FAM_NIUROU));
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-ZHUTI-B", "椒麻猪蹄")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, "PT-ZHUTI-A", null);
@@ -285,7 +285,7 @@ class WipInventoryServiceWeightViewTest {
                     rowWithOrder(2L, "PT-NIUROU", 2)));
             mockFamilies(Map.of(
                     "PT-ZHUTI-A", FAM_ZHUTI, "PT-ZHUTI-B", FAM_ZHUTI, "PT-NIUROU", FAM_NIUROU));
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-ZHUTI-B", "椒麻猪蹄")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, "PT-ZHUTI-A", null);
@@ -302,7 +302,7 @@ class WipInventoryServiceWeightViewTest {
                     rowWithOrder(2L, "PT-A", 2),
                     rowWithOrder(3L, "PT-A", 3),   // == current 道, 排除
                     rowWithOrder(4L, "PT-A", 4)));  // 后道, 排除 (防回锅)
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-A", "卤猪蹄")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, null, 3);
@@ -321,7 +321,7 @@ class WipInventoryServiceWeightViewTest {
                     rowWithOrder(3L, "PT-NIUROU", 1))); // ✗ 更早但异族
             mockFamilies(Map.of(
                     "PT-ZHUTI-A", FAM_ZHUTI, "PT-ZHUTI-B", FAM_ZHUTI, "PT-NIUROU", FAM_NIUROU));
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-ZHUTI-B", "椒麻猪蹄")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, "PT-ZHUTI-A", 3);
@@ -340,7 +340,7 @@ class WipInventoryServiceWeightViewTest {
             mockFamilies(Map.of(
                     "PT-ZHUTI-A", FAM_ZHUTI, "PT-ZHUTI-B", FAM_ZHUTI, "PT-NIUROU", FAM_NIUROU));
             // PT-UNKNOWN 不在 family map → 视为族未知
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-ZHUTI-B", "椒麻猪蹄"), pt("PT-UNKNOWN", "神秘")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, "PT-ZHUTI-A", null);
@@ -357,7 +357,7 @@ class WipInventoryServiceWeightViewTest {
                     rowWithOrder(2L, "PT-NIUROU", 2)));
             // 计划 PT-NEW 不在 family map (无 BOM 无名称匹配) → planFamily null
             mockFamilies(Map.of("PT-ZHUTI-B", FAM_ZHUTI, "PT-NIUROU", FAM_NIUROU));
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-ZHUTI-B", "椒麻猪蹄"), pt("PT-NIUROU", "卤牛肉")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, "PT-NEW", null);
@@ -371,7 +371,7 @@ class WipInventoryServiceWeightViewTest {
             when(wipRepo.findByFactoryIdForWeightView(FACTORY_ID)).thenReturn(List.of(
                     rowWithOrder(1L, "PT-A", null),
                     rowWithOrder(2L, "PT-A", 1)));
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt("PT-A", "卤猪蹄")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, null, 3);
@@ -390,7 +390,7 @@ class WipInventoryServiceWeightViewTest {
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID, "PT-ZHUTI-A", null);
 
             assertThat(result).isEmpty();
-            verify(productTypeRepo, never()).findByIdIn(anyCollection());
+            verify(productTypeRepo, never()).findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection());
         }
     }
 
@@ -407,7 +407,7 @@ class WipInventoryServiceWeightViewTest {
                     wipRow(8L, ptId, 30L, new BigDecimal("50"), new BigDecimal("50"), BigDecimal.ZERO, "RETURNED")
             );
             when(wipRepo.findByFactoryIdForWeightView(FACTORY_ID)).thenReturn(rows);
-            when(productTypeRepo.findByIdIn(anyCollection()))
+            when(productTypeRepo.findByFactoryIdAndIdIn(org.mockito.ArgumentMatchers.eq(FACTORY_ID), anyCollection()))
                     .thenReturn(List.of(pt(ptId, "猪蹄")));
 
             List<WipRowDTO> result = service.listWipByFactory(FACTORY_ID);

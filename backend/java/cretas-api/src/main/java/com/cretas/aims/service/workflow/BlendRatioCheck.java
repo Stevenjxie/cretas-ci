@@ -305,28 +305,21 @@ public class BlendRatioCheck {
         Set<String> codes = relevant.stream()
                 .map(f -> unitCode(f.unit()))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
-        String basis;
+        String basis = codes.size() == 1 && !codes.contains("")
+                ? displayUnit(relevant.get(0).unit()) : "g";
         Map<String, BigDecimal> qtyByPort = new LinkedHashMap<>();
-        if (codes.size() == 1 && !codes.contains("")) {
-            basis = displayUnit(relevant.get(0).unit());
-            for (Fed f : relevant) qtyByPort.merge(f.portId(), f.quantity(), BigDecimal::add);
-        } else {
-            basis = "g";
-            for (Fed f : relevant) {
-                SharePort port = shareById.get(f.portId());
-                BigDecimal grams = f.unit() == null || f.unit().isBlank() ? null
-                        : FgQuantityUnitConverter.convert(f.quantity(), UnitContractServiceImpl.crossLanguageCode(f.unit()),
-                                "g", port.gramsPerUnit());
-                if (grams == null) {
-                    return BlendRatioDeviation.builder()
-                            .status(STATUS_SKIPPED_UNITS)
-                            .tolerancePp(tolerancePp)
-                            .skipReason("「" + nameOf(port) + "」的单位 " + f.unit()
-                                    + " 无法与其他主料统一折算 (单位: " + String.join("/", codes) + ")")
-                            .build();
-                }
-                qtyByPort.merge(f.portId(), grams, BigDecimal::add);
+        for (Fed f : relevant) {
+            SharePort port = shareById.get(f.portId());
+            BigDecimal quantity = FgQuantityUnitConverter.convert(f.quantity(), f.unit(), basis, port.gramsPerUnit());
+            if (quantity == null) {
+                return BlendRatioDeviation.builder()
+                        .status(STATUS_SKIPPED_UNITS)
+                        .tolerancePp(tolerancePp)
+                        .skipReason("「" + nameOf(port) + "」的单位 " + f.unit()
+                                + " 无法与其他主料统一折算 (单位: " + String.join("/", codes) + ")")
+                        .build();
             }
+            qtyByPort.merge(f.portId(), quantity, BigDecimal::add);
         }
 
         BigDecimal totalQty = qtyByPort.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
