@@ -386,7 +386,7 @@ function insightText(w: VueWrapper): string {
   return findings.map((f) => f.text()).join('\n');
 }
 
-it('only the recommendation click sends the template code and shows the chart scope', async () => {
+it('shows recommendations only before the first turn and sends the template code only on click', async () => {
   vi.mocked(listFactoryTemplates).mockResolvedValueOnce({
     success: true,
     factoryId: 'F006',
@@ -397,9 +397,13 @@ it('only the recommendation click sends the template code and shows the chart sc
     ...SHARE_PIE,
     template_scope: { dimension: '规格', measure: '销量' },
   }];
-  const w = await askShareAs('factory_super_admin');
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  const w = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
   try {
-    expect(chatAnalysisStreamMock.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ templateCode: undefined }));
+    await flushPromises();
+    const vm = w.vm as unknown as Vm;
+    vm.selectedUploadId = 1;
+    await flushPromises();
     const chip = w.get('.recommend-chip');
     expect(chip.text()).toBe('排名前几');
     await chip.trigger('click');
@@ -408,7 +412,7 @@ it('only the recommendation click sends the template code and shows the chart sc
       expect.objectContaining({ query: '排名前几', templateCode: 'top_n_by_dim' }), expect.any(Object),
     );
     expect(w.get('.chart-template-scope').text()).toBe('按「规格」统计，指标为「销量」。');
-    const vm = w.vm as unknown as Vm;
+    expect(w.find('.recommend-chip').exists()).toBe(false);
     vm.inputQuery = '排名前几';
     await vm.handleSendMessage();
     expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(

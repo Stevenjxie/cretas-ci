@@ -118,7 +118,7 @@ def _parse_sse(body: str):
 async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, candidates=None,
               sheet_id=None, computed_blocks=None, request_options=None, complete=True, post=False,
               locale="zh-CN", observe_event=None, request_id=None, observe_feedback_capture=None,
-              executed_outcomes=None):
+              executed_outcomes=None, extra_headers=None):
     """plans: 规划器依次返回的计划 (最后一个重复); 返回 (events, done, 注入 LLM 的提示词列表, 规划器调用次数)。"""
     from tests.analysis_cache_fixtures import configured_price_grant
 
@@ -180,7 +180,7 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
         if observe_event:
             app.add_middleware(GZipMiddleware, minimum_size=1000)
         app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET)
-        request_headers = {**headers(FACTORY, stream=True), "Accept-Language": locale}
+        request_headers = {**headers(FACTORY, stream=True), "Accept-Language": locale, **(extra_headers or {})}
         if request_id is not None:
             from common.middleware.correlation import CORRELATION_ID_HEADER, CorrelationIdMiddleware
 
