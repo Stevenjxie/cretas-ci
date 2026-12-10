@@ -4083,7 +4083,8 @@ public class PurchaseServiceImpl implements PurchaseService {
                     throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
                             "unitConversion.purchaseSnapshotRequired", "subject",
                             firstNonBlank(item.getMaterialName(), item.getMaterialTypeId()),
-                            "from", quantityUnit, "to", baseUnit)).withCode("UNIT_SNAPSHOT_REQUIRED");
+                            "from", quantityUnit, "to", baseUnit)).withCode("UNIT_SNAPSHOT_REQUIRED")
+                    .withHint(com.cretas.aims.i18n.ErrorMessages.text("unitConversion.purchaseCheck"));
                 }
             }
             if (packageToBase == null || packageToBase.signum() <= 0) {
@@ -4114,7 +4115,8 @@ public class PurchaseServiceImpl implements PurchaseService {
                 if (!Objects.equals(baseUnit, currentBase)) {
                     throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
                             "unitConversion.priceBaseChanged", "subject", firstNonBlank(item.getMaterialName(), item.getMaterialTypeId()),
-                            "from", baseUnit, "to", currentBase)).withCode("UNIT_PRICE_BASE_CHANGED");
+                            "from", baseUnit, "to", currentBase)).withCode("UNIT_PRICE_BASE_CHANGED")
+                    .withHint(com.cretas.aims.i18n.ErrorMessages.text("unitConversion.purchaseCheck"));
                 }
             }
 
@@ -4146,7 +4148,8 @@ public class PurchaseServiceImpl implements PurchaseService {
             throw new BusinessException(409, com.cretas.aims.i18n.ErrorMessages.text(
                     "unitConversion.purchaseSnapshotRequired", "subject",
                     firstNonBlank(item.getMaterialName(), item.getMaterialTypeId()),
-                    "from", fromUnit, "to", toUnit)).withCode("UNIT_SNAPSHOT_REQUIRED");
+                    "from", fromUnit, "to", toUnit)).withCode("UNIT_SNAPSHOT_REQUIRED")
+                    .withHint(com.cretas.aims.i18n.ErrorMessages.text("unitConversion.purchaseCheck"));
         }
         return factor.setScale(12, java.math.RoundingMode.HALF_UP);
     }
