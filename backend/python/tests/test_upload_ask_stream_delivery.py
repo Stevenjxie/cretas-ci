@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from tests.analysis_cache_fixtures import MemoryCache
-from tests.test_general_analysis_answer_grounding import fields
+from tests.test_general_analysis_answer_grounding import assert_chart_stream, fields
 from tests.test_upload_daily_ask import assert_complete, post as post_f006, source_rows  # noqa: F401
 from tests.test_weimei_retest_r4 import _clean_agg_cache, ask  # noqa: F401
 from tests.test_weimei_upload_r3 import assert_reason
@@ -54,7 +54,7 @@ def assert_transport(events, done):
     assert done["success"] and not any(kind == "error" for kind, _ in events)
     assert [kind for kind, _ in events].count("done") == 1 and events[-1][0] == "done"
     assert "".join(text for kind, text in events if kind == "chunk") == done["answer"]
-    assert [data for kind, data in events if kind == "charts"] == ([done["charts"]] if done["charts"] else [])
+    assert_chart_stream(events, done["charts"])
 
 
 async def select_and_publish(monkeypatch, question, locale, *, plans=(TOTAL,), rows=ROWS, response=None, **options):
@@ -369,6 +369,7 @@ async def test_upload_verification_fails_closed_in_each_language(monkeypatch, lo
         plans=[{"intent": "compute", "metrics": [{"func": "max", "col": "Temperature (°C)"}]}],
     )
     assert_reason(events, done, "verification_failed")
+    assert done["incomplete"] is True
     assert planner and not narrative
     assert unsupported not in done["answer"]
     if locale != "zh-CN":
@@ -384,6 +385,29 @@ async def test_upload_verification_fails_closed_in_each_language(monkeypatch, lo
     assert planner and not narrative and not done.get("incompleteReason")
     assert ("43,20" if locale == "it-IT" else "43.20") in done["answer"]
     assert all(value not in done["answer"] for value in ("38", "维持", "偏高", "superare", "below"))
+
+
+@pytest.mark.parametrize("phrase", [
+    "建议温度控制在 40℃ 左右。", "温度应在 38℃。", "温度偏离工艺区间。", "温度超出工艺范围。",
+    "若温度异常，立即停机检查。", "如果温度超过 40℃，立即停机检查。",
+    "温度控制标准为 35℃ 至 40℃。", "温度不符合标准。", "建议以 38℃ 为上限。", "工艺上限是 37℃。",
+    "温度不能高于 38℃。", "温度应维持在 36℃。", "43.2℃ 的峰值偏高。",
+])
+async def test_upload_selector_prose_cannot_add_a_threshold(monkeypatch, phrase):
+    rows = [{"Temperature (°C)": 33}, {"Temperature (°C)": 43.2}]
+    plan = {"intent": "compute", "metrics": [{"func": "max", "col": "Temperature (°C)"}]}
+
+    async def select(candidates):
+        decision = json.loads(match(candidates, [{"id": candidates[0]["id"], "text": phrase}]))
+        decision["answer"] = phrase
+        return json.dumps(decision, ensure_ascii=False)
+
+    events, done, trace, _, _ = await select_and_publish(
+        monkeypatch, "请解释最高实测温度。", "zh-CN", rows=rows, plans=[plan], response=select,
+    )
+    assert [stage for stage, _ in trace] == ["enter", "return"]
+    assert "43.20" in done["answer"] and not done.get("incompleteReason")
+    assert all(phrase not in str(event) for event in events)
 
 
 @pytest.mark.parametrize("locale,question,with_limit", [

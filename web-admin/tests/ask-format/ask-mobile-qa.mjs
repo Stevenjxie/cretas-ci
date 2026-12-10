@@ -396,6 +396,8 @@ try {
                 await answer.getByRole('button', { name: fixture.followUps[0].label, exact: true }).press('Enter');
                 await page.getByTestId('aiq-assistant-body').last().getByText(followUpAnswer).waitFor();
                 assert.deepEqual(requests.queries, [fixture.question, fixture.followUps[0].question]);
+                assert.equal(await page.locator('.recommend-chips button').count(), 0);
+                await page.getByRole('button', { name: system('clear', catalog), exact: true }).click();
                 const recommended = page.locator('.recommend-chips button').first();
                 await checkControls([recommended]);
                 const stream = page.waitForResponse(response => response.url().endsWith('/general-analysis-stream'));

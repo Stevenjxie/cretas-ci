@@ -1,8 +1,10 @@
 """Publish upload answers from this turn's executed plan and source rows."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from decimal import Decimal
+from functools import partial
 import json
 import logging
 
@@ -115,6 +117,7 @@ class BoundUploadAnswer:
     chart_source_id: int | None = None
     charts_ready: bool = True
     operation: str | None = None
+    chart_builders: tuple[Callable[[], dict | None], ...] = ()
 
 
 def publish_upload_charts(bound: BoundUploadAnswer, source_id: int | None, *, restricted=False):
@@ -430,7 +433,7 @@ async def bind_upload_answer(outcome, question, locale, select, **kwargs):
 
 
 async def _bind_upload_answer(outcome, question, locale, select, *, timeout, previous_question=None,
-                              source_id=None, restricted=False, frame=None, field_meta=None):
+                              source_id=None, restricted=False, frame=None, field_meta=None, defer_charts=False):
     if outcome is None:
         return unavailable_upload_answer(locale, "no_usable_plan")
     if outcome.kind == "none" and outcome.overview and frame is not None:
@@ -478,7 +481,7 @@ async def _bind_upload_answer(outcome, question, locale, select, *, timeout, pre
         for candidate in candidates for fact in candidate.facts
     )
     if outcome.exact_plan and not monetary_ratio:
-        return _render_picked(candidates, outcome.result, locale, source_id, restricted)
+        return _render_picked(candidates, outcome.result, locale, source_id, restricted, defer_charts=defer_charts)
     try:
         prompt = json.dumps({"question": question, "previous_question": previous_question, "candidates": [
             {"id": candidate.id, **candidate.scope} for candidate in candidates
@@ -501,10 +504,10 @@ async def _bind_upload_answer(outcome, question, locale, select, *, timeout, pre
         picked = candidates
     if not picked:
         return unavailable_upload_answer(locale, "no_usable_plan")
-    return _render_picked(picked, outcome.result, locale, source_id, restricted)
+    return _render_picked(picked, outcome.result, locale, source_id, restricted, defer_charts=defer_charts)
 
 
-def _render_picked(picked, result, locale, source_id, restricted):
+def _render_picked(picked, result, locale, source_id, restricted, *, defer_charts=False):
     for selection in picked:
         for fact in selection.facts:
             if (fact.value is None or fact.unavailable) and not _empty_group(fact):
@@ -515,6 +518,9 @@ def _render_picked(picked, result, locale, source_id, restricted):
             body = f"{body}\n{note}"
     if restricted or source_id is None:
         return BoundUploadAnswer(body, computed=True)
+    if defer_charts:
+        return BoundUploadAnswer(body, computed=True, chart_source_id=source_id,
+                                 chart_builders=tuple(partial(_chart_selection, item, result, locale) for item in picked))
     try:
         charts = [chart for selection in picked if (chart := _chart_selection(selection, result, locale))]
     except Exception:

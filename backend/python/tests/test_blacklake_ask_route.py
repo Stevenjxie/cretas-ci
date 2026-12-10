@@ -67,6 +67,16 @@ async def blacklake_route(monkeypatch, request, defect_quantities):
     async def decision(slot, model_request, *, content_validator, **kwargs):
         payload = json.loads(model_request['messages'][-1]['content'])
         question = payload['question']
+        if 'periodContext' in payload:
+            periods = [
+                {'start': '2026-11-16', 'end': '2026-11-22', 'label': '前段'},
+                {'start': '2026-11-23', 'end': '2026-11-29', 'label': '后段'},
+            ] if question == COMPARE else []
+            family = DECISIONS[COMPARE] if periods else 'blacklake.period'
+            match, = [item for item in payload['catalog'] if item['familyId'] == family]
+            content = json.dumps({'selected_ids': [match['id']], 'reason': 'fixture period', 'periods': periods})
+            assert content_validator(content) is None
+            return {'choices': [{'message': {'content': content}}]}
         families = (f'blacklake-cost.work-order-total.{request.param}', DECISIONS['不良率趋势']) if question == OVERVIEW else (
             DECISIONS[question],
         )
@@ -115,6 +125,133 @@ async def ask(client, question, *, locale='zh-CN', **scope):
     assert result['status'] == 'answered', result
     assert result['plannerMode']['mode'] == 'ai', result
     return result
+
+
+@pytest.fixture
+def period_route(blacklake_route, monkeypatch):
+    client, _, overview = blacklake_route
+    stamp = overview['snapshotCollectedAt']
+    overview['snapshotReportStart'] = date(2026, 10, 1)
+    reads = []
+    rows = [
+        dict(report_date=date(2026, month, 17), product_code='A', product_name='甲',
+             process_name='成品入库', unit='KG', good_qty=Decimal(quantity), defect_qty=Decimal(0))
+        for month, quantity in [(10, 100), (11, 160)]
+    ]
+
+    async def load(factory_id, start, end, *, configured_source):
+        assert factory_id == 'LIUSHANMEN' and configured_source
+        reads.append((start, end))
+        return external_production.ExternalProduction(stamp, [
+            row for row in rows if (start is None or start <= row['report_date'])
+            and (end is None or row['report_date'] <= end)
+        ])
+
+    async def ask_periods(question, periods, *, compare=False, unsupported=None, **params):
+        decisions = []
+
+        async def decision(slot, payload, *, content_validator, **kwargs):
+            context = json.loads(payload['messages'][-1]['content'])
+            catalog = context['catalog']
+            assert context['question'] == question
+            if 'periodContext' in context:
+                decisions.append(context)
+                family = DECISIONS[COMPARE] if compare else 'blacklake.period'
+                item = next(item for item in catalog if item['familyId'] == family)
+                result = {'selected_ids': [item['id']], 'reason': 'period fixture', 'periods': periods}
+                if unsupported:
+                    result.update(selected_ids=[], unsupported=unsupported)
+            else:
+                item = next(item for item in catalog if item['familyId'] == DECISIONS['不良率趋势'])
+                result = {'selected_ids': [item['id']], 'reason': 'chart fixture'}
+            content = json.dumps(result)
+            assert content_validator(content) is None
+            return {'choices': [{'message': {'content': content}}]}
+
+        monkeypatch.setattr('common.llm_router.call_chain', decision)
+        response = await client.post(PATH, json={'question': question, 'source': 'business', 'year': 2026, **params})
+        assert response.status_code == 200, response.text
+        return response.json()['data'], decisions
+
+    monkeypatch.setattr(external_production, 'load_external_production', load)
+    return ask_periods, reads
+
+
+OCTOBER = {'start': '2026-10-01', 'end': '2026-10-31', 'label': '10月'}
+NOVEMBER = {'start': '2026-11-01', 'end': '2026-11-30', 'label': '11月'}
+
+
+async def test_decision_compares_months_through_factory_analysis(period_route):
+    ask_periods, reads = period_route
+    result, decisions = await ask_periods('10月和11月的产量对比一下', [OCTOBER, NOVEMBER],
+                                          compare=True, periodType='all')
+    assert result['status'] == 'answered', result
+    assert '100 KG' in result['answer'] and '160 KG' in result['answer'], result['answer']
+    assert 'KG 60' in result['answer'], result['answer']
+    assert result['period']['periods'] == [OCTOBER, NOVEMBER]
+    assert reads == [(date(2026, 10, 1), date(2026, 10, 31)), (date(2026, 11, 1), date(2026, 11, 30))]
+    assert len(decisions) == 1
+
+
+async def test_decision_single_exact_period_through_factory_analysis(period_route):
+    ask_periods, reads = period_route
+    days = {'start': '2026-11-16', 'end': '2026-11-18', 'label': '盘点周'}
+    result, decisions = await ask_periods('盘点那三天的产量是多少？', [days],
+                                          periodType='month_range', startMonth=10, endMonth=10)
+    assert result['status'] == 'answered', result
+    assert result['period']['startDate'] == days['start']
+    assert result['period']['endDate'] == days['end']
+    assert '160 KG' in result['answer']
+    assert reads == [(date(2026, 11, 16), date(2026, 11, 18))]
+    assert len(decisions) == 1
+
+
+async def test_decision_period_reaches_generic_blacklake_catalogue(period_route):
+    ask_periods, reads = period_route
+    days = {'start': '2026-11-16', 'end': '2026-11-18', 'label': '盘点周'}
+    result, decisions = await ask_periods('帮我分析盘点那三天的黑湖整体表现', [days], periodType='all')
+    assert result['status'] == 'answered', result
+    assert result['selectedIds'], result
+    assert result['period']['startDate'] == days['start']
+    assert result['period']['endDate'] == days['end']
+    assert set(reads) == {(date(2026, 11, 16), date(2026, 11, 18))}
+    assert len(decisions) == 1
+
+
+async def test_decision_without_period_keeps_chart_period(period_route):
+    ask_periods, reads = period_route
+    result, decisions = await ask_periods('产量是多少？', [], periodType='month_range', startMonth=10, endMonth=10)
+    assert result['status'] == 'answered', result
+    assert '100 KG' in result['answer'] and '160 KG' not in result['answer']
+    assert reads == [(date(2026, 10, 1), date(2026, 10, 31))]
+    assert len(decisions) == 1
+
+
+async def test_unsupported_scope_with_periods_does_not_read_blacklake_totals(period_route):
+    ask_periods, reads = period_route
+    result, decisions = await ask_periods('10月和11月仅统计指定规格的产量', [OCTOBER, NOVEMBER],
+                                          unsupported='filter', periodType='all')
+    assert result['status'] == 'unavailable', result
+    assert result['plannerMode']['unsupported'] == 'filter'
+    assert '筛选条件' in result['answer']
+    assert result['selectedIds'] == result['facts'] == []
+    assert reads == []
+    assert len(decisions) == 1
+
+
+@pytest.mark.parametrize('invalid', [
+    {**NOVEMBER, 'start': '2026-12-01'},
+    {**NOVEMBER, 'end': '2027-11-02'},
+    {**NOVEMBER, 'end': '2101-01-01'},
+    {**NOVEMBER, 'end': '2026-11-31'},
+])
+async def test_decision_rejects_invalid_period_before_reading(period_route, invalid):
+    ask_periods, reads = period_route
+    result, decisions = await ask_periods('帮我看一下产量', [invalid], periodType='all')
+    assert result['status'] == 'clarification', result
+    assert '日期' in result['answer']
+    assert reads == []
+    assert len(decisions) == 1
 
 
 POINT_CASES = [
@@ -179,8 +316,9 @@ async def test_fixed_chart_point_uses_structured_metric(point_route, question, m
     assert reads == [(date.fromisoformat(day), date.fromisoformat(next_day))]
 
 
-async def test_hand_typed_unknown_period_still_clarifies(point_route):
+async def test_hand_typed_unknown_period_still_clarifies(point_route, monkeypatch):
     client, reads = point_route
+    monkeypatch.setattr('common.llm_router.call_chain', AsyncMock(side_effect=TimeoutError))
     response = await client.post(PATH, json={'question': '上上周成品入库良品是多少？', 'periodType': 'all'})
     assert response.status_code == 200, response.text
     result = response.json()['data']

@@ -112,13 +112,11 @@ class RegionAnalysisService(BaseAnalysisService):
                 return self._error_response("Amount/Sales column not found")
 
             # Prepare data
-            df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce').fillna(0)
+            df[amount_col] = pd.to_numeric(df[amount_col], errors='coerce')
             df[region_col] = df[region_col].fillna("Unknown").astype(str)
 
             # Aggregate by region
-            agg_dict = {amount_col: 'sum'}
-            grouped = df.groupby(region_col).agg(agg_dict).reset_index()
-            grouped.columns = [region_col, 'total_sales']
+            grouped = df.groupby(region_col)[amount_col].sum(min_count=1).reset_index(name='total_sales')
 
             # Add order count
             if order_col:
@@ -126,7 +124,7 @@ class RegionAnalysisService(BaseAnalysisService):
                 order_counts.columns = [region_col, 'order_count']
                 grouped = grouped.merge(order_counts, on=region_col, how='left')
             else:
-                row_counts = df.groupby(region_col).size().reset_index(name='order_count')
+                row_counts = df.groupby(region_col)[amount_col].count().reset_index(name='order_count')
                 grouped = grouped.merge(row_counts, on=region_col, how='left')
 
             # Calculate growth rate if date column exists
@@ -143,6 +141,8 @@ class RegionAnalysisService(BaseAnalysisService):
             elif rank_by == 'growth' and 'growth_rate' in grouped.columns:
                 sort_col = 'growth_rate'
                 grouped = grouped.dropna(subset=['growth_rate'])
+            else:
+                grouped = grouped.dropna(subset=['total_sales'])
 
             grouped = grouped.sort_values(by=sort_col, ascending=False)
 
@@ -153,11 +153,11 @@ class RegionAnalysisService(BaseAnalysisService):
             ranking = []
             for idx, row in grouped.head(top_n).iterrows():
                 sales = float(row['total_sales'])
-                percentage = self._safe_divide(sales * 100, total_sales)
+                percentage = self._safe_divide(sales * 100, total_sales) if pd.notna(sales) else None
                 ranking.append({
                     "rank": len(ranking) + 1,
                     "region": str(row[region_col]),
-                    "sales": self._round_value(sales),
+                    "sales": self._round_clean(sales),
                     "orders": int(row.get('order_count', 0)),
                     "growth_rate": self._round_clean(row.get('growth_rate')),
                     "percentage": self._round_value(percentage)
@@ -1190,7 +1190,7 @@ class RegionAnalysisService(BaseAnalysisService):
 
             # Group by month and region
             df['month'] = df[date_col].dt.to_period('M')
-            monthly = df.groupby(['month', region_col])[amount_col].sum().reset_index()
+            monthly = df.groupby(['month', region_col])[amount_col].sum(min_count=1).reset_index()
 
             if len(monthly['month'].unique()) < 2:
                 return pd.DataFrame(columns=[region_col, 'growth_rate'])
@@ -1206,14 +1206,9 @@ class RegionAnalysisService(BaseAnalysisService):
             previous = monthly[monthly['month'] == previous_month][[region_col, amount_col]]
             previous.columns = [region_col, 'previous']
 
-            merged = current.merge(previous, on=region_col, how='outer').fillna(0)
-            merged['growth_rate'] = merged.apply(
-                lambda row: self._safe_divide(
-                    (row['current'] - row['previous']) * 100,
-                    row['previous']
-                ) if row['previous'] > 0 else None,
-                axis=1
-            )
+            merged = current.merge(previous, on=region_col)
+            previous_amount = merged['previous'].where(merged['previous'] > 0)
+            merged['growth_rate'] = (merged['current'] - previous_amount) / previous_amount * 100
 
             return merged[[region_col, 'growth_rate']]
 

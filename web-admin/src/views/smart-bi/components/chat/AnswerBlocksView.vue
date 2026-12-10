@@ -40,6 +40,12 @@ function visibleRows(table: AnswerTable) {
   return expanded.value.has(table) ? table.rows : table.rows.slice(0, table.previewRows);
 }
 
+function shareBarWidth(cell: AnswerTable['rows'][number][number] | undefined): string | undefined {
+  if (cell && typeof cell === 'object' && Number.isFinite(cell.value)) {
+    return `${Math.max(0, Math.min(100, cell.value))}%`;
+  }
+}
+
 async function copy(table: AnswerTable) {
   if (props.busy || copying.value) return;
   copying.value = true;
@@ -96,9 +102,9 @@ async function copy(table: AnswerTable) {
                 <tr v-for="(row, r) in visibleRows(block)" :key="r">
                   <td v-for="(column, c) in block.columns" :key="c" :class="{ numeric: column.kind !== 'text' }">
                     {{ cellDisplay(row[c] ?? null, column, locale) }}
-                    <span v-if="column.kind === 'percent' && typeof row[c] === 'object' && row[c] !== null"
+                    <span v-if="column.kind === 'percent' && shareBarWidth(row[c]) !== undefined"
                       class="share-track" aria-hidden="true">
-                      <span :style="{ width: `${Math.max(0, Math.min(100, Number(row[c]?.value)))}%` }"></span>
+                      <span :style="{ width: shareBarWidth(row[c]) }"></span>
                     </span>
                   </td>
                 </tr>
@@ -108,7 +114,13 @@ async function copy(table: AnswerTable) {
               <dl v-for="(row, r) in visibleRows(block)" :key="r" class="record">
                 <div v-for="(column, c) in block.columns" :key="c">
                   <dt>{{ columnHeading(column) }}</dt>
-                  <dd :class="{ numeric: column.kind !== 'text' }">{{ cellDisplay(row[c] ?? null, column, locale) }}</dd>
+                  <dd :class="{ numeric: column.kind !== 'text' }">
+                    {{ cellDisplay(row[c] ?? null, column, locale) }}
+                    <span v-if="column.kind === 'percent' && shareBarWidth(row[c]) !== undefined"
+                      class="share-track" aria-hidden="true">
+                      <span :style="{ width: shareBarWidth(row[c]) }"></span>
+                    </span>
+                  </dd>
                 </div>
               </dl>
             </div>
@@ -167,6 +179,7 @@ async function copy(table: AnswerTable) {
 .result-table .numeric, .record .numeric { text-align: end; font-variant-numeric: tabular-nums; }
 .share-track { display: block; margin: 3px 0 0 auto; max-width: 100px; height: 4px; background: var(--ui-bg-muted); }
 .share-track span { display: block; height: 100%; background: var(--ui-primary); border-radius: inherit; }
+.record .share-track { width: 100px; max-width: 100%; }
 .record-list, .wide-desktop .result-table { display: none; }
 .wide-desktop .record-list { display: grid; gap: 8px; }
 .record > div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }

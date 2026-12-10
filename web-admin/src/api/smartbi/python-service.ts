@@ -807,51 +807,48 @@ export interface WhatIfScenario {
 }
 
 export interface WhatIfCostStructure {
-  totalRevenue: number;
-  totalCost: number;
-  ingredientRatio: number;
-  laborRatio: number;
-  rentRatio: number;
-  otherRatio: number;
-  grossMargin: number;
+  totalRevenue: number | null;
+  totalCost: number | null;
+  ingredientRatio: number | null;
+  laborRatio: number | null;
+  rentRatio: number | null;
+  otherRatio: number | null;
+  grossMargin: number | null;
 }
 
-export interface WhatIfScenarioResult {
-  name: string;
-  priceChangePct: number;
-  costChangePct: number;
-  trafficChangePct: number;
-  currentRevenue: number;
-  currentCost: number;
-  currentGrossProfit: number;
-  currentGrossMargin: number;
-  projectedRevenue: number;
-  projectedCost: number;
-  projectedGrossProfit: number;
-  projectedGrossMargin: number;
-  revenueImpact: number;
-  revenueImpactPct: number;
-  grossProfitImpact: number;
-  grossProfitImpactPct: number;
+export interface WhatIfScenarioResult extends WhatIfScenario {
+  currentRevenue: number | null;
+  currentCost: number | null;
+  currentGrossProfit: number | null;
+  currentGrossMargin: number | null;
+  projectedRevenue: number | null;
+  projectedCost: number | null;
+  projectedGrossProfit: number | null;
+  projectedGrossMargin: number | null;
+  revenueImpact: number | null;
+  revenueImpactPct: number | null;
+  grossProfitImpact: number | null;
+  grossProfitImpactPct: number | null;
   breakevenPriceChangePct: number | null;
 }
 
 export interface WhatIfSensitivityCell {
   priceChangePct: number;
   costChangePct: number;
-  grossProfit: number;
-  grossMargin: number;
+  grossProfit: number | null;
+  grossMargin: number | null;
 }
 
 export interface WhatIfComparisonChart {
   labels: string[];
-  revenues: number[];
-  costs: number[];
-  profits: number[];
+  revenues: (number | null)[];
+  costs: (number | null)[];
+  profits: (number | null)[];
 }
 
 export interface WhatIfResponse {
   success: boolean;
+  amountsHidden?: boolean;
   costStructure?: WhatIfCostStructure;
   scenarios?: WhatIfScenarioResult[];
   sensitivityMatrix?: WhatIfSensitivityCell[];

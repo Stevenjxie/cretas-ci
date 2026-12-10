@@ -133,6 +133,42 @@ async def test_scope_refuses_without_partial_answer(monkeypatch, locale, questio
         assert literal.casefold() in done["answer"].casefold()
 
 
+@pytest.mark.parametrize("locale,question,month", [
+    ("zh-CN", "2026年2月，产品B01的日均产量是多少？", "2026年2月"),
+    ("en-US", "What is the average daily production for product code B01 in February 2026?", "February 2026"),
+    ("it-IT", "Qual è la produzione media giornaliera del prodotto con codice B01 nel febbraio 2026?", "febbraio 2026"),
+])
+async def test_product_and_month_intersection_uses_only_its_recorded_days(monkeypatch, locale, question, month):
+    rows = [*ROWS, {**ROWS[5], "日期": "2026-03-02", "产量": 999},
+            {**ROWS[5], "产量": 4}, {**ROWS[5], "日期": "2026-02-04", "产量": None}]
+    events, done, prose, planner = await post(monkeypatch, question, rows, locale=locale)
+    assert_complete(events, done)
+    assert not prose and not planner
+    assert_scope(done, locale, (14,), month, 2, unit="公斤" if locale == "zh-CN" else "kg")
+    assert "B01" in done["answer"]
+    [chart] = done["charts"]
+    assert chart["option"]["xAxis"]["data"] == ["2026-02-01", "2026-02-03"]
+    assert chart["option"]["series"][0]["data"] == [12, 16]
+
+
+async def test_daily_mean_with_bare_product_code_and_month(monkeypatch):
+    question = "B01 在 2026 年 2 月的日均产量是多少？"
+    rows = [*ROWS, {**ROWS[5], "日期": "2026-03-02", "产量": 999}]
+    events, done, prose, planner = await post(monkeypatch, question, rows)
+    assert_complete(events, done)
+    assert not prose and not planner
+    assert_scope(done, "zh-CN", (12,), "2026 年 2 月", 2, unit="公斤")
+    assert "B01" in done["answer"]
+
+
+async def test_bare_product_with_unresolved_extra_condition_refuses(monkeypatch):
+    question = "B01 在 2026 年 2 月夜班的日均产量是多少？"
+    events, done, prose, planner = await post(monkeypatch, question, ROWS)
+    assert_complete(events, done)
+    assert not prose and not planner
+    assert "夜班" in done["answer"] and not done["charts"]
+
+
 @pytest.mark.parametrize("operation,plan,expect_answer", [
     ("legal", daily_plan(filters=[{"col": "产品ID", "op": "==", "value": "A01"}]), True),
     ("legal-stored-code", daily_plan(filters=[{"col": "产品ID", "op": "==", "value": "#ａ０１"}]), True),

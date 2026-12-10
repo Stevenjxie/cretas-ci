@@ -260,7 +260,7 @@ export function chatAnalysisStream(
     try {
       const response = await fetch(url, {
         method: 'POST',
-        headers: await getPythonAuthHeaders(),
+        headers: { ...await getPythonAuthHeaders(), 'X-SmartBI-Progressive-Charts': '1' },
         body,
         signal: controller.signal,
       });
