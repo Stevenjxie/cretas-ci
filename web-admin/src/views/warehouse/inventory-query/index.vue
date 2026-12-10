@@ -80,7 +80,7 @@ function syncQuery(name: string | number) {
       <CompatTabPane v-if="showFinishedGoods" :label="t('warehouse.inventory_query_index.label_ddd5c23f7b9e')" name="finished-goods" lazy>
         <FinishedGoodsInventory />
       </CompatTabPane>
-      <CompatTabPane label="单据查询" name="documents" lazy>
+      <CompatTabPane :label="t('warehouse.documents.title')" name="documents" lazy>
         <WarehouseDocuments />
       </CompatTabPane>
     </CompatTabs>

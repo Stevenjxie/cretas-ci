@@ -1,5 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { loadLocaleModule, whenLocaleReady } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 import ElementPlus from 'element-plus';
 import { utils } from 'xlsx';
 import WarehouseDocuments from '../WarehouseDocuments.vue';
@@ -56,7 +58,21 @@ it.each([
     expect(rows.map(row => row.slice(0, 3))).toEqual([['PR-100', '采购入库', '入'], ['TR-200', '调拨', '出']]);
     expect(rows.every(row => row.includes(1234))).toBe(visibility.column);
     expect(get).toHaveBeenCalledWith('/F1/inventory/documents?page=1&size=200');
+    await loadLocaleModule('warehouse');
+    for (const [locale, title, type, page] of [
+      ['en-US', 'Document search', 'Purchase receipt', 'Page 1'],
+      ['it-IT', 'Ricerca documenti', 'Carico da acquisto', 'Pagina 1'],
+    ] as const) {
+      setExplicitLocale(locale);
+      await whenLocaleReady();
+      await flushPromises();
+      expect(wrapper.get('section').attributes('aria-label')).toBe(title);
+      expect(wrapper.text()).toContain(type);
+      expect(wrapper.get('.page-controls > span').text()).toBe(page);
+    }
   } finally {
+    setExplicitLocale();
+    await whenLocaleReady();
     wrapper.unmount();
   }
 });

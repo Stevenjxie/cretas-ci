@@ -30,8 +30,10 @@ import { formatAmount, fmtQty } from '@/utils/tableFormatters';
 import { toUtcDateString } from '@/utils/dateFormat';
 import { relativeRange } from '@/utils/listFilters';
 import { i18n } from '@/i18n';
+import { useT } from '@/i18n-pilot/useT';
 
 const { t } = i18n.global;
+const { t: tAging } = useT();
 const authStore = useAuthStore();
 const ownFactoryId = computed(() => authStore.factoryId);
 const priceVisible = ref(false);
@@ -411,7 +413,7 @@ function getReceiptAge(receiptDate?: string | null): number | null {
 }
 
 function finishedGoodsAge(batchId: string, date: 'warehouseDate' | 'originalDate'): number | string {
-  return getReceiptAge(data.value?.finishedGoodsInboundDates?.[batchId]?.[date]) ?? '无法计算';
+  return getReceiptAge(data.value?.finishedGoodsInboundDates?.[batchId]?.[date]) ?? tAging('warehouse.inventoryAging.unavailable');
 }
 
 /** 可用数量 = 账面 − 报工在途未结单预扣, clamp ≥ 0 (与 wastage-reports「货架实物」同一口径)。 */
@@ -714,10 +716,10 @@ onMounted(async () => {
           >
             <el-table-column prop="batchNumber" label="批次号" width="180" show-overflow-tooltip />
             <el-table-column prop="productName" label="产品名称" min-width="160" show-overflow-tooltip />
-            <el-table-column label="入本仓天数（天）" width="134" align="right">
+            <el-table-column :label="tAging('warehouse.inventoryAging.warehouseDays')" width="134" align="right">
               <template #default="{ row }"><span data-testid="warehouse-age">{{ finishedGoodsAge(row.id, 'warehouseDate') }}</span></template>
             </el-table-column>
-            <el-table-column label="原始入库天数（天）" width="155" align="right">
+            <el-table-column :label="tAging('warehouse.inventoryAging.originalDays')" width="155" align="right">
               <template #default="{ row }"><span data-testid="original-age">{{ finishedGoodsAge(row.id, 'originalDate') }}</span></template>
             </el-table-column>
             <el-table-column label="生产数量" width="110" align="right">
