@@ -100,6 +100,9 @@ import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -1242,6 +1245,213 @@ class StreamTurnCollectorEntryParityContractTest {
     }
 
     @Test
+    void phraseMappingRuntimeBaselineDoesNotGainProfitIntents() {
+        var knowledge = new IntentKnowledgeBase();
+        knowledge.initDefaults();
+        @SuppressWarnings("unchecked") Map<String, String> phrases =
+                (Map<String, String>) ReflectionTestUtils.getField(knowledge, "phraseToIntentMapping");
+        assertThat(phrases).doesNotContainKeys("本月毛利", "发货毛利多少");
+        assertThat(phrases.values()).doesNotContain("REPORT_SHIPPED_GROSS_PROFIT", "REPORT_SHEET_GROSS_PROFIT");
+    }
+
+    /**
+     * A spoken channel / customer / other filter on a gross-profit question must end in a refusal, never in the
+     * whole-factory figure. Only the model's raw extraction reply is stubbed: the stream entry, the configured
+     * tool group, ToolDispatchService.executeWithTool and extractParametersWithLLM all run for real, so the test
+     * goes red when a tool stops asking for optional parameters (x-llm-extract-optional).
+     */
+    @Test
+    void spokenFilterOnShippedGrossProfitCannotReturnFactoryWideAmount() throws Exception {
+        for (String[] spoken : List.of(
+                new String[]{"11月线上渠道发货毛利", "{\"channel\":\"线上\"}"},
+                new String[]{"11月华东地区发货毛利", "{\"otherFilter\":\"华东地区\"}"})) {
+            var query = shippedQuery();
+            ProfitRun run = profitOverStream(spoken[0], spoken[1], shippedTool(query));
+            assertThat(run.json()).as(spoken[0]).contains("只支持全厂口径").doesNotContain("12345.67");
+            verifyNoInteractions(query);
+            verify(run.llm(), org.mockito.Mockito.atLeastOnce()).chatWithTools(anyString(), anyString(), anyList());
+        }
+    }
+
+    /** Control for the test above: a plain question, and one that only names the tool's own basis, still get the figure. */
+    @Test
+    void plainShippedGrossProfitQuestionIsNotRefused() throws Exception {
+        for (String[] spoken : List.of(
+                new String[]{"11月发货毛利", "{}"},
+                new String[]{"本月已发货的毛利", "{\"period\":\"this_month\",\"otherFilter\":\"无\"}"})) {
+            var query = shippedQuery();
+            ProfitRun run = profitOverStream(spoken[0], spoken[1], shippedTool(query));
+            assertThat(run.json()).as(spoken[0]).doesNotContain("只支持全厂口径");
+            verify(query, org.mockito.Mockito.atLeastOnce()).load(anyString(), any(), any());
+        }
+    }
+
+    /** Same path when the model picks the sales-order summary: region / salesperson / customer are refused there too. */
+    @Test
+    void spokenFilterOnSalesMarginSummaryCannotReturnFactoryWideAmount() throws Exception {
+        for (String[] spoken : List.of(
+                new String[]{"11月华东地区毛利", "{\"otherFilter\":\"华东地区\"}"},
+                new String[]{"11月线上渠道毛利", "{\"channel\":\"线上\"}"})) {
+            var marginQuery = mock(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.class);
+            var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportSalesMarginSummaryTool());
+            org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
+            ReflectionTestUtils.setField(tool, "marginQuery", marginQuery);
+            ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+            ProfitRun run = profitOverStream(spoken[0], spoken[1], tool);
+            assertThat(run.json()).as(spoken[0]).containsAnyOf("不能按客户、产品或其他条件筛选", "无法按指定渠道汇总");
+            verifyNoInteractions(marginQuery);
+        }
+    }
+
+    private static com.cretas.aims.service.finance.ShippedGrossProfitChatQuery shippedQuery() {
+        var query = mock(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery.class);
+        var wholeFactory = com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.builder()
+                .status(com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO.OK).build();
+        when(query.load(anyString(), any(), any())).thenReturn(wholeFactory);
+        when(query.answer(any())).thenReturn("全厂毛利 12345.67");
+        return query;
+    }
+
+    private static ToolExecutor shippedTool(com.cretas.aims.service.finance.ShippedGrossProfitChatQuery query) {
+        var tool = spy(new com.cretas.aims.ai.tool.impl.report.ReportShippedGrossProfitTool());
+        org.mockito.Mockito.doReturn(true).when(tool).hasPermission(anyString());
+        ReflectionTestUtils.setField(tool, "query", query);
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        return tool;
+    }
+
+    private record ProfitRun(String json, DashScopeClient llm) { }
+
+    /** Sends {@code input} through the stream entry with {@code tool} chosen from the group; the model's extraction reply is {@code modelArguments}. */
+    private ProfitRun profitOverStream(String input, String modelArguments, ToolExecutor tool) throws Exception {
+        Harness h = new Harness(Entry.STREAM);
+        AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
+        when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(
+                com.cretas.aims.ai.dto.Tool.of("report_shipped_gross_profit", "毛利", Map.of()),
+                com.cretas.aims.ai.dto.Tool.of("report_sales_margin_summary", "销售额", Map.of())));
+        h.useRealDispatch();
+        var rbac = mock(com.cretas.aims.ai.tool.ToolRbacEnforcer.class);
+        when(rbac.check(any(), anyMap())).thenReturn(com.cretas.aims.ai.tool.ToolRbacEnforcer.Decision.allow());
+        ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+        // ⛔ Do not stub extractParametersWithLLM here: its early return for optional-only tools is the behaviour under test.
+        ChatCompletionResponse extraction = mock(ChatCompletionResponse.class);
+        when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(extraction);
+        when(h.dispatchLlm.hasToolCalls(extraction)).thenReturn(true);
+        when(h.dispatchLlm.getFirstToolCall(extraction)).thenReturn(ToolCall.of("x1", "extract_parameters", modelArguments));
+        String selectedToolName = tool.getToolName();
+        var router = mock(com.cretas.aims.service.ToolRouterService.class);
+        when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
+                com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
+                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(selectedToolName).order(1).build())).build());
+        var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
+        when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
+                .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                        inv.getArgument(3), inv.getArgument(4), inv.getArgument(5), inv.getArgument(6), inv.getArgument(7)));
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.93)
+                .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+        h.build(); ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
+        IntentExecuteResponse response = h.send(IntentExecuteRequest.builder().userInput(input).mode("READ").build());
+        return new ProfitRun(new ObjectMapper().findAndRegisterModules().writeValueAsString(response), h.dispatchLlm);
+    }
+
+    @Test
+    void configuredGroupPreservesDateAndChannelExtraction() throws Exception {
+        for (String input : List.of("上月毛利", "11月线上渠道销售额")) {
+            Harness h = new Harness(Entry.STREAM);
+            AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
+            String chosen = input.equals("上月毛利") ? "report_shipped_gross_profit" : "report_sales_margin_summary";
+            ToolExecutor tool = mock(ToolExecutor.class);
+            when(tool.getToolName()).thenReturn(chosen);
+            when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+            when(tool.getActionType()).thenReturn(ToolExecutor.ActionType.READ);
+            when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties", Map.of(
+                    "startDate", Map.of("type", "string"), "endDate", Map.of("type", "string"),
+                    "channel", Map.of("type", "string")), "required", List.of()));
+            when(tool.execute(any(), anyMap())).thenReturn("{\"success\":true,\"message\":\"查询完成\"}");
+            when(h.toolRegistry.getExecutor(chosen)).thenReturn(Optional.of(tool));
+            when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(
+                    com.cretas.aims.ai.dto.Tool.of("report_shipped_gross_profit", "毛利", Map.of()),
+                    com.cretas.aims.ai.dto.Tool.of("report_sales_margin_summary", "销售额", Map.of())));
+            h.useRealDispatch();
+            var rbac = mock(com.cretas.aims.ai.tool.ToolRbacEnforcer.class);
+            when(rbac.check(any(), anyMap())).thenReturn(com.cretas.aims.ai.tool.ToolRbacEnforcer.Decision.allow());
+            ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+            var last = java.time.LocalDate.now().minusMonths(1);
+            Map<String,Object> extracted = input.equals("上月毛利")
+                    ? Map.of("startDate", last.withDayOfMonth(1).toString(), "endDate", last.withDayOfMonth(last.lengthOfMonth()).toString())
+                    : Map.of("startDate", "2026-11-01", "endDate", "2026-11-30", "channel", "线上");
+            org.mockito.Mockito.doReturn(extracted).when(h.toolDispatch).extractParametersWithLLM(anyString(), eq(input), eq(tool), anyMap());
+            var router = mock(com.cretas.aims.service.ToolRouterService.class);
+            when(router.selectExactlyOne(anyString(), any(), anyList())).thenReturn(
+                    com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
+                            com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(chosen).order(1).build())).build());
+            var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
+            when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
+                    .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                            inv.getArgument(3), inv.getArgument(4), inv.getArgument(5), inv.getArgument(6), inv.getArgument(7)));
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                    .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.93)
+                    .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+            h.build(); ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
+            h.send(IntentExecuteRequest.builder().userInput(input).mode("READ").build());
+            var captor = org.mockito.ArgumentCaptor.forClass(com.cretas.aims.ai.dto.ToolCall.class);
+            verify(tool).execute(captor.capture(), anyMap());
+            Map<?,?> params = new ObjectMapper().readValue(captor.getValue().getFunction().getArguments(), Map.class);
+            extracted.forEach((key, value) -> assertThat(params.get(key)).isEqualTo(value));
+        }
+    }
+
+    @Test
+    void configuredProfitGroupUsesRealStreamAndOneModelChoice() throws Exception {
+        for (String input : List.of("本月毛利", "发货毛利多少", "本月销售额", "上传表的毛利")) {
+            Harness h = new Harness(Entry.STREAM);
+            AIIntentConfig intent = h.intent("REPORT_SALES_MARGIN_SUMMARY", "销售", "report_sales_margin_summary", ToolExecutor.AccessMode.READ);
+            h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                    .matchMethod(IntentMatchResult.MatchMethod.SEMANTIC).confidence(0.93)
+                    .requiresConfirmation(false).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+            var router = mock(com.cretas.aims.service.ToolRouterService.class);
+            var shipped = com.cretas.aims.ai.dto.Tool.of("report_shipped_gross_profit", "默认发货毛利", Map.of());
+            var sales = com.cretas.aims.ai.dto.Tool.of("report_sales_margin_summary", "销售额", Map.of());
+            var uploaded = com.cretas.aims.ai.dto.Tool.of("report_sheet_gross_profit", "上传表毛利", Map.of());
+            when(h.toolRegistry.getAllToolDefinitions()).thenReturn(List.of(shipped, sales, uploaded));
+            String chosen = input.equals("本月销售额") ? sales.getFunction().getName() :
+                    input.equals("上传表的毛利") ? uploaded.getFunction().getName() : shipped.getFunction().getName();
+            when(router.selectExactlyOne(anyString(), any(), anyList())).thenAnswer(inv -> {
+                List<com.cretas.aims.service.ToolRouterService.ToolCandidate> candidates = inv.getArgument(2);
+                assertThat(candidates).extracting(com.cretas.aims.service.ToolRouterService.ToolCandidate::getToolName).contains(chosen);
+                if (!input.equals("上传表的毛利")) assertThat(candidates).extracting(com.cretas.aims.service.ToolRouterService.ToolCandidate::getToolName).doesNotContain("report_sheet_gross_profit");
+                return com.cretas.aims.service.ToolRouterService.SelectedTools.builder().tools(List.of(
+                        com.cretas.aims.service.ToolRouterService.SelectedTools.SelectedTool.builder().toolName(chosen).order(1).build())).build();
+            });
+            var chosenExecutor = mock(ToolExecutor.class);
+            when(chosenExecutor.getToolName()).thenReturn(chosen);
+            when(h.toolRegistry.getExecutor(chosen)).thenReturn(Optional.of(chosenExecutor));
+            org.mockito.Mockito.doReturn(IntentExecuteResponse.builder().status("SUCCESS").message("答案").metadata(Map.of("toolName", chosen)).build())
+                    .when(h.toolDispatch).executeWithTool(eq(chosenExecutor), anyString(), any(), any(), any(), any(), any());
+            var real = new DynamicToolSelectionService(router, h.toolRegistry, new ObjectMapper());
+            when(h.dynamicTools.executeConfiguredGroup(anyString(), any(), any(), any(), any(), any(), anySet(), any()))
+                    .thenAnswer(inv -> real.executeConfiguredGroup(inv.getArgument(0), inv.getArgument(1), inv.getArgument(2),
+                            inv.getArgument(3), inv.getArgument(4), inv.getArgument(5), inv.getArgument(6), inv.getArgument(7)));
+            h.build();
+            ReflectionTestUtils.setField(h.sse, "intentToolGroups", new IntentToolGroups());
+            var request = IntentExecuteRequest.builder().userInput(input).mode("READ").build();
+            if (input.equals("上传表的毛利")) {
+                request.setContractVersion(1); request.setUploadId(123L); request.setSourceScope("current_upload");
+                var uploads = mock(UploadAnalysisEntryService.class);
+                when(uploads.applies(eq(FACTORY), any())).thenReturn(true);
+                when(uploads.verify(FACTORY, 123L)).thenReturn(new UploadAnalysisEntryService.Verification(123L, null));
+                ReflectionTestUtils.setField(h.sse, "uploadAnalysisEntry", uploads);
+            }
+            IntentExecuteResponse response = h.send(request);
+            assertThat(response.getMetadata()).containsEntry("toolName", chosen);
+            verify(router).selectExactlyOne(eq(input), any(), anyList());
+            verify(h.toolDispatch).executeWithTool(eq(chosenExecutor), anyString(), any(), any(), any(), any(), any());
+        }
+    }
+
+    @Test
     @DisplayName("#11 没绑工具 + 需要动态选工具: 两入口都动态选一次 SUCCESS")
     void dynamicToolSelectionRunsOnBothEntries() throws Exception {
         String input = "今天要跟进哪些客户";
@@ -1710,6 +1920,8 @@ class StreamTurnCollectorEntryParityContractTest {
         PreviewTokenService previewTokens;
         final ToolRegistry toolRegistry = mock(ToolRegistry.class);
         final DashScopeClient llm = mock(DashScopeClient.class);
+        /** The model client of the real ToolDispatchService (useRealDispatch): parameter extraction talks to this one. */
+        final DashScopeClient dispatchLlm = mock(DashScopeClient.class);
         final DashScopeConfig llmConfig = mock(DashScopeConfig.class);
         final AgenticRAGRouterService rag = mock(AgenticRAGRouterService.class);
         final AnalysisRouterService analysisRouter = mock(AnalysisRouterService.class);
@@ -1964,7 +2176,7 @@ class StreamTurnCollectorEntryParityContractTest {
          */
         void useRealDispatch() {
             ToolDispatchService real = new ToolDispatchService(toolRegistry, new ObjectMapper(),
-                    mock(DashScopeClient.class),
+                    dispatchLlm,
                     mock(com.cretas.aims.service.calibration.ToolCallRedundancyService.class),
                     mock(com.cretas.aims.service.calibration.SelfCorrectionService.class),
                     mock(com.cretas.aims.service.calibration.CorrectionAgentService.class),

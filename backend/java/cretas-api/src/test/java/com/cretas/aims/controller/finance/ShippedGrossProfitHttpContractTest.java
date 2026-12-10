@@ -118,6 +118,12 @@ class ShippedGrossProfitHttpContractTest {
                 .registerModule(new PriceSensitiveJacksonConfig().priceSensitiveJacksonModule());
         FinanceReportController controller = new FinanceReportController(mock(BalanceSheetService.class),
                 mock(IncomeStatementService.class), mock(CashFlowService.class), service);
+        var rows = mock(com.cretas.aims.security.BusinessRowScope.class);
+        when(rows.recordCreatorIds(F)).thenReturn(null);
+        var secrets = mock(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.class);
+        when(secrets.forCurrentCaller(F)).thenReturn(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.Excluded.NONE);
+        ReflectionTestUtils.setField(controller, "businessRowScope", rows);
+        ReflectionTestUtils.setField(controller, "processSecretCosts", secrets);
         return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
     }

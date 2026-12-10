@@ -54,14 +54,13 @@ public final class DigitalCrewCatalog {
                             new Capability("查经营分析", "query", "analytics")),
                     List.of("/workdesk/finance-manager")));
 
-    /** 页面上的推荐问题: 点它等于直接问「这个意图」。 */
+    /** intentCode 为空时，推荐问题走通常的决策入口。 */
     public record QuickQuestion(String text, String intentCode) {
     }
 
     /**
-     * 各位数字员工页面自带的推荐问题 → 固定读意图。演示者会直接点这些话, 不能让识别层把
-     * 「最近的采购订单」猜成销售订单列表、把「这个月的毛利情况」猜成利润表 (2026-11-18 LSMDEMO 实测)。
-     * 只含读意图; 只有「整句与推荐问题一字不差」才直连意图, 用户自己改过的话照常走识别。
+     * 推荐问题可绑定固定读意图；毛利问题不预绑定，让决策模型选择实际数据口径。
+     * 只有「整句与推荐问题一字不差」且有绑定时才直连意图，其他输入走识别。
      * 前端 CrewMemberPage.vue 的推荐问题必须与这里逐字一致 (DigitalCrewQuickQuestionsContractTest 钉住)。
      */
     public static final Map<String, List<QuickQuestion>> QUICK_QUESTIONS = Map.of(
@@ -74,13 +73,14 @@ public final class DigitalCrewCatalog {
             "inspector", List.of(new QuickQuestion("最近的质量报表", "REPORT_QUALITY"),
                     new QuickQuestion("待质检批次", "RECEIVE_QUALITY_CHECK_TODAY")),
             "accountant", List.of(new QuickQuestion("本月成本最高的产品", "COST_QUERY"),
-                    new QuickQuestion("这个月的毛利情况", "REPORT_SALES_MARGIN_SUMMARY")));
+                    new QuickQuestion("这个月的毛利情况", null)));
 
     /** 整句等于该员工某条推荐问题时返回它绑定的意图码, 否则 empty。 */
     public static Optional<String> quickIntentFor(String memberKey, String input) {
         if (memberKey == null || input == null) return Optional.empty();
         return QUICK_QUESTIONS.getOrDefault(memberKey, List.of()).stream()
-                .filter(q -> q.text().equals(input.strip())).map(QuickQuestion::intentCode).findFirst();
+                .filter(q -> q.text().equals(input.strip())).map(QuickQuestion::intentCode)
+                .filter(java.util.Objects::nonNull).findFirst();
     }
 
     /** 一线岗位 (手机端) → 默认数字员工; 按厂改了以表为准。与原型 DEMO_ROLES[*].mobile 相同。 */

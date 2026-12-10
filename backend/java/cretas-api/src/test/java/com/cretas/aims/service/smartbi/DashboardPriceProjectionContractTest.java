@@ -107,6 +107,7 @@ class DashboardPriceProjectionContractTest {
     private final AtomicInteger builds = new AtomicInteger();
     private SmartBIServiceImpl service;
     private SmartBIService answers;
+    private com.cretas.aims.service.IntentExecutorService unified;
     private SalesAnalysisService sales;
     private JwtUtil jwt;
     private MockMvc mvc;
@@ -172,9 +173,14 @@ class DashboardPriceProjectionContractTest {
         ReflectionTestUtils.setField(controller, "analysisResultRepository", results);
         ReflectionTestUtils.setField(controller, "cacheObjectMapper", mapper);
         answers = mock(SmartBIService.class);
+        when(answers.checkQuota(FACTORY)).thenReturn(true);
         var analysis = new SmartBIAnalysisController(sales, department, region, finance,
                 mock(SmartBIIntentService.class), inventory, procurement, answers);
-        ReflectionTestUtils.setField(analysis, "insightPrices", prices);
+        var analysisPrices = org.mockito.Mockito.spy(prices);
+        org.mockito.Mockito.doReturn(true).when(analysisPrices).currentPrice(FACTORY);
+        ReflectionTestUtils.setField(analysis, "insightPrices", analysisPrices);
+        unified = mock(com.cretas.aims.service.IntentExecutorService.class);
+        ReflectionTestUtils.setField(analysis, "intentExecutorService", unified);
         ReflectionTestUtils.setField(analysis, "objectMapper", mapper);
 
         jwt = new JwtUtil();
@@ -622,9 +628,10 @@ class DashboardPriceProjectionContractTest {
         when(answers.processDrillDown(anyString(), any())).thenAnswer(call -> new HashMap<>(Map.of(
                 "data", List.of(rank("华北", "2727.45")), "dimension", "region", "level", 1,
                 "summary", dashboard(), "detail", Map.of("orderCount", 45, "discount", 66.6, "total", 43210))));
-        when(answers.processQuery(anyString(), any(), any())).thenReturn(NLQueryResponse.builder()
-                .intent("query_sales_overview").responseText("本期营收约九万八千，账单 45 单。")
-                .charts(dashboard().getChartList()).data(dashboard()).followUpQuestions(List.of("订单数走势如何？")).build());
+        when(unified.execute(anyString(), any(), any(), anyString())).thenReturn(
+                com.cretas.aims.dto.ai.IntentExecuteResponse.builder().status("SUCCESS")
+                        .intentCode("query_sales_overview").formattedText("本期营收约九万八千，账单 45 单。")
+                        .resultData(dashboard()).build());
         var drill = post(BASE + "/drill-down").contentType(MediaType.APPLICATION_JSON).content("{\"dimension\":\"region\"}");
         var query = post(BASE + "/query").contentType(MediaType.APPLICATION_JSON).content("{\"query\":\"本月营收\"}");
         String drilled = body(analysisMvc, drill);

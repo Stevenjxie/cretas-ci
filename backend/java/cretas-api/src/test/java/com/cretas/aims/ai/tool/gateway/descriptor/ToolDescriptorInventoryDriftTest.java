@@ -54,8 +54,8 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-11-04: restaurant-only source classes were retired; 8 explicit
         // factory/common tools were added, and the existing supply-impact tool
         // was restored to the source-derived inventory. 483 + 8 + 1 = 493; 2026-11-15 +1 report_batch_yield_rank = 494; +3 (AI 问答 BI 第 2 段: report_bom_cost_rank / report_labor_cost_share / report_sales_margin_summary) = 497.
-        assertThat(sourceTools).hasSize(511);
-        assertThat(inventory.expectedToolCount()).isEqualTo(511);
+        assertThat(sourceTools).hasSize(513);
+        assertThat(inventory.expectedToolCount()).isEqualTo(513);
         assertThat(inventoryByClass.keySet()).isEqualTo(sourceTools.keySet());
         assertThat(sourceTools.values())
                 .extracting(SourceTool::toolName)
@@ -164,7 +164,7 @@ class ToolDescriptorInventoryDriftTest {
                 .filter(tool -> !tool.literalToolName())
                 .toList();
 
-        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(508);
+        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(510);
         assertThat(constantNames).hasSize(3);
         assertThat(constantNames).anySatisfy(tool -> {
             assertThat(tool.implementationClass()).isEqualTo(
@@ -215,7 +215,7 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-10-29 S6 gated-data rule: 107 tools declare the codes / role gate of the direct API serving their data; S5-12 adds purchase_statistics requiresPermission.
         // Re-review: lineage_query loses its role gate (-1 / -1); the 2 HACCP tools swap role gate for codes (-2 / -2 / +2).
         // 2026-11-03 strict sweep + organizer rulings: role gates and declared codes per GatedDataToolAiPathPermissionTest.
-        assertThat(countOverride(tools, flags -> flags.requiresPermission())).isEqualTo(96);
+        assertThat(countOverride(tools, flags -> flags.requiresPermission())).isEqualTo(98);
         assertThat(countOverride(tools, flags -> flags.hasPermission())).isEqualTo(74);
         // Production demand now explicitly requires the sales-order read permission.
         // 2026-12-01: sku_assemble declares production:read_write | rd:read_write (same gate as
@@ -224,7 +224,8 @@ class ToolDescriptorInventoryDriftTest {
         // Five shipment-record readers now declare the shared read gate.
         // SEC-QUALITY-READS-REST-1206: eight quality-data tools declare the shared quality read pair → 206 → 214.
         // customer_search adds one override; dashboard retains its previous permission behavior.
-        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(215);
+        // PORT-R5A-TRADE-1204: report_shipped_gross_profit / report_sheet_gross_profit → 215 → 217.
+        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(217);
         // 2026-11-05: canvas_product_process_workflow_config explicitly versions fixed-share preview (v1.1.0).
         assertThat(countOverride(tools, flags -> flags.version())).isEqualTo(27);
         assertThat(countOverride(tools, flags -> flags.domainTags())).isEqualTo(41);
@@ -233,7 +234,7 @@ class ToolDescriptorInventoryDriftTest {
                 // 2026-11-18 v3 复核缺口: +2 READ (my_wage_query / employee_work_location_query), +1 WRITE·MEDIUM (ssop_schedule_plan)
                 // 2026-12-01 R2: approval_action_execute READ → UPDATE
                 // 2026-12-02 B291: +1 READ (inventory_inbound_summary)
-                ToolExecutor.ActionType.READ, 371L,
+                ToolExecutor.ActionType.READ, 373L,
                 ToolExecutor.ActionType.WRITE, 63L,
                 ToolExecutor.ActionType.UPDATE, 35L,
                 ToolExecutor.ActionType.DELETE, 11L,
@@ -241,7 +242,7 @@ class ToolDescriptorInventoryDriftTest {
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(countRisks(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.RiskLevel.LOW, 430L,
+                ToolExecutor.RiskLevel.LOW, 432L,
                 ToolExecutor.RiskLevel.MEDIUM, 72L,
                 ToolExecutor.RiskLevel.HIGH, 9L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));

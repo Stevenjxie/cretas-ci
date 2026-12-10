@@ -64,7 +64,7 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
     public String getDescription() {
         return "查询SKU毛利率，两种口径分开给：①实际销售毛利(所选期间销售订单明细的折后未税收入-成本，只算已回填成本的明细，附成本覆盖率)；"
                 + "②目录价理论毛利(产品目录价 vs 最近已定价批次的单位成本)。缺价/缺成本/没销售会明说，不估算。"
-                + "当用户问'毛利率'、'SKU利润'、'哪个产品赚钱'时调用";
+                + "仅用于明确询问单个产品、SKU、产品排行或目录价理论毛利；未指定产品的一般发货毛利或毛利率使用 report_shipped_gross_profit。";
     }
 
     @Override
