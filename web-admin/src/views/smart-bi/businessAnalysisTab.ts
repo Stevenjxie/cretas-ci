@@ -5,6 +5,16 @@
  * 同步 (保书签 + 旧路径 redirect 落点)。这层是纯函数, 方便单测 (与
  * financeDashboardSection.ts 同模式)。
  */
+export function resolveBusinessKpiSection(query: Record<string, unknown>): 'kpi' | 'indicator' | 'factory' {
+  if (query.section === 'factory') return 'factory';
+  return query.sub === 'indicator' ? 'indicator' : 'kpi';
+}
+
+export function businessKpiQuery(section: string | number) {
+  return { tab: 'kpi', sub: section === 'indicator' ? 'indicator' : undefined,
+    section: section === 'factory' ? 'factory' : undefined };
+}
+
 export type BusinessAnalysisTab = 'finance' | 'sales' | 'trend' | 'kpi' | 'factory';
 
 export const BUSINESS_ANALYSIS_TABS: BusinessAnalysisTab[] = ['finance', 'sales', 'trend', 'kpi', 'factory'];

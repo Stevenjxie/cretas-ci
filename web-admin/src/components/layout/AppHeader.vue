@@ -10,7 +10,8 @@ import { useAppStore } from '@/store/modules/app';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePlatformFactoryContextStore } from '@/store/modules/platformFactoryContext';
 import { useNavigationVisibilityStore } from '@/store/modules/navigationVisibility';
-import { factoryMenuForType, groupedMenuConfig, menuTrail } from './menuConfig';
+import { factoryMenuForType, groupedMenuConfig, menuTrail, projectSmartBiMenu } from './menuConfig';
+import { isSmartBiTrial } from '@/router/smartBiNavigation';
 import { usePinnedMenu } from './pinnedMenu';
 import { rememberTourOrigin } from '@/demo/tour/storage';
 import { Star, StarFilled } from '@element-plus/icons-vue';
@@ -35,8 +36,9 @@ const currentFactoryMenu = computed(() => {
     && snapshot?.factoryId === (factoryView.factoryId || authStore.factoryId)
     && snapshot?.role === authStore.currentRole
     && snapshot?.isPlatform === authStore.isPlatform;
-  return factoryMenuForType(factoryView.context?.factoryType || authStore.factoryType,
+  const menu = factoryMenuForType(factoryView.context?.factoryType || authStore.factoryType,
     identityMatches ? snapshot?.menuProfile : undefined);
+  return projectSmartBiMenu(menu, !authStore.isPlatform && isSmartBiTrial(authStore.factoryId, authStore.user?.username));
 });
 
 // 面包屑

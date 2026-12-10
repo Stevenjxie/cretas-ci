@@ -12,6 +12,8 @@ import { getFactoryAssemblyEnabled, isFactoryAssemblyPlatformUser } from '@/api/
 import { platformWorkspacePaths } from '@/components/layout/menuConfig';
 import { getFactorySecrecyFlags, isAnySecrecyOn, type SecrecyCode } from '@/api/factorySecrecy';
 import { getFactoryExternalAuthorizations, isExternalAuthorized, type ExternalSystemCode } from '@/api/externalIntegrations';
+import { isSmartBiTrial, isTrialSmartBiPath, legacySmartBiRedirect, normalizeBusinessQuery, smartBiDataMenuPaths, smartBiPaths, trialDataPaths } from './smartBiNavigation';
+import { biSources, smartBiSourcesForRoute, type BiSource } from './smartBiSources';
 
 export function isPlatformWorkspaceRoute(path: string): boolean {
   return platformWorkspacePaths.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
@@ -134,6 +136,36 @@ export function isRoleAllowedForRoute(role: string, meta: RouteMeta): boolean {
   return !allowedRoles?.length || allowedRoles.includes(role);
 }
 
+interface PageAccess {
+  role: string;
+  factoryType: string | null | undefined;
+  canAccess: (module: ModuleName) => boolean;
+  factoryViewAllows?: (path: string) => boolean;
+}
+
+function canAccessPage(path: string, meta: RouteMeta, access: PageAccess): boolean {
+  const { role, factoryType, canAccess, factoryViewAllows } = access;
+  const module = meta.module as ModuleName | undefined;
+  const modulesAny = meta.modulesAny as ModuleName[] | undefined;
+  const modulesAll = meta.modulesAll as ModuleName[] | undefined;
+  const hideForTypes = meta.hideForFactoryTypes as string[] | undefined;
+  const restaurantRoles = meta.restaurantRoles as string[] | undefined;
+  return (!factoryViewAllows || factoryViewAllows(path))
+    && isPathAllowedForRole(role, path)
+    && isRoleAllowedForRoute(role, meta)
+    && (modulesAny?.length ? modulesAny.some(canAccess) : !module || canAccess(module))
+    && (!modulesAll?.length || modulesAll.every(canAccess))
+    && (!factoryType || !hideForTypes?.includes(factoryType))
+    && (factoryType !== 'RESTAURANT' || !restaurantRoles?.length || restaurantRoles.includes(role));
+}
+
+export function canAccessSmartBiSource(router: Router, source: BiSource, access: PageAccess): boolean {
+  return biSources[source].some(path => {
+    const resolved = router.resolve(path);
+    return resolved.matched.at(-1)?.path === path && canAccessPage(path, resolved.meta, access);
+  });
+}
+
 export function setupRouterGuards(router: Router) {
   // 前置守卫
   router.beforeEach(async (to, _from, next) => {
@@ -191,9 +223,12 @@ export function setupRouterGuards(router: Router) {
     }
 
     // Factory view uses the same page allowlist as its sidebar, including for platform URLs.
+    const biSections = smartBiSourcesForRoute(to.path, to.query);
+    let factoryViewAllows: PageAccess['factoryViewAllows'];
     if (authStore.isPlatform && isFactoryView) {
       const { isFactoryViewPageRoute } = await import('@/store/modules/platformFactoryContext');
-      if (!isFactoryViewPageRoute(to.path)) {
+      factoryViewAllows = isFactoryViewPageRoute;
+      if (!biSections.length && !isFactoryViewPageRoute(to.path)) {
         next('/403');
         return;
       }
@@ -253,6 +288,33 @@ export function setupRouterGuards(router: Router) {
       return;
     }
 
+    const trial = !authStore.isPlatform && isSmartBiTrial(authStore.factoryId, authStore.user?.username);
+    if (trial && !isTrialSmartBiPath(to.path) && to.path !== '/quality/inspections') {
+      next(['/', '/dashboard', '/today'].includes(to.path) ? smartBiPaths.overview : '/403');
+      return;
+    }
+    const access: PageAccess = {
+      role: authStore.currentRole, factoryType: authStore.factoryType,
+      canAccess: permissionStore.canAccess, factoryViewAllows,
+    };
+    if (to.path === smartBiPaths.data) {
+      const paths = trial ? trialDataPaths : smartBiDataMenuPaths;
+      const allowed = paths.filter(path => canAccessPage(path, router.resolve(path).meta, access));
+      const target = allowed.find(path => path === '/smart-bi/query-templates') ?? allowed[0];
+      next(target ? { path: target, query: to.query, hash: to.hash, replace: true } : '/403');
+      return;
+    }
+    const original = to.redirectedFrom;
+    if (original && original.matched.at(-1)?.components && biSections.length
+        && !canAccessPage(original.path, original.meta, access)) {
+      next('/403');
+      return;
+    }
+    if (biSections.length && !biSections.some(source => canAccessSmartBiSource(router, source, access))) {
+      next('/403');
+      return;
+    }
+
     // 工厂级保密配置 (平台设置, 只读): 依赖保密配置的页面 (工艺保密) 只在所列任一项明确开启 (=== true) 时可进;
     // 读不到 / 没有这一行一律当没开。平台进入工厂只读查看时按被查看的工厂判。
     const secrecyFeature = to.meta.secrecyFeature as readonly SecrecyCode[] | undefined;
@@ -290,7 +352,7 @@ export function setupRouterGuards(router: Router) {
     }
 
     // 检查角色路由白名单 (判定抽在 isPathAllowedForRole, 与跨模块入口按钮共用同一份)
-    if (!isPathAllowedForRole(authStore.currentRole, to.path)) {
+    if (!biSections.length && !isPathAllowedForRole(authStore.currentRole, to.path)) {
       next('/403');
       return;
     }
@@ -369,6 +431,20 @@ export function setupRouterGuards(router: Router) {
       return;
     }
 
+    if (to.path === '/quality/inspections') {
+      const target = legacySmartBiRedirect(to.path, to);
+      if (target || trial) {
+        next(target ?? '/403');
+        return;
+      }
+    }
+    if (to.path === smartBiPaths.business) {
+      const query = normalizeBusinessQuery(to.query);
+      if (query) {
+        next({ path: to.path, query, hash: to.hash, replace: true });
+        return;
+      }
+    }
     next();
   });
 }

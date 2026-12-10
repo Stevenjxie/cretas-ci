@@ -1,3 +1,4 @@
+import { smartBiPaths } from '@/router/smartBiNavigation';
 import type { TourStep } from './model';
 
 type SceneStep = Omit<TourStep, 'scene' | 'route' | 'title' | 'bubble'> & { route?: string };
@@ -46,7 +47,7 @@ export const customerTour: readonly TourStep[] = [
     { id: 'quality-cancel', anchor: 'quality.cancel-record', kind: 'transition', action: { type: 'click' } },
     { id: 'quality-records', inspectData: true, anchor: 'quality.release-records', kind: 'read', action: { type: 'click' } },
   ]),
-  ...scene('bi', '/smart-bi/dashboard', [
+  ...scene('bi', smartBiPaths.overview, [
     { id: 'bi-period', anchor: 'dashboard.period', kind: 'transition', action: { type: 'click' } },
     { id: 'bi-hover', inspectData: true, anchor: 'dashboard.chart', focus: 'dashboard.chart-point', bubbleSide: 'left', dataAnchor: 'dashboard.period', requiresData: true, kind: 'read', action: { type: 'hover' } },
     { id: 'bi-analysis', inspectData: true, anchor: 'dashboard.analysis', dataAnchor: 'dashboard.insight', requiresData: true, kind: 'read', action: { type: 'click' } },

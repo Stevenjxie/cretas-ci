@@ -165,7 +165,7 @@ export const VUE_NODE = {
 // ==================== 主体（角色 × 工厂类型） ====================
 
 /** 工厂角色可能落在哪几种租户里。空串是平台用户（`authStore.factoryType` 对平台用户返回 ''）。 */
-export const FACTORY_TYPES = ['FACTORY', 'RESTAURANT', 'LOGISTICS'] as const;
+export const FACTORY_TYPES = ['FACTORY', 'CENTRAL_KITCHEN', 'RESTAURANT', 'LOGISTICS'] as const;
 
 export const PROBE_FACTORY_ID = 'PROBE_FACTORY';
 
@@ -1738,6 +1738,7 @@ export function buildHarness(): Promise<Harness> {
     // 截获**生产的**守卫：把 setupRouterGuards 挂到一个假 router 上。
     let captured: GuardFn | null = null;
     routerMod.setupRouterGuards({
+      resolve: routerMod.default.resolve.bind(routerMod.default),
       beforeEach: (cb: GuardFn) => {
         captured = cb;
       },
