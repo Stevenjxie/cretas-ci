@@ -7,6 +7,7 @@ import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.enums.MaterialSupplyMode;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
+import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.event.SalesOrderFinanceApprovedEvent;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -17,6 +18,7 @@ import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.BatchConsumptionService;
 import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.QualityInspectionService;
+import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
 import com.cretas.aims.service.sales.SellableLineDomainResolver;
 import com.cretas.aims.service.sales.SellableLineDomainResolver.SellableDomain;
 import org.junit.jupiter.api.DisplayName;
@@ -29,6 +31,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -107,6 +110,7 @@ class MaterialLineNotAProductionPlanContractTest {
     @Mock private SalesOrderRepository salesOrderRepository;
     @Mock private SellableLineDomainResolver sellableLineDomainResolver;
     @Mock private ProductionPlanService productionPlanService;
+    @Mock private AsyncTaskFailureLedger asyncTaskFailureLedger;
 
     @InjectMocks
     private SupplyChainOrchestrator orchestrator;
@@ -116,6 +120,7 @@ class MaterialLineNotAProductionPlanContractTest {
     private void givenApprovedOrderWithLines(LineItemMatch... lines) {
         SalesOrder order = new SalesOrder();
         order.setId(SO_ID);
+        order.setOrderNumber("SO-TEST-0001");
         order.setFactoryId(FACTORY);
         order.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
         order.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
@@ -135,6 +140,7 @@ class MaterialLineNotAProductionPlanContractTest {
     /** 缺口为正 ⇒ isFullySatisfied() 为 false ⇒ 走「建生产计划」那条分支。 */
     private static LineItemMatch shortLine(String productTypeId, String name) {
         LineItemMatch m = new LineItemMatch();
+        m.setMatchingUnit("kg");
         m.setSalesOrderItemId("ITEM-" + productTypeId);
         m.setProductTypeId(productTypeId);
         m.setProductTypeName(name);
@@ -156,7 +162,7 @@ class MaterialLineNotAProductionPlanContractTest {
         ProductType pt = new ProductType();
         pt.setId(productTypeId);
         pt.setUnit("kg");
-        when(productTypeRepository.findById(productTypeId)).thenReturn(Optional.of(pt));
+        when(productTypeRepository.findByIdAndFactoryId(productTypeId, FACTORY)).thenReturn(Optional.of(pt));
         when(productionPlanRepository.saveAndFlush(any(ProductionPlan.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         // ⚠️ BOM 展开跑在 TransactionTemplate(transactionManager) 里, 而本测试没有装配
@@ -168,6 +174,38 @@ class MaterialLineNotAProductionPlanContractTest {
     private void approve() {
         orchestrator.onSalesOrderFinanceApproved(
                 new SalesOrderFinanceApprovedEvent(this, FACTORY, SO_ID, 1309L));
+    }
+
+    @Test
+    void orderCartonWithoutPackagingCreatesDispatcherTaskWithBusinessLineIdentity() {
+        ReflectionTestUtils.setField(orchestrator, "asyncTaskFailureLedger", asyncTaskFailureLedger);
+        when(sellableLineDomainResolver.resolve(FACTORY, PRODUCT_ID)).thenReturn(SellableDomain.FINISHED_GOOD);
+        LineItemMatch line = shortLine(PRODUCT_ID, "黄油鸡礼盒");
+        line.setMatchingUnit("箱");
+        line.setSalesOrderItemId("812345");
+        givenApprovedOrderWithLines(line);
+        SalesOrder order = salesOrderRepository.findByIdAndFactoryIdForUpdate(SO_ID, FACTORY).orElseThrow();
+        SalesOrderItem item = new SalesOrderItem();
+        item.setId(812345L);
+        item.setProductName("黄油鸡礼盒");
+        item.setUnit("箱");
+        order.setItems(List.of(new SalesOrderItem(), item));
+        ProductType product = new ProductType();
+        product.setUnit("盒");
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_ID, FACTORY)).thenReturn(Optional.of(product));
+
+        approve();
+
+        verify(productionPlanRepository, never()).saveAndFlush(any());
+        ArgumentCaptor<String> task = ArgumentCaptor.forClass(String.class);
+        verify(batchConsumptionService).raiseUnitConfigurationAlert(
+                eq(FACTORY), org.mockito.ArgumentMatchers.isNull(), eq("黄油鸡礼盒"), task.capture());
+        assertThat(task.getValue()).contains("SO-TEST-0001", "第 2 行", "黄油鸡礼盒", "箱 转 盒", "包装快照")
+                .doesNotContain(SO_ID, PRODUCT_ID, "812345");
+        verify(asyncTaskFailureLedger).record(
+                eq(SupplyChainOrchestrator.class.getName() + ".createProductionPlanFromSO"), eq(FACTORY),
+                eq(SO_ID + ":812345"), any(com.cretas.aims.exception.BusinessException.class),
+                org.mockito.ArgumentMatchers.contains("箱规换算未配置"));
     }
 
     // ───────────────────────── 阳性对照 ─────────────────────────
@@ -258,7 +296,7 @@ class MaterialLineNotAProductionPlanContractTest {
         // 让路由判据放行(谎称它是成品), 单独考验 createProductionPlanFromSO 自己
         when(sellableLineDomainResolver.resolve(FACTORY, MATERIAL_ID))
                 .thenReturn(SellableDomain.FINISHED_GOOD);
-        when(productTypeRepository.findById(MATERIAL_ID)).thenReturn(Optional.empty());
+        when(productTypeRepository.findByIdAndFactoryId(MATERIAL_ID, FACTORY)).thenReturn(Optional.empty());
         givenApprovedOrderWithLines(shortLine(MATERIAL_ID, "牛外脊西冷MB2+谷饲100天"));
 
         approve();
@@ -266,33 +304,27 @@ class MaterialLineNotAProductionPlanContractTest {
         verify(productionPlanRepository, never()).saveAndFlush(any());
     }
 
-    /**
-     * 阴性对照：证明「产品存在但没填单位」<b>不</b>被兜底闸拦下。
-     *
-     * <p>没有这一条，兜底闸可能是「只要 unit 为空就拒」——那会误伤一批合法产品。
-     * 原代码把「查不到产品」和「查到了但 unit 为空」折叠成同一个 {@code .orElse("kg")}，
-     * 修复的要点正是把这两件事拆开，所以要各钉一条。
-     */
     @Test
-    @DisplayName("阴性对照: 产品存在但 unit 为空 → 仍然建计划, 单位兜底 kg")
-    void productWithBlankUnitStillGetsAPlanWithKgFallback() {
+    @DisplayName("产品存在但单位为空 → 记录未配置并跳过该行")
+    void productWithBlankUnitDoesNotCreateAKgPlan() {
         when(sellableLineDomainResolver.resolve(FACTORY, PRODUCT_ID))
                 .thenReturn(SellableDomain.FINISHED_GOOD);
         ProductType noUnit = new ProductType();
         noUnit.setId(PRODUCT_ID);
         noUnit.setUnit("   ");
-        when(productTypeRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(noUnit));
-        when(productionPlanRepository.saveAndFlush(any(ProductionPlan.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_ID, FACTORY)).thenReturn(Optional.of(noUnit));
+        var ledger = org.mockito.Mockito.mock(com.cretas.aims.service.asyncops.AsyncTaskFailureLedger.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(orchestrator, "asyncTaskFailureLedger", ledger);
         givenApprovedOrderWithLines(shortLine(PRODUCT_ID, "单位没填的成品"));
 
         approve();
 
-        ArgumentCaptor<ProductionPlan> captor = ArgumentCaptor.forClass(ProductionPlan.class);
-        verify(productionPlanRepository, times(1)).saveAndFlush(captor.capture());
-        assertThat(captor.getValue().getPlannedUnit())
-                .as("「查不到产品」要炸, 「查到了但没填单位」才轮到 kg 兜底 —— 两件事不能再折叠")
-                .isEqualTo("kg");
+        verify(productionPlanRepository, never()).saveAndFlush(any());
+        ArgumentCaptor<Throwable> issue = ArgumentCaptor.forClass(Throwable.class);
+        verify(ledger).record(eq(SupplyChainOrchestrator.class.getName() + ".createProductionPlanFromSO"),
+                eq(FACTORY), eq(SO_ID + ":ITEM-" + PRODUCT_ID), issue.capture(),
+                org.mockito.ArgumentMatchers.anyString());
+        assertThat(issue.getValue()).hasMessageContaining("未配置").hasMessageNotContaining(PRODUCT_ID);
     }
 
     // ───────────── 判据本身: 三态 ↔ isMaterialLine 布尔视图 等价 ─────────────

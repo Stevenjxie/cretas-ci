@@ -44,6 +44,9 @@ public class LineItemMatch {
      */
     private BigDecimal shortfallQuantity;
 
+    /** 单位同时适用于需求量、库存量及缺口量。 */
+    private String matchingUnit;
+
     /**
      * 判断该行项目是否库存充足（无缺口）
      *

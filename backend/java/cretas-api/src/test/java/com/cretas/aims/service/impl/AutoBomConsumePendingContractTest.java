@@ -118,6 +118,27 @@ class AutoBomConsumePendingContractTest {
     }
 
     @Test
+    void orderUnitTaskPersistsAnActiveCriticalAlertAndPublishesIt() {
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+        ReflectionTestUtils.setField(service, "alertEventPublisher", events);
+        String description = "销售订单 SO-TEST-0001 第 2 行未生成生产计划。箱规换算未配置。";
+        service.raiseUnitConfigurationAlert(F, null, "黄油鸡礼盒", description);
+
+        var record = ArgumentCaptor.forClass(ProductionAlert.class);
+        verify(alerts).save(record.capture());
+        assertThat(record.getValue().getFactoryId()).isEqualTo(F);
+        assertThat(record.getValue().getStatus()).isEqualTo("ACTIVE");
+        assertThat(record.getValue().getLevel()).isEqualTo("CRITICAL");
+        assertThat(record.getValue().getBatchId()).isNull();
+        assertThat(record.getValue().getDescription()).isEqualTo(description);
+        var event = ArgumentCaptor.forClass(com.cretas.aims.event.ProductionAlertEvent.class);
+        verify(events).publishEvent(event.capture());
+        assertThat(event.getValue().getAlertType())
+                .isEqualTo(com.cretas.aims.event.ProductionAlertEvent.ORDER_UNIT_CONFIGURATION);
+        assertThat(event.getValue().getDescription()).isEqualTo(description);
+    }
+
+    @Test
     @DisplayName("没有实际产量 (只有计划量 100): 不按计划量扣, 一克不扣、不记消耗, 挂待办")
     void noActualQuantityDoesNotDeductAndRaisesPending() {
         service.autoConsumeForBatch(batch);

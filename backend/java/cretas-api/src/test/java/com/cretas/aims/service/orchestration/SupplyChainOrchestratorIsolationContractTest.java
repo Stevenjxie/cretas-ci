@@ -1,12 +1,19 @@
 package com.cretas.aims.service.orchestration;
 
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreeScanner;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import javax.tools.ToolProvider;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>⚠️ 这是代理判据，明确标出来</h2>
  *
- * <p>它扫的是<b>源码文本</b>，不是真的做事务传播分析 —— 真要验证 rollback-only 语义
+ * <p>它检查<b>源码和语法树</b>，不是真的做事务传播分析 —— 真要验证 rollback-only 语义
  * 得起 Spring 上下文 + 真实数据源，代价远大于收益。
  * 代理判据的已知盲区：改用别的写法（比如换个包装方法名、或改成注入一个新的 helper bean）
  * 它就看不见了。⇒ 它拦的是「直接调回去」这一种最可能的退化，不是全部。
@@ -88,17 +95,44 @@ class SupplyChainOrchestratorIsolationContractTest {
     @Test
     @DisplayName("⛔ 阴性对照 · 隔离范围不许扩大到 isFullyMatched")
     void isFullyMatchedStaysInOuterTransaction() throws IOException {
-        String src = source();
+        assertThat(ORCHESTRATOR).exists();
+        List<String> isolationOwners = new ArrayList<>();
+        List<String> matchedWriteOwners = new ArrayList<>();
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        try (var files = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            var task = (JavacTask) compiler.getTask(null, files, null, List.of("-proc:none"), null,
+                    files.getJavaFileObjects(ORCHESTRATOR));
+            var scanner = new TreeScanner<Void, String>() {
+                @Override
+                public Void visitMethod(MethodTree method, String owner) {
+                    return super.visitMethod(method, method.getName().toString());
+                }
+
+                @Override
+                public Void visitMethodInvocation(MethodInvocationTree call, String owner) {
+                    String target = call.getMethodSelect().toString();
+                    if (target.equals("isolated.execute") || target.equals("isolated.executeWithoutResult")) {
+                        isolationOwners.add(owner);
+                    }
+                    if (target.equals("saved.setIsFullyMatched") && call.getArguments().size() == 1
+                            && call.getArguments().getFirst().toString().equals("true")) {
+                        matchedWriteOwners.add(owner);
+                    }
+                    return super.visitMethodInvocation(call, owner);
+                }
+            };
+            task.parse().forEach(unit -> scanner.scan(unit, null));
+        }
 
         // saved 是外层联动事务里刚 save、尚未提交的 PP 实体。
         // 把它的写入塞进独立子事务, 在 READ COMMITTED 下看不到那一行 —— 会静默落空。
         // 这条对照钉住「隔离」不要被无脑扩大, 与上面两条方向相反。
-        assertThat(src)
+        assertThat(matchedWriteOwners)
                 .as("isFullyMatched 必须仍在外层事务里写")
-                .contains("saved.setIsFullyMatched(true)");
-        int isolatedSetters = src.split("isolated\\.execute", -1).length - 1;
-        assertThat(isolatedSetters)
-                .as("隔离块的数量应当就是那两个包装方法, 不该无限膨胀")
-                .isLessThanOrEqualTo(2);
+                .containsExactly("createProductionPlanFromSO");
+        assertThat(isolationOwners)
+                .as("独立事务仅用于采购建议、BOM检查和成品入库")
+                .containsExactlyInAnyOrder("generateSuggestionsIsolated", "expandBomAndCheckMaterialIsolated",
+                        "receiveFinishedGoods");
     }
 }

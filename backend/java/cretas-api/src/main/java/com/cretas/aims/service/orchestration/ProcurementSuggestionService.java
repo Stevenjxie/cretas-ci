@@ -1,13 +1,12 @@
 package com.cretas.aims.service.orchestration;
 
 import com.cretas.aims.dto.orchestration.MaterialShortfall;
-import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.entity.enums.PurchaseType;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseOrderItem;
 import com.cretas.aims.exception.BusinessException;
-import com.cretas.aims.repository.RawMaterialTypeRepository;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.inventory.PurchaseOrderItemRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderRepository;
 import lombok.RequiredArgsConstructor;
@@ -94,7 +93,6 @@ public class ProcurementSuggestionService {
 
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final PurchaseOrderItemRepository purchaseOrderItemRepository;
-    private final RawMaterialTypeRepository rawMaterialTypeRepository;
 
     /** 预填供应商用 (2026-11-11)。可选注入: 只为不改这个类既有的构造签名 (单测 @InjectMocks)。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -151,7 +149,7 @@ public class ProcurementSuggestionService {
      * <ol>
      *   <li>验证短缺列表非空。</li>
      *   <li>为每种短缺物料创建一张 {@link PurchaseOrderStatus#DRAFT} 状态的采购单。</li>
-     *   <li>从 {@link RawMaterialType} 中获取计量单位（若查询失败则默认为 "kg"）。</li>
+     *   <li>沿用库存检查结果的缺口数量单位。</li>
      *   <li>先保存采购单主体（获得UUID），再保存行项目，最后更新金额。</li>
      * </ol>
      *
@@ -192,6 +190,13 @@ public class ProcurementSuggestionService {
 
         for (int i = 0; i < shortfalls.size(); i++) {
             MaterialShortfall sf = shortfalls.get(i);
+            String unit = sf.getQuantityUnit();
+            if (unit == null || unit.isBlank()) {
+                throw new BusinessException(409,
+                        ErrorMessages.text("supply_chain.procurement_uom.reason"))
+                        .withCode("MATERIAL_UOM_UNCONFIGURED")
+                        .withHint(ErrorMessages.text("supply_chain.material_uom.hint"));
+            }
 
             // ── 1. 构建采购订单主体 ──────────────────────────────────────────
             PurchaseOrder po = new PurchaseOrder();
@@ -210,25 +215,7 @@ public class ProcurementSuggestionService {
             // @PrePersist 会自动生成 UUID
             PurchaseOrder savedPo = purchaseOrderRepository.save(po);
 
-            // ── 2. 查询物料类型以获取计量单位 ───────────────────────────────
-            String unit = "kg"; // 默认单位
             String materialName = sf.getMaterialTypeName();
-            try {
-                RawMaterialType mt = rawMaterialTypeRepository
-                        .findById(sf.getMaterialTypeId())
-                        .orElse(null);
-                if (mt != null) {
-                    if (mt.getUnit() != null && !mt.getUnit().isBlank()) {
-                        unit = mt.getUnit();
-                    }
-                    if (mt.getName() != null && !mt.getName().isBlank()) {
-                        materialName = mt.getName();
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("采购建议: 查询物料类型失败，使用默认单位。materialTypeId={}, error={}",
-                        sf.getMaterialTypeId(), e.getMessage());
-            }
 
             // ── 3. 构建行项目 ────────────────────────────────────────────────
             PurchaseOrderItem item = new PurchaseOrderItem();

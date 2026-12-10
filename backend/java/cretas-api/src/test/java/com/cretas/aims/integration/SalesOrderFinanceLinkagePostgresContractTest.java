@@ -365,7 +365,9 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         MaterialCheckResult materials = new MaterialCheckResult();
         materials.setAllSatisfied(true);
         when(bom.expandBOM(eq(factory), anyString(), any())).thenReturn(List.of());
-        when(bom.checkPickableAvailability(eq(factory), any())).thenReturn(materials);
+        when(bom.reportPickableAvailability(eq(factory), any())).thenReturn(materials);
+        // Shortage analysis goes through the strict wrapper. Auto-planning reads the report directly.
+        org.mockito.Mockito.doCallRealMethod().when(bom).checkPickableAvailability(eq(factory), any());
         doAnswer(call -> {
             String orderId = call.getArgument(1);
             analyzedStatuses.add(orderStatus(orderId));
@@ -3016,7 +3018,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         var shortfall = new MaterialShortfall(rawMaterial, "缺货原料",
                 missing, BigDecimal.ZERO, missing, "kg");
         materials.setShortfalls(List.of(shortfall));
-        when(bom.checkPickableAvailability(eq(factory), eq(List.of(requirement)))).thenReturn(materials);
+        when(bom.reportPickableAvailability(eq(factory), eq(List.of(requirement)))).thenReturn(materials);
     }
 
     private long caseCount(String orderId) {

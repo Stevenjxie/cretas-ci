@@ -91,6 +91,7 @@ class AutoPlanFromSystemAutoApprovalContractTest {
         when(salesOrderRepository.findByIdAndFactoryIdForUpdate(SO_ID, FACTORY)).thenReturn(Optional.of(order));
 
         LineItemMatch line = new LineItemMatch();
+        line.setMatchingUnit("kg");
         line.setSalesOrderItemId("ITEM-1");
         line.setProductTypeId(PRODUCT_ID);
         line.setProductTypeName("卤猪蹄 200g");
@@ -109,7 +110,7 @@ class AutoPlanFromSystemAutoApprovalContractTest {
         ProductType pt = new ProductType();
         pt.setId(PRODUCT_ID);
         pt.setUnit("kg");
-        when(productTypeRepository.findById(PRODUCT_ID)).thenReturn(Optional.of(pt));
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT_ID, FACTORY)).thenReturn(Optional.of(pt));
         when(productionPlanRepository.saveAndFlush(any(ProductionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 

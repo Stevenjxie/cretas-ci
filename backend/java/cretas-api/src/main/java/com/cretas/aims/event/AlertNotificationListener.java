@@ -93,6 +93,9 @@ public class AlertNotificationListener {
                     targetUsers.addAll(users);
                 }
             }
+            if (ProductionAlertEvent.BATCH_UNIT_CONFIGURATION.equals(event.getAlertType())) {
+                targetUsers.addAll(userRepository.findByFactoryIdAndRoleCode(factoryId, "warehouse_manager"));
+            }
 
             if (targetUsers.isEmpty()) {
                 log.warn("工厂 {} 无匹配的通知目标用户", factoryId);
