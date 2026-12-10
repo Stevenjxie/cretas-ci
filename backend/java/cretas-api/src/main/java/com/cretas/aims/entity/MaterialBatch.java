@@ -108,6 +108,10 @@ public class MaterialBatch extends BaseEntity {
     @Column(name = "receipt_quantity", nullable = false, precision = 18, scale = 6)
     private BigDecimal receiptQuantity;
 
+    /** Immutable original quantity for new gift receipts; historical rows remain unknown. */
+    @Column(name = "original_receipt_quantity", precision = 18, scale = 6, updatable = false)
+    private BigDecimal originalReceiptQuantity;
+
     @NotBlank(message = "数量单位不能为空")
     @Column(name = "quantity_unit", nullable = false, length = 20)
     private String quantityUnit;

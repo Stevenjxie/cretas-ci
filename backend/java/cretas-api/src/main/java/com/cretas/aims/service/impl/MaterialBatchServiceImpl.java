@@ -59,6 +59,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -553,6 +554,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
 
         // 创建批次
         MaterialBatch batch = materialBatchMapper.toEntity(request, factoryId, userId.longValue());
+        if (freeGift) batch.setOriginalReceiptQuantity(request.getReceiptQuantity());
         batch.setSourceIndividualId(linkedSourceIndividualId);
         batch.setSourceEventKey(request.getSourceEventKey());
         // 生成UUID作为ID
@@ -1392,19 +1394,23 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         com.cretas.aims.service.quality.release.MaterialBatchHoldService.assertNotOutsourceQuantityEdit(batch);
 
         // 计算新数量
-        BigDecimal newQuantity = batch.getCurrentQuantity().add(adjustmentQuantity);
+        BigDecimal currentQuantity = batch.getCurrentQuantity();
+        BigDecimal newQuantity = currentQuantity.add(adjustmentQuantity);
         if (newQuantity.compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(400, "调整后数量不能为负数")
                     .withHint("请检查输入数量, 必须 ≥ 0");
         }
 
+        newQuantity = newQuantity.setScale(6, RoundingMode.HALF_UP);
+        BigDecimal stockDelta = newQuantity.subtract(currentQuantity);
+
         // 记录调整
         MaterialBatchAdjustment adjustment = new MaterialBatchAdjustment();
         adjustment.setId(java.util.UUID.randomUUID().toString());
         adjustment.setMaterialBatchId(batchId);
-        adjustment.setAdjustmentType(adjustmentQuantity.compareTo(BigDecimal.ZERO) > 0 ? "increase" : "decrease");
-        adjustment.setQuantityBefore(batch.getCurrentQuantity());
-        adjustment.setAdjustmentQuantity(adjustmentQuantity.abs());
+        adjustment.setAdjustmentType(stockDelta.signum() > 0 ? "increase" : "decrease");
+        adjustment.setQuantityBefore(currentQuantity);
+        adjustment.setAdjustmentQuantity(stockDelta.abs());
         adjustment.setQuantityAfter(newQuantity);
         adjustment.setReason(reason);
         adjustment.setAdjustmentTime(LocalDateTime.now());
@@ -1414,8 +1420,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         // 更新批次数量
         // 注意: currentQuantity 现在是计算属性 (receiptQuantity - usedQuantity - reservedQuantity)
         // 要调整可用数量，需要调整 receiptQuantity
-        BigDecimal qtyAdjustment = newQuantity.subtract(batch.getCurrentQuantity());
-        batch.setReceiptQuantity(batch.getReceiptQuantity().add(qtyAdjustment));
+        batch.setReceiptQuantity(batch.getReceiptQuantity().add(stockDelta));
 
         if (newQuantity.compareTo(BigDecimal.ZERO) == 0) {
             // 交接单 11-11 二.1: 数量用尽不盖掉质量结论 (不良品/质检中/过期/报废保持原状态)
@@ -2221,7 +2226,8 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         }
 
         BigDecimal oldQuantity = batch.getRemainingQuantity();
-        BigDecimal adjustment = newQuantity.subtract(oldQuantity);
+        BigDecimal targetQuantity = newQuantity.setScale(6, RoundingMode.HALF_UP);
+        BigDecimal adjustment = targetQuantity.subtract(oldQuantity);
 
         // 注意: remainingQuantity 和 totalQuantity 都是计算属性
         // 要调整剩余数量，需要调整 receiptQuantity
@@ -2233,7 +2239,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         adjustmentRecord.setMaterialBatchId(batchId);
         adjustmentRecord.setAdjustmentType(adjustment.compareTo(BigDecimal.ZERO) > 0 ? "INCREASE" : "DECREASE");
         adjustmentRecord.setQuantityBefore(oldQuantity);
-        adjustmentRecord.setQuantityAfter(newQuantity);
+        adjustmentRecord.setQuantityAfter(targetQuantity);
         adjustmentRecord.setAdjustmentQuantity(adjustment.abs());
         adjustmentRecord.setReason(reason);
         adjustmentRecord.setAdjustedBy(adjustedBy.longValue());

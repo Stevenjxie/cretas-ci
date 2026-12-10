@@ -391,7 +391,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             BigDecimal physical = batch.getPhysicalQuantity() != null
                     ? batch.getPhysicalQuantity() : BigDecimal.ZERO;
             BigDecimal shelf = physicalShelf(physical, unsettledByBatch.get(batch.getId()));
-            item.setSystemQty(shelf.setScale(4, RoundingMode.HALF_UP));
+            item.setSystemQty(shelf.setScale(6, RoundingMode.HALF_UP));
             items.add(item);
         }
         stocktake.setItems(items);
@@ -582,8 +582,9 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
                     .orElseThrow(() -> new BusinessException(404,
                             "盘点明细行不存在: " + update.getItemId()));
 
-            validateInventoryScale(update.getActualQty(), "实盘数量");
-            item.setActualQty(update.getActualQty().setScale(4, RoundingMode.HALF_UP));
+            boolean finishedGoods = item.getFinishedGoodsBatchId() != null;
+            validateInventoryScale(update.getActualQty(), "实盘数量", finishedGoods ? 2 : 6);
+            item.setActualQty(update.getActualQty().setScale(finishedGoods ? 4 : 6, RoundingMode.HALF_UP));
             if (update.getPhotoUrls() != null) {
                 item.setPhotoUrls(update.getPhotoUrls());
             }
@@ -592,8 +593,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             }
             // 计算差异
             if (item.getSystemQty() != null && item.getActualQty() != null) {
-                BigDecimal diff = item.getActualQty().subtract(item.getSystemQty())
-                        .setScale(4, RoundingMode.HALF_UP);
+                BigDecimal diff = item.getActualQty().subtract(item.getSystemQty());
                 item.setDifferenceQty(diff);
                 int cmp = diff.compareTo(BigDecimal.ZERO);
                 if (cmp > 0) {
@@ -608,15 +608,15 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
         stocktakeRepo.save(stocktake);
     }
 
-    private static void validateInventoryScale(BigDecimal value, String fieldName) {
+    private static void validateInventoryScale(BigDecimal value, String fieldName, int scale) {
         if (value == null) {
             return;
         }
-        if (value.stripTrailingZeros().scale() > 2) {
+        if (value.stripTrailingZeros().scale() > scale) {
             throw new BusinessException(400,
-                    fieldName + "最多保留2位小数，请按库存数量精度重新填写: " + value.toPlainString())
+                    fieldName + "最多保留" + scale + "位小数，请按库存数量精度重新填写: " + value.toPlainString())
                     .withCode("STOCKTAKE_QTY_SCALE_EXCEEDED")
-                    .withHint("库存批次数量当前按2位小数保存；请在预览/提交前改成两位以内，避免系统静默四舍五入");
+                    .withHint("请在预览或提交前按库存数量精度修改，避免数量被舍入");
         }
     }
 
@@ -876,8 +876,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
                     ? batch.getPhysicalQuantity() : BigDecimal.ZERO;
             BigDecimal liveQty = physicalShelf(physicalLive, unsettledByBatch.get(item.getMaterialBatchId()));
             BigDecimal snapshotQty = item.getSystemQty() != null ? item.getSystemQty() : BigDecimal.ZERO;
-            if (liveQty.setScale(2, RoundingMode.HALF_UP)
-                    .compareTo(snapshotQty.setScale(2, RoundingMode.HALF_UP)) != 0) {
+            if (rawInventoryDrifted(liveQty, snapshotQty)) {
                 driftedBatches.add(String.format("%s(盘点时=%s, 当前=%s)",
                         batch.getBatchNumber() != null ? batch.getBatchNumber() : batch.getId(),
                         snapshotQty, liveQty));
@@ -888,7 +887,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
                     "以下批次在盘点计数后库存已发生变动，无法按旧差异生效，请重新盘点: "
                             + String.join("；", driftedBatches))
                     .withCode("STOCKTAKE_DRIFT")
-                    .withHint("请重新发起该批次的盘点或先处理完并发出入库后再生效");
+                    .withHint("请重新发起该批次的盘点或先处理完并发出入库后再生效；历史四位快照也可能需要重盘");
         }
 
         // Decision 3: 逐项 + 批量 都过账 (voucherService 可用即过账)。科目按 importMode 选 (null → NORMAL)。
@@ -922,8 +921,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             //     quantityBefore=receipt=100, quantityAfter=95 ⇒ physical=95=实盘, available=95−30=65 (无幻影)。
             BigDecimal quantityBefore = batch.getReceiptQuantity() != null
                     ? batch.getReceiptQuantity() : BigDecimal.ZERO;
-            BigDecimal quantityAfter = quantityBefore.add(item.getDifferenceQty())
-                    .setScale(2, RoundingMode.HALF_UP);
+            BigDecimal quantityAfter = quantityBefore.add(item.getDifferenceQty());
             // 防止盘点后数量为负
             if (quantityAfter.compareTo(BigDecimal.ZERO) < 0) {
                 quantityAfter = BigDecimal.ZERO;
@@ -957,8 +955,8 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             adj.setId(UUID.randomUUID().toString());
             adj.setMaterialBatchId(item.getMaterialBatchId());
             adj.setAdjustmentType("STOCKTAKE");
-            adj.setQuantityBefore(quantityBefore.setScale(2, RoundingMode.HALF_UP));
-            adj.setAdjustmentQuantity(item.getDifferenceQty().setScale(2, RoundingMode.HALF_UP));
+            adj.setQuantityBefore(quantityBefore);
+            adj.setAdjustmentQuantity(quantityAfter.subtract(quantityBefore));
             adj.setQuantityAfter(quantityAfter);
             adj.setReason("盘点生效 [" + stocktake.getStocktakeNo() + "] 差异: " +
                     item.getDifferenceType() + " " + item.getDifferenceQty());
@@ -1440,7 +1438,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             BigDecimal physical = batch.getPhysicalQuantity() != null
                     ? batch.getPhysicalQuantity() : BigDecimal.ZERO;
             item.setSystemQty(physicalShelf(physical, unsettledByBatch.get(batch.getId()))
-                    .setScale(4, RoundingMode.HALF_UP));
+                    .setScale(6, RoundingMode.HALF_UP));
             items.add(item);
         }
         recount.setItems(items);
@@ -1491,13 +1489,16 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             }
             BigDecimal physical = batch.getPhysicalQuantity() != null
                     ? batch.getPhysicalQuantity() : BigDecimal.ZERO;
-            BigDecimal live = physicalShelf(physical, unsettledByBatch.get(item.getMaterialBatchId()))
-                    .setScale(2, RoundingMode.HALF_UP);
-            BigDecimal snapshot = item.getSystemQty() == null ? BigDecimal.ZERO
-                    : item.getSystemQty().setScale(2, RoundingMode.HALF_UP);
-            if (live.compareTo(snapshot) != 0) return true;
+            BigDecimal live = physicalShelf(physical, unsettledByBatch.get(item.getMaterialBatchId()));
+            BigDecimal snapshot = item.getSystemQty() == null ? BigDecimal.ZERO : item.getSystemQty();
+            if (rawInventoryDrifted(live, snapshot)) return true;
         }
         return false;
+    }
+
+    static boolean rawInventoryDrifted(BigDecimal live, BigDecimal snapshot) {
+        // 旧四位快照无法安全区分；任何差异均拒绝生效并提示重盘。
+        return live.compareTo(snapshot) != 0;
     }
 
     private String duplicateStocktakeNextAction(FactoryStocktake.Status status) {
@@ -2011,10 +2012,9 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
                 throw new BusinessException(409, "盘点快照或实盘数量不完整")
                         .withCode("STOCKTAKE_EVIDENCE_INCOMPLETE");
             }
-            BigDecimal expected = item.getActualQty().subtract(item.getSystemQty())
-                    .setScale(4, RoundingMode.HALF_UP);
+            BigDecimal expected = item.getActualQty().subtract(item.getSystemQty());
             if (item.getDifferenceQty() != null
-                    && item.getDifferenceQty().setScale(4, RoundingMode.HALF_UP).compareTo(expected) != 0) {
+                    && item.getDifferenceQty().compareTo(expected) != 0) {
                 throw new BusinessException(409, "盘点差异已发生漂移，请重新打开并复核")
                         .withCode("STOCKTAKE_EVIDENCE_DRIFT");
             }

@@ -98,6 +98,16 @@ it('数值输入保留精度、上下限、插槽与 change 的旧值', async ()
   expect(wrapper.text()).toContain('kg');
 });
 
+it('原料数量六位数经过真实兼容控件时不被截断', () => {
+  const wrapper = mountCompat(compat.CompatInputNumber, {
+    props: { min: 0.000001, max: 10, precision: 6, modelValue: 1, controls: false },
+  });
+  const input = wrapper.getComponent(globals.stubs.UInputNumber);
+  expect(input.props('formatOptions')).toEqual({ minimumFractionDigits: 6, maximumFractionDigits: 6 });
+  input.vm.$emit('update:modelValue', 0.814123);
+  expect(wrapper.emitted('update:modelValue')).toEqual([[0.814123]]);
+});
+
 it('按钮、标签及图标传递动态样式和操作', async () => {
   const wrapper = mountCompat(compat.CompatButton, { props: { type: 'danger', icon: Icon, circle: true }, slots: { default: '删除' } });
   expect(wrapper.getComponent(globals.stubs.UButton).props('color')).toBe('error');
