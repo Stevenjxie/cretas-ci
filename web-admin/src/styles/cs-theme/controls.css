@@ -133,7 +133,8 @@ html:root .el-button.is-text.is-disabled:where(:not(.is-link):not(.is-plain)) { 
 html:root .el-button.is-link { height: auto; min-height: 0; padding: 0 4px; font-weight: 500; --el-button-text-color: var(--cs-primary); --el-button-hover-link-text-color: var(--cs-primary-hover); }
 html:root .el-button--danger.is-link, html:root .el-button--danger.is-text,
 html:root .el-button--danger.is-link:active,
-html:root .el-button--danger:is(.is-link, .is-text).is-disabled { color: var(--cs-danger); }
+html:root .el-button--danger.is-link.is-disabled,
+html:root .el-button--danger.is-text.is-disabled { color: var(--cs-danger); }
 html:root .el-button--danger.is-text:not(.is-disabled):hover { background: var(--cs-danger-soft); }
 html:root .el-button.is-circle { width: var(--cs-control-height); padding: 0; border-radius: 50%; }
 html:root .el-button--small.is-circle { width: 32px; }
