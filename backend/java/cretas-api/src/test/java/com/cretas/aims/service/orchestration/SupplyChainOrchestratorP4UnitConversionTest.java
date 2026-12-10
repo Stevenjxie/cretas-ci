@@ -94,6 +94,7 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         b.setProductTypeId(productTypeId);
         b.setProductName("测试产品");
         b.setGoodQuantity(goodQty);
+        b.setActualQuantity(goodQty);
         b.setUnit(unit);
         b.setStatus(ProductionBatchStatus.COMPLETED);
         return b;
@@ -175,6 +176,10 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         assertThat(fg.getUnit()).isEqualTo("盒");
         assertThat(fg.getProducedQuantity()).isEqualByComparingTo(new BigDecimal("4500.00"));
         assertThat(fg.getRemark()).contains("[P4]原kg=540");
+        ArgumentCaptor<BigDecimal> productionQuantity = ArgumentCaptor.forClass(BigDecimal.class);
+        org.mockito.Mockito.verify(batchConsumptionService).autoConsumeForBatch(
+                org.mockito.ArgumentMatchers.eq(batch), productionQuantity.capture());
+        assertThat(productionQuantity.getValue()).isEqualByComparingTo("4500");
     }
 
     @Test
@@ -211,6 +216,13 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         orchestrator.onBatchCompleted(event);
 
         org.mockito.Mockito.verify(finishedGoodsBatchRepository, org.mockito.Mockito.never()).save(any());
+        org.mockito.Mockito.verify(batchConsumptionService, org.mockito.Mockito.never())
+                .autoConsumeForBatch(any(), any());
+        org.mockito.Mockito.verify(batchConsumptionService, org.mockito.Mockito.never()).autoConsumeForBatch(any());
+        ArgumentCaptor<String> alert = ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(batchConsumptionService).raiseAutoConsumeAlert(
+                org.mockito.ArgumentMatchers.eq(batch), org.mockito.ArgumentMatchers.eq("CRITICAL"), alert.capture());
+        assertThat(alert.getValue()).contains("未配置").doesNotContain("PT-001");
         ArgumentCaptor<Throwable> failure = ArgumentCaptor.forClass(Throwable.class);
         org.mockito.Mockito.verify(asyncTaskFailureLedger).record(
                 org.mockito.ArgumentMatchers.eq(SupplyChainOrchestrator.class.getName() + ".onBatchCompleted"),

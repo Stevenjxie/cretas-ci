@@ -88,6 +88,12 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
     // 成品静默不创建 (prod E2E 实测). 独立事务隔离扣料失败, 入库在调用方干净事务里照常进行.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void autoConsumeForBatch(ProductionBatch batch) {
+        autoConsumeForBatch(batch, batch.getActualQuantity());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void autoConsumeForBatch(ProductionBatch batch, BigDecimal productionQty) {
         String factoryId = batch.getFactoryId();
         // recorded_by 是 NOT NULL + FK 到 users; 硬编码 0L 是无效用户, save 会抛 FK 违例并污染
         // Hibernate Session, 导致同事务后续 createFinishedGoodsFromBatch 无法 flush -> 自动入库静默失败
@@ -95,8 +101,6 @@ public class BatchConsumptionServiceImpl implements BatchConsumptionService {
         Long recordedBy = batch.getSupervisorId() != null ? batch.getSupervisorId()
                 : (batch.getCreatedBy() != null ? batch.getCreatedBy() : 1L);
         // 排查 2026-11-10 A9: 只按实际产量扣。⛔ 不拿计划量冒充实际 —— 没有实际产量就不扣, 挂待办让人按实际领用补录。
-        BigDecimal productionQty = batch.getActualQuantity();
-
         if (productionQty == null || productionQty.compareTo(BigDecimal.ZERO) <= 0) {
             // 产品没配 BOM 本来就不会自动扣料 —— 那种情况不挂待办 (独立审查 M6: 误报的待办会让人不再信它)
             if (bomExpansionService.expandBOM(factoryId, batch.getProductTypeId(), BigDecimal.ONE).isEmpty()) {

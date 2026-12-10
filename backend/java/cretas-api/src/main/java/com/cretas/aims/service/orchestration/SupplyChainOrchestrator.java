@@ -479,15 +479,20 @@ public class SupplyChainOrchestrator {
                         batch.getFactoryId(), batch.getId());
             } else {
                 try {
-                    batchConsumptionService.autoConsumeForBatch(batch);
+                    consumeBatchMaterials(batch);
                     log.info("自动扣料成功: batchId={}", batch.getId());
                 } catch (Exception e) {
                     log.error("自动扣料失败(已整段回滚, 挂待办; 不影响后续流程): batchId={}", batch.getId(), e);
                     // 排查 2026-11-10 A9: 扣料事务整段回滚 (一克没扣), 挂待办让人按实际领用补录, ⛔ 不只写日志
                     try {
-                        batchConsumptionService.raiseAutoConsumeAlert(batch, "CRITICAL", "批次 " + batch.getBatchNumber()
-                                + " 完工自动扣料失败, 已整单撤销 (库存未扣、成本未计): " + e.getMessage()
-                                + "。请检查批次后按实际领用补录消耗");
+                        String description = e instanceof BusinessException unitIssue
+                                && ("PRODUCT_UOM_UNCONFIGURED".equals(unitIssue.getErrorCode())
+                                    || "MATERIAL_UOM_UNCONFIGURED".equals(unitIssue.getErrorCode()))
+                                ? unitIssue.getMessage() + " " + unitIssue.getActionHint()
+                                : "批次 " + batch.getBatchNumber()
+                                    + " 完工自动扣料失败, 已整单撤销 (库存未扣、成本未计): " + e.getMessage()
+                                    + "。请检查批次后按实际领用补录消耗";
+                        batchConsumptionService.raiseAutoConsumeAlert(batch, "CRITICAL", description);
                     } catch (Exception alertFailure) {
                         // 待办挂不上也不能挡住后面的成品入库 / 计划进度 (独立审查 M5); 响亮地记一行
                         log.error("自动扣料失败的待办没挂上, 需人工核对: batchId={}", batch.getId(), alertFailure);
@@ -518,6 +523,18 @@ public class SupplyChainOrchestrator {
         } catch (Exception e) {
             log.error("批次完成联动失败(不影响报工): batchId={}", batch.getId(), e);
         }
+    }
+
+    private void consumeBatchMaterials(ProductionBatch batch) {
+        BigDecimal actual = batch.getActualQuantity();
+        if (actual == null || actual.signum() <= 0) {
+            batchConsumptionService.autoConsumeForBatch(batch);
+            return;
+        }
+        ProductType product = findBatchProduct(batch);
+        BigDecimal actualInProductUnit = convertQuantity(
+                actual, batch.getUnit(), product.getUnit(), product.getGramsPerUnit());
+        batchConsumptionService.autoConsumeForBatch(batch, actualInProductUnit);
     }
 
     private void recordUnitIssue(String operation, String factoryId, String rowKey, BusinessException issue) {
@@ -890,9 +907,7 @@ public class SupplyChainOrchestrator {
             return null;
         }
 
-        ProductType productType = productTypeRepository
-                .findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId())
-                .orElseThrow(this::productUnitIssue);
+        ProductType productType = findBatchProduct(batch);
         String fgUnit = productType.getUnit();
         BigDecimal producedQty = convertOutput(batch, fgUnit, productType.getGramsPerUnit());
         String conversionRemark = "kg".equals(batch.getUnit()) && "盒".equals(fgUnit)
@@ -976,6 +991,11 @@ public class SupplyChainOrchestrator {
         BigDecimal converted = convertQuantity(batch.getGoodQuantity(), sourceUnit, targetUnit, gramsPerUnit);
         return "kg".equals(sourceUnit) && "盒".equals(targetUnit)
                 ? converted.setScale(2, RoundingMode.HALF_UP) : converted;
+    }
+
+    private ProductType findBatchProduct(ProductionBatch batch) {
+        return productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId())
+                .orElseThrow(this::productUnitIssue);
     }
 
     private BigDecimal convertQuantity(BigDecimal quantity, String sourceUnit, String targetUnit,

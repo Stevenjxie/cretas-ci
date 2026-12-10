@@ -72,6 +72,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
         orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
 
         verify(batchConsumptionService, never()).autoConsumeForBatch(any());
+        verify(batchConsumptionService, never()).autoConsumeForBatch(any(), any());
         verify(finishedGoodsBatchRepository, never()).findByFactoryIdAndBatchNumber(anyString(), anyString());
         verify(finishedGoodsBatchRepository, never()).save(any(FinishedGoodsBatch.class));
     }
@@ -90,7 +91,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
 
         orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
 
-        verify(batchConsumptionService).autoConsumeForBatch(batch);
+        verify(batchConsumptionService).autoConsumeForBatch(batch, batch.getActualQuantity());
         ArgumentCaptor<FinishedGoodsBatch> cap = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
         verify(finishedGoodsBatchRepository).save(cap.capture());
         assertThat(cap.getValue().getFactoryId()).isEqualTo("F001");
@@ -197,7 +198,7 @@ class SupplyChainOrchestratorSettlementGuardTest {
 
         orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
 
-        verify(batchConsumptionService).autoConsumeForBatch(batch);
+        verify(batchConsumptionService).autoConsumeForBatch(batch, batch.getActualQuantity());
         ArgumentCaptor<org.springframework.context.ApplicationEvent> ev =
                 ArgumentCaptor.forClass(org.springframework.context.ApplicationEvent.class);
         verify(applicationEventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(ev.capture());
