@@ -381,11 +381,16 @@ async function handleLogout() {
 
 @media (max-width: 768px) {
   .app-header {
-    height: var(--header-height, 56px);
-    padding: 0 12px;
+    height: auto;
+    min-height: var(--header-height, 56px);
+    gap: 8px;
+    padding: 6px 12px;
   }
   .header-right {
-    gap: 6px;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px 6px;
   }
   .header-right .header-action {
     padding: 5px;
