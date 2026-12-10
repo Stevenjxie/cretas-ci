@@ -35,6 +35,24 @@ const route = useRoute();
 const tourFrame = isTourFrame();
 const router = useRouter();
 const workspaceTabs = ref<InstanceType<typeof WorkspaceTabs>>();
+const appHeader = ref<InstanceType<typeof AppHeader>>();
+const headerHeight = ref<number>();
+
+// The header can wrap on narrow screens, so the tabs follow its rendered height.
+watch(appHeader, (header, _, onCleanup) => {
+  const element = header?.$el;
+  if (!(element instanceof HTMLElement)) {
+    headerHeight.value = undefined;
+    return;
+  }
+  const syncHeight = () => { headerHeight.value = element.offsetHeight; };
+  syncHeight();
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(element);
+    onCleanup(() => observer.disconnect());
+  }
+}, { flush: 'post' });
 const workspaceScope = computed(() => sandboxSession.value ? `${sandboxSession.value.factoryId}:sandbox:${sandboxSession.value.sessionId}` : `${authStore.factoryId || authStore.currentRole || 'authenticated'}:${authStore.user?.id || ''}`);
 const sandboxRecoveryPending = ref(false);
 const sandboxBootstrapError = ref('');
@@ -161,7 +179,8 @@ watch(
 
 const mainStyle = computed(() => ({
   marginLeft: isReferenceFrame.value || appStore.isMobile ? '0px' : `${appStore.currentSidebarWidth}px`,
-  transition: 'margin-left 0.3s ease-in-out'
+  transition: 'margin-left 0.3s ease-in-out',
+  '--workspace-header-height': headerHeight.value === undefined ? undefined : `${headerHeight.value}px`
 }));
 
 function pinDraggedReference(event: DragEvent): void {
@@ -178,7 +197,7 @@ function pinDraggedReference(event: DragEvent): void {
     <!-- 主内容区 -->
     <div class="app-main" :style="mainStyle">
       <!-- 顶部栏 -->
-      <AppHeader v-if="sandboxReady && !isReferenceFrame" />
+      <AppHeader v-if="sandboxReady && !isReferenceFrame" ref="appHeader" />
       <F006NativeToolbar v-if="!tourFrame && nativePlayback.enabled && canStartDemo(authStore.factoryId, authStore.user?.id, authStore.currentRole)" :bootstrap-ready="!sandboxRecoveryPending" />
       <GlobalAiControl v-if="!isReferenceFrame && !sandboxRecoveryPending && authStore.user?.id" :bootstrap-ready="sandboxReady" />
       <F006SandboxBanner v-if="!tourFrame && sandboxSession && sandboxSession.status !== 'VERIFYING' && !nativePlayback.enabled && !pageAgentState.scope && pageAgentState.phase !== 'preparing'" />

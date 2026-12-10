@@ -433,7 +433,7 @@ onMounted(load);
     </UCard>
 
     <CompatDrawer v-model="detailVisible" size="760px" :title="t('production.shortage_cases_index.title_35465d2bffee')">
-      <div v-loading="detailLoading">
+      <div v-loading="detailLoading" class="shortage-case-detail">
         <template v-if="detail">
           <CompatDescriptions :column="2" border size="small">
             <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_472876096b98')">{{ detail.case.salesOrderNumber || detail.case.sourceId }}</CompatDescriptionsItem>
@@ -448,7 +448,7 @@ onMounted(load);
             <h4>{{ t('production.shortage_cases_index.text_245cdcd5fad2') }}</h4>
             <CompatButton v-if="canRefreshCase && isOpen" size="small" :icon="Refresh" :loading="refreshing" @click="refreshCase">{{ t('production.shortage_cases_index.action_766315fa6acc') }}</CompatButton>
           </div>
-          <CompatTable :data="detail.lines" size="small" border>
+          <CompatTable class="shortage-gap-table" :data="detail.lines" size="small" border>
             <CompatTableColumn :label="t('production.shortage_cases_index.label_6446454e8e36')" min-width="120">
               <template #default="{ row }">{{ row.materialName || row.materialTypeId }}</template>
             </CompatTableColumn>
@@ -603,4 +603,15 @@ onMounted(load);
 .verdict-detail { margin: 6px 0 4px; font-size: 13px; }
 .check-history { margin-top: 8px; }
 .candidate-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+
+@media (max-width: 768px) {
+  .shortage-case-detail :deep(.shortage-gap-table) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .shortage-case-detail :deep(.shortage-gap-table th) {
+    white-space: nowrap;
+  }
+}
 </style>

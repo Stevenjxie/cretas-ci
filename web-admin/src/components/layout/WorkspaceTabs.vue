@@ -136,7 +136,7 @@ function onDrop(event: DragEvent, beforeKey: string): void {
    *    需要单独一轮逐个验。当前先用 sticky 顶住 —— header 本来就是这么做的。
    */
   position: sticky;
-  top: 64px;
+  top: var(--workspace-header-height, 64px);
   z-index: 98;
 }
 
