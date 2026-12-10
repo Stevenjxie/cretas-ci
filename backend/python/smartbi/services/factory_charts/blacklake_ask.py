@@ -21,15 +21,7 @@ _CHINESE_DAY_RANGE = (
     r"(?P<end_month>\d{1,2})\s*月\s*)?(?P<end_day>\d{1,2})\s*[日号](?:\s*期间)?"
 )
 CHINESE_EXACT_DAY_RANGE = re.compile(_CHINESE_DAY_RANGE.replace("{day_marker}", "[日号]"))
-_CHINESE_PAIRED_DAY_RANGE = re.compile(_CHINESE_DAY_RANGE.replace("{day_marker}", "[日号]?"))
-
-
-def paired_day_bounds(question, reference_year):
-    """Return two written calendar ranges, allowing a shared 日 marker within each range."""
-    matches = list(_CHINESE_PAIRED_DAY_RANGE.finditer(question))
-    if len(matches) == 2:
-        return [chinese_exact_day_bounds(match, reference_year) for match in matches]
-    return []
+CHINESE_EXACT_DAY = re.compile(r"(?<!\d)(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]")
 
 
 def follow_up_questions(candidates, selected_ids, locale):
@@ -94,7 +86,7 @@ _UNIT_WORDS = {
     "桶": ("barrel", "barrels", "fusto", "fusti"),
 }
 # Only generic stage names are translated; customer-defined stage names stay verbatim.
-_GENERIC_STAGES = ("包装",)
+_GENERIC_STAGES = frozenset({"包装", "切配"})
 
 
 def unit_label(unit, locale, singular=False):
@@ -380,7 +372,9 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
             return label
         if label in STAGE_LABELS:
             return tr(*STAGE_LABELS[label])
-        return tr(label, _GLOSSARY[label]["en-US"], _GLOSSARY[label]["it-IT"]) if label in _GENERIC_STAGES else label
+        if label in _GENERIC_STAGES:
+            return _GLOSSARY[label].get(locale, label)
+        return label
 
     if intent.metric in {"defects", "defect_rate"} and intent.kind in {"process", "finished"}:
         return _defect_summary(intent, rows, period, locale, point_label)

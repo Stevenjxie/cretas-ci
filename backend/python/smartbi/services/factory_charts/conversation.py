@@ -29,6 +29,7 @@ from smartbi.services.insights.answer_language import ANSWER_TERMS as _ANSWER_TE
 from . import native_period
 from .blacklake_ask import UNIT_COST_LIMIT as _BLACKLAKE_UNIT_COST_GAP
 from .blacklake_ask import explicit_code as blacklake_explicit_code
+from .blacklake_ask import localized_text
 from .planner_catalog import catalog_limit, rule_selection, shortlist
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,7 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v5"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v6"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -250,6 +251,7 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
                authorized_recommendations: Sequence[Mapping[str, Any]] = (),
                *, background: bool | None = None, data_version: Any = None,
                cache_scope: AnalysisScope | None = None, allow_cache: bool = True,
+               period_context: Mapping[str, Any] | None = None,
                selection_cacheable: Callable[[Sequence[str]], bool] | None = None) -> tuple[list[str], dict[str, Any]]:
     question = normalize_question(question)
     if background is None:
@@ -277,6 +279,7 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         "dataVersion": data_version,
         "limit": limit,
         "background": background,
+        **({"periodContext": period_context} if period_context is not None else {}),
     }, prompt_version=PLANNER_PROMPT_VERSION, model_version=PLANNER_MODEL_VERSION, question=question)
     # Hash the normalized question with the tenant to prevent cross-factory correlation.
     audit_factory = factory_id or (cache_scope.factory if cache_scope else None)
@@ -309,7 +312,8 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
             except RedisError:
                 logger.warning("Invalid factory chart selection was bypassed but could not be evicted")
         selected, mode = await _plan_once(question, catalog, prior_turns, factory_id,
-                                          authorized_subjects, authorized_recommendations, background, limit, audit)
+                                          authorized_subjects, authorized_recommendations, background, limit, audit,
+                                          period_context)
         audit.update({"promptVersion": PLANNER_PROMPT_VERSION, "modelVersion": PLANNER_MODEL_VERSION,
                       "questionHash": question_hash})
         if audit["shortlistSize"] is not None:
@@ -325,8 +329,36 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         return selected, {**mode, "cache": "miss", **fields}
 
 
+def unsupported_scope_message(unsupported: str, locale: str, condition: str = "") -> str:
+    if unsupported == "filter" and condition:
+        return localized_text(
+            locale, f"当前数据无法按「{condition}」筛选，无法给出该范围的结果。",
+            f"The available data cannot be filtered by “{condition}”.",
+            f"I dati disponibili non possono essere filtrati per «{condition}».",
+        )
+    if unsupported == "shipment":
+        return localized_text(
+            locale, "当前数据无法提供该期间的发货量。",
+            "Shipment quantity is unavailable for this period.",
+            "La quantità spedita non è disponibile per questo periodo.",
+        )
+    messages = {
+        "filter": {
+            "zh-CN": "当前数据无法应用你指定的筛选条件，无法给出该范围的结果。",
+            "en-US": "The available data cannot apply the requested filter, so no result can be given for that scope.",
+            "it-IT": "I dati disponibili non consentono di applicare il filtro richiesto, quindi non è possibile fornire un risultato per tale ambito.",
+        },
+        "metric": {
+            "zh-CN": "当前数据无法提供你指定的指标或统计口径。",
+            "en-US": "The available data cannot provide the requested metric or aggregation.",
+            "it-IT": "I dati disponibili non consentono di fornire l’indicatore o il calcolo richiesto.",
+        },
+    }[unsupported]
+    return messages.get(locale, messages["zh-CN"])
+
+
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
-                     authorized_recommendations, background, catalog_limit_value, audit):
+                     authorized_recommendations, background, catalog_limit_value, audit, period_context=None):
     """Plan with Rex by default, or with Aurora for designated background callers."""
     started = _planner_monotonic()
     if not catalog:
@@ -340,7 +372,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
     # provider may choose only the already-validated relationship required by
     # that question. Separate charts cannot satisfy a real joint relation.
     # No candidate is invented or appended when that relationship is absent.
-    if is_joint_intent(question):
+    if period_context is None and is_joint_intent(question):
         required_families = joint_family_requirements(question)
         if not required_families:
             return [], {"mode": "unavailable", "reason": "当前问题包含尚未验证的跨域关系，请分别选择已有联合分析"}
@@ -362,23 +394,39 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     "你是工厂经营分析图表规划器。只能从给定目录选择真实id，不能新增、改写或猜测id，"
                     "最多选择4个不同familyId，selected_ids中每一项的familyId必须互异。只返回JSON对象："
                     '{"selected_ids":["目录中的id"],"reason":"简短规划理由"}。'
-                    "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标；"
-                    "产品、规格范围等筛选条件必须已应用，或能从候选的范围证实。不能证实时返回"
-                    '{"selected_ids":[],"unsupported":"filter"}，不要用未筛选的全厂数据代答。'
-                    "如果目录缺少问题指定的指标或统计口径（如次数、周转天数、指定维度的最高或最低），返回"
-                    '{"selected_ids":[],"unsupported":"metric"}，不要用数量合计或相近指标代答。'
-                    "区分合计、分项对比、按期趋势和降序排序；只有同指标的对比或趋势不可用时，才可选该指标的合计。"
-                    "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
-                    "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
-                    "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
-                    "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
                     "不要计算数值，不要输出事实、SQL、表名或因果结论。"
+                    "筛选约束必须由已应用的范围证明。已选择工厂或期间不等于已筛选品名、品类、规格或范围。"
+                    '如无法落实约束，返回{"selected_ids":[],"unsupported":"filter","unsupportedFilter":"从原问逐字摘录无法落实的条件"}。'
+                    + ((
+                        "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标。"
+                        "如果目录缺少问题指定的指标或统计口径（如次数、周转天数、指定维度的最高或最低），返回"
+                        '{"selected_ids":[],"unsupported":"metric"}，不要用数量合计或相近指标代答。'
+                        "发货量只用成品发货事实（sourceKey 为 finished-goods-shipment）；销量、订单量和销售金额不能代替发货量。"
+                        '问当前在库数量的最小值时，选择相应的库存快照候选并返回"aggregation":"minimum"；'
+                        "该字段只表示实际余额的最小值，库存不足或最低库存阈值属于其他口径。"
+                        "区分合计、分项对比、按期趋势和降序排序；只有同指标的对比或趋势不可用时，才可选该指标的合计。"
+                        "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
+                        "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
+                        "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
+                        "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
+                    ) if period_context is None else (
+                        '当前步骤规划数据期间。黑湖直答只能落实日期和已核对的产品筛选；规格、产品类别等其他约束不可落实时返回上述筛选拒答。'
+                        'JSON额外返回"periods":[{"start":"YYYY-MM-DD",'
+                        '"end":"YYYY-MM-DD","label":"简短期间名称"}]。'
+                        "日期含首尾两日。相对时间按periodContext.today的业务日期计算，无年份的月份参考referenceYear。"
+                        "完整年月日表示单日，start 和 end 都填该日期。"
+                        "自然周从周一至周日，本周截至业务日期。"
+                        "分别返回用户要求的每个期间并保持提问顺序，不合并比较区间。"
+                        "没有指定期间时返回空数组，沿用当前图表期间；提到了期间但无法确定日期时返回null。"
+                        "选择对比候选仅限用户要求跨期间比较成品入库良品产量；其余问题选择普通候选。"
+                    ))
                 ),
             },
             {"role": "user", "content": json.dumps({
                 "question": question,
                 "history": _sanitized_history(history, aliases),
                 "catalog": provider_semantic,
+                **({"periodContext": period_context} if period_context is not None else {}),
             }, ensure_ascii=False)},
         ],
         "temperature": 0,
@@ -452,16 +500,27 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             return {key: list(dict.fromkeys(items)) for key, items in values.items() if items}
         provider_lookup = {aliases[str(item["id"])]: item for item in semantic}
 
-        def validated_selection(content: Any) -> tuple[list[str], int, str | None]:
+        def validated_selection(content: Any) -> tuple[list[str], int, dict[str, str], Any]:
             parsed = _parse_llm_json(content)
-            if set(parsed) - {"selected_ids", "selectedIds", "reason", "unsupported"}:
+            fields = {"selected_ids", "selectedIds", "reason", "unsupported", "unsupportedFilter"}
+            if period_context is not None:
+                fields.add("periods")
+            else:
+                fields.add("aggregation")
+            if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
-            if "unsupported" in parsed:
-                unsupported = parsed["unsupported"]
-                if unsupported not in ("filter", "metric") or selected_aliases != []:
-                    raise ValueError("planner unsupported result requires a valid reason and empty selection")
-                return [], 0, unsupported
+            periods = parsed.get("periods", [])
+            if "unsupported" in parsed or "unsupportedFilter" in parsed:
+                unsupported = parsed.get("unsupported", "filter")
+                if unsupported not in ("filter", "metric"):
+                    raise ValueError("planner unsupported result requires a valid reason")
+                # A refusal wins over stale selections returned in the same envelope.
+                decision = {"unsupported": unsupported}
+                condition = parsed.get("unsupportedFilter")
+                if unsupported == "filter" and isinstance(condition, str) and 0 < len(condition) <= 80 and condition in question:
+                    decision["unsupportedFilter"] = condition
+                return [], 0, decision, periods
             if not isinstance(selected_aliases, list) or not selected_aliases:
                 raise ValueError("planner selection count invalid")
 
@@ -480,7 +539,16 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 raise ValueError("planner selection count invalid")
             if not required_families.issubset(families):
                 raise ValueError("planner omitted requested joint relationship")
-            return selected, len(selected_aliases) - len(selected), None
+            if "aggregation" in parsed:
+                if parsed["aggregation"] != "minimum" or any(
+                    not provider_lookup[alias]["id"].startswith(native_period.QUANTITY_CHART_PREFIXES.get(
+                        provider_lookup[alias].get("sourceKey"), ()))
+                    or provider_lookup[alias].get("sourceKey") not in native_period.CURRENT_STOCK_SOURCES
+                    for alias in selected_aliases
+                ):
+                    return [], 0, {"unsupported": "metric"}, periods
+                return selected, len(selected_aliases) - len(selected), {"aggregation": "minimum"}, periods
+            return selected, len(selected_aliases) - len(selected), {}, periods
 
         def content_validator(content: str) -> Optional[str]:
             try:
@@ -540,12 +608,14 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 response = await _call(retry_payload)
         choices = response.get("choices") if isinstance(response, Mapping) else None
         content = choices[0].get("message", {}).get("content") if choices else None
-        selected, duplicate_count, unsupported = validated_selection(content)
-        if unsupported:
-            return [], {"mode": "unavailable", "unsupported": unsupported}
+        selected, duplicate_count, decision, periods = validated_selection(content)
         if duplicate_count:
             logger.info("Factory conversation planner removed %d duplicate chart selections by family", duplicate_count)
-        mode = {"mode": "ai", "reason": "AI仅在当前授权目录中规划图表"}
+        mode = {"mode": "unavailable"} if "unsupported" in decision else {
+            "mode": "ai", "reason": "AI仅在当前授权目录中规划图表"}
+        mode.update(decision)
+        if period_context is not None:
+            mode["periods"] = periods
     except Exception as exc:
         logger.warning("Factory conversation AI planner failed (%s): %s", type(exc).__name__, exc)
         selected = rule_selection(question, rule_catalog, required_families, MAX_SELECTED_CHARTS)
@@ -631,6 +701,25 @@ def quantity_fact(label: str, source: str, row: Mapping[str, Any], candidate_id:
     digest = hashlib.sha256(f"{source}:{row['unit']}".encode("utf-8")).hexdigest()[:16]
     return {"id": f"fact-{digest}", "candidateId": candidate_id, "label": label,
             "value": row["value"], "unit": row["unit"], "source": source}
+
+
+def stock_minimum_answer(datasets, catalog, selected_ids, locale):
+    title = {"zh-CN": "最低库存", "en-US": "Lowest stock balance", "it-IT": "Giacenza minima"}[locale]
+    sources = dict.fromkeys(item["sourceKey"] for item in catalog if item["id"] in selected_ids)
+    candidates = {(item["sourceKey"], item["unit"]): item["id"] for item in catalog
+                  if item["sourceKey"] in sources and item["id"].startswith(
+                      native_period.QUANTITY_CHART_PREFIXES[item["sourceKey"]])}
+    facts, lines = [], []
+    for source in sources:
+        label = f"{title} · {native_period.stock_label(source, locale)}"
+        balances = native_period.named_stock_balances(datasets, {source})
+        for unit, points in sorted(balances.items()):
+            minimum = min(value for _, value in points)
+            names = sorted({name for name, value in points if value == minimum})
+            value = native_period.display_finished_quantity(minimum)
+            facts.append(quantity_fact(label, source, {"unit": unit, "value": value}, candidates.get((source, unit), "")))
+            lines.append(f"{label}: {', '.join(names)} · {render_quantity(value, unit, locale)}")
+    return "\n".join(lines), facts
 
 
 def render_stock_order(mode, balances, locale, *, finished=False):
@@ -865,6 +954,7 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
         detail = "，".join(f"{row['label']}为{display(row['value'])}{unit}" for row in rows)
         lines.insert(0, f"{title}：{detail}。")
     findings = []
+    multi_chart = len(selected) > 1
     grouped = {"good": [], "attention": [], "suggestions": []}
     labels = {"good": "做得好", "attention": "需关注", "suggestions": "建议"}
     for candidate in selected:
@@ -883,13 +973,22 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
             for value in values[:2]:
                 if not value:
                     continue
-                # With several charts, "最高为…" must say which chart it reads.
-                named = len(selected) > 1 and metric and metric not in value and value not in limitations
-                findings.append(f"{labels[bucket]}（{metric}）：{value}" if named else f"{labels[bucket]}：{value}")
+                if not multi_chart:
+                    findings.append(f"{labels[bucket]}：{value}")
+                    continue
+                # Keep each reading tied to its metric while stating the section label once.
+                entry = f"{metric}：{value}" if metric and metric not in value and value not in limitations else value
+                if entry not in grouped[bucket] and sum(map(len, grouped.values())) < 8:
+                    grouped[bucket].append(entry)
     if compact or stock_wording:
         findings = [f"{labels[bucket]}：" + "；".join(values[:2]) for bucket, values in grouped.items() if values]
+    elif multi_chart:
+        findings = [f"{labels[bucket]}：" + "；".join(values) for bucket, values in grouped.items() if values]
     if findings:
-        lines.append("分析：" + "；".join(findings[:8]))
+        if multi_chart and not compact:
+            lines.extend(["分析：", *findings])
+        else:
+            lines.append("分析：" + "；".join(findings[:8]))
     if limitations:
         lines.append("限制：" + "；".join(limitations[:4]))
     return "\n".join(lines)

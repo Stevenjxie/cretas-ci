@@ -146,7 +146,7 @@ async def test_postdeploy_blacklake_day_range_scope(blacklake_app, monkeypatch, 
         return await read(factory_id, start, end)
 
     monkeypatch.setattr(external_production, "load_external_production", read_configured)
-    provider = AsyncMock(side_effect=AssertionError("Blacklake rules must not call a model"))
+    provider = AsyncMock(side_effect=TimeoutError("fixture period decision unavailable"))
     monkeypatch.setattr("common.llm_router.call_chain", provider)
     auth = {} if locale == "zh-CN" else {"Accept-Language": locale}
     exact_ranges = ("2026年11月1日至11月15日", "11月1日至11月15日", "2026-11-01 to 2026-11-15")
@@ -154,12 +154,19 @@ async def test_postdeploy_blacklake_day_range_scope(blacklake_app, monkeypatch, 
         for period in (*short_ranges, *exact_ranges, "2026年11月"):
             read.reset_mock()
             probe.reset_mock()
+            provider.reset_mock()
             response = await client.post(f"{PREFIX}/factory-analysis", headers=auth, json={
                 **PERIOD, "question": f"{period}，成品入库每日良品量是多少？",
             })
             assert response.status_code == 200, response.text
             result = response.json()["data"]
             probe.assert_awaited_once_with(FACTORY)
+            if configured:
+                provider.assert_awaited_once()
+                payload = json.loads(provider.await_args.args[1]["messages"][-1]["content"])
+                assert payload["periodContext"]["referenceYear"] == 2026
+            else:
+                provider.assert_not_awaited()
             if configured and period in short_ranges:
                 assert result["status"] == "clarification", (period, result["answer"])
                 assert "YYYY-MM-DD" in result["answer"] and notice not in result["answer"]
@@ -185,7 +192,6 @@ async def test_postdeploy_blacklake_day_range_scope(blacklake_app, monkeypatch, 
             read.assert_awaited_once_with(FACTORY, date(2026, 11, 1), date(2026, 11, 15 if exact else 30))
             if exact:
                 assert (result["period"]["startDate"], result["period"]["endDate"]) == ("2026-11-01", "2026-11-15")
-    provider.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -562,7 +568,7 @@ async def test_configured_production_relative_period(blacklake_app, monkeypatch,
         return await read(factory_id, start, end)
 
     monkeypatch.setattr(external_production, "load_external_production", read_configured)
-    provider = AsyncMock(return_value=None)
+    provider = AsyncMock(side_effect=TimeoutError("fixture period decision unavailable"))
     monkeypatch.setattr("common.llm_router.call_chain", provider)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(f"{PREFIX}/factory-analysis", headers={"Accept-Language": locale}, json={
@@ -576,7 +582,9 @@ async def test_configured_production_relative_period(blacklake_app, monkeypatch,
     ), (period, data["answer"], read.await_args_list)
     probe.assert_awaited_once_with(FACTORY)
     read.assert_awaited_once_with(FACTORY, date(2026, 11, period_start), date(2026, 11, period_end))
-    provider.assert_not_awaited()
+    provider.assert_awaited_once()
+    payload = json.loads(provider.await_args.args[1]["messages"][-1]["content"])
+    assert payload["periodContext"]["today"] == "2026-11-24"
     assert data["status"] == "answered"
     assert data["answer"].startswith(opening)
     assert data["recommendations"] == data["selectedIds"] == []
@@ -896,13 +904,17 @@ async def test_blacklake_foreign_answers_translate_generic_units_and_stages(blac
         assert lines == _ZH_ANSWERS[n]  # Chinese answers stay verbatim.
         return
     assert data["status"] == "answered" and len(lines) == len(_ZH_ANSWERS[n])
-    # Only customer-defined stage names (fixture 切配 and the added one) may keep Han characters.
-    assert not _HAN.search(data["answer"].replace(_CUSTOM_STAGE, "").replace("切配", "")), data["answer"]
+    # The generic stages are localized. The customer-defined name stays verbatim.
+    assert not _HAN.search(data["answer"].replace(_CUSTOM_STAGE, "")), data["answer"]
     # Numbers are the same as in the Chinese answer (decimal comma aside).
     if n != 11:
         assert _numbers(lines[1:3]) == _numbers(_ZH_ANSWERS[n][1:3])
         assert _CUSTOM_STAGE in lines[2]
-        words = {"en-US": ("boxes", "packaging"), "it-IT": ("scatole", "confezionamento")}[locale]
-        assert all(word in lines[2] for word in words)
+        units, packaging, cutting = {
+            "en-US": ("boxes", "packaging", "cutting and preparation"),
+            "it-IT": ("scatole", "confezionamento", "taglio e preparazione"),
+        }[locale]
+        assert units in lines[2] and packaging in lines[2]
+        assert cutting in lines[1]
         assert "1 box" in lines[2] if (n, locale) == (5, "en-US") else True
         assert "1 scatola;" in lines[2] if (n, locale) == (5, "it-IT") else True

@@ -335,21 +335,28 @@ def full_cost_access(monkeypatch):
 
 @pytest.fixture
 def blacklake_cost_planner(monkeypatch):
-    """Stand in for the decision model, which now chooses Blacklake cost/order analyses.
+    """Stub period and cost decisions while leaving reads and answers to the real route."""
+    families = {
+        "上周工单数多少": "work-order.count",
+        "上周生产总成本": "work-order-total.total",
+        "上周成品入库单位成本": "work-order.unit-cost@",
+    }
+    weeks = {
+        "2026-11-23": ("2026-11-16", "2026-11-22"),
+        "2026-12-07": ("2026-11-30", "2026-12-06"),
+    }
 
-    Selection is by the metric the question asks for, never by canned text, so the
-    answer still has to be rendered from the real catalogue facts.
-    """
-    wanted = (("工单数", "work-order.count"), ("生产总成本", "work-order-total.total"),
-              ("单位成本", "work-order.unit-cost@"))
-
-    async def planner(question, catalog, *args, **kwargs):
-        for keyword, family in wanted:
-            if keyword in question:
-                ids = [item["id"] for item in catalog if family in item["familyId"] or family in item["id"]]
-                assert ids, (question, [item["id"] for item in catalog])
-                return ids, {"mode": "ai"}
-        return [], {"mode": "unavailable"}
+    async def planner(question, catalog, *args, period_context=None, **kwargs):
+        family = families.get(question)
+        if family is None:
+            return [], {"mode": "unavailable"}
+        if period_context is not None:
+            candidate, = [item for item in catalog if item["familyId"] == "blacklake.period"]
+            start, end = weeks[period_context["today"]]
+            return [candidate["id"]], {"mode": "ai", "periods": [{"start": start, "end": end, "label": "上周"}]}
+        ids = [item["id"] for item in catalog if family in item["familyId"] or family in item["id"]]
+        assert ids, (question, [item["id"] for item in catalog])
+        return ids, {"mode": "ai"}
 
     monkeypatch.setattr(conversation, "plan", planner)
 
@@ -1015,6 +1022,7 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
             response = await client.post(ASK_ROUTE, headers=cost_auth, json={**question, "question": query})
             result = response.json()["data"]
             assert result["sourceLabel"] == "黑湖" and re.search(expected, result["answer"]), result["answer"]
+            assert (result["period"]["startDate"], result["period"]["endDate"]) == ("2026-11-16", "2026-11-22")
             assert "900" not in result["answer"]
             if "单位成本" in query:
                 assert "冲销工单" in result["answer"]
@@ -1040,6 +1048,13 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
         assert empty["status"] == "unavailable" and empty["sourceLabel"] == "黑湖"
         assert (empty["period"]["startDate"], empty["period"]["endDate"]) == ("2026-11-30", "2026-12-06")
         assert "没有可用于回答本问题的黑湖记录" in empty["answer"] and "采集于" in empty["answer"]
+        empty_cost = (await client.post(ASK_ROUTE, headers=cost_auth,
+                                       json={**question, "question": "上周生产总成本"})).json()["data"]
+        assert empty_cost["status"] == "unavailable" and empty_cost["sourceLabel"] == "黑湖"
+        assert (empty_cost["period"]["startDate"], empty_cost["period"]["endDate"]) == ("2026-11-30", "2026-12-06")
+        assert empty_cost["facts"] == empty_cost["recommendations"] == []
+        assert "没有可用于回答本问题的黑湖记录" in empty_cost["answer"]
+        assert "150" not in empty_cost["answer"] and "900" not in empty_cost["answer"]
         invalid = (await client.post(ASK_ROUTE, headers=_headers(tenant),
                                      json={**question, "question": "最近一周各产品产量多少"})).json()["data"]
         assert invalid["status"] == "clarification"
@@ -1143,6 +1158,7 @@ async def test_configured_blacklake_ask_localizes_production_and_cost_access(sto
         cost_question = "上周生产总成本"
         authorized = await ask(cost_question, "zh-CN", "factory_super_admin")
         assert authorized["status"] == "answered" and re.search(r"314\.15\s*元", authorized["answer"])
+        assert (authorized["period"]["startDate"], authorized["period"]["endDate"]) == ("2026-11-16", "2026-11-22")
 
         for locale, source_label, production, collection, date_label, no_access in (
             ("zh-CN", "黑湖", "成品入库良品量", "采集于 2026-11-18 23:09 北京时间",
@@ -1162,6 +1178,7 @@ async def test_configured_blacklake_ask_localizes_production_and_cost_access(sto
             denied = await ask(cost_question, locale)
             assert denied["status"] == "unavailable" and denied["sourceLabel"] == source_label
             assert no_access in denied["answer"] and denied["facts"] == [] and denied["recommendations"] == []
+            assert (denied["period"]["startDate"], denied["period"]["endDate"]) == ("2026-11-16", "2026-11-22")
             serialized = json.dumps(denied)
             assert "314.15" not in serialized and "314,15" not in serialized
             assert "CNY" not in denied["answer"] and "元" not in denied["answer"]
@@ -1207,8 +1224,11 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
     monkeypatch.setattr(detail_store, "register_shared", register)
     monkeypatch.setattr(conversation_store, "_STORE", conversation_store.MemoryConversationStore())
 
-    async def planner(question, catalog, *args, **kwargs):
+    async def planner(question, catalog, *args, period_context=None, **kwargs):
         if "工单总成本" in question:
+            if period_context is not None:
+                candidate, = [item for item in catalog if item["familyId"] == "blacklake.period"]
+                return [candidate["id"]], {"mode": "ai", "periods": []}
             selected = [item for item in catalog if item["sourceKey"] == "blacklake-cost"]
             if "授权对照" in question:
                 assert not selected

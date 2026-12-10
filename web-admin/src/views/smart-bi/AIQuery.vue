@@ -493,6 +493,7 @@ const hasUploadScope = computed<boolean>(() =>
 const dataSourceLabel = computed(() => welcomeSourceLabel(dataSourcesLoaded.value, selectedUploadId.value, dataSources.value));
 
 const chatHistory = ref<ChatMessage[]>([]);
+const showStarterQuestions = computed(() => chatHistory.value.every((message) => message.id === 'welcome'));
 const chatContainerRef = ref<HTMLDivElement | null>(null);
 
 // v2 conversation memory (Apr 26 2026): server-side session id persisted in
@@ -2246,7 +2247,7 @@ function startAnalysisStream(
 
       isTyping.value = false;
       activeStreamController = null;
-      scrollToBottom(true);
+      scrollToBottom();
     },
 
     onInterrupted() {
@@ -2265,7 +2266,7 @@ function startAnalysisStream(
       }
       isTyping.value = false;
       activeStreamController = null;
-      scrollToBottom(true);
+      scrollToBottom();
     },
 
     async onError(error: string) {
@@ -2342,7 +2343,7 @@ function startAnalysisStream(
 
       isTyping.value = false;
       activeStreamController = null;
-      scrollToBottom(true);
+      scrollToBottom();
     },
   };
 
@@ -2379,7 +2380,7 @@ function startAnalysisStream(
         msg.incompleteAnswer = true;
         msg.origQuery = query;
       }
-      scrollToBottom(true);
+      scrollToBottom();
     },
     onOther(res) {
       settleTerminal();
@@ -2436,7 +2437,7 @@ ${answer}`.trim() : answer;
           msg.incompleteAnswer = true;
         }
       }
-      scrollToBottom(true);
+      scrollToBottom();
     },
   };
   activeStreamController = streamUploadEntry(authStore.factoryId ?? '', {
@@ -2866,7 +2867,7 @@ let userIsScrollingUp = false;
 function onChatScroll() {
   if (!chatContainerRef.value) return;
   const el = chatContainerRef.value;
-  const isAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+  const isAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
   userIsScrollingUp = !isAtBottom;
 }
 
@@ -2874,7 +2875,7 @@ function scrollToBottom(force = false) {
   if (!force && userIsScrollingUp) return;
   if (scrollRafId !== null) return;
   scrollRafId = requestAnimationFrame(() => {
-    if (chatContainerRef.value) {
+    if (chatContainerRef.value && (force || !userIsScrollingUp)) {
       chatContainerRef.value.scrollTop = chatContainerRef.value.scrollHeight;
     }
     scrollRafId = null;
@@ -3527,7 +3528,7 @@ function handleKeydown(event: KeyboardEvent) {
         </div>
 
         <!-- Template section - shown when only welcome message exists (no real conversation) -->
-        <div v-if="chatHistory.length <= 1 && !false" class="template-section">
+        <div v-if="showStarterQuestions" class="template-section">
           <h3 class="template-title">
             <el-icon><Cpu /></el-icon> {{ t('common.ask.templateSelect') }}
           </h3>
@@ -3575,7 +3576,7 @@ function handleKeydown(event: KeyboardEvent) {
       </div>
 
       <!-- 快捷问题 (hide when conversation has started to save space) -->
-      <div v-if="chatHistory.length <= 2" class="quick-questions" data-tour="ask.examples" :data-tour-data="quickQuestions.length ? 'ready' : 'empty'">
+      <div v-if="showStarterQuestions" class="quick-questions" data-tour="ask.examples" :data-tour-data="quickQuestions.length ? 'ready' : 'empty'">
         <span class="label">{{ t('common.ask.quick') }}</span>
         <div class="questions-list">
           <el-button
@@ -3633,7 +3634,7 @@ function handleKeydown(event: KeyboardEvent) {
 
       <!-- 措施③ "猜你想问" 推荐区: 输入框下方. 列出该工厂已物化的模板, 点 chip
            直接命中物化缓存 (0 token, ~230ms). 仅在有已物化模板时展示. -->
-      <div v-if="recommendChips.length > 0 && !false" class="recommend-area">
+      <div v-if="showStarterQuestions && recommendChips.length > 0" class="recommend-area">
         <span class="recommend-label">
           <el-icon><MagicStick /></el-icon> {{ t('common.ask.recommended') }}
         </span>

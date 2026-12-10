@@ -677,6 +677,10 @@ public class PythonSmartBIClient {
                 .post(RequestBody.create(JSON, requestJson)), true);
         forwardLevel(identity.factoryId(), builder);
         if (withoutCapture) builder.header(NO_CAPTURE_HEADER, "1");
+        // The selected-upload stream relays each cumulative chart snapshot to the client.
+        if (Boolean.TRUE.equals(analysisRequest.uploadExplicitlySelected())) {
+            builder.header("X-SmartBI-Progressive-Charts", "1");
+        }
 
         if (!circuitBreaker.isCallPermitted()) {
             throw new IOException("Python SmartBI general analysis stream is unavailable");
