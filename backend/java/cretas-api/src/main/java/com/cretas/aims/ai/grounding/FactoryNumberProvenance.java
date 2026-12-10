@@ -225,7 +225,7 @@ public class FactoryNumberProvenance {
         for (NumberToken token : tokens) {
             NumberSourceUnits.Kind kind = NumberSourceUnits.answerKind(normalized, token);
             kinds.add(kind);
-            units.expect(token.value(), kind);
+            units.expect(token, kind);
         }
         Set<BigDecimal> pool = sourceNumbers(units.hasExpectations() ? units : null, sources);
         List<Verdict> verdicts = new ArrayList<>(tokens.size());
@@ -235,7 +235,7 @@ public class FactoryNumberProvenance {
             NumberToken token = tokens.get(i);
             BigDecimal value = token.value();
             String rule = units.hasExactMatch(value) ? "same-value" : match(token, pool);
-            boolean conflict = units.conflicts(value, kinds.get(i));
+            boolean conflict = units.conflicts(token, kinds.get(i));
             legacyUnsourced |= rule == null;
             unitConflict |= conflict;
             verdicts.add(new Verdict(token, conflict ? null : rule));
@@ -271,6 +271,10 @@ public class FactoryNumberProvenance {
     /** {@link #enforce(String, String, Supplier, Object...)} 的无模板版本。 */
     public String enforceText(String site, String answer, Object... sources) {
         return enforce(site, answer, null, sources).text();
+    }
+
+    public String enforceTextWithUnits(String site, String answer, Object... sources) {
+        return enforceWithUnits(site, answer, "zh-CN", null, sources).text();
     }
 
     /** 某个调用点某种判定的累计次数 (进程内)。 */
@@ -389,7 +393,13 @@ public class FactoryNumberProvenance {
         for (Pattern p : new Pattern[]{CODE, DATE_TIME, WINDOW, ORDINAL}) {
             Matcher m = p.matcher(sb);
             List<int[]> spans = new ArrayList<>();
-            while (m.find()) spans.add(new int[]{m.start(), m.end()});
+            while (m.find()) {
+                if (p == CODE && m.group().matches("(?i)(?:RMB|CNY)\\d+")) {
+                    spans.add(new int[]{m.start(), m.start() + 3});
+                    continue;
+                }
+                spans.add(new int[]{m.start(), m.end()});
+            }
             for (int[] span : spans) {
                 for (int i = span[0]; i < span[1]; i++) {
                     char c = sb.charAt(i);

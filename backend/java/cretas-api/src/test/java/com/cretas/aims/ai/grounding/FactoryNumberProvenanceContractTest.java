@@ -23,6 +23,86 @@ class FactoryNumberProvenanceContractTest {
 
     private final FactoryNumberProvenance gate = new FactoryNumberProvenance();
 
+    @Test
+    void listLengthSupportsCountWithoutExcusingOtherDimensions() {
+        var rows = List.of(Map.of("netWeight", 3), Map.of("netWeight", 7), Map.of("netWeight", 9));
+        assertUnitsPass("共 3 个批次。", "zh-CN", rows);
+        assertUnitConflict("金额 3 元。", "3", rows);
+    }
+
+    @Test
+    void bareKuaiIsAmbiguousButKuaiQianIsMoney() {
+        var counts = Map.of("itemCount", 38);
+        assertUnitsPass("切成 38 块。", "zh-CN", counts);
+        assertUnitConflict("价格 38 块钱。", "38", counts);
+        assertUnitsPass("价格 38 块钱。", "zh-CN", Map.of("totalAmount", 38));
+    }
+
+    @Test
+    void individualTimeUnitsAreNotCountUnits() {
+        for (String time : List.of("3 个月", "2 个小时", "5 个工作日", "1 个星期", "2 个季度")) {
+            String answer = "保质期或耗时为 " + time + "。";
+            var tokens = gate.extract(answer);
+            assertThat(tokens).as(answer).hasSize(1);
+            int number = tokens.get(0).mantissa().intValueExact();
+            assertUnitsPass(answer, "zh-CN", Map.of("totalAmount", number));
+        }
+        assertThat(gate.extract("过去3个月")).isEmpty();
+        assertUnitConflict("共 3 个批次。", "3", Map.of("totalAmount", 3));
+    }
+
+    @Test
+    void percentExactAndRatioPreserveLegacyMatchRules() {
+        for (BigDecimal source : List.of(new BigDecimal("0.95"), new BigDecimal("95"))) {
+            var old = gate.audit("合格率 95%。", source);
+            var checked = gate.enforceWithUnits("percent-comparison", "合格率 95%。", "zh-CN", null, source);
+            assertThat(checked.audit().verdicts()).isEqualTo(old.verdicts());
+            assertThat(checked.audit().verdicts().get(0).rule())
+                    .isEqualTo(source.compareTo(BigDecimal.ONE) < 0 ? "ratio-percent" : "same-value");
+        }
+    }
+
+    @Test
+    void measuresTwoThousandSourcesAndFortyUnitTokens() {
+        var sources = new java.util.ArrayList<Map<String, Object>>();
+        for (int i = 0; i < 2000; i++) sources.add(Map.of("totalAmount", 1000 + i));
+        var answer = new StringBuilder();
+        for (int i = 0; i < 40; i++) answer.append("金额 ").append(1000 + i).append(" 元；");
+        long start = System.nanoTime();
+        var result = gate.enforceWithUnits("r2-benchmark", answer.toString(), "zh-CN", null, sources);
+        long elapsed = System.nanoTime() - start;
+        System.out.printf("R2_BENCHMARK sources=2000 tokens=40 elapsed_ms=%.3f%n", elapsed / 1_000_000.0);
+        assertThat(result.audit().counted()).isEqualTo(40);
+        assertThat(result.decision()).isEqualTo(Decision.PASS);
+    }
+
+    @Test
+    void roundedCompatibleSourceOverridesExactOtherDimension() {
+        var source = Map.of("netWeight", new BigDecimal("38.1"), "totalAmount", 38);
+        assertUnitsPass("重量为 38 kg。", "zh-CN", source);
+        assertUnitConflict("金额为 38 元。", "38", Map.of("netWeight", 38));
+    }
+
+    @Test
+    void adjacentCurrencyPrefixIsNotAnIdentifier() {
+        assertUnitConflict("金额为 RMB38。", "38", Map.of("netWeight", 38));
+        assertUnitsPass("金额为 RMB38。", "zh-CN", Map.of("totalAmount", 38));
+    }
+
+    @Test
+    void additionalUnitsKeepTheirDimensions() {
+        for (String unit : List.of("kg", "kgs", "斤")) {
+            assertUnitsPass("重量 38 " + unit + "。", "zh-CN", Map.of("netWeight", 38));
+            assertUnitConflict("金额 38 块钱。", "38", Map.of("quantity", 38, "unit", unit));
+        }
+        assertUnitsPass("金额 38 块钱。", "zh-CN", Map.of("totalAmount", 38));
+        assertUnitConflict("重量 38 kgs。", "38", Map.of("totalAmount", 38));
+        for (String unit : List.of("个", "箱", "%")) {
+            assertUnitsPass("数量 38" + unit + "。", "zh-CN", Map.of("value", 38, "unit", unit));
+            assertUnitConflict("金额 38 元。", "38", Map.of("value", 38, "unit", unit));
+        }
+    }
+
     private List<String> raws(String text) {
         return gate.extract(text).stream().map(NumberToken::raw).toList();
     }
@@ -81,7 +161,7 @@ class FactoryNumberProvenanceContractTest {
     @Test
     void ambiguousQuantityRateAndMarginDoNotCauseUnitConflicts() {
         assertUnitsPass("数量 50 kg。", "zh-CN", Map.of("quantity", 50, "totalAmount", 50));
-        assertUnitsPass("数量 50 kg。", "zh-CN",
+        assertUnitConflict("数量 50 kg。", "50",
                 Map.of("quantity", 50, "quantityUnit", "箱", "totalAmount", 50));
         assertUnitsPass("毛利 30 元。", "zh-CN", Map.of("grossMargin", 30, "netWeight", 30));
         assertUnitsPass("费率 30 元。", "zh-CN", Map.of("laborRate", 30, "netWeight", 30));
