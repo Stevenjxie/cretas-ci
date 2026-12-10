@@ -6,6 +6,7 @@ import { CS_TOKENS } from '@/styles/csTokens';
  * Features: slider controls, triple-line chart, sensitivity heatmap, scenario comparison.
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { ElMessage } from 'element-plus';
@@ -32,6 +33,7 @@ const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const amountsHidden = ref(false);
 const amountsVisible = computed(() => permissionStore.canViewPrice && !amountsHidden.value);
+const { t } = useT();
 const hiddenAmountText = '按权限不显示';
 
 // --- Container ref for chart resize ---
@@ -656,7 +658,7 @@ const { insight: comparisonBarInsight, loading: comparisonBarInsightLoading } = 
 
         <el-alert
           v-if="!amountsVisible || ((costStructure || scenarioResult) && !hasImpactChart && !hasHeatmap && !comparisonSeries.length)"
-          title="图表金额按权限不显示" type="info" show-icon :closable="false" style="margin-bottom: 16px;"
+          :title="t('common.whatIf.chartAmountsHidden')" type="info" show-icon :closable="false" style="margin-bottom: 16px;"
         />
 
         <!-- Impact chart -->

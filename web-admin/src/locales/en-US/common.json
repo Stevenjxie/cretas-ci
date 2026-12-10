@@ -2375,5 +2375,6 @@
   "common.financeApproval.noPreview": "No approval preview was received; the approval was not executed.",
   "common.financeApproval.previewMismatch": "The previewed document or action does not match your selection; the approval was not executed.",
   "common.financeApproval.noResultForDoc": "The workdesk did not receive an approval result for this document.",
-  "common.financeApproval.noExecutedResult": "The workdesk did not receive a result confirming the approval was executed."
+  "common.financeApproval.noExecutedResult": "The workdesk did not receive a result confirming the approval was executed.",
+  "common.whatIf.chartAmountsHidden": "Chart amounts are hidden based on your permissions"
 }

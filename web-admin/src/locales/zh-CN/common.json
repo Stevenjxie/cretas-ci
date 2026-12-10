@@ -2375,5 +2375,6 @@
   "common.financeApproval.noPreview": "未取得审批预览，审批没有执行。",
   "common.financeApproval.previewMismatch": "预览的单据或动作与所选不一致，审批没有执行。",
   "common.financeApproval.noResultForDoc": "工作台未收到这张单据的审批结果。",
-  "common.financeApproval.noExecutedResult": "工作台未收到已执行的审批结果。"
+  "common.financeApproval.noExecutedResult": "工作台未收到已执行的审批结果。",
+  "common.whatIf.chartAmountsHidden": "图表金额按权限不显示"
 }
