@@ -121,7 +121,7 @@ class RequisitionCrossWarehouseHintContractTest {
         ProductionPlan plan = new ProductionPlan();
         plan.setId(PLAN_ID);
         plan.setFactoryId(F);
-        when(planRepository.findByIdAndFactoryId(PLAN_ID, F)).thenReturn(Optional.of(plan));
+        when(planRepository.findByIdAndFactoryIdForUpdate(PLAN_ID, F)).thenReturn(Optional.of(plan));
 
         stubWarehouse(WH_RAW, "WH-RAW", "原料仓");
         stubWarehouse(WH_WKS, "WH-WKS", "生产仓");

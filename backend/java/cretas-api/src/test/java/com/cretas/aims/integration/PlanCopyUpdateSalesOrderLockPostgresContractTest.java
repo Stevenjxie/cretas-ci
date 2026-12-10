@@ -612,17 +612,18 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
 
     @ParameterizedTest
     @CsvSource({"C-OTHER, STANDARD_SALE", "C-1, TOLL_PROCESSING"})
-    void replacingOnlyThePrimaryOrderCannotChangeThePlansOwnership(String customerId, SalesProcessingMode mode) {
+    void replacingOnlyThePrimaryOrderCannotChangeOwnershipAfterOutput(String customerId, SalesProcessingMode mode) {
         String originalOrder = contractOrder("C-1");
         String replacementOrder = contractOrder(customerId);
         tx.executeWithoutResult(status ->
                 salesOrders.findById(replacementOrder).orElseThrow().setProcessingMode(mode));
         String plan = contractPlan(originalOrder);
+        jdbc.update("update production_plans set actual_quantity = 1 where id = ?", plan);
         CreateProductionPlanRequest request = replacePrimaryOrder(replacementOrder);
 
         assertThatThrownBy(() -> planService.updateProductionPlan(F, plan, request))
                 .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_PRIMARY_ORDER_OWNERSHIP_MISMATCH"));
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_OWNERSHIP_SNAPSHOT_LOCKED"));
 
         assertThat(planPrimaryOrder(plan)).isEqualTo(originalOrder);
         assertThat(planQuantity(plan)).isEqualByComparingTo("100");
@@ -637,6 +638,30 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
 
         assertThat(planPrimaryOrder(plan)).isEqualTo(replacementOrder);
         assertThat(planQuantity(plan)).isEqualByComparingTo("150");
+    }
+
+    @Test
+    void unusedPlanPersistsAllFourOwnershipFieldsAsThePrimaryOrderChanges() {
+        String originalOrder = contractOrder("C-1");
+        String replacementOrder = contractOrder("C-OTHER");
+        tx.executeWithoutResult(status -> {
+            SalesOrder order = salesOrders.findById(replacementOrder).orElseThrow();
+            order.setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
+            order.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        });
+        String plan = contractPlan(originalOrder);
+
+        planService.updateProductionPlan(F, plan, replacePrimaryOrder(replacementOrder));
+
+        assertThat(jdbc.queryForMap("""
+                select source_order_id, customer_id, processing_mode, material_supply_mode, output_ownership
+                from production_plans where id = ?
+                """, plan))
+                .containsEntry("source_order_id", replacementOrder)
+                .containsEntry("customer_id", "C-OTHER")
+                .containsEntry("processing_mode", "TOLL_PROCESSING")
+                .containsEntry("material_supply_mode", "CUSTOMER_SUPPLIED")
+                .containsEntry("output_ownership", "CUSTOMER_OWNED");
     }
 
     private CreateProductionPlanRequest replacePrimaryOrder(String orderId) {

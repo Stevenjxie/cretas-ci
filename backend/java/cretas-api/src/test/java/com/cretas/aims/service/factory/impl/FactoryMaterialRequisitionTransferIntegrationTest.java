@@ -105,6 +105,8 @@ class FactoryMaterialRequisitionTransferIntegrationTest {
         ProductionPlan companyPlan = new ProductionPlan();
         companyPlan.setId(PLAN_ID);
         companyPlan.setFactoryId(FACTORY_ID);
+        lenient().when(productionPlanRepository.findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY_ID))
+                .thenAnswer(inv -> productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID));
         lenient().when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID))
                 .thenReturn(Optional.of(companyPlan));
         InternalTransfer stubTransfer = new InternalTransfer();
@@ -138,6 +140,7 @@ class FactoryMaterialRequisitionTransferIntegrationTest {
         when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         service.transferToFactory(FACTORY_ID, MR_ID, OPERATOR);
+        verify(productionPlanRepository).findByIdAndFactoryIdForUpdate(PLAN_ID, FACTORY_ID);
 
         // status + issued
         assertEquals(Status.TRANSFERRED, mr.getStatus());
