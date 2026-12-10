@@ -2345,7 +2345,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               </span>
             </div>
             <div v-if="aiInsights.length > INSIGHT_COLLAPSE_LIMIT" class="insight-toggle">
-              <el-button data-tour="dashboard.analysis" data-tour-action="click" text type="primary" size="small" @click="insightsExpanded = !insightsExpanded">
+              <el-button data-tour="dashboard.analysis" data-tour-action="click" link type="primary" size="small" @click="insightsExpanded = !insightsExpanded">
                 {{ insightsExpanded ? '收起' : `展开更多 (${aiInsights.length - INSIGHT_COLLAPSE_LIMIT} 条)` }}
                 <el-icon class="toggle-icon" :class="{ expanded: insightsExpanded }"><ArrowDown /></el-icon>
               </el-button>
