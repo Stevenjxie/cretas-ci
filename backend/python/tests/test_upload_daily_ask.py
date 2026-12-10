@@ -93,6 +93,32 @@ async def test_planned_statistics_of_daily_totals(monkeypatch, source_rows, loca
         assert not any("\u4e00" <= char <= "\u9fff" for char in done["answer"])
 
 
+@pytest.mark.parametrize("locale,question", [
+    ("zh-CN", "哪一天的良品数最高？"),
+    ("en-US", "Which day had the highest daily total of Good units?"),
+    ("it-IT", "Qual è il massimo giornaliero di Good units?"),
+])
+async def test_highest_day_uses_good_count_day_total_not_largest_row(monkeypatch, locale, question):
+    rows = [
+        {"Date": "2026-09-01", "Good units": 12, "Production (kg)": 1000},
+        {"Date": "2026-09-01", "Good units": 18, "Production (kg)": 1000},
+        {"Date": "2026-09-02", "Good units": 22, "Production (kg)": 10000},
+    ]
+    if locale == "zh-CN":
+        for row in rows:
+            row["良品数"] = row.pop("Good units")
+    plan = {"intent": "compute", "publish": "exact", "operation": {
+        "kind": "calendar", "aggregate": "max_day_total", "col": "良品数" if locale == "zh-CN" else "Good units",
+        "window": {"col": "Date"},
+    }}
+    events, done, narrative, _ = await post(monkeypatch, question, rows, locale=locale, plans=[plan],
+                                            field_overrides={"Date": ("Date", False, True, True)})
+    assert_complete(events, done)
+    assert not narrative
+    assert number("30", locale) in done["answer"] and "2026-09-01" in done["answer"], done
+    assert number("22", locale) not in done["answer"] and "2026-09-02" not in done["answer"]
+
+
 @pytest.mark.parametrize("case", FIXTURE["questions"], ids=lambda case: f"{case['locale']}-{case['id']}")
 async def test_f006_upload_post_sse(monkeypatch, source_rows, case):
     locale, qid = case["locale"], case["id"]
