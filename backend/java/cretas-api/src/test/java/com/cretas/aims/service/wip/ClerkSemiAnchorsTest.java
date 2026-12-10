@@ -77,6 +77,8 @@ class ClerkSemiAnchorsTest {
 
         b.setCreatedAt(cutover.minusDays(1));
         assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(repo, "F", a.getId())).as("对照: B 也早于分界").isFalse();
+        b.setCreatedAt(cutover);
+        assertThat(ClerkSemiAnchors.legacyOwnedSolelyBy(repo, "F", a.getId())).as("同时间戳不能证明先后").isFalse();
     }
 
     private static ProductionPlan plan(String id, LocalDateTime createdAt) {
