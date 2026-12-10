@@ -1,8 +1,6 @@
 package com.cretas.aims.service.foodsafety.ccp;
 
 import com.cretas.aims.entity.MaterialBatch;
-import com.cretas.aims.exception.BusinessException;
-import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.foodsafety.HaccpMonitoringRecord;
@@ -10,6 +8,7 @@ import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.foodsafety.HaccpMonitoringRecordRepository;
 import com.cretas.aims.service.quality.release.QcReleaseBlocker;
+import com.cretas.aims.util.SqlLikeEscaper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -247,17 +246,18 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
                     } else {
                         // 多扣时保守查同厂所有可能的在册及软删计划，不按猜测的单一归属放行。
                         String prefix = planPrefixOfAnchor(no);
-                        if (prefix != null && prefix.length() > 8) prefix = prefix.substring(0, 8);
                         if (prefix != null) {
-                            planRepo.findByFactoryIdAndIdStartingWith(factoryId, prefix).stream()
+                            String candidatePrefix = prefix.substring(0, Math.min(prefix.length(), 8));
+                            planRepo.findByFactoryIdAndIdStartingWith(factoryId, candidatePrefix).stream()
                                     .map(com.cretas.aims.entity.ProductionPlan::getId)
                                     .filter(java.util.Objects::nonNull).forEach(candidateIds::add);
-                            candidateIds.addAll(planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, prefix));
+                            candidateIds.addAll(planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, candidatePrefix));
                         }
                         if (candidateIds.isEmpty()) {
-                            throw new BusinessException(409, ErrorMessages.text("semiAnchor.deviationOwnerUnknown"))
-                                    .withCode("SEMI_ANCHOR_DEVIATION_OWNER_UNKNOWN")
-                                    .withHint(ErrorMessages.text("semiAnchor.deviationOwnerUnknown.hint"));
+                            if (prefix != null) {
+                                add.accept(recordRepo.findOpenDeviationsByPlanIdPrefix(factoryId, SqlLikeEscaper.escape(prefix)));
+                            }
+                            continue;
                         }
                     }
                     add.accept(recordRepo.findOpenDeviationsByPlanIds(factoryId, candidateIds));

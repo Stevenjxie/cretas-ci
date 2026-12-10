@@ -14,6 +14,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -216,6 +217,22 @@ class ClerkAnchorDeviationContractTest {
         assertThat(legacy.getInspectionStatus()).isNull();
         verify(records, atLeastOnce()).findOpenDeviationsByPlanIds(eq(F), argThat(ids -> ids.contains(A) && ids.contains(B)));
     }
+    @Test void lookupCountsPrefixDeviationWhenAnchorHasNoCandidatePlans() {
+        var plans = mock(ProductionPlanRepository.class);
+        when(plans.findByFactoryIdAndIdStartingWith(F, "AB_%CDEF")).thenReturn(List.of());
+        when(plans.findDeletedIdsByFactoryAndLiteralPrefix(F, "AB_%CDEF")).thenReturn(List.of());
+        var records = mock(HaccpMonitoringRecordRepository.class);
+        when(records.findOpenDeviationsByPlanIdPrefix(F, "AB\\_\\%CDEFG"))
+                .thenReturn(List.of(HaccpMonitoringRecord.builder().id(11L).build()));
+        var lookup = new CcpOpenDeviationLookup(records, mock(ProductionBatchRepository.class));
+        lookup.setPlanRepo(plans);
+
+        long count = assertDoesNotThrow(() ->
+                lookup.openDeviationsForSemi(F, semi(10, "CLK-SEMI-AB_%CDEFG-PRODUCT1")));
+
+        assertThat(count).isEqualTo(1);
+    }
+
     @Test void deletedCandidateDeviationBlocksAmbiguousRelease() {
         var repo = plans();
         when(repo.findDeletedIdsByFactoryAndLiteralPrefix(F, "ABCDEFGH")).thenReturn(List.of("ABCDEFGH-deleted"));
