@@ -93,6 +93,30 @@ async def test_planned_statistics_of_daily_totals(monkeypatch, source_rows, loca
         assert not any("\u4e00" <= char <= "\u9fff" for char in done["answer"])
 
 
+async def test_october_average_replans_a_verified_month_scope(monkeypatch, source_rows):
+    question = "只看2026年10月，产量平均到每天是多少？"
+    plan = {"intent": "compute", "publish": "exact", "operation": {
+        "kind": "calendar", "aggregate": "mean_day_total", "col": "产量",
+        "window": {"col": "日期", "start": "2026-10-01", "end": "2026-10-31"},
+    }}
+    events, done, narrative, planner = await post(monkeypatch, question, source_rows, plans=[plan, {"decision": "match", "selections": []}])
+    assert_complete(events, done)
+    assert len(planner) == 2 and not narrative
+    assert "395.20 kg" in done["answer"] and "2026-10" in done["answer"], done
+
+
+async def test_october_average_rejects_a_plan_that_drops_the_month(monkeypatch, source_rows):
+    question = "只看2026年10月，产量平均到每天是多少？"
+    plan = {"intent": "compute", "publish": "exact", "operation": {
+        "kind": "calendar", "aggregate": "mean_day_total", "col": "产量",
+        "window": {"col": "日期"},
+    }}
+    events, done, narrative, planner = await post(monkeypatch, question, source_rows, plans=[plan, plan])
+    assert_complete(events, done)
+    assert len(planner) >= 1 and not narrative
+    assert "395.20" not in done["answer"] and "396.00" not in done["answer"] and not done["charts"]
+
+
 @pytest.mark.parametrize("locale,question", [
     ("zh-CN", "哪一天的良品数最高？"),
     ("en-US", "Which day had the highest daily total of Good units?"),

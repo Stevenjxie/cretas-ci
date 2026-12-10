@@ -163,12 +163,21 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     wrapper.unmount();
   });
 
-  it.each(['system', 'no match', 'transport failure'])('routes 全部数据 through READ first (%s)', async mode => {
+  it.each(['system', 'no match', 'clarification', 'transport failure'])('keeps 全部数据 on the READ result (%s)', async mode => {
+    await setExplicitLocale('zh-CN');
     getUploadHistoryMock.mockResolvedValue({ success: true, data: [
       { id: 77, fileName: '工时.xlsx', uploadStatus: 'COMPLETED', rowCount: 100 },
     ] });
     if (mode === 'transport failure') executeIntentMock.mockRejectedValue(new Error('offline'));
-    else if (mode === 'no match') executeIntentMock.mockResolvedValue({ status: 'NEED_CLARIFICATION', intentRecognized: false });
+    else if (mode === 'no match' || mode === 'clarification') {
+      executeIntentMock.mockResolvedValue({
+        status: 'NEED_CLARIFICATION', intentRecognized: false,
+        message: mode === 'no match' ? '这句话没对上系统功能。' : '请选择您实际想做的操作。',
+        suggestedActions: mode === 'clarification'
+          ? [{ actionCode: 'SELECT_INTENT', actionName: '利润表' }]
+          : [],
+      });
+    }
     else executeIntentMock.mockResolvedValue({ ...successResponse, intentCode: 'ORDER_LIST', message: '19 张订单' });
     const wrapper = await mountWithRole('factory_super_admin');
     const vm = wrapper.vm as unknown as AIQueryVm;
@@ -177,11 +186,15 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     await send(wrapper, '今天销售订单有几单');
     expect(executeIntentMock).toHaveBeenCalledOnce();
     expect(executeIntentMock).toHaveBeenCalledWith('F001', '今天销售订单有几单', expect.objectContaining({ mode: 'READ' }));
+    expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
     if (mode === 'no match') {
-      expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
-      expect(chatAnalysisStreamMock.mock.calls[0][0]).toMatchObject({ autoSelectUpload: true, data: undefined, uploadId: undefined });
-    } else {
-      expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('这句话没对上系统功能。');
+      expect(wrapper.text()).toContain('换个说法');
+    }
+    if (mode === 'clarification') {
+      expect(wrapper.text()).toContain('请选择您实际想做的操作。');
+      expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('利润表');
+      expect(wrapper.text()).toContain('换个说法');
     }
     wrapper.unmount();
   });

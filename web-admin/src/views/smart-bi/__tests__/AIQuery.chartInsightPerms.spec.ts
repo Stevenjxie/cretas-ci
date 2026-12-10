@@ -293,7 +293,7 @@ it('sends askChartContext after a Java-rendered chart when 全部数据 has uplo
   }
 });
 
-it.each([true, false])('stops automatic upload analysis only for a KB clarification (%s)', async cannotConfirm => {
+it.each([true, false])('keeps an unbound Java clarification on the page, including KB abstention (%s)', async cannotConfirm => {
   h.authState.user = { id: 1, factoryType: 'FACTORY' };
   usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
   vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
@@ -317,14 +317,10 @@ it.each([true, false])('stops automatic upload analysis only for a KB clarificat
     await flushPromises();
 
     expect(executeIntent).toHaveBeenCalledOnce();
-    if (cannotConfirm) {
-      expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
-      expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text()).toContain(notice);
-      expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('查询当前库存');
-    } else {
-      expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
-      expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ autoSelectUpload: true });
-    }
+    expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
+    expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text())
+      .toContain(cannotConfirm ? notice : '请补充要查询的内容。');
+    expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('查询当前库存');
   } finally {
     wrapper.unmount();
     vi.mocked(executeIntent).mockReset();
@@ -357,17 +353,14 @@ it.each([false, true])('marks an upload as explicit only after user selection (r
     await send('结合销售收入和销量分析贡献');
     if (restaurant) {
       expect(executeIntent).not.toHaveBeenCalled();
+      expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        uploadId: '5246', uploadExplicitlySelected: false, sourceScope: 'default_upload',
+      }), expect.any(Object));
     } else {
-      // 「全部数据」先走业务决策 (READ), Java 放弃后才自动选表 (ASK-ROOT-1126 #2268)。
       expect(executeIntent).toHaveBeenCalledOnce();
-      expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ autoSelectUpload: true });
+      expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
     }
     vi.mocked(executeIntent).mockReset();
-    expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(expect.objectContaining({
-      uploadId: restaurant ? '5246' : undefined,
-      uploadExplicitlySelected: restaurant ? false : undefined,
-      sourceScope: restaurant ? 'default_upload' : undefined,
-    }), expect.any(Object));
 
     const select = async (id: string) => {
       const picker = w.get<HTMLSelectElement>('select.data-source-select');
