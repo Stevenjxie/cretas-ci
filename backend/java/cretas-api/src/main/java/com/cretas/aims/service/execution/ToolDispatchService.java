@@ -1744,7 +1744,8 @@ public class ToolDispatchService {
                     Map<String, Object> tokenNewValues = extractPreviewSection(
                             previewData, "newValues", "newValue", "proposed");
                     Map<String, Object> boundParams =
-                            tool instanceof com.cretas.aims.ai.tool.PreviewParameterBinder binder
+                            request.isDigitalCrewDelegationPreview() && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE
+                                    && tool instanceof com.cretas.aims.ai.tool.PreviewParameterBinder binder
                                     ? binder.bindPreviewParameters(params, tokenCurrentValues) : params;
                     PreviewSubject subject = previewSubject(tool, boundParams, previewData);
                     PreviewTokenService.BoundTokenRequest tokenRequest = new PreviewTokenService.BoundTokenRequest(

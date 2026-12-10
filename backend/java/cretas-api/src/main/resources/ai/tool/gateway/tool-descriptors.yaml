@@ -3478,7 +3478,7 @@ descriptors:
     provenance: LEGACY_INFERRED
     actionType: WRITE
     riskLevel: MEDIUM
-    supportsPreview: true
+    supportsPreview: false
     requiresPermission: false
     requiredPermissions: []
     version: "1.0.0"
@@ -3486,7 +3486,7 @@ descriptors:
     overrideFlags:
       actionType: false
       riskLevel: false
-      supportsPreview: true
+      supportsPreview: false
       requiresPermission: false
       hasPermission: false
       requiredPermissions: false

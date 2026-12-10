@@ -183,11 +183,6 @@ public class SalesNeedCreateTool extends AbstractBusinessTool implements Preview
     }
 
     @Override
-    public boolean supportsPreview() {
-        return true;
-    }
-
-    @Override
     public boolean previewCreatesNewRecordOnly() {
         return true;
     }

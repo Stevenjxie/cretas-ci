@@ -1,5 +1,6 @@
 package com.cretas.aims.service.crew;
 
+import com.cretas.aims.ai.tool.PreviewParameterBinder;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.entity.User;
@@ -45,7 +46,8 @@ public class DigitalCrewExecutionGate {
         return toolName != null && !toolName.isBlank()
                 && toolRegistry.getExecutor(toolName)
                         .filter(tool -> tool.getAccessMode() == ToolExecutor.AccessMode.WRITE)
-                        .map(ToolExecutor::supportsPreview).orElse(false);
+                        .map(tool -> tool.supportsPreview() || tool instanceof PreviewParameterBinder)
+                        .orElse(false);
     }
 
     /** 空 = 这个人执行确认时过得了工具这几道门; 非空 = 会被拒, 值是原因。 */

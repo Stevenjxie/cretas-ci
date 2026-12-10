@@ -494,7 +494,8 @@ public class DigitalCrewService {
         // 作废时看到的那张 (null = 没有): 落库时库里还得是它, 否则说明别人在我等预览的这段时间里预览过了
         Long expectedOld = retirePreviousToken(factoryId, w);
         IntentExecuteRequest req = IntentExecuteRequest.builder()
-                .userInput(w.getUserInput()).intentCode(w.getIntentCode()).build();
+                .userInput(w.getUserInput()).intentCode(w.getIntentCode())
+                .digitalCrewDelegationPreview(true).build();
         IntentExecuteResponse resp = intents.preview(factoryId, req, actor.id(), actor.role());
         if (resp == null) throw new BusinessException(502, "没有收到预览，没有执行任何写操作，请重试");
         IntentExecuteResponse.ConfirmableAction action = resp.getConfirmableAction();
