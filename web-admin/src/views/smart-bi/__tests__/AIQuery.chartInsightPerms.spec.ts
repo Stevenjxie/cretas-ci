@@ -299,11 +299,11 @@ it.each([true, false])('stops automatic upload analysis only for a KB clarificat
   vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
     { id: 5246, fileName: '八款产品.xlsx', rowCount: 8, status: 'COMPLETED', createdAt: '2026-11-01' } as UploadHistoryItem,
   ] });
-  const notice = '知识库中没有找到这个问题的确切依据，以下是可能相关的功能：';
+  const notice = '知识库中没有找到这个问题的确切依据';
   const outcome = cannotConfirm ? { kbOutcome: 'cannot_confirm' } : {};
   vi.mocked(executeIntent).mockResolvedValueOnce({
     status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null, intentName: null,
-    message: cannotConfirm ? notice : '请补充要查询的内容。',
+    message: cannotConfirm ? `${notice}，以下是可能相关的功能：\n您是要「查询当前库存」吗？` : '请补充要查询的内容。',
     formattedText: '',
     suggestedActions: [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
     ...outcome,
