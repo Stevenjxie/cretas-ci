@@ -4,8 +4,12 @@ import com.cretas.aims.client.PythonAnalysisIdentity;
 import com.cretas.aims.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.servlet.HandlerMapping;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.Optional;
 
 /** Resolves configured price visibility for an authenticated, active factory actor. */
@@ -18,6 +22,22 @@ public class InsightPriceAccess {
     /** Platform identity already admitted by the dashboard endpoint's factory permission checks. */
     public static Optional<AuthenticatedActor> platformDashboardReader() {
         return AuthenticatedActor.fromCurrentRequest().filter(AuthenticatedActor::hasFactoryBypass);
+    }
+
+    /** The two admitted customer dashboard routes that can request full Gold sales aggregates. */
+    public static boolean platformCustomerDashboardRead(String factoryId) {
+        if (platformDashboardReader().isEmpty()
+                || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
+            return false;
+        }
+        var request = attrs.getRequest();
+        Object mapping = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+        return "GET".equals(request.getMethod())
+                && variables instanceof Map<?, ?> pathVariables
+                && factoryId.equals(pathVariables.get("factoryId"))
+                && ("/api/mobile/{factoryId}/smart-bi/dashboard".equals(mapping)
+                    || "/api/mobile/{factoryId}/smart-bi/dashboard/executive/custom".equals(mapping));
     }
 
     public boolean current(String factoryId) {

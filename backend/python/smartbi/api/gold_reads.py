@@ -50,7 +50,7 @@ from smartbi.services.materialized_analytics.action_rec_formatter import aggrega
 from smartbi.services.materialized_analytics.compute.polars_backend import _META_LABELS
 from smartbi.tenant_ctx import INTERNAL_SENTINEL, get_factory_id, set_factory_id
 from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
-from smartbi.services.dashboard_price_projection import platform_reader, price_projected_route
+from smartbi.services.dashboard_price_projection import platform_reader, price_projected_route, service_principal
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +104,11 @@ _GOLD_EXTRA_MONEY_KEYS: frozenset[str] = frozenset({
 def _get_role(request: Request) -> Optional[str]:
     """Role string set by JWTAuthMiddleware (auth_middleware.py)."""
     return getattr(request.state, "role", None)
+
+
+def _platform_customer_dashboard_read(request: Request) -> bool:
+    """Only the authenticated Java service can request full Gold dashboard facts."""
+    return service_principal(request) and request.headers.get("x-smartbi-platform-dashboard") == "true"
 
 
 def _strip_extras(node: Any) -> None:
@@ -264,7 +269,10 @@ async def get_finance_summary(
     # for this caller — we cache the POST-strip result and never re-strip.
     cacheable = fid != INTERNAL_SENTINEL
     cache = _get_cache(pool)
+    dashboard_read = _platform_customer_dashboard_read(request)
     cache_options = {"top_n_stores": top_n_stores}
+    if dashboard_read:
+        cache_options["platform_customer_dashboard"] = True
     if platform_reader(request):
         cache_options["platform_actor"] = True
     cache_key = compute_cache_key(
@@ -288,7 +296,7 @@ async def get_finance_summary(
         result = await finance_summary(
             pool, fid, (start, end), top_n_stores=top_n_stores,
         )
-        stripped = _apply_rbac_strip(result, role)
+        stripped = result if dashboard_read else _apply_rbac_strip(result, role)
         # An empty Gold range is not cached: nothing writes gold_read_cache.invalidate() when Gold
         # is (re)filled, so a cached empty summary hid newly loaded data for up to the 6h TTL
         # (LSMDEMO-SALES-TREND-1203: one-year range stayed empty after the backfill). Recomputing
@@ -319,7 +327,7 @@ async def get_daily_trend(
     pool = await get_pg_pool()
     try:
         result = await daily_trend(pool, fid, (start, end))
-        return _apply_rbac_strip(result, _get_role(request))
+        return result if _platform_customer_dashboard_read(request) else _apply_rbac_strip(result, _get_role(request))
     except Exception as e:
         logger.exception("daily-trend failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -367,7 +375,7 @@ async def get_top_products(
     pool = await get_pg_pool()
     try:
         result = await top_products(pool, fid, (start, end), top_n=top_n, order=order)
-        return _apply_rbac_strip(result, _get_role(request))
+        return result if _platform_customer_dashboard_read(request) else _apply_rbac_strip(result, _get_role(request))
     except Exception as e:
         logger.exception("top-products failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
