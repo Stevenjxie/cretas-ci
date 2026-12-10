@@ -65,7 +65,9 @@ async function fetchPage(search: Search, page: number, size: number): Promise<Do
   const response = await get<DocumentPage>(
     `/${encodeURIComponent(factoryId)}/inventory/documents?${params}`,
   );
-  if (!response.success || !response.data) throw new Error(response.message || '单据查询失败');
+  if (!response.success || !response.data || !Array.isArray(response.data.rows)) {
+    throw new Error(response.message || '单据查询失败');
+  }
   return response.data;
 }
 
