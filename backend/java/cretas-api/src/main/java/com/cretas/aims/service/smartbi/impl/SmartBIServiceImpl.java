@@ -509,7 +509,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         LocalDate start = range.getStartDate();
         LocalDate end = range.getEndDate();
         boolean usesGoldDailyCoverage = switch (intentResult.getIntent()) {
-            case QUERY_SALES_OVERVIEW, QUERY_FINANCE_OVERVIEW, QUERY_PROFIT_ANALYSIS -> true;
+            case QUERY_SALES_OVERVIEW, QUERY_FINANCE_OVERVIEW -> true;
             default -> false;
         };
         String goldNotice = usesGoldDailyCoverage
