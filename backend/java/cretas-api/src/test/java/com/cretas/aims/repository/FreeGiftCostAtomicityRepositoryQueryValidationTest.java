@@ -136,7 +136,16 @@ class FreeGiftCostAtomicityRepositoryQueryValidationTest {
             for (var task : tasks) task.get(30, TimeUnit.SECONDS);
         }
         tx.execute(status -> {
-            assertThat(batches.findByFactoryIdAndMaterialTypeId("F006", "CONCURRENT-MAT")).hasSize(3);
+            var all = batches.findByFactoryIdAndMaterialTypeId("F006", "CONCURRENT-MAT");
+            assertThat(all).hasSize(3);
+            assertThat(all.stream().filter(batch -> "FREE_GIFT".equals(batch.getSourceDocType())).toList())
+                    .hasSize(2).allSatisfy(batch -> assertThat(batch.getOriginalReceiptQuantity()).isEqualByComparingTo("10"));
+            var gift = all.stream().filter(batch -> "FREE_GIFT".equals(batch.getSourceDocType())).findFirst().orElseThrow();
+            String giftId = gift.getId();
+            gift.setOriginalReceiptQuantity(new BigDecimal("99"));
+            em.flush();
+            em.clear();
+            assertThat(batches.findById(giftId).orElseThrow().getOriginalReceiptQuantity()).isEqualByComparingTo("10");
             assertThat(materials.findById("CONCURRENT-MAT").orElseThrow().getMovingAvgPrice()).isEqualByComparingTo("3.3333");
             return null;
         });

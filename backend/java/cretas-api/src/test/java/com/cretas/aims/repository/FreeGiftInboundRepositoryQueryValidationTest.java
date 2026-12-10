@@ -111,6 +111,7 @@ class FreeGiftInboundRepositoryQueryValidationTest {
         batch.setReceiptDate(LocalDate.of(2026, 2, 1));
         batch.setWarehouseId("WH-" + factoryId);
         batch.setReceiptQuantity(new BigDecimal(quantity));
+        batch.setOriginalReceiptQuantity(new BigDecimal(quantity));
         batch.setQuantityUnit("kg");
         batch.setUsedQuantity(BigDecimal.ZERO);
         batch.setReservedQuantity(BigDecimal.ZERO);

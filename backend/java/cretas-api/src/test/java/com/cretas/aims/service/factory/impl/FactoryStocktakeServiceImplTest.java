@@ -310,7 +310,7 @@ class FactoryStocktakeServiceImplTest {
     }
 
     @Test
-    @DisplayName("T4b: 实盘数量超过2位小数 → 拒绝，避免 apply 静默四舍五入库存")
+    @DisplayName("T4b: 原料实盘数量超过6位小数 → 拒绝，避免 apply 静默四舍五入库存")
     void updateItems_quantityScaleExceeded_rejected() {
         FactoryStocktakeItem item = new FactoryStocktakeItem();
         item.setId(UUID.randomUUID().toString());
@@ -325,11 +325,11 @@ class FactoryStocktakeServiceImplTest {
 
         StocktakeItemUpdateDTO update = new StocktakeItemUpdateDTO();
         update.setItemId(item.getId());
-        update.setActualQty(new BigDecimal("100.123"));
+        update.setActualQty(new BigDecimal("100.1234567"));
 
         assertThatThrownBy(() -> service.updateItems(stocktake.getId(), FACTORY_ID, List.of(update), USER_ID))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("最多保留2位小数");
+                .hasMessageContaining("最多保留6位小数");
     }
 
     // -------------------------------------------------------
