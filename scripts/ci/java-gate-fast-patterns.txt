@@ -81,3 +81,5 @@ ToolInvocationEntryWiringTest
 IntentAutoCreateFrozenTest
 # PLAN-ANCHOR-COLLISION-1202: 半成品锚造锚/认锚单测进 PR 快检 (pr-test-selection 棘轮 unselected 1241 > 基线 1240)
 ClerkSemiAnchorsTest
+# 2026-12-11: PythonSmartBIClient 的请求头/网关契约 (BI 合包 X-SmartBI-Progressive-Charts), 名字不命中模式, 此前 CI 从没跑过它
+PythonSmartBIClientTest
