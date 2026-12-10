@@ -243,3 +243,11 @@ describe('单位展示未受影响', () => {
     expect(countDisplayUnit(canonical)).toBe(expected);
   });
 });
+
+it('原料实盘和期初数量输入保留六位，成品盘点沿用两位', () => {
+  const source = readFileSync(resolve(VIEWS, 'warehouse/stocktakes/index.vue'), 'utf8');
+  const input = extractActualQtyInput(extractCountDialog(source));
+  expect(input).toContain(':precision="countIsFinishedGoods ? 2 : 6"');
+  expect(source).toMatch(/v-model="row\.quantity"[^>]*:precision="6"/);
+  expect(source).toContain("(res.data.inventoryScope || row.inventoryScope) === 'FINISHED_GOODS'");
+});

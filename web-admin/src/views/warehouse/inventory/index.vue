@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { localizedUnit } from '@/utils/localizedUnit';
 import { reservedHoldLabel, shouldShowReservedHold } from './reservedHold';
+import { addInventoryQuantities } from './inventoryQuantity';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
@@ -319,7 +320,7 @@ async function submitAdjust() {
   // out-of-range adjustments.
   const delta = Number(adjustForm.value.adjustQuantity) || 0;
   const current = Number(adjustForm.value.currentQuantity) || 0;
-  const newQuantity = current + delta;
+  const newQuantity = addInventoryQuantities(current, delta);
   if (newQuantity < 0) {
     ElMessage.warning(`调整后数量不能为负 (当前 ${current}, 调整 ${delta}, 结果 ${newQuantity})`);
     return;
@@ -591,7 +592,7 @@ function getStatusText(status: string) {
             <UInput v-model.number="adjustForm.currentQuantity" type="number" disabled class="w-full" />
           </UFormField>
           <UFormField label="调整数量" required>
-            <UInput v-model.number="adjustForm.adjustQuantity" type="number" step="1" class="w-full" data-testid="inventory-adjust-qty" />
+            <UInput v-model.number="adjustForm.adjustQuantity" type="number" step="0.000001" class="w-full" data-testid="inventory-adjust-qty" />
             <div class="form-tip">
               正数增加，负数减少 ·
               调整后数量:

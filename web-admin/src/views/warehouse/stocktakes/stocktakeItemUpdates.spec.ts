@@ -12,4 +12,9 @@ describe('buildStocktakeItemUpdates', () => {
       { itemId: 'positive', actualQty: 2.5, notes: '' },
     ]);
   });
+
+  it('submits all six decimal places', () => {
+    expect(buildStocktakeItemUpdates([{ id: 'raw', actualQty: 10.123456, notes: '' }]))
+      .toEqual([{ itemId: 'raw', actualQty: 10.123456, notes: '' }]);
+  });
 });

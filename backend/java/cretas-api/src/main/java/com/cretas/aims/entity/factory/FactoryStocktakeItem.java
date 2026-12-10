@@ -66,15 +66,15 @@ public class FactoryStocktakeItem extends BaseEntity {
     private String quantityUnit;
 
     /** 账面库存快照（发起时记录，不随 MaterialBatch 变动而更新）*/
-    @Column(name = "system_qty", nullable = false, precision = 12, scale = 4)
+    @Column(name = "system_qty", nullable = false, precision = 18, scale = 6)
     private BigDecimal systemQty;
 
     /** 仓管填写的实盘数量 */
-    @Column(name = "actual_qty", precision = 12, scale = 4)
+    @Column(name = "actual_qty", precision = 18, scale = 6)
     private BigDecimal actualQty;
 
     /** 差异数量 = actualQty - systemQty，应用层计算 */
-    @Column(name = "difference_qty", precision = 12, scale = 4)
+    @Column(name = "difference_qty", precision = 18, scale = 6)
     private BigDecimal differenceQty;
 
     @Enumerated(EnumType.STRING)
