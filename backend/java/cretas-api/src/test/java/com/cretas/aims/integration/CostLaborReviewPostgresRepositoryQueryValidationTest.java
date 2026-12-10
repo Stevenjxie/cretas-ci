@@ -52,6 +52,7 @@ import com.cretas.aims.repository.ProductionSettlementOutputLineRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.datacenter.OperationLogRepository;
 import com.cretas.aims.repository.finance.AccountingPeriodRepository;
+import com.cretas.aims.repository.outsource.OutsourceOrderLineRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.config.FactoryCostSettingsRepository;
 import com.cretas.aims.security.PriceMaskResolver;
@@ -186,7 +187,7 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
                     ProductionSettlementRepository.class, ProductionSettlementOutputLineRepository.class,
                     FinishedGoodsBatchRepository.class, OperationLogRepository.class, AccountingPeriodRepository.class,
                     CostLaborRateRuleRepository.class, FactoryRepository.class, WorkProcessRepository.class,
-                    UnitOfMeasurementRepository.class
+                    UnitOfMeasurementRepository.class, OutsourceOrderLineRepository.class
             }))
     @Import({CostLaborReviewService.class, CostLaborRateRuleService.class, CostLaborReviewExport.class, CostLaborImportService.class,
             CostLaborImportWorkbook.class, CostLaborImportToken.class, ProductionCostConsistency.class,

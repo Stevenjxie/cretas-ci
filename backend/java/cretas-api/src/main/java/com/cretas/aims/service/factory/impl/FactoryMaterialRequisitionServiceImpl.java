@@ -990,8 +990,9 @@ public class FactoryMaterialRequisitionServiceImpl implements FactoryMaterialReq
         //   把单子改成已取消, 料却悬在生产仓 (领料单没有乐观锁版本列, 后写覆盖前写)。
         FactoryMaterialRequisition mr = lockById(factoryId, id);
         assertStatus(mr, Status.PICKING);
+        // 与修改计划归属共用计划行锁，调拨必须读取锁内的最新合同。
         ProductionPlan plan = productionPlanRepository
-                .findByIdAndFactoryId(mr.getProductionPlanId(), factoryId)
+                .findByIdAndFactoryIdForUpdate(mr.getProductionPlanId(), factoryId)
                 .orElseThrow(() -> new BusinessException(409, "领料调拨失败: 关联生产计划不存在或不属于当前工厂")
                         .withCode("PRODUCTION_REQUISITION_PLAN_NOT_FOUND")
                         .withHint("请刷新领料单并核对关联生产计划")
