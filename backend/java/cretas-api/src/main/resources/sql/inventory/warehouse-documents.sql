@@ -20,8 +20,22 @@ WITH documents(document_id, document_number, document_type, direction, warehouse
         (t.target_factory_id, t.target_warehouse_id, t.received_at, i.received_quantity, 'IN')
     ) AS side(factory_id, warehouse_id, occurred_at, quantity, direction)
     WHERE side.factory_id = :factoryId AND t.deleted_at IS NULL AND side.occurred_at IS NOT NULL
+        AND (side.direction = 'OUT' OR NOT EXISTS (
+            SELECT 1 FROM warehouse_transfer_movements m
+            WHERE m.factory_id = :factoryId AND m.transfer_id = t.id AND m.kind = 'RECEIPT'
+                AND m.deleted_at IS NULL
+        ))
     GROUP BY t.id, t.transfer_number, side.direction, side.warehouse_id, t.status,
              CAST(side.occurred_at AS date), i.unit, t.total_amount
+
+    UNION ALL
+    SELECT t.id, t.transfer_number, 'TRANSFER', 'IN', t.target_warehouse_id, t.status,
+           CAST(m.created_at AS date), SUM(m.quantity), m.unit, NULL
+    FROM warehouse_transfer_movements m
+    JOIN internal_transfers t ON t.id = m.transfer_id AND t.target_factory_id = m.factory_id
+        AND t.deleted_at IS NULL
+    WHERE m.factory_id = :factoryId AND m.kind = 'RECEIPT' AND m.deleted_at IS NULL
+    GROUP BY t.id, t.transfer_number, t.target_warehouse_id, t.status, CAST(m.created_at AS date), m.unit
 
     UNION ALL
     SELECT s.id, s.stocktake_no, 'STOCKTAKE', CASE

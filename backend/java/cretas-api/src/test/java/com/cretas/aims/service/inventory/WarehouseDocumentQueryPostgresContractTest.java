@@ -24,7 +24,7 @@ class WarehouseDocumentQueryPostgresContractTest {
         CREATE TEMP TABLE internal_transfer_items (id bigint, transfer_id text, source_batch_id varchar(191),
             target_batch_id varchar(191), quantity numeric, received_quantity numeric, unit text, deleted_at timestamp);
         CREATE TEMP TABLE warehouse_transfer_movements (factory_id text, transfer_id text, transfer_item_id bigint,
-            kind text, source_batch_id varchar(191), deleted_at timestamp);
+            kind text, source_batch_id varchar(191), deleted_at timestamp, created_at timestamp, quantity numeric, unit text);
         CREATE TEMP TABLE finished_goods_inbound_ledger (id bigint, factory_id text, finished_goods_batch_id text,
             batch_number text, source_type text, source_ref_id text, quantity numeric, unit text,
             occurred_at timestamp, deleted_at timestamp);
@@ -95,8 +95,12 @@ class WarehouseDocumentQueryPostgresContractTest {
                     ('po','F1','PR-OLD','W1','CONFIRMED','2026-12-09',10,NULL);
                 INSERT INTO purchase_receive_items VALUES ('pr',4,'kg',NULL);
                 INSERT INTO internal_transfers VALUES
-                    ('tr','TR-1','CONFIRMED','F1','F1','W1','W2','2026-12-11','2026-12-11',12,NULL);
-                INSERT INTO internal_transfer_items VALUES (1,'tr',NULL,NULL,5,4,'盒',NULL);
+                    ('tr','TR-1','CONFIRMED','F1','F1','W1','W2','2026-12-11','2026-12-11',12,NULL),
+                    ('partial','TR-PART','SHIPPED','F1','F1','W1','W2','2026-12-09',NULL,10,NULL);
+                INSERT INTO internal_transfer_items VALUES (1,'tr',NULL,NULL,5,4,'盒',NULL),
+                    (2,'partial',NULL,NULL,6,2,'kg',NULL);
+                INSERT INTO warehouse_transfer_movements VALUES
+                    ('F1','partial',2,'RECEIPT',NULL,NULL,'2026-12-10',2,'kg');
                 INSERT INTO factory_stocktakes VALUES ('st','F1','ST-1','W1','APPLIED','2026-12-11','2026-12-10',NULL);
                 INSERT INTO factory_stocktake_items VALUES ('st',1,'kg',NULL),('st',-2,'盒',NULL);
                 INSERT INTO material_batches VALUES ('m','F1','W1','kg');
@@ -131,6 +135,12 @@ class WarehouseDocumentQueryPostgresContractTest {
             assertThat(first.hasNext()).isTrue();
             var second = fixture.query.documents("F1", "W1", date(11), date(11), 1, 2, true, true);
             assertThat(second.rows()).isEqualTo(priced.rows().subList(2, 4));
+            var partial = fixture.query.documents("F1", "W2", date(10), date(10), 0, 50, false, false);
+            assertThat(partial.rows()).singleElement().satisfies(row -> {
+                assertThat(row.documentNumber()).isEqualTo("TR-PART");
+                assertThat(row.direction()).isEqualTo("IN");
+                assertThat(row.quantity()).isEqualByComparingTo("2");
+            });
         }
     }
 
