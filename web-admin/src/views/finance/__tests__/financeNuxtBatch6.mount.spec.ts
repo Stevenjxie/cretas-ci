@@ -271,6 +271,25 @@ describe('inventory-ledger 进销存台账', () => {
     expect(w.findAll('[data-testid="ledger-masked"]').length).toBe(3); // 入库金额 / 调整金额 / 移动均价 为 null
     expect(cells).toContain('—');
   });
+  it('shows incomplete history and clears prior ledger rows', async () => {
+    let calls = 0;
+    mocks.get.mockImplementation(async (url: string) => {
+      if (!url.endsWith('/inventory/ledger')) return { success: true, data: [] };
+      if (++calls === 1) return { success: true, data: { startDate: '2026-11-01', endDate: '2026-11-17', lines } };
+      throw new Error('该期间存在无法可靠重建的历史调拨，台账结果不完整');
+    });
+    const w = mount(LedgerPage, { global: { stubs } });
+    await flushPromises();
+    await w.get('[data-testid="ledger-start"]').setValue('2026-11-01');
+    await w.get('[data-testid="ledger-end"]').setValue('2026-11-17');
+    await w.get('[data-testid="ledger-query"]').trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('牛肉');
+    await w.get('[data-testid="ledger-query"]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="ledger-error"]').text()).toContain('台账结果不完整');
+    expect(w.findAll('tbody td').map(cell => cell.text())).not.toContain('牛肉');
+  });
 });
 
 describe('gross-margin-redline', () => {

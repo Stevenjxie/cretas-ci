@@ -695,9 +695,9 @@ onMounted(async () => {
             <UInput
               v-model.number="createForm.wastageQty"
               type="number"
-              :min="0.001"
+              :min="0.000001"
               :max="selectedWastageMax ?? undefined"
-              step="0.001"
+              step="0.000001"
               placeholder="数量"
               class="w-48"
               data-testid="wastage-qty"
