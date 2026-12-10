@@ -521,20 +521,27 @@ public class SmartBIServiceImpl implements SmartBIService {
             data = shipmentProfit ? shippedGrossProfitChatQuery.load(factoryId, start, end)
                     : executeIntent(factoryId, intentResult);
         }
+        boolean hasData = hasQueryData(data);
 
         // 6. 生成响应文本
         // FIX BUG #5 (Apr 15 2026): try LLM-summarized analysis first; fall back to template only if LLM fails
         String responseText = goldNotice;
         if (responseText == null) {
-            responseText = shipmentProfit ? shippedGrossProfitChatQuery.answer((ShippedGrossProfitDTO) data)
-                    : generateLLMResponseText(factoryId, request.getEffectiveQuery(), intentResult, data);
+            if (shipmentProfit) {
+                // The shipment reader uses null to represent denied access.
+                responseText = shippedGrossProfitChatQuery.answer((ShippedGrossProfitDTO) data);
+            } else if (!hasData) {
+                responseText = ChatReadMessages.text("smartbi.emptyPeriod");
+            } else {
+                responseText = generateLLMResponseText(factoryId, request.getEffectiveQuery(), intentResult, data);
+            }
         }
         if (responseText == null || responseText.isBlank()) {
             responseText = generateResponseText(intentResult, data);
         }
 
         // 7. 生成图表配置
-        List<ChartConfig> charts = generateChartConfig(intentResult, data);
+        List<ChartConfig> charts = hasData ? generateChartConfig(intentResult, data) : List.of();
 
         // 8. 生成后续问题建议
         List<String> followUpQuestions = generateFollowUpQuestions(intentResult);
@@ -645,11 +652,13 @@ public class SmartBIServiceImpl implements SmartBIService {
                 // 如果 LLM 置信度更高，使用 LLM 结果
                 if (llmResult.getConfidence() > ruleResult.getConfidence()) {
                     IntentResult resolved = convertToSmartBIIntentResult(llmResult, query);
-                    if (resolved.getIntent() == SmartBIIntent.QUERY_PROFIT_ANALYSIS) {
+                    if (resolved.isValid()) {
                         resolved.setParameters(intentService.extractParameters(query, resolved.getIntent()));
                         resolved.setTimeRange(ruleResult.getTimeRange());
+                        resolved.setDimension(ruleResult.getDimension());
+                        resolved.setEntities(ruleResult.getEntities());
+                        return resolved;
                     }
-                    return resolved;
                 }
             }
         } catch (Exception e) {
@@ -711,6 +720,14 @@ public class SmartBIServiceImpl implements SmartBIService {
                     .intentCode(intent.getCode())
                     .intentName(intent.getName())
                     .intentCategory(intent.getCategory())
+                    .description(switch (intent) {
+                        case QUERY_SALES_OVERVIEW -> "查询指定期间全厂的销售总况，包括总营收和账单数，按全厂汇总。";
+                        case QUERY_SALES_RANKING -> "查询指定期间按销售员排序的销售业绩、名次或前几名。"
+                                + "日期区间是查询范围，查询全厂销售汇总用销售概览。";
+                        case QUERY_DEPARTMENT_PERFORMANCE -> "查询明确点名的部门或团队的业绩，或要求按部门分组比较业绩。"
+                                + "仅指定期间和销售主题时请选择全厂销售概览。";
+                        default -> null;
+                    })
                     .build();
             configs.add(config);
         }
@@ -1551,6 +1568,26 @@ public class SmartBIServiceImpl implements SmartBIService {
         return null;
     }
 
+    private static boolean hasQueryData(Object data) {
+        return switch (data) {
+            case null -> false;
+            case ChartConfig chart -> hasQueryData(chart.getData());
+            case DashboardResponse dashboard -> hasQueryData(dashboard.getKpiCards())
+                    || hasQueryData(dashboard.getCharts()) || hasQueryData(dashboard.getRankings());
+            case ForecastResult forecast -> hasQueryData(forecast.getForecastPoints());
+            case Map<?, ?> map -> {
+                if (map.containsKey("drillPath")) {
+                    yield hasQueryData(map.get("data")) || hasQueryData(map.get("chart"));
+                }
+                // Comparison labels describe the requested periods without supplying query results.
+                yield map.values().stream().filter(value -> !(value instanceof CharSequence))
+                        .anyMatch(SmartBIServiceImpl::hasQueryData);
+            }
+            case Collection<?> rows -> rows.stream().anyMatch(Objects::nonNull);
+            default -> true;
+        };
+    }
+
     /**
      * 生成响应文本
      */
@@ -1562,6 +1599,18 @@ public class SmartBIServiceImpl implements SmartBIService {
         // 根据意图类型生成不同的响应文本
         switch (intent) {
             case QUERY_SALES_OVERVIEW:
+                if (data instanceof DashboardResponse dashboard && dashboard.getKpiCards() != null) {
+                    String figures = dashboard.getKpiCards().stream()
+                            .filter(Objects::nonNull)
+                            .filter(card -> card.getRawValue() != null && card.getValue() != null
+                                    && card.getUnit() != null && card.getTitle() != null)
+                            .map(card -> card.getTitle() + " " + card.getValue()
+                                    + (card.getValue().endsWith(card.getUnit()) ? "" : card.getUnit()))
+                            .collect(Collectors.joining("，"));
+                    if (!figures.isEmpty()) {
+                        return String.format("%s的销售概览：%s。", periodDesc, figures);
+                    }
+                }
                 return String.format("以下是%s的销售概览数据：", periodDesc);
 
             case QUERY_SALES_RANKING:
