@@ -226,4 +226,5 @@ StreamFlywheelConfirmPostgresContractTest
 VoucherSalesApprovalGatePostgresContractTest
 ArPostingConcurrentCustomerPostgresContractTest
 PurchaseRequisitionResubmitConcurrencyPostgresContractTest
+# B188/B659: order locks, ownership snapshot write/readback and output guard.
 PlanCopyUpdateSalesOrderLockPostgresContractTest
