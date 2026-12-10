@@ -136,8 +136,8 @@ class PlatformCustomerDashboardGoldContractTest {
 
     @ParameterizedTest
     @ValueSource(strings = {YEAR, CUSTOM})
-    void verifiedPlatformViewGetsExactGoldRevenue(String path) throws Exception {
-        var token = jwt.generatePlatformFactoryViewToken(USER_ID, "fixture", PlatformRole.super_admin.name(), FACTORY);
+    void signedPlatformActorGetsExactGoldRevenue(String path) throws Exception {
+        var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
         assertAmounts(readDashboard(path, token), true);
     }
 
@@ -156,7 +156,7 @@ class PlatformCustomerDashboardGoldContractTest {
 
     @Test
     void compositeDoesNotReuseTheMaskedCacheOrExposeAmountsOnThePeriodExecutiveRoute() throws Exception {
-        var token = jwt.generatePlatformFactoryViewToken(USER_ID, "fixture", PlatformRole.super_admin.name(), FACTORY);
+        var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
         var periodExecutive = "/dashboard/executive?period=year";
         assertThat(card(readDashboard(periodExecutive, token), "total_revenue").path("rawValue").isNull()).isTrue();
         assertThat(cacheRows).containsKey("dashboard:year:platform:super_admin:gold-primary");
