@@ -14,10 +14,10 @@
  *
  * Endpoints:
  *   GET /api/mobile/{factoryId}/inventory/ledger
- *     params: startDate, endDate, materialTypeId?
+ *     params: startDate, endDate, materialTypeId?, warehouseId?
  *     returns: { data: { factoryId, startDate, endDate, lines: InventoryLedgerLineDTO[] } }
  *   GET /api/mobile/{factoryId}/inventory/ledger/export
- *     params: startDate, endDate, materialTypeId?
+ *     params: startDate, endDate, materialTypeId?, warehouseId?
  *     returns: xlsx attachment (进销存台账, 金额列对非财务角色脱敏)
  */
 import { ref, computed, onMounted } from 'vue';
@@ -46,6 +46,16 @@ interface InventoryLedgerLineDTO {
   transferOutQty: number | null;
   adjustQty: number | null;
   closingQty: number | null;
+  sampleConsumptionQty?: number | null;
+  warehouseStock?: {
+    staleDays: number;
+    lastOutboundDate: string | null;
+    stale: boolean | null;
+    availableQty: number;
+    inTransitQty: number;
+    safetyStock: number | null;
+    suggestedRestockQty: number | null;
+  };
   // 金额 (@PriceSensitive — 仓管角色后端返 null)
   openingAmount: number | null;
   inboundAmount: number | null;
@@ -86,6 +96,26 @@ const endDate = ref('');
 const dateRange = computed<[string, string] | null>(() => (startDate.value && endDate.value ? [startDate.value, endDate.value] : null));
 const ALL_MATERIALS = '__ALL__';
 const materialTypeId = ref('');
+const ALL_WAREHOUSES = '__ALL_WAREHOUSES__';
+const warehouseId = ref(ALL_WAREHOUSES);
+const loadedWarehouse = ref<{ id: string; label: string }>();
+interface WarehouseOption { id: string; name: string; code: string }
+const warehouseItems = ref([{ value: ALL_WAREHOUSES, label: '全厂' }]);
+const warehouseLoadError = ref(false);
+
+async function loadWarehouseOptions() {
+  if (!factoryId.value) return;
+  try {
+    const res = await get<WarehouseOption[]>(`/${factoryId.value}/factory/warehouses`, { _silent: true } as never);
+    if (!res.success || !Array.isArray(res.data)) throw new Error('仓库选项加载失败');
+    warehouseItems.value = [
+      { value: ALL_WAREHOUSES, label: '全厂' },
+      ...res.data.map(({ id, name, code }) => ({ value: id, label: `${name}（${code}）` })),
+    ];
+  } catch {
+    warehouseLoadError.value = true;
+  }
+}
 interface MaterialOption { id: string; name?: string | null; code?: string | null }
 const materialOptions = ref<MaterialOption[]>([]);
 const materialItems = computed(() => [
@@ -124,8 +154,8 @@ const periodLabel = computed(() => {
 // Helpers
 // ============================================================
 // 数量/金额: null = 没有值 → 「—」, 不当 0 显示; 真实的 0 仍显示 0。
-function fmtQty(v: number | null): string {
-  return maskedAmount(v, 6);
+function fmtQty(v: number | null | undefined): string {
+  return maskedAmount(v ?? null, 6);
 }
 
 function fmtAmt(v: number | null): string {
@@ -144,6 +174,13 @@ const PRICE_TIP = '需要财务权限查看单价';
 // ============================================================
 // Data load
 // ============================================================
+function ledgerParams(startDate: string, endDate: string) {
+  const params: Record<string, string> = { startDate, endDate };
+  if (materialTypeId.value && materialTypeId.value !== ALL_MATERIALS) params.materialTypeId = materialTypeId.value;
+  if (warehouseId.value !== ALL_WAREHOUSES) params.warehouseId = warehouseId.value;
+  return params;
+}
+
 async function loadData() {
   if (!canQuery.value) {
     ElMessage({ message: '请先选择日期范围', type: 'warning', duration: 3000 });
@@ -155,14 +192,17 @@ async function loadData() {
   ledgerError.value = '';
   try {
     const [startDate, endDate] = dateRange.value!;
-    const params: Record<string, string> = { startDate, endDate };
-    if (materialTypeId.value && materialTypeId.value !== ALL_MATERIALS) params.materialTypeId = materialTypeId.value;
+    const params = ledgerParams(startDate, endDate);
+    const selectedWarehouse = params.warehouseId
+      ? warehouseItems.value.find((entry) => entry.value === params.warehouseId)
+      : undefined;
 
     const res = await get<InventoryLedgerDTO>(
       `/${factoryId.value}/inventory/ledger`,
       { params }
     );
     if (res.success && res.data) {
+      loadedWarehouse.value = selectedWarehouse && { id: selectedWarehouse.value, label: selectedWarehouse.label };
       tableData.value = res.data.lines ?? [];
       ledgerPeriod.value = {
         startDate: res.data.startDate,
@@ -172,6 +212,7 @@ async function loadData() {
   } catch (error: unknown) {
     tableData.value = [];
     ledgerPeriod.value = { startDate: '', endDate: '' };
+    loadedWarehouse.value = undefined;
     ledgerError.value = error instanceof Error ? error.message : '';
   } finally {
     loading.value = false;
@@ -191,11 +232,7 @@ async function handleExport() {
   exportLoading.value = true;
   try {
     const [startDate, endDate] = dateRange.value!;
-    const params: Record<string, string> = {
-      startDate,
-      endDate,
-    };
-    if (materialTypeId.value && materialTypeId.value !== ALL_MATERIALS) params.materialTypeId = materialTypeId.value;
+    const params = ledgerParams(startDate, endDate);
 
     // _keepResponse: true 必须 — 否则响应拦截器把 blob 解成 {success,data,message} 信封,
     // response.headers 会是 undefined(信封没有 headers 字段), 下面读 content-disposition
@@ -232,6 +269,8 @@ function handleReset() {
   startDate.value = '';
   endDate.value = '';
   materialTypeId.value = '';
+  warehouseId.value = ALL_WAREHOUSES;
+  loadedWarehouse.value = undefined;
   tableData.value = [];
   ledgerError.value = '';
   ledgerPeriod.value = { startDate: '', endDate: '' };
@@ -240,12 +279,13 @@ function handleReset() {
 onMounted(() => {
   // 默认不自动查询，需用户选日期后手动触发（防呆 Rule 1）; 只预载物料下拉
   void loadMaterialOptions();
+  void loadWarehouseOptions();
 });
 
-const QTY_KEYS = ['openingQty', 'inboundQty', 'outboundProductionQty', 'outboundSalesQty', 'transferInQty', 'transferOutQty', 'adjustQty', 'closingQty'] as const;
+const QTY_KEYS = ['openingQty', 'inboundQty', 'outboundProductionQty', 'outboundSalesQty', 'transferInQty', 'transferOutQty', 'adjustQty', 'sampleConsumptionQty', 'closingQty'] as const;
 const AMT_KEYS = ['openingAmount', 'inboundAmount', 'outboundAmount', 'adjustAmount', 'closingAmount'] as const;
 const R = { th: 'text-right', td: 'text-right' };
-const columns: CsTableColumn<InventoryLedgerLineDTO>[] = [
+const baseColumns: CsTableColumn<InventoryLedgerLineDTO>[] = [
   { id: 'materialCode', header: '物料代码', meta: { class: { th: 'sticky left-0 z-10 min-w-[110px]', td: 'sticky left-0 z-10 bg-[var(--cs-surface)] min-w-[110px]' } } },
   { id: 'materialName', header: '物料名称', meta: { class: { th: 'sticky left-[110px] z-10 min-w-[140px]', td: 'sticky left-[110px] z-10 bg-[var(--cs-surface)] min-w-[140px]' } } },
   { accessorKey: 'unit', header: '单位' },
@@ -264,6 +304,19 @@ const columns: CsTableColumn<InventoryLedgerLineDTO>[] = [
   { id: 'closingAmount', header: '期末金额', meta: { class: R } },
   { id: 'movingAvgUnitPrice', header: '移动均价', meta: { class: R } },
 ];
+const columns = computed<CsTableColumn<InventoryLedgerLineDTO>[]>(() => {
+  if (!loadedWarehouse.value) return baseColumns;
+  const scoped = [...baseColumns];
+  if (tableData.value.some((row) => row.sampleConsumptionQty != null)) {
+    scoped.splice(scoped.findIndex((column) => column.id === 'closingQty'), 0,
+      { id: 'sampleConsumptionQty', header: '抽样消耗', meta: { class: R } });
+  }
+  return [...scoped,
+    { id: 'stale', header: '呆滞' },
+    { id: 'restock', header: '补货建议', meta: { class: R } },
+  ];
+});
+const staleDays = computed(() => tableData.value.find((row) => row.warehouseStock)?.warehouseStock?.staleDays);
 </script>
 
 <template>
@@ -272,6 +325,7 @@ const columns: CsTableColumn<InventoryLedgerLineDTO>[] = [
       <header class="cs-card-head">
         <h2>进销存台账</h2>
         <span v-if="periodLabel" class="period" data-testid="ledger-period">{{ periodLabel }}</span>
+        <span v-if="loadedWarehouse" class="muted" data-testid="ledger-loaded-warehouse">{{ loadedWarehouse.label }}</span>
       </header>
       <UAlert v-if="ledgerError" color="error" :title="ledgerError" data-testid="ledger-error" />
 
@@ -296,10 +350,21 @@ const columns: CsTableColumn<InventoryLedgerLineDTO>[] = [
             @update:model-value="materialTypeId = String($event ?? '')"
           />
         </UFormField>
+        <UFormField label="仓库" orientation="horizontal">
+          <USelectMenu v-model="warehouseId" value-key="value" :items="warehouseItems"
+            class="w-56" data-testid="ledger-warehouse" />
+        </UFormField>
         <UButton icon="i-lucide-search" :loading="loading" :disabled="!canQuery" data-testid="ledger-query" @click="loadData">查询</UButton>
         <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="handleReset">重置</UButton>
         <UButton color="success" icon="i-lucide-download" :loading="exportLoading" :disabled="!canQuery" data-testid="ledger-export" @click="handleExport">导出 Excel</UButton>
       </div>
+
+      <UAlert v-if="warehouseLoadError" color="warning" variant="soft" class="mx-5 mb-3"
+        title="仓库选项加载失败，仍可查询全厂台账" />
+      <p v-if="loadedWarehouse && staleDays !== undefined" class="muted mx-5 mb-3">
+        呆滞按当前库存判断。可用量大于 0 且最近有效出库距今至少 {{ staleDays }} 天时标记。
+        补货量为安全库存减可用量及已发往本仓的未收调拨量，结果大于 0 时才建议补货。
+      </p>
 
       <UAlert
         v-if="!canViewPrice && tableData.length > 0"
@@ -319,6 +384,21 @@ const columns: CsTableColumn<InventoryLedgerLineDTO>[] = [
             <!-- 遮蔽 (null) 只显示「—」+ 原生 title; 真实 0 金额显示 0.00。UTooltip 需全局 UApp, 暂用 title -->
             <span v-if="isMasked(row.original[k])" class="num masked" :title="AMT_TIP" data-testid="ledger-masked">{{ fmtAmt(row.original[k]) }}</span>
             <span v-else class="num" :class="{ 'text-danger': k === 'adjustAmount' && (row.original.adjustAmount ?? 0) < 0 }">{{ fmtAmt(row.original[k]) }}</span>
+          </template>
+          <template #stale-cell="{ row }">
+            <span :title="row.original.warehouseStock?.lastOutboundDate ?? undefined">
+              {{ row.original.warehouseStock?.stale === true ? '呆滞'
+                : row.original.warehouseStock?.stale === false ? '—' : '无有效出库记录' }}
+            </span>
+          </template>
+          <template #restock-cell="{ row }">
+            <template v-if="row.original.warehouseStock">
+              <span v-if="row.original.warehouseStock.safetyStock == null">未配置安全库存</span>
+              <span v-else-if="(row.original.warehouseStock.suggestedRestockQty ?? 0) > 0" class="num">
+                {{ fmtQty(row.original.warehouseStock.suggestedRestockQty) }}
+              </span>
+              <span v-else>无需补货</span>
+            </template>
           </template>
           <template #movingAvgUnitPrice-cell="{ row }">
             <span v-if="isMasked(row.original.movingAvgUnitPrice)" class="num masked" :title="PRICE_TIP" data-testid="ledger-masked">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
