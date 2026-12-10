@@ -8,6 +8,7 @@ import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.foodsafety.HaccpMonitoringRecordRepository;
 import com.cretas.aims.service.quality.release.QcReleaseBlocker;
+import com.cretas.aims.util.SqlLikeEscaper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -32,11 +33,18 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class CcpOpenDeviationLookup implements QcReleaseBlocker {
 
-    /** 逐道录入常驻半成品锚 {@code WipInventoryService#clerkSemiAnchor}: CLK-SEMI-<计划前8位>-<产品前8位>。 */
+    /** 逐道录入常驻半成品锚的前缀。 */
     static final String CLERK_SEMI_ANCHOR_PREFIX = "CLK-SEMI-";
 
     private final HaccpMonitoringRecordRepository recordRepo;
     private final ProductionBatchRepository productionBatchRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.ProductionPlanRepository planRepo;
+
+    public void setPlanRepo(com.cretas.aims.repository.ProductionPlanRepository repo) {
+        this.planRepo = repo;
+    }
 
     /** 反查半成品行的入账批次 (审查高 3)。required=false: 只用到出货判据的单测可不注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -130,8 +138,15 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
                 }
             }
         }
-        return countCovering(factoryId, candidates(factoryId, nos, planIds, true),
-                semi.getProcessOrder(), pbIds, nos);
+        var deviations = candidates(factoryId, nos, planIds, true);
+        String anchor = semi.getIntermediateBatchNo();
+        if (anchor != null && anchor.startsWith(CLERK_SEMI_ANCHOR_PREFIX)
+                && !anchor.startsWith(CLERK_SEMI_ANCHOR_PREFIX + "00000000-")
+                && !com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, anchor).resolved()) {
+            // 归属不明时不能用某一候选计划的工序推断排除其他计划；全部偏离关闭后才能放行。
+            return deviations.size();
+        }
+        return countCovering(factoryId, deviations, semi.getProcessOrder(), pbIds, nos);
     }
 
     @Override
@@ -204,7 +219,7 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
     }
 
     /**
-     * 候选未处理偏离 (按记录 id 去重): 批号命中 ∪ 计划命中 ∪ (withAnchors) 锚号 CLK-SEMI-<计划前8位>-… 按计划 id 前缀。
+     * 候选未处理偏离按记录 id 去重；归属不明时合并查询同厂可能的计划。
      */
     private java.util.List<HaccpMonitoringRecord> candidates(String factoryId, Set<String> nos,
                                                              Collection<String> planIds, boolean withAnchors) {
@@ -219,11 +234,33 @@ public class CcpOpenDeviationLookup implements QcReleaseBlocker {
         }
         if (withAnchors) {
             for (String no : nos) {
-                String prefix = planPrefixOfAnchor(no);
-                if (prefix != null) {
-                    // 第三轮审查 L-1: 前缀里的 % _ 先转义 (查询带 ESCAPE)
-                    add.accept(recordRepo.findOpenDeviationsByPlanIdPrefix(factoryId,
-                            com.cretas.aims.util.SqlLikeEscaper.escape(prefix)));
+                if (no.startsWith(CLERK_SEMI_ANCHOR_PREFIX)
+                        && !no.startsWith(CLERK_SEMI_ANCHOR_PREFIX + "00000000-")) {
+                    if (planRepo == null) {
+                        throw new IllegalStateException("ProductionPlanRepository is required to resolve a clerk anchor");
+                    }
+                    var owner = com.cretas.aims.service.wip.ClerkSemiAnchors.owner(planRepo, factoryId, no);
+                    Set<String> candidateIds = new LinkedHashSet<>();
+                    if (owner.resolved()) {
+                        candidateIds.add(owner.planId());
+                    } else {
+                        // 多扣时保守查同厂所有可能的在册及软删计划，不按猜测的单一归属放行。
+                        String prefix = planPrefixOfAnchor(no);
+                        if (prefix != null) {
+                            String candidatePrefix = prefix.substring(0, Math.min(prefix.length(), 8));
+                            planRepo.findByFactoryIdAndIdStartingWith(factoryId, candidatePrefix).stream()
+                                    .map(com.cretas.aims.entity.ProductionPlan::getId)
+                                    .filter(java.util.Objects::nonNull).forEach(candidateIds::add);
+                            candidateIds.addAll(planRepo.findDeletedIdsByFactoryAndLiteralPrefix(factoryId, candidatePrefix));
+                        }
+                        if (candidateIds.isEmpty()) {
+                            if (prefix != null) {
+                                add.accept(recordRepo.findOpenDeviationsByPlanIdPrefix(factoryId, SqlLikeEscaper.escape(prefix)));
+                            }
+                            continue;
+                        }
+                    }
+                    add.accept(recordRepo.findOpenDeviationsByPlanIds(factoryId, candidateIds));
                 }
             }
         }

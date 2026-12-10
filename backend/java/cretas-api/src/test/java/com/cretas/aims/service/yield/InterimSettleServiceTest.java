@@ -85,7 +85,7 @@ import static org.mockito.Mockito.when;
 class InterimSettleServiceTest {
 
     private static final String FACTORY = "F006";
-    private static final String PLAN_ID = "PLAN1";
+    private static final String PLAN_ID = "PLAN1234-long-plan";
     private static final String PRODUCT_TYPE = "PT1";
 
     @Mock private ProductionPlanRepository planRepository;
@@ -281,6 +281,29 @@ class InterimSettleServiceTest {
         assertThat(r3.getInterimSettledAt()).isNotNull();
 
         // ───────────────── 小结2 ─────────────────
+        // 真实小结入口: 新锚仅 1、旧锚有归属不明余额时不能按 60 记账并静默截断。
+        var anchorRepo = org.mockito.Mockito.mock(com.cretas.aims.repository.SemiFinishedInventoryRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sfiAnchorRepository", anchorRepo);
+        String currentAnchor = com.cretas.aims.service.wip.ClerkSemiAnchors.current(PLAN_ID, PRODUCT_TYPE);
+        String legacyAnchor = com.cretas.aims.service.wip.ClerkSemiAnchors.legacy(PLAN_ID, PRODUCT_TYPE);
+        var currentStock = org.mockito.Mockito.mock(com.cretas.aims.entity.SemiFinishedInventory.class);
+        var legacyStock = org.mockito.Mockito.mock(com.cretas.aims.entity.SemiFinishedInventory.class);
+        when(currentStock.computeBalance()).thenReturn(BigDecimal.ONE);
+        when(legacyStock.computeBalance()).thenReturn(new BigDecimal("100"));
+        when(anchorRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, currentAnchor))
+                .thenReturn(Optional.of(currentStock));
+        when(anchorRepo.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, currentAnchor))
+                .thenReturn(Optional.of(currentStock));
+        when(anchorRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, legacyAnchor))
+                .thenReturn(Optional.of(legacyStock));
+        var planA = new ProductionPlan(); planA.setId(PLAN_ID);
+        var planB = new ProductionPlan(); planB.setId("PLAN1234-other");
+        when(planRepository.findByFactoryIdAndIdStartingWith(FACTORY, "PLAN1234")).thenReturn(List.of(planA, planB));
+        assertThatThrownBy(() -> service.interimSettle(FACTORY, PLAN_ID, 7L))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+        verify(wipInventoryService, never()).consumeClerkSemi(any(), any(), any());
+        assertThat(savedSettlements).hasSize(1);
+        when(currentStock.computeBalance()).thenReturn(new BigDecimal("60"));
         Map<String, Object> s2 = service.interimSettle(FACTORY, PLAN_ID, 7L);
 
         assertThat(s2.get("sessionSeq")).isEqualTo(2);
