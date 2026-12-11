@@ -783,8 +783,15 @@ def apply_to_datasets(datasets: Iterable[Any], start: date, end: date) -> tuple[
             continue
         days = pd.to_datetime(frame["日期"], errors="coerce").dt.date
         cut = frame.loc[days.notna() & (days >= start) & (days <= end)].copy()
-        records += len(cut)
-        kept.append(dataclasses.replace(dataset, frame=cut))
+        # Quantity lines are the same facts on a wider order basis: they take the same window,
+        # or a view built from them would report the whole month for a day-level period.
+        lines = getattr(dataset, "quantity_lines", None)
+        if lines is not None:
+            line_days = (pd.to_datetime(lines["日期"], errors="coerce").dt.date
+                         if "日期" in lines.columns else pd.Series(pd.NaT, index=lines.index))
+            lines = lines.loc[line_days.notna() & (line_days >= start) & (line_days <= end)].copy()
+        records += len(cut) if lines is None else max(len(cut), len(lines))
+        kept.append(dataclasses.replace(dataset, frame=cut, quantity_lines=lines))
     return kept, excluded, records
 
 

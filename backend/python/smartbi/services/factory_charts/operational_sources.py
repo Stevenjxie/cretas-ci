@@ -379,6 +379,28 @@ def _strip_money(frame: pd.DataFrame) -> pd.DataFrame:
                                "销售金额", "销售目标", "部门成本"], errors="ignore")
 
 
+_SALES_QUANTITY_COLUMNS = ("日期", "订单ID", _SALES_LINE_ID, "产品ID", "产品", "单位", "数量")
+
+
+def sales_sku_frame(rows: Iterable[dict[str, Any]], can_price: bool
+                    ) -> tuple[pd.DataFrame, pd.DataFrame | None, list[dict[str, Any]], str]:
+    """Shape the sales-sku frame and its quantity lines for one price tier.
+
+    Reconciliation only qualifies amounts. The priced tier therefore also
+    returns every order line's quantity facts (no price column), so quantity
+    views cover the same orders with and without price access. The lines go
+    on ``Dataset.quantity_lines``, never on ``frame.attrs``: pandas deep-copies
+    attrs on every operation.
+    """
+    raw = [dict(row) for row in rows]
+    if not can_price:
+        return _strip_money(pd.DataFrame(raw)), None, [], ""
+    reconciled, gaps = reconcile_sales_rows(raw)
+    lines = pd.DataFrame([{column: row.get(column) for column in _SALES_QUANTITY_COLUMNS} for row in raw],
+                         columns=list(_SALES_QUANTITY_COLUMNS))
+    return pd.DataFrame(reconciled), lines, gaps, "CNY"
+
+
 async def load(factory_id: str, request: Any, can_price: bool):
     """Load authoritative operational datasets with explicit errors and gaps."""
     start, end = _dates(request)
@@ -423,12 +445,9 @@ async def load(factory_id: str, request: Any, can_price: bool):
             local_gaps: list[dict[str, Any]] = []
             currency = ""
             financial = False
-            if name == "sales-sku" and can_price:
-                reconciled, local_gaps = reconcile_sales_rows([dict(row) for row in rows])
-                frame = pd.DataFrame(reconciled)
-                currency = "CNY"
-            elif name == "sales-sku":
-                frame = _strip_money(frame)
+            quantity_lines = None
+            if name == "sales-sku":
+                frame, quantity_lines, local_gaps, currency = sales_sku_frame(raw_rows[name], can_price)
             elif name == "department":
                 if can_price:
                     frame = frame.rename(columns={
@@ -451,7 +470,8 @@ async def load(factory_id: str, request: Any, can_price: bool):
                 frame = frame.loc[frame["状态"].eq("AVAILABLE")]
             if not emit_dataset:
                 return None, None, local_gaps
-            return Dataset(frame, name + " · " + title, financial=financial, currency=currency), None, local_gaps
+            return Dataset(frame, name + " · " + title, financial=financial, currency=currency,
+                           quantity_lines=quantity_lines), None, local_gaps
         except Exception:
             return None, {"source": name, "message": "来源读取失败，请重试或联系管理员核对数据服务"}, []
 
