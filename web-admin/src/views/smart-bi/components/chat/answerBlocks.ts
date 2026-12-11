@@ -54,6 +54,11 @@ export function tableChartView(table: AnswerTable, chart?: ChartConfig): 'both' 
   if (isTimeSeries(chart, table)) {
     return table.rowCount <= SHORT_TIME_SERIES_LIMIT ? 'both' : 'chart';
   }
+  const shareColumn = table.columns.findIndex(column => column.kind === 'percent');
+  if (shareColumn >= 0 && table.rows.slice(0, table.previewRows).some(row => {
+    const cell = row[shareColumn];
+    return cell && typeof cell === 'object' && Number.isFinite(cell.value);
+  })) return 'both';
   return table.initialView;
 }
 

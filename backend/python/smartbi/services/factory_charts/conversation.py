@@ -39,7 +39,7 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v6"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v7"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -313,7 +313,8 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
                 logger.warning("Invalid factory chart selection was bypassed but could not be evicted")
         selected, mode = await _plan_once(question, catalog, prior_turns, factory_id,
                                           authorized_subjects, authorized_recommendations, background, limit, audit,
-                                          period_context)
+                                          period_context,
+                                          isinstance(data_version, Mapping) and data_version.get("source") == "business")
         audit.update({"promptVersion": PLANNER_PROMPT_VERSION, "modelVersion": PLANNER_MODEL_VERSION,
                       "questionHash": question_hash})
         if audit["shortlistSize"] is not None:
@@ -335,6 +336,18 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
             locale, f"当前数据无法按「{condition}」筛选，无法给出该范围的结果。",
             f"The available data cannot be filtered by “{condition}”.",
             f"I dati disponibili non possono essere filtrati per «{condition}».",
+        )
+    if unsupported == "purchase_order_denied":
+        return localized_text(
+            locale, "当前账号没有按采购订单口径查询的权限。",
+            "Your account does not have permission to query on a purchase-order basis.",
+            "Il tuo account non è autorizzato a eseguire analisi basate sugli ordini di acquisto.",
+        )
+    if unsupported == "purchase_order":
+        return localized_text(
+            locale, "当前问数暂不支持按采购订单口径查询此指标。",
+            "This analysis does not currently support the requested metric on a purchase-order basis.",
+            "L’analisi non supporta ancora l’indicatore richiesto sulla base degli ordini di acquisto.",
         )
     if unsupported == "shipment":
         return localized_text(
@@ -358,7 +371,8 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
 
 
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
-                     authorized_recommendations, background, catalog_limit_value, audit, period_context=None):
+                     authorized_recommendations, background, catalog_limit_value, audit, period_context=None,
+                     business_source=False):
     """Plan with Rex by default, or with Aurora for designated background callers."""
     started = _planner_monotonic()
     if not catalog:
@@ -381,6 +395,11 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
         semantic = [item for item in semantic if item.get("familyId") in required_families]
     limit = max(len(required_families), catalog_limit_value)
     rule_catalog = semantic
+    objects = native_period.business_objects(question)
+    require_purchase_basis = (
+        business_source and period_context is None and "purchase" in objects
+        and "inbound" not in objects and not required_families
+    )
     semantic = shortlist(question, semantic, required_families, limit)
     audit.update({"shortlistSize": len(semantic), "effectiveLimit": limit})
     aliases = {str(item.get("id")): "chart_" + hashlib.sha256(str(item.get("id")).encode("utf-8")).hexdigest()[:16]
@@ -404,7 +423,16 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "发货量只用成品发货事实（sourceKey 为 finished-goods-shipment）；销量、订单量和销售金额不能代替发货量。"
                         '问当前在库数量的最小值时，选择相应的库存快照候选并返回"aggregation":"minimum"；'
                         "该字段只表示实际余额的最小值，库存不足或最低库存阈值属于其他口径。"
-                        "区分合计、分项对比、按期趋势和降序排序；只有同指标的对比或趋势不可用时，才可选该指标的合计。"
+                        "区分合计、分项对比、按期趋势和降序排序。指定分组、占比或时间粒度时必须匹配，不用合计降级。"
+                        "产品分组不是产品筛选。各产品占总产量用 production.product-share；"
+                        "按产品看产量随时间变化用 production.product-trend（月×产品），而非全厂单线或产品合计。"
+                        "本厂业务目录中的 purchase 及 purchase-batch-lineage 来源是确认收货或入库事实，"
+                        "不代表采购订单。未明确要求实收/入库口径的采购量、采购金额或采购单价，"
+                        "以及订购和到货的比较，都需要采购订单口径。"
+                        '缺少该口径时返回{"selected_ids":[],"unsupported":"purchase_order"}；'
+                        "不得选入库、客户销售或发货图表代答。明确要求实收时仍须核对所需原料、供应商和月份维度。"
+                        '当 purchaseBasisRequired 为 true，选图时明确返回 "purchaseBasis":"confirmed_receipts"，'
+                        "且只能选择符合所需维度的确认收货候选；缺维度返回 unsupported:metric。"
                         "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
                         "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
                         "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
@@ -426,6 +454,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 "question": question,
                 "history": _sanitized_history(history, aliases),
                 "catalog": provider_semantic,
+                **({"purchaseBasisRequired": True} if require_purchase_basis else {}),
                 **({"periodContext": period_context} if period_context is not None else {}),
             }, ensure_ascii=False)},
         ],
@@ -506,14 +535,14 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if period_context is not None:
                 fields.add("periods")
             else:
-                fields.add("aggregation")
+                fields.update({"aggregation", "purchaseBasis"})
             if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
             periods = parsed.get("periods", [])
             if "unsupported" in parsed or "unsupportedFilter" in parsed:
                 unsupported = parsed.get("unsupported", "filter")
-                if unsupported not in ("filter", "metric"):
+                if unsupported not in ("filter", "metric", "purchase_order"):
                     raise ValueError("planner unsupported result requires a valid reason")
                 # A refusal wins over stale selections returned in the same envelope.
                 decision = {"unsupported": unsupported}
@@ -521,6 +550,11 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 if unsupported == "filter" and isinstance(condition, str) and 0 < len(condition) <= 80 and condition in question:
                     decision["unsupportedFilter"] = condition
                 return [], 0, decision, periods
+            basis = parsed.get("purchaseBasis")
+            if basis is not None and basis != "confirmed_receipts":
+                raise ValueError("invalid purchase basis")
+            if require_purchase_basis and basis is None:
+                return [], 0, {"unsupported": "purchase_order"}, periods
             if not isinstance(selected_aliases, list) or not selected_aliases:
                 raise ValueError("planner selection count invalid")
 
@@ -530,6 +564,8 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 if not isinstance(alias, str) or alias not in provider_lookup:
                     raise ValueError("planner alias outside eligible catalogue")
                 item = provider_lookup[alias]
+                if basis == "confirmed_receipts" and item.get("sourceKey") not in {"purchase", "purchase-batch-lineage"}:
+                    return [], 0, {"unsupported": "metric"}, periods
                 family = str(item.get("familyId") or alias)
                 if family not in families:
                     families.add(family)
@@ -618,6 +654,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             mode["periods"] = periods
     except Exception as exc:
         logger.warning("Factory conversation AI planner failed (%s): %s", type(exc).__name__, exc)
+        if require_purchase_basis:
+            # The legacy selector cannot distinguish order facts from receipts.
+            return [], {"mode": "unavailable", "unsupported": "purchase_order"}
         selected = rule_selection(question, rule_catalog, required_families, MAX_SELECTED_CHARTS)
         if not selected:
             timed_out = isinstance(exc, asyncio.TimeoutError) or (
@@ -1110,6 +1149,10 @@ def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explic
     )
     if marker and not generic and not marker.group(1).startswith(generic_prefixes):
         token = marker.group(1)
+        # The possessive particle belongs to the product dimension, not the
+        # name slot. An explicit name after a separator still requires grounding.
+        if marker.group(0) == f"产品{token}" and token.startswith("的"):
+            return None, None
         base_matches = [(item_id, label) for item_id, label in entries
                         if label.split(" · ", 1)[0] == token or token in label.split(" · ", 1)[0]]
         if len(base_matches) > 1:

@@ -76,6 +76,8 @@ _TRUSTED_SOURCE_PREFIXES = frozenset({
 })
 _FAMILY_LABELS = {
     'production.output': '产量趋势', 'production.products': '产品产量',
+    'production.product-share': '按产品的产量占比（同单位总产量为分母）',
+    'production.product-trend': '各产品月度产量趋势（月×产品）',
     'production.quality': '生产良品率', 'production.yield': '生产出成率',
     'quality.pass': '检验合格率', 'quality.defect': '检验不良率',
     'quality.counts': '不良排名', 'sales.trend': '销售金额趋势',
@@ -521,6 +523,72 @@ def quantity_ratio_series(frame, cols, source, key, title, value_key, denominato
     return readings, gaps
 
 
+def _production_product_views(frame, cols, source):
+    """Aggregate the authorized completed-batch observations by SKU and unit."""
+    product, product_id = _product_columns(frame, 'production')
+    output, unit, day = (cols[key] for key in ('output', 'unit', 'date'))
+    if not (product and output and unit):
+        return []
+    data = pd.DataFrame({
+        'product': frame[product].astype('string').str.strip(),
+        'unit': frame[unit].astype('string').str.strip(),
+        'quantity': frame[output].map(number),
+    })
+    if data.isna().any().any() or data[['product', 'unit']].eq('').any().any():
+        return []
+    if product_id and product_id != product:
+        ids = frame[product_id].astype('string').str.strip().replace('', pd.NA)
+        if ids.isna().any():
+            return []
+        labels = data.assign(identity=ids).drop_duplicates('identity', keep='last').set_index('identity')['product']
+        duplicates = labels.duplicated(keep=False)
+        labels.loc[duplicates] += ' · ' + labels.index[duplicates]
+        data['product'] = ids.map(labels)
+    if day:
+        data['month'] = pd.to_datetime(frame[day], errors='coerce').dt.strftime('%Y-%m')
+
+    candidates = []
+    for quantity_unit, rows in data.groupby('unit'):
+        totals = rows.groupby('product')['quantity'].sum()
+        unit_note = f'按{quantity_unit}分组，不同数量单位分别统计'
+        if totals.sum() > 0:
+            points = [(name, M.ratio(quantity, totals.sum()).value) for name, quantity in totals.items()]
+            value = Series(f'production.product-share@{quantity_unit}', f'各产品产量占比（{quantity_unit}）',
+                           '生产', '%', points, source, 'nonadditive', quantity_places=2)
+            share = series_candidate(value, 'bar_horizontal')
+            share['kpis'] = [{'label': name, 'value': value.display(percent), 'unit': '%'}
+                             for name, percent in points]
+            share['findings']['limitations'] = [unit_note + '；分母为相同单位的所有产品产量']
+            candidates.append(share)
+        if 'month' not in rows or rows['month'].isna().any():
+            continue
+        monthly = rows.groupby(['month', 'product'])['quantity'].sum()
+        if len(monthly) > 100:
+            continue
+        months = pd.period_range(rows['month'].min(), rows['month'].max(), freq='M')
+        if len(months) > 100:
+            continue
+        months = months.astype(str).tolist()
+        points = [(f'{month} · {name}', quantity) for (month, name), quantity in monthly.items()]
+        value = Series(f'production.product-trend@{quantity_unit}', f'各产品月度产量趋势（{quantity_unit}）',
+                       '生产', quantity_unit, points, source, 'nonadditive')
+        trend = series_candidate(value, 'line')
+        option = trend['chart']['echartsOption']
+        option['xAxis']['data'] = months
+        option['legend'] = {'type': 'scroll'}
+        option['series'] = [
+            {'name': name, 'type': 'line', 'showSymbol': True, 'connectNulls': False,
+             'data': [monthly.get((month, name)) for month in months]}
+            for name in totals.index
+        ]
+        trend['findings']['limitations'] = [unit_note + '；没有记录的产品月份留空']
+        candidates.append(trend)
+    for candidate in candidates:
+        candidate['pointSummary'] = {'count': len(candidate['tableData']), 'order': 'listed'}
+        candidate.setdefault('engine', {})['sourceQuantityUnit'] = candidate['id'].split('@', 1)[1].split(':', 1)[0]
+    return candidates
+
+
 def factory_candidates(dataset, request, can_price):
     frame = dataset.frame.copy()
     cols = columns(frame)
@@ -604,6 +672,9 @@ def factory_candidates(dataset, request, can_price):
     add('production.output', '产量趋势', '生产', 'output', 'date', 'quantity', [('line', False), ('area', True)],
         metric_name='产量')
     add('production.products', '产品产量', '生产', 'output', 'product', 'quantity', [('bar_horizontal', False)])
+    if (dataset.source.startswith('production · ') and getattr(request, 'guided', False)
+            and not getattr(request, 'analysis_subject', None)):
+        eligible.extend(_production_product_views(frame, cols, dataset.source))
     # Unit grouping precedes rates, so kg and boxes never share a denominator.
     for value_key, denominator_key, key, title in [
         ('good', 'output', 'production.quality', '生产良品率'),

@@ -187,13 +187,14 @@ describe('summarizeRows', () => {
   });
 });
 
-describe('FixedBiSourcePage：本系统分支挂抽屉，黑湖看板分支不挂', () => {
-  it('native → 有按钮且拿到页面上下文；blacklake → 没有', async () => {
+describe('FixedBiSourcePage：本系统分支挂通用抽屉，黑湖看板分支不挂通用抽屉 (按钮由看板自己登记，见 blacklakePageAi.mount.spec)', () => {
+  it('native → 有按钮且拿到页面上下文；blacklake 且看板没登记 → 没有', async () => {
     const sourceState = ref<'pending' | 'blacklake' | 'native' | 'failed'>('native');
     vi.doMock('@/composables/useFixedBiSource', () => ({
       explicitNativeBiSource: Symbol('explicitNativeBiSource'),
       useFixedBiSource: () => ({ state: sourceState, overview: shallowRef(null), period: ref(['2026-11-01', '2026-11-26']), reload: vi.fn() }),
     }));
+    vi.doMock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canAccessSmartBI: () => true }) }));
     vi.doMock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }));
     vi.doMock('@/views/smart-bi/BlacklakeFixedBoard.vue', () => ({ default: { name: 'BlacklakeFixedBoard', render: () => h('div', { class: 'test-board' }) } }));
     const { default: SourcePage } = await import('@/views/smart-bi/FixedBiSourcePage.vue');
