@@ -1224,6 +1224,27 @@ class ReadTurnParameterEntryContractTest {
         verify(h.sales, never()).getSalesOrdersFiltered(anyString(), any(), any(), any(), anyInt(), anyInt());
     }
 
+    /**
+     * 2.6 段 (原话里说了相对时间) 也必须拒绝: 不许回落到按服务器时间算出的预处理范围去出数。
+     * 上面那条只走默认窗口; 这条走「上个月」, 守住 2.6 段 catch 的拒绝 (M6 变异: catch 改成回落 pq.getPrimaryTimeRange())。
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    @DisplayName("B609: 原话说了相对时间而工厂时区无效 → 明确拒绝, 不回落服务器时间范围出数")
+    void invalidFactoryTimezoneRefusesSaidRelativePeriodInsteadOfServerRange(Entry entry) throws Exception {
+        for (String invalidZone : List.of("Mars/Olympus", "UTC+25")) {
+            Harness h = new Harness(entry);
+            factoryClock(h, invalidZone, java.time.Instant.parse("2026-12-01T02:00:00Z"));
+            h.recognize("上个月产品销售排行", h.salesRanking);
+
+            IntentExecuteResponse response = h.say("上个月产品销售排行");
+
+            assertThat(response.getStatus()).as(invalidZone + ": " + response.getMessage()).isEqualTo("FAILED");
+            assertThat(response.getMessage()).as(invalidZone).isEqualTo(ToolDispatchService.FACTORY_ZONE_INVALID);
+            verify(h.ranking, never()).rank(anyString(), any(), any());
+        }
+    }
+
     private static void factoryClock(Harness h, String timezone, java.time.Instant instant) {
         var settings = new com.cretas.aims.entity.FactorySettings();
         settings.setTimezone(timezone);
