@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readExpandedSource } from '@/__tests__/helpers/i18nSource';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +16,7 @@ const API = resolve(HERE, '../../../../api/processProduction.ts');
  * taskAssignment.spec.ts 验证。
  */
 describe('工序指派入口 —— 接线契约', () => {
-  const view = readFileSync(DETAIL, 'utf8');
+  const view = readExpandedSource(DETAIL);
   const api = readFileSync(API, 'utf8');
 
   it('API 层使用现有单任务端点，并保留 clearAssignee 逃生门', () => {
@@ -25,7 +26,9 @@ describe('工序指派入口 —— 接线契约', () => {
   });
 
   it('批次详情提供勾选、全选与批量分配入口', () => {
-    expect(view).toContain('v-model="selectedTaskIds"');
+    // 迁到 CompatCheckbox 后不再支持数组 v-model + :value，等价性质：行勾选读 selectedTaskIds 且写回 selectedTaskIds
+    expect(view).toContain(':model-value="selectedTaskIds.includes(task.id)"');
+    expect(view).toMatch(/@update:model-value="[^"]*selectedTaskIds = /);
     expect(view).toContain('全选可分配工序');
     expect(view).toContain('分配操作员<span');
     expect(view).toContain('openAssignmentDialog');

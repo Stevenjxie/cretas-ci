@@ -9,11 +9,21 @@ from datetime import datetime, timezone
 def test_legacy_ask_defects_cover_all_stages():
     rows = [row for row in _rows() if row["report_date"].day <= 22]
     question = "上周不良数量有哪些"
+    # B130 / B130-R2: _metric is the keyword FALLBACK; answer() consults it only after the model gave no decision
+    # (test_blacklake_route_language_contract.py proves the model is asked first).
     assert _metric(question) == "production"
     answer = _production_answer(rows, question, lambda zh, en, it: zh)
     assert "砍排修油 523 KG" in answer
     assert "其余 2 道工序为 0" in answer
     assert "成品入库 0" not in answer
+
+
+def test_legacy_ask_states_zero_defects_for_all_reported_stages():
+    rows = [{**row, "defect_qty": 0} for row in _rows()]
+    question = "上周不良有哪些"
+    answer = _production_answer(rows, question, lambda zh, en, it: zh)
+    assert answer == "有报工记录的 3 道工序均未记录到不良。"
+    assert _production_answer([], question, lambda zh, en, it: zh) is None
 
 
 def test_explicit_finished_scope_is_retained():

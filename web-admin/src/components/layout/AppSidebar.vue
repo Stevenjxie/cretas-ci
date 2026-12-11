@@ -49,9 +49,11 @@ const menuProfile = ref<'wholesale' | undefined>();
 // 当前用户角色
 const roleCode = computed(() => authStore.currentRole);
 // 工作区卡：当前工厂编号 + 业态（品牌块已经显示品牌名，这里不重复）
-const WORKSPACE_TYPE_LABEL: Record<string, string> = { FACTORY: '工厂', RESTAURANT: '餐饮', LOGISTICS: '物流' };
-const workspaceName = computed(() => effectiveFactoryId.value || '平台工作区');
-const workspaceSub = computed(() => `${WORKSPACE_TYPE_LABEL[String(effectiveFactoryType.value || '').toUpperCase()] || '企业'} · 当前工作区`);
+const WORKSPACE_TYPE_KEY: Record<string, string> = { FACTORY: 'FACTORY', RESTAURANT: 'RESTAURANT', LOGISTICS: 'LOGISTICS' };
+const workspaceName = computed(() => effectiveFactoryId.value || t('common.nav.platformWorkspace'));
+const workspaceSub = computed(() => t('common.nav.workspaceSub', {
+  type: t(`common.nav.workspaceType.${WORKSPACE_TYPE_KEY[String(effectiveFactoryType.value || '').toUpperCase()] || 'ENTERPRISE'}`),
+}));
 const workspaceInitial = computed(() => String(workspaceName.value).slice(0, 1).toUpperCase());
 const effectiveFactoryId = computed(() => factoryView.factoryId || authStore.factoryId);
 const effectiveFactoryType = computed(() => factoryView.context?.factoryType || authStore.factoryType);
@@ -598,7 +600,7 @@ function handleSelect(index: string) {
     </div>
 
     <!-- 工作区卡（原型：当前工厂 / 租户）。折叠时隐藏，不占位 -->
-    <div v-if="!isCollapsedSidebar" class="sidebar-workspace" role="group" aria-label="当前工作区">
+    <div v-if="!isCollapsedSidebar" class="sidebar-workspace" role="group" :aria-label="t('common.nav.currentWorkspace')">
       <UAvatar :text="workspaceInitial" size="md" class="workspace-avatar" />
       <span class="workspace-copy">
         <strong>{{ workspaceName }}</strong>

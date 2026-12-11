@@ -116,7 +116,7 @@ def test_adjustable_confirmed_trial_parameters_do_not_trip_narrative_gate():
 
 
 def test_synthesis_cache_contract_invalidates_answers_without_calendar_checks():
-    assert se.SYNTHESIS_CONTRACT_VERSION == "factory-dimensions-v4"
+    assert se.SYNTHESIS_CONTRACT_VERSION == "factory-dimensions-v5"
 
 
 def test_single_store_and_missing_comparison_remain_missing_but_stable_supplier_data_is_available():
@@ -161,6 +161,12 @@ def test_single_store_and_missing_comparison_remain_missing_but_stable_supplier_
     assert {"revenue", "guest_traffic", "supplier_cost"} <= available
     assert {"store_comparison", "period_comparison"} <= missing
     assert "未检出达到规则阈值" in fb.to_prompt_text()
+    coverage = fb.dimension_coverage()
+    revenue = next(item for item in coverage["available_dimensions"] if item["code"] == "revenue")
+    comparison = next(item for item in coverage["missing_dimensions"] if item["code"] == "period_comparison")
+    assert "收银" in revenue["source"]
+    assert "收银" in comparison["reason"]
+    assert "POS" not in fb.to_prompt_text()
 
 
 class _Acquire:

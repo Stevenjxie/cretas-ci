@@ -139,15 +139,27 @@ describe('排产工具四个屏, 用户走得到', () => {
   });
 
   it('每一项都带一句人话说明, 不是功能名的同义反复', () => {
-    const descs = [...list.matchAll(/desc:\s*'([^']+)'/g)].map((m) => m[1] ?? '');
-    expect(descs).toHaveLength(TOOLS.length);
-    // 说明里不许原样重复 label —— 「甘特图 —— 甘特图视图」等于没说
-    const labels = [...list.matchAll(/label:\s*'([^']+)'/g)].map((m) => m[1] ?? '');
-    const tautological = descs.filter((d, i) => d.includes(labels[i] ?? ' '));
-    expect(tautological).toEqual([]);
-    // 每句都得有点长度, 否则「见名知义」四个字也能过
-    const tooShort = descs.filter((d) => d.length < 8);
-    expect(tooShort).toEqual([]);
+    const entries = [...list.matchAll(/label:\s*'([^']+)',\s*desc:\s*'([^']+)'/g)];
+    expect(entries).toHaveLength(TOOLS.length);
+
+    for (const locale of ['zh-CN', 'en-US', 'it-IT']) {
+      const catalog: Record<string, unknown> = JSON.parse(
+        fs.readFileSync(path.join(SRC, 'i18n/locales', locale, 'dispatcher.json'), 'utf8'),
+      );
+      const resolve = (key: string): string => {
+        let value: unknown = catalog;
+        for (const part of key.split('.')) {
+          value = value && typeof value === 'object' ? (value as Record<string, unknown>)[part] : undefined;
+        }
+        if (typeof value !== 'string' || !value.trim()) throw new Error(`${locale}: ${key}`);
+        return value;
+      };
+
+      const labels = entries.map(([, key]) => resolve(key ?? ''));
+      const descs = entries.map(([, , key]) => resolve(key ?? ''));
+      expect(descs.filter((desc, i) => desc.includes(labels[i] ?? ' '))).toEqual([]);
+      expect(descs.filter((desc) => desc.length < 8)).toEqual([]);
+    }
   });
 });
 

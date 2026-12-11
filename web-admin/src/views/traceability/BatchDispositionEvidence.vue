@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatAlert, CompatTable, CompatTableColumn } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -39,19 +43,19 @@ function openReview() {
 
 <template>
   <section v-if="allowed" class="disposition-evidence" data-testid="disposition-evidence">
-    <h3>异常复核与放行记录</h3>
-    <p>原始检验结论与复核决定分别保留；请核对批准时间是否早于实际出货。</p>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <p v-else-if="loading">正在读取复核记录…</p>
-    <el-table v-else-if="rows.length" :data="rows" size="small">
-      <el-table-column label="处置动作" min-width="120"><template #default="{ row }">{{ actions[row.action] || row.actionDescription || '未注明动作' }}</template></el-table-column>
-      <el-table-column label="审批状态" min-width="100"><template #default="{ row }">{{ statuses[row.approvalStatus as keyof typeof statuses] || '未注明状态' }}</template></el-table-column>
-      <el-table-column prop="approverName" label="复核人" min-width="120" />
-      <el-table-column label="审批时间" min-width="170"><template #default="{ row }">{{ formatDateTime(row.approvedAt) }}</template></el-table-column>
-    </el-table>
-    <p v-else>暂无复核申请记录</p>
-    <el-button link type="primary" @click="openReview">查看本批次异常复核</el-button>
-    <el-button v-if="error" link @click="load">重新读取</el-button>
+    <h3>{{ t('traceability.batchdispositionevidence.text_fee3cd8e88dd') }}</h3>
+    <p>{{ t('traceability.batchdispositionevidence.text_380b9a62b95e') }}</p>
+    <CompatAlert v-if="error" :title="error" type="error" :closable="false" />
+    <p v-else-if="loading">{{ t('traceability.batchdispositionevidence.text_8295b93fa013') }}</p>
+    <CompatTable v-else-if="rows.length" :data="rows" size="small">
+      <CompatTableColumn :label="t('traceability.batchdispositionevidence.label_7033f7026579')" min-width="120"><template #default="{ row }">{{ actions[row.action] || row.actionDescription || t('traceability.batchdispositionevidence.text_0ee014f19bfd') }}</template></CompatTableColumn>
+      <CompatTableColumn :label="t('traceability.batchdispositionevidence.label_5d9f1d27b14c')" min-width="100"><template #default="{ row }">{{ statuses[row.approvalStatus as keyof typeof statuses] || t('traceability.batchdispositionevidence.text_ea295dc207ae') }}</template></CompatTableColumn>
+      <CompatTableColumn prop="approverName" :label="t('traceability.batchdispositionevidence.label_37a1ad5aa05d')" min-width="120" />
+      <CompatTableColumn :label="t('traceability.batchdispositionevidence.label_85e9184c863c')" min-width="170"><template #default="{ row }">{{ formatDateTime(row.approvedAt) }}</template></CompatTableColumn>
+    </CompatTable>
+    <p v-else>{{ t('traceability.batchdispositionevidence.text_a5a768c36c70') }}</p>
+    <UButton variant="link" color="primary" @click="openReview">{{ t('traceability.batchdispositionevidence.action_dcf47aefe89e') }}</UButton>
+    <UButton color="neutral" v-if="error" variant="link" @click="load">{{ t('traceability.batchdispositionevidence.action_df7392cc96be') }}</UButton>
   </section>
 </template>
 

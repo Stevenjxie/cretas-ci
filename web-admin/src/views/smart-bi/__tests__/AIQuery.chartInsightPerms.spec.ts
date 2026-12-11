@@ -66,6 +66,7 @@ let replyCacheToken: string | undefined;
 let replySuccess: boolean;
 let replyIncomplete: boolean;
 let replyIncompleteReason: string | undefined;
+let replyUploadChoices: number[] | undefined;
 let replyLogId: number | undefined;
 let beforeDone: (() => Promise<void>) | undefined;
 
@@ -84,7 +85,7 @@ const chatAnalysisStreamMock = vi.fn((_params: unknown, cb: StreamCallbacks) => 
     if (sendChartEvent) await cb.onCharts?.(charts);
     await beforeDone?.();
     await cb.onDone?.({ success: replySuccess, incomplete: replyIncomplete,
-      incompleteReason: replyIncompleteReason, log_id: replyLogId,
+      incompleteReason: replyIncompleteReason, uploadChoices: replyUploadChoices, log_id: replyLogId,
       answer: replyAnswer, charts, blocks: replyBlocks, cacheToken: replyCacheToken });
   })();
   return { abort: vi.fn() };
@@ -303,9 +304,10 @@ it.each([true, false])('keeps an unbound Java clarification on the page, includi
   const outcome = cannotConfirm ? { kbOutcome: 'cannot_confirm' } : {};
   vi.mocked(executeIntent).mockResolvedValueOnce({
     status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null, intentName: null,
-    message: cannotConfirm ? `${notice}，以下是可能相关的功能：\n您是要「查询当前库存」吗？` : '请补充要查询的内容。',
+    // B643: 服务端在知识库无依据时不再附业务候选 (桩跟着线上形状走); 没认出的普通澄清仍带候选并续接。
+    message: cannotConfirm ? `${notice}，无法确认。请核对名称或编号后重新提问，或查阅官方原文。` : '请补充要查询的内容。',
     formattedText: '',
-    suggestedActions: [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
+    suggestedActions: cannotConfirm ? [] : [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
     ...outcome,
   });
   const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
@@ -317,13 +319,63 @@ it.each([true, false])('keeps an unbound Java clarification on the page, includi
     await flushPromises();
 
     expect(executeIntent).toHaveBeenCalledOnce();
+    // 主线 473ded2e96: 没绑定的 Java 澄清 (含知识库无依据) 都不续接上传分析。
     expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
-    expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text())
-      .toContain(cannotConfirm ? notice : '请补充要查询的内容。');
-    expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('查询当前库存');
+    if (cannotConfirm) {
+      expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text()).toContain(notice);
+      // B643: 无依据是终态说明, 不出无关候选 (带候选时按钮照常渲染的对照在 AIQuery.unrecognizedKbStop.spec.ts)。
+      expect(wrapper.find('[data-testid="suggested-action-0"]').exists()).toBe(false);
+    } else {
+      expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text()).toContain('请补充要查询的内容。');
+      expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('查询当前库存');
+    }
   } finally {
     wrapper.unmount();
     vi.mocked(executeIntent).mockReset();
+  }
+});
+
+it('reasks the same question for the clicked upload ID even when sheets share a name', async () => {
+  h.authState.user = { id: 1, factoryType: 'FACTORY' };
+  vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
+    { id: 5246, sheetName: '日汇总', fileName: '10月.xlsx', status: 'COMPLETED' },
+    { id: 5555, sheetName: '日汇总', fileName: '11月.xlsx', status: 'COMPLETED' },
+  ] as UploadHistoryItem[] });
+  vi.mocked(executeIntent).mockResolvedValueOnce({
+    status: 'NO_MATCH', intentRecognized: false, intentCode: null,
+    intentName: null, message: '', formattedText: '',
+  });
+  replySuccess = false;
+  replyIncompleteReason = 'choose_upload';
+  replyUploadChoices = [5555, 5246, 9999];
+  replyCharts = [];
+  replyAnswer = '请选择上传表。';
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  const wrapper = mount(AIQuery, { global: { stubs: globalStubs } });
+  try {
+    const question = '各产品实产数量是多少？';
+    await flushPromises();
+    const vm = wrapper.vm as unknown as Vm;
+    vm.inputQuery = question;
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+    expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ query: question, autoSelectUpload: true });
+    const buttons = wrapper.findAll('button.upload-choice');
+    expect(buttons.map(button => button.text())).toEqual(['11月.xlsx · 日汇总', '10月.xlsx · 日汇总']);
+    replySuccess = true;
+    replyIncompleteReason = undefined;
+    replyUploadChoices = undefined;
+    await buttons[0]!.trigger('click');
+    await flushPromises();
+    expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(2);
+    expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({
+      query: question, uploadId: '5555', uploadExplicitlySelected: true,
+    });
+    expect(chatAnalysisStreamMock.mock.lastCall?.[0]).not.toHaveProperty('autoSelectUpload');
+    expect(wrapper.findAll('button.upload-choice')).toHaveLength(0);
+  } finally {
+    wrapper.unmount();
   }
 });
 
@@ -540,6 +592,7 @@ beforeEach(() => {
   replySuccess = true;
   replyIncomplete = false;
   replyIncompleteReason = undefined;
+  replyUploadChoices = undefined;
   replyLogId = undefined;
   beforeDone = undefined;
   vi.mocked(logFeedback).mockReset().mockResolvedValue(true);

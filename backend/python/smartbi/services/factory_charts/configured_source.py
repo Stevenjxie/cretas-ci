@@ -2,7 +2,7 @@
 import logging
 
 from smartbi.services import external_production as snapshots
-from . import blacklake_cost, blacklake_production, sources
+from . import blacklake_cost, blacklake_production, blacklake_yield, sources
 
 logger = logging.getLogger(__name__)
 
@@ -41,4 +41,13 @@ async def load(factory_id, request, can_price, http_request):
             datasets.append(issues)
         if error is not None:
             errors.append(error)
+    try:
+        # Same payload and permission check as the fallback yield answer; Denied/None -> no candidate.
+        reading = await blacklake_yield.read(http_request, factory_id, start, end, configured_source=True)
+        if isinstance(reading, dict):
+            yield_dataset = blacklake_yield.dataset_for(reading, blacklake_yield.collected_at(reading), end)
+            if yield_dataset is not None:
+                datasets.append(yield_dataset)
+    except Exception:
+        logger.warning("Blacklake yield catalogue source unavailable", exc_info=True)
     return datasets, errors, gaps

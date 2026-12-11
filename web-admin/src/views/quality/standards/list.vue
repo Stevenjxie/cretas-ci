@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { CompatButton, CompatCheckbox, CompatDialog, CompatForm, CompatFormItem, CompatIcon, CompatInput, CompatInputNumber, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
 import { i18n } from '@/i18n';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { Plus, Search, Refresh, Check, Close } from '@element-plus/icons-vue';
 import type { TableRow } from '@/types/api';
 
@@ -384,33 +388,33 @@ const filteredData = computed(() => {
            生产实测(F006): 质检项 1 条且 enabled=true, 而「已启用」卡显示 0。
            之所以没人发现: 三个真值恰好是 0, 第一张有 `|| tableData.length` 回退。
            ⛔ 那个回退还是错的 —— tableData 是【当前页】, 超过一页就少报总数。 -->
-      <el-card class="stat-card" shadow="hover">
+      <UCard class="stat-card" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.totalCount ?? '—' }}</div>
           <div class="stat-label">质检项总数</div>
         </div>
-      </el-card>
-      <el-card class="stat-card success" shadow="hover">
+      </UCard>
+      <UCard class="stat-card success" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.enabledCount ?? '—' }}</div>
           <div class="stat-label">已启用</div>
         </div>
-      </el-card>
-      <el-card class="stat-card warning" shadow="hover">
+      </UCard>
+      <UCard class="stat-card warning" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.requiredCount ?? '—' }}</div>
           <div class="stat-label">必检项</div>
         </div>
-      </el-card>
-      <el-card class="stat-card danger" shadow="hover">
+      </UCard>
+      <UCard class="stat-card danger" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.criticalCount ?? '—' }}</div>
           <div class="stat-label">严重级别</div>
         </div>
-      </el-card>
+      </UCard>
     </div>
 
-    <el-card class="page-card" shadow="never">
+    <UCard class="page-card" >
       <template #header>
         <div class="card-header">
           <div class="header-left">
@@ -418,15 +422,15 @@ const filteredData = computed(() => {
             <span class="data-count">共 {{ pagination.total }} 条记录</span>
           </div>
           <div class="header-right">
-            <el-button v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate">
+            <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate">
               新建标准
-            </el-button>
+            </CompatButton>
           </div>
         </div>
       </template>
 
       <div class="search-bar">
-        <el-input
+        <CompatInput
           v-model="searchForm.keyword"
           placeholder="搜索名称/编号"
           :prefix-icon="Search"
@@ -434,86 +438,86 @@ const filteredData = computed(() => {
           style="width: 220px"
           @keyup.enter="handleSearch"
         />
-        <el-select v-model="searchForm.category" placeholder="全部类别" clearable style="width: 150px">
-          <el-option
+        <CompatSelect v-model="searchForm.category" placeholder="全部类别" clearable style="width: 150px">
+          <CompatOption
             v-for="cat in categories"
             :key="cat.value"
             :label="cat.label"
             :value="cat.value"
           />
-        </el-select>
-        <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
-        <el-button :icon="Refresh" @click="handleRefresh">重置</el-button>
+        </CompatSelect>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">搜索</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleRefresh">重置</CompatButton>
       </div>
 
-      <el-table :data="filteredData" v-loading="loading" empty-text="暂无数据" stripe border style="width: 100%">
-        <el-table-column prop="itemCode" label="编号" width="120" />
-        <el-table-column prop="itemName" label="检测项目" min-width="150" show-overflow-tooltip />
-        <el-table-column :label="t('quality.inspectionStage.version')" width="110">
+      <CompatTable :data="filteredData" v-loading="loading" empty-text="暂无数据" stripe border style="width: 100%">
+        <CompatTableColumn prop="itemCode" label="编号" width="120" />
+        <CompatTableColumn prop="itemName" label="检测项目" min-width="150" show-overflow-tooltip />
+        <CompatTableColumn :label="t('quality.inspectionStage.version')" width="110">
           <template #default="{ row }">{{ row.version != null ? `v${row.version}` : '—' }}</template>
-        </el-table-column>
-        <el-table-column prop="category" label="类别" width="120" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="category" label="类别" width="120" align="center">
           <template #default="{ row }">
-            <el-tag :type="getCategoryType(row.category)" size="small">
+            <CompatTag :type="getCategoryType(row.category)" size="small">
               {{ getCategoryText(row.category) }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column label="标准值" width="160">
+        </CompatTableColumn>
+        <CompatTableColumn label="标准值" width="160">
           <template #default="{ row }">
             {{ formatStandard(row) }}
           </template>
-        </el-table-column>
-        <el-table-column prop="checkMethod" label="检测方法" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="severity" label="严重程度" width="100" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="checkMethod" label="检测方法" min-width="120" show-overflow-tooltip />
+        <CompatTableColumn prop="severity" label="严重程度" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="getSeverityType(row.severity)" size="small">
+            <CompatTag :type="getSeverityType(row.severity)" size="small">
               {{ getSeverityText(row.severity) }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column prop="isRequired" label="必检" width="70" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="isRequired" label="必检" width="70" align="center">
           <template #default="{ row }">
-            <el-icon v-if="row.isRequired" color="#67C23A"><Check /></el-icon>
+            <CompatIcon v-if="row.isRequired" color="#67C23A"><Check /></CompatIcon>
             <span v-else>-</span>
           </template>
-        </el-table-column>
-        <el-table-column prop="enabled" label="状态" width="80" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="enabled" label="状态" width="80" align="center">
           <template #default="{ row }">
-            <el-tag :type="row.enabled ? 'success' : 'info'" size="small">
+            <CompatTag :type="row.enabled ? 'success' : 'info'" size="small">
               {{ row.enabled ? '启用' : '禁用' }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column prop="bindingCount" label="绑定" width="70" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="bindingCount" label="绑定" width="70" align="center">
           <template #default="{ row }">
             {{ row.bindingCount || 0 }}
           </template>
-        </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn label="操作" width="200" fixed="right" align="center">
           <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="handleEdit(row)">编辑</el-button>
-            <el-button
+            <UButton color="primary" variant="link" size="sm" @click="handleEdit(row)">编辑</UButton>
+            <CompatButton
               v-if="canWrite"
               :type="row.enabled ? 'warning' : 'success'"
               link
               size="small"
               @click="handleToggleEnabled(row)"
-            >{{ row.enabled ? '禁用' : '启用' }}</el-button>
-            <el-button
+            >{{ row.enabled ? '禁用' : '启用' }}</CompatButton>
+            <UButton
               v-if="canWrite"
-              type="danger"
-              link
-              size="small"
+              color="error"
+              variant="link"
+              size="sm"
               @click="handleDelete(row)"
-            >删除</el-button>
-            <el-button v-if="canWrite" type="primary" link size="small" @click="openBinding(row)">绑定产品</el-button>
+            >删除</UButton>
+            <UButton v-if="canWrite" color="primary" variant="link" size="sm" @click="openBinding(row)">绑定产品</UButton>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
 
       <div class="pagination-wrapper">
-        <el-pagination
+        <CompatPagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.size"
           :page-sizes="[10, 20, 50, 100]"
@@ -523,90 +527,90 @@ const filteredData = computed(() => {
           @size-change="handleSizeChange"
         />
       </div>
-    </el-card>
+    </UCard>
 
     <!-- 新建/编辑对话框 -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="600px">
-      <el-form :model="itemForm" label-width="100px">
-        <el-form-item label="检测名称" required>
-          <el-input v-model="itemForm.itemName" placeholder="如：菌落总数" />
-        </el-form-item>
-        <el-form-item label="检测类别" required>
-          <el-select v-model="itemForm.category" placeholder="选择类别" data-testid="quality-category" style="width: 100%">
-            <el-option
+    <CompatDialog v-model="dialogVisible" :title="dialogTitle" width="600px">
+      <CompatForm :model="itemForm" label-width="100px">
+        <CompatFormItem label="检测名称" required>
+          <UInput v-model="itemForm.itemName" placeholder="如：菌落总数" />
+        </CompatFormItem>
+        <CompatFormItem label="检测类别" required>
+          <CompatSelect v-model="itemForm.category" placeholder="选择类别" data-testid="quality-category" style="width: 100%">
+            <CompatOption
               v-for="cat in categories"
               :key="cat.value"
               :label="cat.label"
               :value="cat.value"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="检测方法">
-          <el-input v-model="itemForm.checkMethod" placeholder="如：平板计数法" />
-        </el-form-item>
-        <el-form-item label="标准依据">
-          <el-input v-model="itemForm.standardReference" placeholder="如：GB 4789.2-2022" />
-        </el-form-item>
-        <el-form-item label="值类型" required>
-          <el-select v-model="itemForm.valueType" data-testid="quality-value-type" style="width: 100%">
-            <el-option v-for="type in valueTypes" :key="type.value" :label="type.label" :value="type.value" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="标准值">
-          <el-select v-if="itemForm.valueType === 'BOOLEAN'" v-model="itemForm.standardValue" data-testid="quality-boolean-value" style="width: 100%">
-            <el-option label="是" value="true" />
-            <el-option label="否" value="false" />
-          </el-select>
-          <el-input v-else v-model="itemForm.standardValue" placeholder="如：≤10000 CFU/g" />
-        </el-form-item>
-        <el-form-item v-if="itemForm.valueType === 'RANGE' || itemForm.valueType === 'NUMERIC'" label="范围值">
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="检测方法">
+          <UInput v-model="itemForm.checkMethod" placeholder="如：平板计数法" />
+        </CompatFormItem>
+        <CompatFormItem label="标准依据">
+          <UInput v-model="itemForm.standardReference" placeholder="如：GB 4789.2-2022" />
+        </CompatFormItem>
+        <CompatFormItem label="值类型" required>
+          <CompatSelect v-model="itemForm.valueType" data-testid="quality-value-type" style="width: 100%">
+            <CompatOption v-for="type in valueTypes" :key="type.value" :label="type.label" :value="type.value" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="标准值">
+          <CompatSelect v-if="itemForm.valueType === 'BOOLEAN'" v-model="itemForm.standardValue" data-testid="quality-boolean-value" style="width: 100%">
+            <CompatOption label="是" value="true" />
+            <CompatOption label="否" value="false" />
+          </CompatSelect>
+          <UInput v-else v-model="itemForm.standardValue" placeholder="如：≤10000 CFU/g" />
+        </CompatFormItem>
+        <CompatFormItem v-if="itemForm.valueType === 'RANGE' || itemForm.valueType === 'NUMERIC'" label="范围值">
           <div style="display: flex; gap: 8px; align-items: center;">
-            <el-input-number v-model="itemForm.minValue" :precision="2" placeholder="最小值" style="flex: 1" />
+            <CompatInputNumber v-model="itemForm.minValue" :precision="2" placeholder="最小值" style="flex: 1" />
             <span>~</span>
-            <el-input-number v-model="itemForm.maxValue" :precision="2" placeholder="最大值" style="flex: 1" />
-            <el-input v-model="itemForm.unit" placeholder="单位" style="width: 80px" />
+            <CompatInputNumber v-model="itemForm.maxValue" :precision="2" placeholder="最大值" style="flex: 1" />
+            <UInput v-model="itemForm.unit" placeholder="单位" style="width: 80px" />
           </div>
-        </el-form-item>
-        <el-form-item label="严重程度">
-          <el-select v-model="itemForm.severity" style="width: 100%">
-            <el-option
+        </CompatFormItem>
+        <CompatFormItem label="严重程度">
+          <CompatSelect v-model="itemForm.severity" style="width: 100%">
+            <CompatOption
               v-for="s in severities"
               :key="s.value"
               :label="s.label"
               :value="s.value"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="itemForm.description" type="textarea" :rows="2" />
-        </el-form-item>
-        <el-form-item label="选项">
-          <el-checkbox v-model="itemForm.isRequired">必检项</el-checkbox>
-          <el-checkbox v-model="itemForm.enabled">启用</el-checkbox>
-        </el-form-item>
-      </el-form>
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="描述">
+          <CompatInput v-model="itemForm.description" type="textarea" :rows="2" />
+        </CompatFormItem>
+        <CompatFormItem label="选项">
+          <CompatCheckbox v-model="itemForm.isRequired">必检项</CompatCheckbox>
+          <CompatCheckbox v-model="itemForm.enabled">启用</CompatCheckbox>
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="dialogLoading" @click="submitForm">
+        <UButton color="neutral" variant="outline" @click="dialogVisible = false">取消</UButton>
+        <UButton color="primary" :loading="dialogLoading" @click="submitForm">
           {{ editingId ? '更新' : '创建' }}
-        </el-button>
+        </UButton>
       </template>
-    </el-dialog>
-    <el-dialog v-model="bindingVisible" title="绑定产品质检标准" width="520px">
-      <el-form label-width="120px">
-        <el-form-item label="质检项目"><span>{{ bindingItem?.itemName }}</span></el-form-item>
-        <el-form-item label="产品" required>
-          <el-select v-model="bindingForm.productTypeId" filterable style="width: 100%" placeholder="选择产品">
-            <el-option v-for="product in productTypes" :key="product.id" :label="product.name || product.id" :value="product.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="覆盖最小值"><el-input-number v-model="bindingForm.overrideMinValue" :precision="2" /></el-form-item>
-        <el-form-item label="覆盖最大值"><el-input-number v-model="bindingForm.overrideMaxValue" :precision="2" /></el-form-item>
-        <el-form-item label="覆盖标准值"><el-input v-model="bindingForm.overrideStandardValue" /></el-form-item>
-        <el-form-item label="必检覆盖"><el-select v-model="bindingForm.overrideIsRequired" clearable><el-option label="必检" :value="true" /><el-option label="非必检" :value="false" /></el-select></el-form-item>
-      </el-form>
-      <template #footer><el-button @click="bindingVisible = false">取消</el-button><el-button type="primary" :loading="bindingLoading" @click="submitBinding">绑定</el-button></template>
-    </el-dialog>
+    </CompatDialog>
+    <CompatDialog v-model="bindingVisible" title="绑定产品质检标准" width="520px">
+      <CompatForm label-width="120px">
+        <CompatFormItem label="质检项目"><span>{{ bindingItem?.itemName }}</span></CompatFormItem>
+        <CompatFormItem label="产品" required>
+          <CompatSelect v-model="bindingForm.productTypeId" filterable style="width: 100%" placeholder="选择产品">
+            <CompatOption v-for="product in productTypes" :key="product.id" :label="product.name || product.id" :value="product.id" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="覆盖最小值"><CompatInputNumber v-model="bindingForm.overrideMinValue" :precision="2" /></CompatFormItem>
+        <CompatFormItem label="覆盖最大值"><CompatInputNumber v-model="bindingForm.overrideMaxValue" :precision="2" /></CompatFormItem>
+        <CompatFormItem label="覆盖标准值"><UInput v-model="bindingForm.overrideStandardValue" /></CompatFormItem>
+        <CompatFormItem label="必检覆盖"><CompatSelect v-model="bindingForm.overrideIsRequired" clearable><CompatOption label="必检" :value="true" /><CompatOption label="非必检" :value="false" /></CompatSelect></CompatFormItem>
+      </CompatForm>
+      <template #footer><UButton color="neutral" variant="outline" @click="bindingVisible = false">取消</UButton><UButton color="primary" :loading="bindingLoading" @click="submitBinding">绑定</UButton></template>
+    </CompatDialog>
   </div>
 </template>
 

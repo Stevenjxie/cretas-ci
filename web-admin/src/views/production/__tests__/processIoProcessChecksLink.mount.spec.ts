@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import ElementPlus from 'element-plus';
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -29,7 +30,7 @@ async function legend(role: string, modules: string[]) {
   state.modules = new Set(modules);
   // 同一份路由表, 不装导航守卫 (本用例不发生跳转)
   const router = createRouter({ history: createMemoryHistory(), routes: withoutPages(officialRouter.options.routes) });
-  const page = mount(Page, { global: { plugins: [ElementPlus, router] } });
+  const page = mount(Page, { global: { plugins: [ElementPlus, router], stubs: nuxtPilotStubs } });
   await router.isReady();
   await flushPromises();
   const view = page.get('.rate-legend');

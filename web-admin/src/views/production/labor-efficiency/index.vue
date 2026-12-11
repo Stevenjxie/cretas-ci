@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * SP9 人效对比页 — LaborEfficiencyCompare
  *
@@ -11,7 +16,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
-import { ElMessage } from 'element-plus';
+
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
 import { get } from '@/api/request';
@@ -99,7 +104,7 @@ const queriedScope = ref({ startDate: '', endDate: '', productTypeId: null as st
 async function loadData() {
   if (!factoryId.value) return;
   if (!dateRange.value || !dateRange.value[0] || !dateRange.value[1]) {
-    ElMessage({ message: '请选择日期范围', type: 'warning', duration: 3000 });
+    ElMessage({ message: t('production.labor_efficiency_index.message_4942666cbc6f'), type: 'warning', duration: 3000 });
     return;
   }
   loading.value = true;
@@ -120,7 +125,7 @@ async function loadData() {
     }
   } catch {
     compareError.value = '网络错误';
-    ElMessage({ message: '网络错误，请重试', type: 'error', duration: 0, showClose: true });
+    ElMessage({ message: t('production.labor_efficiency_index.message_fa8326d4a0e5'), type: 'error', duration: 0, showClose: true });
   } finally {
     loading.value = false;
     compareLoaded.value = true;
@@ -222,44 +227,44 @@ onMounted(async () => {
 <template>
   <div class="labor-efficiency-page">
     <div class="cs-page-head">
-      <h2>人效对比分析</h2>
-      <UButton size="sm" variant="outline" @click="router.push({ name: 'LaborEfficiencyDashboard' })">查看达成率看板 →</UButton>
+      <h2>{{ t('production.labor_efficiency_index.text_32dfbc049b12') }}</h2>
+      <UButton size="sm" variant="outline" @click="router.push({ name: 'LaborEfficiencyDashboard' })">{{ t('production.labor_efficiency_index.action_9b7346785bf5') }}</UButton>
     </div>
 
     <UAlert
       color="info"
       variant="subtle"
       icon="i-lucide-info"
-      title="成本字段对非财务角色不可见（显示 —）。对比实际 vs 报价人工成本，识别超支批次。"
+      :title="t('production.labor_efficiency_index.title_518fdac481f6')"
       class="mb"
     />
 
     <!-- 查询条件 -->
     <section class="cs-card mb">
       <div class="cs-card-head filter">
-        <UFormField label="开始日期" orientation="horizontal">
+        <UFormField :label="t('production.labor_efficiency_index.label_760506491eef')" orientation="horizontal">
           <UInput v-model="startDate" type="date" class="w-40" />
         </UFormField>
-        <UFormField label="结束日期" orientation="horizontal">
+        <UFormField :label="t('production.labor_efficiency_index.label_895cd52fbbb6')" orientation="horizontal">
           <UInput v-model="endDate" type="date" class="w-40" />
         </UFormField>
-        <UFormField label="产品" orientation="horizontal">
-          <USelectMenu v-model="selectedProductTypeId" :items="productTypes" value-key="id" label-key="name" placeholder="全部产品" clear class="w-52" />
+        <UFormField :label="t('production.labor_efficiency_index.label_aea82737cc01')" orientation="horizontal">
+          <USelectMenu v-model="selectedProductTypeId" :items="productTypes" value-key="id" label-key="name" :placeholder="t('production.labor_efficiency_index.placeholder_474fdad251a8')" clear class="w-52" />
         </UFormField>
-        <UButton icon="i-lucide-search" :loading="loading" @click="loadData">查询</UButton>
+        <UButton icon="i-lucide-search" :loading="loading" @click="loadData">{{ t('production.labor_efficiency_index.action_bcd6771e08ec') }}</UButton>
       </div>
 
       <!-- 对比表 -->
       <UTable :data="compareRows" :columns="columns" :loading="loading" class="cs-table">
-        <template #empty>暂无数据 — 请调整日期范围后重新查询</template>
+        <template #empty>{{ t('production.labor_efficiency_index.text_752af77450f8') }}</template>
         <template #quotedKg-cell="{ row }"><span class="num">{{ fmt(row.original.quotedLaborCostPerKg) }}</span></template>
         <template #actualKg-cell="{ row }"><span class="num">{{ fmt(row.original.actualLaborCostPerKg) }}</span></template>
         <template #quotedBox-cell="{ row }"><span class="num">{{ fmt(row.original.quotedLaborCostPerBox) }}</span></template>
         <template #actualBox-cell="{ row }"><span class="num">{{ fmt(row.original.actualLaborCostPerBox) }}</span></template>
         <template #variance-header>
-          <span>偏差率</span>
-          <span title="偏差率需先在「研发样品管理」为该批次配置预估人工成本">
-            <UButton size="xs" variant="link" @click="router.push('/rd/samples')">去配置</UButton>
+          <span>{{ t('production.labor_efficiency_index.text_f28678b638a5') }}</span>
+          <span :title="t('production.labor_efficiency_index.title_b13c788f72e2')">
+            <UButton size="xs" variant="link" @click="router.push('/rd/samples')">{{ t('production.labor_efficiency_index.action_c4791f28d54f') }}</UButton>
           </span>
         </template>
         <template #variance-cell="{ row }">
@@ -267,14 +272,14 @@ onMounted(async () => {
             {{ fmtPct(row.original.varianceRate) }}
           </span>
           <!-- Rule 5: dead-end → 导航 -->
-          <UButton v-else size="xs" variant="link" color="neutral" @click="router.push('/rd/samples')">未设标准 →</UButton>
+          <UButton v-else size="xs" variant="link" color="neutral" @click="router.push('/rd/samples')">{{ t('production.labor_efficiency_index.action_b0029f92b650') }}</UButton>
         </template>
         <template #status-cell="{ row }">
           <UBadge :color="badgeColor(varianceStatusType(row.original.varianceStatus))" variant="soft">{{ varianceStatusLabel(row.original.varianceStatus) }}</UBadge>
         </template>
         <template #steps-cell="{ row }">
           <UButton v-if="row.original.stepDetails && row.original.stepDetails.length > 0" size="xs" variant="link" color="neutral" @click="toggleExpand(row.original)">
-            {{ expandedRows.has(row.original.batchNumber) ? '收起' : `${row.original.stepDetails.length} 道` }}
+            {{ expandedRows.has(row.original.batchNumber) ? t('production.labor_efficiency_index.text_afd4b783536b') : `${row.original.stepDetails.length} 道` }}
           </UButton>
           <span v-else class="text-muted">—</span>
         </template>
@@ -283,7 +288,7 @@ onMounted(async () => {
       <!-- 展开区域: 工序级明细 -->
       <template v-for="row in compareRows" :key="row.batchNumber + '-steps'">
         <div v-if="expandedRows.has(row.batchNumber)" class="step-detail-block">
-          <div class="step-detail-header">工序明细 — {{ row.productName }}（{{ row.batchNumber }}）</div>
+          <div class="step-detail-header">{{ t('production.labor_efficiency_index.text_1629b1dce771') }} {{ row.productName }}（{{ row.batchNumber }}）</div>
           <UTable :data="row.stepDetails" :columns="stepColumns" class="cs-table step-table">
             <template #workMinutes-cell="{ row: step }"><span class="num">{{ fmtMin(step.original.totalWorkMinutes) }}</span></template>
             <template #workers-cell="{ row: step }"><span class="num">{{ step.original.totalWorkers ?? '—' }}</span></template>
@@ -295,7 +300,7 @@ onMounted(async () => {
                 class="num"
                 :class="step.original.achievementAlert === 'BELOW_ALERT' ? 'text-warning' : step.original.achievementAlert === 'ABOVE_ALERT' ? 'text-critical' : 'text-normal'"
               >{{ (step.original.achievementRate as number).toFixed(1) }}%</span>
-              <span v-else class="text-muted">未设标准</span>
+              <span v-else class="text-muted">{{ t('production.labor_efficiency_index.text_07dc7b1e0cd4') }}</span>
             </template>
             <template #alert-cell="{ row: step }">{{ achievementAlertLabel(step.original.achievementAlert) }}</template>
           </UTable>

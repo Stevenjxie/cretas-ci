@@ -1,6 +1,6 @@
 """Financial Dashboard API — Chart generation, batch, analysis, PPT/PDF/Excel export."""
 import logging
-from common.ai_output_language import request_ai_locale
+from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, request_ai_locale
 from common.process_secret_harness import with_process_secret_harness
 import json
 import copy
@@ -23,7 +23,9 @@ from smartbi.services.financial.export_conclusions import conclusion_rows as _co
 from smartbi.services.factory_charts.export_guard import ExportGuardRoute, validate_export
 from smartbi.services.factory_charts.details import canonical_period_label
 from smartbi.services.factory_charts import blacklake_ask, configured_blacklake_ask, conversation, native_period
-from smartbi.services.insights.answer_language import factory_analysis_prompts
+from smartbi.services.insights.answer_language import (
+    AnswerLanguageError, MESSAGES, factory_analysis_prompts, require_language,
+)
 from smartbi.services.factory_charts.cost_authorization import is_manufacturing_cost_column, row_product_ids
 
 logger = logging.getLogger(__name__)
@@ -1141,7 +1143,11 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[], limitations=[period_error],
                                   context_id=context.context_id, subjects=[],
                                   follow_up_questions=factory_analysis_prompts(locale, 'period', 'period_example'))
-    intent = blacklake_ask.recognize(request.question) if not conversation.is_joint_intent(request.question) else None
+    # B130-R2: once the decision model has resolved the period for a configured Blacklake factory, the keyword
+    # report route must not pick the tool ahead of the model; it stays as the fallback when the model gave no decision.
+    model_decided = getattr(http_request.state, 'configured_blacklake_planned_scope', None) is not None
+    intent = (blacklake_ask.recognize(request.question)
+              if not model_decided and not conversation.is_joint_intent(request.question) else None)
     report = recommendation_data.get('blacklakeReport')
     if intent and report is not None:
         from smartbi.services.factory_charts.engine import _subject_id
@@ -1562,7 +1568,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       limitations=[f'联合分析必须由 {", ".join(sorted(required_families))} 真实候选共同支撑'],
                                       context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=factory_analysis_prompts(locale, 'joint'))
-    facts = conversation.facts_for(selected, summarize=True)
+    # Blacklake work-order cost comparisons/trends keep their per-product / per-day rows (as the keyword fallback
+    # does), not only the total row; a multi-chart overview and every other candidate keep the summary facts.
+    facts = [fact for item in selected for fact in conversation.facts_for(
+        [item], summarize=not (len(selected) == 1 and item.get('pointSummary') and str(item.get('source', '')).startswith('blacklake-cost')))]
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
@@ -1961,26 +1970,35 @@ async def analyze_chart(request: AnalyzeRequest, http_request: Request):
     if not await can_view_insight_prices(http_request):
         return denied()
 
+    locale = request_ai_locale(http_request)
     key = result_key(
         financial_chart_scope(http_request), "financial-chart-analysis",
         request.model_dump(exclude={'follow_up_question'}),
-        prompt_version="financial-analysis-v2", model_version="insights-routing-v1",
+        prompt_version="financial-analysis-v2" if locale == DEFAULT_AI_LOCALE else "financial-analysis-v3",
+        model_version="insights-routing-v1",
         question=request.follow_up_question or "",
     )
-    result = await cached_response(key, lambda: _analyze_chart(request),
-                                  cacheable=lambda value: value["success"] and bool(value["analysis"].strip()))
+    try:
+        result = await cached_response(key, lambda: _analyze_chart(request, locale),
+                                      cacheable=lambda value: value["success"] and bool(value["analysis"].strip()))
+    except AnswerLanguageError:
+        return chart_error(502, "RESULT_UNAVAILABLE", MESSAGES[locale]["unavailable"])
     return result if await can_view_insight_prices(http_request) else denied()
 
 
 router.include_router(_chart_analysis_router)
 
 
-async def _analyze_chart(request: AnalyzeRequest):
+async def _analyze_chart(request: AnalyzeRequest, locale: str):
     try:
         from common.llm_router import call_chain, SLOT
         from common.llm_metrics import llm_caller_context
 
-        system_msg = "你是服务于食品加工企业CFO的资深财务分析师。请用简洁的中文回复。"
+        system_msg = "你是服务于食品加工企业CFO的资深财务分析师。"
+        if locale == DEFAULT_AI_LOCALE:
+            system_msg += "请用简洁的中文回复。"
+        else:
+            system_msg = output_prompt(system_msg, locale)
 
         if request.follow_up_question and request.previous_analysis:
             # Follow-up: multi-turn conversation with history
@@ -2021,7 +2039,7 @@ async def _analyze_chart(request: AnalyzeRequest):
         with llm_caller_context("financial_dashboard_analyze"):
             data = await call_chain(SLOT.INSIGHTS, payload, timeout=60.0)
 
-        analysis_text = data["choices"][0]["message"]["content"]
+        analysis_text = require_language(data["choices"][0]["message"]["content"], locale)
         return {
             "success": True,
             "chartType": request.chart_type,

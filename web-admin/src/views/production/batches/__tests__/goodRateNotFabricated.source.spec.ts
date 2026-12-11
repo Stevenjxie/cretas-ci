@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { expandI18nKeys } from '@/__tests__/helpers/i18nSource';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -37,9 +38,8 @@ import { describe, expect, it } from 'vitest';
  * <p>这是<b>源码级</b>判据（扫模板与计算属性），不是渲染级。它挡不住「换个变量名再写死一个 100%」，
  * 但能让「把 <code>batch.yieldRate</code> 直接摆到良品率位置」这个具体动作必须先绕过一条写着理由的断言。</p>
  */
-const SRC = readFileSync(
-  resolve(__dirname, '../../../../views/production/batches/detail.vue'),
-  'utf8',
+const SRC = expandI18nKeys(
+  readFileSync(resolve(__dirname, '../../../../views/production/batches/detail.vue'), 'utf8'),
 );
 
 /** 剥注释 —— 否则本闸会把上面这段说明里的 `batch.yieldRate` 当成被测对象。 */

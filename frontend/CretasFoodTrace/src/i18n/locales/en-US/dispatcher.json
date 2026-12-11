@@ -90,6 +90,48 @@
     "emptySlot": "Vacancies"
   },
   "planList": {
+    "listUi": {
+      "plan": "Plan",
+      "create": "New",
+      "shown": "Showing {{total}}",
+      "total": "Total: {{total}}",
+      "customer": "Customer: {{name}}",
+      "createdBy": "Created by: {{name}}",
+      "draftCleanup": "Drafts are removed after 24 hours",
+      "batchCount": "Batches: {{total}}",
+      "fromExcel": "Imported from Excel",
+      "fromAI": "Created with AI",
+      "retryMore": "Could not load more plans: {{error}}. Tap to retry.",
+      "loadMore": "Load more ({{size}} at a time)",
+      "empty": "No plans yet",
+      "createFirst": "Create the first plan",
+      "coverageOpen": "Loaded {{loaded}} plans so far. The summary covers loaded plans only.",
+      "coverage": "Loaded {{loaded}} of {{total}} plans. The summary covers loaded plans only.",
+      "loading": "Loading…",
+      "loadRemaining": "Load remaining plans",
+      "loadRemainingCount": "Load remaining plans ({{remaining}})",
+      "detailTitle": "Production plan {{number}}",
+      "status": {
+        "all": "All",
+        "planned": "Pending",
+        "inProgress": "In progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+        "draft": "Draft",
+        "confirmed": "Confirmed",
+        "unknown": "Unknown"
+      },
+      "tools": {
+        "title": "Scheduling tools",
+        "timeline": "Schedule timeline",
+        "timelineDescription": "See which plans overlap on the same day",
+        "urgentDescription": "See which plans an urgent order would affect",
+        "merge": "Merge similar batches",
+        "mergeDescription": "Combine plans for the same product into one batch",
+        "resources": "Lines and equipment",
+        "resourcesDescription": "See which lines are free and which machines are stopped"
+      }
+    },
     "title": "Production Plans",
     "create": "+ New",
     "filters": {

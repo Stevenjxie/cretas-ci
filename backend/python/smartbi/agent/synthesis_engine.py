@@ -588,11 +588,13 @@ HONEST_LABEL_CLAUSE = (
     "\n8. 你提出的预算、目标、试点天数、目标单量等**具体数字**都是建议而非现状，"
     "除非用户在问题里给了这个数字，否则必须同时写出"
     "'假设/建议值/建议目标/暂定/试点参数/可调整/待确认/需确认/非现状数据'之一；"
-    "例如写'试点参数（建议值，需老板确认）：14天'，不要直接写'试点14天'。"
+    "例如写'试点参数（建议值，需老板确认）：14天'，不要直接写'试点14天'。\n"
+    "9. 正文使用经营人员熟悉的说法。POS 写成‘收银记录’，IT 写成‘技术支持’，"
+    "Bug 写成‘系统问题’。未核实是系统问题时，只说明缺哪项数据或需要核对哪条记录。"
 )
 
 # Older entries can contain model-generated calendar dates that were never checked.
-SYNTHESIS_CONTRACT_VERSION = "factory-dimensions-v4"
+SYNTHESIS_CONTRACT_VERSION = "factory-dimensions-v5"
 
 
 
@@ -1856,7 +1858,7 @@ class ComprehensiveSynthesisEngine:
             "window": window, "source": snapshot.source, "version": snapshot.version,
             "collected_at": snapshot.collected_at, "stale": snapshot.is_stale(now), "can_view_prices": self._can_view_prices,
             "coverage_date": now.date() if snapshot.blacklake else None,
-        }, prompt_version="factory-production-v6", model_version="deterministic", question=question)
+        }, prompt_version="factory-production-v7", model_version="deterministic", question=question)
         async with analysis_result(key) as cached:
             if cached.entry.hit:
                 return response(**cached.entry.value, source=RESULT_SOURCE_CACHE,
@@ -2615,7 +2617,7 @@ class ComprehensiveSynthesisEngine:
         fin = fb.finance or {}
         if fin:
             mark_available(
-                "revenue", "POS/agg_daily",
+                "revenue", "收银记录或每日经营汇总",
                 coverage={
                     "start_date": fin.get("actual_start_date"),
                     "end_date": fin.get("actual_end_date"),
@@ -2627,23 +2629,23 @@ class ComprehensiveSynthesisEngine:
             comparison_revenue.get("yoy_available")
             or comparison_revenue.get("mom_available")
         ):
-            mark_available("period_comparison", "POS+agg_daily_cost")
+            mark_available("period_comparison", "收银记录与每日成本汇总")
         stores = fin.get("top_stores") or []
         if fb.attribution or len(stores) >= 2:
             mark_available(
-                "store_comparison", "POS门店聚合",
+                "store_comparison", "各门店收银汇总",
                 coverage={"store_count": fin.get("store_count") or len(stores)},
             )
         if (fin.get("customer_count") or 0) > 0:
             mark_available(
-                "guest_traffic", "POS就餐人数",
+                "guest_traffic", "收银记录中的就餐人数",
                 coverage={"customer_count": fin.get("customer_count")},
             )
         sales = fb.sales or {}
         if sales.get("top_products") or sales.get("bottom_products"):
             mark_available(
                 "dish_sales",
-                "agg_product/POS明细+dim_product",
+                "菜品销售汇总或收银明细与菜品档案",
                 coverage={
                     "ranked_high_count": len(sales.get("top_products") or []),
                     "ranked_low_count": len(sales.get("bottom_products") or []),
@@ -2655,9 +2657,9 @@ class ComprehensiveSynthesisEngine:
                 coverage={"dish_count": fb.dish_margin.get("dish_count")},
             )
         if fb.channel:
-            mark_available("channel", "POS订单类型")
+            mark_available("channel", "收银记录中的订单类型")
         if fb.meal_period:
-            mark_available("meal_period", "POS餐段")
+            mark_available("meal_period", "收银记录中的用餐时段")
         if fb.review:
             mark_available("review", "聚合评价")
         if fb.supplier_anomaly:
@@ -2714,22 +2716,22 @@ class ComprehensiveSynthesisEngine:
             # Discount data can describe spend/mix but cannot prove incremental ROI.
             mark_available(
                 "promotion",
-                "POS优惠金额与构成",
+                "收银记录中的优惠金额及构成",
                 evidence=EVIDENCE_PROXY if factory_id != "DEMO_REST" else EVIDENCE_SIMULATED,
                 status="partial",
                 reason="已有优惠结构，但缺活动曝光、对照基线或完整成本，不能计算因果ROI",
             )
 
         missing_reasons = {
-            "revenue": "所选时间范围没有可用POS经营数据",
-            "period_comparison": "缺少上一周期或去年同期的可比POS/成本覆盖",
+            "revenue": "所选时间范围没有可用的收银或经营汇总记录",
+            "period_comparison": "缺少上一周期或去年同期可比较的收银或成本记录",
             "store_comparison": "有效门店不足两家，无法做多店比较",
-            "guest_traffic": "POS没有上传就餐人数，订单数不能替代人数",
+            "guest_traffic": "收银记录没有就餐人数，订单数不能替代人数",
             "physical_traffic": "没有商场、楼层、门前经过及进店客流观测",
             "dish_sales": "没有所选月份的菜品销量/销售额聚合",
             "dish_margin": "没有同时具备售价、完整BOM、份量和成本的菜品",
-            "channel": "POS没有堂食/外卖/自提拆分",
-            "meal_period": "POS没有开单时间或餐段拆分",
+            "channel": "收银记录未区分堂食、外卖和自提",
+            "meal_period": "收银记录缺少开单时间或用餐时段",
             "promotion": "没有完整的活动曝光、核销、成本和对照基线",
             "review": "没有可用的聚合评价数据",
             "supplier_cost": "没有可比较的物料-供应商历史采购价序列",

@@ -633,6 +633,13 @@ class Orchestrator:
                     )
                 if ranked:
                     clarification.timingMs["purposeConfirmationOnly"] = 1
+                    # B643: the model's own vote was "none of these functions" (NONE is the
+                    # unique winner of the full distribution) and nothing was selected. Let
+                    # grounded KB try before the ranked alternatives are offered; on a KB
+                    # no-basis outcome Java states that instead of listing them.
+                    if (purpose == RequestPurpose.CURRENT and winner == NONE_KEY
+                            and is_unique_choice_winner(NONE_KEY, model_probs)):
+                        clarification.timingMs["kbClarificationNoneWinner"] = 1
                 return clarification
             return result
 

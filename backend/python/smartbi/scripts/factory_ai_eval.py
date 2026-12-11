@@ -136,8 +136,9 @@ def _choice_code(choice):
 def _execute_read(base, auth, case, session_id, post=None):
     post = post or _post_json
 
-    envelope = execute(base, auth, {"userInput": case["q"], "sessionId": session_id, "mode": "READ"}, post)
-    data = envelope["data"]
+    envelope = execute(base, auth, {"userInput": case["q"], "sessionId": session_id, "mode": "READ"},
+                       post, allow_empty_failure=True)
+    data = envelope.get("data")
     if (envelope["success"] and data.get("status") == "NEED_CLARIFICATION" and case.get("structured")):
         choices = data.get("suggestedActions") or []
         if not isinstance(choices, list):
@@ -150,7 +151,7 @@ def _execute_read(base, auth, case, session_id, post=None):
             return envelope
         return execute(base, auth, {"userInput": selected.get("actionName") or case["q"],
                                     "intentCode": _choice_code(selected), "sessionId": session_id,
-                                    "mode": "READ"}, post)
+                                    "mode": "READ"}, post, allow_empty_failure=True)
     return envelope
 
 
@@ -179,7 +180,10 @@ def run_eval(base: str, only: Optional[str] = None) -> int:
             continue
         elapsed = time.monotonic() - started
         latencies.append(elapsed)
-        problems = business_problems(envelope) + _read_problems(case, envelope["data"])
+        problems = business_problems(envelope)
+        data = envelope.get("data")
+        if data is not None:
+            problems.extend(_read_problems(case, data))
         if problems:
             failed += 1
             failures.append(f"[{sid}] {q}\n     {'; '.join(problems)}")

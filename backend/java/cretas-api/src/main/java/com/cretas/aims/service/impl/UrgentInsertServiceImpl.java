@@ -303,7 +303,9 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
                         productCapacityUnit == null
                                 ? "产能未验证: 产品实际单位无法映射到 PIECE / KG / BATCH"
                                 : !productSpecificCapacity
-                                ? missingSpecificPieceCapacity(plannedUnit)
+                                ? lineChecks.futureProductSpecificPieceCapacityMessage(
+                                        factoryId, product.getId(), slot.getProductionLineId(), slot.getStartTime())
+                                        .orElseGet(() -> missingSpecificPieceCapacity(plannedUnit))
                                 : "产能未验证: 产品实际单位与请求数量单位不一致",
                         request.getRequiredQuantity());
         WorkerShiftAvailabilityCheck.Result workerCheck = checkWorkers(factoryId, slot);

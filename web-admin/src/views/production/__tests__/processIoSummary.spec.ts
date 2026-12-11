@@ -1,5 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import ElementPlus from 'element-plus';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import {
@@ -134,7 +135,7 @@ describe('ProcessIOComparison 工序汇总 —— 真实挂载', () => {
   });
 
   it('页面上: 无单位、跨单位、平均口径都按新规则显示', async () => {
-    const wrapper = mount(ProcessIOComparison, { global: { plugins: [ElementPlus, router] } });
+    const wrapper = mount(ProcessIOComparison, { global: { plugins: [ElementPlus, router], stubs: nuxtPilotStubs } });
     await flushPromises();
     const text = wrapper.text();
     expect(text).not.toContain('unitless');
@@ -153,7 +154,7 @@ describe('ProcessIOComparison 工序汇总 —— 真实挂载', () => {
   it('列出仅有投入、无重量及本期无记录的工序，缺值画横线且不画进度条', async () => {
     apiGet.mockImplementation((url: string) =>
       Promise.resolve({ success: true, data: url.endsWith('/by-process') ? ALL_STAGES : [] }));
-    const wrapper = mount(ProcessIOComparison, { global: { plugins: [ElementPlus, router] } });
+    const wrapper = mount(ProcessIOComparison, { global: { plugins: [ElementPlus, router], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(apiGet).toHaveBeenCalledWith('/F006/production/yield/by-process', { params: {} });
     expect(wrapper.get('[data-testid="kpi-process-count"]').text()).toBe('4 道（1 道可计算）');
@@ -183,7 +184,7 @@ describe('ProcessIOComparison 工序汇总 —— 真实挂载', () => {
             unit: 'unitless', unitComparable: true, batchCount: 1 }]
         : [],
     }));
-    const wrapper = mount(ProcessIOComparison, { global: { plugins: [ElementPlus, router] } });
+    const wrapper = mount(ProcessIOComparison, { global: { plugins: [ElementPlus, router], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(wrapper.text()).not.toContain('unitless');
     expect(wrapper.text()).toContain('0.2（无单位）');

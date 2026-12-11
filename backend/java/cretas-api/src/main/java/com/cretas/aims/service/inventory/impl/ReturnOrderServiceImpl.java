@@ -213,6 +213,11 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     }
 
     private void requireOwnCounterparty(String factoryId, String counterpartyId, boolean supplier) {
+        // B677: 未选客户/供应商时 List.of(null) 会 NPE → 明确 400 中文提示。
+        if (isBlank(counterpartyId)) {
+            throw new BusinessException(400, supplier ? "请选择退货供应商" : "请选择退货客户")
+                    .withCode(supplier ? "RETURN_SUPPLIER_REQUIRED" : "RETURN_CUSTOMER_REQUIRED");
+        }
         if (supplier && supplierRepository != null
                 && supplierRepository.findByIdAndFactoryId(counterpartyId, factoryId).isEmpty()) {
             throw new ResourceNotFoundException("退货供应商不存在");

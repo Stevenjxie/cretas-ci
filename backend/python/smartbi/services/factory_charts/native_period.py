@@ -202,11 +202,14 @@ _OBJECT_SOURCES = {
     "inbound": {"purchase", "purchase-batch-lineage", "finished-goods-inbound"},
     "outbound": {"finished-goods-shipment", "commerce-joint", "blacklake-material-issue"},
     "sales": {"sales", "customer-source-sales", "commerce-joint", "finished-goods-shipment"},
-    "cost": {"financial", "finance", "blacklake-cost", "external-cost"},
+    "cost": {"financial", "finance", "blacklake-cost", "blacklake-yield", "external-cost"},
     "production": {"production"},
 }
 _OBJECT_FAMILIES = {"cost": ("cost.", "production.fused", "production.inspection_fused"),
-                    "sales": ("sales.", "finance.margin"), "purchase": ("purchase.",)}
+                    "sales": ("sales.", "finance.margin"), "purchase": ("purchase.",),
+                    # 成品入库 is the finished-goods receipt: a zh question saying "入库" must not be refused for a
+                    # Blacklake finished-goods chart that the en/it wording of the same question accepts (B130-R2).
+                    "inbound": ("blacklake-production.finished.",)}
 _OBJECT_ALIASES = {
     "cost": re.compile(r"\bcost[oi]\b", re.I),
     "sales": re.compile(r"毛利|\b(?:gross margin|vendite|fatturato|margine lordo)\b", re.I),

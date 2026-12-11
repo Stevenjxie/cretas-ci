@@ -770,6 +770,34 @@ def _daily_series(question, selected):
     return None
 
 
+_STAGE_FAMILY = "blacklake-production.process."
+_STAGE_METRIC_WORDS = {
+    "良品数量": ("good quantity", "quantità conforme"),
+    "不良数量": ("defective quantity", "quantità non conforme"),
+}
+
+
+def _stage_fact(candidate, fact_label):
+    """(stage, locale words) for a per-stage Blacklake quantity fact such as ``分切良品数量``."""
+    analysis = candidate.get("analysis") if isinstance(candidate.get("analysis"), Mapping) else {}
+    if not str(analysis.get("familyId", "")).startswith(_STAGE_FAMILY):
+        return None
+    for suffix, words in _STAGE_METRIC_WORDS.items():
+        if fact_label.endswith(suffix) and len(fact_label) > len(suffix):
+            return fact_label[:-len(suffix)], words
+    return None
+
+
+def _fact_limit(selected):
+    """A per-stage listing names every stage; other answers keep the short cap."""
+    return 64 if any(_stage_fact_family(item) for item in selected) else 8
+
+
+def _stage_fact_family(candidate):
+    analysis = candidate.get("analysis") if isinstance(candidate.get("analysis"), Mapping) else {}
+    return str(analysis.get("familyId", "")).startswith(_STAGE_FAMILY)
+
+
 def _render_foreign_facts(selected, facts, limitations, locale, daily):
     text = PROFILES[locale]["chartText"]
     terms = _ANSWER_TERMS[locale]
@@ -793,13 +821,22 @@ def _render_foreign_facts(selected, facts, limitations, locale, daily):
         if value is None or value == "" or re.search(r"[\u3400-\u9fff]", str(value)):
             continue
         candidate = candidates.get(fact["candidateId"], {})
+        stage_fact = _stage_fact(candidate, fact["label"])
+        if stage_fact:
+            # Customer-defined stage names stay verbatim; only the metric wording follows the locale.
+            stage, words = stage_fact
+            unit = label(fact["unit"], text["unitFallback"]) if fact["unit"] else ""
+            lines.append(f"{stage}, {words[0 if locale == 'en-US' else 1]}: {amount(value, unit)}.")
+            if len(lines) == _fact_limit(selected):
+                break
+            continue
         aggregate = fact["label"] in {"合计", "累计口径"}
         name = (label(candidate.get("metric"), text["indicator"].capitalize()) if aggregate
                 else label(candidate.get("title") or candidate.get("metric"), text["selectedChart"]))
         metric = label(fact["label"], text["indicator"])
         unit = label(fact["unit"], text["unitFallback"]) if fact["unit"] else ""
         lines.append(f"{name}, {metric}: {amount(value, unit)}.")
-        if len(lines) == 8:
+        if len(lines) == _fact_limit(selected):
             break
     if daily:
         from .metrics import display
@@ -933,9 +970,10 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
             continue
         stated.append((figure, label))
         readings.append(f"{label}为{value}{fact['unit']}")
-    lines = ["；".join(readings[:8]) + "。"] if readings else []
+    shown = _fact_limit(selected)
+    lines = ["；".join(readings[:shown]) + "。"] if readings else []
     if compact and readings:
-        lines = [reading + "。" for reading in readings[:8]]
+        lines = [reading + "。" for reading in readings[:shown]]
     for candidate in selected:
         points = sections.get(str(candidate.get("id")))
         if points:

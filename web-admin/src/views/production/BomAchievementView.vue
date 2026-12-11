@@ -1,8 +1,14 @@
 <script setup lang="ts">
+import { CompatButton, CompatDatePicker, CompatEmpty, CompatPagination, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { ref, computed, onMounted, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
-import { ElMessage } from 'element-plus';
+
 import { Search, Refresh } from '@element-plus/icons-vue';
 import { formatDateTimeCell } from '@/utils/tableFormatters';
 import {
@@ -137,7 +143,7 @@ async function loadData() {
   } catch (error: any) {
     console.error('Failed to load batches:', error);
     bomLoadError.value = error?.message || '加载批次数据失败';
-    if (!error?.actionHint) ElMessage.error('加载批次数据失败');
+    if (!error?.actionHint) ElMessage.error(t('production.bomachievementview.message_dc12730005d8'));
   } finally {
     loading.value = false;
     bomLoaded.value = true;
@@ -303,20 +309,20 @@ function handleSizeChange(size: number) {
 
 <template>
   <div class="page-wrapper">
-    <el-card class="page-card" shadow="never">
+    <UCard class="page-card" >
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title">BOM用量对比</span>
-            <span class="data-count">共 {{ pagination.total }} 条记录</span>
+            <span class="page-title">{{ t('production.bomachievementview.text_ef6863c692a7') }}</span>
+            <span class="data-count">{{ t('production.bomachievementview.text_76e547a8fa54') }} {{ pagination.total }} {{ t('production.bomachievementview.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
-            <el-date-picker
+            <CompatDatePicker
               v-model="dateRange"
               type="daterange"
               range-separator="至"
-              start-placeholder="开始日期"
-              end-placeholder="结束日期"
+              :start-placeholder="t('production.bomachievementview.start_placeholder_760506491eef')"
+              :end-placeholder="t('production.bomachievementview.end_placeholder_895cd52fbbb6')"
               value-format="YYYY-MM-DD"
               style="width: 280px"
               @change="handleSearch"
@@ -327,45 +333,45 @@ function handleSizeChange(size: number) {
 
       <!-- KPI Row -->
       <div class="kpi-row">
-        <el-card shadow="hover" class="kpi-card">
+        <UCard  class="kpi-card">
           <div class="kpi-value">{{ kpi.total }}</div>
-          <div class="kpi-label">总批次数</div>
-        </el-card>
-        <el-card shadow="hover" class="kpi-card">
+          <div class="kpi-label">{{ t('production.bomachievementview.text_e9f6b75b481e') }}</div>
+        </UCard>
+        <UCard  class="kpi-card">
           <div class="kpi-value" :style="{ color: kpi.avgRate != null ? getRateColor(kpi.avgRate) : 'var(--cs-muted)' }">
             {{ kpi.avgRate != null ? kpi.avgRate + '%' : '—' }}
           </div>
-          <div class="kpi-label">平均用量比</div>
+          <div class="kpi-label">{{ t('production.bomachievementview.text_1ac331b6308b') }}</div>
           <!-- ⚠️ 分母必须写出来: 上一轮修完「不再编 100%」之后, 卡片上仍然是
                「总批次数 8」紧挨着「平均达成率 100%」, 而那个 100% 只来自 1 个批次。
                不编数字只是第一步, **不说分母仍然会误导**。 -->
           <div class="kpi-caliber">{{ kpiCaliber }}</div>
-        </el-card>
-        <el-card shadow="hover" class="kpi-card">
+        </UCard>
+        <UCard  class="kpi-card">
           <div class="kpi-value" style="color: var(--cs-danger)">{{ kpi.overConsumptionCount }}</div>
-          <div class="kpi-label">用量偏差批次数 (偏离计划 &gt;5%)</div>
+          <div class="kpi-label">{{ t('production.bomachievementview.text_987bfe8fe83f') }}</div>
           <div class="kpi-caliber">{{ kpiCaliber }}</div>
-        </el-card>
-        <el-card shadow="hover" class="kpi-card">
+        </UCard>
+        <UCard  class="kpi-card">
           <div class="kpi-value" :style="{ color: kpi.minRate != null ? getRateColor(kpi.minRate) : 'var(--cs-muted)' }">
             {{ kpi.minRate != null ? kpi.minRate + '%' : '—' }}
           </div>
-          <div class="kpi-label">最低用量比</div>
+          <div class="kpi-label">{{ t('production.bomachievementview.text_af1879aae559') }}</div>
           <div class="kpi-caliber">{{ kpiCaliber }}</div>
-        </el-card>
+        </UCard>
       </div>
 
       <!-- Search bar -->
       <div class="search-bar">
-        <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
-        <el-button :icon="Refresh" @click="handleReset">重置</el-button>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('production.bomachievementview.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleReset">{{ t('production.bomachievementview.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
       <!-- Main Table -->
       <el-table
         :data="tableData"
         v-loading="loading"
-        empty-text="暂无已完成的生产批次"
+        :empty-text="t('production.bomachievementview.empty_text_d4af3cc27d3b')"
         stripe
         border
         style="width: 100%"
@@ -375,81 +381,81 @@ function handleSizeChange(size: number) {
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="expand-content" v-loading="expandLoading[row.id]">
-              <el-table
+              <CompatTable
                 v-if="expandedDetails[row.id] && expandedDetails[row.id].length > 0"
                 :data="expandedDetails[row.id]"
                 border
                 size="small"
                 style="margin: 12px 48px"
               >
-                <el-table-column prop="materialName" label="原材料" min-width="150" />
-                <el-table-column prop="planned" label="计划用量" width="120" align="right">
+                <CompatTableColumn prop="materialName" :label="t('production.bomachievementview.label_95ad52ead511')" min-width="150" />
+                <CompatTableColumn prop="planned" :label="t('production.bomachievementview.label_bf55a5dff243')" width="120" align="right">
                   <template #default="{ row: r }">
                     {{ r.planned }} {{ r.unit || '' }}
                   </template>
-                </el-table-column>
-                <el-table-column prop="actual" label="实际用量" width="120" align="right">
+                </CompatTableColumn>
+                <CompatTableColumn prop="actual" :label="t('production.bomachievementview.label_0657f20ead41')" width="120" align="right">
                   <template #default="{ row: r }">
-                    <span v-if="r.secretHidden" class="secret-hidden" title="该产品工艺已设为保密，按配比自动带出的用量已隐藏">已保密</span>
+                    <span v-if="r.secretHidden" class="secret-hidden" :title="t('production.bomachievementview.title_5001c8c4c3de')">{{ t('production.bomachievementview.text_7b65cacacb2f') }}</span>
                     <span v-else-if="r.actual === null" class="secret-hidden">—</span>
                     <template v-else>{{ r.actual }} {{ r.unit || '' }}</template>
                   </template>
-                </el-table-column>
-                <el-table-column label="偏差" width="120" align="right">
+                </CompatTableColumn>
+                <CompatTableColumn :label="t('production.bomachievementview.label_51bdd99d5f13')" width="120" align="right">
                   <template #default="{ row: r }">
                     <span v-if="r.variance === null" class="secret-hidden">—</span>
                     <span v-else :class="getVarianceClass(r.variance)">
                       {{ r.variance > 0 ? '+' : '' }}{{ r.variance }} {{ r.unit || '' }}
                     </span>
                   </template>
-                </el-table-column>
-              </el-table>
-              <el-empty v-else-if="!expandLoading[row.id]" description="暂无物料消耗数据" :image-size="60" />
+                </CompatTableColumn>
+              </CompatTable>
+              <CompatEmpty v-else-if="!expandLoading[row.id]" :description="t('production.bomachievementview.description_a438b9ebff44')" :image-size="60" />
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column prop="batchNumber" label="批次号" width="160" />
-        <el-table-column label="产品名称" min-width="150" show-overflow-tooltip>
+        <el-table-column prop="batchNumber" :label="t('production.bomachievementview.label_cb5386f1a98a')" width="160" />
+        <el-table-column :label="t('production.bomachievementview.label_4198a6b3c066')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.productTypeName || row.productName || '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="plannedTotal" label="计划总量" width="110" align="right">
+        <el-table-column prop="plannedTotal" :label="t('production.bomachievementview.label_6ea71a4b62bc')" width="110" align="right">
           <template #default="{ row }">
             {{ row.plannedTotal != null ? row.plannedTotal : '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="actualTotal" label="实际总量" width="110" align="right">
+        <el-table-column prop="actualTotal" :label="t('production.bomachievementview.label_dba93b4961ab')" width="110" align="right">
           <template #default="{ row }">
-            <span v-if="row.secretHidden" class="secret-hidden" title="该产品工艺已设为保密，按配比自动带出的用量已隐藏">已保密</span>
+            <span v-if="row.secretHidden" class="secret-hidden" :title="t('production.bomachievementview.title_5001c8c4c3de')">{{ t('production.bomachievementview.text_7b65cacacb2f') }}</span>
             <template v-else>{{ row.actualTotal != null ? row.actualTotal : '-' }}</template>
           </template>
         </el-table-column>
-        <el-table-column label="用量比（实际÷BOM理论）" width="170" align="center">
+        <el-table-column :label="t('production.bomachievementview.label_2a3ef806700f')" width="170" align="center">
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               :type="getRateTagType(row.achievementRate)"
               size="small"
               effect="light"
             >
               {{ row.achievementRate != null ? row.achievementRate + '%' : '-' }}
-            </el-tag>
+            </CompatTag>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100" align="center">
+        <el-table-column :label="t('production.bomachievementview.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)" size="small">
+            <CompatTag :type="getStatusType(row.status)" size="small">
               {{ getStatusText(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="创建时间" width="180" :formatter="formatDateTimeCell" />
+        <el-table-column prop="createdAt" :label="t('production.bomachievementview.label_07ec86e0f1d4')" width="180" :formatter="formatDateTimeCell" />
       </el-table>
 
       <!-- Pagination -->
       <div class="pagination-wrapper">
-        <el-pagination
+        <CompatPagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.size"
           :page-sizes="[10, 20, 50, 100]"
@@ -459,7 +465,7 @@ function handleSizeChange(size: number) {
           @size-change="handleSizeChange"
         />
       </div>
-    </el-card>
+    </UCard>
   </div>
 </template>
 
