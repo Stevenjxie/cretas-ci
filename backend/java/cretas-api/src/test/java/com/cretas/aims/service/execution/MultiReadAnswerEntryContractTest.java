@@ -207,9 +207,12 @@ class MultiReadAnswerEntryContractTest {
         IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
         when(permissionGate.check(any(), eq(USER), eq("factory_super_admin")))
                 .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
-        when(permissionGate.check(eq(report), eq(USER), eq("viewer")))
+        // 按意图码匹配: 执行路径拿到的是配置副本 (AIIntentConfig 没有 equals, eq(report) 只认同一个对象)
+        when(permissionGate.check(org.mockito.ArgumentMatchers.argThat(c -> c != null && REPORT.equals(c.getIntentCode())),
+                eq(USER), eq("viewer")))
                 .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
-        when(permissionGate.check(eq(count), eq(USER), eq("viewer")))
+        when(permissionGate.check(org.mockito.ArgumentMatchers.argThat(c -> c != null && COUNT.equals(c.getIntentCode())),
+                eq(USER), eq("viewer")))
                 .thenReturn(IntentPermissionGate.PermissionCheck.denied("production:read"));
         ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", permissionGate);
 
