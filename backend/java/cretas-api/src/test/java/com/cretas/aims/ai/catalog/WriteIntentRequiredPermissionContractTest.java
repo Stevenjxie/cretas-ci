@@ -194,7 +194,7 @@ class WriteIntentRequiredPermissionContractTest {
     void frontlineSelfLeavePassesTheExecutionGateWithTheMigratedPermission() {
         String permission = WriteIntentPermissionSources.migratedPermissions().get("HR_LEAVE_SUBMIT");
         assertThat(IntentPermissionGate.splitCodes(permission)).containsExactly(
-                PermissionService.LEAVE_SUBMIT_SELF_PERMISSION, "hr:read_write");
+                "hr:read", PermissionService.LEAVE_SUBMIT_SELF_PERMISSION, "hr:read_write");
         ExecutionChainHarness chain = ExecutionChainHarness.build(WriteIntentPermissionSources.tools());
         for (String role : FrontlineAiWriteGrantService.FRONTLINE_ROLES.keySet()) {
             assertThat(chain.holds(role, PermissionService.LEAVE_SUBMIT_SELF_PERMISSION)).as(role).isTrue();
@@ -202,11 +202,49 @@ class WriteIntentRequiredPermissionContractTest {
         }
     }
 
+    /**
+     * B452 review P1-1: opening leave to frontline must not take it away from anyone. Before B452 the gate was
+     * hr:read | hr:read_write, so HR read-only non-frontline roles (dispatcher, workshop supervisor in the built-in
+     * matrix) filed their own leave through AI. They hold neither the frontline self code nor hr:read_write, so
+     * they pass only while hr:read stays in BOTH the migrated intent permission and the tool's declared set.
+     */
+    @Test
+    void hrReadOnlyNonFrontlineRolesStillPassBothGatesForTheirOwnLeave() {
+        String permission = WriteIntentPermissionSources.migratedPermissions().get("HR_LEAVE_SUBMIT");
+        List<String> intentCodes = IntentPermissionGate.splitCodes(permission);
+        Map<String, ToolExecutor> tools = WriteIntentPermissionSources.tools();
+        ExecutionChainHarness chain = ExecutionChainHarness.build(tools);
+        for (String role : List.of("dispatcher", "workshop_supervisor")) {
+            assertThat(FrontlineAiWriteGrantService.isFrontline(role)).as(role).isFalse();
+            // premise: these roles get in through hr:read and nothing else
+            assertThat(chain.holds(role, "hr:read")).as(role).isTrue();
+            assertThat(chain.holds(role, "hr:read_write")).as(role).isFalse();
+            assertThat(chain.holds(role, PermissionService.LEAVE_SUBMIT_SELF_PERMISSION)).as(role).isFalse();
+            // intent gate (any-of over the migrated required_permission)
+            assertThat(intentCodes.stream().anyMatch(code -> chain.holds(role, code)))
+                    .as("%s passes the intent gate with %s", role, permission).isTrue();
+            // tool gate, production ToolPermissionChain + ToolRbacEnforcer
+            assertThat(chain.passes(role, "HR_LEAVE_SUBMIT", "hr_leave_submit", permission))
+                    .as("%s passes the tool gate", role).isTrue();
+        }
+        // negative control: the gate still closes for a non-frontline role with no HR access at all
+        List<String> noHr = java.util.Arrays.stream(com.cretas.aims.entity.enums.FactoryUserRole.values())
+                .map(Enum::name)
+                .filter(r -> !NOT_ORDINARY.contains(r) && !FrontlineAiWriteGrantService.isFrontline(r))
+                .filter(r -> tools.get("hr_leave_submit").getRequiredPermissions().stream().noneMatch(c -> chain.holds(r, c)))
+                .toList();
+        System.out.println("[WriteIntentRequiredPermission] leaveSubmit noHrRoles=" + noHr);
+        assertThat(noHr).as("negative control needs at least one role without HR access").isNotEmpty();
+        for (String role : noHr) {
+            assertThat(chain.passes(role, "HR_LEAVE_SUBMIT", "hr_leave_submit", permission)).as(role).isFalse();
+        }
+    }
+
     private static final String SCOPED_LEAVE_UPDATE = """
             UPDATE ai_intent_configs c
             SET required_permission = p.new_required_permission, updated_at = NOW()
             FROM ai_leave_submit_permission_bak_20261211 b
-            CROSS JOIN (VALUES ('HR_LEAVE_SUBMIT', 'hr:leave_submit_self,hr:read_write'))
+            CROSS JOIN (VALUES ('HR_LEAVE_SUBMIT', 'hr:read,hr:leave_submit_self,hr:read_write'))
             AS p(intent_code, new_required_permission)
             WHERE c.id = b.id
             AND c.intent_code = p.intent_code

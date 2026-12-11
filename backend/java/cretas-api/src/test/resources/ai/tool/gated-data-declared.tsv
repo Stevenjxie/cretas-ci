@@ -79,7 +79,7 @@ governance_skill_compose	ROLES	-
 governance_skill_manage	ROLES	-
 haccp_checkpoint_review	CODES	production:read,production:read_write,quality:read,quality:read_write
 haccp_status_query	CODES	production:read,production:read_write,quality:read,quality:read_write
-hr_leave_submit	CODES	hr:leave_submit_self,hr:read_write
+hr_leave_submit	CODES	hr:read,hr:leave_submit_self,hr:read_write
 income_statement_query	CODES	finance:read,finance:read_write
 indicator_alert	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_super_admin,permission_admin
 indicator_comparison	ROLES	factory_super_admin,permission_admin	REQ_ROLES:factory_super_admin,permission_admin

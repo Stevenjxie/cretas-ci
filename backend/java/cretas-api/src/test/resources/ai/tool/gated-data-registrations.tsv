@@ -2,7 +2,7 @@
 # tool<TAB>kind<TAB>reason. Data no endpoint serves is classified per owner in gated-data-domains.tsv (2026-11-03).
 # RULED = the gate is set by an explicit ruling (reason starts with CODES:... / ROLES:...); it replaces the derived requirements and the tool is compared against it both ways. A tool missing here that the scan
 # cannot classify fails the test; a line whose tool no longer needs it fails too (stale).
-hr_leave_submit	RULED	CODES:hr:leave_submit_self,hr:read_write B452: preview and submission are self-scoped for frontline roles. HR writers can delegate within the factory.
+hr_leave_submit	RULED	CODES:hr:read,hr:leave_submit_self,hr:read_write B452: preview and submission are self-scoped for frontline roles; hr:read keeps the roles that could already file their own leave. HR writers can delegate within the factory.
 report_bom_cost	RULED	CODES:analytics:read_write 组织者裁定 2026-10-29: 与 AIController#analyzeTimeRangeCost 的成本分析同口径
 report_bom_cost_rank	RULED	CODES:analytics:read_write 与 report_bom_cost / AIController#analyzeTimeRangeCost 成本分析同口径 (2026-11-15 AI 问答 BI 第 2 段)
 report_labor_cost_share	RULED	CODES:analytics:read_write 与 report_cost_query 同口径 (同一聚合, 2026-11-15)
