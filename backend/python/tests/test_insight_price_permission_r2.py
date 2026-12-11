@@ -157,13 +157,19 @@ def _assert_masked(col) -> None:
 
 @pytest.mark.parametrize("shape", ["object", "array", "upload_id"])
 async def test_quick_summary_hidden_tier_keeps_amount_columns_masked_with_null_stats(entry, monkeypatch, shape):
-    async def load(upload_id, limit=50000):
+    async def owns(upload_id, factory_id):
+        assert upload_id == 77 and factory_id == FACTORY
+
+    async def load(upload_id, limit=50000, *, factory_id=None):
         assert upload_id == 77
+        assert factory_id == FACTORY
         return [dict(row) for row in ROWS]
 
-    async def agg_map(_upload_id):
+    async def agg_map(_upload_id, *, factory_id=None):
+        assert factory_id == FACTORY
         return {"数量": "sum", "销售额": "sum", "成本": "sum"}
 
+    monkeypatch.setattr(insight, "_require_quick_summary_upload", owns)
     monkeypatch.setattr(insight, "_load_upload_data", load)
     monkeypatch.setattr(insight, "_load_agg_strategy_map", agg_map)
     payload = {"object": {"data": ROWS}, "array": ROWS, "upload_id": {"upload_id": 77}}[shape]
@@ -213,6 +219,94 @@ async def test_quick_summary_hidden_tier_row_count_is_the_real_row_count(entry):
     assert body["rowCount"] == 3
     assert _column(body, "数量")["nullCount"] == 1 and _column(body, "数量")["sum"] == 200.0
     assert "777" not in json.dumps(body, ensure_ascii=False)
+
+
+async def test_live_and_cached_quantity_summary_handle_grouped_numbers_and_nulls(entry):
+    from smartbi.services.dashboard_price_projection import restrict_summary
+
+    rows = [{"数量": 1200, "销售额": 98765}, {"数量": "1,200", "销售额": 45678},
+            {"数量": None, "销售额": 51234}]
+    response = await entry.client.post("/api/insight/quick-summary", json={"data": rows})
+    assert response.status_code == 200
+    live = response.json()
+    cached = restrict_summary(insight.compute_quick_summary(rows))
+
+    for body in (live, cached):
+        assert body["rowCount"] == 3
+        _assert_masked(_column(body, "销售额"))
+        quantity = _column(body, "数量")
+        assert quantity["sum"] == 2400
+        assert quantity["nullCount"] == 1
+        assert quantity["uniqueCount"] == 1
+    assert _column(live, "数量") == _column(cached, "数量")
+
+
+async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch):
+    import os
+    from contextlib import asynccontextmanager
+    from urllib.parse import urlsplit
+
+    import asyncpg
+    from smartbi import config
+    from smartbi.api.insight import _load_agg_strategy_map, _load_upload_data
+
+    dsn = os.getenv("SMARTBI_PG_DSN")
+    if not dsn:
+        pytest.skip("requires the disposable SmartBI PostgreSQL fixture")
+    parsed = urlsplit(dsn)
+    assert parsed.hostname in {"127.0.0.1", "localhost"}
+    assert parsed.path == "/cretas_workflow_verify_test"
+    conn = await asyncpg.connect(dsn)
+    transaction = conn.transaction()
+    await transaction.start()
+    try:
+        await conn.execute("CREATE ROLE b649_summary_contract NOSUPERUSER NOBYPASSRLS")
+        await conn.execute("SET LOCAL ROLE b649_summary_contract")
+        assert await conn.fetchval(
+            "SELECT NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user"
+        ) is True
+        await conn.execute("""
+            CREATE TEMP TABLE smart_bi_pg_excel_uploads (id bigint PRIMARY KEY, factory_id text);
+            CREATE TEMP TABLE smart_bi_dynamic_data (id bigint PRIMARY KEY, upload_id bigint, row_data jsonb);
+            CREATE TEMP TABLE smart_bi_pg_field_definitions (upload_id bigint, original_name text, agg_strategy text);
+        """)
+        await conn.executemany("INSERT INTO smart_bi_pg_excel_uploads VALUES ($1, $2)",
+                               [(77, FACTORY), (78, "F_FOREIGN_CONTRACT")])
+        await conn.executemany("INSERT INTO smart_bi_dynamic_data VALUES ($1, $2, $3)", [
+            (1, 77, json.dumps({"数量": 1200, "销售额": 98765})),
+            (2, 78, json.dumps({"数量": 45178, "销售额": 99999})),
+        ])
+
+        await conn.executemany("INSERT INTO smart_bi_pg_field_definitions VALUES ($1, $2, $3)", [
+            (77, "数量", "sum"),
+            (78, "数量", "avg"),
+        ])
+
+        class Pool:
+            @asynccontextmanager
+            async def acquire(self):
+                yield conn
+
+        async def get_pool():
+            return Pool()
+
+        monkeypatch.setattr(config, "get_pg_pool", get_pool)
+        foreign_factory = "F_FOREIGN_CONTRACT"
+        assert await _load_upload_data(78, factory_id=foreign_factory) == [{"数量": 45178, "销售额": 99999}]
+        assert await _load_upload_data(78, factory_id=FACTORY) == []
+        assert await _load_agg_strategy_map(78, factory_id=foreign_factory) == {"数量": "avg"}
+        assert await _load_agg_strategy_map(78, factory_id=FACTORY) == {}
+
+        valid = await entry.client.post("/api/insight/quick-summary", json={"upload_id": 77})
+        assert valid.status_code == 200
+        assert _column(valid.json(), "数量")["sum"] == 1200
+        _assert_masked(_column(valid.json(), "销售额"))
+        invalid = await entry.client.post("/api/insight/quick-summary", json={"upload_id": 78})
+        assert invalid.status_code == 404
+        assert invalid.json() == {"detail": "Upload not found"}
+    finally:
+        await transaction.rollback()
+        await conn.close()
 
 
 async def test_quick_summary_hidden_tier_without_any_amount_or_operating_column_is_empty(entry):

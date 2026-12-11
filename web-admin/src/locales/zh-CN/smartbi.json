@@ -108,5 +108,22 @@
   "smartbi.dashboard.quick.output": "本月产量和出成率如何?",
   "smartbi.dashboard.quick.margin": "哪个产品毛利最高?",
   "smartbi.dashboard.quick.materialCost": "原料成本有没有上涨?",
-  "smartbi.dashboard.quick.topCustomer": "哪个客户本月采购最多?"
+  "smartbi.dashboard.quick.topCustomer": "哪个客户本月采购最多?",
+  "smartbi.shippedGp.title": "系统毛利（按发货收入）",
+  "smartbi.shippedGp.loadFailedBackend": "系统毛利加载失败（{reason}）",
+  "smartbi.shippedGp.noBackendData": "后端未返回数据",
+  "smartbi.shippedGp.forbidden": "无权查看系统毛利：需要财务查看权限（按工厂权限配置）",
+  "smartbi.shippedGp.loadFailedReason": "系统毛利加载失败（{reason}），请稍后刷新重试",
+  "smartbi.shippedGp.loadFailedRetry": "系统毛利加载失败，请稍后刷新重试",
+  "smartbi.shippedGp.masked": "无权查看金额（按工厂权限配置）",
+  "smartbi.shippedGp.shipmentLines": "{count} 行已确认发货明细",
+  "smartbi.shippedGp.refundOnly": "本期仅有已完成销售退货",
+  "smartbi.shippedGp.marginRateNone": "毛利率 —（发货收入为 0）",
+  "smartbi.shippedGp.marginRate": "毛利率 {rate}%",
+  "smartbi.shippedGp.revenueNet": "发货收入（扣折扣与退货后净额）",
+  "smartbi.shippedGp.revenueGross": "发货收入（折扣前，未扣退货）",
+  "smartbi.shippedGp.cost": "销售成本（实际出库批次）",
+  "smartbi.shippedGp.profit": "毛利",
+  "smartbi.shippedGp.unitYuan": "元",
+  "smartbi.shippedGp.basisNote": "下方「毛利润 / 净利润」取自所选期间的系统财务分析，与本卡的发货口径分别展示。"
 }

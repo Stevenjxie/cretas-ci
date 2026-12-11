@@ -6,13 +6,17 @@ Provides endpoints for comparing financial data across different upload periods.
 Aligns rows by financial keywords and computes YoY growth rates.
 """
 import logging
+import math
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from common.tenant_identity import require_same_factory
-from smartbi.services.insight_price_visibility import OPERATING_MEASURE, can_view_insight_prices
+from smartbi.services.insight_price_visibility import (
+    OPERATING_MEASURE, can_view_insight_prices, contains_amount, parse_operating_quantity,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["YoY Comparison"])
@@ -33,6 +37,8 @@ class ComparisonItem(BaseModel):
     previous_value: Optional[float] = None
     yoy_growth: Optional[float] = None  # percentage
     category: str = "other"  # revenue, cost, profit, expense, other
+    measure_kind: str = "amount"
+    unit: Optional[str] = None
     # B150 选 A: true when the values were withheld for the caller's price permission (显示「按权限不显示」).
     masked: bool = False
 
@@ -59,6 +65,28 @@ FINANCIAL_KEYWORDS = {
     "expense": ["销售费用", "管理费用", "财务费用", "研发费用"],
 }
 
+_LABEL_DIMENSIONS = ("项目", "科目", "指标", "项目名称", "科目名称", "item", "metric", "account")
+_PERIOD_VALUE = re.compile(r"(?:本期|当期|上期|同期|20\d{2}[-/]\d{1,2}(?:[-/]\d{1,2})?)\Z")
+_UNIT_SUFFIX = re.compile(r"\s*[(（](kg|公斤|千克|g|克|t|吨|件|箱|个)[)）]\s*\Z", re.IGNORECASE)
+_NORMALIZED_UNITS = {"kg": "KG", "公斤": "KG", "千克": "KG", "g": "G", "克": "G", "t": "T", "吨": "T"}
+
+
+def _quantity_label(label: str) -> tuple[bool, Optional[str]]:
+    suffix = _UNIT_SUFFIX.search(label)
+    name = label[:suffix.start()].strip() if suffix else label.strip()
+    if not OPERATING_MEASURE.fullmatch(name):
+        return False, None
+    unit = suffix.group(1).casefold() if suffix else None
+    return True, _NORMALIZED_UNITS.get(unit, unit)
+
+
+def _label_dimension(current: List[dict], previous: List[dict]) -> Optional[str]:
+    for field in _LABEL_DIMENSIONS:
+        if all(any(isinstance(row.get(field), str) and row[field].strip() for row in rows)
+               for rows in (current, previous)):
+            return field
+    return None
+
 
 def _classify_row(label: str) -> str:
     """Classify a financial row by its label"""
@@ -78,19 +106,27 @@ def _extract_period_from_columns(columns: List[str]) -> Optional[str]:
     return None
 
 
-def _sum_numeric_values(row: Dict[str, Any], exclude_keys: set) -> float:
-    """Sum all numeric values in a row, excluding specified keys"""
-    total = 0.0
+def _sum_numeric_values(row: Dict[str, Any], label_field: str, *, quantity: bool) -> Optional[float]:
+    """Use report periods when present and keep quantity totals on quantity inputs."""
+    period_keys = {key for key in row if _PERIOD_VALUE.fullmatch(str(key))}
+    values = []
     for key, val in row.items():
-        if key in exclude_keys:
+        if key == label_field or (period_keys and key not in period_keys):
+            continue
+        if quantity:
+            if not period_keys and not (OPERATING_MEASURE.fullmatch(str(key).strip()) or key in {"数值", "value"}):
+                continue
+            number = parse_operating_quantity(val)
+            if number is not None:
+                values.append(number)
             continue
         try:
             num = float(val) if val is not None else 0.0
-            if not (num != num):  # NaN check
-                total += num
+            if math.isfinite(num):
+                values.append(num)
         except (ValueError, TypeError):
             continue
-    return total
+    return None if quantity and not values else sum(values, 0.0)
 
 
 async def _amounts_visible(http_request: Request) -> bool:
@@ -110,7 +146,9 @@ def _restricted_comparison(comparison: List[ComparisonItem], summary: Dict[str, 
     """
     view = []
     for item in comparison:
-        if OPERATING_MEASURE.fullmatch(item.label.strip()):
+        if contains_amount(item.label, include_unqualified=True):
+            continue
+        if item.measure_kind == "quantity":
             view.append(item)
         else:
             view.append(item.model_copy(update={
@@ -211,14 +249,8 @@ async def yoy_comparison(request: YoYRequest, http_request: Request):
             current_data = [json.loads(r['row_data']) if isinstance(r['row_data'], str) else r['row_data'] for r in current_rows]  # noqa: E501
             compare_data = [json.loads(r['row_data']) if isinstance(r['row_data'], str) else r['row_data'] for r in compare_rows]  # noqa: E501
 
-            # 5. Detect label field (first text column)
-            label_field = None
-            if current_data:
-                first_row = current_data[0]
-                for key, val in first_row.items():
-                    if isinstance(val, str) and val.strip():
-                        label_field = key
-                        break
+            # Match rows on an explicit report dimension present in both uploads.
+            label_field = _label_dimension(current_data, compare_data)
 
             if not label_field:
                 return YoYResponse(
@@ -229,19 +261,20 @@ async def yoy_comparison(request: YoYRequest, http_request: Request):
                 )
 
             # 6. Build label -> values maps
-            exclude_keys = {label_field}
-            current_map: Dict[str, float] = {}
-            compare_map: Dict[str, float] = {}
+            current_map: Dict[str, Optional[float]] = {}
+            compare_map: Dict[str, Optional[float]] = {}
 
             for row in current_data:
-                label = str(row.get(label_field, '')).strip()
+                raw_label = row.get(label_field)
+                label = raw_label.strip() if isinstance(raw_label, str) else ""
                 if label:
-                    current_map[label] = _sum_numeric_values(row, exclude_keys)
+                    current_map[label] = _sum_numeric_values(row, label_field, quantity=_quantity_label(label)[0])
 
             for row in compare_data:
-                label = str(row.get(label_field, '')).strip()
+                raw_label = row.get(label_field)
+                label = raw_label.strip() if isinstance(raw_label, str) else ""
                 if label:
-                    compare_map[label] = _sum_numeric_values(row, exclude_keys)
+                    compare_map[label] = _sum_numeric_values(row, label_field, quantity=_quantity_label(label)[0])
 
             # 7. Match and compute YoY
             comparison: List[ComparisonItem] = []
@@ -250,15 +283,18 @@ async def yoy_comparison(request: YoYRequest, http_request: Request):
             for label in all_labels:
                 curr = current_map.get(label, 0.0)
                 prev = compare_map.get(label, 0.0)
-                yoy = ((curr - prev) / abs(prev) * 100) if prev != 0 else None
+                yoy = (curr - prev) / abs(prev) * 100 if curr is not None and prev else None
                 category = _classify_row(label)
+                quantity, unit = _quantity_label(label)
 
                 comparison.append(ComparisonItem(
                     label=label,
-                    current_value=round(curr, 2),
-                    previous_value=round(prev, 2),
+                    current_value=round(curr, 2) if curr is not None else None,
+                    previous_value=round(prev, 2) if prev is not None else None,
                     yoy_growth=round(yoy, 2) if yoy is not None else None,
-                    category=category
+                    category=category,
+                    measure_kind="quantity" if quantity else "amount",
+                    unit=unit if quantity else "元",
                 ))
 
             # 8. Summary metrics
