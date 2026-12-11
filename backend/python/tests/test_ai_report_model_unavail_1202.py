@@ -182,9 +182,12 @@ def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model()
         elif slot is not llm_router.SLOT.REASONING:
             assert aliyun[0][0] == "aliyun_b_vl", (slot, chain)
         for pair in aliyun:
-            assert llm_router._in_decision_allowlist(pair), (slot, pair)
-            # 链里允许留着到期样本(main 的写法), 但 12-02 它只能因到期被拒 —— 调用时跳过、不发请求
-            assert llm_router._refuse_reason(*pair, today=datetime.date(2026, 12, 2)) in (None, "expired"), (slot, pair)
+            assert llm_router._in_decision_allowlist(pair) or (
+                slot in (llm_router.SLOT.CHAT, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW)
+                and pair in (("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"))
+            ), (slot, pair)
+            # 链里允许留着到期样本，但调用时只能因到期被拒。
+            assert llm_router._slot_refuse_reason(slot, *pair, datetime.date(2026, 12, 2)) in (None, "expired"), (slot, pair)
     # main 把过期的 C qwen3.8-max-0902 留在名单/顺序表里当「有到期日」的样本(调用时到期闸跳过, 不发请求;
     # 见上面经营报告两条用例的发送序列里都没有它)。这里量: 12-02 名单里被拒的只能是到期(一定会发生: 0902 在其中)。
     today = datetime.date(2026, 12, 2)

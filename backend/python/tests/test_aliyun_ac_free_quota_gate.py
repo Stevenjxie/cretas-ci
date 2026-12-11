@@ -43,6 +43,9 @@ ALLOWED = {
     # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 阿里云参数表(关思考、去 json_object、kimi 温度)要登记 B,
     # 否则 B 的请求从不下发 enable_thinking=false。型号仍只能来自 DECISION_ALIYUN_ALLOWLIST。
     ("common/llm_router.py", "_ALIYUN_ACCOUNTS"),
+    # 2026-12-11 (VL-FREE-1211): 识图能力登记表要写下 B qwen4-35b-a3b 的带图探针证据(与 _LOGPROB_VERIFIED 同类: 只是
+    # 能力登记)。登记不等于放行: 能不能发仍只看 `_refuse_reason`, 且 LLM_VL_CHAIN 点不进它(见 test_q1_b_fallback_slots)。
+    ("common/llm_router.py", "_VISION_VERIFIED"),
     ("llm/kb_answer/service.py", "cloud_chat"),  # KB uses the existing CHAT free-quota pool
 }
 
@@ -97,7 +100,7 @@ def _hits(source: str):
 
 
 def _action_pair_exemptions(source):
-    """Only the exact B qwen4 tuple in the action registration/order is exempt."""
+    """Only the exact B qwen4 tuple in the scoped grant registration or action order is exempt."""
     tree = ast.parse(source)
     allowed = set()
     for node in ast.walk(tree):
@@ -105,7 +108,7 @@ def _action_pair_exemptions(source):
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         names = {t.id for t in targets if isinstance(t, ast.Name)}
-        if not names & {"_LOGPROB_ORDER", "_ACTION_ONLY_PAIRS"}:
+        if not names & {"_LOGPROB_ORDER", "_QWEN4_35B_PAIRS"}:
             continue
         for pair in ast.walk(node.value):
             if isinstance(pair, ast.Tuple) and len(pair.elts) == 2:
@@ -122,7 +125,7 @@ def _action_b_violations(source):
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         names = {t.id for t in targets if isinstance(t, ast.Name)}
-        if names & {"_LOGPROB_ORDER", "_ACTION_ONLY_PAIRS"}:
+        if names & {"_LOGPROB_ORDER", "_QWEN4_35B_PAIRS"}:
             valid_nodes = {id(pair.elts[0]) for pair in ast.walk(node.value)
                            if isinstance(pair, ast.Tuple) and len(pair.elts) == 2
                            and tuple(_literal_string(x) for x in pair.elts)
@@ -231,7 +234,8 @@ def _all_runtime_pairs(module):
 
 
 def _offenders(pairs):
-    return sorted(p for p in pairs if (p[0].startswith("aliyun") and p not in llm_router._ALIYUN_FREE_QUOTA)
+    return sorted(p for p in pairs if (p[0].startswith("aliyun") and p not in llm_router._ALIYUN_FREE_QUOTA
+                          and p not in llm_router._QWEN4_35B_PAIRS)
                   or p[1].lower().startswith(BANNED_MODELS))
 
 
@@ -240,13 +244,21 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     assert _offenders(pairs) == []
     aliyun = {p for p in pairs if p[0].startswith("aliyun")}
     assert aliyun and {a for a, _m in aliyun} == set(llm_router.DECISION_ALIYUN_ALLOWLIST)
-    assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA)
+    assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA) | {
+        ("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"),
+    }
     # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 识图槽不用 B; 聊天槽(经营报告)有 B 白名单兜底 ——
     # A/C 其余型号 403 时不再整链用光。(到期型号由到期闸建链时剔掉, 见 test_ai_report_model_unavail_1202)
     for slot, chain in llm_router.SLOT_MODELS.items():
         b_pairs = [p for p in chain if p[0] == "aliyun_b_vl"]
-        assert all(llm_router._in_decision_allowlist(p) for p in b_pairs), (slot, b_pairs)
-        if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):
+        assert all(llm_router._in_decision_allowlist(p)
+                   or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
+                         llm_router.SLOT.VL)
+                       and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
+                   for p in b_pairs), (slot, b_pairs)
+        if slot is llm_router.SLOT.VL:
+            assert b_pairs == [("aliyun_b_vl", "qwen4-35b-a3b")], slot
+        if slot is llm_router.SLOT.WAREHOUSE_VL:
             assert b_pairs == [], slot
     assert [p for p in llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] if p[0] == "aliyun_b_vl"]
     assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
@@ -261,6 +273,7 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     ("aliyun_a_vl", "qwen3.7-flash"),
     ("aliyun_b_vl", "qwen-plus"),
     ("aliyun_b_vl", "decision-model-preview"),
+    ("aliyun_b_vl", "qwen4-35b-a3b"),
     ("aliyun_c_vl", "qwen4-max"),
     ("aliyun_a_vl", "qwen3.8-max-0902"),
 ])
@@ -355,8 +368,8 @@ _ALLOWED_ALIYUN = {model for _, model in llm_router._ALIYUN_FREE_QUOTA}
 
 #: 会直连 /chat/completions 的函数 → 发送前必须先调的判定。新增直连必须登记在这里。
 _DIRECT_SENDERS = {
-    ("common/llm_router.py", "_call_chain_attempts"): "_refuse_reason",
-    ("common/llm_router.py", "_call_chain_stream_attempts"): "_refuse_reason",
+    ("common/llm_router.py", "_call_chain_attempts"): "_slot_refuse_reason",
+    ("common/llm_router.py", "_call_chain_stream_attempts"): "_slot_refuse_reason",
     ("common/vl_client.py", "analyze"): "require_direct_call_allowed",
     ("common/vl_client.py", "analyze_with_context"): "require_direct_call_allowed",
     ("efficiency_recognition/services/video_analyzer.py", "analyze_frame"): "require_direct_call_allowed",
@@ -489,6 +502,14 @@ def test_every_direct_chat_call_is_registered_and_guarded():
     for rel, source in _python_root_sources():
         seen |= {(rel, name) for name in _senders(source)}
         bad += _unguarded(rel, source)
+        if rel == _REGISTRY_FILE:
+            slot_guard = next(n for n in ast.parse(source).body
+                              if isinstance(n, ast.FunctionDef) and n.name == "_slot_refuse_reason")
+            returns = [n.value for n in ast.walk(slot_guard) if isinstance(n, ast.Return)]
+            assert returns and all(
+                isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                and value.func.id == "_refuse_reason" for value in returns
+            )
     assert not bad, "\n".join(bad)
     assert seen == set(_DIRECT_SENDERS), f"登记与实际不一致: {sorted(set(_DIRECT_SENDERS) ^ seen)}"
 
