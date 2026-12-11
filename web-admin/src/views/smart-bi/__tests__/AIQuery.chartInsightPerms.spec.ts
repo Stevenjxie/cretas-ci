@@ -66,6 +66,7 @@ let replyCacheToken: string | undefined;
 let replySuccess: boolean;
 let replyIncomplete: boolean;
 let replyIncompleteReason: string | undefined;
+let replyUploadChoices: number[] | undefined;
 let replyLogId: number | undefined;
 let beforeDone: (() => Promise<void>) | undefined;
 
@@ -84,7 +85,7 @@ const chatAnalysisStreamMock = vi.fn((_params: unknown, cb: StreamCallbacks) => 
     if (sendChartEvent) await cb.onCharts?.(charts);
     await beforeDone?.();
     await cb.onDone?.({ success: replySuccess, incomplete: replyIncomplete,
-      incompleteReason: replyIncompleteReason, log_id: replyLogId,
+      incompleteReason: replyIncompleteReason, uploadChoices: replyUploadChoices, log_id: replyLogId,
       answer: replyAnswer, charts, blocks: replyBlocks, cacheToken: replyCacheToken });
   })();
   return { abort: vi.fn() };
@@ -331,6 +332,50 @@ it.each([true, false])('stops automatic upload analysis only for a KB clarificat
   }
 });
 
+it('reasks the same question for the clicked upload ID even when sheets share a name', async () => {
+  h.authState.user = { id: 1, factoryType: 'FACTORY' };
+  vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
+    { id: 5246, sheetName: '日汇总', fileName: '10月.xlsx', status: 'COMPLETED' },
+    { id: 5555, sheetName: '日汇总', fileName: '11月.xlsx', status: 'COMPLETED' },
+  ] as UploadHistoryItem[] });
+  vi.mocked(executeIntent).mockResolvedValueOnce({
+    status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null,
+    intentName: null, message: '', formattedText: '',
+  });
+  replySuccess = false;
+  replyIncompleteReason = 'choose_upload';
+  replyUploadChoices = [5555, 5246, 9999];
+  replyCharts = [];
+  replyAnswer = '请选择上传表。';
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  const wrapper = mount(AIQuery, { global: { stubs: globalStubs } });
+  try {
+    const question = '各产品实产数量是多少？';
+    await flushPromises();
+    const vm = wrapper.vm as unknown as Vm;
+    vm.inputQuery = question;
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+    expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ query: question, autoSelectUpload: true });
+    const buttons = wrapper.findAll('button.upload-choice');
+    expect(buttons.map(button => button.text())).toEqual(['11月.xlsx · 日汇总', '10月.xlsx · 日汇总']);
+    replySuccess = true;
+    replyIncompleteReason = undefined;
+    replyUploadChoices = undefined;
+    await buttons[0]!.trigger('click');
+    await flushPromises();
+    expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(2);
+    expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({
+      query: question, uploadId: '5555', uploadExplicitlySelected: true,
+    });
+    expect(chatAnalysisStreamMock.mock.lastCall?.[0]).not.toHaveProperty('autoSelectUpload');
+    expect(wrapper.findAll('button.upload-choice')).toHaveLength(0);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it.each([false, true])('marks an upload as explicit only after user selection (restaurant default: %s)', async restaurant => {
   h.authState.user = { id: 1, factoryType: restaurant ? 'RESTAURANT' : 'FACTORY' };
   vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
@@ -547,6 +592,7 @@ beforeEach(() => {
   replySuccess = true;
   replyIncomplete = false;
   replyIncompleteReason = undefined;
+  replyUploadChoices = undefined;
   replyLogId = undefined;
   beforeDone = undefined;
   vi.mocked(logFeedback).mockReset().mockResolvedValue(true);
