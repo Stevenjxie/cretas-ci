@@ -7,6 +7,7 @@ model tuned for restaurant / food-processing businesses.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any
 
@@ -97,8 +98,11 @@ class CostStructure:
 class WhatIfSimulator:
     """Core calculation engine for What-If simulations."""
 
-    def __init__(self, elasticity: float = DEFAULT_ELASTICITY):
-        self.elasticity = elasticity
+    def __init__(self, elasticity: Optional[float] = None):
+        # B676-R3 (review P2-f): the default elasticity is an assumption, not upload
+        # data; the result says so whenever it was used.
+        self.elasticity_assumed = elasticity is None
+        self.elasticity = DEFAULT_ELASTICITY if elasticity is None else elasticity
 
     # ------------------------------------------------------------------
     # Public API
@@ -143,6 +147,7 @@ class WhatIfSimulator:
             "scenarios": results,
             "sensitivityMatrix": sensitivity,
             "comparisonChart": comparison_chart,
+            "assumptions": [self._elasticity_assumption()],
         }
 
     # ------------------------------------------------------------------
@@ -158,7 +163,7 @@ class WhatIfSimulator:
         the columns actually used are returned so the caller can see the basis.
         """
         cs = CostStructure()
-        cols_lower = {c: str(c).lower() for c in df.columns}
+        cols_lower = {c: self._header_text(c) for c in df.columns}
 
         revenue_col = self._find_column(cols_lower, [
             '营业收入', '收入', '销售额', '销售收入', 'revenue', 'sales',
@@ -364,6 +369,29 @@ class WhatIfSimulator:
         """
         return float(pd.to_numeric(df[column], errors='coerce').sum())
 
+    def _elasticity_assumption(self) -> Dict[str, Any]:
+        if self.elasticity_assumed:
+            text = (f"价格弹性系数 {self.elasticity} 是系统默认假设（价格每上调 1%，客流约下降 "
+                    f"{abs(self.elasticity)}%），不是从上传数据算出的；预测收入、敏感性矩阵和保本点都依赖它，"
+                    "可在请求中指定 elasticity。")
+        else:
+            text = f"价格弹性系数 {self.elasticity} 由请求指定，不是从上传数据算出的。"
+        return {"field": "elasticity", "value": self.elasticity, "assumed": True,
+                "source": "default" if self.elasticity_assumed else "request", "text": text}
+
+    @staticmethod
+    def _header_text(column: Any) -> str:
+        """Lowercased header with camelCase split (CurrentSales -> current sales)."""
+        return re.sub(r"([a-z])([A-Z])", r"\1 \2", str(column)).lower()
+
+    @staticmethod
+    def _contains(header: str, word: str) -> bool:
+        """Chinese words match as substrings; English words only as whole words
+        (B676-R3, review P2-h: 'rent' must not hit 'current' / 'parent')."""
+        if word.isascii():
+            return re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", header) is not None
+        return word in header
+
     @staticmethod
     def _ratio(value: Optional[float]) -> Optional[float]:
         return None if value is None else round(value, 4)
@@ -379,7 +407,8 @@ class WhatIfSimulator:
         for kw in keywords:
             kw_lower = kw.lower()
             for orig, low in cols_lower.items():
-                if kw_lower in low and not any(word in low for word in exclude):
+                if (WhatIfSimulator._contains(low, kw_lower)
+                        and not any(WhatIfSimulator._contains(low, word) for word in exclude)):
                     return orig
         return None
 

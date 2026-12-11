@@ -37,13 +37,14 @@ PRODUCTION = [("2026-11-05", 10), ("2026-11-06", 12), ("2025-11-02", 8), ("2025-
 @pytest.fixture
 def world(monkeypatch):
     state = {"loads": [], "catalogs": [], "comparison": "year_over_year", "history": True,
-             "planner_fails": False}
+             "planner_fails": False, "extra_sales": []}
 
     async def load(factory, request, _can_price, auth_request=None):
         state["loads"].append((factory, request.start_date, request.end_date))
         keep = (lambda d: True) if state["history"] else (lambda d: not d.startswith("2025-10"))
         sales = pd.DataFrame([{"日期": d, "客户ID": "C1", "客户": "客户甲", "销售金额": amount}
-                              for d, amount in SALES.get(factory, []) if keep(d)])
+                              for d, amount in [*filter(lambda row: keep(row[0]), SALES.get(factory, [])),
+                                                 *state["extra_sales"]]])
         production = pd.DataFrame([{"日期": d, "来源主键": f"p{i}", "批次": f"B{i}", "产品ID": "A",
                                     "产品": "演示产品A", "单位": "袋", "产量": q}
                                    for i, (d, q) in enumerate(PRODUCTION) if keep(d)])
@@ -61,11 +62,17 @@ def world(monkeypatch):
         state["catalogs"].append(body["catalog"])
         if state["planner_fails"]:
             raise RuntimeError("chart slot exhausted")  # shape of the 12-11 local_busy failure
-        # Stub decision model: the entry whose metric names 营业收入; without one (no price
-        # permission) the production quantity trend, so the year-on-year branch still runs.
-        income = [item for item in body["catalog"] if "营业收入" in item["metric"]]
-        income = income or [item for item in body["catalog"] if item["familyId"] == "production.output"]
-        income = income or body["catalog"][:1] if state["comparison"] else income
+        # Stub decision model: only a chart whose metric is the one asked, never a
+        # neighbour (B064-R3, review P2-g); otherwise unsupported metric.
+        question = body["question"]
+        if "营业收入" in question:
+            income = [item for item in body["catalog"] if "营业收入" in item["metric"]]
+        elif "产量" in question:
+            income = [item for item in body["catalog"] if item["familyId"] == "production.output"]
+        elif "客户" in question:
+            income = [item for item in body["catalog"] if item["familyId"] == "sales.customer"]
+        else:
+            income = []
         if not income:
             content = {"selected_ids": [], "unsupported": "metric"}
         else:
@@ -109,18 +116,25 @@ async def test_income_year_over_year_picks_income_and_computes_against_same_span
             (native_period.date(2025, 11, 1), native_period.date(2025, 11, 23))} <= spans
 
 
-async def test_without_price_permission_year_over_year_runs_on_quantity_without_amounts(world):
-    data, text = await ask(QUESTION, role="viewer")
-    # The year-on-year branch really ran for this caller (on the quantity it may see) ...
+async def test_without_price_permission_quantity_year_over_year_runs_without_amounts(world):
+    data, text = await ask("本月产量同比怎么样", role="viewer")
+    # The year-on-year branch really ran for this caller, on the quantity that was asked ...
     assert data["status"] == "answered", data
     assert data["plannerMode"]["comparison"] == "year_over_year"
-    assert "同比 +37.50%" in data["answer"]  # 产量 22 vs 16
-    # ... and no amount, nor an income metric, reached the model or the response.
+    assert "产量" in data["answer"] and "同比 +37.50%" in data["answer"]  # 22 vs 16 袋
+    # ... and no amount reached the model or the response.
     for amount in ("1,500", "1500.0", "1,200", "1200.0", "销售金额", " 元"):
         assert amount not in text, amount
     assert world["catalogs"] and not any("营业收入" in item["metric"] or item["unit"] == "元"
                                          for item in world["catalogs"][0])
-    assert "营业收入" not in data["answer"]
+
+
+async def test_without_price_permission_income_year_over_year_is_unsupported(world):
+    data, text = await ask(QUESTION, role="viewer")
+    assert data["status"] == "unavailable", data
+    assert data["plannerMode"].get("unsupported") == "metric" and data["facts"] == []
+    for amount in ("1,500", "1,200", " 元", "同比 +"):
+        assert amount not in text, amount
 
 
 async def test_other_factorys_sales_never_reach_the_answer(world):
@@ -150,7 +164,7 @@ async def test_planner_comparison_other_than_year_over_year_is_rejected(world):
 
 async def test_year_over_year_without_a_period_is_not_guessed(world):
     assert native_period.year_over_year_windows({"period_type": "all"}) is None
-    data, _ = await ask("产量同比怎么样")
+    data, _ = await ask("客户销售金额同比怎么样")
     assert data["plannerMode"]["comparison"] == "year_over_year"  # the branch was reached
     assert data["status"] == "unavailable", data
     assert "同比需要指定一个工厂业务数据期间" in data["answer"]
@@ -172,7 +186,43 @@ async def test_prior_year_before_the_factorys_first_records_gives_no_rate(world)
     assert "同比 +" not in data["answer"] and not any(f["id"].startswith("yoy-change") for f in data["facts"])
     assert "1,500" in data["answer"] and "1,200" in data["answer"]  # both readings still shown
     # Y must happen: the year before the prior span was really read.
-    assert any(start == native_period.date(2024, 10, 31) for _, start, _ in world["loads"])
+    assert any(start == native_period.date(2025, 8, 3) for _, start, _ in world["loads"])
+
+
+def _daily(start, days, amount=1):
+    first = native_period.date.fromisoformat(start)
+    return [((first + native_period.timedelta(days=i)).isoformat(), amount) for i in range(days)]
+
+
+async def test_long_history_before_the_prior_span_is_history_not_missing(world):
+    """B064-R3 (review P1-c): 153 distinct history days.  The R2 probe read 366 days,
+    whose day chart (over 100 points) is dropped, so this read as "no history"."""
+    world["history"] = False
+    world["extra_sales"] = _daily("2025-06-01", 153)  # 2025-06-01 .. 2025-10-31
+    data, _ = await ask(QUESTION)
+    assert data["status"] == "answered", data
+    assert "去年同期数据不完整" not in data["answer"]
+    assert "同比 +25.00%" in data["answer"]
+    probes = [(start, end) for _, start, end in world["loads"] if start and end and end.month == 10]
+    assert probes == [(native_period.date(2025, 8, 3), native_period.date(2025, 10, 31))]  # 90 days
+
+
+async def test_one_history_record_in_the_probe_counts_as_history(world):
+    """A single record draws no trend (needs two points) but its gap proves the data exists."""
+    world["history"] = False
+    world["extra_sales"] = [("2025-10-20", 300)]
+    data, _ = await ask(QUESTION)
+    assert "去年同期数据不完整" not in data["answer"] and "同比 +25.00%" in data["answer"]
+
+
+async def test_span_over_the_chart_limit_says_so_not_no_records(world):
+    """今年: 2026 has records 11-05..11-20 only, 2025 has 300 consecutive days, so last
+    year's day chart (first..last record) is over 100 points and the engine drops it."""
+    world["extra_sales"] = _daily("2025-01-01", 300)
+    data, _ = await ask("今年营业收入同比怎么样")
+    assert data["status"] == "unavailable", data
+    assert "超过 100 个点" in data["answer"] and "这不是没有记录" in data["answer"]
+    assert "没有可核对的记录" not in data["answer"]
 
 
 async def test_keyword_fallback_says_no_comparison_was_computed(world):
