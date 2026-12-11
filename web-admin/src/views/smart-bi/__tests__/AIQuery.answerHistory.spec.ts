@@ -185,4 +185,32 @@ describe('AIQuery 问数答复回读 (B335)', () => {
     expect(saveMock.mock.calls.some(call => call[2].id === 'welcome')).toBe(false);
     wrapper.unmount();
   });
+
+  it('回读时被遮盖的答复点反馈后只写回反馈状态, 不把遮盖后的正文写回去', async () => {
+    sessionStorage.setItem(keyFor('F001', 1), 'sess-a');
+    const masked: StoredAskMessage = {
+      id: 'a-100', role: 'assistant', content: '销售额（已隐藏）', timestamp: '2026-12-11T08:00:00.000Z',
+      cacheToken: 'tok-a', feedbackValue: 1, feedbackTarget: 'cache', priceMasked: true,
+    };
+    const plain: StoredAskMessage = { ...A_ANSWER, id: 'a-200', content: '鸡排产量 120 件' };
+    readMock.mockResolvedValue({ status: 'ok', messages: [A_QUESTION, masked, plain], priceMasked: true });
+    const wrapper = await mountPage();
+    expect(wrapper.html()).toContain('销售额（已隐藏）');
+    await new Promise(resolve => setTimeout(resolve, 450));
+    expect(saveMock).not.toHaveBeenCalled();
+
+    history(wrapper).find(m => m.id === 'a-100')!.feedbackValue = -1;
+    history(wrapper).find(m => m.id === 'a-200')!.feedbackValue = -1;
+    await new Promise(resolve => setTimeout(resolve, 450));
+    const saved = Object.fromEntries(saveMock.mock.calls.map(call => [call[2].id, call[2]]));
+    // 被遮盖的那条: 只有身份 + 遮盖标记 + 反馈字段, 没有正文和其它已存字段。
+    expect(saved['a-100']).toEqual({
+      id: 'a-100', role: 'assistant', content: '', priceMasked: true, feedbackTarget: 'cache', feedbackValue: -1,
+    });
+    expect(JSON.stringify(saved['a-100'])).not.toContain('已隐藏');
+    // 对照: 没被遮盖的那条照常整条写回。
+    expect(saved['a-200']).toMatchObject({ content: '鸡排产量 120 件', feedbackValue: -1, cacheToken: 'tok-a' });
+    expect(saved['a-200']).not.toHaveProperty('priceMasked');
+    wrapper.unmount();
+  });
 });

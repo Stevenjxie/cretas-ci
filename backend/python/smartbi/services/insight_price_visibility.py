@@ -116,7 +116,17 @@ async def can_view_insight_prices(request) -> bool:
 
 
 async def can_view_insight_prices_for_spec(request, spec: str) -> bool:
-    """Check a whitelisted policy via Java without caching grants."""
+    """Check a whitelisted policy via Java without caching grants (unknown counts as denied)."""
+    return await insight_price_grant_for_spec(request, spec) is True
+
+
+async def insight_price_grant_for_spec(request, spec: str):
+    """True = allowed, False = Java answered no (or the caller has no identity), None = unknown.
+
+    None covers a missing Java address/secret, timeouts, 5xx, a malformed body and
+    a PURCHASE answer that does not confirm the spec. A caller that records the
+    result (B335 answer history) must not store None as "denied".
+    """
     if spec not in {"SALES_OR_FINANCE", "PURCHASE"}:
         return False
     state = request.state
@@ -127,8 +137,10 @@ async def can_view_insight_prices_for_spec(request, spec: str) -> bool:
     user_id = parse_trusted_user_id(getattr(state, "user_id", None))
     base = java_base_url()
     secret = os.getenv("INTERNAL_API_SECRET")
-    if not (factory and role and user_id and base and secret):
+    if not (factory and role and user_id):
         return False
+    if not (base and secret):
+        return None
 
     targets = [base]
     if base == "http://127.0.0.1:10010" and not (os.getenv("JAVA_API_BASE_URL") or os.getenv("BACKEND_BASE_URL")):
@@ -148,9 +160,12 @@ async def can_view_insight_prices_for_spec(request, spec: str) -> bool:
                     raise
                 response.raise_for_status()
                 if spec == "PURCHASE" and response.headers.get("X-Insight-Price-Spec") != "PURCHASE":
-                    return False
+                    return None
                 body = response.json()
-                return body["success"] is True and body["data"]["allowed"] is True
+                allowed = body["data"]["allowed"]
+                if body["success"] is not True or not isinstance(allowed, bool):
+                    return None
+                return allowed
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
         logger.warning("Insight price check unavailable (%s); using restricted data", type(exc).__name__)
-    return False
+    return None

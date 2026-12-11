@@ -12,6 +12,8 @@ import json
 import logging
 import re
 
+from typing import Optional
+
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from smartbi.config import get_pg_pool
@@ -21,6 +23,7 @@ from smartbi.services.ask_answer_history import (
     MESSAGE_ID,
     PRICE_SPECS,
     SESSION_ID,
+    feedback_patch,
     mask_message,
     read_mask_mode,
     sanitize_message,
@@ -52,11 +55,18 @@ async def _pool():
     return pool
 
 
-async def current_price_specs(request: Request) -> list[str]:
-    """Policies the caller holds right now (fail closed: errors count as not held)."""
+async def current_price_specs(request: Request) -> Optional[list[str]]:
+    """Policies the caller holds right now; None when any of them could not be determined.
+
+    "Denied" and "unknown" are different answers: a write records the list, so an
+    unknown lookup (Java restarting, timeout, 5xx) must not be stored as "held nothing".
+    """
     held = []
     for spec in PRICE_SPECS:
-        if await insight_price_visibility.can_view_insight_prices_for_spec(request, spec):
+        grant = await insight_price_visibility.insight_price_grant_for_spec(request, spec)
+        if grant is None:
+            return None
+        if grant is True:
             held.append(spec)
     return held
 
@@ -75,6 +85,7 @@ async def read_history(request: Request, session_id: str):
         )
     if not rows:
         raise HTTPException(404, "No history")
+    # Unknown current policies (None) mask every row strongly: see read_mask_mode.
     current = await current_price_specs(request)
     messages, masked = [], False
     for row in rows:
@@ -93,6 +104,11 @@ async def save_message(request: Request, session_id: str, message_id: str, body:
     factory, user_id = _owner(request, session_id)
     if not MESSAGE_ID.fullmatch(message_id or ""):
         raise HTTPException(400, "Invalid message")
+    raw = body.get("message")
+    if isinstance(raw, dict) and raw.get("priceMasked") is True:
+        # The client is holding the masked read-back, not the answer: storing it would
+        # replace the original with "(hidden)" text for good. Only feedback is taken.
+        return await _save_feedback_only(factory, user_id, session_id, message_id, raw)
     seq = body.get("seq")
     if not isinstance(seq, int) or isinstance(seq, bool) or not 0 <= seq < 100_000:
         raise HTTPException(400, "Invalid seq")
@@ -102,6 +118,9 @@ async def save_message(request: Request, session_id: str, message_id: str, body:
         raise HTTPException(400, str(error)) from error
     message["id"] = message_id
     specs = await current_price_specs(request)
+    if specs is None:
+        # Not stored at all: there is no safe permission tier to record for this answer.
+        raise HTTPException(503, "Price permission unavailable; answer not stored")
     pool = await _pool()
     async with pool.acquire() as connection, connection.transaction():
         await connection.execute("SELECT set_config('app.factory_id', $1, true)", factory)
@@ -127,3 +146,23 @@ async def save_message(request: Request, session_id: str, message_id: str, body:
             factory, user_id, session_id, MAX_MESSAGES_PER_SESSION,
         )
     return {"success": True}
+
+
+async def _save_feedback_only(factory: str, user_id: int, session_id: str, message_id: str, raw: dict):
+    try:
+        patch = feedback_patch(raw)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    pool = await _pool()
+    async with pool.acquire() as connection, connection.transaction():
+        await connection.execute("SELECT set_config('app.factory_id', $1, true)", factory)
+        status = await connection.execute(
+            """UPDATE smart_bi_ask_answer_history
+               SET payload = (payload - 'feedbackValue') || $5::jsonb, updated_at = now()
+               WHERE factory_id = $1 AND user_id = $2 AND session_id = $3 AND message_id = $4
+                 AND expires_at > now()""",
+            factory, user_id, session_id, message_id, json.dumps(patch, ensure_ascii=False),
+        )
+    if status != "UPDATE 1":
+        raise HTTPException(404, "No history")
+    return {"success": True, "feedbackOnly": True}

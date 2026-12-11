@@ -499,6 +499,25 @@ async def lifespan(app: FastAPI):
                     except Exception:
                         pass
                     logger.warning(f"[chat-session] prune failed: {ex}")
+                # B335: expired ask-data answers (7 day TTL) hold amounts; same cadence,
+                # own outcome so a chat-session failure does not hide this one.
+                try:
+                    from smartbi.services.ask_answer_history import prune_expired as _prune_ask_history
+                    from smartbi.services.smartbi_metrics import PRUNER_RUNS, PRUNER_DELETED
+                    pool = await _get_pg_pool_cs()
+                    if pool is not None:
+                        deleted = await _prune_ask_history(pool)
+                        PRUNER_RUNS.labels(table='ask_answer_history', outcome='ok').inc()
+                        if deleted > 0:
+                            PRUNER_DELETED.labels(table='ask_answer_history').inc(deleted)
+                            logger.info(f"[ask-history] pruned {deleted} expired answers")
+                except Exception as ex:
+                    try:
+                        from smartbi.services.smartbi_metrics import PRUNER_RUNS
+                        PRUNER_RUNS.labels(table='ask_answer_history', outcome='error').inc()
+                    except Exception:
+                        pass
+                    logger.warning(f"[ask-history] prune failed: {ex}")
                 await _asyncio.sleep(1800)  # 30 min cadence
 
         if _is_leader:
