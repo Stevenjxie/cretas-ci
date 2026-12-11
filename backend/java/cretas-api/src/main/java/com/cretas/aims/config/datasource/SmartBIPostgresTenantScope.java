@@ -60,6 +60,13 @@ public final class SmartBIPostgresTenantScope {
         return () -> withScope(scope, work);
     }
 
+    public static Runnable captureRunnable(Runnable work) {
+        return capture(() -> {
+            work.run();
+            return null;
+        })::get;
+    }
+
     private static <T> T withScope(String scope, Supplier<T> work) {
         String previous = OVERRIDE.get();
         OVERRIDE.set(scope);

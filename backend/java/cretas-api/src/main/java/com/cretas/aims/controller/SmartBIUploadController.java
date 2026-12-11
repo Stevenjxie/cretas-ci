@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.config.datasource.SmartBIPostgresTenantScope;
+
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
@@ -441,7 +443,8 @@ public class SmartBIUploadController {
 
         SseEmitter emitter = new SseEmitter(600000L);
 
-        new Thread(RequestLocaleContext.capture(() -> {
+        // The permission and factory checks run before this servlet-thread capture.
+        Runnable upload = SmartBIPostgresTenantScope.captureRunnable(RequestLocaleContext.capture(() -> {
             try {
                 if (file != null && file.getSize() > MAX_UPLOAD_BYTES) {
                     double mb = file.getSize() / 1024.0 / 1024.0;
@@ -485,7 +488,8 @@ public class SmartBIUploadController {
                     emitter.completeWithError(ex);
                 }
             }
-        }), "upload-stream-" + System.currentTimeMillis()).start();
+        }));
+        new Thread(upload, "upload-stream-" + System.currentTimeMillis()).start();
 
         emitter.onCompletion(() -> log.debug("SSE connection completed"));
         emitter.onTimeout(() -> log.warn("SSE connection timeout"));
