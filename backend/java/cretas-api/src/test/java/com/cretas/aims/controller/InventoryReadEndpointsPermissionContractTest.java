@@ -86,10 +86,10 @@ class InventoryReadEndpointsPermissionContractTest {
             "/wastage-reports/pending");
     private static final List<String> BATCH_RELATION_READS = List.of(
             "/batch-relations",
-            "/batch-relations/production/PB1",
+            "/batch-relations/production/101",
             "/batch-relations/material/MB1",
             "/batch-relations/trace/forward/MB1",
-            "/batch-relations/trace/backward/PB1",
+            "/batch-relations/trace/backward/101",
             "/batch-relations/unverified",
             "/batch-relations/BR1");
 
