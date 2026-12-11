@@ -283,10 +283,16 @@ class ProcessSecretCrossFactoryRound4ContractTest {
     @Test
     void permissionCheckUsesFactoryScopedOverloads() {
         AIIntentService service = mock(AIIntentService.class);
-        controller(service, mock(IntentConfigRollbackService.class)).checkPermission(FA, "PRODUCTION_QUERY", "operator");
+        when(service.getIntentByCode(FA, "PRODUCTION_QUERY")).thenReturn(Optional.of(row(FA, "[]")));
+        var controller = controller(service, mock(IntentConfigRollbackService.class));
+        ReflectionTestUtils.setField(controller, "intentPermissionGate",
+                new com.cretas.aims.service.execution.IntentPermissionGate());
+        var request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, FA, "operator"));
+        controller.checkPermission(FA, "PRODUCTION_QUERY", request);
+        verify(service).getIntentByCode(FA, "PRODUCTION_QUERY");
         verify(service).hasPermission(FA, "PRODUCTION_QUERY", "operator");
-        verify(service).requiresApproval(FA, "PRODUCTION_QUERY");
-        verify(service).getQuotaCost(FA, "PRODUCTION_QUERY");
         verify(service, never()).hasPermission(anyString(), anyString());
     }
 

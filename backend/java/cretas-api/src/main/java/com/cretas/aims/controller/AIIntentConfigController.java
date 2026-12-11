@@ -13,6 +13,9 @@ import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.intent.KeywordEffectiveness;
 import com.cretas.aims.utils.JwtUtil;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.service.execution.IntentPermissionGate;
+import com.cretas.aims.service.execution.SupplierComparisonReadIntent;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.IntentExecutorService;
 import com.cretas.aims.service.KeywordEffectivenessService;
@@ -75,6 +78,9 @@ public class AIIntentConfigController {
     /** 意图配置写入只按路径工厂落行 (复审 H-A, 2026-10-29); 字段注入, 不改既有构造参数。 */
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.intent.IntentConfigWriteGuard intentConfigWriteGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private IntentPermissionGate intentPermissionGate;
 
     /**
      * Sprint 11.5 P0 fix (2026-05-23): Extract JWT token from request supporting BOTH
@@ -683,23 +689,37 @@ public class AIIntentConfigController {
     // ==================== 权限查询 ====================
 
     @GetMapping("/{intentCode}/permission")
-    @Operation(summary = "检查意图权限", description = "检查指定角色是否有权限执行意图")
+    @Operation(summary = "检查意图权限", description = "检查当前已认证用户是否有权限执行意图")
     public ResponseEntity<ApiResponse<PermissionCheckResult>> checkPermission(
             @Parameter(description = "工厂ID") @PathVariable String factoryId,
             @Parameter(description = "意图代码") @PathVariable String intentCode,
-            @Parameter(description = "用户角色") @RequestParam String userRole) {
+            HttpServletRequest request) {
 
-        // 按路径工厂查 (本厂行优先, 再平台级), 不用不分工厂的旧重载 (复审 L1, 2026-10-29)
-        boolean hasPermission = aiIntentService.hasPermission(factoryId, intentCode, userRole);
-        boolean requiresApproval = aiIntentService.requiresApproval(factoryId, intentCode);
-        int quotaCost = aiIntentService.getQuotaCost(factoryId, intentCode);
+        AuthenticatedActor actor = AuthenticatedActor.current(request).orElse(null);
+        if (actor == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.error(401, "未认证"));
+        }
+        boolean sameFactoryActor = !actor.isPlatformAdmin() && factoryId.equals(actor.factoryId());
+        if (!sameFactoryActor && !actor.hasFactoryBypass()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error(403, "无权访问该工厂"));
+        }
 
+        Optional<AIIntentConfig> intent = aiIntentService.getIntentByCode(factoryId, intentCode);
         PermissionCheckResult result = new PermissionCheckResult();
         result.setIntentCode(intentCode);
-        result.setUserRole(userRole);
-        result.setHasPermission(hasPermission);
-        result.setRequiresApproval(requiresApproval);
-        result.setQuotaCost(quotaCost);
+        result.setUserRole(actor.role());
+        result.setHasPermission(intent.filter(config -> sameFactoryActor
+                        || !SupplierComparisonReadIntent.CODE.equals(config.getIntentCode()))
+                .map(config -> {
+                    var check = intentPermissionGate.check(config, actor.id(), actor.role());
+                    return check.isLegacy()
+                            ? aiIntentService.hasPermission(factoryId, intentCode, actor.role())
+                            : check.isAllowed();
+                }).orElse(false));
+        result.setRequiresApproval(intent.map(AIIntentConfig::needsApproval).orElse(false));
+        result.setQuotaCost(intent.map(AIIntentConfig::getQuotaCost).orElse(1));
 
         return ResponseEntity.ok(ApiResponse.success(result));
     }
