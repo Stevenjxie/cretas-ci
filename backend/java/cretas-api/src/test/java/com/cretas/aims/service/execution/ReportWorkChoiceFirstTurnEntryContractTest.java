@@ -539,6 +539,142 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             assertStillSuspended(result, sessionId);
         }
 
+        // ---------------------------------------------------------------- SUSPEND-RESUME-1212
+        // prod 12-07 起每次: 第 3 轮「继续报工」决策模型 (B decision model, 带任务状态) 判「请选择」, 没有选中:
+        // top=[CONTEXT_CONTINUE:0.25, WORK_PROCESS_TASK_COMPLETE:0.17, PROCESS_TASK_QUERY:0.04, PROCESS_TASK_SUMMARY:0.02,
+        // WORK_PROCESS_TASK_START:0.01] none=0.31 gate=fail:special_winner final=CLARIFY_CANDIDATES。Java 只在「选中了
+        // 挂起任务的意图」时恢复, 没选中就直接出 3 个选项, 挂起的报工没人管。下面的识别结果与线上同形。
+
+        /** 与线上第 3 轮同形的决策模型澄清: 没有选中 (bestMatch 空、置信 0), 只给按模型分数排好的候选。 */
+        private IntentMatchResult modelClarification(String input, IntentMatchResult.MatchMethod method,
+                                                     String... codes) {
+            List<IntentMatchResult.CandidateIntent> candidates = new java.util.ArrayList<>();
+            double[] scores = {0.25, 0.17, 0.04, 0.02, 0.01};
+            for (int i = 0; i < codes.length; i++) {
+                candidates.add(IntentMatchResult.CandidateIntent.builder().intentCode(codes[i])
+                        .intentName(codes[i]).confidence(scores[Math.min(i, scores.length - 1)]).build());
+            }
+            return IntentMatchResult.builder().userInput(input).bestMatch(null).confidence(0.0)
+                    .matchMethod(method).requiresConfirmation(true)
+                    .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND)
+                    .topCandidates(candidates)
+                    .timingMs(Map.of("decisionLayer", 1L, "decisionNone", 1L, "purposeConfirmationOnly", 1L,
+                            "decisionMultiChoiceOnly", 1L, "phraseDecisionRouting", 1L))
+                    .build();
+        }
+
+        private void modelAnswersResumeTurnWith(IntentMatchResult clarification) {
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(), any(),
+                    any(), any())).thenReturn(clarification);
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(), any(),
+                    any(), any(), any())).thenReturn(clarification);
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(), any(),
+                    any(), any(), anyList(), anyMap())).thenReturn(clarification);
+        }
+
+        /** 「识别真的被问过这句话」(必然发生的读数, 不管走的是哪个重载)。 */
+        private long recognitionCallsFor(String input) {
+            return org.mockito.Mockito.mockingDetails(aiIntentService).getInvocations().stream()
+                    .filter(i -> "recognizeIntentWithConfidence".equals(i.getMethod().getName())
+                            && i.getArguments().length > 0 && input.equals(i.getArguments()[0]))
+                    .count();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("SUSPEND-RESUME-1212: 三轮 — 模型对「继续报工」只给「请选择」且「继续上一件事」排第一、紧跟挂起的报工 → 恢复, 仍要写确认")
+        void modelClarificationLedByContinuationResumesTheSuspendedReport(String endpoint) throws Exception {
+            assertClarificationResumes(endpoint, modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+                    "CONTEXT_CONTINUE", INTENT, "PROCESS_TASK_QUERY", "PROCESS_TASK_SUMMARY", "WORK_PROCESS_TASK_START"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("SUSPEND-RESUME-1212: 三轮 — 模型「请选择」里挂起的报工直接排第一 (没有选中) → 恢复")
+        void modelClarificationLedBySuspendedIntentResumesTheSuspendedReport(String endpoint) throws Exception {
+            assertClarificationResumes(endpoint, modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+                    INTENT, "PROCESS_TASK_QUERY", "PROCESS_TASK_SUMMARY"));
+        }
+
+        private void assertClarificationResumes(String endpoint, IntentMatchResult clarification) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);          // 第 1、2 轮: 报工问到一半 → 查报表挂起
+            modelAnswersResumeTurnWith(clarification);
+
+            JsonNode resumed = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);   // 第 3 轮
+
+            assertThat(resumed.path("status").asText()).as(resumed.toString()).isEqualTo("NEED_MORE_INFO");
+            assertThat(resumed.path("intentCode").asText()).isEqualTo(INTENT);
+            assertThat(resumed.path("sessionId").asText()).isEqualTo(sessionId);
+            assertThat(resumed.path("metadata").path("taskResumed").asBoolean()).isTrue();
+            assertThat(resumed.path("message").asText())
+                    .contains("回到刚才的「完成工序」", "100")
+                    .doesNotContain("可能匹配多个操作", "actualQuantity", "taskId");
+            assertThat(sessions.get(sessionId).getStatus()).isEqualTo(SessionStatus.ACTIVE);
+            assertThat(sessions.get(sessionId).getCollectedParameters()).containsEntry("actualQuantity", "100");
+            assertThat(sessions.values().stream().filter(s -> INTENT.equals(s.getKnownIntentCode())))
+                    .as("恢复的是原来那份, 没有另起一份同意图的收集").containsExactly(sessions.get(sessionId));
+            verify(aiIntentService).recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), eq(USER), eq(ROLE),
+                    eq(sessionId), any(), any(), anyList(), anyMap());
+            verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+
+            // 恢复只补缺的那一项; 补齐后照常出写确认, 不直接提交
+            JsonNode confirm = httpTurn(endpoint, "1", sessionId, ROLE);
+            assertThat(confirm.path("status").asText()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+            assertThat(confirm.path("metadata").path("previewParams").path("actualQuantity").asText()).isEqualTo("100");
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("SUSPEND-RESUME-1212 阴性: 没有挂起的报工时同一个模型澄清照旧出选项, 不被改成报工")
+        void sameClarificationWithoutSuspendedTaskStaysAClarification(String endpoint) throws Exception {
+            setupResumeHttp();
+            modelAnswersResumeTurnWith(modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+                    "CONTEXT_CONTINUE", INTENT, "PROCESS_TASK_QUERY", "PROCESS_TASK_SUMMARY", "WORK_PROCESS_TASK_START"));
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, null, ROLE);
+
+            assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_CLARIFICATION");
+            assertThat(result.path("intentCode").asText()).isNotEqualTo(INTENT);
+            assertThat(result.path("metadata").path("taskResumed").asBoolean()).isFalse();
+            assertThat(result.path("message").asText()).doesNotContain("回到刚才");
+            assertThat(sessions.values().stream().filter(s -> INTENT.equals(s.getKnownIntentCode())
+                    && s.getStatus() == SessionStatus.ACTIVE)).as("没有凭空开出报工收集").isEmpty();
+            assertThat(recognitionCallsFor(RESUME_TURN)).as("模型被问过这句话 (阴性读数有效的前提)").isPositive();
+            verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("SUSPEND-RESUME-1212 阴性: 挂着报工, 但模型「继续」之后排第一的是别的事 → 照旧出选项, 报工仍挂起")
+        void clarificationLedByAnotherTaskLeavesTheReportSuspended(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            modelAnswersResumeTurnWith(modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+                    "CONTEXT_CONTINUE", "PROCESS_TASK_QUERY", INTENT, "PROCESS_TASK_SUMMARY"));
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
+
+            assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("SUSPEND-RESUME-1212 阴性: 候选不是决策模型给的 (短语表退路) → 不恢复, 句意只认模型")
+        void nonModelCandidatesDoNotResume(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            modelAnswersResumeTurnWith(modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.PHRASE_MATCH,
+                    INTENT, "PROCESS_TASK_QUERY", "PROCESS_TASK_SUMMARY"));
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
+
+            assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
+        }
+
         private void assertStillSuspended(JsonNode result, String sessionId) {
             assertThat(result.path("metadata").path("taskResumed").asBoolean()).isFalse();
             assertThat(result.path("message").asText()).doesNotContain("回到刚才");
