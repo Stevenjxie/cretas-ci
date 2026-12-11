@@ -1781,6 +1781,12 @@ async def _year_over_year_response(request, http_request, context, factory_id, e
             selected_ids, current, prior, *windows, locale, labels=NATIVE_METRIC_LABELS,
             partial_prior=partial_prior,
             too_large=(native_period.too_large_heads(current_gaps), native_period.too_large_heads(prior_gaps)))
+    if planner_mode.get('unsupportedPart'):
+        # BI-FA-ASK x B064 (stacked in v8): a year-on-year answer still says which part was not done.
+        part_note = conversation.unsupported_part_note(
+            planner_mode['unsupportedPart'], locale, planner_mode.get('unsupportedPartText', ''))
+        answer = f'{answer}\n{part_note}'
+        limitations = [*limitations, part_note]
     status = 'answered' if facts else 'unavailable'
     conversation.touch_context(context, request.question, selected_ids if facts else [], unresolved_product=False,
                                unresolved_period=False, period_error=None, scope=scope)

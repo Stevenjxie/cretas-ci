@@ -37,7 +37,7 @@ PRODUCTION = [("2026-11-05", 10), ("2026-11-06", 12), ("2025-11-02", 8), ("2025-
 @pytest.fixture
 def world(monkeypatch):
     state = {"loads": [], "catalogs": [], "comparison": "year_over_year", "history": True,
-             "planner_fails": False, "extra_sales": []}
+             "planner_fails": False, "extra_sales": [], "part": None}
 
     async def load(factory, request, _can_price, auth_request=None):
         state["loads"].append((factory, request.start_date, request.end_date))
@@ -79,6 +79,8 @@ def world(monkeypatch):
             content = {"selected_ids": [income[0]["id"]]}
             if state["comparison"]:
                 content["comparison"] = state["comparison"]
+            if state["part"]:
+                content.update(state["part"])
         return {"choices": [{"message": {"content": json.dumps(content)}}]}
 
     monkeypatch.setattr(sources, "load", load)
@@ -273,3 +275,20 @@ def test_prior_total_not_above_zero_gives_no_rate():
     before = {"x": {"metric": "产量", "unit": "袋", "kpis": [{"label": "合计", "value": "0"}]}}
     answer, facts, _ = native_period.year_over_year_answer(["x"], now, before, *_windows(), "zh-CN")
     assert "不给出同比增长率" in answer and not any(f["id"].startswith("yoy-change") for f in facts)
+
+
+async def test_unsupported_part_is_still_reported_on_a_year_over_year_answer(world):
+    """v8 stack (B064 x BI-FA-ASK): the year-on-year route returns early, so the part
+    of a mixed question it cannot do must travel with it, not be silently dropped."""
+    write_text = "顺便新建一张销售单"
+    world["part"] = {"unsupportedPart": "write", "unsupportedPartText": write_text}
+    data, _ = await ask(f"{QUESTION}，{write_text}")
+    assert data["status"] == "answered", data
+    # Y must happen: the year-on-year branch really ran ...
+    assert data["plannerMode"]["comparison"] == "year_over_year"
+    assert "同比 +25.00%" in data["answer"]
+    # ... and the write part is still named, in the answer and in the limitations.
+    assert data["plannerMode"]["unsupportedPart"] == "write"
+    note = conversation.unsupported_part_note("write", "zh-CN", write_text)
+    assert note and note in data["answer"]
+    assert note in data["limitations"]
