@@ -35,6 +35,16 @@ public class InventoryLedgerLineDTO {
     // === 数量 (全角色可见) ===
     private BigDecimal openingQty;
     private BigDecimal inboundQty;
+
+    /**
+     * B669-AMT: 入库数量中的客户来料部分 (客户来料登记 / 销售订单客户供料 / 客户自有归属).
+     * 客户所有、代加工, 不计本厂采购成本 —— 不进 inboundAmount, 也不进移动均价分母;
+     * 这是「已知不计成本」, 不是「金额未知」(同 OrderCostBreakdownDTO.customerSuppliedItems 口径).
+     * 没有客户来料时不返回.
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private BigDecimal customerSuppliedInboundQty;
+
     private BigDecimal outboundProductionQty;  // 生产领用
     private BigDecimal outboundSalesQty;        // 销售出货
     private BigDecimal transferInQty;           // 调拨入

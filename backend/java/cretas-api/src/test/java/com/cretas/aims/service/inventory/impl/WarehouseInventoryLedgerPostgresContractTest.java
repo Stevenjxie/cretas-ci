@@ -237,7 +237,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
             assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(3);
             assertThat(row.getCell(8).getNumericCellValue()).isZero();
             assertThat(row.getCell(11).getNumericCellValue()).isEqualTo(3);
-            assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 12);
+            assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 13); // B669-AMT: 末列 其中客户来料数量
         }
     }
 
@@ -277,6 +277,154 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(afterSettlement.getOpeningQty()).isEqualByComparingTo(posted.getClosingQty());
         assertThat(afterSettlement.getOutboundProductionQty()).isEqualByComparingTo("2");
         assertThat(afterSettlement.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    /** B669-AMT: 入库金额与入库数量同口径 — 本厂 OPENING 按批次单价计价, 客户来料只报数量不计本厂成本. */
+    @Test
+    void inboundAmountValuesCompanyOpeningAndReportsCustomerSuppliedSeparately() throws Exception {
+        LocalDate day = transferDay.plusDays(5);
+        Long owner = material.getCreatedBy();
+        var opening = batch("AMT-OPEN", SOURCE, day, "30", "0", owner);
+        opening.setSourceDocType("OPENING");
+        opening.setUnitPrice(new BigDecimal("2.5"));
+        var salesCustomer = batch("AMT-SO-CUST", SOURCE, day, "10", "0", owner);
+        salesCustomer.setSourceDocType("SALES_ORDER_CUSTOMER_SUPPLIED");
+        salesCustomer.setUnitPrice(new BigDecimal("9")); // 有价也不计本厂成本
+        batch("AMT-ARRIVAL", SOURCE, day, "4", "0", owner).setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+        var ownedOpening = batch("AMT-OPEN-CUST", SOURCE, day, "6", "0", owner);
+        ownedOpening.setSourceDocType("OPENING");
+        ownedOpening.setOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        ownedOpening.setUnitPrice(new BigDecimal("3"));
+        em.flush();
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("50");
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("75.00");
+        assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("20");
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("75.00");
+
+        // 导出同口径: 有金额权限 → 入库金额列 = 75, 末列客户来料 = 20
+        var out = new java.io.ByteArrayOutputStream();
+        ledger.exportInventoryLedger(FACTORY, day, day, MATERIAL, true, out);
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(out.toByteArray()))) {
+            var header = workbook.getSheetAt(0).getRow(0);
+            var row = workbook.getSheetAt(0).getRow(1);
+            assertThat(header.getLastCellNum()).isEqualTo((short) 21);
+            assertThat(row.getCell(13).getNumericCellValue()).isEqualTo(75.0);
+            assertThat(row.getCell(20).getNumericCellValue()).isEqualTo(20.0);
+        }
+        // 无金额权限 (controller 双权限门, PermissionService mock=false) → 金额列整列不写, 只剩数量 + 客户来料数量
+        var response = new MockHttpServletResponse();
+        controller.exportLedger(FACTORY, day, day, MATERIAL, null, new MockHttpServletRequest(), response);
+        try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(response.getContentAsByteArray()))) {
+            var row = workbook.getSheetAt(0).getRow(1);
+            assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 13);
+            assertThat(row.getCell(4).getNumericCellValue()).isEqualTo(50.0);
+            assertThat(row.getCell(12).getNumericCellValue()).isEqualTo(20.0);
+        }
+        // JSON 遮蔽仍走 PriceFieldResponseAdvice: 入库金额标 @PriceSensitive, 客户来料数量不是金额
+        assertThat(InventoryLedgerLineDTO.class.getDeclaredField("inboundAmount")
+                .isAnnotationPresent(com.cretas.aims.security.PriceSensitive.class)).isTrue();
+        assertThat(InventoryLedgerLineDTO.class.getDeclaredField("customerSuppliedInboundQty")
+                .isAnnotationPresent(com.cretas.aims.security.PriceSensitive.class)).isFalse();
+    }
+
+    /** B669-AMT: 本厂 OPENING 批缺单价 → 入库金额未知 (null, 界面「—」), 不当 0; 期末/出库/均价一并 null. */
+    @Test
+    void openingWithoutUnitPriceMakesInboundAmountUnknownNotZero() {
+        LocalDate day = transferDay.plusDays(6);
+        Long owner = material.getCreatedBy();
+        var priced = batch("AMT-OPEN-PRICED", SOURCE, day, "10", "0", owner);
+        priced.setSourceDocType("OPENING");
+        priced.setUnitPrice(new BigDecimal("4"));
+        batch("AMT-OPEN-NOPRICE", SOURCE, day, "5", "0", owner).setSourceDocType("OPENING");
+        em.flush();
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("15");
+        assertThat(line.getInboundAmount()).isNull();
+        assertThat(line.getClosingAmount()).isNull();
+        assertThat(line.getOutboundAmount()).isNull();
+        assertThat(line.getMovingAvgUnitPrice()).isNull();
+        assertThat(line.getCustomerSuppliedInboundQty()).isNull();
+    }
+
+    /** B669-AMT r2 (B1): 归属为空的历史 OPENING 批按本厂处理 — 有价计入库金额, 不被三值逻辑吃成 0. */
+    @Test
+    void nullOwnershipOpeningWithPriceIsValuedAsCompanyStock() {
+        LocalDate day = transferDay.plusDays(7);
+        Long owner = material.getCreatedBy();
+        var legacy = batch("AMT-NULL-PRICED", SOURCE, day, "10", "0", owner);
+        legacy.setSourceDocType("OPENING");
+        legacy.setOwnership(null);
+        legacy.setUnitPrice(new BigDecimal("4"));
+        em.flush();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM material_batches WHERE id = ? AND ownership IS NULL",
+                Integer.class, "AMT-NULL-PRICED")).isEqualTo(1);
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("10");
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("40.00");
+        assertThat(line.getCustomerSuppliedInboundQty()).isNull();
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("40.00");
+    }
+
+    /** B669-AMT r2 (B1): 归属为空的历史 OPENING 批缺单价 → 入库金额未知 (null), 不当 0. */
+    @Test
+    void nullOwnershipOpeningWithoutPriceMakesInboundAmountUnknown() {
+        LocalDate day = transferDay.plusDays(8);
+        Long owner = material.getCreatedBy();
+        var priced = batch("AMT-NULL-P2", SOURCE, day, "10", "0", owner);
+        priced.setSourceDocType("OPENING");
+        priced.setUnitPrice(new BigDecimal("4"));
+        var legacy = batch("AMT-NULL-NOPRICE", SOURCE, day, "5", "0", owner);
+        legacy.setSourceDocType("OPENING");
+        legacy.setOwnership(null);
+        em.flush();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM material_batches WHERE id = ? AND ownership IS NULL",
+                Integer.class, "AMT-NULL-NOPRICE")).isEqualTo(1);
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("15");
+        assertThat(line.getInboundAmount()).isNull();
+        assertThat(line.getClosingAmount()).isNull();
+        assertThat(line.getOutboundAmount()).isNull();
+        assertThat(line.getMovingAvgUnitPrice()).isNull();
+    }
+
+    /**
+     * B669-AMT r2 (B2): 期内有客户来料且有出库时金额守恒 — 期初金额 + 入库金额 − 出库金额 = 期末金额, 期末 ≥ 0,
+     * 显示的移动均价 × 期末数量 = 期末金额 (客户来料数量留在均价分母里, 出库按同一均价计价).
+     */
+    @Test
+    void customerSuppliedInboundWithOutboundKeepsAmountsConserved() {
+        LocalDate day = transferDay.plusDays(9);
+        Long owner = material.getCreatedBy();
+        var company = batch("AMT-CONS-OPEN", SOURCE, day, "30", "20", owner);
+        company.setSourceDocType("OPENING");
+        company.setUnitPrice(new BigDecimal("2.5"));
+        var customer = batch("AMT-CONS-CUST", SOURCE, day, "20", "20", owner);
+        customer.setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+        consumption(company, "20", "RAW_MATERIAL", day.atTime(9, 0), day.atTime(9, 0), owner);
+        consumption(customer, "20", "RAW_MATERIAL", day.atTime(9, 0), day.atTime(9, 0), owner);
+        em.flush();
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("50");
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("75.00");
+        assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("20");
+        assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("40");
+        assertThat(line.getClosingQty()).isEqualByComparingTo(line.getOpeningQty().add(BigDecimal.TEN));
+
+        BigDecimal openingAmount = line.getOpeningAmount() == null ? BigDecimal.ZERO : line.getOpeningAmount();
+        assertThat(line.getClosingAmount()).isNotNull();
+        assertThat(line.getOutboundAmount()).isNotNull();
+        assertThat(line.getClosingAmount().signum()).isGreaterThanOrEqualTo(0);
+        assertThat(line.getOutboundAmount().signum()).isGreaterThanOrEqualTo(0);
+        assertThat(openingAmount.add(line.getInboundAmount()).subtract(line.getOutboundAmount()))
+                .isCloseTo(line.getClosingAmount(), org.assertj.core.data.Offset.offset(new BigDecimal("0.05")));
+        assertThat(line.getMovingAvgUnitPrice().multiply(line.getClosingQty()))
+                .isCloseTo(line.getClosingAmount(), org.assertj.core.data.Offset.offset(new BigDecimal("0.05")));
     }
 
     @ParameterizedTest
