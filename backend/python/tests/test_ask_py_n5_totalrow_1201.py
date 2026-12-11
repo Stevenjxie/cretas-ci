@@ -337,16 +337,22 @@ def test_ordinary_row_with_blank_cells_stays_in_overview_and_pie():
     assert bound is not None and "乙占 50.0%" in bound.text and "甲占 50.0%" in bound.text, bound
 
 
-async def test_unlisted_grand_total_label_is_computed_as_on_base():
-    # rv3 SN6: 「Totale complessivo」 is in neither _TOTALS nor the total-like list, so it is a detail row as on
-    # base (200, counted twice): a known next-period gap, not caught by widening to substring / prefix matching
+@pytest.mark.parametrize(
+    "date,department,quantity,removed,expected",
+    [(None, "", 100.0, (4,), 100.0),
+     (None, "", 101.0, (), 201.0),
+     (None, "Linea 1", 100.0, (), 200.0),
+     ("2026-10-03", "", 100.0, (), 200.0)],
+)
+async def test_italian_grand_total_footer_requires_structure_and_matching_sum(date, department, quantity, removed, expected):
     rows = [{"Data": f"2026-10-0{1 + i // 2}", "Reparto": r, "Turno": t, "Prodotto": p, "Quantita": q}
             for i, (r, t, p, q) in enumerate([("Linea 1", "Giorno", "Pasta", 10.0), ("Linea 2", "Notte", "Pizza", 20.0),
                                               ("Linea 2", "Notte", "Pasta", 30.0), ("Linea 1", "Giorno", "Pizza", 40.0)])]
-    frame = pd.DataFrame(rows + [{"Data": None, "Reparto": "", "Turno": "", "Prodotto": "Totale complessivo",
-                                  "Quantita": 100.0}])
+    frame = pd.DataFrame(rows + [{"Data": date, "Reparto": department, "Turno": "", "Prodotto": "Totale complessivo",
+                                  "Quantita": quantity}])
     found = summary_rows(frame, _meta(frame))
-    assert found == type(found)()
+    assert found.positions == removed
     plan = {"intent": "compute", "metrics": [{"name": "Somma", "func": "sum", "col": "Quantita"}]}
-    outcome = await _ask("Totale complessivo della quantita", plan, frame)
-    assert outcome.kind == "computed" and _numbers(outcome) == "[[[200.0]], {}]"
+    question = "Somma della quantita" if date or department else "Totale complessivo della quantita"
+    outcome = await _ask(question, plan, frame)
+    assert outcome.kind == "computed" and outcome.result.rows == [[expected]]

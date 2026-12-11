@@ -100,6 +100,18 @@ def summary_rows(frame: pd.DataFrame, field_meta=()) -> SummaryRows:
         if not excluded and not identifier and (declared or not role.get("is_dimension")):
             numeric_columns.append((series, is_numeric, declared))
 
+    # The Italian grand-total footer uses a long label that can also occur in
+    # detail data. Only submit an undated, otherwise empty footer to the same
+    # arithmetic verification used for ordinary totals.
+    if size >= 3 and date_columns and not candidate[-1]:
+        footer = [str(series.iloc[-1]).strip() for series in dimension_columns if pd.notna(series.iloc[-1])]
+        filled_footer = [_label(value) for value in footer if value not in _EMPTY_CELLS]
+        if filled_footer == ["totalecomplessivo"] and all(
+            pd.isna(frame[name].iloc[-1]) or str(frame[name].iloc[-1]).strip() in _EMPTY_CELLS
+            for name in date_columns
+        ):
+            candidate[-1] = True
+
     ambiguous, hints = _ambiguous_edge_totals(dimension_columns, numeric_columns, candidate | average)
 
     positions = np.flatnonzero(candidate)
@@ -239,7 +251,7 @@ def _ambiguous_edge_totals(dimension_columns, numeric_columns, labelled):
     nothing unreadable, and a non-zero sum. A category cell whose whole label is total-like (_TOTAL_LIKE:
     全部 / 汇总 ...) makes such a row ambiguous: it may be the total or a real category, so it stays in the
     arithmetic and is returned to be refused by any answer that adds it to other rows (降本40: 判断不了就如实拒绝,
-    不出数). A row under any other label (白 / 夜 / 张三 / 乙, Totale complessivo) is a detail row, whatever its
+    不出数). A row under any other label (白 / 夜 / 张三 / 乙) is a detail row, whatever its
     sum and whichever cells are blank: nothing is removed by structure (降本40 rule 3, review2 B1).
     Returns ((position, label, column), ...) and, per row, the filter that selects it alone (_unique_cell).
     """
