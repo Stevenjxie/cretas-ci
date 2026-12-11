@@ -146,6 +146,13 @@ class MultiReadAnswerEntryContractTest {
             when(aiIntentService.getIntentByCode(F, c.getIntentCode())).thenReturn(Optional.of(c));
             when(configs.getIntentByCode(F, c.getIntentCode())).thenReturn(Optional.of(c));
         }
+        // 别名 / 退役码在本厂配置里登记成只读 (绑到只读工具): 拦住它们的只能是「只认规范、未退役码」那一步,
+        // 不是「认不出按写处理」(否则去掉规范化检查的变异照样绿)
+        for (String code : List.of("EFFICIENCY_COMPARE_ALIAS", "RESTAURANT_WASTAGE_RATE")) {
+            AIIntentConfig readAlias = intent(code, code, "LOW", "production:read", dailyTool);
+            when(aiIntentService.getIntentByCode(F, code)).thenReturn(Optional.of(readAlias));
+            when(configs.getIntentByCode(F, code)).thenReturn(Optional.of(readAlias));
+        }
         when(aiIntentService.hasPermission(anyString(), anyString())).thenReturn(true);
         when(aiIntentService.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(),
                 any(), any(), any())).thenAnswer(inv -> recognize());
