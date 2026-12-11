@@ -80,6 +80,9 @@ on:
       - 'backend/java/cretas-api/src/main/resources/db/flyway/**'
       - 'backend/java/cretas-api/src/main/resources/db/migration/**'
       - 'scripts/phase2b/backfill-intent-embeddings.py'
+      # 本地 stage 模型闸与配置: tests/test_stage_run_python_router_contract.py 读它们, 与触发清单逐条一致
+      - 'scripts/stage/run-python.py'
+      - 'scripts/stage/ask-models.json'
   # pull_request 不带 paths (合并队列/必需检查要求每个 PR 都报告结果); 触发路径清单在
   # scripts/ci/trigger-paths/python-gate.txt, 由下面的 changes 作业判定原作业跑不跑。
   pull_request:

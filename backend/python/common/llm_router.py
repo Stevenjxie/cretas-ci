@@ -3824,6 +3824,16 @@ def _aliyun_decision_pair_enabled(pair: Tuple[str, str]) -> bool:
     return bool(_provider_config(pair[0])[1])
 
 
+def stage_allowed_pairs() -> List[Tuple[str, str]]:
+    """Free (account, model) pairs this router routes to: every slot chain plus the Aliyun decision pairs.
+    Paid accounts and paid-denied models are excluded. Read-only; local stage uses it for its model guard."""
+    pairs: List[Tuple[str, str]] = []
+    for slot in SLOT:
+        pairs += _build_chain(slot)
+    pairs += list(ALIYUN_DECISION_PAIRS)
+    return _dedup_chain([p for p in pairs if p[0] not in _PAID_ACCOUNTS and not is_paid_denied(p[1])])
+
+
 def aliyun_decision_enabled() -> bool:
     """① B 或 ② C 任一对: 账号没停用、在白名单、配了端点且 key 非空。读 env(不缓存)。"""
     return any(_aliyun_decision_pair_enabled(p) for p in ALIYUN_DECISION_PAIRS)

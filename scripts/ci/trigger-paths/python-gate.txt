@@ -13,6 +13,9 @@ scripts/cron/time-phrase-backlog-daily.sh # 闸读它/执行它 —— 触发面
 backend/java/cretas-api/src/main/resources/db/flyway/**
 backend/java/cretas-api/src/main/resources/db/migration/**
 scripts/phase2b/backfill-intent-embeddings.py
+# tests/test_stage_run_python_router_contract.py 读本地 stage 的模型闸与它的配置 —— 只改它们的 PR 也必须跑到这道闸。
+scripts/stage/run-python.py
+scripts/stage/ask-models.json
 
 # 判定仪器自身: 改了它们就该触发本闸 (否则清单/判定改坏了这道闸无从发现)。
 scripts/ci/changed-paths.py
