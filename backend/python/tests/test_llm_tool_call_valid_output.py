@@ -247,8 +247,12 @@ def _tool_call_body() -> Dict[str, Any]:
 
 
 @pytest.mark.parametrize("uses_tool", [True, False], ids=["tool-call", "legacy-chat"])
-@pytest.mark.parametrize("qwen_expired", [False, True], ids=["during-grant", "expired"])
-def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, qwen_expired):
+@pytest.mark.parametrize("day,expected", [
+    (datetime.date(2026, 11, 30), ("Bearer synthetic-c", "qwen3.8-max-0902")),
+    (datetime.date(2026, 12, 1), ("Bearer synthetic-a", "qwen4-35b-a3b")),
+    (datetime.date(2027, 3, 5), ("Bearer synthetic-local", "qwen3:8b")),
+], ids=["original-grant", "qwen4-fallback", "local-after-expiry"])
+def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, day, expected):
     call_name = "extract_parameters"  # ToolDispatchService's wire contract
     if uses_tool:
         path = "/api/llm/tool-call"
@@ -270,13 +274,10 @@ def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, qw
     monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "synthetic-local")
     monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "synthetic-a")
     monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "synthetic-c")
-    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 1) if qwen_expired
-                        else datetime.date(2026, 11, 30))
+    monkeypatch.setattr(llm_router, "_today", lambda: day)
     monkeypatch.setattr(llm_router, "get_llm_http_client", Client)
     response = _http_client().post(path, json=body)
     assert response.status_code == 200, response.text
-    expected = ("Bearer synthetic-local", "qwen3:8b") if qwen_expired else (
-        "Bearer synthetic-c", "qwen3.8-max-0902")
     assert seen == [expected]
     assert response.json()["choices"] == completion["choices"]
 

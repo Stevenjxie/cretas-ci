@@ -21,7 +21,8 @@ def test_enabled_model_only_extraction_and_before_8b():
 p=("local_canada", "qwen3.8:27b-cretas16k")
 assert r.local_tier_status()[0]["pair"] == p
 assert r._refuse_reason(*p) is None
-assert r.SLOT_MODELS[r.SLOT.EXTRACTION].index(p) < r.SLOT_MODELS[r.SLOT.EXTRACTION].index(r._LOCAL_PAIR)
+qwen4 = [(f"aliyun_{team}_vl", "qwen4-35b-a3b") for team in ("a", "c", "b")]
+assert r.SLOT_MODELS[r.SLOT.EXTRACTION][-5:] == qwen4 + [p, r._LOCAL_PAIR]
 for slot in (r.SLOT.CHAT,r.SLOT.SIMPLE_TEXT,r.SLOT.CHART,r.SLOT.MAPPER): assert p not in r.SLOT_MODELS[slot], slot
 '''
     proc = subprocess.run([sys.executable, '-c', code], env=dict(os.environ, LLM_LOCAL_27B_MODEL=P27[1]), capture_output=True, text=True)
