@@ -14,6 +14,7 @@ const factoryId = computed(() => authStore.factoryId);
 // 餐饮租户不走制造业概览
 const isRestaurant = computed(() => authStore.factoryType === 'RESTAURANT');
 
+const { t } = i18n.global;
 const loading = ref(false);
 
 /**
@@ -145,14 +146,14 @@ async function loadOverviewData() {
         ...prodRes.value.data
       };
       factoryFailed.value.production = false;
-    } else { failed.push('生产'); factoryFailed.value.production = true; }
+    } else { failed.push(t('common.analyticsHome.production')); factoryFailed.value.production = true; }
     if (qualRes.status === 'fulfilled' && qualRes.value.success) {
       overviewData.value.quality = {
         ...overviewData.value.quality,
         ...qualRes.value.data
       };
       factoryFailed.value.quality = false;
-    } else { failed.push('质量'); factoryFailed.value.quality = true; }
+    } else { failed.push(t('common.analyticsHome.quality')); factoryFailed.value.quality = true; }
     if (warehouseRes.status === 'fulfilled' && warehouseRes.value.success) {
       const data = warehouseRes.value.data || {};
       // ⚠️ 这里保留 `|| 0`: 端点**成功**时字段缺失按 0 记是既有契约,
@@ -160,14 +161,14 @@ async function loadOverviewData() {
       overviewData.value.warehouse.totalMaterialBatches = data.materialBatches || 0;
       overviewData.value.warehouse.lowStockCount = data.lowStockMaterials || 0;
       factoryFailed.value.warehouse = false;
-    } else { failed.push('仓储'); factoryFailed.value.warehouse = true; }
+    } else { failed.push(t('common.analyticsHome.warehouse')); factoryFailed.value.warehouse = true; }
     if (equipRes.status === 'fulfilled' && equipRes.value.success) {
       overviewData.value.equipment = {
         ...overviewData.value.equipment,
         ...equipRes.value.data
       };
       factoryFailed.value.equipment = false;
-    } else { failed.push('设备'); factoryFailed.value.equipment = true; }
+    } else { failed.push(t('common.analyticsHome.equipment')); factoryFailed.value.equipment = true; }
     // R18-ext #282 fix: when some/all endpoints fail, surface the failure
     // instead of silently showing zeros (prev behavior made zeros look like
     // real data).
@@ -176,13 +177,13 @@ async function loadOverviewData() {
     //    而用户没法从界面上分辨哪一张是占位。现在失败的卡片直接印 '—',
     //    措辞也跟着改: 不再说「可能为占位 0」。
     if (failed.length > 0) {
-      ElMessage.warning(`概览数据部分加载失败: ${failed.join('、')}. 对应指标已置为「—」, 请刷新重试`);
+      ElMessage.warning(t('common.analyticsHome.partialFailed', { modules: failed.join(t('common.analyticsHome.listSeparator')) }));
     }
   } catch (error) {
     // ⛔ 兜底路径同样不许让卡片停在 0。
     factoryFailed.value = { production: true, quality: true, warehouse: true, equipment: true };
     console.error('加载概览数据失败:', error);
-    ElMessage.error('加载概览数据失败，请稍后重试');
+    ElMessage.error(t('common.analyticsHome.loadFailed'));
   } finally {
     loading.value = false;
     factoryLoaded.value = true;
@@ -198,11 +199,11 @@ async function loadTrendData() {
     if (response.success && response.data) {
       trendData.value = response.data;
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载趋势数据失败');
+      ElMessage.error(response.message || t('common.analyticsHome.trendFailed'));
     }
   } catch (error) {
     console.error('加载趋势数据失败:', error);
-    ElMessage.error('加载趋势数据失败，请稍后重试');
+    ElMessage.error(t('common.analyticsHome.trendFailedRetry'));
   }
 }
 
@@ -226,16 +227,16 @@ function formatPercent(num: Reading): string {
     <div class="page-header">
       <h1>
         <el-icon><DataAnalysis /></el-icon>
-        数据分析中心
+        {{ t('common.analyticsHome.title') }}
       </h1>
-      <p class="subtitle">{{ isRestaurant ? '餐饮租户暂无可用概览数据' : '全局数据概览与趋势分析' }}</p>
+      <p class="subtitle">{{ isRestaurant ? t('common.analyticsHome.subtitleRestaurant') : t('common.analyticsHome.subtitle') }}</p>
     </div>
 
     <!-- 餐饮租户: 原 /api/smartbi/restaurant-ops/summary 后端从未提供 (2026-11-18 核实), 删除死调用与其展示。
          明确告知不可用, ⛔ 不回落到制造业卡片(会全是 0), 也不造数据。 -->
-    <el-alert v-if="isRestaurant" type="info" :closable="false" show-icon title="餐饮运营概览暂不可用">
+    <el-alert v-if="isRestaurant" type="info" :closable="false" show-icon :title="t('common.analyticsHome.restaurantAlertTitle')">
       <div style="font-size:13px">
-        该概览的数据接口尚未提供。餐饮日常分析请使用侧边栏「AI 问答」或「智能数据分析」。
+        {{ t('common.analyticsHome.restaurantAlertBody') }}
       </div>
     </el-alert>
 
@@ -251,14 +252,14 @@ function formatPercent(num: Reading): string {
         >
           <div class="card-header">
             <el-icon class="module-icon"><TrendCharts /></el-icon>
-            <span>生产</span>
+            <span>{{ t('common.analyticsHome.production') }}</span>
           </div>
           <div class="stat-value">{{ readingText(factoryReading('production', overviewData.production.todayOutput)) }}</div>
-          <div class="stat-label">今日产量</div>
+          <div class="stat-label">{{ t('common.analyticsHome.todayOutput') }}</div>
           <div class="stat-footer">
-            <span>完成批次: {{ readingText(factoryReading('production', overviewData.production.completedBatches)) }}</span>
+            <span>{{ t('common.analyticsHome.completedBatches', { value: readingText(factoryReading('production', overviewData.production.completedBatches)) }) }}</span>
           </div>
-          <div v-if="factoryLoaded && factoryFailed.production" class="stat-unavailable">读取失败</div>
+          <div v-if="factoryLoaded && factoryFailed.production" class="stat-unavailable">{{ t('common.analyticsHome.readFailed') }}</div>
         </el-card>
       </el-col>
 
@@ -272,15 +273,15 @@ function formatPercent(num: Reading): string {
         >
           <div class="card-header">
             <el-icon class="module-icon"><Sunny /></el-icon>
-            <span>质量</span>
+            <span>{{ t('common.analyticsHome.quality') }}</span>
           </div>
           <div class="stat-value">{{ factoryReading('quality', overviewData.quality.totalInspections) === 0
             ? i18n.global.t('common.analytics.qualityPassRateUnavailable') : formatPercent(factoryReading('quality', overviewData.quality.passRate)) }}</div>
-          <div class="stat-label">合格率</div>
+          <div class="stat-label">{{ t('common.analyticsHome.passRate') }}</div>
           <div class="stat-footer">
-            <span>待检: {{ readingText(factoryReading('quality', overviewData.quality.pendingCount)) }}</span>
+            <span>{{ t('common.analyticsHome.pendingInspection', { value: readingText(factoryReading('quality', overviewData.quality.pendingCount)) }) }}</span>
           </div>
-          <div v-if="factoryLoaded && factoryFailed.quality" class="stat-unavailable">读取失败</div>
+          <div v-if="factoryLoaded && factoryFailed.quality" class="stat-unavailable">{{ t('common.analyticsHome.readFailed') }}</div>
         </el-card>
       </el-col>
 
@@ -294,17 +295,17 @@ function formatPercent(num: Reading): string {
         >
           <div class="card-header">
             <el-icon class="module-icon"><Histogram /></el-icon>
-            <span>仓储</span>
+            <span>{{ t('common.analyticsHome.warehouse') }}</span>
           </div>
           <div class="stat-value">{{ readingText(factoryReading('warehouse', overviewData.warehouse.totalMaterialBatches)) }}</div>
-          <div class="stat-label">原料批次</div>
+          <div class="stat-label">{{ t('common.analyticsHome.materialBatches') }}</div>
           <div class="stat-footer">
             <!-- ⚠️ 告警底色只在**有读数且 > 0** 时点亮 —— 读不到不是「不缺货」。 -->
             <span :class="{ 'text-warning': !factoryFailed.warehouse && overviewData.warehouse.lowStockCount > 0 }">
-              低库存: {{ readingText(factoryReading('warehouse', overviewData.warehouse.lowStockCount)) }}
+              {{ t('common.analyticsHome.lowStock', { value: readingText(factoryReading('warehouse', overviewData.warehouse.lowStockCount)) }) }}
             </span>
           </div>
-          <div v-if="factoryLoaded && factoryFailed.warehouse" class="stat-unavailable">读取失败</div>
+          <div v-if="factoryLoaded && factoryFailed.warehouse" class="stat-unavailable">{{ t('common.analyticsHome.readFailed') }}</div>
         </el-card>
       </el-col>
 
@@ -318,16 +319,16 @@ function formatPercent(num: Reading): string {
         >
           <div class="card-header">
             <el-icon class="module-icon"><Timer /></el-icon>
-            <span>设备</span>
+            <span>{{ t('common.analyticsHome.equipment') }}</span>
           </div>
           <div class="stat-value">{{ readingText(factoryReading('equipment', overviewData.equipment.totalEquipments)) }}</div>
-          <div class="stat-label">设备总数</div>
+          <div class="stat-label">{{ t('common.analyticsHome.totalEquipment') }}</div>
           <div class="stat-footer">
             <span :class="{ 'text-danger': !factoryFailed.equipment && overviewData.equipment.alertCount > 0 }">
-              告警: {{ readingText(factoryReading('equipment', overviewData.equipment.alertCount)) }}
+              {{ t('common.analyticsHome.alerts', { value: readingText(factoryReading('equipment', overviewData.equipment.alertCount)) }) }}
             </span>
           </div>
-          <div v-if="factoryLoaded && factoryFailed.equipment" class="stat-unavailable">读取失败</div>
+          <div v-if="factoryLoaded && factoryFailed.equipment" class="stat-unavailable">{{ t('common.analyticsHome.readFailed') }}</div>
         </el-card>
       </el-col>
 
@@ -338,14 +339,14 @@ function formatPercent(num: Reading): string {
         <el-card class="stat-card sales is-sourceless" data-stat="销售" shadow="hover">
           <div class="card-header">
             <el-icon class="module-icon"><PieChart /></el-icon>
-            <span>销售</span>
+            <span>{{ t('common.analyticsHome.sales') }}</span>
           </div>
           <div class="stat-value">—</div>
-          <div class="stat-label">出货记录</div>
+          <div class="stat-label">{{ t('common.analyticsHome.shipmentRecords') }}</div>
           <div class="stat-footer">
-            <span>待发货: —</span>
+            <span>{{ t('common.analyticsHome.pendingShipments') }}</span>
           </div>
-          <div class="stat-unavailable">销售数据请到「经营分析 › 销售」查看 <router-link class="stat-link" to="/smart-bi/analysis-hub?tab=sales">前往查看</router-link></div>
+          <div class="stat-unavailable">{{ t('common.analyticsHome.salesHint') }} <router-link class="stat-link" to="/smart-bi/analysis-hub?tab=sales">{{ t('common.analyticsHome.goView') }}</router-link></div>
         </el-card>
       </el-col>
 
@@ -354,14 +355,14 @@ function formatPercent(num: Reading): string {
         <el-card class="stat-card finance is-sourceless" data-stat="成本" shadow="hover">
           <div class="card-header">
             <el-icon class="module-icon"><DataAnalysis /></el-icon>
-            <span>成本</span>
+            <span>{{ t('common.analyticsHome.cost') }}</span>
           </div>
           <div class="stat-value">—</div>
-          <div class="stat-label">今日成本</div>
+          <div class="stat-label">{{ t('common.analyticsHome.todayCost') }}</div>
           <div class="stat-footer">
-            <span>平均: —</span>
+            <span>{{ t('common.analyticsHome.average') }}</span>
           </div>
-          <div class="stat-unavailable">成本数据请到「成本分析」查看 <router-link class="stat-link" to="/production-analytics/cost">前往查看</router-link></div>
+          <div class="stat-unavailable">{{ t('common.analyticsHome.costHint') }} <router-link class="stat-link" to="/production-analytics/cost">{{ t('common.analyticsHome.goView') }}</router-link></div>
         </el-card>
       </el-col>
     </el-row>
@@ -372,8 +373,8 @@ function formatPercent(num: Reading): string {
         <router-link to="/analytics/trends" class="nav-card">
           <el-card shadow="hover">
             <el-icon size="32"><TrendCharts /></el-icon>
-            <h3>趋势分析</h3>
-            <p>查看各模块历史趋势和数据变化</p>
+            <h3>{{ t('common.analyticsHome.trendTitle') }}</h3>
+            <p>{{ t('common.analyticsHome.trendDesc') }}</p>
           </el-card>
         </router-link>
       </el-col>
@@ -381,8 +382,8 @@ function formatPercent(num: Reading): string {
         <router-link to="/analytics/kpi" class="nav-card">
           <el-card shadow="hover">
             <el-icon size="32"><Histogram /></el-icon>
-            <h3>KPI看板</h3>
-            <p>关键绩效指标实时监控</p>
+            <h3>{{ t('common.analyticsHome.kpiTitle') }}</h3>
+            <p>{{ t('common.analyticsHome.kpiDesc') }}</p>
           </el-card>
         </router-link>
       </el-col>

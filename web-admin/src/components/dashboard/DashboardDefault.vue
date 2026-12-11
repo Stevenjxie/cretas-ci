@@ -14,6 +14,7 @@ import { get } from '@/api/request';
 import type { DashboardOverview } from '@/types/api';
 import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import { i18n } from '@/i18n';
+import { roleDisplayName } from '@/utils/roleDisplay';
 import {
   House, TrendCharts, Box, Checked, ShoppingCart,
   Goods, User, Monitor, Money, Setting
@@ -22,6 +23,7 @@ import {
 const { t } = i18n.global;
 const router = useRouter();
 const authStore = useAuthStore();
+const roleName = computed(() => roleDisplayName(authStore.currentRole, authStore.roleMetadata?.displayName));
 const permissionStore = usePermissionStore();
 
 const loading = ref(false);
@@ -98,7 +100,7 @@ function getPermissionLabel(module: string): string {
         <h1>{{ t('common.homeDash.welcome', { name: authStore.user?.fullName || authStore.user?.username }) }}</h1>
         <p>
           <el-tag :type="authStore.userLevel <= 10 ? 'danger' : 'info'" size="small">
-            {{ authStore.roleMetadata?.displayName }}
+            {{ roleName }}
           </el-tag>
           <span class="factory-info">{{ t('common.homeDash.factoryLabel', { id: factoryId }) }}</span>
         </p>
@@ -160,7 +162,7 @@ function getPermissionLabel(module: string): string {
             <span>{{ t('common.homeDash.permTitle') }}</span>
           </template>
           <div class="permission-info">
-            <p>{{ t('common.homeDash.roleIs') }} <strong>{{ authStore.roleMetadata?.displayName }}</strong></p>
+            <p>{{ t('common.homeDash.roleIs') }} <strong>{{ roleName }}</strong></p>
             <p>{{ t('common.homeDash.permLevel', { level: authStore.userLevel }) }}</p>
             <p>{{ t('common.homeDash.moduleCount', { count: accessibleModules.length }) }}</p>
           </div>

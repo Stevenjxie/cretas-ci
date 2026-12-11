@@ -110,7 +110,7 @@ const restaurantDefaultDateRange = computed(() => {
 // 日期快捷选项
 const shortcuts = [
   {
-    text: '最近7天',
+    get text() { return t('common.financePage.last7'); },
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -119,7 +119,7 @@ const shortcuts = [
     }
   },
   {
-    text: '最近30天',
+    get text() { return t('common.financePage.last30'); },
     value: () => {
       const end = new Date();
       const start = new Date();
@@ -128,7 +128,7 @@ const shortcuts = [
     }
   },
   {
-    text: '本月',
+    get text() { return t('common.financePage.thisMonth'); },
     value: () => {
       const end = new Date();
       const start = new Date(end.getFullYear(), end.getMonth(), 1);
@@ -136,7 +136,7 @@ const shortcuts = [
     }
   },
   {
-    text: '本季度',
+    get text() { return t('common.financePage.thisQuarter'); },
     value: () => {
       const end = new Date();
       const quarter = Math.floor(end.getMonth() / 3);
@@ -145,7 +145,7 @@ const shortcuts = [
     }
   },
   {
-    text: '本年',
+    get text() { return t('common.financePage.thisYear'); },
     value: () => {
       const end = new Date();
       const start = new Date(end.getFullYear(), 0, 1);
@@ -159,7 +159,7 @@ const loading = ref(false);
 const loadError = ref('');
 const noSystemData = ref(false);
 // PROTO-DEMO-ARAP: 后端给 null (算不出) 时如实说明缺什么, 不把 null 读成「毛利润 0 元」
-const PROFIT_SOURCE_NOTE = '收入和成本数据都齐了才能算出利润';
+const profitSourceNote = () => t('common.financePage.profitSourceNote');
 // 系统毛利接口返回「无权查看」: 利润卡显示「无权查看」而不是 0
 const profitDenied = ref(false);
 const grossProfitUnavailable = ref('');
@@ -625,7 +625,7 @@ async function handleChartTypeSwitch(chartId: string, newType: string) {
         };
       }
     } else {
-      ElMessage.warning('图表类型切换失败: ' + (result.error || '未知错误'));
+      ElMessage.warning(t('common.financePage.chartSwitchFailed', { reason: result.error || t('common.financePage.unknownError') }));
     }
   } catch (error) {
     console.warn('图表类型切换失败:', error);
@@ -690,11 +690,11 @@ interface AnalysisTypeEntry {
   restaurantOnly?: boolean;
 }
 const allAnalysisTypes: AnalysisTypeEntry[] = [
-  { type: 'profit', label: '利润分析', icon: TrendCharts },
-  { type: 'cost', label: '成本分析', icon: Wallet },
-  { type: 'receivable', label: '应收分析', icon: Money },
-  { type: 'payable', label: '应付分析', icon: CreditCard },
-  { type: 'budget', label: '预算分析', icon: Document },
+  { type: 'profit', get label() { return t('common.financePage.typeProfit'); }, icon: TrendCharts },
+  { type: 'cost', get label() { return t('common.financePage.typeCost'); }, icon: Wallet },
+  { type: 'receivable', get label() { return t('common.financePage.typeReceivable'); }, icon: Money },
+  { type: 'payable', get label() { return t('common.financePage.typePayable'); }, icon: CreditCard },
+  { type: 'budget', get label() { return t('common.financePage.typeBudget'); }, icon: Document },
   // Phase IIb: 餐饮专属。Label 跟 RestaurantFinanceContent header 标签呼应：
   // profit → 营收概览，kitchen-cost → 成本运营。
 ];
@@ -1035,9 +1035,9 @@ async function loadFinanceData() {
             const mappedKey = metricCodeMap[code];
             if (mappedKey) flat[mappedKey] = m.value;
             if (m.value == null && (code === 'GROSS_PROFIT' || code === 'NET_PROFIT')) {
-              const why = String(m.description || '缺少收入或成本数据，无法计算');
-              if (code === 'GROSS_PROFIT') grossProfitUnavailable.value = `${why}；${PROFIT_SOURCE_NOTE}`;
-              else netProfitUnavailable.value = `${why}；${PROFIT_SOURCE_NOTE}`;
+              const why = String(m.description || t('common.financePage.cannotCompute'));
+              if (code === 'GROSS_PROFIT') grossProfitUnavailable.value = `${why}；${profitSourceNote()}`;
+              else netProfitUnavailable.value = `${why}；${profitSourceNote()}`;
             }
           }
           // Derive budgetTotal and budgetUsed from BUDGET_REMAINING + BUDGET_EXECUTION
@@ -1184,7 +1184,7 @@ async function loadFinanceData() {
       noSystemData.value = !hasChart && !hasNonZeroKpi;
 
     } else {
-      loadError.value = response.message || '加载财务数据失败';
+      loadError.value = response.message || t('common.financePage.loadFailed');
       resetData();
     }
   } catch (error) {
@@ -1195,7 +1195,7 @@ async function loadFinanceData() {
     resetData();
     // 无上传数据时: 如实说明请求失败及原因, 不笼统地叫用户「上传 Excel」
     const reason = error instanceof Error && error.message ? `（${error.message}）` : '';
-    loadError.value = `财务数据加载失败${reason}，请稍后刷新重试；若持续失败请联系管理员`;
+    loadError.value = t('common.financePage.loadFailedReason', { reason });
   } finally {
     if (!signal?.aborted) {
       loading.value = false;
@@ -1298,22 +1298,22 @@ function generateSmartWarnings() {
     if (kpi.grossProfit < 0) {
       autoWarnings.push({
         level: 'danger',
-        title: '毛利润为负',
-        description: `毛利润 ${formatMoney(kpi.grossProfit)}，建议检查营业收入和成本结构`,
+        title: t('common.financePage.warnGrossNegTitle'),
+        description: t('common.financePage.warnGrossNegDesc', { amount: formatMoney(kpi.grossProfit) }),
       });
     }
     if (kpi.netProfit < 0) {
       autoWarnings.push({
         level: 'danger',
-        title: '净利润为负',
-        description: `净利润 ${formatMoney(kpi.netProfit)}，企业处于亏损状态，需关注费用控制`,
+        title: t('common.financePage.warnNetNegTitle'),
+        description: t('common.financePage.warnNetNegDesc', { amount: formatMoney(kpi.netProfit) }),
       });
     }
     if (kpi.grossProfitMargin != null && kpi.grossProfitMargin < 25 && kpi.grossProfitMargin > 0) {
       autoWarnings.push({
         level: 'warning',
-        title: '毛利率低于行业基准',
-        description: `毛利率 ${kpi.grossProfitMargin.toFixed(1)}%，食品加工行业基准为 25-35%`,
+        title: t('common.financePage.warnMarginLowTitle'),
+        description: t('common.financePage.warnMarginLowDesc', { value: kpi.grossProfitMargin.toFixed(1) }),
       });
     }
   }
@@ -1321,8 +1321,8 @@ function generateSmartWarnings() {
   if (analysisType.value === 'receivable' && kpi.receivableAge90Plus != null && kpi.receivableAge90Plus > 0) {
     autoWarnings.push({
       level: 'danger',
-      title: '存在高风险逾期应收',
-      description: `90天以上应收账款 ${formatMoney(kpi.receivableAge90Plus)}，建议加强催收`,
+      title: t('common.financePage.warnAr90Title'),
+      description: t('common.financePage.warnAr90Desc', { amount: formatMoney(kpi.receivableAge90Plus) }),
       amount: kpi.receivableAge90Plus,
     });
   }
@@ -1331,14 +1331,14 @@ function generateSmartWarnings() {
     if (kpi.budgetUsageRate > 90) {
       autoWarnings.push({
         level: 'danger',
-        title: '预算超支风险',
-        description: `预算使用率已达 ${kpi.budgetUsageRate.toFixed(1)}%，剩余 ${formatMoney(kpi.budgetRemaining)}，建议严控支出`,
+        title: t('common.financePage.warnBudgetOverTitle'),
+        description: t('common.financePage.warnBudgetOverDesc', { rate: kpi.budgetUsageRate.toFixed(1), remaining: formatMoney(kpi.budgetRemaining) }),
       });
     } else if (kpi.budgetUsageRate > 75) {
       autoWarnings.push({
         level: 'warning',
-        title: '预算使用率偏高',
-        description: `预算使用率 ${kpi.budgetUsageRate.toFixed(1)}%，建议关注后续支出节奏`,
+        title: t('common.financePage.warnBudgetHighTitle'),
+        description: t('common.financePage.warnBudgetHighDesc', { rate: kpi.budgetUsageRate.toFixed(1) }),
       });
     }
   }
@@ -1346,8 +1346,8 @@ function generateSmartWarnings() {
   if (analysisType.value === 'cost' && kpi.costGrowth > 20) {
     autoWarnings.push({
       level: 'warning',
-      title: '成本增速过快',
-      description: `成本环比增长 ${kpi.costGrowth.toFixed(1)}%，超过20%预警线`,
+      title: t('common.financePage.warnCostFastTitle'),
+      description: t('common.financePage.warnCostFastDesc', { value: kpi.costGrowth.toFixed(1) }),
     });
   }
 
@@ -1674,7 +1674,7 @@ function buildAxisChart(config: ChartConfig_Local): echarts.EChartsOption {
 function getEmptyChartOption(): echarts.EChartsOption {
   return {
     title: {
-      text: '暂无数据',
+      text: t('common.financePage.noData'),
       left: 'center',
       top: 'center',
       textStyle: {
@@ -1719,10 +1719,10 @@ onUnmounted(() => {
   <div ref="financePageRef" class="finance-analysis-page">
     <div class="page-header">
       <div class="header-left">
-        <h1>财务分析</h1>
+        <h1>{{ t('common.financePage.title') }}</h1>
       </div>
       <div class="header-right">
-        <el-button type="primary" :icon="Refresh" @click="handleRefresh" :loading="loading">刷新</el-button>
+        <el-button type="primary" :icon="Refresh" @click="handleRefresh" :loading="loading">{{ t('common.financePage.refresh') }}</el-button>
       </div>
     </div>
 
@@ -1735,14 +1735,14 @@ onUnmounted(() => {
         <div class="filter-item">
           <span class="filter-label">
             <el-icon><Calendar /></el-icon>
-            日期范围
+            {{ t('common.financePage.dateRange') }}
           </span>
           <el-date-picker
             v-model="dateRange"
             type="daterange"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
+            :range-separator="t('common.financePage.rangeTo')"
+            :start-placeholder="t('common.financePage.startDate')"
+            :end-placeholder="t('common.financePage.endDate')"
             :shortcuts="shortcuts"
             value-format="YYYY-MM-DD"
           />
@@ -1791,7 +1791,7 @@ onUnmounted(() => {
       @close="loadError = ''"
     >
       <template v-if="!loadError.includes('暂不可用')">
-        <el-button size="small" type="primary" @click="handleRefresh" style="margin-top: 8px">重试</el-button>
+        <el-button size="small" type="primary" @click="handleRefresh" style="margin-top: 8px">{{ t('common.financePage.retry') }}</el-button>
       </template>
     </el-alert>
 
@@ -1820,7 +1820,7 @@ onUnmounted(() => {
     <el-alert
       v-if="dataQualityWarning && !loading"
       type="warning"
-      title="数据质量提示"
+      :title="t('common.financePage.dataQualityTitle')"
       :description="dataQualityWarning"
       show-icon
       :closable="true"
@@ -1890,7 +1890,7 @@ onUnmounted(() => {
         <el-col :xs="24" :sm="12" :md="6">
           <CapabilityGate card-id="finance_pnl" :requires="['date', 'gross_amount', 'discount_amount', 'net_amount']">
           <el-card class="kpi-card kpi-accent-0">
-            <div class="kpi-label">毛利润</div>
+            <div class="kpi-label">{{ t('common.financePage.grossProfit') }}</div>
             <template v-if="profitDenied">
               <div class="kpi-value" data-testid="fa-gross-profit">—</div>
               <div class="kpi-sub" data-testid="fa-gross-profit-why">{{ t('common.dashboard.analysis.profitDenied') }}</div>
@@ -1900,8 +1900,8 @@ onUnmounted(() => {
               <div class="kpi-sub" data-testid="fa-gross-profit-why">{{ grossProfitUnavailable }}</div>
             </template>
             <template v-else>
-              <div class="kpi-value" data-testid="fa-gross-profit" :style="{ color: kpiData.grossProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.grossProfit) }}<small class="kpi-unit">元</small></div>
-              <div class="kpi-sub">毛利率 {{ formatPercent(kpiData.grossProfitMargin) }}</div>
+              <div class="kpi-value" data-testid="fa-gross-profit" :style="{ color: kpiData.grossProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.grossProfit) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+              <div class="kpi-sub">{{ t('common.financePage.grossMargin', { value: formatPercent(kpiData.grossProfitMargin) }) }}</div>
             </template>
           </el-card>
           </CapabilityGate>
@@ -1909,7 +1909,7 @@ onUnmounted(() => {
         <el-col :xs="24" :sm="12" :md="6">
           <CapabilityGate card-id="finance_pnl" :requires="['date', 'gross_amount', 'discount_amount', 'net_amount']">
           <el-card class="kpi-card kpi-accent-1">
-            <div class="kpi-label">净利润</div>
+            <div class="kpi-label">{{ t('common.financePage.netProfit') }}</div>
             <template v-if="profitDenied">
               <div class="kpi-value" data-testid="fa-net-profit">—</div>
               <div class="kpi-sub" data-testid="fa-net-profit-why">{{ t('common.dashboard.analysis.profitDenied') }}</div>
@@ -1919,8 +1919,8 @@ onUnmounted(() => {
               <div class="kpi-sub" data-testid="fa-net-profit-why">{{ netProfitUnavailable }}</div>
             </template>
             <template v-else>
-              <div class="kpi-value" data-testid="fa-net-profit" :style="{ color: kpiData.netProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.netProfit) }}<small class="kpi-unit">元</small></div>
-              <div class="kpi-sub">净利率 {{ formatPercent(kpiData.netProfitMargin) }}</div>
+              <div class="kpi-value" data-testid="fa-net-profit" :style="{ color: kpiData.netProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.netProfit) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+              <div class="kpi-sub">{{ t('common.financePage.netMargin', { value: formatPercent(kpiData.netProfitMargin) }) }}</div>
             </template>
           </el-card>
           </CapabilityGate>
@@ -1931,32 +1931,32 @@ onUnmounted(() => {
       <template v-if="analysisType === 'cost'">
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-0">
-            <div class="kpi-label">总成本</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.totalCost) }}<small class="kpi-unit">元</small></div>
+            <div class="kpi-label">{{ t('common.financePage.totalCost') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.totalCost) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
             <div class="kpi-sub" :class="kpiData.costGrowth >= 0 ? 'growth-down' : 'growth-up'">
-              环比 {{ kpiData.costGrowth >= 0 ? '+' : '' }}{{ kpiData.costGrowth }}%
+              {{ t('common.financePage.momGrowth', { value: (kpiData.costGrowth >= 0 ? '+' : '') + kpiData.costGrowth + '%' }) }}
             </div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-1">
-            <div class="kpi-label">原材料成本</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.materialCost) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">占比 {{ kpiData.totalCost > 0 ? ((kpiData.materialCost / kpiData.totalCost) * 100).toFixed(0) : 0 }}%</div>
+            <div class="kpi-label">{{ t('common.financePage.materialCost') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.materialCost) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.share', { value: kpiData.totalCost > 0 ? ((kpiData.materialCost / kpiData.totalCost) * 100).toFixed(0) : 0 }) }}</div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-2">
-            <div class="kpi-label">人工成本</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.laborCost) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">占比 {{ kpiData.totalCost > 0 ? ((kpiData.laborCost / kpiData.totalCost) * 100).toFixed(0) : 0 }}%</div>
+            <div class="kpi-label">{{ t('common.financePage.laborCost') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.laborCost) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.share', { value: kpiData.totalCost > 0 ? ((kpiData.laborCost / kpiData.totalCost) * 100).toFixed(0) : 0 }) }}</div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-3">
-            <div class="kpi-label">间接成本</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.overheadCost) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">占比 {{ kpiData.totalCost > 0 ? ((kpiData.overheadCost / kpiData.totalCost) * 100).toFixed(0) : 0 }}%</div>
+            <div class="kpi-label">{{ t('common.financePage.overheadCost') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.overheadCost) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.share', { value: kpiData.totalCost > 0 ? ((kpiData.overheadCost / kpiData.totalCost) * 100).toFixed(0) : 0 }) }}</div>
           </el-card>
         </el-col>
       </template>
@@ -1965,29 +1965,29 @@ onUnmounted(() => {
       <template v-if="analysisType === 'receivable'">
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-0">
-            <div class="kpi-label">应收总额</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.totalReceivable) }}<small class="kpi-unit">元</small></div>
+            <div class="kpi-label">{{ t('common.financePage.totalReceivable') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.totalReceivable) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card success kpi-accent-1">
-            <div class="kpi-label">30天内</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.receivableAge30) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">正常账期</div>
+            <div class="kpi-label">{{ t('common.financePage.within30') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.receivableAge30) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.normalTerm') }}</div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card warning kpi-accent-2">
-            <div class="kpi-label">逾期30-60天</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.receivableAge60) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">需关注</div>
+            <div class="kpi-label">{{ t('common.financePage.overdue30to60') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.receivableAge60) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.needAttention') }}</div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card danger kpi-accent-4">
-            <div class="kpi-label">逾期90天+</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.receivableAge90Plus) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">高风险</div>
+            <div class="kpi-label">{{ t('common.financePage.overdue90') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.receivableAge90Plus) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.highRisk') }}</div>
           </el-card>
         </el-col>
       </template>
@@ -1996,29 +1996,29 @@ onUnmounted(() => {
       <template v-if="analysisType === 'payable'">
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-0">
-            <div class="kpi-label">应付总额</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.totalPayable) }}<small class="kpi-unit">元</small></div>
+            <div class="kpi-label">{{ t('common.financePage.totalPayable') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.totalPayable) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card success kpi-accent-1">
-            <div class="kpi-label">30天内</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.payableAge30) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">正常账期</div>
+            <div class="kpi-label">{{ t('common.financePage.within30') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.payableAge30) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.normalTerm') }}</div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card warning kpi-accent-2">
-            <div class="kpi-label">30-60天</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.payableAge60) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">即将到期</div>
+            <div class="kpi-label">{{ t('common.financePage.days30to60') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.payableAge60) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.dueSoon') }}</div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card danger kpi-accent-4">
-            <div class="kpi-label">逾期90天+</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.payableAge90Plus) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">需立即处理</div>
+            <div class="kpi-label">{{ t('common.financePage.overdue90') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.payableAge90Plus) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.needImmediate') }}</div>
           </el-card>
         </el-col>
       </template>
@@ -2027,26 +2027,26 @@ onUnmounted(() => {
       <template v-if="analysisType === 'budget'">
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-0">
-            <div class="kpi-label">年度预算</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.budgetTotal) }}<small class="kpi-unit">元</small></div>
+            <div class="kpi-label">{{ t('common.financePage.annualBudget') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.budgetTotal) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-3">
-            <div class="kpi-label">已使用</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.budgetUsed) }}<small class="kpi-unit">元</small></div>
-            <div class="kpi-sub">使用率 {{ formatPercent(kpiData.budgetUsageRate) }}</div>
+            <div class="kpi-label">{{ t('common.financePage.budgetUsed') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.budgetUsed) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-sub">{{ t('common.financePage.budgetUsage', { value: formatPercent(kpiData.budgetUsageRate) }) }}</div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card success kpi-accent-1">
-            <div class="kpi-label">剩余预算</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.budgetRemaining) }}<small class="kpi-unit">元</small></div>
+            <div class="kpi-label">{{ t('common.financePage.budgetRemaining') }}</div>
+            <div class="kpi-value">{{ formatMoney(kpiData.budgetRemaining) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
           </el-card>
         </el-col>
         <el-col :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card kpi-accent-2">
-            <div class="kpi-label">预算进度</div>
+            <div class="kpi-label">{{ t('common.financePage.budgetProgress') }}</div>
             <el-progress
               :percentage="kpiData.budgetUsageRate"
               :status="kpiData.budgetUsageRate === 0 ? undefined : kpiData.budgetUsageRate > 90 ? 'exception' : kpiData.budgetUsageRate > 75 ? 'warning' : 'success'"
@@ -2064,7 +2064,7 @@ onUnmounted(() => {
           <template #header>
             <div class="card-header">
               <el-icon><TrendCharts /></el-icon>
-              <span>{{ analysisTypes.find(t => t.type === analysisType)?.label }}图表</span>
+              <span>{{ t('common.financePage.chartTitle', { type: analysisTypes.find(x => x.type === analysisType)?.label ?? '' }) }}</span>
             </div>
           </template>
           <!-- Phase 6: DynamicChartRenderer when config available -->
@@ -2085,7 +2085,7 @@ onUnmounted(() => {
           <div v-else-if="noChartForTab" class="chart-empty-hint">
             <el-icon style="font-size: 40px; color: #C0C4CC;"><TrendCharts /></el-icon>
             <p style="color: #909399; margin-top: 12px;">
-              当前{{ analysisTypes.find(t => t.type === analysisType)?.label || '' }}暂无图表数据
+              {{ t('common.financePage.noChart', { type: analysisTypes.find(x => x.type === analysisType)?.label || '' }) }}
             </p>
           </div>
           <!-- Legacy fallback: raw echarts container -->
@@ -2098,7 +2098,7 @@ onUnmounted(() => {
           <template #header>
             <div class="card-header">
               <el-icon><Warning /></el-icon>
-              <span>预警提醒</span>
+              <span>{{ t('common.financePage.alertsTitle') }}</span>
             </div>
           </template>
           <div class="warning-list">
@@ -2108,13 +2108,13 @@ onUnmounted(() => {
               class="warning-item"
             >
               <el-tag :type="getWarningTagType(item.level)" size="small">
-                {{ item.level === 'danger' ? '严重' : item.level === 'warning' ? '警告' : '提示' }}
+                {{ item.level === 'danger' ? t('common.financePage.levelDanger') : item.level === 'warning' ? t('common.financePage.levelWarning') : t('common.financePage.levelInfo') }}
               </el-tag>
               <div class="warning-content">
                 <div class="warning-title">{{ item.title }}</div>
                 <div class="warning-desc">{{ item.description }}</div>
                 <div v-if="item.amount" class="warning-amount">
-                  涉及金额: {{ formatMoney(item.amount) }}
+                  {{ t('common.financePage.amountInvolved', { amount: formatMoney(item.amount) }) }}
                 </div>
               </div>
             </div>
@@ -2125,7 +2125,7 @@ onUnmounted(() => {
               </template>
               <template v-else>
                 <el-icon style="font-size: 20px; color: #67C23A;"><View /></el-icon>
-                <span style="color: #909399; font-size: 13px; margin-left: 6px;">当前无风险预警，经营状况良好</span>
+                <span style="color: #909399; font-size: 13px; margin-left: 6px;">{{ t('common.financePage.noRisk') }}</span>
               </template>
             </div>
           </div>
@@ -2138,7 +2138,7 @@ onUnmounted(() => {
     <!-- Day 9 数据织网 Sub-Project A: unlock more analyses CTA -->
     <UnlockMoreCTA />
     </template>
-    <el-empty v-else description="您没有查看价格/财务数据的权限" />
+    <el-empty v-else :description="t('common.financePage.noPermission')" />
   </div>
 </template>
 

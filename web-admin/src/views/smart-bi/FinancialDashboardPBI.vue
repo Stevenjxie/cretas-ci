@@ -1528,7 +1528,7 @@ onBeforeUnmount(() => {
   <div class="financial-dashboard-pbi" :data-theme="isDarkMode ? 'dark' : 'light'" role="main" aria-label="财务分析看板">
     <!-- P4: 顶层 section tabs — 财务 PBI 看板 / 财务数据分析 (合并自原 /smart-bi/finance) -->
     <el-tabs v-model="sectionTab" class="finance-section-tabs">
-    <el-tab-pane label="财务 PBI 看板" name="dashboard">
+    <el-tab-pane :label="i18n.global.t('common.bizHub.pbiDashboard')" name="dashboard">
     <div class="pbi-dashboard-body">
     <!-- Top Toolbar -->
     <el-card class="toolbar-card" shadow="never">
@@ -2354,14 +2354,14 @@ onBeforeUnmount(() => {
     </el-tab-pane>
 
     <!-- P4: 财务数据分析 (embed FinanceAnalysis, 原 /smart-bi/finance) -->
-    <el-tab-pane label="财务数据分析" name="analysis">
+    <el-tab-pane :label="i18n.global.t('common.bizHub.financeAnalysis')" name="analysis">
       <FinanceAnalysis />
     </el-tab-pane>
 
     <!-- A3: 生产成本 — 工厂租户专属 tab (gold production cost, 复用 useProductionGold composable) -->
     <el-tab-pane
       v-if="authStore.factoryType !== 'RESTAURANT'"
-      label="生产成本"
+      :label="i18n.global.t('common.bizHub.productionCost')"
       name="production-cost"
     >
       <FactoryCostAnalysis />
