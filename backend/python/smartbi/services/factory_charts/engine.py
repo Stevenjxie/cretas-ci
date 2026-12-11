@@ -78,6 +78,13 @@ _FAMILY_LABELS = {
     'production.output': '产量趋势', 'production.products': '产品产量',
     'production.product-share': '按产品的产量占比（同单位总产量为分母）',
     'production.product-trend': '各产品月度产量趋势（月×产品）',
+    'order.material-quantity': '采购订单口径·按原料订购数量', 'order.material-amount': '采购订单口径·按原料订单金额',
+    'order.material-amount-share': '采购订单口径·各原料金额占总采购金额比例',
+    'order.material-monthly-quantity': '采购订单口径·各原料月度订购数量（月×原料）',
+    'order.material-monthly-amount': '采购订单口径·各原料月度订单金额（月×原料）',
+    'order.material-monthly-price': '采购订单口径·各原料月加权平均单价（月×原料）',
+    'order.material-supplier-price': '采购订单口径·同一原料不同供应商加权单价（原料×供应商）',
+    'order.line-fulfillment': '采购订单口径·各订单行订购数量与实收数量对比',
     'production.quality': '生产良品率', 'production.yield': '生产出成率',
     'quality.pass': '检验合格率', 'quality.defect': '检验不良率',
     'quality.counts': '不良排名', 'sales.trend': '销售金额趋势',
@@ -1040,6 +1047,11 @@ def _build_dataset(dataset, request, can_price):
     trusted_source = source_key in _TRUSTED_SOURCE_PREFIXES
     if dataset.frame.empty:
         return [], [{'id': dataset.source, 'title': dataset.source, 'missing': ['所选期间没有来源记录']}]
+    if source_key == 'purchase-order':
+        # Money columns exist only when purchase_order_sources read them under
+        # the PURCHASE price policy; the builder never derives amounts itself.
+        from .purchase_order_sources import build as build_purchase_orders
+        return build_purchase_orders(dataset, request)
     if dataset.source.startswith('cashflow ·'):
         # finance_sources loads this source only after Java verifies statement amounts.
         from .financial_addons import build as financial_addons

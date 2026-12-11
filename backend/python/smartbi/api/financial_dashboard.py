@@ -323,6 +323,15 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
                 datasets.extend(more_data)
                 errors.extend(more_errors)
                 extra_gaps.extend(source_gaps)
+            if getattr(http_request.state, 'purchase_order_question', False):
+                # Ask-data only: Java procurement permission and PURCHASE price
+                # policy decide whether order lines and their amounts are read.
+                from smartbi.services.factory_charts import purchase_order_sources
+                more_data, more_errors, source_gaps = await purchase_order_sources.load(
+                    factory_id, request, http_request)
+                datasets.extend(more_data)
+                errors.extend(more_errors)
+                extra_gaps.extend(source_gaps)
             if stock_ask:
                 http_request.state.native_stock_load = (load_key, tuple(map(tuple, (datasets, errors, extra_gaps))))
         if not datasets and errors:
@@ -718,6 +727,8 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         http_request.state.native_inbound_question = request.question
     if native_period.stock_topic(request.question):
         http_request.state.native_stock_question = request
+    if native_period.purchase_order_data_needed(request.question):
+        http_request.state.purchase_order_question = True
     owner = conversation._owner(http_request)
     try:
         context = await conversation.claim_shared_context(request.context_id, owner) if request.context_id else None
@@ -1394,13 +1405,17 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         planner_mode = {'mode': 'unavailable', 'unsupported': unsupported}
     if unsupported == 'purchase_order' and context.source == 'business':
         from client_requirement.completeness_calculator import _java_user_has_any_permission
+        from smartbi.services.factory_charts import purchase_order_sources
 
-        try:
-            can_read_orders = await _java_user_has_any_permission(
-                factory_id, context.user_id, ['procurement:read', 'procurement:read_write'])
-        except HTTPException:
-            # Without a confirmed denial, report the missing analysis capability.
-            can_read_orders = None
+        # Reuse the answer the order-source loader already got from Java.
+        can_read_orders = getattr(http_request.state, purchase_order_sources.ACCESS_STATE, 'unchecked')
+        if can_read_orders == 'unchecked':
+            try:
+                can_read_orders = await _java_user_has_any_permission(
+                    factory_id, context.user_id, list(purchase_order_sources.PERMISSION_CODES))
+            except HTTPException:
+                # Without a confirmed denial, report the missing analysis capability.
+                can_read_orders = None
         if can_read_orders is False:
             unsupported = 'purchase_order_denied'
             planner_mode = {**planner_mode, 'unsupported': unsupported}
