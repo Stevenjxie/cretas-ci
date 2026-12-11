@@ -325,6 +325,17 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
                 datasets.extend(more_data)
                 errors.extend(more_errors)
                 extra_gaps.extend(source_gaps)
+            if getattr(http_request.state, 'factory_ask_turn', False):
+                # Every business ask turn offers the order source to the planner;
+                # no sentence rule decides whether the capability exists.  Java
+                # procurement permission and the PURCHASE price policy decide
+                # whether order lines and their amounts are read.
+                from smartbi.services.factory_charts import purchase_order_sources
+                more_data, more_errors, source_gaps = await purchase_order_sources.load(
+                    factory_id, request, http_request)
+                datasets.extend(more_data)
+                errors.extend(more_errors)
+                extra_gaps.extend(source_gaps)
             if stock_ask:
                 http_request.state.native_stock_load = (load_key, tuple(map(tuple, (datasets, errors, extra_gaps))))
         if not datasets and errors:
@@ -730,6 +741,9 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         http_request.state.native_inbound_question = request.question
     if native_period.stock_topic(request.question):
         http_request.state.native_stock_question = request
+    # Ask-data turn marker: the order-basis source is loaded for the planner on
+    # every non-blacklake business turn (B673 R2, no sentence gate).
+    http_request.state.factory_ask_turn = True
     owner = conversation._owner(http_request)
     try:
         context = await conversation.claim_shared_context(request.context_id, owner) if request.context_id else None
@@ -1434,16 +1448,27 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         planner_mode = {'mode': 'unavailable', 'unsupported': unsupported}
     if unsupported == 'purchase_order' and context.source == 'business':
         from client_requirement.completeness_calculator import _java_user_has_any_permission
+        from smartbi.services.factory_charts import purchase_order_sources
 
-        try:
-            can_read_orders = await _java_user_has_any_permission(
-                factory_id, context.user_id, ['procurement:read', 'procurement:read_write'])
-        except HTTPException:
-            # Without a confirmed denial, report the missing analysis capability.
-            can_read_orders = None
-        if can_read_orders is False:
-            unsupported = 'purchase_order_denied'
+        # Reuse the answer the order-source loader already got from Java.
+        can_read_orders = getattr(http_request.state, purchase_order_sources.ACCESS_STATE, 'unchecked')
+        if can_read_orders == 'unchecked':
+            try:
+                can_read_orders = await _java_user_has_any_permission(
+                    factory_id, context.user_id, list(purchase_order_sources.PERMISSION_CODES))
+            except HTTPException:
+                can_read_orders = None
+        if can_read_orders is False or can_read_orders is None:
+            # A confirmed denial and "Java could not answer" stay distinct.
+            unsupported = 'purchase_order_denied' if can_read_orders is False else 'purchase_order_unverified'
             planner_mode = {**planner_mode, 'unsupported': unsupported}
+        else:
+            # Allowed, but the order read failed or exceeded the safety cap: the
+            # loader kept that out of the shared source errors; say it here.
+            failure = getattr(http_request.state, purchase_order_sources.LOAD_FAILURE_STATE, None)
+            if failure in ('read_failed', 'too_many'):
+                unsupported = f'purchase_order_{failure}'
+                planner_mode = {**planner_mode, 'unsupported': unsupported}
     if unsupported:
         answer = conversation.unsupported_scope_message(unsupported, locale, planner_mode.get('unsupportedFilter', ''))
         conversation.touch_context(context, request.question, [], scope=effective_scope)
@@ -1636,6 +1661,12 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
         return clarify(*native_period.rephrase_object(objects, question_locale, request.question))
+    if planner_mode.get('comparison') == native_period.YEAR_OVER_YEAR:
+        return await _year_over_year_response(
+            request, http_request, context, factory_id, effective_scope, recommendation_data, catalog,
+            selected_ids, subjects, planner_mode, scope, locale,
+            native=(context.source == 'business' and not stock_analysis
+                    and not getattr(http_request.state, 'configured_blacklake_catalogue', False)))
     limitations = [*omitted_units, *conversation.limitations_for(selected, catalog, request.question)]
     if conversation.is_joint_intent(request.question):
         required_families = required_joint_families
@@ -1662,9 +1693,20 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         # Appended after rendering: the English/Italian renderer replaces free-text limitations.
         answer = f'{answer}\n{notice}'
         limitations = [*limitations, notice]
+    if planner_mode.get('unsupportedPart') and not stock_analysis:
+        # The decision model marked part of a mixed question as outside this read-only catalogue.
+        part_note = conversation.unsupported_part_note(
+            planner_mode['unsupportedPart'], locale, planner_mode.get('unsupportedPartText', ''))
+        answer = f'{answer}\n{part_note}'
+        limitations = [*limitations, part_note]
     if history_notice:
         answer = f'{answer}\n{history_notice}'
         limitations = [*limitations, history_notice]
+    if planner_mode.get('reason') == conversation.RULE_FALLBACK_REASON:
+        # B064-R2: the keyword fallback cannot tell a 同比 question apart, so say so.
+        rule_note = conversation.rule_fallback_note(locale)
+        answer = f'{answer}\n{rule_note}'
+        limitations = [*limitations, rule_note]
     if any(str(item.get('source', '')).split(' · ', 1)[0] in
            {'blacklake-production', 'blacklake-cost', 'blacklake-material-issue'} for item in selected):
         from smartbi.services.factory_charts import blacklake_gaps, sources
@@ -1692,6 +1734,67 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                               facts=facts, limitations=limitations, context_id=context.context_id,
                               subjects=subjects, planner_mode=planner_mode,
                               follow_up_questions=follow_up_questions)
+
+
+async def _year_over_year_response(request, http_request, context, factory_id, effective_scope,
+                                   recommendation_data, catalog, selected_ids, subjects, planner_mode,
+                                   scope, locale, *, native: bool):
+    """B064: the planner decided year-on-year was asked; re-read both spans, compute it.
+
+    Both spans go through ``factory_recommendations`` with the login's factory and the
+    caller's own price permission, exactly like the first read; amounts the caller may
+    not see never reach a candidate, so nothing here can show them.
+    """
+    from smartbi.services.factory_charts.engine import NATIVE_METRIC_LABELS
+
+    windows = native_period.year_over_year_windows(effective_scope) if native else None
+    facts: list[dict[str, Any]] = []
+    if windows is None:
+        answer = {
+            'en-US': 'Year-on-year needs one named period of the factory business data (for example this month or this year).',
+            'it-IT': 'Il confronto anno su anno richiede un periodo preciso dei dati aziendali (ad esempio questo mese o quest’anno).',
+        }.get(locale, '同比需要指定一个工厂业务数据期间（例如本月或今年），当前问题无法计算同比。')
+        limitations = [answer]
+    else:
+        async def read_span(start, end):
+            span_request = _recommendation_request(
+                context.source, context.upload_id, factory_id,
+                native_period.window_scope(effective_scope, start, end), guided=True,
+                analysis_subject=effective_scope.get('analysis_subject'))
+            span = _recommendation_body(await factory_recommendations(span_request, http_request))['data']
+            return conversation._catalog_by_id(span.get('recommendations') or []), span.get('unavailable') or []
+
+        (current, current_gaps), (prior, prior_gaps) = [await read_span(*window) for window in windows]
+        # B064-R2 (review P2-e): records in the prior span that start after its first
+        # day may only mean the factory's data starts there.  If the 90 days before the
+        # span hold no record of the metric either, last year is incomplete: no rate.
+        # B064-R3 (P1-c): "has records" is read from the span's gaps too, so a span whose
+        # day chart was too large (or had one point) is not mistaken for no history.
+        maybe_partial = [item_id for item_id in selected_ids
+                         if native_period.prior_may_be_partial(prior.get(item_id), windows[1])]
+        partial_prior: list[str] = []
+        if maybe_partial:
+            earlier, earlier_gaps = await read_span(*native_period.history_before(windows[1]))
+            partial_prior = [item_id for item_id in maybe_partial
+                             if not native_period.span_has_records(item_id, earlier, earlier_gaps)]
+        answer, facts, limitations = native_period.year_over_year_answer(
+            selected_ids, current, prior, *windows, locale, labels=NATIVE_METRIC_LABELS,
+            partial_prior=partial_prior,
+            too_large=(native_period.too_large_heads(current_gaps), native_period.too_large_heads(prior_gaps)))
+    if planner_mode.get('unsupportedPart'):
+        # BI-FA-ASK x B064 (stacked in v8): a year-on-year answer still says which part was not done.
+        part_note = conversation.unsupported_part_note(
+            planner_mode['unsupportedPart'], locale, planner_mode.get('unsupportedPartText', ''))
+        answer = f'{answer}\n{part_note}'
+        limitations = [*limitations, part_note]
+    status = 'answered' if facts else 'unavailable'
+    conversation.touch_context(context, request.question, selected_ids if facts else [], unresolved_product=False,
+                               unresolved_period=False, period_error=None, scope=scope)
+    return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
+                              question=request.question, status=status, answer=answer,
+                              selected_ids=selected_ids if facts else [], recommendations=[], catalog=catalog,
+                              facts=facts, limitations=limitations, context_id=context.context_id,
+                              subjects=subjects, planner_mode=planner_mode, follow_up_questions=[])
 
 
 class FinancialDashboardRequest(BaseModel):

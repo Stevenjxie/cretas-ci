@@ -77,12 +77,30 @@ _TRUSTED_SOURCE_PREFIXES = frozenset({
     'finished-goods-shipment', 'finished-goods-inventory', 'wip-inventory',
     'commerce-joint',
 })
+# B064 (2026-12-11): fixed, server-owned planner descriptions for native charts whose
+# id alone does not say which business metric they answer.  The native sales source
+# (sources.SALES_SQL) is the only income figure a native factory has: saved sales-order
+# totals.  It only exists when the caller may see amounts ('元' charts are dropped
+# without price permission), so naming it here adds no amount to a no-price catalogue.
+NATIVE_METRIC_LABELS = {'sales.sales.trend': '营业收入（销售订单口径）'}
+NATIVE_METRIC_DESCRIPTIONS = {
+    'sales.sales.trend': NATIVE_METRIC_LABELS['sales.sales.trend'] + '按日趋势：销售订单已保存总额，含订单折扣，'
+                         '不含草稿、取消、财务驳回单，未扣退货，非开票确认收入；单位元',
+}
+
 _FAMILY_LABELS = {
     'production.output': '产量趋势', 'production.products': '产品产量',
     'production.product-share': '按产品的产量占比（同单位总产量为分母）',
     'production.product-trend': '各产品月度产量趋势（月×产品）',
     'sales.product-quantity-trend': '各产品月度销售订单数量趋势（月×产品，订单口径，非发货出库）',
     'sales.product-amount-trend': '各产品月度销售金额趋势（月×产品，逐单对账的订单行折后金额）',
+    'order.material-quantity': '采购订单口径·按原料订购数量', 'order.material-amount': '采购订单口径·按原料订单金额',
+    'order.material-amount-share': '采购订单口径·各原料金额占总采购金额比例',
+    'order.material-monthly-quantity': '采购订单口径·各原料月度订购数量（月×原料）',
+    'order.material-monthly-amount': '采购订单口径·各原料月度订单金额（月×原料）',
+    'order.material-monthly-price': '采购订单口径·各原料月加权平均单价（月×原料）',
+    'order.material-supplier-price': '采购订单口径·同一原料不同供应商加权单价（原料×供应商）',
+    'order.line-fulfillment': '采购订单口径·各订单行订购数量与实收数量对比',
     'production.quality': '生产良品率', 'production.yield': '生产出成率',
     'quality.pass': '检验合格率', 'quality.defect': '检验不良率',
     'quality.counts': '不良排名', 'sales.trend': '销售金额趋势',
@@ -1044,6 +1062,11 @@ def _build_dataset(dataset, request, can_price):
             return charts, [{'id': 'sales.sku.reconciliation', 'title': 'SKU销售金额（逐单对账）',
                              'missing': ['所选期间有销售订单行，但没有可对账金额']}] + gaps
         return [], [{'id': dataset.source, 'title': dataset.source, 'missing': ['所选期间没有来源记录']}]
+    if source_key == 'purchase-order':
+        # Money columns exist only when purchase_order_sources read them under
+        # the PURCHASE price policy; the builder never derives amounts itself.
+        from .purchase_order_sources import build as build_purchase_orders
+        return build_purchase_orders(dataset, request)
     if dataset.source.startswith('cashflow ·'):
         # finance_sources loads this source only after Java verifies statement amounts.
         from .financial_addons import build as financial_addons
@@ -1156,6 +1179,9 @@ def build(datasets, request, can_price):
             if source_key not in {blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY,
                                   'blacklake-yield'} or not chart.get('aiMetric'):
                 chart['aiMetric'] = chart['id'].split('@')[0]
+                description = NATIVE_METRIC_DESCRIPTIONS.get(chart['aiMetric'])
+                if description:
+                    chart['aiMetric'] += '：' + description
         for gap in gaps:
             gap['id'] = f'{prefix}.{gap["id"]}' if prefix else gap['id']
         candidates.extend(c for c in charts if chart_size(c) <= 100 and len(charts) <= 100
