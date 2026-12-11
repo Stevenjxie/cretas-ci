@@ -5,6 +5,7 @@ import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted, watc
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
+import { useT } from '@/i18n-pilot/useT';
 import { useBusinessMode } from '@/composables/useBusinessMode';
 import { get, post } from '@/api/request';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -43,9 +44,13 @@ const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
+const { t } = useT();
 const { label } = useBusinessMode();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('warehouse'));
+// Creating a draft reads source stock and writes a transfer.
+const canCreateDraft = computed(() => canWrite.value && permissionStore.canRead('inventory')
+  && permissionStore.canWrite('inventory'));
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 const { goCreate } = useCreateAndReturn();
 // Each cached route (including _task copies) owns its form; the global route
@@ -177,6 +182,7 @@ async function retryDraftOptions() {
 
 async function syncRouteWorkspace() {
   if (isCreateWorkspace.value) {
+    if (!canCreateDraft.value) return;
     if (!draftInitialized) {
       initializeCreateForm();
       draftInitialized = true;
@@ -660,7 +666,7 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
           <div class="header-right">
             <el-button data-activity-action="transfer.list.refresh" :icon="Refresh" @click="loadData">刷新</el-button>
             <el-button
-              v-if="canWrite"
+              v-if="canCreateDraft"
               data-activity-action="transfer.create.open"
               type="primary" :icon="Plus"
               @click="openCreateWorkspace"
@@ -746,7 +752,8 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
       </div>
     </el-card>
 
-    <section v-if="isCreateWorkspace" class="create-workspace" aria-labelledby="transfer-create-title">
+    <el-empty v-if="isCreateWorkspace && !canCreateDraft" :description="t('errors.forbidden')" />
+    <section v-else-if="isCreateWorkspace" class="create-workspace" aria-labelledby="transfer-create-title">
       <header class="workspace-header">
         <div class="workspace-heading">
           <el-button data-activity-action="transfer.create.back" :icon="ArrowLeft" text class="back-button" @click="cancelCreate">返回调拨单列表</el-button>

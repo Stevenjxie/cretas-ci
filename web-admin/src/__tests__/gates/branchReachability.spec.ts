@@ -359,6 +359,14 @@ describe('分支可达性（棘轮：空转的权限分支只许变少）', () =
     expect(finding?.values['operator@FACTORY']).toBe('U');
   });
 
+  it('真实用例：库存查询使用服务端下发的库存读权限', () => {
+    const finding = RESULT.findings.find((branch) =>
+      branch.relFile === 'views/warehouse/inventory-query/index.vue'
+      && branch.key === "perm.canRead('inventory')");
+    expect(finding?.verdict).toBe('EFFECTIVE');
+    expect(finding?.detail).toContain('L1/L2 运行时配置');
+  });
+
   it('阴性对照 ④：判不了的必须单列，⛔ 不许折叠成「有效」或「空转」', () => {
     // 模块名是运行时变量 ⇒ 判不出来。它**被记了一条**（因为确实碰了权限成员），
     // 但落在「判不了」，⛔ 不许被当成没事、也⛔ 不许被算进空转预算。
