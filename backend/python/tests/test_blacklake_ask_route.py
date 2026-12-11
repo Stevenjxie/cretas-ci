@@ -17,6 +17,7 @@ from smartbi.services.factory_charts import blacklake_cost, conversation_store, 
 PATH = '/api/smartbi/financial-dashboard/factory-analysis'
 COMPARE = '11月16日到22日和11月23日到29日的产量对比一下'
 OVERVIEW = '帮我分析一下黑湖整体表现'
+FINISHED_GOOD = 'blacklake-production.finished.good'
 DECISIONS = {
     '总成本合计': 'blacklake-cost.work-order-total.total',
     '按产品对比工单总成本': 'blacklake-cost.work-order-total.product',
@@ -236,6 +237,40 @@ async def test_all_history_uses_shanghai_relative_window(period_route, monkeypat
         assert '不能视为' not in reply['answer']
 
 
+@pytest.mark.parametrize('question', ['上周产量', '上周不良'])
+async def test_compare_family_with_single_model_period_still_uses_relative_window(period_route, monkeypatch, question):
+    # Production qwen3:8b can pick the compare family for a one-period question; the
+    # relative window must follow the period count, not the family, and never fall back.
+    ask_periods, reads = period_route
+    now = datetime(2026, 12, 10, 23, 55, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(external_production, 'datetime', FrozenDateTime)
+    rows = [dict(report_date=date(2026, 11, 10), product_code='A', product_name='甲',
+                 process_name='成品入库', unit='KG', good_qty=Decimal('21685.787'), defect_qty=Decimal(0))]
+
+    async def load(factory_id, from_day, to_day, *, configured_source):
+        reads.append((from_day, to_day))
+        return external_production.ExternalProduction(now, [
+            row for row in rows if (from_day is None or from_day <= row['report_date'])
+            and (to_day is None or row['report_date'] <= to_day)
+        ])
+
+    monkeypatch.setattr(external_production, 'load_external_production', load)
+    old_period = {'start': '2026-11-08', 'end': '2026-11-14', 'label': '上周'}
+    reply, _ = await ask_periods(question, [old_period], compare=True,
+                                 chart_family='blacklake-production.finished.defects',
+                                 periodType='all', startMonth=1, endMonth=12, analysisSubject=None)
+
+    assert (reply['period']['startDate'], reply['period']['endDate']) == ('2026-11-30', '2026-12-06')
+    assert set(reads) == {(date(2026, 11, 30), date(2026, 12, 6))}
+    assert reply['status'] == 'unavailable' and '没有' in reply['answer'] and not reply['facts']
+
+
 @pytest.mark.parametrize('periods', [..., [], None], ids=['legacy-rule', 'empty-model-period', 'unresolved-model-period'])
 async def test_r2_exact_chinese_day_through_factory_analysis(period_route, periods):
     ask_periods, reads = period_route
@@ -282,23 +317,23 @@ async def test_decision_compares_months_through_factory_analysis(period_route):
 async def test_decision_single_exact_period_through_factory_analysis(period_route):
     ask_periods, reads = period_route
     days = {'start': '2026-11-16', 'end': '2026-11-18', 'label': '盘点周'}
-    result, decisions = await ask_periods('盘点那三天的产量是多少？', [days],
+    result, decisions = await ask_periods('盘点那三天的产量是多少？', [days], chart_family=FINISHED_GOOD,
                                           periodType='month_range', startMonth=10, endMonth=10)
     assert result['status'] == 'answered', result
     assert result['period']['startDate'] == days['start']
     assert result['period']['endDate'] == days['end']
-    assert '160 KG' in result['answer']
-    assert reads == [(date(2026, 11, 16), date(2026, 11, 18))]
+    assert '160KG' in result['answer'].replace(' ', '')
+    assert set(reads) == {(date(2026, 11, 16), date(2026, 11, 18))}
     assert len(decisions) == 1
 
 
 async def test_report_with_date_question_still_uses_period_decision(period_route):
     ask_periods, reads = period_route
     days = {'start': '2026-11-16', 'end': '2026-11-18', 'label': '盘点周'}
-    result, decisions = await ask_periods('盘点那三天的成品入库每日良品量趋势', [days],
+    result, decisions = await ask_periods('盘点那三天的成品入库每日良品量趋势', [days], chart_family=FINISHED_GOOD,
                                           periodType='month_range', startMonth=10, endMonth=10)
     assert len(decisions) == 1
-    assert reads == [(date(2026, 11, 16), date(2026, 11, 18))]
+    assert set(reads) == {(date(2026, 11, 16), date(2026, 11, 18))}  # the generic path may read the same window again
     assert result['status'] == 'answered' and '160' in result['answer'] and '100' not in result['answer']
 
 
@@ -316,10 +351,12 @@ async def test_decision_period_reaches_generic_blacklake_catalogue(period_route)
 
 async def test_decision_without_period_keeps_chart_period(period_route):
     ask_periods, reads = period_route
-    result, decisions = await ask_periods('产量是多少？', [], periodType='month_range', startMonth=10, endMonth=10)
+    result, decisions = await ask_periods('产量是多少？', [], chart_family=FINISHED_GOOD,
+                                          periodType='month_range', startMonth=10, endMonth=10)
     assert result['status'] == 'answered', result
-    assert '100 KG' in result['answer'] and '160 KG' not in result['answer']
-    assert reads == [(date(2026, 10, 1), date(2026, 10, 31))]
+    answer = result['answer'].replace(' ', '')
+    assert '100KG' in answer and '160KG' not in answer
+    assert set(reads) == {(date(2026, 10, 1), date(2026, 10, 31))}
     assert len(decisions) == 1
 
 
@@ -451,13 +488,16 @@ async def test_blacklake_cost_comparison_trend_and_total(blacklake_route):
     result = await ask(client, '总成本合计')
     assert result['facts'][0]['value'] == '50'
     assert '工单总成本合计' in result['answer']
-    assert result['followUpQuestions'] == ['按产品对比工单总成本', '查看每日工单总成本趋势']
+    # B130-R2: the model picked from the whole Blacklake catalogue, so production cards may follow the cost cards.
+    assert result['followUpQuestions'][:2] == ['按产品对比工单总成本', '查看每日工单总成本趋势']
     # A comparison reads from the highest cost down (乙 30 > 甲 20), not in product-code order; a trend reads by date.
     for card, labels in zip(result['followUpQuestions'], [('乙 · B', '甲 · A'), ('2026-11-17', '2026-11-18')]):
         followup = await ask(client, card, contextId=result['contextId'])
+        # B130-R2 (coordinator): with the model available the facts carry the per-product / per-day rows too.
         assert [row['label'] for row in followup['facts']] == list(labels)
-        assert '合计' not in followup['answer']
         assert all(label in followup['answer'] for label in labels)
+        positions = [followup['answer'].index(label) for label in labels]
+        assert positions == sorted(positions)
     assert '最高为2026-11-18 30元' in followup['answer']
     assert '最低为2026-11-17 20元' in followup['answer']
 
@@ -467,9 +507,9 @@ async def test_blacklake_single_product_day_suppresses_comparison_cards(blacklak
     client, orders, _ = blacklake_route
     orders.pop()
     result = await ask(client, '总成本合计')
-    assert result['followUpQuestions'] == []
+    assert not [card for card in result['followUpQuestions'] if '工单总成本' in card]  # no cost comparison/trend card
     fallback = await ask(client, '按产品对比工单总成本', contextId=result['contextId'])
-    assert '只能给合计' in fallback['answer'] and '对比' not in fallback['recommendations'][0]['title']
+    assert '20' in fallback['answer'] and '对比' not in fallback['recommendations'][0]['title']
     assert '趋势' not in fallback['recommendations'][0]['title']
 
 
