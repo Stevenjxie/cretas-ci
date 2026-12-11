@@ -132,12 +132,12 @@ class FactoryTimezoneTodayContractTest {
     }
 
     @Test
-    void salesOrderCalendarRangeUsesTheFactoryCalendarMonth() throws Exception {
-        for (var sample : List.of(new String[]{"America/Los_Angeles", "2026-12-01", "2026-12-31"},
-                new String[]{"Asia/Shanghai", "2027-01-01", "2027-01-31"})) {
+    void salesOrderCalendarRangeInfersTheYearFromTheFactoryToday() throws Exception {
+        for (var sample : List.of(new String[]{"America/Los_Angeles", "2026-01-01", "2026-01-03"},
+                new String[]{"Asia/Shanghai", "2027-01-01", "2027-01-03"})) {
             var h = harnessIn(sample[0]);
             ToolExecutor tool = readTool("order_list", schemaWith(null, "startDate", "endDate"));
-            post(h, tool, "ORDER_LIST", "查询本月期间的订单");
+            post(h, tool, "ORDER_LIST", "查询1月1日到1月3日的订单");
             JsonNode args = executedArguments(tool);
             assertThat(args.path("startDate").asText()).as(sample[0] + " " + args).isEqualTo(sample[1]);
             assertThat(args.path("endDate").asText()).as(sample[0] + " " + args).isEqualTo(sample[2]);
