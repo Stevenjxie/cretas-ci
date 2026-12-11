@@ -5,6 +5,7 @@ import { i18n } from '@/i18n';
 import { getVisiblePageCodes } from '../../composables/useTemplateMap';
 
 const getAnalysisResults = vi.fn();
+const { setOption } = vi.hoisted(() => ({ setOption: vi.fn() }));
 vi.mock('@/api/smartbi/analysisResults', () => ({
   getAnalysisResults: (...a: unknown[]) => getAnalysisResults(...a),
 }));
@@ -19,7 +20,7 @@ import TemplateGrid from '../TemplateGrid.vue';
 import TemplateCard from '../TemplateCard.vue';
 
 vi.mock('echarts', () => ({
-  init: () => ({ setOption: vi.fn(), dispose: vi.fn() }),
+  init: () => ({ setOption, dispose: vi.fn() }),
 }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true }) }));
 
@@ -112,4 +113,39 @@ describe('TemplateGrid 真实组件按业务域过滤', () => {
       w.unmount();
     },
   );
+
+  it('shows the empty state for insight-only old caches and retains a measured zero', async () => {
+    const item = { uploadId: 1, templateCode: 'top_n_by_dim', domain: 'FACTORY', analysisType: 'materialized',
+      analysisResult: { data: { measure: '用量（g）' } }, chartConfigs: [], kpiValues: {},
+      insights: ['预计增长 5-10%'], createdAt: null, uploadLabel: null, uploadCreatedAt: null };
+    const w = mount(TemplateCard, { props: { item, code: 'top_n_by_dim', status: 'loaded', factsOnly: true } });
+    try {
+      expect(w.get('.tpl-empty').text()).toBe('暂无数据');
+      expect(w.text()).not.toContain('0 g');
+      expect(w.text()).not.toContain('5-10%');
+      await w.setProps({ item: { ...item, kpiValues: { topLabel: 'Sample', topValue: 0 } } });
+      expect(w.get('.tpl-insight').text()).toContain('0 g');
+      expect(w.find('.tpl-empty').exists()).toBe(false);
+    } finally {
+      w.unmount();
+    }
+  });
+
+  it('keeps full trend labels and displays a repeated insight once', async () => {
+    const period = '2026-12-01';
+    const item = { uploadId: 1, templateCode: 'monthly_trend', domain: 'FACTORY', analysisType: 'materialized',
+      analysisResult: {}, chartConfigs: [{ xAxis: { type: 'category', data: [period] }, series: [{ data: [1420] }] }],
+      kpiValues: {}, insights: ['1420 袋', '1420 袋'], createdAt: null, uploadLabel: null, uploadCreatedAt: null };
+    setOption.mockClear();
+    const w = mount(TemplateCard, { props: { item, code: 'monthly_trend', status: 'loaded' }, attachTo: document.body });
+    try {
+      await flushPromises();
+      expect(w.get('.tpl-insight-text').text()).toBe('1420 袋');
+      const option = setOption.mock.lastCall?.[0];
+      expect(option?.xAxis.data).toEqual([period]);
+      expect(option.xAxis.axisLabel.formatter?.(period) ?? period).toBe(period);
+    } finally {
+      w.unmount();
+    }
+  });
 });
