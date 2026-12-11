@@ -393,16 +393,19 @@ class MultiReadAnswerEntryContractTest {
     void bothEntriesRecognizeInsideTheMultiReadScope(String endpoint) throws Exception {
         recognition = multiRead(report, count);
         httpTurn(endpoint, "factory_super_admin", null);
-        assertThat(scopeAtRecognition).isNotEmpty().containsOnly(true);
+        assertThat(scopeAtRecognition).as("本轮输出: %s", lastTurn).isNotEmpty().containsOnly(true);
         assertThat(MultiReadRecognitionScope.active()).isFalse();
     }
+
+    /** 最近一轮的原始输出, 只用于断言失败时说明这一轮停在了哪一步。 */
+    private String lastTurn = "";
 
     private void assertRecognitionWasAsked() {
         long calls = org.mockito.Mockito.mockingDetails(aiIntentService).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("recognizeIntentWithConfidence")
                         && TURN.equals(i.getArgument(0)))
                 .count();
-        assertThat(calls).as("Python 识别被调用次数").isGreaterThanOrEqualTo(1);
+        assertThat(calls).as("Python 识别被调用次数; 本轮输出: %s", lastTurn).isGreaterThanOrEqualTo(1);
     }
 
     private IntentMatchResult multiRead(AIIntentConfig first, AIIntentConfig second) {
@@ -475,11 +478,13 @@ class MultiReadAnswerEntryContractTest {
         }
         MvcResult result = mvc.perform(request).andExpect(status().isOk()).andReturn();
         if (!endpoint.endsWith("/stream")) {
+            lastTurn = result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
             return json.readTree(result.getResponse().getContentAsByteArray()).path("data");
         }
         result.getAsyncResult(10_000);
         String stream = mvc.perform(asyncDispatch(result)).andExpect(status().isOk()).andReturn()
                 .getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        lastTurn = stream;
         List<String> lines = stream.lines().toList();
         int event = lines.indexOf("event:result");
         assertThat(event).as(stream).isGreaterThanOrEqualTo(0);

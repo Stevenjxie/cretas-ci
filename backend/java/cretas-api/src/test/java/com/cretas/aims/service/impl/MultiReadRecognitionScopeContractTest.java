@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -90,10 +91,11 @@ class MultiReadRecognitionScopeContractTest {
     }
 
     private void answer(IntentMatchResult result) {
-        when(python.match(any())).thenAnswer(inv -> {
+        // doAnswer: 第二次换桩时 when(python.match(..)) 会先调用上一个桩 (参数为 null)
+        doAnswer(inv -> {
             sent.add(inv.getArgument(0));
             return result.toBuilder().userInput(((PythonIntentMatchRequest) inv.getArgument(0)).getQuery()).build();
-        });
+        }).when(python).match(any());
     }
 
     private static AIIntentConfig config(String code) {
