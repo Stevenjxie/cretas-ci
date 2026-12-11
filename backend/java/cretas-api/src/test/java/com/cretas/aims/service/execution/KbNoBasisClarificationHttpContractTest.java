@@ -56,12 +56,44 @@ class KbNoBasisClarificationHttpContractTest {
         assertThat(turn.response.path("status").asText()).isEqualTo("NEED_CLARIFICATION");
         assertThat(turn.response.path("intentRecognized").asBoolean(true)).isFalse();
         assertThat(turn.response.path("kbOutcome").asText()).isEqualTo("cannot_confirm");
-        assertThat(turn.response.path("message").asText()).isEqualTo(SseStreamingService.KB_NO_BASIS_MESSAGE)
+        assertThat(turn.response.path("message").asText()).isEqualTo(SseStreamingService.kbNoBasisMessage())
                 .doesNotContain(turn.candidateName);
-        assertThat(turn.response.path("formattedText").asText()).isEqualTo(SseStreamingService.KB_NO_BASIS_MESSAGE);
+        assertThat(turn.response.path("formattedText").asText()).isEqualTo(SseStreamingService.kbNoBasisMessage());
         assertThat(turn.selectIntentNames).isEmpty();
         assertThat(turn.output).doesNotContain("SELECT_INTENT", "kb-answer");
     }
+
+    /** 中文原文钉死 (改成按语言取词条后不得漂), 英/意不出中文: 回答跟请求语言, 终态结构不变。 */
+    @org.junit.jupiter.api.Test
+    void noBasisTextIsPinnedInChineseAndFreeOfChineseInEnglishAndItalian() {
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("zh-CN")) {
+            assertThat(SseStreamingService.kbNoBasisMessage())
+                    .isEqualTo("知识库中没有找到这个问题的确切依据，无法确认。请核对名称或编号后重新提问，或查阅官方原文。");
+        }
+        for (String language : List.of("en-US", "it-IT")) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
+                assertThat(SseStreamingService.kbNoBasisMessage()).as(language)
+                        .isNotBlank().doesNotContainPattern("\p{IsHan}");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void italianRequestGetsTheNoBasisAnswerInItalianOnBothEntries(boolean stream) throws Exception {
+        turnLanguage = "it-IT";
+        Turn turn = run(stream, true, "insufficient", true);
+        assertThat(turn.response.path("kbOutcome").asText()).isEqualTo("cannot_confirm");
+        String expected;
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
+            expected = SseStreamingService.kbNoBasisMessage();
+        }
+        assertThat(turn.response.path("message").asText()).isEqualTo(expected).doesNotContainPattern("\p{IsHan}");
+        assertThat(turn.response.path("formattedText").asText()).isEqualTo(expected);
+        assertThat(turn.selectIntentNames).isEmpty();
+    }
+
+    private String turnLanguage;
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -180,12 +212,18 @@ class KbNoBasisClarificationHttpContractTest {
             body.put("userInput", INPUT);
             body.put("mode", "READ");
             body.put("sessionId", java.util.UUID.randomUUID().toString());
-            var result = mvc.perform(post("/api/mobile/" + FACTORY + "/ai-intents/execute" + (stream ? "/stream" : ""))
+            var localeScope = turnLanguage == null ? null : com.cretas.aims.i18n.RequestLocaleContext.bind(turnLanguage);
+            org.springframework.test.web.servlet.MvcResult result;
+            try {
+            result = mvc.perform(post("/api/mobile/" + FACTORY + "/ai-intents/execute" + (stream ? "/stream" : ""))
                             .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                             .header("Authorization", "Bearer test").contentType("application/json")
                             .content(mapper.writeValueAsString(body)))
                     .andReturn();
             if (stream) result = mvc.perform(asyncDispatch(result)).andReturn();
+            } finally {
+                if (localeScope != null) localeScope.close();
+            }
             assertThat(result.getResponse().getStatus()).isEqualTo(200);
             String output = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
             JsonNode response;
