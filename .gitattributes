@@ -57,3 +57,6 @@ backend/java/cretas-api/src/main/java/com/cretas/aims/controller/finance/Invoice
 backend/java/cretas-api/src/main/java/com/cretas/aims/controller/finance/PaymentRecordController.java whitespace=trailing-space,cr-at-eol
 web-admin/src/views/finance/ar-ap/index.vue whitespace=trailing-space,cr-at-eol
 backend/java/cretas-api/src/main/java/com/cretas/aims/service/impl/LabelServiceImpl.java whitespace=trailing-space,cr-at-eol
+
+# B672: BatchRelationController still stores a CRLF blob; same rule as above.
+backend/java/cretas-api/src/main/java/com/cretas/aims/controller/BatchRelationController.java whitespace=trailing-space,cr-at-eol
