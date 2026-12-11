@@ -25,6 +25,7 @@ const props = withDefaults(defineProps<{
   disabled?: boolean;
   usageScope?: string;
   showSymbol?: boolean;
+  appendTo?: HTMLElement;
   options?: SystemUnit[] | null;
 }>(), {
   modelValue: '',
@@ -201,6 +202,7 @@ onMounted((): void => { void loadUnits(); });
       :clearable="clearable"
       :disabled="disabled"
       :loading="loading"
+      :append-to="appendTo"
       filterable
       :filter-method="filterUnits"
       style="width: 100%"

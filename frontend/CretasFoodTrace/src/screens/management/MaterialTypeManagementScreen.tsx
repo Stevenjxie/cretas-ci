@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, StyleSheet, ScrollView, Alert } from 'react-native';
 import {
   Text,
@@ -19,6 +19,8 @@ import {
 } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { useTranslation as useT } from 'react-i18next';
+import { appAlert } from '../../components/ui/AppDialog';
 import { materialTypeApiClient, MaterialType, CreateMaterialTypeRequest, UpdateMaterialTypeRequest, MaterialCodeSegmentNode } from '../../services/api/materialTypeApiClient';
 import { materialSpecApiClient, DEFAULT_SPEC_CONFIG, SpecConfig } from '../../services/api/materialSpecApiClient';
 import { dictionaryApiClient, DictionaryItem, UnitItem } from '../../services/api/dictionaryApiClient';
@@ -45,6 +47,7 @@ const materialTypeLogger = logger.createContextLogger('MaterialTypeManagement');
  */
 export default function MaterialTypeManagementScreen() {
   const navigation = useNavigation();
+  const { t } = useT('management');
   const { user } = useAuthStore();
   const factoryId = getFactoryId(user);
 
@@ -98,11 +101,29 @@ export default function MaterialTypeManagementScreen() {
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
   const [unitOptions, setUnitOptions] = useState<string[]>([]);
   const [storageTypeOptions, setStorageTypeOptions] = useState<string[]>([]);
-  const [dictsLoaded, setDictsLoaded] = useState(false);
 
   // DynamicForm 状态 — Canvas 可改字段顺序/隐藏/新增自定义字段
   const formRef = useRef<DynamicFormRef>(null);
   const [dynamicSchema, setDynamicSchema] = useState<FormSchema>(rawMaterialTypeSchema);
+  const materialFormSchema = useMemo<FormSchema>(() => {
+    const unitField = dynamicSchema.properties?.unit;
+    if (!unitField) return dynamicSchema;
+    const unitPrompt = t('materialTypeManagement.messages.unitRequired');
+    return {
+      ...dynamicSchema,
+      properties: {
+        ...dynamicSchema.properties,
+        unit: {
+          ...unitField,
+          default: undefined,
+          required: true,
+          title: t('materialTypeManagement.form.unit'),
+          'x-component-props': { ...unitField['x-component-props'], placeholder: unitPrompt },
+          'x-validator': [{ required: true, message: unitPrompt }],
+        },
+      },
+    };
+  }, [dynamicSchema, t]);
   const [schemaReady, setSchemaReady] = useState(false);
 
   // 编辑模式下若历史值不在字典中, 临时合入下拉, 避免值丢失
@@ -118,7 +139,7 @@ export default function MaterialTypeManagementScreen() {
     code: '', // 将由后端自动生成
     name: '',
     category: '',
-    unit: 'kg',
+    unit: '',
     shelfLifeDays: 0,
     storageType: '新鲜',
     notes: '',
@@ -159,7 +180,6 @@ export default function MaterialTypeManagementScreen() {
       });
       setDynamicSchema(schemaWithEnums);
       setSchemaReady(true);
-      setDictsLoaded(true);
 
       materialTypeLogger.info('字典 + Canvas schema 加载成功', {
         categories: categoryLabels.length,
@@ -172,7 +192,6 @@ export default function MaterialTypeManagementScreen() {
       materialTypeLogger.warn('字典/Schema 加载失败, 退回默认 schema', error);
       setDynamicSchema(rawMaterialTypeSchema);
       setSchemaReady(true);
-      setDictsLoaded(true);
     }
   };
 
@@ -262,7 +281,7 @@ export default function MaterialTypeManagementScreen() {
       code: '', // 自动生成，不需要用户输入
       name: '',
       category: '', // 用户从字典下拉选择
-      unit: 'kg',
+      unit: '',
       shelfLifeDays: 7, // 默认保质期7天
       storageType: storageTypeOptions[0] || '新鲜',
       notes: '',
@@ -275,25 +294,6 @@ export default function MaterialTypeManagementScreen() {
     setSegmentL3('');
     setModalVisible(true);
   };
-
-  // 智能默认单位: 新建模式下, name 或 category 变化时查询相似原料的单位
-  // 用 ref 避免 dictionary 加载完成前误触发, 加 400ms debounce
-  useEffect(() => {
-    if (!modalVisible || editingItem) return;
-    const name = formData.name?.trim();
-    if (!name || name.length < 2) return;
-
-    const handle = setTimeout(async () => {
-      const suggested = await dictionaryApiClient.suggestUnit(name, formData.category, factoryId);
-      if (suggested) {
-        setFormData((prev) => ({ ...prev, unit: suggested }));
-        // 同步到 DynamicForm
-        formRef.current?.setFieldValue('unit', suggested);
-        materialTypeLogger.debug('智能填充单位', { name, category: formData.category, unit: suggested });
-      }
-    }, 400);
-    return () => clearTimeout(handle);
-  }, [formData.name, formData.category, modalVisible, editingItem, factoryId]);
 
   // Modal 打开时同步 formData 到 DynamicForm (覆盖 useMemo 锁定的 initialValues)
   useEffect(() => {
@@ -370,9 +370,16 @@ export default function MaterialTypeManagementScreen() {
   };
 
   const handleSave = async () => {
+    const unit = formData.unit?.trim();
+    if (!unit) {
+      appAlert(t('common:hint'), t('materialTypeManagement.messages.unitRequired'), [
+        { text: t('common:buttons.ok') },
+      ]);
+      return;
+    }
     // 验证必填项（编码不需要验证，由后端自动生成）
-    if (!formData.name || !formData.category || !formData.unit || !formData.storageType) {
-      Alert.alert('提示', '原料名称、类别、单位和储存类型不能为空');
+    if (!formData.name || !formData.category || !formData.storageType) {
+      Alert.alert(t('common:hint'), t('materialTypeManagement.messages.requiredFields'));
       return;
     }
     const needsSegmentRepair = !editingItem || !/^\d{16}$/.test(editingItem.code || '');
@@ -405,6 +412,7 @@ export default function MaterialTypeManagementScreen() {
         const { code: _immutableCode, ...editableFields } = formData;
         const updateRequest: UpdateMaterialTypeRequest = {
           ...editableFields,
+          unit,
           segmentCode: needsSegmentRepair ? segmentL3 : undefined,
         };
         await materialTypeApiClient.updateMaterialType(
@@ -418,7 +426,7 @@ export default function MaterialTypeManagementScreen() {
         // 创建 - 移除code字段，让后端自动生成
         const { code, ...dataWithoutCode } = formData;
         const created = await materialTypeApiClient.createMaterialType(
-          { ...dataWithoutCode, segmentCode: segmentL3 } as CreateMaterialTypeRequest,
+          { ...dataWithoutCode, unit, segmentCode: segmentL3 } as CreateMaterialTypeRequest,
           factoryId
         );
         materialId = created.id;
@@ -428,7 +436,7 @@ export default function MaterialTypeManagementScreen() {
       // 包装层级 upsert: 任一二级或三级配齐就保存; 否则不动 (编辑模式保留旧值)
       if (hasL2Unit || hasL3Unit) {
         await materialPackagingApiClient.upsert(materialId, {
-          level1Unit: formData.unit!,
+          level1Unit: unit,
           level1PerLevel2: hasL2Unit ? Number(packaging.level1PerLevel2) : null,
           level2Unit: hasL2Unit ? packaging.level2Unit.trim() : null,
           level2PerLevel3: hasL3Unit ? Number(packaging.level2PerLevel3) : null,
@@ -712,7 +720,7 @@ export default function MaterialTypeManagementScreen() {
             {schemaReady ? (
               <DynamicForm
                 ref={formRef}
-                schema={dynamicSchema}
+                schema={materialFormSchema}
                 initialValues={formData}
                 showSubmitButton={false}
                 scrollable={false}

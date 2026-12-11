@@ -374,7 +374,8 @@
       "ambient": "Temperatura ambiente"
     },
     "messages": {
-      "requiredFields": "Inserire nome, categoria, unità e tipo di conservazione della materia prima",
+      "requiredFields": "Inserire nome, categoria e tipo di conservazione della materia prima",
+      "unitRequired": "Selezionare un’unità di misura",
       "updateSuccess": "Tipo di materia prima aggiornato",
       "createSuccess": "Tipo di materia prima creato",
       "deleteConfirm": "Eliminare il tipo di materia prima «{{name}}»? L’operazione è irreversibile.",

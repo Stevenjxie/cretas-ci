@@ -370,7 +370,8 @@
       "ambient": "Ambient"
     },
     "messages": {
-      "requiredFields": "Material name, category, unit and storage type are required",
+      "requiredFields": "Material name, category and storage type are required",
+      "unitRequired": "Select a unit of measure",
       "updateSuccess": "Material type updated successfully",
       "createSuccess": "Material type created successfully",
       "deleteConfirm": "Are you sure you want to delete material type \"{{name}}\"? This action cannot be undone.",

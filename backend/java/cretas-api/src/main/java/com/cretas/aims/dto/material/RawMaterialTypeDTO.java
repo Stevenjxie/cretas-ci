@@ -4,6 +4,7 @@ import com.cretas.aims.entity.enums.TaxRate;
 import com.cretas.aims.entity.enums.TaxTreatment;
 import com.cretas.aims.security.PriceSensitive;
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -61,6 +62,18 @@ public class RawMaterialTypeDTO {
     private Boolean selfSupplied;
 
     private String unit;
+
+    @JsonIgnore
+    private boolean unitPresent;
+
+    public void setUnit(String unit) {
+        this.unit = unit;
+        this.unitPresent = true;
+    }
+
+    public boolean hasUnit() {
+        return unitPresent || unit != null;
+    }
 
     /**
      * Optional untaxed purchase reference price maintained on material master data.

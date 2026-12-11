@@ -270,7 +270,7 @@ const form = ref({
   // 缺陷 47 (owner 2026-09-02 裁定「它没有所谓的库存一说」): 冰水/水/蒸汽/现场自制高汤等
   // 现场取用、不走采购入库的物料。挂在物料类型本身, 领料单/报工据此跳过库存查找与拦截。
   selfSupplied: false,
-  unit: 'kg',
+  unit: '',
   storageType: '',
   shelfLifeDays: null as number | null,
   notes: '',
@@ -284,6 +284,7 @@ const form = ref({
   // #759: 包材每产品单位用量 (选填, 仅 PACKAGING 有意义)
   packQtyPerProduct: null as number | null,
 });
+const unitSelectAnchor = ref<HTMLElement | null>(null);
 
 function isPackagingCategory(category: string | null | undefined): boolean {
   return bigCategoryOf(String(category || '')) === '包材';
@@ -866,7 +867,10 @@ function resetManuallyEditedFlags() {
 function clearCascadeFields() {
   cascadeWriting.value = true;
   try {
-    if (!unitManuallyEdited.value) form.value.unit = 'kg';
+    if (!unitManuallyEdited.value) {
+      form.value.unit = '';
+      unitSuggestionHint.value = '';
+    }
     if (!categoryManuallyEdited.value) form.value.category = '';
     if (!storageTypeManuallyEdited.value) form.value.storageType = storageTypeChoices()[0]?.value || '';
     if (!shelfLifeManuallyEdited.value) form.value.shelfLifeDays = null;
@@ -1019,7 +1023,7 @@ function openCreate() {
     category: '',
     isByproduct: false,
     selfSupplied: false,
-    unit: 'kg',
+    unit: '',
     storageType: storageTypeChoices()[0]?.value || '',
     shelfLifeDays: null,
     notes: '',
@@ -1078,7 +1082,7 @@ async function openEdit(row: TableRow) {
     isByproduct: row.isByproduct === true || row.isByproduct === 'true',
     // 缺陷 47: 与副产同一条纪律 —— 漏了这行, 编辑一次就把「自备料」标记悄悄抹掉
     selfSupplied: row.selfSupplied === true || row.selfSupplied === 'true',
-    unit: String(row.unit || 'kg'),
+    unit: String(row.unit ?? ''),
     storageType: String(row.storageType || ''),
     shelfLifeDays: row.shelfLifeDays as number | null ?? null,
     notes: String(row.notes || ''),
@@ -1164,7 +1168,8 @@ const showSegmentEditor = computed(() => hasSegmentDictionary.value);
 async function handleSave() {
   if (!form.value.name) return ElMessage.warning(t('warehouse.material_types_list.message_ec004968c37b'));
   if (!form.value.category) return ElMessage.warning(t('warehouse.material_types_list.message_64a754862807'));
-  if (!form.value.unit) return ElMessage.warning(t('warehouse.material_types_list.message_164cb209d751'));
+  const unit = form.value.unit?.trim();
+  if (!unit) return ElMessage.warning(t('warehouse.material_types_list.message_164cb209d751'));
   if (!isPackagingMaterial.value && !form.value.storageType) return ElMessage.warning(t('warehouse.material_types_list.message_38115dfa60c6'));
   if (canViewPrice.value) {
     if (form.value.taxTreatment === 'TAXABLE' && !form.value.taxRate) return ElMessage.warning(t('warehouse.material_types_list.message_dda4ec5efe8b'));
@@ -1229,7 +1234,7 @@ async function handleSave() {
       id: rule.id,
       name: index === 0 ? '默认包装' : `包装规格 ${index + 1}`,
       packageUnit: rule.packageUnit.trim(),
-      baseUnit: form.value.unit,
+      baseUnit: unit,
       conversionFactor: Number(rule.conversionFactor),
       defaultSpec: index === 0,
       active: true,
@@ -1242,7 +1247,7 @@ async function handleSave() {
   if (repeatedUnits) return ElMessage.warning(t('warehouse.material_types_list.message_3ba07ac3ad28'));
   // 用 sameUnit 而不是字面比较: `kg` 与 `公斤`、`pcs` 与 `件` 是同一个单位的两种写法,
   // 字面比较放得过去, 存进去就是一条恒等换算(1公斤=1kg), 与不填没区别却更容易误导。
-  if (submittedPackagingRules.some(rule => sameUnit(rule.packageUnit, form.value.unit))) {
+  if (submittedPackagingRules.some(rule => sameUnit(rule.packageUnit, unit))) {
     return ElMessage.warning(t('warehouse.material_types_list.message_dbd26d87cc24'));
   }
 
@@ -1251,7 +1256,7 @@ async function handleSave() {
     let materialId: string;
     // 关弹窗会重置 editingId, 而下面的提示文案要在关窗之后才拼 —— 先把它记下来。
     const editingWas = Boolean(editingId.value);
-    const materialPayload: Record<string, unknown> = { ...form.value };
+    const materialPayload: Record<string, unknown> = { ...form.value, unit };
     // 编辑态料号不可修改；新建态必须把建议值或用户修改值原样提交。
     if (editingId.value) {
       delete materialPayload.code;
@@ -1305,7 +1310,7 @@ async function handleSave() {
     if (submittedPackagingRules.length) {
       try {
         await put(`/${factoryId.value}/material-packaging/by-material/${materialId}`, {
-          level1Unit: form.value.unit,
+          level1Unit: unit,
           packagingSpecs: submittedPackagingRules,
         });
       } catch (e) {
@@ -1845,16 +1850,19 @@ function handleSizeChange(size: number) {
 
         <!-- 单位统一入口：搜索不到时可现场创建，重复时直接选择已有单位 -->
         <CompatFormItem :label="t('warehouse.material_types_list.label_47908dee54bd')" required>
-          <UnitSelect
-            v-model="form.unit"
-            :factory-id="factoryId"
-            usage-scope="INVENTORY_QUANTITY"
-            :show-symbol="false"
-            :placeholder="t('warehouse.material_types_list.placeholder_e31adb8a5466')"
-            :clearable="false"
-            @change="handleUnitUserChange"
-          />
-          <div class="field-hint">{{ t('warehouse.material_types_list.text_aaee3b64369a') }}</div>
+          <div ref="unitSelectAnchor">
+            <UnitSelect
+              v-model="form.unit"
+              :factory-id="factoryId"
+              :append-to="unitSelectAnchor?.closest<HTMLElement>('[role=dialog]') ?? undefined"
+              usage-scope="INVENTORY_QUANTITY"
+              :show-symbol="false"
+              :placeholder="t('warehouse.material_types_list.placeholder_e31adb8a5466')"
+              :clearable="false"
+              @change="handleUnitUserChange"
+            />
+          </div>
+          <div class="field-hint">{{ t('warehouse.material_types_list.text_4afe80be8808') }}</div>
           <div v-if="unitSuggestionHint && !unitManuallyEdited && !editingId" class="field-hint field-hint--matched">
             {{ unitSuggestionHint }}
           </div>
