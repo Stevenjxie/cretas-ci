@@ -25,6 +25,7 @@ import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.TokenBlacklistService;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.service.smartbi.impl.SmartBIServiceImpl;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -186,12 +187,14 @@ class PlatformCustomerDashboardGoldContractTest {
         var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
         var unpricedFactory = factoryToken("dispatcher", false);
         assertAmounts(readDashboard(PERIOD_EXECUTIVE, unpricedFactory), false);
-        assertThat(cacheRows).containsOnlyKeys("dashboard:year:price-hidden:gold-primary");
+        String lang = RequestLocaleContext.currentLanguage();
+        String maskedKey = "dashboard:year:price-hidden:gold-primary:" + lang;
+        String platformKey = "dashboard:year:platform:super_admin:gold-amounts:gold-primary:" + lang;
+        assertThat(cacheRows).containsOnlyKeys(maskedKey);
         assertAmounts(readDashboard(PERIOD_EXECUTIVE, token), true);
-        assertThat(cacheRows).containsOnlyKeys(
-                "dashboard:year:platform:super_admin:gold-amounts:gold-primary",
-                "dashboard:year:price-hidden:gold-primary");
-        var cached = cacheRows.get("dashboard:year:platform:super_admin:gold-amounts:gold-primary");
+        assertThat(cacheRows).containsOnlyKeys(platformKey, maskedKey);
+        assertThat(platformKey).isNotEqualTo(maskedKey);
+        var cached = cacheRows.get(platformKey);
         JsonNode beforeMask = mapper.readTree(cached.getKpiData());
         assertChartAmounts(beforeMask, "sales_trend", "16.25", "27.50");
         assertChartAmounts(beforeMask, "category_distribution", "12.75", "9.50");
@@ -201,6 +204,23 @@ class PlatformCustomerDashboardGoldContractTest {
         assertThat(readDashboard(YEAR, unpricedFactory).at("/charts/sales_trend").isMissingNode()).isTrue();
         assertThat(readDashboard(YEAR, token).path("charts")).isEqualTo(platform.path("charts"));
         assertAmounts(readDashboard(PERIOD_EXECUTIVE, token), true);
+    }
+
+    @Test
+    void dashboardCacheKeysAreSeparatedPerLanguageWithoutChangingThePriceSegment() throws Exception {
+        var unpricedFactory = factoryToken("dispatcher", false);
+        try (var ignored = RequestLocaleContext.bind("zh-CN")) {
+            assertAmounts(readDashboard(PERIOD_EXECUTIVE, unpricedFactory), false);
+        }
+        var zhKeys = new java.util.TreeSet<>(cacheRows.keySet());
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            assertAmounts(readDashboard(PERIOD_EXECUTIVE, unpricedFactory), false);
+        }
+        assertThat(zhKeys).containsExactly("dashboard:year:price-hidden:gold-primary:zh-CN");
+        // Same data, other language: a separate row, so Italian never reads Chinese insight text from cache.
+        assertThat(cacheRows).containsOnlyKeys(
+                "dashboard:year:price-hidden:gold-primary:zh-CN",
+                "dashboard:year:price-hidden:gold-primary:it-IT");
     }
 
     @Test
