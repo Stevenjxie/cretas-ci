@@ -271,7 +271,7 @@ public class FactoryLanguageConfigService {
     }
 
     private static BusinessException invalidToken() {
-        return INVALID_TOKEN.error(409, "INVALID_CONFIG_CONFIRMATION").withHint(REPREVIEW.text());
+        return CONFIRMATION_INVALID_MESSAGE.error(409, "INVALID_CONFIG_CONFIRMATION").withHint(REPREVIEW.text());
     }
 
     public record Option(String code, String label) {}

@@ -1,6 +1,7 @@
 package com.cretas.aims.scheduler;
 
 import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.RecipientLocale;
 import com.cretas.aims.entity.Reminder;
 import com.cretas.aims.entity.enums.ReminderStatus;
 import com.cretas.aims.entity.enums.ReminderType;
@@ -60,10 +61,13 @@ public class ReminderScanService {
 
         // 2. Per-factory 扫描未结清订单.
         List<String> factoryIds = salesOrderRepository.findDistinctFactoryIds();
-        int created = 0;
-        for (String factoryId : factoryIds) {
-            created += scanFactory(factoryId, today);
-        }
+        int created = RecipientLocale.inReadBatch(() -> {
+            int total = 0;
+            for (String factoryId : factoryIds) {
+                total += scanFactory(factoryId, today);
+            }
+            return total;
+        });
         log.info("[S-REMIND scan] created {} new PAYMENT_DUE reminders across {} factories",
                 created, factoryIds.size());
     }
@@ -77,13 +81,15 @@ public class ReminderScanService {
         List<SalesOrder> candidates = salesOrderRepository.findUnpaidForReminderScan(
                 factoryId, windowStart, windowEnd);
 
-        int created = 0;
-        for (SalesOrder so : candidates) {
-            if (createReminderIfAbsent(so)) {
-                created++;
+        return RecipientLocale.inReadBatch(() -> {
+            int created = 0;
+            for (SalesOrder so : candidates) {
+                if (createReminderIfAbsent(so)) {
+                    created++;
+                }
             }
-        }
-        return created;
+            return created;
+        });
     }
 
     /** 幂等: 同 source 已有未 DISMISSED 提醒则跳过. 返回 true 表示本次新建. */

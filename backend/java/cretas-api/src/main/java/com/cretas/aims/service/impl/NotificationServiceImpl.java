@@ -311,7 +311,17 @@ public class NotificationServiceImpl implements NotificationService {
     @Transactional
     public void notifyScheduleDelayed(String factoryId, String scheduleId, String delayReason, double efficiency) {
         NotificationText text = NotificationText.of("schedule.delayed",
-                scheduleId, delayReason, String.format(Locale.ROOT, "%.1f", efficiency * 100));
+                scheduleId, delayReason, new OutputMessages.StructuredArgument() {
+                    @Override
+                    public String apply(String language) {
+                        return String.format(Locale.forLanguageTag(language), "%.1f", efficiency * 100);
+                    }
+
+                    @Override
+                    public String fallback() {
+                        return String.format(Locale.ROOT, "%.1f", efficiency * 100);
+                    }
+                });
 
         // 默认调度员、厂长和车间主任, 工厂可配置
         sendByPolicy(factoryId, ThresholdKeys.PRODUCTION_NOTIFY_SCHEDULE_DELAYED,
