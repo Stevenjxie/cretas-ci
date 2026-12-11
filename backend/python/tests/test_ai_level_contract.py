@@ -484,7 +484,7 @@ async def test_financial_chart_registered_partitions_and_legacy_fallback(monkeyp
     monkeypatch.setattr(factory_secrecy, "_read", AsyncMock(return_value={}))
     monkeypatch.setattr(financial_dashboard, "can_view_insight_prices", AsyncMock(return_value=True))
 
-    async def analyze(_):
+    async def analyze(_, _locale):
         evidence = level_evidence()
         return {"success": True, "analysis": evidence["actualLevel"] if evidence else "legacy"}
 
@@ -494,9 +494,9 @@ async def test_financial_chart_registered_partitions_and_legacy_fallback(monkeyp
     app.include_router(financial_dashboard.router, prefix="/api/smartbi/financial-dashboard")
     body = {"chart_type": "bar", "analysis_context": "同一张图", "chart_result": {"values": [1, 2]}}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://app") as client:
-        async def ask(level):
+        async def ask(level, locale="zh-CN"):
             response = await client.post("/api/smartbi/financial-dashboard/analyze", json=body,
-                                         headers=auth_headers(**{"X-AI-Level": level}))
+                                         headers=auth_headers(**{"X-AI-Level": level, "Accept-Language": locale}))
             assert response.status_code == 200
             return response.json()
 
@@ -506,10 +506,12 @@ async def test_financial_chart_registered_partitions_and_legacy_fallback(monkeyp
         assert (await ask("basic"))["analysis"] == "basic"
         assert (await ask("standard"))["analysis"] == "standard"
         assert (await ask("basic"))["cacheHit"] is True
+        assert (await ask("standard", "it-IT"))["cacheHit"] is False
+        assert (await ask("standard", "it-IT"))["cacheHit"] is True
         loader.side_effect = ConnectionError()
         recovered = await ask("standard")
         assert recovered["analysis"] == "legacy" and recovered["cacheHit"] is True
-        assert generator.await_count == 3
+        assert generator.await_count == 4
 
 
 @pytest.mark.asyncio

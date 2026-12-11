@@ -1,6 +1,6 @@
 """Financial Dashboard API — Chart generation, batch, analysis, PPT/PDF/Excel export."""
 import logging
-from common.ai_output_language import request_ai_locale
+from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, request_ai_locale
 from common.process_secret_harness import with_process_secret_harness
 import json
 import copy
@@ -23,7 +23,9 @@ from smartbi.services.financial.export_conclusions import conclusion_rows as _co
 from smartbi.services.factory_charts.export_guard import ExportGuardRoute, validate_export
 from smartbi.services.factory_charts.details import canonical_period_label
 from smartbi.services.factory_charts import blacklake_ask, configured_blacklake_ask, conversation, native_period
-from smartbi.services.insights.answer_language import factory_analysis_prompts
+from smartbi.services.insights.answer_language import (
+    AnswerLanguageError, MESSAGES, factory_analysis_prompts, require_language,
+)
 from smartbi.services.factory_charts.cost_authorization import is_manufacturing_cost_column, row_product_ids
 
 logger = logging.getLogger(__name__)
@@ -1961,26 +1963,35 @@ async def analyze_chart(request: AnalyzeRequest, http_request: Request):
     if not await can_view_insight_prices(http_request):
         return denied()
 
+    locale = request_ai_locale(http_request)
     key = result_key(
         financial_chart_scope(http_request), "financial-chart-analysis",
         request.model_dump(exclude={'follow_up_question'}),
-        prompt_version="financial-analysis-v2", model_version="insights-routing-v1",
+        prompt_version="financial-analysis-v2" if locale == DEFAULT_AI_LOCALE else "financial-analysis-v3",
+        model_version="insights-routing-v1",
         question=request.follow_up_question or "",
     )
-    result = await cached_response(key, lambda: _analyze_chart(request),
-                                  cacheable=lambda value: value["success"] and bool(value["analysis"].strip()))
+    try:
+        result = await cached_response(key, lambda: _analyze_chart(request, locale),
+                                      cacheable=lambda value: value["success"] and bool(value["analysis"].strip()))
+    except AnswerLanguageError:
+        return chart_error(502, "RESULT_UNAVAILABLE", MESSAGES[locale]["unavailable"])
     return result if await can_view_insight_prices(http_request) else denied()
 
 
 router.include_router(_chart_analysis_router)
 
 
-async def _analyze_chart(request: AnalyzeRequest):
+async def _analyze_chart(request: AnalyzeRequest, locale: str):
     try:
         from common.llm_router import call_chain, SLOT
         from common.llm_metrics import llm_caller_context
 
-        system_msg = "你是服务于食品加工企业CFO的资深财务分析师。请用简洁的中文回复。"
+        system_msg = "你是服务于食品加工企业CFO的资深财务分析师。"
+        if locale == DEFAULT_AI_LOCALE:
+            system_msg += "请用简洁的中文回复。"
+        else:
+            system_msg = output_prompt(system_msg, locale)
 
         if request.follow_up_question and request.previous_analysis:
             # Follow-up: multi-turn conversation with history
@@ -2021,7 +2032,7 @@ async def _analyze_chart(request: AnalyzeRequest):
         with llm_caller_context("financial_dashboard_analyze"):
             data = await call_chain(SLOT.INSIGHTS, payload, timeout=60.0)
 
-        analysis_text = data["choices"][0]["message"]["content"]
+        analysis_text = require_language(data["choices"][0]["message"]["content"], locale)
         return {
             "success": True,
             "chartType": request.chart_type,
