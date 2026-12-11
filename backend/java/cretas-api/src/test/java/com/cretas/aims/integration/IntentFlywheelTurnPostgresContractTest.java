@@ -222,7 +222,7 @@ class IntentFlywheelTurnPostgresContractTest {
     private int confirmSource(String turnId, String factory, Long userId, String intentCode, LocalDateTime at) {
         return turns.confirmSourceTurn(turnId, factory, userId, intentCode,
                 List.of("WRITE_CONFIRM_REQUIRED", "NEED_CONFIRMATION"), IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
-                IntentFlywheelTurn.Reaction.CONFIRMED, at);
+                IntentFlywheelTurn.Reaction.CONFIRMED, null, at);
     }
 
     private List<IntentFlywheelTurn> confirmable(String factory, String digest) {

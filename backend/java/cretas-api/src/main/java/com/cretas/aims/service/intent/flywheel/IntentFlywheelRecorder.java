@@ -152,6 +152,9 @@ public class IntentFlywheelRecorder {
         submit(() -> persist(draft), factoryId);
     }
 
+    /** 流式卡片轮在流结束时才写, 客户端可能在那之前已拿到卡去铸预览票: 允许卡轮比票晚这么久。 */
+    static final java.time.Duration UNREFERENCED_CARD_SKEW = java.time.Duration.ofMinutes(2);
+
     /** 确认入口: 用户点了确认卡 → 出这张卡的那一轮记 CONFIRMED。从不抛。 */
     public void recordConfirm(String factoryId, String commandDigest) {
         recordConfirm(factoryId, null, commandDigest, null);
@@ -178,10 +181,26 @@ public class IntentFlywheelRecorder {
                                 && userId.equals(t.getUserId()) && t.getSourceTurnId() != null
                                 && t.getIntentCode() != null)
                         .ifPresent(t -> {
+                            String digest = t.getCommandDigest() == null || t.getCommandDigest().isBlank()
+                                    ? commandDigest : t.getCommandDigest();
                             // 引用是客户端带回的: 只认出了确认卡、且卡片意图与令牌意图一致的本人轮次 (B600 N8)
-                            if (repository.confirmSourceTurn(t.getSourceTurnId(), factoryId, userId, t.getIntentCode(),
+                            String sourceTurnId = t.getSourceTurnId();
+                            if (sourceTurnId == null) {
+                                // B684: 客户端没带引用 (web-admin 从不带; 生产 0/545 卡轮有引用), 由服务端按令牌自己
+                                // 持有的 工厂+本人+意图+铸票时间 找出这张票之前最近一张还没判的确认卡。只读令牌, 不改准入。
+                                LocalDateTime minted = t.getCreatedAt() == null ? LocalDateTime.now() : t.getCreatedAt();
+                                var cards = repository.findCardsForUnreferencedToken(factoryId, userId, t.getIntentCode(),
+                                        FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
+                                        minted.minus(FlywheelReactionRules.WINDOW), minted.plus(UNREFERENCED_CARD_SKEW),
+                                        PageRequest.of(0, 1));
+                                if (cards.isEmpty()) {
+                                    return;
+                                }
+                                sourceTurnId = cards.get(0).getTurnId();
+                            }
+                            if (repository.confirmSourceTurn(sourceTurnId, factoryId, userId, t.getIntentCode(),
                                     FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
-                                    IntentFlywheelTurn.Reaction.CONFIRMED, LocalDateTime.now()) == 1) {
+                                    IntentFlywheelTurn.Reaction.CONFIRMED, digest, LocalDateTime.now()) == 1) {
                                 countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
                             } else {
                                 log.warn("[flywheel] confirmation source turn was not eligible or not found");
