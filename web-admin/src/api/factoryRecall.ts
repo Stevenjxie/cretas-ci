@@ -31,6 +31,7 @@ export interface RecallBlocker {
 export interface RecallTraceMatch {
   status: 'MATCHED' | 'PARTIAL' | 'AMBIGUOUS' | 'UNMATCHED';
   reason: string | null;
+  reasonCode?: string | null;
   remainingInventory: number | null;
   unit: string | null;
   finishedBatches: Array<{
@@ -44,6 +45,7 @@ export interface RecallTraceMatch {
     unit: string | null;
     shipmentCoverage?: 'COMPLETE' | 'INCOMPLETE' | 'NOT_CHECKED';
     shipmentReason?: string | null;
+    shipmentReasonCode?: string | null;
     shipments: Array<{
       shipmentId: string;
       shipmentNumber: string;
@@ -75,7 +77,9 @@ export interface RecallBatchContext {
   shipments: RecallShipmentSummary[];
   trace?: RecallTraceMatch | null;
   operationBlockedReason?: string | null;
+  operationBlockedReasonCode?: string | null;
   traceWarning?: string | null;
+  traceWarningCode?: string | null;
 }
 
 export interface FactoryRecallDetail extends RecallBatchContext {

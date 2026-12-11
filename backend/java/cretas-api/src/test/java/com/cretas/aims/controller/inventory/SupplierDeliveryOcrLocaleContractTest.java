@@ -65,6 +65,28 @@ class SupplierDeliveryOcrLocaleContractTest {
     }
 
     @Test
+    void legacyOcrProviderAndParserDiagnosticsReadSafelyInEveryLanguage() {
+        var note = seedNote();
+        note.setOcrConfidence(java.math.BigDecimal.ZERO);
+        var legacyMessages = java.util.Map.of(
+                "OCR 识别失败: analyzeImage 失败: 无法下载图片", "deliveryNote.ocrFailed",
+                "无法从识别结果中提取 JSON, 请手动填写行项", "deliveryNote.ocrUnreadable",
+                "解析失败: internal parser diagnostic — 请手动校对行项", "deliveryNote.ocrUnreadable");
+        for (var entry : legacyMessages.entrySet()) {
+            note.setOcrErrorMessage(entry.getKey());
+            for (String language : List.of("zh-CN", "en-US", "it-IT", "zh-CN")) {
+                try (var scope = RequestLocaleContext.bind(language)) {
+                    var dto = controller.detail(FACTORY, "note").getData();
+                    assertThat(dto.getOcrErrorMessage()).isEqualTo(ErrorMessages.text(entry.getValue()));
+                    assertThat(dto.getOcrConfidence()).isEqualByComparingTo(java.math.BigDecimal.ZERO);
+                    assertThat(dto.getLines()).isEmpty();
+                }
+            }
+            assertThat(note.getOcrErrorMessage()).isEqualTo(entry.getKey());
+        }
+    }
+
+    @Test
     void unknownLegacyDiagnosticAndNullPassThrough() {
         var note = seedNote();
         try (var scope = RequestLocaleContext.bind("en-US")) {

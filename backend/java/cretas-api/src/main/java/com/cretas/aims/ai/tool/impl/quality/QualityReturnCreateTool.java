@@ -4,6 +4,7 @@ import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.QualityReturnOrder;
 import com.cretas.aims.entity.enums.QualityReturnTargetType;
 import com.cretas.aims.service.QualityReturnOrderService;
+import com.cretas.aims.service.QualityReturnOrderService.SourceLink;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -33,7 +34,8 @@ public class QualityReturnCreateTool extends AbstractBusinessTool {
     @Override
     public String getDescription() {
         return "创建质检退回单 (退回供应商或委外加工厂)。需要关联质检记录、退回目标类型、" +
-                "接收方ID、数量。注意：此 Tool 处理上游退回，不含客户销售退货 (后者请用 sales 相关 Tool)。" +
+                "接收方、数量。退回委外须提供来源委外单号，或提供委外单 ID、委外任务行 ID 和收货批次 ID。" +
+                "注意：此 Tool 处理上游退回，不含客户销售退货 (后者请用 sales 相关 Tool)。" +
                 "状态机: DRAFT → CONFIRMED → SHIPPED, 创建后默认 DRAFT。";
     }
 
@@ -46,7 +48,13 @@ public class QualityReturnCreateTool extends AbstractBusinessTool {
                 "type", "string", "description", "退回目标类型: SUPPLIER (供应商) / SUBCONTRACT (委外)",
                 "enum", Arrays.asList("SUPPLIER", "SUBCONTRACT")));
         properties.put("targetId", Map.of(
-                "type", "string", "description", "接收方 ID (供应商 ID 或 委外加工厂 ID)"));
+                "type", "string", "description", "接收方 ID (供应商 ID 或委外单 ID；委外单号可代替委外单 ID)"));
+        properties.put("sourceOrderNo", Map.of(
+                "type", "string", "description", "来源委外单号。仅当关联质检只匹配到一个来源时可单独使用"));
+        properties.put("outsourceLineId", Map.of(
+                "type", "string", "description", "来源委外任务行 ID，与收货批次 ID 配对"));
+        properties.put("sourceBatchId", Map.of(
+                "type", "string", "description", "来源批次 ID；退回委外时为收货批次 ID"));
         properties.put("targetName", Map.of(
                 "type", "string", "description", "接收方名称快照 (可选)"));
         properties.put("materialId", Map.of(
@@ -61,13 +69,24 @@ public class QualityReturnCreateTool extends AbstractBusinessTool {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
         schema.put("properties", properties);
-        schema.put("required", Arrays.asList("qualityInspectionId", "targetType", "targetId", "quantity"));
+        schema.put("required", getRequiredParameters());
         return schema;
     }
 
     @Override
     protected List<String> getRequiredParameters() {
-        return Arrays.asList("qualityInspectionId", "targetType", "targetId", "quantity");
+        return List.of("qualityInspectionId", "targetType", "quantity");
+    }
+
+    @Override
+    protected List<String> validateRequiredParams(Map<String, Object> params) {
+        List<String> missing = super.validateRequiredParams(params);
+        if (!"SUBCONTRACT".equalsIgnoreCase(getString(params, "targetType"))
+                && !missing.contains("targetType")
+                && getString(params, "targetId", "").isBlank()) {
+            missing.add("targetId");
+        }
+        return missing;
     }
 
     @Override
@@ -84,17 +103,19 @@ public class QualityReturnCreateTool extends AbstractBusinessTool {
 
         QualityReturnTargetType targetType;
         try {
-            targetType = QualityReturnTargetType.valueOf(targetTypeStr.toUpperCase());
+            targetType = QualityReturnTargetType.valueOf(targetTypeStr.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("无效的退回目标类型: " + targetTypeStr +
                     ". 可选: SUPPLIER (退回供应商) / SUBCONTRACT (退回委外)");
         }
 
         Long userId = extractUserIdFromContext(context);
+        var source = new SourceLink(getString(params, "outsourceLineId"), getString(params, "sourceBatchId"),
+                getString(params, "sourceOrderNo"));
 
         QualityReturnOrder saved = returnService.createDraft(
                 factoryId, inspectionId, targetType, targetId, targetName,
-                materialId, quantity, unit, reason, userId);
+                materialId, quantity, unit, reason, source, userId);
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", saved.getId());
@@ -106,7 +127,7 @@ public class QualityReturnCreateTool extends AbstractBusinessTool {
         result.put("status", saved.getStatus().name());
         result.put("message", String.format("已创建退回单 %s (%s, %s 数量 %s), 状态「%s」, 待确认",
                 saved.getReturnNumber(), saved.getTargetType().getDisplayName(),
-                targetName != null ? targetName : targetId, saved.getQuantity(),
+                saved.getTargetName() != null ? saved.getTargetName() : saved.getTargetId(), saved.getQuantity(),
                 saved.getStatus().getDisplayName()));
         return result;
     }
