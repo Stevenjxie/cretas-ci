@@ -1,0 +1,188 @@
+import importlib.util
+import json
+import logging
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+PYTHON_ROOT = HERE.parents[1] / "backend" / "python"
+SETTINGS = json.loads((HERE / "ask-models.json").read_text(encoding="utf-8"))
+
+# Same import shape run-python.py uses on stage: backend/python on sys.path, `common.llm_router`.
+sys.path.insert(0, str(PYTHON_ROOT))
+from common import llm_router as router  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("stage_run_python", HERE / "run-python.py")
+run_python = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(run_python)
+
+CHOICE_ENV = {"LLM_EGRESS_PROXY": "socks5h://127.0.0.1:1080", "LLM_OPENAI_API_KEY": "test-key"}
+
+
+class DummyApp:
+    def __init__(self):
+        self.middlewares = []
+
+    def middleware(self, kind):
+        def register(function):
+            self.middlewares.append((kind, function))
+            return function
+        return register
+
+
+class StageModelGuardTest(unittest.TestCase):
+    def setUp(self):
+        # The developer machine may have Luna configured; start every test with it off.
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in CHOICE_ENV:
+            os.environ.pop(name, None)
+        self.original_refusal = router._refuse_reason
+        self.logger = logging.getLogger(router.__name__)
+        self.handlers = list(self.logger.handlers)
+        self.level = self.logger.level
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        router._refuse_reason = self.original_refusal
+        self.logger.handlers[:] = self.handlers
+        self.logger.setLevel(self.level)
+
+    def configure(self):
+        app = DummyApp()
+        run_python.configure_stage_models(app, router)
+        return app
+
+    def stage_pairs(self):
+        return [p for p in router.stage_allowed_pairs() if p[0] in SETTINGS["accounts"]]
+
+    def test_configures_against_the_real_router_without_private_names(self):
+        app = self.configure()
+        self.assertEqual([kind for kind, _ in app.middlewares], ["http"])
+
+    def test_router_free_set_is_non_empty_and_has_no_banned_or_paid_model(self):
+        pairs = router.stage_allowed_pairs()
+        self.assertTrue(self.stage_pairs(), "no A/C pair in the router's free chains")
+        for account, model in pairs:
+            self.assertNotIn(account, router._PAID_ACCOUNTS)
+            self.assertFalse(router.is_paid_denied(model), model)
+            for banned in SETTINGS["banned"]:
+                self.assertFalse(model.lower().startswith(banned), model)
+        self.assertTrue(set(router.ALIYUN_DECISION_PAIRS) <= set(pairs))
+
+    def test_model_outside_the_router_chains_is_refused(self):
+        self.configure()
+        known = set(router.stage_allowed_pairs())
+        outside = ("aliyun_a_vl", "model-not-in-any-router-chain")
+        self.assertNotIn(outside, known)
+        self.assertEqual(router._refuse_reason(*outside), "stage_model_not_approved")
+        for banned in SETTINGS["banned"]:
+            self.assertEqual(router._refuse_reason("aliyun_c_vl", banned), "stage_model_not_approved")
+        self.assertEqual(router._refuse_reason("aliyun_c_vl", "qwen-max"), "stage_model_not_approved")
+
+    def test_model_the_router_routes_to_is_not_refused_by_the_guard(self):
+        pair = self.stage_pairs()[0]
+        expected = self.original_refusal(*pair)
+        self.configure()
+        self.assertNotEqual(router._refuse_reason(*pair), "stage_model_not_approved")
+        self.assertEqual(router._refuse_reason(*pair), expected)
+        # The router calls with keyword flags; the wrapper must pass them through.
+        decision = ("aliyun_c_vl", "decision-model-preview")
+        self.assertEqual(router._refuse_reason(*decision, workspace=True),
+                         self.original_refusal(*decision, workspace=True))
+
+    def test_choice_pair_follows_router_enablement(self):
+        choice = tuple(router.DECISION_CHOICE_PAIR)
+        self.configure()
+        self.assertEqual(router._refuse_reason(*choice), "stage_model_not_approved")
+        router._refuse_reason = self.original_refusal
+        with mock.patch.dict(os.environ, CHOICE_ENV):
+            self.assertTrue(router.decision_choice_enabled())
+            run_python.configure_stage_models(DummyApp(), router)
+            self.assertNotEqual(router._refuse_reason(*choice), "stage_model_not_approved")
+
+    def test_fails_loudly_when_the_router_accessor_is_missing(self):
+        fake = mock.Mock(spec=[name for name in dir(router) if name != "stage_allowed_pairs"])
+        with self.assertRaisesRegex(RuntimeError, "stage_allowed_pairs"):
+            run_python.configure_stage_models(DummyApp(), fake)
+
+    def test_fails_loudly_when_the_router_returns_no_pairs(self):
+        with mock.patch.object(router, "stage_allowed_pairs", return_value=[]):
+            with self.assertRaisesRegex(RuntimeError, "no free model pairs"):
+                run_python.configure_stage_models(DummyApp(), router)
+
+    def test_banned_model_in_router_output_is_still_refused(self):
+        leaked = [("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_a_vl", "qwen4-leaked")]
+        with mock.patch.object(router, "stage_allowed_pairs", return_value=leaked):
+            run_python.configure_stage_models(DummyApp(), router)
+        self.assertEqual(router._refuse_reason("aliyun_a_vl", "qwen3.8-flash"), "stage_model_not_approved")
+        self.assertNotEqual(router._refuse_reason("aliyun_a_vl", "qwen4-leaked"), "stage_model_not_approved")
+
+
+class ModelEventTest(unittest.TestCase):
+    def match(self, line):
+        matched = run_python.model_event.fullmatch(line)
+        if not matched:
+            return None
+        return matched.groups()[:2] if matched[1] else matched.groups()[2:]
+
+    def test_matches_todays_router_log_lines(self):
+        cases = {
+            "[llm_router] slot=chat OK via aliyun_a_vl/qwen4-max elapsed_ms=812 chain_ms=900": ("aliyun_a_vl", "qwen4-max"),
+            "[llm_router] slot=insights OK via aliyun_c_vl/kimi-k3.1-pro elapsed_ms=5 chain_ms=9 waited_ms=3":
+                ("aliyun_c_vl", "kimi-k3.1-pro"),
+            "[llm_router] aliyun decision OK via aliyun_c_vl/decision-model-preview (123ms model)":
+                ("aliyun_c_vl", "decision-model-preview"),
+            "[llm_router] aliyun decision OK via aliyun_c_vl/decision-model-preview (Nonems model)":
+                ("aliyun_c_vl", "decision-model-preview"),
+            "[llm_router] decision OK via openai/gpt-6-luna": ("openai", "gpt-6-luna"),
+            "[llm_router_stream] slot=chat streaming via aliyun_a_vl/qwen4-max": ("aliyun_a_vl", "qwen4-max"),
+            "[llm_router] slot=chat aliyun_a_vl/qwen4-max busy - trying next candidate": None,
+        }
+        for line, expected in cases.items():
+            self.assertEqual(self.match(line), expected, line)
+
+    def test_router_source_still_emits_the_formats_the_regex_reads(self):
+        source = (PYTHON_ROOT / "common" / "llm_router.py").read_text(encoding="utf-8")
+        for fragment in (
+            'f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms=',
+            'f"[llm_router] aliyun decision OK via {cb_key} (',
+            'f"[llm_router] decision OK via {cb_key}"',
+            'f"[llm_router_stream] slot={slot.value} streaming via {account}/{model}"',
+        ):
+            self.assertIn(fragment, source)
+
+    def test_handler_records_allowed_models_for_an_ask_identity_only(self):
+        logger = logging.getLogger(router.__name__)
+        original, handlers, level = router._refuse_reason, list(logger.handlers), logger.level
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "ask-models.jsonl"
+                with mock.patch.dict(os.environ, {"STAGE_ASK_OBSERVATIONS": str(target)}):
+                    run_python.configure_stage_models(DummyApp(), router)
+                    logger.setLevel(logging.INFO)
+                    pair = [p for p in router.stage_allowed_pairs() if p[0] in SETTINGS["accounts"]][0]
+                    line = "[llm_router] slot=chat OK via %s/%s elapsed_ms=1 chain_ms=2" % pair
+                    logger.info(line)  # no ask identity: not recorded
+                    self.assertFalse(target.exists())
+                    token = run_python.ask_id.set("stage-ask-" + "a" * 36)
+                    try:
+                        logger.info(line)
+                        logger.info("[llm_router] slot=chat OK via aliyun_a_vl/not-routed elapsed_ms=1 chain_ms=2")
+                    finally:
+                        run_python.ask_id.reset(token)
+                    rows = [json.loads(row) for row in target.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual(rows, [{"identity": "stage-ask-" + "a" * 36, "account": pair[0], "model": pair[1]}])
+        finally:
+            router._refuse_reason = original
+            logger.handlers[:] = handlers
+            logger.setLevel(level)
+
+
+if __name__ == "__main__":
+    unittest.main()
