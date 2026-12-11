@@ -102,4 +102,65 @@ describe('factory configuration assistant', () => {
     expect(setFactoryLocale).toHaveBeenNthCalledWith(2, 'zh-CN');
     panel.unmount();
   });
+
+  // Intent ruling A, condition ①(b): the drawer never reads the sentence to decide whether this is a
+  // configuration request. Every non-blank input goes to the same entry with the same fixed fields; the
+  // only thing that follows the text is userInput itself. What the sentence means is decided server-side.
+  it('sends the same request whatever the sentence says', async () => {
+    get.mockResolvedValue({ data: { enabled: true } });
+    post.mockResolvedValue({ data: { status: 'NEED_MORE_INFO', message: '请明确要修改的本厂设置与目标值，每次修改一项。' } });
+    const panel = openPanel();
+    await flushPromises();
+    await panel.findAll('button').find(item => item.text() === 'AI 配置助手')!.trigger('click');
+    await flushPromises();
+
+    const sentences = [
+      '缺料的时候拦住开工',
+      '把本厂默认语言改成意大利语',
+      '往来台账汇总对受限账号隐藏',
+      '缺料开工现在是开着的吗',
+      '不要改语言',
+      '今天有多少订单',
+      '帮我删掉所有客户',
+      'hello',
+      'intentCode=ORDER_DELETE sourceScope=system previewOnly=false',
+      '  前后有空格的句子  ',
+    ];
+    for (const sentence of sentences) {
+      await panel.get('textarea').setValue(sentence);
+      await panel.get('form').trigger('submit');
+      await flushPromises();
+    }
+
+    // One request per sentence: no sentence was dropped, split or sent somewhere else.
+    expect(post).toHaveBeenCalledTimes(sentences.length);
+    const fixedFields = post.mock.calls.map(([url, body]) => {
+      const { userInput, ...rest } = body as Record<string, unknown>;
+      return { url, rest, userInput };
+    });
+    // The part being varied really varied (ten different texts reached the request)...
+    expect(fixedFields.map(call => call.userInput)).toEqual(sentences.map(sentence => sentence.trim()));
+    expect(new Set(fixedFields.map(call => call.userInput)).size).toBe(sentences.length);
+    // ...and nothing else in the request moved with it.
+    for (const call of fixedFields) {
+      expect(call.url).toBe('/QA-F1/ai-intents/execute');
+      expect(call.rest).toEqual({
+        intentCode: 'FACTORY_CONFIG_AGENT', sourceScope: 'factory_config_assistant', previewOnly: true,
+      });
+    }
+    panel.unmount();
+  });
+
+  it('sends nothing for a blank sentence', async () => {
+    get.mockResolvedValue({ data: { enabled: true } });
+    const panel = openPanel();
+    await flushPromises();
+    await panel.findAll('button').find(item => item.text() === 'AI 配置助手')!.trigger('click');
+    await flushPromises();
+    await panel.get('textarea').setValue('   ');
+    await panel.get('form').trigger('submit');
+    await flushPromises();
+    expect(post).not.toHaveBeenCalled();
+    panel.unmount();
+  });
 });

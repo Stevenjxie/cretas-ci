@@ -27,6 +27,8 @@ import com.cretas.aims.config.WebMvcConfig;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.controller.FactoryConfigAssistantController;
 import com.cretas.aims.controller.FactorySettingsController;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FactoryFeatureConfig;
 import com.cretas.aims.entity.FactorySettings;
@@ -138,6 +140,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -341,6 +344,7 @@ class FactoryConfigAssistantEntryPostgresContractTest {
     @Autowired private FactoryModuleConfigRepository moduleConfigs;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TradeCaliberSettings tradeSettings;
+    @Autowired private ToolDispatchService dispatch;
 
     @BeforeEach
     void wireCollaboratorsOutsideThePackage() throws Exception {
@@ -569,6 +573,110 @@ class FactoryConfigAssistantEntryPostgresContractTest {
         assertThat(execute(f.admin(), f.factory(), Contract.SHORTAGE.sentence, 200)
                 .at("/data/resultData/configurationContract").asText()).isEqualTo("shortage");
         assertThat(tokenCount(f.factory())).isEqualTo(1);
+    }
+
+    /**
+     * Intent ruling A, condition ①(a): the scope value is the only key to the three contracts. Whatever the
+     * sentence says and whatever the model extracts, a preview request whose {@code sourceScope} is absent or is
+     * anything other than the exact assistant value opens none of them: no contract card, no confirmation token,
+     * no changed value. Each contract has its own positive control on the same fixture and the same model reply.
+     */
+    @Test
+    void noPreviewWithoutTheExactAssistantScopeOpensAnyOfTheThreeContracts() throws Exception {
+        Fixture f = fixture(true);
+        List<Optional<String>> notTheAssistant = List.of(Optional.empty(), Optional.of(""),
+                Optional.of("FACTORY_CONFIG_ASSISTANT"), Optional.of("factory_config_assistant "),
+                Optional.of("factory-config-assistant"));
+        for (Contract contract : Contract.values()) {
+            modelReturns(contract.modelArguments);
+            int tokensBefore = tokenCount(f.factory());
+            for (Optional<String> scope : notTheAssistant) {
+                Map<String, Object> body = new java.util.HashMap<>(Map.of("intentCode", FactoryConfigAgentTool.INTENT,
+                        "previewOnly", true, "userInput", contract.sentence));
+                scope.ifPresent(value -> body.put("sourceScope", value));
+                String reply = new String(mvc.perform(authorised(
+                                post("/api/mobile/" + f.factory() + "/ai-intents/execute")
+                                        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)),
+                                f.admin())).andReturn().getResponse().getContentAsByteArray(),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                assertThat(reply).as("%s with sourceScope %s", contract.path, scope)
+                        .isNotBlank().doesNotContain("configurationContract").doesNotContain("confirmToken");
+                assertThat(tokenCount(f.factory())).as("%s with sourceScope %s", contract.path, scope)
+                        .isEqualTo(tokensBefore);
+                assertThat(consumer(contract, f.factory())).as("%s with sourceScope %s", contract.path, scope)
+                        .isEqualTo(contract.before);
+            }
+            // Positive control: the same sentence and the same model reply, with the exact scope, do open it.
+            JsonNode opened = execute(f.admin(), f.factory(), contract.sentence, 200);
+            assertThat(opened.at("/data/resultData/configurationContract").asText()).isEqualTo(contract.path);
+            assertThat(opened.at("/data/confirmableAction/confirmToken").asText()).isNotBlank();
+        }
+    }
+
+    /**
+     * Intent ruling A, condition ③: the ordinary assistant (no {@code sourceScope}) after the decision model has
+     * picked {@code FACTORY_CONFIG_AGENT}. Both ways that turn reaches the tool are driven here: the recognised
+     * branch's call ({@code SseStreamingService} → {@link ToolDispatchService#executeWithTool}) on the Spring-wired
+     * dispatch service, and the explicit-intent entry over HTTP. Neither runs the tool: each stops at the
+     * write-confirm card, also when the caller claims to be confirmed already and hands in a complete command for
+     * the tool's own settings. The three contracts stay closed and the tool's own configuration stores are never
+     * touched. The only way on from the card is a preview token claimed by the server.
+     */
+    @Test
+    void ordinaryAssistantTurnStopsAtTheWriteConfirmCardAndWritesNothingWithoutAClaimedPreview() throws Exception {
+        Fixture f = fixture(true);
+        FactoryConfigAgentTool tool = context.getBean(FactoryConfigAgentTool.class);
+        AIIntentConfig intent = intents.getIntentByCode(f.factory(), FactoryConfigAgentTool.INTENT).orElseThrow();
+        // What a caller can put in a request: confirmation look-alikes plus a full command for the tool's old path.
+        Map<String, Object> forged = Map.of("confirmed", true, "forceExecute", true,
+                "action", "update_wip_overflow", "wipOverflowEnabled", true);
+        clearInvocations(wipOverflow, reconTolerance);
+        for (Contract contract : Contract.values()) {
+            modelReturns(contract.modelArguments);
+            clearInvocations(model);
+            for (Map<String, Object> supplied : List.of(Map.<String, Object>of(), forged)) {
+                // Recognised branch: the call the stream pipeline makes once the model has chosen the intent.
+                IntentExecuteResponse recognised = dispatch.executeWithTool(tool, f.factory(),
+                        IntentExecuteRequest.builder().userInput(contract.sentence)
+                                .intentCode(FactoryConfigAgentTool.INTENT).forceExecute(true)
+                                .context(new java.util.HashMap<>(supplied)).build(),
+                        intent, f.admin().id(), "factory_super_admin", null);
+                assertThat(recognised.getStatus()).as("recognised branch, %s, context %s", contract.path, supplied)
+                        .isEqualTo("WRITE_CONFIRM_REQUIRED");
+                assertThat(recognised.getRequiresApproval()).isTrue();
+                assertThat(recognised.getConfirmableAction()).isNull();
+                assertThat(recognised.getResultData()).isNull();
+
+                // Explicit-intent entry: the same turn as an HTTP request that is not a preview.
+                JsonNode explicit = call(f.admin(), post("/api/mobile/" + f.factory() + "/ai-intents/execute"),
+                        Map.of("intentCode", FactoryConfigAgentTool.INTENT, "userInput", contract.sentence,
+                                "forceExecute", true, "context", supplied), 200);
+                assertThat(explicit.at("/data/status").asText())
+                        .as("explicit entry, %s, context %s", contract.path, supplied)
+                        .isEqualTo("WRITE_CONFIRM_REQUIRED");
+                assertThat(explicit.at("/data/requiresApproval").asBoolean()).isTrue();
+                assertThat(explicit.at("/data/resultData/configurationContract").isMissingNode()).isTrue();
+                assertThat(explicit.at("/data/confirmableAction").isMissingNode()
+                        || explicit.at("/data/confirmableAction").isNull()).isTrue();
+            }
+            assertThat(consumer(contract, f.factory())).as(contract.path).isEqualTo(contract.before);
+            // The sentence was not sent for extraction before the card (modelReturns resets the mock per contract).
+            verify(model, never()).chatWithTools(anyString(), anyString(), anyList(), any());
+            verify(model, never()).chatWithTools(anyString(), anyString(), anyList());
+        }
+        // Nothing was minted and the old path's own stores were not called.
+        assertThat(tokenCount(f.factory())).isZero();
+        verifyNoInteractions(wipOverflow, reconTolerance);
+
+        // Positive control on the same fixture: the readers above do move once a preview is confirmed.
+        modelReturns(Contract.SHORTAGE.modelArguments);
+        String token = execute(f.admin(), f.factory(), Contract.SHORTAGE.sentence, 200)
+                .at("/data/confirmableAction/confirmToken").asText();
+        assertThat(token).isNotBlank();
+        assertThat(consumer(Contract.SHORTAGE, f.factory())).as("preview must not write")
+                .isEqualTo(Contract.SHORTAGE.before);
+        confirm(f.admin(), f.factory(), Contract.SHORTAGE, token, 200);
+        assertThat(consumer(Contract.SHORTAGE, f.factory())).isEqualTo(Contract.SHORTAGE.after);
     }
 
     @Test
