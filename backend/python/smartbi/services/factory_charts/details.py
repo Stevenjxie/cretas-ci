@@ -356,6 +356,8 @@ def register(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], r
                 continue
             rows, columns = _canonical_rows(raw, _source_detail_request(source, request))
             prices, dimensions = _classify(columns)
+            if source.startswith("wip-inventory · ") and "工序批次号" in columns:
+                dimensions = (*dimensions, "工序批次号")
             units = [str(row.get(next((c for c in columns if _base_name(c) in _UNIT_NAMES), ""), "")).strip()
                      for row in rows]
             prepared[source] = (raw, exact_source, rows, columns, prices, dimensions,
@@ -578,6 +580,9 @@ def _page_frame(payload: Mapping[str, Any], frame: _Frame, can_price: bool, fina
                 "过账日期", "来源批次", "目标批次", "数量", "单位", "MC凭证",
                 "来源节点", "去向节点", "流量",
             }
+        elif (frame.source.startswith("wip-inventory · ")
+              and frame.candidate_id.startswith("wip-inventory.wip.inventory.current@")):
+            trusted_fields = {"工序批次号", "可用量", "单位", "状态"}
         if trusted_fields is not None:
             safe = [c for c in frame.columns if c not in frame.price_columns and c in trusted_fields]
         ordered = [{k: row[k] for k in safe} for row in ordered]
