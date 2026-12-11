@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 DEFAULT_ELASTICITY = -1.2
 
 
+class MissingRevenueError(ValueError):
+    """The upload has no usable revenue figure, so nothing can be simulated."""
+
+
 @dataclass
 class ScenarioInput:
     """A single scenario to simulate."""
@@ -158,6 +162,7 @@ class WhatIfSimulator:
             cs.totalCost = pd.to_numeric(df[cost_col], errors='coerce').sum()
 
         # --- If no explicit columns, try to infer from totals / summary rows ---
+        amount_col = None
         if cs.totalRevenue == 0:
             # Try summing all numeric columns whose header contains 金额/amount
             amount_col = self._find_column(cols_lower, ['金额', 'amount', '合计'])
@@ -191,11 +196,13 @@ class WhatIfSimulator:
 
             cs.grossMargin = (cs.totalRevenue - cs.totalCost) / cs.totalRevenue if cs.totalRevenue else 0.25
         else:
-            # Fallback: use industry defaults with a synthetic revenue figure
-            cs.totalRevenue = 1_000_000
-            cs.totalCost = cs.totalRevenue * 0.65
-            cs.grossMargin = 0.35
-            logger.info("No revenue column found — using default cost structure")
+            # B676 (2026-12-11): this used to invent a revenue of 1,000,000 with a 65%
+            # cost rate and answer as if the upload said so. No revenue -> no simulation.
+            if revenue_col or amount_col:
+                raise MissingRevenueError(
+                    "收入列合计不大于 0，无法进行价格模拟，请检查上传表的收入数据")
+            raise MissingRevenueError(
+                "上传表中未找到收入列（如营业收入、销售额），无法进行价格模拟")
 
         # Clamp gross margin to reasonable range
         cs.grossMargin = max(-1.0, min(1.0, cs.grossMargin))

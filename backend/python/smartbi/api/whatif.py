@@ -15,7 +15,7 @@ import pandas as pd
 
 from common.tenant_identity import require_same_factory
 from smartbi.services.insight_price_visibility import can_view_insight_prices
-from smartbi.services.whatif_simulator import WhatIfSimulator, ScenarioInput
+from smartbi.services.whatif_simulator import MissingRevenueError, WhatIfSimulator, ScenarioInput
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -180,7 +180,11 @@ async def simulate(request: WhatIfRequest, http_request: Request):
         if request.elasticity is not None:
             sim = WhatIfSimulator(elasticity=request.elasticity)
 
-        result = sim.simulate(df, scenario_inputs)
+        try:
+            result = sim.simulate(df, scenario_inputs)
+        except MissingRevenueError as missing:
+            # B676: no revenue in the upload -> say so; never a made-up baseline.
+            return WhatIfResponse(success=False, error=str(missing))
         visible = await _amounts_visible(http_request)
         if not visible:
             result = _mask_result(result)
