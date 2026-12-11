@@ -205,6 +205,7 @@ if [[ ! "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 REMOTE_MIGRATION_BUNDLE="/www/wwwroot/cretas/code/.release-migrations/$RELEASE_COMMIT"
 REMOTE_MIGRATION_DIR="$REMOTE_MIGRATION_BUNDLE/sql"
+REMOTE_FOOD_KB_MIGRATION_DIR="$REMOTE_MIGRATION_BUNDLE/food-kb-sql"
 REMOTE_MIGRATION_SCRIPT_DIR="$REMOTE_MIGRATION_BUNDLE/scripts"
 REMOTE_SYSTEMD_RELEASE="/www/wwwroot/cretas/code/.release-systemd/$RELEASE_COMMIT"
 REMOTE_SYSTEMD_BUNDLE=""
@@ -222,13 +223,13 @@ if [[ "$(realpath -m "$root")" != "$root" ]]; then
     echo "release migration root resolves outside the expected path" >&2
     exit 1
 fi
-for path in "$root" "$bundle" "$bundle/sql" "$bundle/scripts"; do
+for path in "$root" "$bundle" "$bundle/sql" "$bundle/food-kb-sql" "$bundle/scripts"; do
     if [[ -L "$path" ]]; then
         echo "release migration path must not be a symlink: $path" >&2
         exit 1
     fi
 done
-mkdir -p "$bundle/sql" "$bundle/scripts"
+mkdir -p "$bundle/sql" "$bundle/food-kb-sql" "$bundle/scripts"
 if [[ "$(realpath -m "$bundle")" != "$bundle" ]]; then
     echo "release migration bundle resolves outside the expected path" >&2
     exit 1
@@ -243,6 +244,11 @@ sync_migration_release_bundle() {
     run_rsync "migration SQL bundle" -az --delete --timeout=60 \
         "$PROJECT_ROOT/backend/python/smartbi/database/migrations/" \
         "$SERVER:$REMOTE_MIGRATION_DIR/"
+    if [[ -z "$MIGRATION_TARGET" ]]; then
+        run_rsync "Food KB migration SQL bundle" -az --delete --timeout=60 \
+            "$PROJECT_ROOT/backend/python/food_kb/database/migrations/" \
+            "$SERVER:$REMOTE_FOOD_KB_MIGRATION_DIR/"
+    fi
     run_rsync "migration runner scripts" -az --delete --timeout=60 \
         "$PROJECT_ROOT/scripts/migrations/" \
         "$SERVER:$REMOTE_MIGRATION_SCRIPT_DIR/"
@@ -261,6 +267,15 @@ run_smartbi_migrations() {
         "$REMOTE_MIGRATION_SCRIPT_DIR/apply-smartbi-migrations.sh" \
         --env "$DEPLOY_ENV" --migs-dir "$REMOTE_MIGRATION_DIR" \
         "${migration_args[@]}"
+}
+
+run_release_migrations() {
+    run_smartbi_migrations || return
+    # A staged SmartBI target authorizes only that migration series.
+    if [[ -z "$MIGRATION_TARGET" ]]; then
+        ssh "$SERVER" bash "$REMOTE_MIGRATION_SCRIPT_DIR/apply-food-kb-migrations.sh" \
+            --env "$DEPLOY_ENV" "$REMOTE_FOOD_KB_MIGRATION_DIR"
+    fi
 }
 
 if [[ "$MIGRATION_ONLY" == "1" ]]; then
@@ -448,13 +463,13 @@ fi
 # --migration-target is the supported path for staged expand/contract releases:
 # it still verifies the tracker and applied checksums while stopping at the
 # inclusive target. SKIP_MIGRATIONS=1 remains an emergency escape hatch only.
-log "INFO" "[3.5/5] 应用 smartbi migrations (env=$DEPLOY_ENV)..."
+log "INFO" "[3.5/5] 应用 Python migrations (env=$DEPLOY_ENV)..."
 if [[ "${SKIP_MIGRATIONS:-0}" == "1" ]]; then
     log "WARN" "[3.5/5] SKIP_MIGRATIONS=1 — 跳过 migrations apply (escape hatch)"
 else
     # Run only from the SHA-isolated exact-main bundle, never the shared code dir.
     sync_migration_release_bundle
-    if ! run_smartbi_migrations; then
+    if ! run_release_migrations; then
         log "ERROR" "[3.5/5] migration FAILED — Python service NOT restarted, ABORTING deploy"
         log "ERROR" "       Investigate, then either fix + re-deploy, or set SKIP_MIGRATIONS=1 to bypass"
         exit 1
