@@ -25,6 +25,7 @@ import com.cretas.aims.dto.inventory.UpdatePurchaseOrderRequest;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.CustomerPriceHistory;
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.SupplierMaterial;
@@ -95,6 +96,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan.Filter;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPilot;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview;
+import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigActivation;
+import com.cretas.aims.entity.FactoryFeatureConfig;
+import com.cretas.aims.repository.FactoryFeatureConfigRepository;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.http.MediaType;
@@ -129,6 +136,7 @@ import static com.cretas.aims.service.inventory.TradeCaliberSettings.CUSTOMER_AV
 import static com.cretas.aims.service.inventory.TradeCaliberSettings.LEDGER_KEY;
 import static com.cretas.aims.service.inventory.TradeCaliberSettings.PURCHASE_PRICE_KEY;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -154,7 +162,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     private static final String OTHERS = """
             {"shippedRevenueBasis":"NET","threshold":12345678901234567890.1234567890123456789,"nested":{"foo":[1,true]}}
             """;
-    private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings",
+    private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings", "factory_feature_config",
             "factory_tool_configs", "factory_module_configs", "platform_role_permissions", "role_definitions",
             "intent_preview_tokens", "tool_execution_idempotency", "tool_execution_audit_events", "operation_logs",
             "ar_ap_transactions", "ar_ap_payment_allocations", "payment_requests", "return_orders",
@@ -168,11 +176,11 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
             type = FilterType.REGEX, pattern = ".*\\.(FactoryRepository|UserRepository|FactorySettingsRepository"
-            + "|FactoryToolConfigRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository"
+            + "|FactoryFeatureConfigRepository|FactoryToolConfigRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository"
             + "|IntentPreviewTokenRepository|ToolExecutionIdempotencyRepository|ToolExecutionAuditEventRepository"
             + "|OperationLogRepository|RoleDefinitionRepository|ArApTransactionRepository|PurchaseOrderRepository"
             + "|PurchaseOrderItemRepository|SupplierRepository|SupplierMaterialRepository|RawMaterialTypeRepository)"))
-    @Import({FactoryTradeCaliberConfigController.class, FactoryTradeCaliberConfigService.class,
+    @Import({FactoryConfigAssistantPilot.class, FactoryConfigAssistantPreview.class, FactoryTradeCaliberConfigController.class, FactoryTradeCaliberConfigService.class,
             FactoryTradeCaliberConfigStore.class, FactoryTradeCaliberConfigTool.class, FactoryTradeCaliberRecognizer.class,
             ToolRegistry.class, ToolRuntimeRegistry.class, LegacyToolMigrationRegistry.class,
             AuthenticatedToolPrincipalFactory.class, ToolPrincipalPolicy.class, PermissionServiceImpl.class,
@@ -223,7 +231,11 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     private static String pgPassword() { return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""); }
 
     @MockBean private DashScopeClient model;
+    @Autowired private ConfigurableEnvironment environment;
+    @Autowired private FactoryFeatureConfigRepository featureConfigs;
+    @Autowired private FactoryConfigAssistantPreview assistant;
     @Autowired private FactoryTradeCaliberConfigController controller;
+    @Autowired private FactoryTradeCaliberConfigService service;
     @Autowired private FactoryRepository factories;
     @Autowired private FactorySettingsRepository settings;
     @Autowired private UserRepository users;
@@ -256,6 +268,43 @@ class FactoryTradeCaliberConfigPostgresContractTest {
                     PRIMARY KEY (factory_id, role_code)
                 )
                 """);
+    }
+
+
+    @Test
+    void deployedPilotRechecksTenantPermissionAndFlagAndReadsTheConsumerAfterWriteAndUndo() {
+        Fixture f = fixture(OTHERS);
+        var feature = featureConfigs.saveAndFlush(FactoryFeatureConfig.builder().factoryId(f.factory())
+                .moduleId(FactoryConfigAssistantPilot.FEATURE_ID).moduleName("AI 配置助手").enabled(true).build());
+        String[] profiles = environment.getActiveProfiles();
+        environment.setActiveProfiles("pg-prod");
+        try {
+            assertThat(FactoryTradeCaliberConfigActivation.isEnabled(environment)).isTrue();
+            var preview = as(f.admin(), () -> assistant.preview(f.factory(), "隐藏受限账号的台账汇总",
+                    Map.of("action", "trade-calibers", "tradeKey", LEDGER_KEY, "tradeValue", "HIDDEN")));
+            String token = preview.getConfirmableAction().getConfirmToken();
+            assertThat(trade.ledgerMode(f.factory())).isEqualTo(TradeCaliberSettings.LedgerMode.SCOPED);
+            assertThatThrownBy(() -> as(account(f.factory(), "viewer"), () -> service.confirm(f.factory(), token)))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+            assertThatThrownBy(() -> as(f.admin(), () -> service.confirm(f.other(), token)))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+            feature.setEnabled(false);
+            featureConfigs.saveAndFlush(feature);
+            assertThatThrownBy(() -> as(f.admin(), () -> service.confirm(f.factory(), token)))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+            assertThat(trade.ledgerMode(f.factory())).isEqualTo(TradeCaliberSettings.LedgerMode.SCOPED);
+            feature.setEnabled(true);
+            featureConfigs.saveAndFlush(feature);
+            var result = as(f.admin(), () -> service.confirm(f.factory(), token));
+            assertThat(result.current().value().value()).isEqualTo("HIDDEN");
+            assertThat(trade.ledgerMode(f.factory())).isEqualTo(TradeCaliberSettings.LedgerMode.HIDDEN);
+            var undo = as(f.admin(), () -> service.previewUndo(f.factory(), UUID.fromString(result.operationId()), "撤销"));
+            assertThat(as(f.admin(), () -> service.confirm(f.factory(), undo.confirmationToken())).current().value().value())
+                    .isEqualTo("SCOPED");
+            assertThat(trade.ledgerMode(f.factory())).isEqualTo(TradeCaliberSettings.LedgerMode.SCOPED);
+        } finally {
+            environment.setActiveProfiles(profiles);
+        }
     }
 
     @Test
