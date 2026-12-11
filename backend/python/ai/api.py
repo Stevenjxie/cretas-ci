@@ -303,8 +303,9 @@ async def match_intent(request: Request, body: IntentMatchRequest):
             _log_decision(request, body, None, trace.pop('_decision_log', None))
         except Exception:
             logger.warning('intent decision logging failed')
-        logger.exception("Intent match failed for query=%r factory=%s",
-                         body.query[:80], body.factoryId)
+        # B615: 异常分支也不记用户原话 (保密厂的句子会进日志), 只记长度; 堆栈照旧保留
+        logger.exception("Intent match failed for query_len=%d factory=%s",
+                         len(body.query or ""), body.factoryId)
         return _err("INTERNAL_ERROR", "Intent matching failed", 500)
 
 

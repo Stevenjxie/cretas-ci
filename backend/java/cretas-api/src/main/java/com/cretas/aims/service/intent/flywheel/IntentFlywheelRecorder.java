@@ -13,6 +13,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -161,19 +162,25 @@ public class IntentFlywheelRecorder {
             return;
         }
         submit(() -> {
-            var matching = repository.findFirstByFactoryIdAndConfirmDigestAndReactionIsNullOrderByIdDesc(factoryId, commandDigest);
-            if (matching.isPresent()) {
-                var t = matching.get();
+            // 还没判过的, 或中间插了一句被判成「跳过」的卡片轮, 后来真确认了都改记 CONFIRMED (B600 N7)
+            var matching = repository.findConfirmableByDigest(factoryId, commandDigest,
+                    IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED, PageRequest.of(0, 1));
+            if (!matching.isEmpty()) {
+                var t = matching.get(0);
                 t.setReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
+                t.setReactionTurnId(null);
                 t.setReactedAt(LocalDateTime.now());
                 repository.save(t);
                 countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
             } else if (previewTokens != null && token != null && userId != null) {
                 previewTokens.findByToken(token)
                         .filter(t -> factoryId.equals(t.getFactoryId()) && factoryId.equals(t.getTenantId())
-                                && userId.equals(t.getUserId()) && t.getSourceTurnId() != null)
+                                && userId.equals(t.getUserId()) && t.getSourceTurnId() != null
+                                && t.getIntentCode() != null)
                         .ifPresent(t -> {
-                            if (repository.confirmSourceTurn(t.getSourceTurnId(), factoryId, userId,
+                            // 引用是客户端带回的: 只认出了确认卡、且卡片意图与令牌意图一致的本人轮次 (B600 N8)
+                            if (repository.confirmSourceTurn(t.getSourceTurnId(), factoryId, userId, t.getIntentCode(),
+                                    FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
                                     IntentFlywheelTurn.Reaction.CONFIRMED, LocalDateTime.now()) == 1) {
                                 countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
                             } else {

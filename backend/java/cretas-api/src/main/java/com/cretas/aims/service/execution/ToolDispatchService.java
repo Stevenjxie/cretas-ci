@@ -121,6 +121,39 @@ public class ToolDispatchService {
     private java.time.Clock purchaseQueryClock = java.time.Clock.system(PURCHASE_FACTORY_ZONE);
 
     private java.time.Clock receiptClock = java.time.Clock.systemDefaultZone();
+
+    /**
+     * B609: 共享预处理里的相对日期 (没说时间的默认最近 N 天、原话里的「最近 / 昨天 / 上周」) 按工厂时区的「今天」换算,
+     * 不用服务器日期。时区取工厂设置 ({@code FactorySettings.timezone}, 建厂默认 Asia/Shanghai); 没有设置行时
+     * 才用服务器时区 (与改前一致); 配了但无效 = 明确拒绝, 不猜一个时区出数。
+     */
+    static final String FACTORY_ZONE_INVALID = "工厂时区设置无效，无法换算查询日期，请在工厂设置里改成有效时区后重试。";
+    @Autowired(required = false)
+    private com.cretas.aims.repository.FactorySettingsRepository factorySettingsRepository;
+    private java.time.Clock factoryDateClock = java.time.Clock.systemDefaultZone();
+
+    /** @throws java.time.DateTimeException 工厂设置里的时区无效 */
+    java.time.LocalDateTime factoryNow(String factoryId) {
+        String timezone = factorySettingsRepository == null || factoryId == null ? null
+                : factorySettingsRepository.findByFactoryId(factoryId)
+                        .map(com.cretas.aims.entity.FactorySettings::getTimezone).orElse(null);
+        return java.time.LocalDateTime.now(timezone == null || timezone.isBlank()
+                ? factoryDateClock : factoryDateClock.withZone(java.time.ZoneId.of(timezone.trim())));
+    }
+
+    /**
+     * 原话里的相对时间按工厂当地时间重算 (识别管线 / 短语直达给的预处理结果是按服务器时间算的)。
+     * 重算不出范围时 (预处理服务没接) 用预处理结果原样。
+     */
+    private TimeNormalizationRules.TimeRange factoryLocalTimeRange(PreprocessedQuery pq, String userInput, String factoryId) {
+        TimeNormalizationRules.TimeRange preprocessed = pq.getPrimaryTimeRange();
+        if (queryPreprocessorService == null || userInput == null || userInput.isBlank()) {
+            return preprocessed;
+        }
+        PreprocessedQuery local = queryPreprocessorService.preprocessRulesOnly(userInput, factoryNow(factoryId));
+        TimeNormalizationRules.TimeRange range = local == null ? null : local.getPrimaryTimeRange();
+        return range != null && range.isValid() ? range : preprocessed;
+    }
     private final ToolCallRedundancyService redundancyService;
     private final SelfCorrectionService selfCorrectionService;
     private final CorrectionAgentService correctionAgentService;
@@ -355,11 +388,12 @@ public class ToolDispatchService {
         return kept;
     }
 
-    private void completeReadTurn(ToolExecutor tool, AIIntentConfig intent, String factoryId, Long userId,
-                                  IntentExecuteRequest request, Map<String, Object> params,
-                                  Map<String, ReadTurnParameters.Source> sources, java.util.Set<String> doNotInherit) {
+    /** @return false = 工厂时区设置无效, 默认时间窗口换算不了 (调用方明确拒绝, 不执行查询)。 */
+    private boolean completeReadTurn(ToolExecutor tool, AIIntentConfig intent, String factoryId, Long userId,
+                                     IntentExecuteRequest request, Map<String, Object> params,
+                                     Map<String, ReadTurnParameters.Source> sources, java.util.Set<String> doNotInherit) {
         Map<?, ?> properties = ReadTurnParameters.properties(tool.getParametersSchema());
-        if (properties.isEmpty() || intent == null) return;
+        if (properties.isEmpty() || intent == null) return true;
         boolean replay = request.getContext() != null
                 && Boolean.TRUE.equals(request.getContext().get(ReadPaginationSupport.REPLAY_KEY));
         if (!replay && conversationMemoryService != null && request.getSessionId() != null
@@ -392,12 +426,17 @@ public class ToolDispatchService {
             }
         }
         if (!replay) {
-            applyDefaultRecentDays(tool.getParametersSchema(), properties, request, params, sources);
+            try {
+                applyDefaultRecentDays(factoryId, tool.getParametersSchema(), properties, request, params, sources);
+            } catch (java.time.DateTimeException invalidFactoryZone) {
+                return false;
+            }
             applyDefaultPageSize(properties, params, sources);
         }
         ReadTurnParameters.markDefaults(params, sources, properties);
         request.setReadTurnSnapshot(ReadTurnParameters.snapshot(
                 intent.getIntentCode(), tool.getToolName(), request.getUserInput(), params, sources, properties));
+        return true;
     }
 
     /** Steve 口径 7: 只读列表默认每页 20 条 (本轮没说、也没沿用时; 不超过工具声明的上限)。 */
@@ -419,15 +458,15 @@ public class ToolDispatchService {
      * Steve 口径 1: 没说时间 → 按工具声明的默认最近 N 天查 ({@link com.cretas.aims.ai.tool.TimeRangeFilter#DEFAULT_RECENT_DAYS}),
      * 回复开头写明。只对声明了这个默认、且真的按 startDate/endDate 过滤的工具生效。
      */
-    private static void applyDefaultRecentDays(Map<String, Object> schema, Map<?, ?> properties,
-                                               IntentExecuteRequest request, Map<String, Object> params,
-                                               Map<String, ReadTurnParameters.Source> sources) {
+    private void applyDefaultRecentDays(String factoryId, Map<String, Object> schema, Map<?, ?> properties,
+                                        IntentExecuteRequest request, Map<String, Object> params,
+                                        Map<String, ReadTurnParameters.Source> sources) {
         Integer days = com.cretas.aims.ai.tool.TimeRangeFilter.defaultRecentDays(schema);
         if (days == null || !properties.containsKey("startDate") || !properties.containsKey("endDate")
                 || !blank(params.get("startDate")) || !blank(params.get("endDate"))) {
             return;
         }
-        java.time.LocalDate to = java.time.LocalDate.now();
+        java.time.LocalDate to = factoryNow(factoryId).toLocalDate();   // 工厂当地的今天 (B609), 不是服务器日期
         java.time.LocalDate from = to.minusDays(days - 1L);
         params.put("startDate", from.toString());
         params.put("endDate", to.toString());
@@ -841,7 +880,12 @@ public class ToolDispatchService {
                 if (normalizedPeriod == null && traceDay == null && !expiryWindowBound && explicitLossWindow == null && orderWindow == null
                         && !datedBatch && pq.hasTimeRange()
                         && com.cretas.aims.ai.tool.TimeRangeFilter.mentionsTime(request.getUserInput())) {
-                    TimeNormalizationRules.TimeRange timeRange = pq.getPrimaryTimeRange();
+                    TimeNormalizationRules.TimeRange timeRange;
+                    try {
+                        timeRange = factoryLocalTimeRange(pq, request.getUserInput(), factoryId);
+                    } catch (java.time.DateTimeException invalidFactoryZone) {
+                        return readTurnRefusal(intent, "FAILED", FACTORY_ZONE_INVALID);
+                    }
                     if (timeRange != null && timeRange.isValid()) {
                         if ("production_progress_dashboard".equals(tool.getToolName())
                                 && timeRange.getStart().toLocalDate().equals(timeRange.getEnd().toLocalDate())) {
@@ -1009,7 +1053,9 @@ public class ToolDispatchService {
                     params.put(TimeRangeFilter.SAID, normalizedPeriod);
                     declaredPeriod.keySet().forEach(key -> readSources.put(key, ReadTurnParameters.Source.CURRENT_TURN));
                 }
-                completeReadTurn(tool, intent, factoryId, userId, request, params, readSources, readDoNotInherit);
+                if (!completeReadTurn(tool, intent, factoryId, userId, request, params, readSources, readDoNotInherit)) {
+                    return readTurnRefusal(intent, "FAILED", FACTORY_ZONE_INVALID);
+                }
             }
 
             // Learned rules, LLM extraction and resolved references are all untrusted inputs.

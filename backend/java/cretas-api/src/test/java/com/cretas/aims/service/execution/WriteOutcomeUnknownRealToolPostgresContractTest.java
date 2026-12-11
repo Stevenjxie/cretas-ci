@@ -81,6 +81,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
     static final long USER = 1707L;
     private static final String ROLE = "FACTORY_ADMIN";
     private static final String INTENT = "STOCK_OUT";
+    private static final String OTHER_INTENT = "STOCK_OUT_OTHER";
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -297,7 +298,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
     @Test
     void confirmedSourceReferenceTraversesRealConfirmEntry() {
         var ref = java.util.UUID.randomUUID();
-        var turn = pendingTurn(ref, FACTORY, USER, null);
+        var turn = pendingTurn(ref, FACTORY, USER, INTENT, null);
         var proof = preview(ref);
         assertThat(repository.findByToken(proof.proofToken()).orElseThrow().getSourceTurnId()).isEqualTo(ref.toString());
         assertThat(confirmEntry.confirm(FACTORY, proof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
@@ -306,13 +307,23 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
     }
 
     @Test
+    void successfulConfirmDoesNotMarkCardOfDifferentIntent() {
+        var ref = java.util.UUID.randomUUID();
+        var turn = pendingTurn(ref, FACTORY, USER, OTHER_INTENT, null);
+        var proof = preview(ref);
+
+        assertThat(confirmEntry.confirm(FACTORY, proof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        assertThat(flywheelTurns.findById(turn.getId()).orElseThrow().getReaction()).isNull();
+    }
+
+    @Test
     void failedExpiredAndCancelledConfirmationsDoNotMarkTurn() {
-        var failed = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var failed = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, INTENT, null);
         var failedProof = preview(java.util.UUID.fromString(failed.getTurnId()));
         tool.mode = Mode.REJECT_BEFORE_WRITE;
         assertThat(confirmEntry.confirm(FACTORY, failedProof, USER, ROLE).getStatus()).isNotEqualTo("SUCCESS");
         tool.mode = Mode.OK;
-        var expired = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var expired = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, INTENT, null);
         var expiredProof = preview(java.util.UUID.fromString(expired.getTurnId()));
         var token = repository.findByToken(expiredProof.proofToken()).orElseThrow();
         token.setExpiresAt(java.time.LocalDateTime.now().minusMinutes(1));
@@ -321,7 +332,7 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         assertThat(expiredResponse.getStatus()).isEqualTo("FAILED");
         assertThat(expiredResponse.getMessage()).contains("过期");
         assertThat(status(expiredProof)).isEqualTo(TokenStatus.EXPIRED);
-        var cancelled = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var cancelled = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, INTENT, null);
         var cancelledProof = preview(java.util.UUID.fromString(cancelled.getTurnId()));
         assertThat(previewTokens.cancelToken(cancelledProof.proofToken(), FACTORY, USER, "test")).isTrue();
         var cancelledResponse = confirmEntry.confirm(FACTORY, cancelledProof, USER, ROLE);
@@ -335,8 +346,8 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
 
     @Test
     void foreignReferencesCannotMarkAnotherOwnerOrFactory() {
-        for (var row : List.of(pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER + 1, null),
-                pendingTurn(java.util.UUID.randomUUID(), "F002", USER, null))) {
+        for (var row : List.of(pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER + 1, INTENT, null),
+                pendingTurn(java.util.UUID.randomUUID(), "F002", USER, INTENT, null))) {
             var proof = preview(java.util.UUID.fromString(row.getTurnId()));
             assertThat(confirmEntry.confirm(FACTORY, proof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
             assertThat(flywheelTurns.findById(row.getId()).orElseThrow().getReaction()).isNull();
@@ -345,8 +356,8 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
 
     @Test
     void twoCardsAndLegacyDigestResolveTheirOwnTurns() {
-        var first = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
-        var second = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var first = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, INTENT, null);
+        var second = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, INTENT, null);
         var firstProof = preview(java.util.UUID.fromString(first.getTurnId()));
         var secondProof = preview(java.util.UUID.fromString(second.getTurnId()));
         var replaced = confirmEntry.confirm(FACTORY, firstProof, USER, ROLE);
@@ -357,13 +368,13 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
         assertThat(confirmEntry.confirm(FACTORY, secondProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
         assertThat(flywheelTurns.findById(second.getId()).orElseThrow().getReaction())
                 .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
-        var otherFirst = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
-        var otherSecond = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, null);
+        var otherFirst = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, INTENT, null);
+        var otherSecond = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, OTHER_INTENT, null);
         var firstOtherProof = preview(java.util.UUID.fromString(otherFirst.getTurnId()));
         var config = intent();
-        config.setIntentCode("STOCK_OUT_OTHER");
+        config.setIntentCode(OTHER_INTENT);
         var otherResponse = dispatch.executeToolPreview(tool, FACTORY,
-                IntentExecuteRequest.builder().intentCode("STOCK_OUT_OTHER").userInput("出库")
+                IntentExecuteRequest.builder().intentCode(OTHER_INTENT).userInput("出库")
                         .context(new HashMap<>(Map.of("batchId", "MB-2"))).previewOnly(true)
                         .sourceTurnId(otherSecond.getTurnId()).build(), config, USER, ROLE);
         var action = otherResponse.getConfirmableAction();
@@ -376,19 +387,21 @@ class WriteOutcomeUnknownRealToolPostgresContractTest {
                     .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
         }
         var legacyProof = preview();
-        var legacy = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, legacyProof.commandDigest());
+        var legacy = pendingTurn(java.util.UUID.randomUUID(), FACTORY, USER, INTENT, legacyProof.commandDigest());
         assertThat(confirmEntry.confirm(FACTORY, legacyProof, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
         assertThat(flywheelTurns.findById(legacy.getId()).orElseThrow().getReaction())
                 .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Reaction.CONFIRMED);
     }
 
-    private com.cretas.aims.entity.intent.IntentFlywheelTurn pendingTurn(java.util.UUID id, String factory, long user, String digest) {
+    private com.cretas.aims.entity.intent.IntentFlywheelTurn pendingTurn(
+            java.util.UUID id, String factory, long user, String intentCode, String digest) {
         var row = new com.cretas.aims.entity.intent.IntentFlywheelTurn();
         row.setTurnId(id.toString()); row.setFactoryId(factory); row.setUserId(user); row.setSessionId("same-session");
         row.setEntry(com.cretas.aims.entity.intent.IntentFlywheelTurn.Entry.STREAM);
         row.setInputKind(com.cretas.aims.entity.intent.IntentFlywheelTurn.InputKind.TEXT);
         row.setCatalogVersion("test"); row.setSecrecyMode(com.cretas.aims.entity.intent.IntentFlywheelTurn.SecrecyMode.TEXT_DROPPED);
         row.setDecisionSource("test"); row.setDecisionAction(com.cretas.aims.entity.intent.IntentFlywheelTurn.Action.DIRECT);
+        row.setResponseIntentCode(intentCode);
         row.setFinalStatus("WRITE_CONFIRM_REQUIRED"); row.setConfirmDigest(digest); row.setCreatedAt(java.time.LocalDateTime.now());
         return flywheelTurns.saveAndFlush(row);
     }
