@@ -53,7 +53,10 @@ class FactoryEntityResolverWiringSourceContractTest {
             "ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java",
             "ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java",
             "ai/tool/impl/material/MaterialBatchQueryTool.java",
-            "ai/tool/impl/sales/SalesNeedCreateTool.java");
+            "ai/tool/impl/sales/SalesNeedCreateTool.java",
+            // B679 学习规则数据有效性闸: 只问 isKnownEntity (本厂是否有这条主数据, 返回布尔), 不取出、不外露对象;
+            // 目录查询全部按 factoryId 过滤, factoryId 为空按「不认」, 查询异常按「不认」(fail-closed)。
+            "service/impl/ParameterExtractionLearningServiceImpl.java");
 
     private static String code(String relative) throws IOException {
         Path p = MAIN.resolve(relative);
