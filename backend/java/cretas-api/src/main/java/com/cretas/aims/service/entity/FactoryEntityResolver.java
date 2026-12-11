@@ -129,6 +129,32 @@ public class FactoryEntityResolver {
         return resolveRows(kind, name, purpose, rows(factoryId, kind));
     }
 
+    /**
+     * {@code value} 是不是本厂的一个真实对象: ID 相等, 或全名 (供应商含简称) 规范化后相等。不给候选、不做包含匹配 ——
+     * 学习规则只许存 / 用能落到一条主数据上的值 (B679)。查不出来照样抛, 由调用方按「不认」处理。
+     *
+     * @throws IllegalArgumentException factoryId 为空
+     */
+    public boolean isKnownEntity(String factoryId, EntityKind kind, String value) {
+        if (factoryId == null || factoryId.isBlank()) {
+            throw new IllegalArgumentException("实体解析必须带 factoryId");
+        }
+        String trimmed = value == null ? "" : value.trim();
+        String full = fullKey(trimmed);
+        if (full.isEmpty()) {
+            return false;
+        }
+        for (Object[] raw : rows(factoryId, kind)) {
+            if (trimmed.equals(str(raw, 0))) {
+                return true;
+            }
+            if (row(kind, raw).anyName(n -> full.equals(fullKey(n)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Applies the same name matching to a directory already restricted by the caller's customer DataScope. */
     public ReadCatalog customerReadCatalog(List<CustomerDTO> scopedCustomers) {
         var entries = new LinkedHashMap<String, List<Candidate>>();
