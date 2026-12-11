@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { flushPromises, shallowMount } from '@vue/test-utils';
+import BlacklakeFixedBoard from '../BlacklakeFixedBoard.vue';
 import type { ExternalCostData, ExternalCostMetrics, ExternalProductionRow } from '@/api/smartbi/factoryGold';
 import { snapshotPeriod } from '@/composables/useFixedBiSource';
 import { whenLocaleReady } from '@/i18n';
 import { setExplicitLocale } from '@/i18n/preferences';
 import { useT } from '@/i18n-pilot/useT';
 import { BLACKLAKE_MODULES, fixedBiSnapshot, formatBiValue, type FixedBiModule, type Snapshot } from '../blacklakeFixedBi';
+
+vi.mock('../BlacklakeFixedChart.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/views/production-analytics/BlacklakeCostAnalysis.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/views/production-analytics/CostLaborReview.vue', () => ({ default: { template: '<div />' } }));
 
 const row = (reportDate: string, goodQty: number, defectQty: number, unit = 'KG', processName = '成品入库'): ExternalProductionRow => ({
   reportDate, productCode: 'P1', productName: '产品 A', processName, unit, goodQty, defectQty, defectRate: null, reportCount: 2,
@@ -34,6 +40,34 @@ const production = {
 const before: Snapshot = { production: { ...production, rows: [row('2026-10-19', 80, 8)] }, cost: null };
 
 describe('fixed Blacklake metrics match their original measures', () => {
+  it('switches the mounted board empty state and comparison tooltip', async () => {
+    const board = shallowMount(BlacklakeFixedBoard, {
+      props: { factoryId: 'FACTORY-FIXTURE', module: 'report', defaultPeriod: null, overview: null },
+      global: { stubs: {
+        ElButton: { template: '<button><slot /></button>' },
+        ElEmpty: { props: ['description'], template: '<p class="board-empty">{{ description }}</p>' },
+        ElDatePicker: true, ElDrawer: true, RouterLink: true,
+      } },
+    });
+    try {
+      for (const [locale, empty, title] of [
+        ['it-IT', 'Nessun grafico Blacklake disponibile per questo periodo', "Usa l'intervallo di date del report di confronto Blacklake"],
+        ['en-US', 'No Blacklake charts are available for this period', 'Use the date range of the Blacklake comparison report'],
+        ['zh-CN', '本期暂无可用的黑湖图表', '将日期范围切换为黑湖对照报告的期间'],
+      ] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(board.get('.board-empty').text()).toBe(empty);
+        expect(board.get('[data-tour="dashboard.period"]').attributes('title')).toBe(title);
+        expect(board.text()).not.toContain('common.blacklakeFixed.');
+      }
+    } finally {
+      board.unmount();
+      setExplicitLocale();
+      await whenLocaleReady();
+    }
+  });
   it('keeps all 101 factory charts for the observed snapshot shape, including zero-defect processes', () => {
     // Anonymized shape: 43 process/unit pairs, 42 with report quantities,
     // four finished-goods units and six material units; no customer rows are stored here.

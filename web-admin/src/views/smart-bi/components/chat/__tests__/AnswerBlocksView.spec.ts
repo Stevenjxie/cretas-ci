@@ -15,7 +15,7 @@ vi.resetModules();
 const { i18n, preloadAllLocales } = await import('@/i18n');
 const { setExplicitLocale } = await import('@/i18n/preferences');
 const { default: AnswerBlocksView } = await import('../AnswerBlocksView.vue');
-const { chartForAnswerTable, excelTableRows, parseAnswerBlocks } = await import('../answerBlocks');
+const { chartForAnswerTable, excelTableRows, parseAnswerBlocks, tableChartView } = await import('../answerBlocks');
 await preloadAllLocales();
 
 const button = { inheritAttrs: true, template: '<button type="button"><slot /></button>' };
@@ -45,6 +45,27 @@ function show(blocks: AnswerBlocks, hasChart = false, busy = false) {
     global: { stubs: { UButton: button } },
   });
 }
+
+it('renders the grouped chart and the legal numeric share bar together', () => {
+  const source = table(2);
+  source.columns.push({ label: 'Share', kind: 'percent' });
+  source.rows[0]!.push({ value: 38, display: '38%' });
+  source.rows[1]!.push('62%');
+  const chart = { type: 'bar' as const, title: 'Production share', option: {} };
+  const wrapper = mount(AnswerBlocksView, {
+    props: { blocks: payload([source]), chartViews: [tableChartView(source, chart)], busy: false },
+    slots: { chart: '<figure data-chart>Production share</figure>' },
+    global: { stubs: { UButton: button } },
+  });
+  try {
+    expect(wrapper.get('[data-chart]').text()).toBe('Production share');
+    expect(wrapper.findAll('.result-table .share-track > span').map(bar => bar.attributes('style'))).toEqual(['width: 38%;']);
+    source.rows[0]![2] = '38%';
+    expect(tableChartView(source, chart)).toBe('chart');
+  } finally {
+    wrapper.unmount();
+  }
+});
 
 afterEach(() => {
   setExplicitLocale('zh-CN');

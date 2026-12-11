@@ -14,6 +14,7 @@ import {
 } from './blacklakeFixedBi';
 import { askAiKey, type AskAiRequest } from './chartFocus';
 import { askAiSeed, synthesisItems } from './blacklakeBoardAi';
+import { usePageAiContexts } from './components/analysis/pageAiChat';
 import AnalysisSummaryList from './components/analysis/AnalysisSummaryList.vue';
 import { blacklakeSynthesis } from './blacklakeSynthesis';
 import { chartGroup, chartGroups, chartsForModule, featuredCharts, issueValueChart } from './blacklakeChartGroups';
@@ -23,6 +24,7 @@ const { t } = useT();
 const FactoryAnalysisChat = defineAsyncComponent(() => import('./FactoryAnalysisChat.vue'));
 const aiPanelOpen = ref(false);
 const aiSeed = ref('');
+const aiAutoSend = ref(false);
 const aiPointFocus = shallowRef<FactoryAnalysisPointFocus>();
 const aiSeedRevision = ref(0);
 const expanded = ref<string[]>([]);
@@ -110,6 +112,7 @@ const entryAlerts = computed(() => costAlerts(current.value.cost).map(costAlertT
 /** One 「问 AI」 drawer per page; a chart point or cost row opens it with its focus (B529). */
 function openAi(request?: AskAiRequest) {
   aiSeed.value = request ? askAiSeed(request, t) : '';
+  aiAutoSend.value = !!request;
   aiPointFocus.value = request?.pointFocus;
   const point = aiPointFocus.value;
   if (point && selection.value) {
@@ -122,6 +125,28 @@ function openAi(request?: AskAiRequest) {
   aiPanelOpen.value = true;
 }
 provide(askAiKey, openAi);
+
+/**
+ * 统一「问 AI」按钮 (PageAiChatHost, B525)：黑湖页不另起对话，按钮唤起上面同一个问数抽屉，
+ * 只把当前页面 / 数据源 / 日期筛选作为问题开头预填 (不自动发送，数据范围不变、不加金额出口)。
+ */
+function pageSeed() {
+  const [start, end] = selection.value ?? ['', ''];
+  return t('common.blacklakeFixed.board.pageSeed', { page: t(module.value.titleKey), start: start || '—', end: end || '—' }).slice(0, 1000);
+}
+function openPageAi() {
+  aiSeed.value = pageSeed();
+  aiAutoSend.value = false;
+  aiPointFocus.value = undefined;
+  aiSeedRevision.value++;
+  aiPanelOpen.value = true;
+}
+usePageAiContexts(() => t(module.value.titleKey), () => [{
+  key: props.module,
+  title: t(module.value.titleKey),
+  dataSummary: '',
+  dataScope: `${t('common.blacklakeFixed.source.blacklake')} ${selection.value?.join(' ~ ') ?? ''}`.trim(),
+}], { onAsk: openPageAi });
 
 watch(() => props.factoryId, () => {
   dateRange.value = null;
@@ -207,6 +232,7 @@ const collectedAt = computed(() => {
           <el-date-picker data-tour="supply.price-filter" :model-value="selection" :aria-label="t('common.blacklakeFixed.board.periodLabel')" type="daterange" value-format="YYYY-MM-DD"
             :start-placeholder="t('common.blacklakeFixed.board.start')" :end-placeholder="t('common.blacklakeFixed.board.end')" @update:model-value="dateRange = $event" />
           <el-button data-tour="dashboard.period" data-tour-action="click"
+            :title="t('common.blacklakeFixed.board.matchPeriodHelp')"
             :data-tour-data="!loaded ? 'loading' : snapshot.charts.length ? 'ready' : 'empty'"
             @click="useComparisonPeriod">{{ t('common.blacklakeFixed.board.matchPeriod') }}</el-button>
         </template>
@@ -263,7 +289,7 @@ const collectedAt = computed(() => {
       <router-link to="/external-software">{{ t('common.blacklakeFixed.board.verifyExternal') }}</router-link>
     </div>
     <el-drawer v-model="aiPanelOpen" :title="t('common.blacklakeFixed.board.askTitle')" destroy-on-close size="min(860px, 100%)">
-      <FactoryAnalysisChat :key="aiSeedRevision" blacklake :seed-question="aiSeed" :seed-point-focus="aiPointFocus" :auto-send="!!aiSeed" />
+      <FactoryAnalysisChat :key="aiSeedRevision" blacklake :seed-question="aiSeed" :seed-point-focus="aiPointFocus" :auto-send="aiAutoSend" />
     </el-drawer>
   </section>
 </template>
