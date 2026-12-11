@@ -47,12 +47,12 @@ class GoldDashboardCacheIsolationContractTest {
                 .thenReturn(dashboard("gold"), dashboard("ordinary"));
         when(salesData.countByFactoryIdAndDateRange(eq(factory), any(), any())).thenReturn(1L);
         when(cache.findByFactoryIdAndCacheKey(eq(factory), anyString()))
-                .thenAnswer(call -> Optional.ofNullable(stored.get(call.getArgument(1, String.class))));
+                .thenAnswer(call -> Optional.ofNullable(stored.get(call.getArgument(1, String.class).replace(":gold-primary", ""))));
         when(cache.findIncludingDeletedByFactoryIdAndCacheKey(eq(factory), anyString()))
-                .thenAnswer(call -> Optional.ofNullable(stored.get(call.getArgument(1, String.class))));
+                .thenAnswer(call -> Optional.ofNullable(stored.get(call.getArgument(1, String.class).replace(":gold-primary", ""))));
         when(cache.save(any(SmartBiAnalysisCache.class))).thenAnswer(call -> {
             var row = call.getArgument(0, SmartBiAnalysisCache.class);
-            stored.put(row.getCacheKey(), row);
+            stored.put(row.getCacheKey().replace(":gold-primary", ""), row);
             return row;
         });
 

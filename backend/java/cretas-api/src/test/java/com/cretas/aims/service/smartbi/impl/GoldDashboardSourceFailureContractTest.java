@@ -1,6 +1,7 @@
 package com.cretas.aims.service.smartbi.impl;
 
 import com.cretas.aims.client.GoldFinanceClient;
+import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.controller.SmartBIAnalysisController;
 import com.cretas.aims.controller.SmartBIDashboardController;
 import com.cretas.aims.dto.smartbi.DateRange;
@@ -14,6 +15,7 @@ import com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository;
 import com.cretas.aims.repository.smartbi.SmartBiQueryHistoryRepository;
 import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
 import com.cretas.aims.repository.smartbi.SmartBiUsageRecordRepository;
+import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.smartbi.DepartmentAnalysisService;
 import com.cretas.aims.service.smartbi.GoldDashboardBuilder;
 import com.cretas.aims.service.smartbi.InventoryHealthAnalysisService;
@@ -23,6 +25,7 @@ import com.cretas.aims.service.smartbi.RegionAnalysisService;
 import com.cretas.aims.service.smartbi.SmartBIIntentService;
 import com.cretas.aims.service.smartbi.SmartBIPromptService;
 import com.cretas.aims.service.smartbi.SmartBIService;
+import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -34,6 +37,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Map;
@@ -195,6 +199,37 @@ class GoldDashboardSourceFailureContractTest {
         verify(client, never()).fetchFinanceSummary(factory, START, END, 10);
         verify(client, never()).fetchDailyTrend(factory, START, END);
         verifyNoInteractions(legacySales, legacyRegion);
+    }
+
+    @Test
+    void authenticatedPlatformRequestRejectsBlankFactoryBeforeGoldLookup() throws Exception {
+        String token = "synthetic-gold-platform-token";
+        var jwt = mock(JwtUtil.class);
+        when(jwt.validateToken(token)).thenReturn(true);
+        when(jwt.getUserIdFromToken(token)).thenReturn(12L);
+        when(jwt.getRoleFromToken(token)).thenReturn("super_admin");
+        when(jwt.isExplicitPlatformToken(token)).thenReturn(true);
+        var auth = new JwtAuthInterceptor();
+        ReflectionTestUtils.setField(auth, "jwtUtil", jwt);
+        ReflectionTestUtils.setField(auth, "tokenBlacklistService", mock(TokenBlacklistService.class));
+        var controller = new SmartBIDashboardController(sales, departments, legacyRegion, finance,
+                mock(InventoryHealthAnalysisService.class), null, recommendations, dashboard, null, null);
+        var http = MockMvcBuilders.standaloneSetup(controller).addInterceptors(auth)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+        when(client.fetchDataRange(" ")).thenThrow(new IOException("invalid selection reached Gold"));
+        http.perform(get(URI.create("/api/mobile/%20/smart-bi/dashboard/executive"))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+        verify(jwt).isExplicitPlatformToken(token);
+        verifyNoInteractions(client, legacySales, legacyRegion, legacyFinance);
+
+        String factory = "F_GOLD_BLANK_CONTROL";
+        when(client.fetchDataRange(factory)).thenReturn(Map.of("day_count", 0));
+        http.perform(get(API + "/executive", factory).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
+        verify(client).fetchDataRange(factory);
+        verify(legacySales).findKpiSummary(eq(factory), any(), any());
     }
 
     private void stubGoldPresence() throws IOException {
