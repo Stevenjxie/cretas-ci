@@ -47,7 +47,7 @@ def post_json(url, payload, headers=None, timeout=240, *, evidence=None):
                 raise Unmeasured("响应不是有效的 UTF-8 JSON") from exc
 
 
-def execute(base, auth, payload, post=post_json):
+def execute(base, auth, payload, post=post_json, *, allow_empty_failure=False):
     """Log each response before decoding, including refusals and clarification turns."""
     def evidence(status, body):
         raw = body.decode("utf-8", errors="backslashreplace")
@@ -59,13 +59,22 @@ def execute(base, auth, payload, post=post_json):
 
     envelope = post(f"{base}/api/mobile/{FACTORY_ID}/ai-intents/execute", payload,
                     headers=auth, evidence=evidence)
-    if (not isinstance(envelope, dict) or type(envelope.get("success")) is not bool
-            or not isinstance(envelope.get("data"), dict) or not envelope["data"]):
+    if not isinstance(envelope, dict) or type(envelope.get("success")) is not bool:
         raise Unmeasured("响应缺少有效的 success/data 封装")
-    return envelope
+    data = envelope.get("data")
+    if isinstance(data, dict) and data:
+        return envelope
+    code, message = envelope.get("code"), envelope.get("message")
+    if (allow_empty_failure and not envelope["success"] and data is None
+            and type(code) is int and 400 <= code < 600
+            and isinstance(message, str) and message.strip()):
+        return envelope
+    raise Unmeasured("响应缺少有效的 success/data 封装")
 
 
 def business_problems(envelope):
     if not envelope["success"]:
-        return [f"业务未成功: code={envelope.get('code')}, status={envelope['data'].get('status')}"]
+        data = envelope.get("data")
+        status = data.get("status") if data is not None else None
+        return [f"业务未成功: code={envelope.get('code')}, status={status}"]
     return []
