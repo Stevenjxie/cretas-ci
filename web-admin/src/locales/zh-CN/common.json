@@ -2141,6 +2141,7 @@
   "common.blacklakeFixed.board.start": "开始日期",
   "common.blacklakeFixed.board.end": "结束日期",
   "common.blacklakeFixed.board.matchPeriod": "外部对照同期",
+  "common.blacklakeFixed.board.matchPeriodHelp": "将日期范围切换为黑湖对照报告的期间",
   "common.blacklakeFixed.board.loading": "正在读取黑湖快照和对比期间…",
   "common.blacklakeFixed.board.summary": "综合分析",
   "common.blacklakeFixed.board.periodSummary": "本期 {start} 至 {end}，对比 {previousStart} 至 {previousEnd}。期间按业务日期统计。",

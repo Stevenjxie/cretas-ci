@@ -2141,6 +2141,7 @@
   "common.blacklakeFixed.board.start": "Data di inizio",
   "common.blacklakeFixed.board.end": "Data di fine",
   "common.blacklakeFixed.board.matchPeriod": "Usa il periodo del confronto esterno",
+  "common.blacklakeFixed.board.matchPeriodHelp": "Usa l'intervallo di date del report di confronto Blacklake",
   "common.blacklakeFixed.board.loading": "Caricamento dell'istantanea Blacklake e del periodo di confronto…",
   "common.blacklakeFixed.board.summary": "Sintesi dell'analisi",
   "common.blacklakeFixed.board.periodSummary": "Periodo corrente: dal {start} al {end}. Confronto: dal {previousStart} al {previousEnd}. I periodi usano le date delle operazioni.",
