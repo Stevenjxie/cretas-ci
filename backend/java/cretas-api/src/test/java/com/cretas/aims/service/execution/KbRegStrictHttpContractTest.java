@@ -33,7 +33,7 @@ class KbRegStrictHttpContractTest {
     private static final String QUESTION = "四级食品召回按122号令应在多久内启动和完成";
     private static final String LEGACY = "122号令可能是笔误，原总局令第12号，72小时";
     private static final String NONE = "这句话我没对上系统里的功能，所以先不做任何操作。可以换个说法，或者说「帮助」看看我能做什么。";
-    private static final String KB_NOTICE = "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：";
+    private static final String KB_NOTICE = "知识库中没有找到这个问题的确切依据";
 
     @ParameterizedTest
     @ValueSource(strings = {"notice_insufficient", "notice_nohit", "notice_hit", "notice_off"})
@@ -304,10 +304,11 @@ class KbRegStrictHttpContractTest {
                     assertThat(response.path("kbOutcome").asText()).isEqualTo("cannot_confirm");
                     assertThat(response.path("message").asText()).startsWith(KB_NOTICE);
                     assertThat(response.path("formattedText").asText()).isEqualTo(response.path("message").asText());
-                    assertThat(response.path("suggestedActions").get(0).path("actionCode").asText())
-                            .isEqualTo("SELECT_INTENT");
-                    assertThat(response.path("suggestedActions").get(0).path("actionName").asText())
-                            .isEqualTo(h.readIntent.getIntentName());
+                    // B643: 无依据是终态说明, 不再附排在「以上都不是」后面的业务候选 (原断言钉的是「附候选」这个字面)。
+                    // 候选本身可用 (同一份候选在 KbNoBasisClarificationHttpContractTest 的未命中对照里照常出按钮)。
+                    assertThat(response.path("message").asText()).isEqualTo(SseStreamingService.KB_NO_BASIS_MESSAGE)
+                            .doesNotContain(h.readIntent.getIntentName());
+                    assertThat(output).doesNotContain("SELECT_INTENT");
                 } else {
                     assertThat(response.has("kbOutcome")).isFalse();
                     if (!scenario.equals("notice_hit")) {

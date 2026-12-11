@@ -142,6 +142,32 @@ def test_negative_point_keeps_its_sign():
     assert "-100.00 kg" in render_fact(fact, "zh-CN")
 
 
+def _tie_fact(count, dimension="time", locale="zh-CN"):
+    ctx = replace(context([1702.6] * count + [1422.46], dimension=dimension, aggregation="sum", unit="元", locale=locale),
+                  source_class="unknown", series_unit="", series_metric="销售额（元）")
+    return next(f for f in build_facts(ctx) if f.relation == "tie")
+
+
+def test_b289_many_ties_list_first_three_and_total():
+    """B289: 并列最高 18 天原来整串列出; 只点前 3 个, 其余给总数。"""
+    fact = _tie_fact(18)
+    assert len(fact.entities or fact.periods) == 18
+    line = render_fact(fact, "zh-CN")
+    assert line.startswith("销售额（元） · 2026-01-01、2026-01-02、2026-01-03等 18 天并列最高，均为 1,702.60"), line
+    assert "2026-01-04" not in line and "指标" not in line
+    assert "and others (18 days in total)" in render_fact(fact, "en-US")
+    assert "e altri (18 giorni in totale)" in render_fact(fact, "it-IT")
+
+
+def test_b289_three_or_fewer_ties_are_still_listed_in_full():
+    line = render_fact(_tie_fact(3), "zh-CN")
+    assert "2026-01-01、2026-01-02、2026-01-03并列最高" in line and "等" not in line
+
+
+def test_b289_non_date_ties_say_items_not_days():
+    assert "等 5 个并列最高" in render_fact(_tie_fact(5, dimension="category"), "zh-CN")
+
+
 def test_b484_unverified_chart_names_the_metric_and_unit_not_generic_placeholder():
     """B484: 来源未核实的图 (趋势页) 原来写「指标 · 2026-10-28最高，为 13,906.24」, 占位词「指标」且无单位。"""
     base = replace(context([100, 13906.24, 90], dimension="time", aggregation="sum"), source_class="unknown",

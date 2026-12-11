@@ -1141,7 +1141,11 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[], limitations=[period_error],
                                   context_id=context.context_id, subjects=[],
                                   follow_up_questions=factory_analysis_prompts(locale, 'period', 'period_example'))
-    intent = blacklake_ask.recognize(request.question) if not conversation.is_joint_intent(request.question) else None
+    # B130-R2: once the decision model has resolved the period for a configured Blacklake factory, the keyword
+    # report route must not pick the tool ahead of the model; it stays as the fallback when the model gave no decision.
+    model_decided = getattr(http_request.state, 'configured_blacklake_planned_scope', None) is not None
+    intent = (blacklake_ask.recognize(request.question)
+              if not model_decided and not conversation.is_joint_intent(request.question) else None)
     report = recommendation_data.get('blacklakeReport')
     if intent and report is not None:
         from smartbi.services.factory_charts.engine import _subject_id
@@ -1562,7 +1566,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       limitations=[f'联合分析必须由 {", ".join(sorted(required_families))} 真实候选共同支撑'],
                                       context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=factory_analysis_prompts(locale, 'joint'))
-    facts = conversation.facts_for(selected, summarize=True)
+    # Blacklake work-order cost comparisons/trends keep their per-product / per-day rows (as the keyword fallback
+    # does), not only the total row; a multi-chart overview and every other candidate keep the summary facts.
+    facts = [fact for item in selected for fact in conversation.facts_for(
+        [item], summarize=not (len(selected) == 1 and item.get('pointSummary') and str(item.get('source', '')).startswith('blacklake-cost')))]
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
