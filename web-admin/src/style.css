@@ -936,3 +936,9 @@ body[style*="col-resize"],
     height: 380px;
   }
 }
+
+/* B319: 字体栈首位是微软雅黑，意大利语/英语的弯撇号会取雅黑里的全角字形，显示成「all’  AI」。
+ * 非中文界面把拉丁字体放前面；中文名等 CJK 字符仍落到后面的雅黑/苹方。tokens.css 的值被闸钉住，所以在这里覆盖。 */
+:root:not(:lang(zh)) {
+  --cs-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+}

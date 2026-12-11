@@ -672,6 +672,7 @@ const trendSource = (): { chart: ChartWithMeta } | null => {
       aggregation: 'sum',
       domain: 'restaurant',
       unit: '元',
+      metricName: t('smartbi.dashboard.chart.salesAmount'),
     },
     config: {
       xAxis: { data: labels },

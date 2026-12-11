@@ -4579,16 +4579,22 @@ function handleKeydown(event: KeyboardEvent) {
 
     .questions-list, .recommend-chips {
       display: flex;
-      flex-wrap: nowrap;
+      // B109: 375 宽下推荐问句原来是一行横滑、第二个被右边裁掉；改成换行，不再横向滚动。
+      flex-wrap: wrap;
       gap: 8px;
       min-width: 0;
-      overflow-x: auto;
+      overflow-x: visible;
       padding: 3px;
     }
 
     :deep(.el-button) {
-      flex: 0 0 auto;
+      flex: 0 1 auto;
+      max-width: 100%;
+      height: auto;
+      min-height: 32px;
       margin-inline-start: 0;
+      white-space: normal;
+      text-align: start;
     }
   }
 

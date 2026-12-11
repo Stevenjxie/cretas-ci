@@ -72,6 +72,7 @@
   "smartbi.dashboard.filter.clear": "Clear filter",
   "smartbi.dashboard.chart.title": "Charts",
   "smartbi.dashboard.chart.salesTrend": "Sales trend",
+  "smartbi.dashboard.chart.salesAmount": "Sales",
   "smartbi.dashboard.chart.categoryRanking": "Ranking by category",
   "smartbi.dashboard.chart.categoryShare": "Sales share by product category",
   "smartbi.dashboard.chart.data": "Data",
