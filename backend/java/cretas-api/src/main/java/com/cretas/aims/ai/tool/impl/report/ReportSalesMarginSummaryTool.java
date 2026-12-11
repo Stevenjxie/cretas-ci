@@ -94,6 +94,11 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         boolean channelRequested = params.containsKey("channel") || Boolean.TRUE.equals(params.get("channelRequested"));
         String channel = params.get("channel") instanceof String value
                 && UnsupportedScopeFilters.requested(params, List.of(UnsupportedScopeFilters.CHANNEL)) ? value.strip() : null;
+        // A customer / product / other filter is refused before any channel or period follow-up: asking for the
+        // period first would let the next turn answer without the filter (BI-ASK-Q28-R3-1211).
+        if (UnsupportedScopeFilters.requested(params, SCOPE_FILTERS)) {
+            return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("salesMargin.unsupportedDimensions"), data);
+        }
         if (channelRequested && channel == null) {
             return buildSimpleResult("请指定一个明确的销售渠道，才能汇总渠道销售明细。", data);
         }
@@ -124,9 +129,6 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
             data.put("channel", channel);
         }
         String heading = start + " 至 " + end + (channel == null ? "" : " 渠道「" + channel + "」");
-        if (UnsupportedScopeFilters.requested(params, SCOPE_FILTERS)) {
-            return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("salesMargin.unsupportedDimensions"), data);
-        }
         data.put("basis", "销售额 = 销售订单明细折后未税收入（有售价的明细）；毛利 = 已回填成本明细的收入 − 成本；与 SKU 毛利率「实际销售毛利」同口径");
         boolean priceView = replyShowsPriceSpec(context, SkuGrossMarginTool.MARGIN_RATE_SPEC);
         boolean marginHidden = !priceView || !replyShowsAmount(context, "marginRate");
