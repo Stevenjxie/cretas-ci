@@ -119,9 +119,10 @@ class UserApiClient {
    * POST /api/{factoryId}/users
    */
   async createUser(request: CreateUserRequest, factoryId?: string): Promise<UserDTO> {
+    const { realName, role, ...fields } = request;
     const response = await apiClient.post<{ code: number; data: UserDTO; message: string; success: boolean; }>(
       `${this.getFactoryPath(factoryId)}/users`,
-      request
+      { ...fields, fullName: realName, roleCode: role }
     );
     return response.data;
   }

@@ -1,4 +1,7 @@
 {
+  "userCreate": {
+    "factoryRequired": "Seleziona una fabbrica."
+  },
   "common": {
     "sessionExpired": "Sessione scaduta. Accedere di nuovo."
   },

@@ -1,4 +1,7 @@
 {
+  "userCreate": {
+    "factoryRequired": "Select one factory."
+  },
   "title": "Platform Management Center",
   "home": {
     "greetings": {

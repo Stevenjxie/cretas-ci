@@ -80,30 +80,23 @@ type NavigationProp = NativeStackNavigationProp<UserManagementStackParamList, 'U
 // Static role definitions (roles are system-defined)
 const SYSTEM_ROLES: Role[] = [
   {
-    id: 'PLATFORM_ADMIN',
-    name: '平台管理员',
-    code: 'PLATFORM_ADMIN',
-    description: '拥有系统最高权限',
-    iconColor: '#1a1a2e',
-  },
-  {
-    id: 'FACTORY_SUPER_ADMIN',
+    id: 'factory_super_admin',
     name: '工厂超级管理员',
-    code: 'FACTORY_SUPER_ADMIN',
+    code: 'factory_super_admin',
     description: '管理单个工厂的所有业务',
     iconColor: '#ff6b6b',
   },
   {
-    id: 'DEPARTMENT_ADMIN',
+    id: 'department_admin',
     name: '部门管理员',
-    code: 'DEPARTMENT_ADMIN',
+    code: 'department_admin',
     description: '管理特定部门业务',
     iconColor: '#667eea',
   },
   {
-    id: 'OPERATOR',
+    id: 'operator',
     name: '操作员',
-    code: 'OPERATOR',
+    code: 'operator',
     description: '执行具体操作任务',
     iconColor: '#4facfe',
   },
@@ -250,7 +243,7 @@ export default function UserCreateScreen() {
     setFormData(prev => {
       const newRoles = prev.selectedRoles.includes(roleId)
         ? prev.selectedRoles.filter(r => r !== roleId)
-        : [...prev.selectedRoles, roleId];
+        : [roleId];
       validateField('selectedRoles', newRoles);
       return { ...prev, selectedRoles: newRoles };
     });
@@ -260,9 +253,10 @@ export default function UserCreateScreen() {
     setFormData(prev => {
       const newFactories = prev.selectedFactories.includes(factoryId)
         ? prev.selectedFactories.filter(f => f !== factoryId)
-        : [...prev.selectedFactories, factoryId];
+        : [factoryId];
       return { ...prev, selectedFactories: newFactories };
     });
+    setErrors(prevErrors => ({ ...prevErrors, factories: undefined }));
   };
 
   const validateForm = (): boolean => {
@@ -291,32 +285,33 @@ export default function UserCreateScreen() {
     if (formData.selectedRoles.length === 0) {
       newErrors.roles = '请至少选择一个角色';
     }
+    if (formData.selectedFactories.length === 0) {
+      newErrors.factories = t('userCreate.factoryRequired');
+    }
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = async () => {
-    if (!validateForm()) {
+    const [role] = formData.selectedRoles;
+    const [factoryId] = formData.selectedFactories;
+    if (!validateForm() || !role || !factoryId) {
       Alert.alert('表单错误', '请检查并修正表单中的错误');
       return;
     }
 
     setSubmitting(true);
     try {
-      // Get the primary role (first selected role)
-      const primaryRole = formData.selectedRoles[0];
-
       await userApiClient.createUser({
         username: formData.username,
         password: formData.password,
         realName: formData.realName,
         phone: formData.phone || undefined,
         email: formData.email || undefined,
-        role: primaryRole ?? '',
+        role,
         isActive: true,
-        // TODO: Add factory assignment support when API supports it
-      });
+      }, factoryId);
 
       Alert.alert('成功', '用户创建成功', [
         { text: '确定', onPress: () => navigation.goBack() },
@@ -589,13 +584,14 @@ export default function UserCreateScreen() {
                 >
                   {formData.selectedFactories.length
                     ? getSelectedFactoryNames()
-                    : '可选，分配用户到指定工厂'}
+                    : t('userCreate.factoryRequired')}
                 </Text>
               </View>
             </View>
             <IconButton icon="chevron-right" size={20} iconColor="#8c8c8c" />
           </TouchableOpacity>
 
+          {errors.factories && <HelperText type="error" visible>{errors.factories}</HelperText>}
           {/* Selected Factories Preview */}
           {formData.selectedFactories.length > 0 && (
             <View style={styles.selectedItems}>

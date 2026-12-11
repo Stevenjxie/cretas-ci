@@ -57,3 +57,7 @@ backend/java/cretas-api/src/main/java/com/cretas/aims/controller/finance/Invoice
 backend/java/cretas-api/src/main/java/com/cretas/aims/controller/finance/PaymentRecordController.java whitespace=trailing-space,cr-at-eol
 web-admin/src/views/finance/ar-ap/index.vue whitespace=trailing-space,cr-at-eol
 backend/java/cretas-api/src/main/java/com/cretas/aims/service/impl/LabelServiceImpl.java whitespace=trailing-space,cr-at-eol
+
+# Legacy RN user creation files retain CRLF; actual trailing spaces still fail diff checks.
+frontend/CretasFoodTrace/src/screens/hr/staff/StaffAddScreen.tsx whitespace=trailing-space,cr-at-eol
+frontend/CretasFoodTrace/src/services/api/userApiClient.ts whitespace=trailing-space,cr-at-eol

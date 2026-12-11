@@ -19,7 +19,10 @@ jest.mock('../../utils/permissionHelper', () => ({
   getPermissionDebugInfo: () => ({}),
 }));
 jest.mock('../../services/api/platformApiClient', () => ({
-  platformAPI: { getFactories: async () => ({ success: true, data: [] }) },
+  platformAPI: { getFactories: async () => ({
+    success: true,
+    data: [{ id: 'F-QA', factoryName: 'QA Factory' }, { id: 'F-OTHER', factoryName: 'Other Factory' }],
+  }) },
 }));
 jest.mock('../../services/api/departmentApiClient', () => ({
   departmentApiClient: { getDepartments: async () => ({ success: true, data: { content: [] } }) },
@@ -61,6 +64,8 @@ async function expectCreateRequest(url: string, fields: Record<string, unknown>)
   expect(request?.url).toBe(url);
   const payload: unknown = JSON.parse(request?.data ?? 'null');
   expect(payload).toEqual(expect.objectContaining(fields));
+  expect(payload).not.toHaveProperty('realName');
+  expect(payload).not.toHaveProperty('role');
   return payload;
 }
 
@@ -79,7 +84,9 @@ it('requests an enabled account from the factory user management screen', async 
   fireEvent.changeText(passwordInput, password);
   fireEvent.press(screen.getByText('common.create'));
 
-  await expectCreateRequest(managedUsersUrl, { username: 'factory_user', isActive: true });
+  await expectCreateRequest(managedUsersUrl, {
+    username: 'factory_user', fullName: 'Factory User', roleCode: 'operator', isActive: true,
+  });
 });
 
 it('requests an enabled account from the platform user creation screen', async () => {
@@ -106,7 +113,20 @@ it('requests an enabled account from the platform user creation screen', async (
   fireEvent.changeText(confirmInput, password);
   fireEvent.press(submit);
 
-  await expectCreateRequest(defaultUsersUrl, { username: 'platform_user', isActive: true });
+  expect(mock.history.post).toHaveLength(0);
+
+  fireEvent.press(screen.getAllByText('选择工厂')[0]!);
+  fireEvent.press(await screen.findByText('Other Factory'));
+  fireEvent.press(screen.getByText('QA Factory'));
+  const confirmFactory = screen.UNSAFE_getAllByType(Button).find(button =>
+    Array.isArray(button.props.children) && button.props.children.includes(1));
+  if (!confirmFactory) throw new Error('Missing factory confirmation button');
+  fireEvent.press(confirmFactory);
+  fireEvent.press(submit);
+
+  await expectCreateRequest('/api/mobile/F-QA/users', {
+    username: 'platform_user', fullName: 'Platform User', roleCode: 'operator', isActive: true,
+  });
 });
 
 it.each([
@@ -133,7 +153,9 @@ it.each([
   fireEvent.changeText(passwordInput, password);
   fireEvent.press(screen.getByText(t('staff.add.submit')));
 
-  const payload = await expectCreateRequest(defaultUsersUrl, { username: 'hr_user', password });
+  const payload = await expectCreateRequest(defaultUsersUrl, {
+    username: 'hr_user', fullName: 'HR User', roleCode: 'operator', password,
+  });
   expect(payload).not.toHaveProperty('isActive');
   await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith(t('messages.success'), message, expect.any(Array)));
 });
