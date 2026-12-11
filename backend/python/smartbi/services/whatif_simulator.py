@@ -7,7 +7,7 @@ model tuned for restaurant / food-processing businesses.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any
 
 import pandas as pd
@@ -23,6 +23,16 @@ DEFAULT_ELASTICITY = -1.2
 
 class MissingRevenueError(ValueError):
     """The upload has no usable revenue figure, so nothing can be simulated."""
+
+
+class MissingCostError(ValueError):
+    """The upload has no cost figure, so profit cannot be simulated (B676-R2)."""
+
+
+# Columns whose name says money goes out never count as revenue (B676-R2): a generic
+# 金额/合计 column such as 采购金额 or 成本合计 used to be summed as income.
+_COST_WORDS = ('成本', '采购', '费用', '支出', '工资', '租金', '房租', '进货',
+               'cost', 'cogs', 'purchase', 'expense', 'wage', 'rent')
 
 
 @dataclass
@@ -74,11 +84,14 @@ class CostStructure:
     """Extracted cost structure from uploaded data."""
     totalRevenue: float = 0.0
     totalCost: float = 0.0
-    ingredientRatio: float = 0.35     # default: 35% of revenue
-    laborRatio: float = 0.25          # default: 25%
-    rentRatio: float = 0.10           # default: 10%
-    otherRatio: float = 0.05          # default: 5%
-    grossMargin: float = 0.25
+    # B676-R2: a ratio exists only when its own column is in the upload; there are
+    # no industry defaults any more (they used to be returned as if uploaded).
+    ingredientRatio: Optional[float] = None
+    laborRatio: Optional[float] = None
+    rentRatio: Optional[float] = None
+    grossMargin: float = 0.0
+    revenueColumn: str = ''
+    costColumns: List[str] = field(default_factory=list)
 
 
 class WhatIfSimulator:
@@ -120,11 +133,12 @@ class WhatIfSimulator:
             "costStructure": {
                 "totalRevenue": round(cost_structure.totalRevenue, 2),
                 "totalCost": round(cost_structure.totalCost, 2),
-                "ingredientRatio": round(cost_structure.ingredientRatio, 4),
-                "laborRatio": round(cost_structure.laborRatio, 4),
-                "rentRatio": round(cost_structure.rentRatio, 4),
-                "otherRatio": round(cost_structure.otherRatio, 4),
+                "ingredientRatio": self._ratio(cost_structure.ingredientRatio),
+                "laborRatio": self._ratio(cost_structure.laborRatio),
+                "rentRatio": self._ratio(cost_structure.rentRatio),
                 "grossMargin": round(cost_structure.grossMargin, 4),
+                "revenueColumn": cost_structure.revenueColumn,
+                "costColumns": list(cost_structure.costColumns),
             },
             "scenarios": results,
             "sensitivityMatrix": sensitivity,
@@ -136,73 +150,59 @@ class WhatIfSimulator:
     # ------------------------------------------------------------------
 
     def _extract_cost_structure(self, df: pd.DataFrame) -> CostStructure:
-        """Attempt to extract cost structure from uploaded data.
+        """Extract revenue and cost from named upload columns only.
 
-        Heuristic: look for columns whose names match revenue/cost/ingredient
-        keywords.  If not found, use industry-average defaults.
+        B676 (2026-12-11): no revenue -> MissingRevenueError (was a synthetic 1,000,000).
+        B676-R2: no cost column -> MissingCostError (cost was 75% of revenue from
+        default ratios); generic 金额/合计 columns that name a cost are never revenue;
+        the columns actually used are returned so the caller can see the basis.
         """
         cs = CostStructure()
+        cols_lower = {c: str(c).lower() for c in df.columns}
 
-        cols_lower = {c: c.lower() for c in df.columns}
-
-        # --- Revenue detection ---
         revenue_col = self._find_column(cols_lower, [
             '营业收入', '收入', '销售额', '销售收入', 'revenue', 'sales',
             '总收入', '营收',
-        ])
-        if revenue_col:
-            cs.totalRevenue = self._column_total(df, revenue_col)
+        ], exclude=_COST_WORDS)
+        if not revenue_col:
+            revenue_col = self._find_column(cols_lower, ['金额', 'amount', '合计'], exclude=_COST_WORDS)
+        if not revenue_col:
+            raise MissingRevenueError(
+                "上传表中未找到收入列（如营业收入、销售额），无法进行价格模拟")
+        cs.revenueColumn = str(revenue_col)
+        cs.totalRevenue = self._column_total(df, revenue_col)
+        if not cs.totalRevenue > 0:
+            raise MissingRevenueError(
+                f"收入列「{revenue_col}」合计不大于 0，无法进行价格模拟，请检查上传表的收入数据")
 
-        # --- Cost detection ---
-        cost_col = self._find_column(cols_lower, [
-            '营业成本', '成本', '总成本', 'cost', 'cogs',
-            '销售成本', '直接成本',
+        parts = {
+            'ingredientRatio': self._find_column(cols_lower, ['原料成本', '食材成本', '原材料', 'ingredient', '食材']),
+            'laborRatio': self._find_column(cols_lower, ['人工成本', '人力成本', '工资', 'labor', '人工']),
+            'rentRatio': self._find_column(cols_lower, ['租金', '房租', 'rent', '租赁']),
+        }
+        part_totals = {}
+        for name, column in parts.items():
+            if column and column != revenue_col:
+                part_totals[name] = (column, self._column_total(df, column))
+                setattr(cs, name, part_totals[name][1] / cs.totalRevenue)
+        # A total-cost column is searched among the other columns, so 原料成本 is
+        # never mistaken for the whole cost.
+        component_columns = {column for column, _ in part_totals.values()}
+        cost_col = self._find_column({c: low for c, low in cols_lower.items()
+                                      if c not in component_columns and c != revenue_col}, [
+            '营业成本', '总成本', '销售成本', '直接成本', '成本', 'cost', 'cogs',
         ])
         if cost_col:
             cs.totalCost = self._column_total(df, cost_col)
-
-        # --- If no explicit columns, try to infer from totals / summary rows ---
-        amount_col = None
-        if cs.totalRevenue == 0:
-            # Try summing all numeric columns whose header contains 金额/amount
-            amount_col = self._find_column(cols_lower, ['金额', 'amount', '合计'])
-            if amount_col:
-                cs.totalRevenue = self._column_total(df, amount_col)
-
-        # Ingredient / labor / rent ratios
-        ingredient_col = self._find_column(cols_lower, [
-            '原料成本', '食材成本', '原材料', 'ingredient', '食材',
-        ])
-        labor_col = self._find_column(cols_lower, [
-            '人工成本', '人力成本', '工资', 'labor', '人工',
-        ])
-        rent_col = self._find_column(cols_lower, [
-            '租金', '房租', 'rent', '租赁',
-        ])
-
-        if cs.totalRevenue > 0:
-            if ingredient_col:
-                val = self._column_total(df, ingredient_col)
-                cs.ingredientRatio = val / cs.totalRevenue if cs.totalRevenue else 0.35
-            if labor_col:
-                val = self._column_total(df, labor_col)
-                cs.laborRatio = val / cs.totalRevenue if cs.totalRevenue else 0.25
-            if rent_col:
-                val = self._column_total(df, rent_col)
-                cs.rentRatio = val / cs.totalRevenue if cs.totalRevenue else 0.10
-
-            if cs.totalCost == 0:
-                cs.totalCost = cs.totalRevenue * (cs.ingredientRatio + cs.laborRatio + cs.rentRatio + cs.otherRatio)
-
-            cs.grossMargin = (cs.totalRevenue - cs.totalCost) / cs.totalRevenue if cs.totalRevenue else 0.25
+            cs.costColumns = [str(cost_col)]
+        elif part_totals:
+            # Only the components the upload has; nothing is added for missing ones.
+            cs.totalCost = sum(total for _, total in part_totals.values())
+            cs.costColumns = [str(column) for column, _ in part_totals.values()]
         else:
-            # B676 (2026-12-11): this used to invent a revenue of 1,000,000 with a 65%
-            # cost rate and answer as if the upload said so. No revenue -> no simulation.
-            if revenue_col or amount_col:
-                raise MissingRevenueError(
-                    "收入列合计不大于 0，无法进行价格模拟，请检查上传表的收入数据")
-            raise MissingRevenueError(
-                "上传表中未找到收入列（如营业收入、销售额），无法进行价格模拟")
+            raise MissingCostError(
+                "上传表中未找到成本列（如营业成本、原料成本、人工成本），无法模拟利润")
+        cs.grossMargin = (cs.totalRevenue - cs.totalCost) / cs.totalRevenue
 
         # Clamp gross margin to reasonable range
         cs.grossMargin = max(-1.0, min(1.0, cs.grossMargin))
@@ -365,12 +365,21 @@ class WhatIfSimulator:
         return float(pd.to_numeric(df[column], errors='coerce').sum())
 
     @staticmethod
-    def _find_column(cols_lower: Dict[str, str], keywords: List[str]) -> Optional[str]:
-        """Find first column whose lowercased name contains any keyword."""
+    def _ratio(value: Optional[float]) -> Optional[float]:
+        return None if value is None else round(value, 4)
+
+    @staticmethod
+    def _find_column(cols_lower: Dict[str, str], keywords: List[str],
+                     exclude: tuple = ()) -> Optional[str]:
+        """First column whose lowercased name contains a keyword.
+
+        Only header-contains-keyword counts (B676-R2: the old reverse test made a
+        column named "a" match "sales"); headers containing an ``exclude`` word skip.
+        """
         for kw in keywords:
             kw_lower = kw.lower()
             for orig, low in cols_lower.items():
-                if kw_lower in low or low in kw_lower:
+                if kw_lower in low and not any(word in low for word in exclude):
                     return orig
         return None
 

@@ -76,7 +76,7 @@ async def test_revenue_column_summing_to_zero_is_an_error(client):
     rows = [{"产品": "甲", "销售额": 0, "成本": 0}]
     response = await client.post(PATH, json=_body(rows), headers=_headers())
     body = _assert_no_made_up_figures(response)
-    assert "收入列合计不大于 0" in body["error"]
+    assert "收入列「销售额」合计不大于 0" in body["error"]
 
 
 async def test_positive_control_real_revenue_still_simulates(client):
@@ -94,3 +94,66 @@ def test_simulator_raises_instead_of_synthesizing():
 
     with pytest.raises(MissingRevenueError):
         WhatIfSimulator().simulate(pd.DataFrame(NO_REVENUE_ROWS), [ScenarioInput()])
+
+
+# ---------------------------------------------------------------------------
+# B676-R2 (review P1-b / P2-c): cost and revenue come only from named columns.
+# ---------------------------------------------------------------------------
+
+async def test_no_cost_column_is_a_clear_error_not_default_ratios(client):
+    """Before R2: revenue 5000 with no cost column gave cost 3750 (0.35+0.25+0.10+0.05)."""
+    response = await client.post(PATH, json=_body([{"产品": "甲", "销售额": 5000}]), headers=_headers())
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["success"] is False and body["costStructure"] is None and body["scenarios"] is None
+    assert "未找到成本列" in body["error"]
+    for fake in ("3750", "0.35", "0.25", "0.75"):
+        assert fake not in response.text, fake
+
+
+async def test_component_columns_give_only_their_own_ratios(client):
+    rows = [{"产品": "甲", "销售额": 1000, "原料成本": 300, "人工成本": 200}]
+    response = await client.post(PATH, json=_body(rows), headers=_headers())
+    body = response.json()
+    assert body["success"] is True, body
+    structure = body["costStructure"]
+    assert structure["totalCost"] == 500 and structure["grossMargin"] == 0.5
+    assert structure["ingredientRatio"] == 0.3 and structure["laborRatio"] == 0.2
+    assert structure["rentRatio"] is None and "otherRatio" not in structure  # no default 0.10 / 0.05
+    assert structure["revenueColumn"] == "销售额" and structure["costColumns"] == ["原料成本", "人工成本"]
+
+
+async def test_total_cost_column_wins_over_a_component(client):
+    rows = [{"产品": "甲", "销售额": 1000, "原料成本": 300, "总成本": 700}]
+    body = (await client.post(PATH, json=_body(rows), headers=_headers())).json()
+    assert body["costStructure"]["totalCost"] == 700 and body["costStructure"]["costColumns"] == ["总成本"]
+
+
+@pytest.mark.parametrize("header", ["采购金额", "成本合计", "费用金额"])
+async def test_cost_like_amount_column_is_never_revenue(client, header):
+    rows = [{"产品": "甲", header: 800, "成本": 100}]
+    body = (await client.post(PATH, json=_body(rows), headers=_headers())).json()
+    assert body["success"] is False and "未找到收入列" in body["error"]
+
+
+async def test_generic_amount_column_is_used_and_named(client):
+    rows = [{"产品": "甲", "金额": 900, "成本": 300}]
+    body = (await client.post(PATH, json=_body(rows), headers=_headers())).json()
+    assert body["success"] is True
+    assert body["costStructure"]["revenueColumn"] == "金额" and body["costStructure"]["totalRevenue"] == 900
+
+
+def test_short_header_is_not_matched_backwards():
+    """Before R2 a header "a" matched keyword "sales" ("a" in "sales")."""
+    import pandas as pd
+
+    with pytest.raises(MissingRevenueError):
+        WhatIfSimulator().simulate(pd.DataFrame([{"a": 500, "成本": 100}]), [ScenarioInput()])
+
+
+async def test_column_names_are_masked_without_price_permission(client):
+    rows = [{"产品": "甲", "销售额": 1000, "原料成本": 300}]
+    response = await client.post(PATH, json=_body(rows), headers=_headers("warehouse_worker"))
+    body = response.json()
+    assert body["amountsHidden"] is True and all(v is None for v in body["costStructure"].values())
+    assert "1000" not in response.text and "300" not in response.text
