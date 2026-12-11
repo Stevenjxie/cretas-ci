@@ -7,7 +7,7 @@ import type { StoredAskMessage } from '@/api/smartbi/askHistory';
  * download handles) is not.
  */
 export const STORED_MESSAGE_KEYS = [
-  'content', 'query', 'origQuery', 'source', 'templateCode', 'logId', 'cacheToken',
+  'query', 'origQuery', 'source', 'templateCode', 'logId', 'cacheToken',
   'feedbackTarget', 'feedbackValue', 'incompleteAnswer', 'incompleteReason', 'warning',
   'autoSourceLabel', 'autoSourceUploadId', 'sourceUploadId', 'chartConfig', 'charts',
   'blockCharts', 'blocks', 'table', 'insights',
