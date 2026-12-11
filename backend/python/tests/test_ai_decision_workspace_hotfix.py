@@ -211,8 +211,6 @@ def test_both_workspaces_down_use_action_pool_and_clarify(prod_1357):
     # 无 chat 核实闸的槽: 只有计费闸能拦, 拦的理由必须是 not_allowlisted (原 H1 场景)。
     ('REASONING', 'not_allowlisted'),
     ('SIMPLE_TEXT', 'not_allowlisted'),
-    # chat 槽: 等级路由层 chat_unverified 先拦 (与 main 同序, 见 test_chat_slot_c4_gate)。
-    ('CHAT', 'chat_unverified'),
 ])
 def test_configured_action_pair_refused_outside_action(prod_1357, monkeypatch, account, switch, slot, reason):
     from common import ai_level_context
@@ -223,8 +221,34 @@ def test_configured_action_pair_refused_outside_action(prod_1357, monkeypatch, a
     with pytest.raises(llm_router.LLMChainExhausted, match=reason):
         asyncio.run(llm_router.call_chain(getattr(llm_router.SLOT, slot), {'messages': [{'role': 'user', 'content': 'test'}]}))
     assert inner.sent == []
-    # 计费闸本身在判动作上下文之外一律拒 (与槽无关)。
+    # 缺少明确槽位时，直接判定仍拒绝该组合。
     assert llm_router._refuse_reason(*pair) == 'not_allowlisted'
+
+
+@pytest.mark.parametrize('account', ['aliyun_c_vl', 'aliyun_b_vl'])
+@pytest.mark.parametrize('slot', [llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION])
+def test_configured_qwen4_text_fallback_is_allowed_with_b_action_switch_off(prod_1357, monkeypatch, account, slot):
+    from common import ai_level_context
+    pair = (account, 'qwen4-35b-a3b')
+    monkeypatch.setenv('LLM_ACTION_POOL_B_QWEN4', '0')
+    monkeypatch.setattr(ai_level_context, 'configured_chain', lambda _: [pair])
+    inner = prod_1357(FakeInner(up={pair}))
+    asyncio.run(llm_router.call_chain(slot, {'messages': [{'role': 'user', 'content': 'test'}]}))
+    assert [(a, m) for a, m, _, _ in inner.sent] == [pair]
+    assert llm_router._refuse_reason(*pair) == 'not_allowlisted'
+
+
+@pytest.mark.parametrize('slot', [llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION])
+def test_a_qwen4_cannot_be_reintroduced_by_a_configured_text_chain(prod_1357, monkeypatch, slot):
+    from common import ai_level_context
+    pair = ('aliyun_a_vl', 'qwen4-35b-a3b')
+    monkeypatch.setattr(ai_level_context, 'configured_chain', lambda _: [pair])
+    inner = prod_1357(FakeInner(up={pair}))
+    assert llm_router._slot_refuse_reason(slot, *pair) == 'not_allowlisted'
+    with pytest.raises(llm_router.LLMChainExhausted, match=f'{slot.value}_unverified'):
+        asyncio.run(llm_router.call_chain(slot, {'messages': [{'role': 'user', 'content': 'test'}]}))
+    assert not inner.sent
+    assert pair in llm_router._action_logprob_chain()
 
 
 def test_action_gate_switch_off_and_general_sets(monkeypatch):
@@ -232,7 +256,7 @@ def test_action_gate_switch_off_and_general_sets(monkeypatch):
     monkeypatch.setenv('LLM_ACTION_POOL_B_QWEN4', '0')
     token = llm_router._ACTION_LOGPROB_CONTEXT.set(True)
     try:
-        for pair in llm_router._ACTION_ONLY_PAIRS:
+        for pair in llm_router._QWEN4_35B_PAIRS:
             assert pair not in llm_router._ALIYUN_FREE_QUOTA
             assert pair not in llm_router._MINIMAL_SAFE_SET
             expected = 'not_allowlisted' if pair[0] == 'aliyun_b_vl' else None
@@ -513,11 +537,13 @@ def test_action_pool_switch_default_and_on(monkeypatch, caplog):
     with caplog.at_level("INFO", logger="common.llm_router"):
         assert llm_router._action_logprob_chain() == expected
     assert "ACTION_LOGPROB_POOL" in caplog.text
-    assert all(p not in llm_router._build_chain(slot) for slot in llm_router.SLOT for p in expected)
+    for slot in llm_router.SLOT:
+        if slot not in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION):
+            assert not set(expected).intersection(llm_router._build_chain(slot)), slot
 
 
 def test_action_only_excluded_from_injected_decision_pool(monkeypatch):
-    pairs = list(llm_router._ACTION_ONLY_PAIRS)
+    pairs = list(llm_router._QWEN4_35B_PAIRS)
     monkeypatch.setitem(llm_router._SLOT_POOLS, llm_router.SLOT.DECISION,
                         list(llm_router._SLOT_POOLS[llm_router.SLOT.DECISION]) + pairs)
     assert all(pair not in llm_router._build_chain(llm_router.SLOT.DECISION) for pair in pairs)
