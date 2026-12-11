@@ -472,8 +472,11 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
     /**
      * B520 标准制费分母: 某工厂在 [from, until) 内完工的成品批次实际产量, 按批次单位分组。
      *
-     * <p>口径与成品出厂核算 {@link #findFinishedBatchSummaries} 一致: 状态 COMPLETED、按 {@code endTime}
+     * <p>口径参照成品出厂核算 {@link #findFinishedBatchSummaries}: 状态 COMPLETED、按 {@code endTime}
      * 落月、排除 CLERK_WIP 中间工件和试制批次、数量取 {@code actualQuantity} (成本分析同分母, 不用良品数)。
+     * 与它有一处不同: {@code batchType} / {@code isTrial} 为 NULL 的历史行这里<b>算正式批次</b>
+     * (同 {@link #findRecentCompletedByFactoryAndProductType} / {@link #findRecentPricedBatches} 的写法);
+     * 那条原生查询会把 NULL 行排除。{@code batch_type} 是 NOT NULL 列, {@code is_trial} 可空。
      * 软删除行由实体 {@code @Where(deleted_at IS NULL)} 排除。实际产量为空或不为正的批次不计入。
      *
      * <p>不在 SQL 里折算单位: 每个单位一行, 由调用方只取与产品同单位的那些行 (不同单位不可相加)。

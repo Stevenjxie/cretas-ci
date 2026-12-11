@@ -62,7 +62,7 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="标准BOM成本" width="190" align="right">
+      <el-table-column label="标准BOM成本" width="230" align="right">
         <template #default="{ row }">
           <span class="price-std">{{ money(row.standardCost, row.unit) }}</span>
           <div
@@ -131,9 +131,11 @@ interface ThreePriceRow {
   productCategory?: string;
   unit?: string;
   standardCost?: number | null;
+  standardCostWithOverhead?: number | null;
   overheadUnitCost?: number | null;
   overheadStatus?: string | null;
   overheadMonth?: string | null;
+  overheadMonthBasis?: string | null;
   salesPrice?: number | null;
   taxIncludedSalesPrice?: number | null;
   actualCost?: number | null;

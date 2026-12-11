@@ -94,12 +94,15 @@ public class ThreePriceComparisonService {
                     .productCategory(pt.getCategory())
                     .unit(pt.getUnit())
                     .standardCost(maskPrice ? null : standardCost)
-                    // B520: 无价格权限 → 制费金额与真实分摊状态一并隐藏 (只回 HIDDEN_BY_PERMISSION)
+                    // B520: 制费单列。standardCost / variancePct / overBudget 仍是料 + 人工口径 (评审 H1);
+                    // 无价格权限 → 制费金额、含制费合计与真实分摊状态一并隐藏 (只回 HIDDEN_BY_PERMISSION)
+                    .standardCostWithOverhead(maskPrice ? null : std.getTotalUnitCostWithOverhead())
                     .overheadUnitCost(maskPrice ? null : std.getOverheadUnitCost())
                     .overheadStatus(maskPrice
                             ? StandardCostService.OverheadStatus.HIDDEN_BY_PERMISSION.name()
                             : (std.getOverheadStatus() == null ? null : std.getOverheadStatus().name()))
                     .overheadMonth(std.getOverheadMonth())
+                    .overheadMonthBasis(std.getOverheadMonthBasis() == null ? null : std.getOverheadMonthBasis().name())
                     .salesPrice(maskPrice ? null : salesPrice)
                     .taxIncludedSalesPrice(maskPrice ? null : pt.getTaxIncludedUnitPrice())
                     .actualCost(maskPrice ? null : actualCost)
@@ -107,7 +110,7 @@ public class ThreePriceComparisonService {
                     .threshold(maskPrice ? null : threshold)
                     .grossMargin(maskPrice ? null : grossMargin)
                     .overBudget(overBudget)
-                    .caliberHint(std.getCaliberHint())
+                    .caliberHint(caliberHintFor(std, maskPrice))
                     .actualCostAsOfBatchNumber(latestPriced != null ? latestPriced.getBatchNumber() : null)
                     .actualCostAsOf(latestPriced != null ? latestPriced.getCreatedAt() : null)
                     .build());
@@ -120,6 +123,22 @@ public class ThreePriceComparisonService {
                 .thenComparing(r -> r.getProductName() == null ? "" : r.getProductName()));
 
         return rows;
+    }
+
+    /** 无价格权限时代替制费说明的中性文案: 不透露是否已配置、是否分摊成功、该月有无完工。 */
+    static final String OVERHEAD_HINT_HIDDEN = "制费信息按权限不显示";
+
+    /**
+     * 出口的口径说明 = 标准成本口径 (料 + 人工, 与 B520 前相同) + 制费说明。
+     * 无价格权限: 制费部分一律换成 {@link #OVERHEAD_HINT_HIDDEN} (与真实状态无关, 评审 L1)。
+     */
+    private static String caliberHintFor(StandardCostService.StandardUnitCost std, boolean maskPrice) {
+        String base = std.getCaliberHint();
+        String overhead = maskPrice ? OVERHEAD_HINT_HIDDEN : std.getOverheadHint();
+        if (overhead == null || overhead.isBlank()) {
+            return base;
+        }
+        return base == null || base.isBlank() ? overhead : base + "；" + overhead;
     }
 
     /**

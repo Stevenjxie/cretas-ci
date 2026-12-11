@@ -207,9 +207,10 @@ class StandardOverheadAllocationPostgresContractTest {
         StandardUnitCost std = service("盒").resolveStandardUnitCost(FACTORY, PT, NOV);
 
         assertThat(std.getOverheadStatus()).isEqualTo(OverheadStatus.ALLOCATED);
-        // (3000 + 2000) ÷ 1000 盒 = 5.00; 料 8 + 人工 2 + 制费 5 = 15
+        // (3000 + 2000) ÷ 1000 盒 = 5.00, 单列; 对比用标准仍是料 8 + 人工 2 = 10, 含制费合计 15
         assertThat(std.getOverheadUnitCost()).isEqualByComparingTo("5.00");
-        assertThat(std.getTotalUnitCost()).isEqualByComparingTo("15.00");
+        assertThat(std.getTotalUnitCost()).isEqualByComparingTo("10.00");
+        assertThat(std.getTotalUnitCostWithOverhead()).isEqualByComparingTo("15.00");
     }
 
     @Test
