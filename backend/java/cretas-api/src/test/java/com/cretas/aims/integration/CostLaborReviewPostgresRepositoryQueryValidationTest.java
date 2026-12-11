@@ -125,6 +125,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -136,6 +137,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.DriverManager;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -143,12 +146,17 @@ import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 
@@ -1014,6 +1022,149 @@ class CostLaborReviewPostgresRepositoryQueryValidationTest {
         } finally {
             jdbc.update("UPDATE production_batches SET end_time=NULL WHERE factory_id=? AND production_plan_id=?",
                     FACTORY, PLAN);
+        }
+    }
+
+    @Test
+    void commitFailureRecordsExactlyOneRollbackAuditAndAllowsRetry() throws Exception {
+        resetImportPlans();
+        long receipts = auditCount("CONFIRM_LABOR_IMPORT", true);
+        long successfulWrites = auditCount("UPDATE_ACTUAL_COSTS", true);
+        long failures = auditCount("CONFIRM_LABOR_IMPORT_ROLLBACK", false);
+        String importToken = confirmedToken(preview(31,
+                editedFile(List.of(PLAN, SECOND), List.of("22.00", "33.00"))));
+        assertThat(importToken).isNotBlank();
+        String tokenHash = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(importToken.getBytes(StandardCharsets.UTF_8)));
+
+        // A deferred constraint fires on COMMIT, after the service has flushed and staged the receipt.
+        jdbc.execute("""
+                CREATE FUNCTION reject_labor_import_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'labor import rejected at commit' USING ERRCODE = '23514';
+                END;
+                $$
+                """);
+        try {
+            jdbc.execute("""
+                    CREATE CONSTRAINT TRIGGER reject_labor_import_receipt
+                    AFTER INSERT ON operation_logs DEFERRABLE INITIALLY DEFERRED
+                    FOR EACH ROW WHEN (NEW.action = 'CONFIRM_LABOR_IMPORT')
+                    EXECUTE FUNCTION reject_labor_import_receipt()
+                    """);
+            var rejected = confirm(31, importToken).andReturn();
+            assertThat(rejected.getResponse().getStatus()).isBetween(400, 599);
+            assertThat(rejected.getResolvedException()).hasStackTraceContaining("labor import rejected at commit");
+            assertThat(labor(PLAN)).isEqualByComparingTo("10.00");
+            assertThat(labor(SECOND)).isEqualByComparingTo("15.00");
+            assertThat(auditCount("CONFIRM_LABOR_IMPORT", true)).isEqualTo(receipts);
+            assertThat(auditCount("UPDATE_ACTUAL_COSTS", true)).isEqualTo(successfulWrites);
+
+            for (int i = 0; i < 100 && auditCount("CONFIRM_LABOR_IMPORT_ROLLBACK", false) == failures; i++) {
+                Thread.sleep(25);
+            }
+            assertThat(auditCount("CONFIRM_LABOR_IMPORT_ROLLBACK", false))
+                    .as("commit-time rollback audit count").isEqualTo(failures + 1);
+            assertThat(jdbc.queryForList("""
+                    SELECT factory_id, user_id, module, entity_type, error_message
+                    FROM operation_logs WHERE action='CONFIRM_LABOR_IMPORT_ROLLBACK'
+                        AND entity_id=? AND success=false
+                    """, tokenHash)).singleElement().satisfies(audit -> assertThat(audit)
+                    .containsEntry("factory_id", FACTORY).containsEntry("user_id", 31L)
+                    .containsEntry("module", "PRODUCTION_PLAN").containsEntry("entity_type", "CostLaborImport")
+                    .containsEntry("error_message", "COST_LABOR_IMPORT_TRANSACTION_ROLLED_BACK"));
+        } finally {
+            jdbc.execute("DROP TRIGGER IF EXISTS reject_labor_import_receipt ON operation_logs");
+            jdbc.execute("DROP FUNCTION reject_labor_import_receipt()");
+        }
+
+        confirm(31, importToken).andExpect(status().isOk()).andExpect(jsonPath("$.data.replayed").value(false));
+        confirm(31, importToken).andExpect(status().isOk()).andExpect(jsonPath("$.data.replayed").value(true));
+        assertThat(labor(PLAN)).isEqualByComparingTo("22.00");
+        assertThat(labor(SECOND)).isEqualByComparingTo("33.00");
+        assertThat(auditCount("CONFIRM_LABOR_IMPORT", true)).isEqualTo(receipts + 1);
+        awaitAuditCount(successfulWrites + 2);
+    }
+
+    @Test
+    void concurrentConfirmationOfSameTokenWritesOnce() throws Exception {
+        resetImportPlans();
+        long receipts = auditCount("CONFIRM_LABOR_IMPORT", true);
+        long writes = auditCount("UPDATE_ACTUAL_COSTS", true);
+        String token = confirmedToken(preview(31, editedFile(List.of(PLAN), List.of("22.00"))));
+        assertThat(token).isNotBlank();
+
+        var results = confirmWhileFirstHoldsFactoryLock(token, token);
+        status().isOk().match(results.getFirst());
+        jsonPath("$.data.replayed").value(false).match(results.getFirst());
+        var second = results.getLast();
+        status().isOk().match(second);
+        jsonPath("$.data.replayed").value(true).match(second);
+        jsonPath("$.data.rows[0].actualLaborCost").value(22).match(second);
+        assertThat(labor(PLAN)).isEqualByComparingTo("22.00");
+        assertThat(auditCount("CONFIRM_LABOR_IMPORT", true)).isEqualTo(receipts + 1);
+        awaitAuditCount(writes + 1);
+    }
+
+    @Test
+    void concurrentDifferentTokensRejectStaleBatchWithoutWritingAnyRow() throws Exception {
+        resetImportPlans();
+        long receipts = auditCount("CONFIRM_LABOR_IMPORT", true);
+        long writes = auditCount("UPDATE_ACTUAL_COSTS", true);
+        LocalDateTime untouchedVersion = planUpdatedAt(SECOND);
+        String first = confirmedToken(preview(31, editedFile(List.of(PLAN), List.of("22.00"))));
+        String second = confirmedToken(preview(31,
+                editedFile(List.of(SECOND, PLAN), List.of("44.00", "33.00"))));
+        assertThat(first).isNotBlank().isNotEqualTo(second);
+        assertThat(second).isNotBlank();
+
+        var results = confirmWhileFirstHoldsFactoryLock(first, second);
+        status().isOk().match(results.getFirst());
+        jsonPath("$.data.replayed").value(false).match(results.getFirst());
+        status().isConflict().match(results.getLast());
+        jsonPath("$.errorCode").value("COST_LABOR_IMPORT_VERSION").match(results.getLast());
+        assertThat(labor(PLAN)).isEqualByComparingTo("22.00");
+        assertThat(labor(SECOND)).isEqualByComparingTo("15.00");
+        assertThat(planUpdatedAt(SECOND)).isEqualTo(untouchedVersion);
+        assertThat(auditCount("CONFIRM_LABOR_IMPORT", true)).isEqualTo(receipts + 1);
+        awaitAuditCount(writes + 1);
+    }
+
+    private List<MvcResult> confirmWhileFirstHoldsFactoryLock(String first, String second) throws Exception {
+        var firstHasLock = new CountDownLatch(1);
+        var allowFirstToCommit = new CountDownLatch(1);
+        var firstCall = new AtomicBoolean(true);
+        var firstBackend = new AtomicInteger();
+        when(rowScope.creatorIds(FACTORY)).thenAnswer(invocation -> {
+            if (firstCall.getAndSet(false)) {
+                firstBackend.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                firstHasLock.countDown();
+                assertThat(allowFirstToCommit.await(10, TimeUnit.SECONDS)).isTrue();
+            }
+            return null;
+        });
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            try {
+                var winner = workers.submit(() -> confirm(31, first).andReturn());
+                assertThat(firstHasLock.await(10, TimeUnit.SECONDS)).isTrue();
+                var contender = workers.submit(() -> confirm(31, second).andReturn());
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                boolean blocked;
+                do {
+                    blocked = Boolean.TRUE.equals(jdbc.queryForObject("""
+                            SELECT EXISTS (
+                                SELECT FROM pg_stat_activity WHERE datname = current_database()
+                                    AND wait_event_type = 'Lock' AND ? = ANY(pg_blocking_pids(pid))
+                            )
+                            """, Boolean.class, firstBackend.get()));
+                    if (!blocked) Thread.sleep(25);
+                } while (!blocked && System.nanoTime() < deadline);
+                assertThat(blocked).as("second confirmation blocked by first PostgreSQL transaction").isTrue();
+                allowFirstToCommit.countDown();
+                return List.of(winner.get(10, TimeUnit.SECONDS), contender.get(10, TimeUnit.SECONDS));
+            } finally {
+                allowFirstToCommit.countDown();
+            }
         }
     }
 

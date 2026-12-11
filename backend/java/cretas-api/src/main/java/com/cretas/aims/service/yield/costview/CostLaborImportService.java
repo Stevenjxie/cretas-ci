@@ -1,5 +1,6 @@
 package com.cretas.aims.service.yield.costview;
 
+import com.cretas.aims.audit.RequestAuditSupport;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.datacenter.OperationLog;
 import com.cretas.aims.exception.BusinessException;
@@ -8,6 +9,7 @@ import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.datacenter.OperationLogRepository;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.ProductionPlanService;
+import com.cretas.aims.service.datacenter.OperationLogService;
 import com.cretas.aims.service.finance.ProductionCostConsistency;
 import com.cretas.aims.service.inventory.FinishedGoodsReservationLock;
 import com.cretas.aims.service.processsecret.ProcessSecretAggregateExclusions.Scope;
@@ -18,10 +20,15 @@ import com.cretas.aims.service.yield.costview.CostLaborImportWorkbook.TemplateRo
 import com.cretas.aims.service.yield.costview.CostLaborReviewService.Filter;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
 import java.security.MessageDigest;
@@ -42,6 +49,7 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class CostLaborImportService {
     public static final int MAX_FILE_BYTES = CostLaborImportWorkbook.MAX_FILE_BYTES;
     private static final String MODULE = "PRODUCTION_PLAN";
@@ -57,6 +65,7 @@ public class CostLaborImportService {
     private final ProductionCostConsistency consistency;
     private final FinishedGoodsReservationLock inventoryLock;
     private final OperationLogRepository operationLogs;
+    private final OperationLogService audit;
     private final EntityManager em;
 
     public record PreviewRow(int line, String planId, String planNumber, BigDecimal before,
@@ -189,7 +198,31 @@ public class CostLaborImportService {
         operationLogs.save(OperationLog.builder().factoryId(factoryId).userId(actorId)
                 .module(MODULE).action(RECEIPT_ACTION).entityType(RECEIPT_TYPE).entityId(verified.id())
                 .newValue(Map.of("sha256", verified.payload().fileHash(), "rows", changes.size())).build());
+        auditIfConfirmationRollsBack(factoryId, actorId, token);
         return new Confirmation(List.copyOf(rows), false);
+    }
+
+    private void auditIfConfirmationRollsBack(String factoryId, Long actorId, String token) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) return;
+                try {
+                    // The async audit uses a separate transaction. Its action and identifier are
+                    // distinct from the durable success receipt used for idempotent replay.
+                    audit.record(OperationLog.builder().factoryId(factoryId).userId(actorId)
+                            .module(MODULE).action("CONFIRM_LABOR_IMPORT_ROLLBACK").entityType(RECEIPT_TYPE)
+                            .entityId(sha256(token.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                            .success(false).errorMessage("COST_LABOR_IMPORT_TRANSACTION_ROLLED_BACK").build());
+                    if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+                        RequestAuditSupport.markExplicitAudit(attrs.getRequest());
+                    }
+                } catch (RuntimeException failure) {
+                    log.error("Labor import rollback audit submission failed: factory={}, errorType={}",
+                            factoryId, failure.getClass().getSimpleName());
+                }
+            }
+        });
     }
 
     private Map<String, ProductionPlan> loadPlans(String factoryId, java.util.Collection<String> ids) {
