@@ -567,7 +567,13 @@ async function sendQuestion(
     assistantTurn.status = data.status;
     assistantTurn.cacheToken = data.status === 'answered' ? data.cacheToken : undefined;
     assistantTurn.recommendations = data.status === 'answered' ? (data.recommendations || []) : [];
-    assistantTurn.facts = data.facts || [];
+    const seenFacts = new Set<string>();
+    assistantTurn.facts = (data.facts ?? []).filter(fact => {
+      const key = JSON.stringify([fact.label, fact.value, fact.unit, fact.source]);
+      if (seenFacts.has(key)) return false;
+      seenFacts.add(key);
+      return true;
+    });
     assistantTurn.limitations = data.limitations || [];
     assistantTurn.sourceErrors = data.sourceErrors || [];
     assistantTurn.followUps = data.followUpQuestions || [];
@@ -740,7 +746,11 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
           <div v-else-if="turn.clarification" class="clarification-note">{{ t('common.factoryChat.clarifyPeriod') }}</div>
           <el-button v-if="turn.clarification && turn.clarificationHasSubjects && analysisSubject" size="small" type="primary" @click="sendClarification(turn.question || lastQuestion)">{{ t('common.factoryChat.retryProduct') }}</el-button>
           <div v-if="turn.facts?.length" class="facts" data-testid="factory-analysis-facts">
-            <div v-for="fact in turn.facts" :key="fact.id" class="fact"><span>{{ fact.label }}</span><strong>{{ fact.value ?? '—' }} {{ fact.unit }}</strong><small>{{ fact.source }}</small></div>
+            <div v-for="fact in turn.facts" :key="fact.id" class="fact">
+              <span>{{ fact.label }}</span>
+              <strong v-if="fact.value != null">{{ fact.value }} {{ fact.unit }}</strong>
+              <strong v-else>—</strong><small>{{ fact.source }}</small>
+            </div>
           </div>
           <div v-if="turn.limitations?.length" class="limitations" data-testid="factory-analysis-limitations"><strong>{{ t('common.factoryChat.limitations') }}</strong><ul><li v-for="item in turn.limitations" :key="item">{{ item }}</li></ul></div>
           <el-alert v-if="turn.sourceErrors?.length" type="warning" :closable="false" show-icon data-testid="factory-analysis-source-errors"><template #title>{{ t('common.factoryChat.partialSourceError') }}</template><ul><li v-for="item in turn.sourceErrors" :key="`${item.source}-${sourceErrorText(item)}`">{{ sourceErrorText(item) }}</li></ul></el-alert>
@@ -866,15 +876,15 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
 }
 .turn__text { white-space:pre-wrap; overflow-wrap:anywhere; font-size:16px; line-height:1.6; }
 .clarification-note { margin-top:8px; color:var(--el-color-warning); font-size:13px; }
-.facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px; margin-top:12px; }
-.fact { display:flex; flex-direction:column; gap:3px; padding:9px; border-radius:6px; background:var(--el-fill-color-light); }
+.facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:8px; margin-top:12px; }
+.fact { display:flex; flex-direction:column; min-width:0; overflow-wrap:anywhere; gap:3px; padding:9px; border-radius:6px; background:var(--el-fill-color-light); }
 .fact strong { font-size:16px; }.fact small { color:var(--el-text-color-secondary); }
 .limitations { margin-top:12px; padding:9px 12px; border-left:3px solid var(--el-color-warning); background:var(--el-color-warning-light-9); font-size:12px; }
 .limitations ul, .turn :deep(.el-alert ul) { margin:5px 0 0; padding-left:18px; }
 .answer-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:12px 0; color:var(--el-text-color-secondary); font-size:12px; }
 .answer-charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:10px; }
 .answer-chart { min-width:0; padding:10px; border:1px solid var(--el-border-color-lighter); border-radius:8px; }
-.answer-chart__heading { display:flex; justify-content:space-between; gap:8px; margin-bottom:6px; }.answer-chart__heading span { color:var(--el-text-color-secondary); font-size:12px; }
+.answer-chart__heading { display:flex; flex-wrap:wrap; justify-content:space-between; overflow-wrap:anywhere; gap:8px; margin-bottom:6px; }.answer-chart__heading span { color:var(--el-text-color-secondary); font-size:12px; }
 .followups { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .followups :deep(.el-button) { min-height: 32px; margin: 0; }
 .catalog-header { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }.catalog-header span { color:var(--el-text-color-secondary); font-size:12px; }.catalog-header .el-button { margin-left:auto; }
