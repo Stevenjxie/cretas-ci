@@ -60,7 +60,7 @@ from common.llm_redactor import (
     restore_text,
 )
 from smartbi.agent.budget_tracker import AgentBudgetTracker
-from smartbi.agent.insight_text import dashboard_text, sales_coverage
+from smartbi.agent.insight_text import dashboard_text, sales_coverage, strip_markdown
 from smartbi.agent.narrative_cache import (
     NarrativeCacheService,
     compute_question_hash,
@@ -199,7 +199,7 @@ def is_unverified_numeric_text(text: str) -> bool:
     return any(character.isnumeric() or character in "两兩" for character in text) or bool(_SPELLED_NUMBERS.search(text))
 
 
-def _has_unverified_operating_answer(text: str) -> bool:
+def has_unverified_operating_answer(text: str) -> bool:
     # Restricted model prose may discuss operations only, including in languages
     # whose compound number words cannot be enumerated reliably.
     return is_unverified_numeric_text(text) or bool(_MONETARY_TERMS.search(text))
@@ -437,7 +437,7 @@ class AgentOrchestrator:
 
         # 5. Post-call bookkeeping
         post_budget = await self._budget.consume(factory_id, tokens)
-        if not self._price_visible and _has_unverified_operating_answer(answer):
+        if not self._price_visible and has_unverified_operating_answer(strip_markdown(answer)):
             return InsightResponse(
                 answer=_operations_rule_insight(data, self.locale),
                 source=RESULT_SOURCE_DEGRADED,
@@ -750,7 +750,7 @@ class AgentOrchestrator:
         # hits show real 门店/菜品 names, not 门店A).
         answer = restore_text("".join(full_text_parts), _scope.placeholder_map).strip()
         # Amounts can span provider chunks. Validate before emitting any restricted text.
-        if not self._price_visible and _has_unverified_operating_answer(answer):
+        if not self._price_visible and has_unverified_operating_answer(strip_markdown(answer)):
             await self._budget.consume(factory_id, total_tokens)
             yield {"type": "delta", "text": _operations_rule_insight(data, self.locale)}
             yield {"type": "done", "tokens": total_tokens, "degraded": True,
