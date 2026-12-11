@@ -9,6 +9,7 @@
 全部走真实入口 `call_chain`, 假 HTTP 客户端不联网。
 """
 import asyncio
+import datetime
 import time
 from unittest import mock
 
@@ -171,6 +172,49 @@ def test_circuit_open_tier_is_skipped_without_a_request(wire, slot, idx):
     assert wire["sent"] == [target], f"熔断档不该发请求: {wire['sent']}"
 
 
+@pytest.mark.parametrize(
+    "slot,older_free,day",
+    [
+        (SLOT.CHAT, [("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro")], datetime.date(2026, 12, 11)),
+        (SLOT.EXTRACTION, [], datetime.date(2026, 12, 11)),
+        (SLOT.CHAT, [("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro")], datetime.date(2026, 12, 17)),
+        (SLOT.EXTRACTION, [], datetime.date(2026, 12, 17)),
+    ],
+)
+def test_cached_quota_exhaustion_prefers_qwen4_35b_before_local(wire, slot, older_free, day, monkeypatch, tmp_path):
+    monkeypatch.setattr(llm_router, "_today", lambda: day)
+    monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
+    exhausted = older_free + B_ORDER
+    for pair in exhausted:
+        llm_router._quota_record_exhausted("/".join(pair))
+    for team in ("a", "c", "b"):
+        wire["mode"][(f"aliyun_{team}_vl", "qwen4-35b-a3b")] = "ok"
+    wire["mode"][LOCAL8] = "ok"
+
+    assert _call(slot)["choices"][0]["message"]["content"] == GOOD
+    assert wire["sent"] == [("aliyun_c_vl", "qwen4-35b-a3b")]
+
+
+@pytest.mark.parametrize("slot", [SLOT.CHAT, SLOT.EXTRACTION], ids=lambda s: s.value)
+def test_qwen4_35b_grant_expiry_goes_to_local(wire, slot, monkeypatch):
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2027, 3, 5))
+    for team in ("a", "c", "b"):
+        wire["mode"][(f"aliyun_{team}_vl", "qwen4-35b-a3b")] = "ok"
+    wire["mode"][LOCAL8] = "ok"
+    assert _call(slot)
+    assert wire["sent"] == [LOCAL8]
+
+
+@pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.INSIGHTS], ids=lambda s: s.value)
+def test_qwen4_35b_text_fallback_is_refused_in_another_slot(wire, slot, monkeypatch):
+    pair = ("aliyun_c_vl", "qwen4-35b-a3b")
+    monkeypatch.setitem(llm_router.SLOT_MODELS, slot, [pair])
+    wire["mode"][pair] = "ok"
+    with pytest.raises(llm_router.LLMChainExhausted, match="not_allowlisted"):
+        _call(slot)
+    assert wire["sent"] == []
+
+
 def test_14b_is_skipped_for_aurora_isolation_and_no_request_is_sent(wire):
     """14B 跳过(Aurora 隔离): B 全败后直接落 8B, aurora 一个请求也不发, 连 Aurora 网关配置/空闲都不影响。"""
     for slot in Q1_SLOTS:
@@ -254,8 +298,11 @@ def test_no_slot_chain_contains_a_paid_model_or_flash():
             where = f"{slot.value}: {account}/{model}"
             assert not llm_router.is_paid_denied(model), where
             assert "qwen3.8-flash" not in model, where
+            if slot in (SLOT.CHAT, SLOT.EXTRACTION) and model == "qwen4-35b-a3b":
+                assert account in ("aliyun_c_vl", "aliyun_b_vl"), where
+                continue
             if account == "aliyun_a_vl":
-                assert model == "kimi-k3.1-pro", where  # A 只放 kimi-k3.1-pro
+                assert model == "kimi-k3.1-pro", where
             assert model in llm_router.DECISION_ALIYUN_ALLOWLIST[account], where
     assert seen >= 10, f"只看到 {seen} 个 aliyun 条目, 遍历是空转"
 
@@ -280,11 +327,13 @@ def test_every_default_chain_entry_is_allowlisted_aliyun_or_local_canada():
         ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "qwen3.8-max-0902"),
         ("local_canada", "qwen3:8b"),
     }
+    qwen4_text_fallback = {(f"aliyun_{team}_vl", "qwen4-35b-a3b") for team in ("c", "b")}
     seen = 0
     for slot in SLOT:
+        allowed = literal_allowed | qwen4_text_fallback if slot in (SLOT.CHAT, SLOT.EXTRACTION) else literal_allowed
         for pair in llm_router.SLOT_MODELS[slot]:
             seen += 1
-            assert pair in literal_allowed, f"{slot.value}: {pair}"
-            if pair[0].startswith("aliyun"):
+            assert pair in allowed, f"{slot.value}: {pair}"
+            if pair[0].startswith("aliyun") and pair not in qwen4_text_fallback:
                 assert pair[1] in llm_router.DECISION_ALIYUN_ALLOWLIST[pair[0]], f"{slot.value}: {pair}"
     assert seen >= 40, f"只遍历到 {seen} 项, 空转"
