@@ -1661,6 +1661,12 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
         return clarify(*native_period.rephrase_object(objects, question_locale, request.question))
+    if planner_mode.get('comparison') == native_period.YEAR_OVER_YEAR:
+        return await _year_over_year_response(
+            request, http_request, context, factory_id, effective_scope, recommendation_data, catalog,
+            selected_ids, subjects, planner_mode, scope, locale,
+            native=(context.source == 'business' and not stock_analysis
+                    and not getattr(http_request.state, 'configured_blacklake_catalogue', False)))
     limitations = [*omitted_units, *conversation.limitations_for(selected, catalog, request.question)]
     if conversation.is_joint_intent(request.question):
         required_families = required_joint_families
@@ -1717,6 +1723,46 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                               facts=facts, limitations=limitations, context_id=context.context_id,
                               subjects=subjects, planner_mode=planner_mode,
                               follow_up_questions=follow_up_questions)
+
+
+async def _year_over_year_response(request, http_request, context, factory_id, effective_scope,
+                                   recommendation_data, catalog, selected_ids, subjects, planner_mode,
+                                   scope, locale, *, native: bool):
+    """B064: the planner decided year-on-year was asked; re-read both spans, compute it.
+
+    Both spans go through ``factory_recommendations`` with the login's factory and the
+    caller's own price permission, exactly like the first read; amounts the caller may
+    not see never reach a candidate, so nothing here can show them.
+    """
+    from smartbi.services.factory_charts.engine import NATIVE_METRIC_LABELS
+
+    windows = native_period.year_over_year_windows(effective_scope) if native else None
+    facts: list[dict[str, Any]] = []
+    if windows is None:
+        answer = {
+            'en-US': 'Year-on-year needs one named period of the factory business data (for example this month or this year).',
+            'it-IT': 'Il confronto anno su anno richiede un periodo preciso dei dati aziendali (ad esempio questo mese o quest’anno).',
+        }.get(locale, '同比需要指定一个工厂业务数据期间（例如本月或今年），当前问题无法计算同比。')
+        limitations = [answer]
+    else:
+        loaded = []
+        for start, end in windows:
+            span_request = _recommendation_request(
+                context.source, context.upload_id, factory_id,
+                native_period.window_scope(effective_scope, start, end), guided=True,
+                analysis_subject=effective_scope.get('analysis_subject'))
+            span = _recommendation_body(await factory_recommendations(span_request, http_request))['data']
+            loaded.append(conversation._catalog_by_id(span.get('recommendations') or []))
+        answer, facts, limitations = native_period.year_over_year_answer(
+            selected_ids, loaded[0], loaded[1], *windows, locale, labels=NATIVE_METRIC_LABELS)
+    status = 'answered' if facts else 'unavailable'
+    conversation.touch_context(context, request.question, selected_ids if facts else [], unresolved_product=False,
+                               unresolved_period=False, period_error=None, scope=scope)
+    return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
+                              question=request.question, status=status, answer=answer,
+                              selected_ids=selected_ids if facts else [], recommendations=[], catalog=catalog,
+                              facts=facts, limitations=limitations, context_id=context.context_id,
+                              subjects=subjects, planner_mode=planner_mode, follow_up_questions=[])
 
 
 class FinancialDashboardRequest(BaseModel):

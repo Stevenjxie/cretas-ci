@@ -441,6 +441,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "发货量只用成品发货事实（sourceKey 为 finished-goods-shipment）；销量、订单量和销售金额不能代替发货量。"
                         '问当前在库数量的最小值时，选择相应的库存快照候选并返回"aggregation":"minimum"；'
                         "该字段只表示实际余额的最小值，库存不足或最低库存阈值属于其他口径。"
+                        "问某指标与去年同期比较（同比）时，选择该指标按期间加总的候选，并返回"
+                        '"comparison":"year_over_year"；本期与去年同期由系统分别读取并计算，你不要计算数值。'
+                        "目录里没有该指标时仍按上面的规则返回unsupported metric，不要用相近指标代替。"
                         "区分合计、分项对比、按期趋势和降序排序。指定分组、占比或时间粒度时必须匹配，不用合计降级。"
                         "产品分组不是产品筛选。各产品占总产量用 production.product-share；"
                         "按产品看产量随时间变化用 production.product-trend（月×产品），而非全厂单线或产品合计。"
@@ -556,7 +559,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if period_context is not None:
                 fields.add("periods")
             else:
-                fields.add("aggregation")
+                fields.update({"aggregation", "comparison"})
             fields.add("purchaseBasis")
             if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
@@ -601,6 +604,13 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 raise ValueError("planner selection count invalid")
             if not required_families.issubset(families):
                 raise ValueError("planner omitted requested joint relationship")
+            if "comparison" in parsed:
+                # B064: the model decides that year-on-year was asked; the route
+                # re-reads both spans and computes it.  Nothing else is accepted.
+                if parsed["comparison"] != native_period.YEAR_OVER_YEAR or "aggregation" in parsed:
+                    raise ValueError("planner comparison invalid")
+                return selected, len(selected_aliases) - len(selected), {
+                    "comparison": native_period.YEAR_OVER_YEAR}, periods
             if "aggregation" in parsed:
                 if parsed["aggregation"] != "minimum" or any(
                     not provider_lookup[alias]["id"].startswith(native_period.QUANTITY_CHART_PREFIXES.get(
