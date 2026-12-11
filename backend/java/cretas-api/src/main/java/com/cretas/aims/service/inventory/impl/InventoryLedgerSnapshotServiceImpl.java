@@ -10,6 +10,7 @@ import com.cretas.aims.repository.finance.AccountingPeriodRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.datacenter.OperationLogRepository;
 import com.cretas.aims.repository.inventory.InventoryLedgerSnapshotRepository;
+import com.cretas.aims.service.finance.ProductionCostConsistency;
 import com.cretas.aims.service.inventory.InventoryLedgerService;
 import com.cretas.aims.service.inventory.InventoryLedgerSnapshotService;
 import com.cretas.aims.dto.inventory.InventoryLedgerLineDTO;
@@ -115,9 +116,15 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         if (operationLogRepository == null) {
             throw new IllegalStateException("Inventory snapshot regeneration requires the operation audit log");
         }
+        // Same factory-level lock, taken in the same order (before any period row), as
+        // AccountingPeriodServiceImpl.confirmClose / reopenPeriod: a close of another period of this
+        // factory, whose snapshot hook reads this period's rows one material at a time, runs either
+        // wholly before or wholly after this rewrite, never across it. Transaction-scoped, so it is
+        // released with the commit or rollback of this transaction.
+        ProductionCostConsistency.lockFactory(entityManager, factoryId);
         AccountingPeriod lockedPeriod = lockClosedPeriod(factoryId, accountingPeriodId,
                 "Inventory snapshot regeneration requires a CLOSED accounting period");
-        String month = String.format("%04d-%02d", lockedPeriod.getYear(), lockedPeriod.getMonth());
+        String month =String.format("%04d-%02d", lockedPeriod.getYear(), lockedPeriod.getMonth());
 
         List<InventoryLedgerSnapshot> existing = snapshotRepo
                 .findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(

@@ -43,7 +43,9 @@ public interface InventoryLedgerSnapshotService {
      * from the strict ledger: the period's live rows are soft-deleted and a fresh
      * set is inserted, in one transaction, under the same accounting-period row
      * lock that {@link #repairMissingInventorySnapshots} takes. Period status,
-     * vouchers and batches are not written.
+     * vouchers and batches are not written. Before the period row it takes the
+     * factory-level lock that confirm-close and reopen take, so it does not
+     * interleave with a close of another period of the same factory.
      *
      * <p>Only this one period is rewritten. Regenerating June does not change
      * July: callers run the months in ascending order, and a later month whose

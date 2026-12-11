@@ -138,8 +138,14 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         assertThat(otherFactoryBefore).hasSize(2);
         assertThat(vouchersBefore).isEqualTo(1);
         assertThat(batchesBefore).isEqualTo(1);
+        assertThat(heldFactoryCloseLocks(FACTORY)).as("对照: 调用前本事务没有持有工厂级结账锁").isZero();
 
         var result = regenerate(FACTORY, MAR);
+
+        // 与 confirmClose 同一把工厂级事务锁 (ProductionCostConsistency.lockFactory), 到外层事务结束前都持有;
+        // 别的工厂的那把没有被拿。
+        assertThat(heldFactoryCloseLocks(FACTORY)).as("重算持有本工厂的结账锁").isEqualTo(1);
+        assertThat(heldFactoryCloseLocks(OTHER)).as("别的工厂的结账锁没有被拿").isZero();
 
         // 一定会动的: 三条旧行软删, 三条新行, 两条期末数量变了 (M1 -5→140, M3 7→0; M2 仍是 50)。
         assertThat(result).isEqualTo(new InventoryLedgerSnapshotService.RegenerateResult(
@@ -364,6 +370,15 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
                 + "closing_unit_price, closing_amount, snapshot_type FROM inventory_ledger_snapshots "
                 + "WHERE factory_id = ? AND accounting_period_id = ? AND deleted_at IS NULL "
                 + "ORDER BY material_type_id", factoryId, periodId);
+    }
+
+    /** 本连接持有的、键与 ProductionCostConsistency.lockFactory 相同的事务级 advisory 锁数 (bigint 键: classid 高 32 位, objid 低 32 位, objsubid=1)。 */
+    private long heldFactoryCloseLocks(String factoryId) {
+        Long held = jdbc.queryForObject("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                + "AND pid = pg_backend_pid() AND granted AND objsubid = 1 "
+                + "AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(?, 0)",
+                Long.class, "production-cost-finance:" + factoryId);
+        return held == null ? -1 : held;
     }
 
     private List<Map<String, Object>> rows(String sql) {

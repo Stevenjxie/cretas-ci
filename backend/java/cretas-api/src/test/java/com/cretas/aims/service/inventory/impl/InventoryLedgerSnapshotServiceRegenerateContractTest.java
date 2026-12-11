@@ -59,6 +59,8 @@ class InventoryLedgerSnapshotServiceRegenerateContractTest {
     private static final String PERIOD_ID = "period-2026-03";
     private static final String PREVIOUS_PERIOD_ID = "period-2026-02";
     private static final Long OPERATOR = 1309L;
+    /** The statement AccountingPeriodServiceImpl.confirmClose issues through ProductionCostConsistency.lockFactory. */
+    private static final String FACTORY_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))";
     private static final LocalDate START = LocalDate.of(2026, 3, 1);
     private static final LocalDate END = LocalDate.of(2026, 3, 31);
 
@@ -68,6 +70,7 @@ class InventoryLedgerSnapshotServiceRegenerateContractTest {
     @Mock InventoryLedgerService ledgerService;
     @Mock EntityManager entityManager;
     @Mock OperationLogRepository operationLogs;
+    @Mock jakarta.persistence.Query factoryLockQuery;
 
     private InventoryLedgerSnapshotServiceImpl service;
     private AccountingPeriod period;
@@ -80,6 +83,8 @@ class InventoryLedgerSnapshotServiceRegenerateContractTest {
         ReflectionTestUtils.setField(service, "operationLogRepository", operationLogs);
         period = period(PERIOD_ID, FACTORY, 3, AccountingPeriod.Status.CLOSED);
         previous = period(PREVIOUS_PERIOD_ID, FACTORY, 2, AccountingPeriod.Status.CLOSED);
+        when(entityManager.createNativeQuery(FACTORY_LOCK_SQL)).thenReturn(factoryLockQuery);
+        when(factoryLockQuery.setParameter(anyString(), any())).thenReturn(factoryLockQuery);
         when(periodRepo.findById(PERIOD_ID)).thenReturn(Optional.of(period));
         when(entityManager.find(AccountingPeriod.class, PERIOD_ID, LockModeType.PESSIMISTIC_WRITE))
                 .thenReturn(period);
@@ -226,6 +231,48 @@ class InventoryLedgerSnapshotServiceRegenerateContractTest {
                 .hasMessageContaining("ascending order");
         assertNothingWritten();
         verifyNoInteractions(ledgerService);
+    }
+
+    @Test
+    void theFactoryCloseLockIsTakenFirstThenThePeriodRowAsConfirmCloseDoes() {
+        liveTargetRows(snapshot("MAT-1", PERIOD_ID, "140"), snapshot("MAT-2", PERIOD_ID, "50"),
+                snapshot("MAT-3", PERIOD_ID, "0"));
+        livePreviousRows(snapshot("MAT-1", PREVIOUS_PERIOD_ID, "100"), snapshot("MAT-2", PREVIOUS_PERIOD_ID, "50"),
+                snapshot("MAT-3", PREVIOUS_PERIOD_ID, "0"));
+        when(ledgerService.getLedger(FACTORY, START, END, null, InventoryLedgerService.LedgerReadMode.STRICT_REPAIR))
+                .thenReturn(List.of(line("MAT-1", "100", "140"), line("MAT-2", "50", "50"), line("MAT-3", "0", "0")));
+        when(snapshotRepo.softDeleteLiveByFactoryAndPeriod(eq(FACTORY), eq(PERIOD_ID),
+                eq(SnapshotType.PERIOD_CLOSE), any(LocalDateTime.class))).thenReturn(3);
+
+        service.regenerateInventorySnapshots(FACTORY, PERIOD_ID, OPERATOR);
+
+        // confirmClose order: factory lock, then the period. Nothing is read, locked or written before it.
+        InOrder order = inOrder(entityManager, factoryLockQuery, periodRepo, snapshotRepo, ledgerService);
+        order.verify(entityManager).createNativeQuery(FACTORY_LOCK_SQL);
+        order.verify(factoryLockQuery).setParameter("key", "production-cost-finance:" + FACTORY);
+        order.verify(factoryLockQuery).getSingleResult();
+        order.verify(periodRepo).findById(PERIOD_ID);
+        order.verify(entityManager).find(AccountingPeriod.class, PERIOD_ID, LockModeType.PESSIMISTIC_WRITE);
+        order.verify(snapshotRepo).findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
+                FACTORY, PERIOD_ID, SnapshotType.PERIOD_CLOSE);
+        order.verify(ledgerService).getLedger(FACTORY, START, END, null,
+                InventoryLedgerService.LedgerReadMode.STRICT_REPAIR);
+        order.verify(snapshotRepo).softDeleteLiveByFactoryAndPeriod(eq(FACTORY), eq(PERIOD_ID),
+                eq(SnapshotType.PERIOD_CLOSE), any(LocalDateTime.class));
+        verify(entityManager, org.mockito.Mockito.times(1)).createNativeQuery(anyString());
+        verify(factoryLockQuery, org.mockito.Mockito.times(1)).getSingleResult();
+    }
+
+    @Test
+    void aFactoryLockThatCannotBeTakenStopsTheCallBeforeThePeriodIsLoaded() {
+        when(factoryLockQuery.getSingleResult()).thenThrow(new IllegalStateException("lock not available"));
+
+        assertThatThrownBy(() -> service.regenerateInventorySnapshots(FACTORY, PERIOD_ID, OPERATOR))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("lock not available");
+        verifyNoInteractions(periodRepo, ledgerService);
+        verify(entityManager, never()).find(eq(AccountingPeriod.class), anyString(), any(LockModeType.class));
+        assertNothingWritten();
     }
 
     @Test
