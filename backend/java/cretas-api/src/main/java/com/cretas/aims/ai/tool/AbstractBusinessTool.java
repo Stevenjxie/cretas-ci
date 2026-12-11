@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -275,6 +276,10 @@ public abstract class AbstractBusinessTool extends AbstractTool {
         }
 
         return questions;
+    }
+
+    public final Optional<String> parameterQuestion(String paramName) {
+        return Optional.ofNullable(getParameterQuestion(paramName)).filter(question -> !question.isBlank());
     }
 
     /**
