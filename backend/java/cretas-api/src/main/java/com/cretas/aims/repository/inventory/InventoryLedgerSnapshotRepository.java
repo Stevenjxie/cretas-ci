@@ -3,10 +3,12 @@ package com.cretas.aims.repository.inventory;
 import com.cretas.aims.entity.enums.SnapshotType;
 import com.cretas.aims.entity.inventory.InventoryLedgerSnapshot;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,4 +42,22 @@ public interface InventoryLedgerSnapshotRepository extends JpaRepository<Invento
 
     boolean existsByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
             String factoryId, String accountingPeriodId, SnapshotType snapshotType);
+
+    /**
+     * Soft-delete the live snapshot rows of one factory's period. The factory
+     * predicate is part of the write on purpose: a row of another factory that
+     * carries the same period id must never be retired by this statement.
+     *
+     * @return number of rows retired
+     */
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE InventoryLedgerSnapshot s SET s.deletedAt = :deletedAt, s.updatedAt = :deletedAt " +
+           "WHERE s.factoryId = :factoryId " +
+           "  AND s.accountingPeriodId = :accountingPeriodId " +
+           "  AND s.snapshotType = :snapshotType " +
+           "  AND s.deletedAt IS NULL")
+    int softDeleteLiveByFactoryAndPeriod(@Param("factoryId") String factoryId,
+                                         @Param("accountingPeriodId") String accountingPeriodId,
+                                         @Param("snapshotType") SnapshotType snapshotType,
+                                         @Param("deletedAt") LocalDateTime deletedAt);
 }

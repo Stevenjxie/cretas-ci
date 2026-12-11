@@ -159,14 +159,18 @@ class InventoryLedgerServiceTest {
     private void stubQueriesWithoutFreeGifts(Query movementQuery) {
         when(em.createQuery(anyString())).thenAnswer(invocation -> {
             String jpql = invocation.getArgument(0);
+            return isAuxiliaryQuery(jpql) ? emptyFreeGiftQuery() : movementQuery;
+        });
+    }
+
+    /** Gift, coverage and transfer-trace queries that the movement sequence stubs do not answer. */
+    private static boolean isAuxiliaryQuery(String jpql) {
             return jpql.contains("b.sourceDocType = 'FREE_GIFT'") || jpql.contains("b.ownership = :customerOwned")
                     || (jpql.stripLeading().startsWith("SELECT COUNT(i) FROM InternalTransferItem i JOIN i.transfer t") || jpql.stripLeading().startsWith("SELECT COALESCE(SUM(i.quantity), 0) FROM InternalTransferItem i JOIN i.transfer t"))
                     || jpql.stripLeading().startsWith("SELECT COALESCE(SUM(m.quantity), 0) FROM WarehouseTransferMovement m, InternalTransferItem i, InternalTransfer t")
                     || jpql.contains("SELECT COUNT(m) FROM WarehouseTransferMovement m")
                     || jpql.contains("FROM MaterialConsumption c, InternalTransfer t, InternalTransferItem i")
-                    || jpql.contains("SELECT COUNT(c) FROM MaterialConsumption c WHERE")
-                    ? emptyFreeGiftQuery() : movementQuery;
-        });
+                    || jpql.contains("SELECT COUNT(c) FROM MaterialConsumption c WHERE");
     }
 
     private Query emptyFreeGiftQuery() {
@@ -320,6 +324,111 @@ class InventoryLedgerServiceTest {
                 () -> service.getLedger(FACTORY_ID, START, END, MAT_ID,
                         InventoryLedgerService.LedgerReadMode.STRICT_REPAIR));
         verify(em, never()).createQuery(anyString());
+    }
+
+    /**
+     * L1 (LSMDEMO-SNAPREGEN-CODE-1211): STRICT_NO_SNAPSHOT_OPENING 只在「没有期初快照」这一处与
+     * STRICT_REPAIR 不同, 其余 8 处 {@code readMode.isStrict()} 必须同样失败即抛。逐处构造那一处的
+     * 失败输入, 断言抛出的正是那一处的消息 —— 任何一处退回 {@code == STRICT_REPAIR}, 新模式就会
+     * 吞掉失败照常出数 (或换成别的异常), 这里对应的那一条就红。同一输入在 NORMAL 下不抛这条消息,
+     * 证明每个场景确实打到了自己那一处、且红绿取决于读取模式。
+     */
+    @Test
+    @DisplayName("严格无快照期初读取: 8 处 isStrict() 分支逐处失败即抛")
+    void strictNoSnapshotOpeningRead_failsClosedAtEveryIsStrictSite() {
+        java.util.Map<String, String> querySites = new java.util.LinkedHashMap<>();
+        querySites.put("SELECT COALESCE(SUM(c.quantity), 0) + COALESCE((",
+                "Strict inventory ledger read failed for production consumption");
+        querySites.put("SELECT COALESCE(SUM(COALESCE(m.quantity,",
+                "Strict inventory ledger read failed for transfer quantity");
+        querySites.put("SELECT COALESCE(SUM(a.adjustmentQuantity), 0) FROM MaterialBatchAdjustment a JOIN a.batch b",
+                "Strict inventory ledger read failed for stocktake profit quantity");
+        querySites.put("SELECT COALESCE(SUM(ABS(a.adjustmentQuantity)), 0) FROM MaterialBatchAdjustment a JOIN a.batch b",
+                "Strict inventory ledger read failed for stocktake loss quantity");
+        querySites.put("SELECT SUM(a.adjustmentQuantity * b.unitPrice) FROM MaterialBatchAdjustment a JOIN a.batch b",
+                "Strict inventory ledger read failed for stocktake profit amount");
+        querySites.put("SELECT SUM(ABS(a.adjustmentQuantity) * b.unitPrice) FROM MaterialBatchAdjustment a JOIN a.batch b",
+                "Strict inventory ledger read failed for stocktake loss amount");
+
+        when(materialTypeRepo.findByFactoryId(FACTORY_ID))
+                .thenReturn(List.of(buildMaterial(MAT_ID, "猪蹄", "kg")));
+        List<String> failures = new java.util.ArrayList<>();
+        int sitesChecked = 0;
+
+        // 2 处期初分支: 快照数量为空 / 快照的会计期解析不出来。
+        InventoryLedgerSnapshot nullQty = buildSnapshot(MAT_ID, null, null);
+        nullQty.setAccountingPeriodId("AP-2026-04");
+        InventoryLedgerSnapshot noPeriod = buildSnapshot(MAT_ID, new BigDecimal("50.000000"), null);
+        java.util.Map<InventoryLedgerSnapshot, String> openingSites = new java.util.LinkedHashMap<>();
+        openingSites.put(nullQty,
+                "Strict inventory ledger read requires a non-null opening quantity for material " + MAT_ID);
+        openingSites.put(noPeriod,
+                "Strict inventory ledger read cannot resolve the accounting period for opening snapshot "
+                        + noPeriod.getId());
+        for (var site : openingSites.entrySet()) {
+            when(snapshotRepo.findLatestBeforePeriod(anyString(), anyString(), any(), anyInt()))
+                    .thenReturn(List.of(site.getKey()));
+            failingQuery(null);
+            sitesChecked += checkStrictSite(site.getValue(), failures);
+        }
+
+        // 6 处来源读取: 让那一条聚合查询自己失败。
+        InventoryLedgerSnapshot snap = buildSnapshotWithPeriod(MAT_ID,
+                new BigDecimal("50.000000"), null, "AP-2026-04", 2026, 4);
+        when(snapshotRepo.findLatestBeforePeriod(anyString(), anyString(), any(), anyInt()))
+                .thenReturn(List.of(snap));
+        for (var site : querySites.entrySet()) {
+            failingQuery(site.getKey());
+            sitesChecked += checkStrictSite(site.getValue(), failures);
+        }
+
+        assertEquals(8, sitesChecked, "isStrict() 分支数变了: 给新分支补场景后再改这个数");
+        assertEquals(List.of(), failures);
+    }
+
+    /** 同一份失败输入: 严格无快照期初模式必须抛出这一处的消息, NORMAL 模式不得抛出它。 */
+    private int checkStrictSite(String expectedMessage, List<String> failures) {
+        Throwable strict = null;
+        try {
+            service.getLedger(FACTORY_ID, START, END, MAT_ID,
+                    InventoryLedgerService.LedgerReadMode.STRICT_NO_SNAPSHOT_OPENING);
+        } catch (Throwable t) {
+            strict = t;
+        }
+        if (!(strict instanceof IllegalStateException) || !expectedMessage.equals(strict.getMessage())) {
+            failures.add("STRICT_NO_SNAPSHOT_OPENING 应抛 [" + expectedMessage + "], 实际: " + strict);
+        }
+        Throwable normal = null;
+        try {
+            service.getLedger(FACTORY_ID, START, END, MAT_ID, InventoryLedgerService.LedgerReadMode.NORMAL);
+        } catch (Throwable t) {
+            normal = t;
+        }
+        if (normal != null && expectedMessage.equals(normal.getMessage())) {
+            failures.add("对照失效: NORMAL 模式也抛了 [" + expectedMessage + "]");
+        }
+        return 1;
+    }
+
+    /** 以 {@code failingJpqlPrefix} 开头的那条聚合查询在执行时失败; 其余查询照常返回空或零。 */
+    private void failingQuery(String failingJpqlPrefix) {
+        Query ok = mock(Query.class);
+        lenient().when(ok.setParameter(anyString(), any())).thenReturn(ok);
+        lenient().when(ok.getResultList()).thenReturn(List.of(BigDecimal.ZERO));
+        Query empty = mock(Query.class);
+        lenient().when(empty.setParameter(anyString(), any())).thenReturn(empty);
+        lenient().when(empty.getResultList()).thenReturn(Collections.emptyList());
+        Query broken = mock(Query.class);
+        lenient().when(broken.setParameter(anyString(), any())).thenReturn(broken);
+        lenient().when(broken.getResultList()).thenThrow(new IllegalArgumentException("source read failed"));
+        lenient().when(em.createQuery(anyString())).thenAnswer(invocation -> {
+            String jpql = invocation.getArgument(0);
+            String normalized = jpql.strip().replaceAll("\\s+", " ");
+            if (failingJpqlPrefix != null && normalized.startsWith(failingJpqlPrefix)) {
+                return broken;
+            }
+            return isAuxiliaryQuery(jpql) ? empty : ok;
+        });
     }
 
     @Test
