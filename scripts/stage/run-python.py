@@ -35,6 +35,10 @@ def configure_stage_models(app, router):
         allowed.add(tuple(router.DECISION_CHOICE_PAIR))
     if not allowed:
         raise RuntimeError("Stage cannot start: the router returned no free model pairs for accounts " + ",".join(accounts))
+    models_file = os.environ.get("STAGE_ASK_MODELS_FILE")
+    if models_file:
+        rows = [{"account": account, "model": model} for account, model in sorted(allowed)]
+        Path(models_file).write_text(json.dumps(rows), encoding="utf-8")
     original_refusal = router._refuse_reason
 
     def refuse(account, model, *args, **kwargs):

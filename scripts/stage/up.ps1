@@ -267,6 +267,7 @@ try {
         throw 'Stage retrieval became unavailable before Python startup. See manifest.json.'
     }
     $pythonEnvironment.STAGE_ASK_OBSERVATIONS = Join-Path $run 'ask-models.jsonl'
+    $pythonEnvironment.STAGE_ASK_MODELS_FILE = Join-Path $run 'ask-allowed-models.json'
     [IO.File]::WriteAllText($pythonEnvironment.STAGE_ASK_OBSERVATIONS, '', $StageUtf8)
     Start-StageProcess python $pythonExe @((Join-Path $PSScriptRoot 'run-python.py')) $pythonSource $run $state $pythonEnvironment
     Wait-StageComponent python $commit $state 600
