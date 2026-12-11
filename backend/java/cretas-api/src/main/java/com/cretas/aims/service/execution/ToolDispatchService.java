@@ -2915,6 +2915,9 @@ public class ToolDispatchService {
         return key != null && key.codePointCount(0, key.length()) >= 2 && FactoryEntityResolver.fullKey(userInput).contains(key);
     }
 
+    public static final String FACTORY_CONFIG_EXTRACTION_UNAVAILABLE =
+            "暂时没能识别这句话要修改的设置，没有生成预览，也没有修改任何设置。请稍后再试。";
+
     private IntentExecuteResponse previewFactoryConfiguration(ToolExecutor tool, String factoryId,
             IntentExecuteRequest request, AIIntentConfig intent) {
         IntentExecuteResponse result;
@@ -2922,7 +2925,12 @@ public class ToolDispatchService {
             configurationAssistant.requireAccess(factoryId);
             var arguments = extractParametersWithLLM(factoryId, request.getUserInput(), tool, Map.of(),
                     configurationAssistant.parametersSchema());
-            result = configurationAssistant.preview(factoryId, request.getUserInput(), arguments);
+            // 抽取工具强制调用, action 必填且自带 clarify: 没有 action = 模型没答 (超时 / 脱敏拒发 / 没按要求回),
+            // 不是用户没说清。如实报失败, 不让用户反复改写句子。
+            result = arguments.get("action") instanceof String
+                    ? configurationAssistant.preview(factoryId, request.getUserInput(), arguments)
+                    : IntentExecuteResponse.builder().status("FAILED")
+                            .message(FACTORY_CONFIG_EXTRACTION_UNAVAILABLE).build();
         } catch (com.cretas.aims.exception.BusinessException error) {
             String status = switch (error.getCode()) {
                 case 403 -> "PERMISSION_DENIED";
@@ -3036,7 +3044,7 @@ public class ToolDispatchService {
                 return extractedParams;
             }
             // 严格抽取必须强制调用抽取工具: 不强制时「模型没调工具」既可能是没参数也可能是失败, 分不清。
-            ChatCompletionResponse response = strictMaterial || strictCustomer
+            ChatCompletionResponse response = strictMaterial || strictCustomer || schemaOverride != null
                     ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
                             Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
                     : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
