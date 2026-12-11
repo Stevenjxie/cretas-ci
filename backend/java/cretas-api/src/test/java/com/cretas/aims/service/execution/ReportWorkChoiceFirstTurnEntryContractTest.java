@@ -49,6 +49,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Pageable;
@@ -463,10 +464,15 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"/execute", "/execute/stream"})
-        void viewerCannotRestoreOrExecuteTheSuspendedWrite(String endpoint) throws Exception {
+        @CsvSource({"/execute, fallbackWriteHeld", "/execute/stream, fallbackWriteHeld",
+                "/execute, lunaWriteWeak", "/execute/stream, lunaWriteWeak"})
+        void viewerCannotRestoreOrExecuteTheSuspendedWrite(String endpoint, String decisionFlag) throws Exception {
             setupResumeHttp();
             String sessionId = suspendReportThroughHttp(endpoint);
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), eq("viewer"),
+                    any(), any(), any(), anyList(), anyMap()))
+                    .thenReturn(recognized(RESUME_TURN).toBuilder().requiresConfirmation(true)
+                            .timingMs(Map.of(decisionFlag, 1L, "decisionClarify", 1L)).build());
 
             JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, "viewer");
 
@@ -481,6 +487,29 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
                     .doesNotContain("100");
             assertStillSuspended(result, sessionId);
             verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        void closeWeakWriteCandidatesLeaveTheTaskSuspended(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            when(aiIntentService.recognizeIntentWithConfidence(eq(RESUME_TURN), eq(F), anyInt(), any(), any(), any(),
+                    any(), any(), anyList(), anyMap()))
+                    .thenReturn(recognized(RESUME_TURN).toBuilder().requiresConfirmation(true)
+                            .topCandidates(List.of(
+                                    IntentMatchResult.CandidateIntent.builder().intentCode(INTENT)
+                                            .intentName("完成工序").confidence(0.39).build(),
+                                    IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_PRODUCTION")
+                                            .intentName("生产报表").confidence(0.36).build()))
+                            .timingMs(Map.of("lunaWriteWeak", 1L, "lunaWriteNearTie", 1L, "decisionClarify", 1L))
+                            .build());
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
+
+            assertThat(result.path("status").asText()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
             verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
         }
 

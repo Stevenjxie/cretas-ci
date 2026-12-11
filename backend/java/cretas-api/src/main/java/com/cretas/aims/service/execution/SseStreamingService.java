@@ -2094,6 +2094,7 @@ public class SseStreamingService {
                         task -> task instanceof Map<?, ?> summary && Integer.valueOf(1).equals(summary.get("level"))
                                 && code.equals(summary.get("intentCode")));
         if (match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM || Boolean.TRUE.equals(match.getIsMultiIntent())
+                || Long.valueOf(1L).equals(timing.get("lunaWriteNearTie"))
                 || Long.valueOf(1L).equals(timing.get(RoleAwareIntentRepicker.REPICK_MARKER))
                 || (Boolean.TRUE.equals(match.getRequiresConfirmation()) && !selectedWriteHeld && !topSuspendedCandidate)) {
             return false;
