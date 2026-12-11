@@ -52,7 +52,6 @@ export const rawMaterialTypeSchema: FormSchema = {
       type: 'string',
       title: '单位',
       required: true,
-      default: 'kg',
       'x-decorator': 'FormItem',
       'x-component': 'Select',
       'x-component-props': {

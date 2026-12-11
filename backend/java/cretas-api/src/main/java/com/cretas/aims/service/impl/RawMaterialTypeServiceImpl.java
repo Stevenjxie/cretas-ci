@@ -300,6 +300,7 @@ public class RawMaterialTypeServiceImpl implements RawMaterialTypeService {
 
         String materialCategory = dto.getCategory() == null
                 ? materialType.getCategory() : dto.getCategory().trim();
+        String requestedUnit = dto.hasUnit() ? normalizeInventoryUnit(factoryId, dto.getUnit()) : null;
         if (materialCategory == null || materialCategory.isEmpty()) {
             throw new BusinessException(400, "请选择物料基本类型").withHintTarget("category");
         }
@@ -333,7 +334,7 @@ public class RawMaterialTypeServiceImpl implements RawMaterialTypeService {
             }
             materialType.setName(normalizedName);
         }
-        if (dto.getUnit() != null) materialType.setUnit(normalizeInventoryUnit(factoryId, dto.getUnit()));
+        if (requestedUnit != null) materialType.setUnit(requestedUnit);
         if (packaging) {
             materialType.setStorageType(null);
         } else if (dto.getStorageType() != null) {
@@ -554,7 +555,12 @@ public class RawMaterialTypeServiceImpl implements RawMaterialTypeService {
     }
 
     private String normalizeInventoryUnit(String factoryId, String unit) {
-        String value = unit == null || unit.trim().isEmpty() ? "kg" : unit.trim();
+        if (isMissingUnit(unit)) {
+            throw new BusinessException(400, "原料档案的计量单位不能为空")
+                    .withHint("请选择计量单位")
+                    .withHintTarget("unit");
+        }
+        String value = unit.strip();
         if (unitContractService == null) {
             return value;
         }
@@ -568,6 +574,10 @@ public class RawMaterialTypeServiceImpl implements RawMaterialTypeService {
         // 落库字面值由权威函数统一决定 —— 原来直接 return normalized.code(), 把「只」写成 pcs,
         // 也把自定义单位写成自动生成的拼音码。口径见 UnitContractService#storageUnit。
         return unitContractService.storageUnit(factoryId, value);
+    }
+
+    private static boolean isMissingUnit(String unit) {
+        return unit == null || Normalizer.normalize(unit, Normalizer.Form.NFKC).isBlank();
     }
 
     private void ensureCategoryMatchesSegment(String requestedCategory, String l1Category) {
@@ -1019,9 +1029,14 @@ public class RawMaterialTypeServiceImpl implements RawMaterialTypeService {
         // of silently creating material master data outside the 16-digit contract.
         if (!excelData.isEmpty()) {
             for (int i = 0; i < excelData.size(); i++) {
+                MaterialTypeExportDTO row = excelData.get(i);
+                String missingClassification = "Excel导入缺少L3十位编码；请使用原料类型页面选择完整L1-L3后创建";
+                String message = isMissingUnit(row.getUnit())
+                        ? "原料档案的计量单位不能为空，请选择计量单位；" + missingClassification
+                        : missingClassification;
                 result.addFailure(i + 2,
-                        "Excel导入缺少L3十位编码；请使用原料类型页面选择完整L1-L3后创建",
-                        toJsonString(excelData.get(i)));
+                        message,
+                        toJsonString(row));
             }
             return result;
         }

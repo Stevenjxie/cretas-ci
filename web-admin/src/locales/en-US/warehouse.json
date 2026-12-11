@@ -228,7 +228,7 @@
   "warehouse.material_types_list.text_93f3cc1f06e5": "Manually set; automatic filling will no longer override this field.",
   "warehouse.material_types_list.text_a3c2c7c43337": "Detailed classification (optional)",
   "warehouse.material_types_list.text_a8c3698b5b8c": "Disabled",
-  "warehouse.material_types_list.text_aaee3b64369a": "New records default to kg (kilograms). Change this to the unit of measure actually used at receipt.",
+  "warehouse.material_types_list.text_4afe80be8808": "Select the unit of measure used when receiving this material.",
   "warehouse.material_types_list.text_ad830c699136": "to post to stock.",
   "warehouse.material_types_list.text_b438f58443e9": "System suggestion can be modified; must be unique within the same factory.",
   "warehouse.material_types_list.text_b696e9d438aa": "Basic type determines the prefix of the material code; the detailed classification below is optional.",

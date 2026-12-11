@@ -370,7 +370,8 @@
       "ambient": "常温"
     },
     "messages": {
-      "requiredFields": "原料名称、类别、单位和储存类型不能为空",
+      "requiredFields": "原料名称、类别和储存类型不能为空",
+      "unitRequired": "请选择计量单位",
       "updateSuccess": "原材料类型更新成功",
       "createSuccess": "原材料类型创建成功",
       "deleteConfirm": "确定要删除原材料类型\"{{name}}\"吗？此操作不可撤销。",

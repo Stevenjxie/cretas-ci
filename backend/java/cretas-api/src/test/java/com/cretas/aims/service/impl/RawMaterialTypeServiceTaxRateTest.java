@@ -191,7 +191,7 @@ class RawMaterialTypeServiceTaxRateTest {
     void create_noTaxRate_defaultsTo13WithoutReferencePrice() {
         stubForCreate();
         RawMaterialTypeDTO dto = buildCreateDto(null, null);
-        dto.setUnit("  ");
+        dto.setUnit(" kg ");
 
         RawMaterialTypeDTO result = service.createMaterialType(FACTORY_ID, dto);
 
