@@ -512,6 +512,17 @@ public class PythonLLMClient {
         return chatCompletionWithTools(messages, tools, toolChoice);
     }
 
+    /** 同上, 带 caller 标记 (用量/审计归属); slot 仍按 chat, 由 Python 按工具名路由。 */
+    public ChatCompletionResponse chatWithTools(
+            String systemPrompt, String userInput, List<Tool> tools, Object toolChoice, String caller) {
+
+        List<ChatMessage> messages = List.of(
+                ChatMessage.system(systemPrompt),
+                ChatMessage.user(userInput)
+        );
+        return chatCompletionWithTools(messages, tools, toolChoice, "chat", caller);
+    }
+
     // ══════════════════════════════════════════════════════════════
     // 纯工具方法（不发 HTTP，只解析 response）
     // ══════════════════════════════════════════════════════════════

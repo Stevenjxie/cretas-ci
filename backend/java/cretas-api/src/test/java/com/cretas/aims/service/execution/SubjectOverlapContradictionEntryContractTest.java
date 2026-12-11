@@ -46,6 +46,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -103,13 +104,13 @@ class SubjectOverlapContradictionEntryContractTest {
 
     /** 第二次调用 (矛盾核对) 的各种回法。 */
     enum Second { TOPIC_FOR_TOPIC_WORD, FILTER, THROWS, NULL_RESPONSE, NOT_JSON, BAD_ENUM, ALTERED_CONDITION,
-        WRONG_FUNCTION, CONFLICTING, NO_DECISIONS }
+        WRONG_FUNCTION, CONFLICTING, NO_DECISIONS, ERROR_RESPONSE, ALL_TOPIC }
 
     static Stream<Arguments> refusedSecondAnswers() {
         List<Arguments> out = new ArrayList<>();
         for (Case c : guardedTools().toList()) {
             for (Second s : Second.values()) {
-                if (s != Second.TOPIC_FOR_TOPIC_WORD) out.add(Arguments.of(c, s));
+                if (s != Second.TOPIC_FOR_TOPIC_WORD && s != Second.ALL_TOPIC) out.add(Arguments.of(c, s));
             }
         }
         return out.stream();
@@ -160,8 +161,10 @@ class SubjectOverlapContradictionEntryContractTest {
                     ToolCall.of("1", "extract_parameters", MAPPER.writeValueAsString(extraction)));
             @SuppressWarnings("unchecked")
             List<String> conditions = (List<String>) extraction.get("unsupportedConditions");
-            when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any()))
-                    .thenAnswer(forcedModel(MAPPER.writeValueAsString(extraction), second, conditions, topicWord));
+            var answer = forcedModel(MAPPER.writeValueAsString(extraction), second, conditions, topicWord);
+            when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(answer);
+            // 矛盾核对带自己的 caller 标记, 走五参重载
+            when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any(), anyString())).thenAnswer(answer);
             clearInvocations(tool, h.llm);
             logs.list.clear();
         }
@@ -207,6 +210,10 @@ class SubjectOverlapContradictionEntryContractTest {
 
         void roleCalls(int expected) {
             verify(h.llm, times(expected)).chatWithTools(anyString(), anyString(),
+                    argThat((List<Tool> tools) -> isRoleCall(tools)), any(),
+                    eq(ToolDispatchService.CONDITION_ROLE_CALLER));
+            // 核对不许再走不带 caller 的四参重载 (否则用量里和第一次抽参分不开)
+            verify(h.llm, never()).chatWithTools(anyString(), anyString(),
                     argThat((List<Tool> tools) -> isRoleCall(tools)), any());
         }
 
@@ -258,6 +265,17 @@ class SubjectOverlapContradictionEntryContractTest {
                     yield forced(ToolDispatchService.CONDITION_ROLE_TOOL, MAPPER.writeValueAsString(Map.of("decisions", rows)));
                 }
                 case NO_DECISIONS -> forced(ToolDispatchService.CONDITION_ROLE_TOOL, "{}");
+                // 超时 / 链路耗尽: PythonLLMClient 落成带 error 的响应; 这里连 body 都带着「全是 topic」, 也不能放过
+                case ERROR_RESPONSE -> {
+                    ChatCompletionResponse response = forced(ToolDispatchService.CONDITION_ROLE_TOOL,
+                            decisions(conditions, c -> "topic"));
+                    ChatCompletionResponse.Error error = new ChatCompletionResponse.Error();
+                    error.setMessage("Python LLM tool-call 失败: timeout");
+                    error.setType("client_error");
+                    response.setError(error);
+                    yield response;
+                }
+                case ALL_TOPIC -> forced(ToolDispatchService.CONDITION_ROLE_TOOL, decisions(conditions, c -> "topic"));
             };
         };
     }
@@ -315,7 +333,8 @@ class SubjectOverlapContradictionEntryContractTest {
                     .doesNotContain(c.topicWord(), c.topicInput());
             List<String> checks = f.logLines(ToolDispatchService.SUBJECT_OVERLAP_LOG);
             assertThat(checks).hasSize(1);
-            assertThat(checks.get(0)).contains("overlaps=1", "topic=1", "filter=0", "unanswered=0", "outcome=answered")
+            assertThat(checks.get(0)).contains("overlaps=1", "topic=1", "filter=0", "unanswered=0", "outcome=answered",
+                            "model=model-under-test")
                     .doesNotContain(c.topicWord());
 
             f.roleCalls(2); // 每个入口各一次
@@ -352,6 +371,12 @@ class SubjectOverlapContradictionEntryContractTest {
                 assertThat(checks).allSatisfy(line -> assertThat(line).contains("filter=1", "outcome=answered"));
             } else if (second == Second.THROWS) {
                 assertThat(checks).allSatisfy(line -> assertThat(line).contains("outcome=exception_"));
+            } else if (second == Second.ERROR_RESPONSE) {
+                // N2: 超时 / 链路耗尽是 provider_error, 不是 invalid_response
+                assertThat(checks).allSatisfy(line -> assertThat(line).contains("outcome=provider_error")
+                        .doesNotContain("invalid_response"));
+            } else if (second == Second.NOT_JSON) {
+                assertThat(checks).allSatisfy(line -> assertThat(line).contains("outcome=invalid_response"));
             }
         } finally {
             f.close();
@@ -480,8 +505,10 @@ class SubjectOverlapContradictionEntryContractTest {
             var choice = org.mockito.ArgumentCaptor.forClass(Object.class);
             var user = org.mockito.ArgumentCaptor.forClass(String.class);
             f.roleCalls(1);
+            var caller = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(f.h.llm, org.mockito.Mockito.atLeastOnce())
-                    .chatWithTools(anyString(), user.capture(), tools.capture(), choice.capture());
+                    .chatWithTools(anyString(), user.capture(), tools.capture(), choice.capture(), caller.capture());
+            assertThat(caller.getAllValues()).containsOnly("llm.parameter_extraction.role_check");
             int at = -1;
             for (int i = 0; i < tools.getAllValues().size(); i++) {
                 if (isRoleCall((List<Tool>) tools.getAllValues().get(i))) at = i;
@@ -504,6 +531,100 @@ class SubjectOverlapContradictionEntryContractTest {
             verify(f.tool).execute(call.capture(), anyMap());
             assertThat(call.getValue().getFunction().getArguments())
                     .doesNotContain("querySubject", "unsupportedConditions");
+        } finally {
+            f.close();
+        }
+    }
+
+    /**
+     * N4(a) 出境脱敏拒发核对那一次: 核对没发出去 (调用 0 次), 就算发出去模型会回 topic 也不能放过 → 两个入口都拒绝,
+     * 记 egress_refused, 不记放过日志。抽参那一次照常放行 (只拒核对)。
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("guardedTools")
+    void egressRefusalOfTheRoleCheckKeepsTheConditionAndSendsNothing(Case c) throws Exception {
+        var f = new Fixture(c);
+        try {
+            var real = com.cretas.aims.service.consent.LlmEgressGuard.standalone();
+            var guard = mock(com.cretas.aims.service.consent.LlmEgressGuard.class);
+            var refusal = mock(com.cretas.aims.service.consent.LlmEgressRedactor.Result.class);
+            when(refusal.refused()).thenReturn(true);
+            when(guard.texts(anyString(), anyString(), any(String[].class))).thenAnswer(invocation -> {
+                Object[] args = invocation.getArguments();
+                List<String> texts = new ArrayList<>();
+                for (int i = 2; i < args.length; i++) {
+                    if (args[i] instanceof String[] many) texts.addAll(List.of(many));
+                    else texts.add((String) args[i]);
+                }
+                if (texts.stream().anyMatch(t -> t.contains("用户原话："))) return refusal;
+                return real.texts((String) args[0], (String) args[1], texts.toArray(new String[0]));
+            });
+            ReflectionTestUtils.setField(f.h.toolDispatch, "llmEgressGuard", guard);
+            f.modelAnswers(c.topicInput(), extraction(c.topicInput(), List.of(c.topicWord())),
+                    Second.TOPIC_FOR_TOPIC_WORD, c.topicWord());
+
+            for (JsonNode result : List.of(f.execute(c.topicInput()), f.stream(c.topicInput()))) {
+                assertThat(result.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+                assertThat(result.path("message").asText()).contains("暂不支持按「" + c.topicWord() + "」筛选");
+            }
+            f.roleCalls(0);
+            verify(f.tool, never()).execute(any(), anyMap());
+            assertThat(f.logLines(ToolDispatchService.SUBJECT_DROP_LOG)).isEmpty();
+            assertThat(f.logLines(ToolDispatchService.SUBJECT_OVERLAP_LOG)).hasSize(2)
+                    .allSatisfy(line -> assertThat(line).contains("outcome=egress_refused", "topic=0"));
+        } finally {
+            f.close();
+        }
+    }
+
+    /**
+     * N4(c) 核对只被问了重叠的那一条; 模型对没被问的条件也回了 topic (这里「全部回 topic」) 不算数:
+     * 没被问的条件照旧保留 → 照旧拒绝, 只放过被问且回 topic 的那一条。
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("guardedTools")
+    void topicAnswerForAConditionThatWasNotAskedNeverReleasesIt(Case c) throws Exception {
+        var f = new Fixture(c);
+        try {
+            // 主题只有「报工产量统计」这一段: 重叠的只有主题词; 条件词 (A线) 不在主题里, 没有被问
+            String topicOnlySubject = c.filterInput().substring(c.filterInput().indexOf(c.topicPart()));
+            f.modelAnswers(c.filterInput(), extraction(topicOnlySubject, List.of(c.filterWord(), c.topicPart())),
+                    Second.ALL_TOPIC, c.topicPart());
+
+            for (JsonNode result : List.of(f.execute(c.filterInput()), f.stream(c.filterInput()))) {
+                assertThat(result.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+                assertThat(result.path("message").asText()).contains("暂不支持按「" + c.filterWord() + "」筛选");
+            }
+            f.roleCalls(2);
+            verify(f.tool, never()).execute(any(), anyMap());
+            assertThat(f.logLines(ToolDispatchService.SUBJECT_DROP_LOG)).as("只放过被问的主题词").hasSize(2)
+                    .allSatisfy(line -> assertThat(line).contains("conditionLength=" + c.topicPart().length()));
+            assertThat(f.logLines(ToolDispatchService.SUBJECT_OVERLAP_LOG)).hasSize(2)
+                    .allSatisfy(line -> assertThat(line).contains("overlaps=1", "topic=1"));
+        } finally {
+            f.close();
+        }
+    }
+
+    /** R1 观测: 每次抽参结果一行计数日志, 能看出「主题=整句且条件为空」「有重叠」各出现几次; 日志不含原话。 */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("guardedTools")
+    void subjectConditionShapeIsCountedWithoutRawText(Case c) throws Exception {
+        var f = new Fixture(c);
+        try {
+            f.modelAnswers(c.filterInput(), extraction(c.filterInput(), List.of()), Second.FILTER, c.topicPart());
+            f.execute(c.filterInput());
+            f.modelAnswers(c.filterInput(), extraction(c.filterInput(), List.of(c.filterWord())), Second.FILTER, c.topicPart());
+            f.execute(c.filterInput());
+            List<String> shapes = f.logLines(ToolDispatchService.SUBJECT_SHAPE_LOG);
+            assertThat(shapes).hasSize(1);
+            assertThat(shapes.get(0)).contains("tool=" + c.toolName(), "subjectSet=true", "subjectIsWholeInput=true",
+                    "conditions=1", "conditionsEmpty=false", "overlaps=1").doesNotContain(c.filterWord(), c.filterInput());
+            f.logs.list.clear();
+            f.modelAnswers(c.filterInput(), extraction(c.filterInput(), List.of()), Second.FILTER, c.topicPart());
+            f.execute(c.filterInput());
+            assertThat(f.logLines(ToolDispatchService.SUBJECT_SHAPE_LOG)).hasSize(1).allSatisfy(line ->
+                    assertThat(line).contains("subjectIsWholeInput=true", "conditions=0", "conditionsEmpty=true", "overlaps=0"));
         } finally {
             f.close();
         }
