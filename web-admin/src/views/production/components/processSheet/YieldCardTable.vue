@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatTag } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 /**
@@ -253,7 +255,7 @@ defineExpose({ refresh });
 </script>
 
 <template>
-  <el-alert
+  <CompatAlert
     v-if="errorMessage"
     type="error"
     show-icon
@@ -265,11 +267,11 @@ defineExpose({ refresh });
     </template>
     <template #default>
       <span>{{ errorMessage }}</span>
-      <el-button link type="primary" size="small" @click="refresh">{{ t('production.yield_card_table.text_9e6320b91e09') }}</el-button>
+      <UButton variant="link" color="primary" size="sm" @click="refresh">{{ t('production.yield_card_table.text_9e6320b91e09') }}</UButton>
     </template>
-  </el-alert>
+  </CompatAlert>
   <div v-if="missingYieldCount > 0 || missingCostCount > 0" class="yield-card-warnings">
-    <el-alert
+    <CompatAlert
       v-if="missingYieldCount > 0"
       type="warning"
       show-icon
@@ -282,8 +284,8 @@ defineExpose({ refresh });
       <template #default>
         {{ t('production.yield_card_table.text_416c6faac04e') }}
       </template>
-    </el-alert>
-    <el-alert
+    </CompatAlert>
+    <CompatAlert
       v-if="missingCostCount > 0"
       type="warning"
       show-icon
@@ -296,18 +298,18 @@ defineExpose({ refresh });
       <template #default>
         {{ missingCostHint }}
       </template>
-    </el-alert>
+    </CompatAlert>
   </div>
   <div v-if="rows.length > 0" class="yield-card-scroll-hint">
     {{ t('production.yield_card_table.text_957305da5577') }}
-    <el-button
+    <UButton
       v-if="hasStoredColumnWidths"
-      link
-      type="primary"
-      size="small"
+      variant="link"
+      color="primary"
+      size="sm"
       class="yield-card-reset-widths"
       @click="resetColumnWidths"
-    >{{ t('production.yield_card_table.text_95902143ec62') }}</el-button>
+    >{{ t('production.yield_card_table.text_95902143ec62') }}</UButton>
   </div>
   <el-table
     :data="rows"
@@ -414,9 +416,9 @@ defineExpose({ refresh });
       :filter-method="filterStatus"
     >
       <template #default="{ row }">
-        <el-tag :type="row.status === 'ACTIVE' ? 'success' : (row.status === 'COMPLETED' ? 'primary' : 'info')" size="small">
+        <CompatTag :type="row.status === 'ACTIVE' ? 'success' : (row.status === 'COMPLETED' ? 'primary' : 'info')" size="small">
           {{ row.status === 'ACTIVE' ? t('production.yield_card_table.text_4d99c976beb8') : (row.status === 'COMPLETED' ? t('production.yield_card_table.text_55bf161cae0a') : t('production.yield_card_table.text_4f00787f5494')) }}
-        </el-tag>
+        </CompatTag>
       </template>
     </el-table-column>
   </el-table>

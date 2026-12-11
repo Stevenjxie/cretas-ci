@@ -1,11 +1,17 @@
 <script setup lang="ts">
+import { CompatButton, CompatDatePicker, CompatDialog, CompatEmpty, CompatForm, CompatFormItem, CompatInput, CompatInputNumber, CompatOption, CompatPagination, CompatRadioButton, CompatRadioGroup, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import ClayIllustration from '@/components/common/ClayIllustration.vue';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { Search, Refresh, PriceTag } from '@element-plus/icons-vue';
 import { useRouter } from 'vue-router';
 import type { TableRow } from '@/types/api';
@@ -105,13 +111,13 @@ async function handleSampleAction(id: string, action: string) {
   const labels: Record<string, string> = { submit: '提交审核', approve: '审核通过', reject: '驳回' };
   try {
     if (action === 'reject') {
-      const { value: notes } = await ElMessageBox.prompt('请输入驳回原因', '驳回');
+      const { value: notes } = await ElMessageBox.prompt(t('rd.samples_list.message_70f54f6d21e4'), t('rd.samples_list.message_089e6ed3f55f'));
       await post(`/${factoryId.value}/rd/samples/${id}/reject`, { notes });
     } else if (action === 'approve') {
-      const { value: notes } = await ElMessageBox.prompt('审核意见（可选）', '审核通过', { inputValue: '', inputValidator: () => true });
+      const { value: notes } = await ElMessageBox.prompt(t('rd.samples_list.message_784aa3146be4'), t('rd.samples_list.message_70328c527b65'), { inputValue: '', inputValidator: () => true });
       await post(`/${factoryId.value}/rd/samples/${id}/approve`, { notes: notes || '' });
     } else {
-      await ElMessageBox.confirm(`确认${labels[action]}？`, '确认');
+      await ElMessageBox.confirm(`确认${labels[action]}？`, t('rd.samples_list.message_36f33adaf094'));
       await post(`/${factoryId.value}/rd/samples/${id}/${action}`);
     }
     ElMessage.success(`${labels[action]}成功`);
@@ -126,13 +132,13 @@ const submitting = ref(false);
 
 async function handleCreateRequest() {
   if (!requestForm.value.customerName || !requestForm.value.requirements) {
-    ElMessage.warning('请填写客户名称和需求描述'); return;
+    ElMessage.warning(t('rd.samples_list.message_f8a356a6d200')); return;
   }
   submitting.value = true;
   try {
     const res = await post(`/${factoryId.value}/rd/requests`, requestForm.value);
     if (res.success) {
-      ElMessage.success('研发需求已创建');
+      ElMessage.success(t('rd.samples_list.message_2cd2982c5b5a'));
       requestDialogVisible.value = false;
       switchTab('requests');
     }
@@ -201,12 +207,12 @@ onMounted(() => {
 onBeforeUnmount(() => { window.removeEventListener('beforeunload', handleBeforeUnload); });
 
 async function handleCreateSample() {
-  if (!sampleForm.value.name) { ElMessage.warning('请填写样品名称'); return; }
+  if (!sampleForm.value.name) { ElMessage.warning(t('rd.samples_list.message_1af10e9b0d56')); return; }
   submitting.value = true;
   try {
     const res = await post(`/${factoryId.value}/rd/samples`, sampleForm.value);
     if (res.success) {
-      ElMessage.success('样品已创建');
+      ElMessage.success(t('rd.samples_list.message_980e8abdf3bd'));
       sampleDialogVisible.value = false;
       switchTab('samples');
     }
@@ -234,7 +240,7 @@ async function fetchR14Suggestions() {
     if (res.success) {
       r14Results.value = Array.isArray(res.data) ? res.data : [];
     } else {
-      ElMessage.error(res.message || '推荐选料失败');
+      ElMessage.error(res.message || t('rd.samples_list.message_0020b5910b19'));
     }
   } catch { /* axios interceptor shows toast */ }
   finally { r14Loading.value = false; }
@@ -279,7 +285,7 @@ async function openTrackingDialog(row: TableRow) {
 }
 
 async function addTrackingRecord() {
-  if (!newTracking.value.content) { ElMessage.warning('请输入追踪内容'); return; }
+  if (!newTracking.value.content) { ElMessage.warning(t('rd.samples_list.message_8ee79c642eb1')); return; }
   submitting.value = true;
   try {
     const res = await post(`/${factoryId.value}/rd/samples/${trackingSampleId.value}/progress`, {
@@ -289,11 +295,11 @@ async function addTrackingRecord() {
       date: newTracking.value.date,
     });
     if (res.success) {
-      ElMessage.success('追踪记录已添加');
+      ElMessage.success(t('rd.samples_list.message_9cc2bc6eaa58'));
       trackingRecords.value.push({ ...newTracking.value });
       newTracking.value = { date: toDateString(new Date()), content: '', attachment: '', recorder: String(currentUser.value) };
       loadData();
-    } else { ElMessage.error(res.message || '添加失败'); }
+    } else { ElMessage.error(res.message || t('rd.samples_list.message_2ca15f1e2bb7')); }
   } catch { /* axios interceptor already displayed error toast */ }
   finally { submitting.value = false; }
 }
@@ -301,286 +307,286 @@ async function addTrackingRecord() {
 
 <template>
   <div class="page-wrapper" v-loading="loading">
-    <el-card shadow="never">
+    <UCard >
       <template #header>
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div style="display:flex;gap:12px;align-items:center">
             <ClayIllustration name="module-rnd" :width="64" :height="48" />
-            <span style="font-size:16px;font-weight:600">研发管理</span>
-            <el-radio-group v-model="activeTab" @change="switchTab" size="small">
-              <el-radio-button value="requests">研发需求</el-radio-button>
-              <el-radio-button value="samples">样品管理</el-radio-button>
-              <el-radio-button value="quotations">报价任务</el-radio-button>
-            </el-radio-group>
+            <span style="font-size:16px;font-weight:600">{{ t('rd.samples_list.text_861510702694') }}</span>
+            <CompatRadioGroup v-model="activeTab" @change="switchTab" size="small">
+              <CompatRadioButton value="requests">{{ t('rd.samples_list.text_bd79ddeff753') }}</CompatRadioButton>
+              <CompatRadioButton value="samples">{{ t('rd.samples_list.text_caa37e4b720b') }}</CompatRadioButton>
+              <CompatRadioButton value="quotations">{{ t('rd.samples_list.text_72d7fd3cd9f4') }}</CompatRadioButton>
+            </CompatRadioGroup>
           </div>
           <div style="display:flex;gap:8px" v-if="canWrite">
-            <el-button v-if="activeTab === 'requests'" type="primary" @click="requestDialogVisible = true">新建研发需求</el-button>
-            <el-button v-if="activeTab === 'samples'" type="primary" @click="sampleDialogVisible = true">新建样品</el-button>
+            <UButton v-if="activeTab === 'requests'" color="primary" @click="requestDialogVisible = true">{{ t('rd.samples_list.action_cbe79e01aee3') }}</UButton>
+            <UButton v-if="activeTab === 'samples'" color="primary" @click="sampleDialogVisible = true">{{ t('rd.samples_list.action_a5af5dc0545d') }}</UButton>
           </div>
         </div>
       </template>
 
       <!-- 样品搜索栏 -->
       <div v-if="activeTab === 'samples'" style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
-        <el-input v-model="searchForm.name" placeholder="样品名称" clearable style="width:180px" :prefix-icon="Search" @keyup.enter="handleSearch" />
-        <el-input v-model="searchForm.customerName" placeholder="客户筛选" clearable style="width:160px" @keyup.enter="handleSearch" />
-        <el-select v-model="searchForm.status" placeholder="产品状态" clearable style="width:140px" @change="handleSearch">
-          <el-option v-for="(v, k) in sampleStatusMap" :key="k" :label="v.text" :value="k" />
-        </el-select>
-        <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
-        <el-button :icon="Refresh" @click="resetSearch">重置</el-button>
+        <CompatInput v-model="searchForm.name" :placeholder="t('rd.samples_list.placeholder_7537a030f007')" clearable style="width:180px" :prefix-icon="Search" @keyup.enter="handleSearch" />
+        <CompatInput v-model="searchForm.customerName" :placeholder="t('rd.samples_list.placeholder_2cbab13565d8')" clearable style="width:160px" @keyup.enter="handleSearch" />
+        <CompatSelect v-model="searchForm.status" :placeholder="t('rd.samples_list.placeholder_2b200a85b94a')" clearable style="width:140px" @change="handleSearch">
+          <CompatOption v-for="(v, k) in sampleStatusMap" :key="k" :label="v.text" :value="k" />
+        </CompatSelect>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('rd.samples_list.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="resetSearch">{{ t('rd.samples_list.action_cb5d682bac3d') }}</CompatButton>
         <!-- R14: 价位选料入口 -->
-        <el-button :icon="PriceTag" @click="r14PanelVisible = !r14PanelVisible" :type="r14PanelVisible ? 'primary' : ''" plain>
-          价位选料
-        </el-button>
+        <CompatButton :icon="PriceTag" @click="r14PanelVisible = !r14PanelVisible" :type="r14PanelVisible ? 'primary' : ''" plain>
+          {{ t('rd.samples_list.action_4e0ada9307a7') }}
+        </CompatButton>
       </div>
 
       <!-- R14: 价位推荐选料面板 -->
       <el-collapse-transition>
         <div v-if="activeTab === 'samples' && r14PanelVisible" style="margin-bottom:16px">
-          <el-card shadow="never" style="background:#fafafa">
+          <UCard  style="background:#fafafa">
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <span style="font-size:13px;color:#606266">按单价区间推荐原料：</span>
-              <el-input-number
+              <span style="font-size:13px;color:#606266">{{ t('rd.samples_list.text_ff375ebfa692') }}</span>
+              <CompatInputNumber
                 v-model="r14MinPrice"
                 :min="0"
                 :precision="2"
                 :step="1"
-                placeholder="最低价(元)"
+                :placeholder="t('rd.samples_list.placeholder_84ad7ef98927')"
                 style="width:150px"
                 controls-position="right"
               />
               <span style="color:#909399">—</span>
-              <el-input-number
+              <CompatInputNumber
                 v-model="r14MaxPrice"
                 :min="0"
                 :precision="2"
                 :step="1"
-                placeholder="最高价(元)"
+                :placeholder="t('rd.samples_list.placeholder_c0946677db70')"
                 style="width:150px"
                 controls-position="right"
               />
-              <el-button type="primary" :loading="r14Loading" :icon="PriceTag" @click="fetchR14Suggestions">推荐选料</el-button>
-              <el-button @click="r14Results = []; r14MinPrice = null; r14MaxPrice = null">清空</el-button>
+              <CompatButton type="primary" :loading="r14Loading" :icon="PriceTag" @click="fetchR14Suggestions">{{ t('rd.samples_list.action_93123421e1a4') }}</CompatButton>
+              <UButton color="neutral" variant="outline" @click="r14Results = []; r14MinPrice = null; r14MaxPrice = null">{{ t('rd.samples_list.action_1ef3de06b32e') }}</UButton>
             </div>
             <div v-if="r14Results.length > 0" style="margin-top:12px">
-              <el-table :data="r14Results" border size="small" max-height="240">
-                <el-table-column prop="code" label="编码" width="120" />
-                <el-table-column prop="name" label="原料名称" min-width="140" />
-                <el-table-column prop="category" label="类别" width="80" align="center" />
-                <el-table-column prop="unit" label="单位" width="70" align="center" />
-                <el-table-column v-if="canViewPrice" prop="taxIncludedUnitPrice" label="含税单价(元)" width="120" align="right">
+              <CompatTable :data="r14Results" border size="small" max-height="240">
+                <CompatTableColumn prop="code" :label="t('rd.samples_list.label_e66883ffd17e')" width="120" />
+                <CompatTableColumn prop="name" :label="t('rd.samples_list.label_a27f31ef6fa4')" min-width="140" />
+                <CompatTableColumn prop="category" :label="t('rd.samples_list.label_0d12cbd6562b')" width="80" align="center" />
+                <CompatTableColumn prop="unit" :label="t('rd.samples_list.label_80b19d68b149')" width="70" align="center" />
+                <CompatTableColumn v-if="canViewPrice" prop="taxIncludedUnitPrice" :label="t('rd.samples_list.label_ec8a013b96f5')" width="120" align="right">
                   <template #default="{ row }">{{ row.taxIncludedUnitPrice != null ? row.taxIncludedUnitPrice : '—' }}</template>
-                </el-table-column>
-                <el-table-column prop="storageType" label="储存" width="80" align="center">
+                </CompatTableColumn>
+                <CompatTableColumn prop="storageType" :label="t('rd.samples_list.label_305687a2449e')" width="80" align="center">
                   <template #default="{ row }">{{ row.storageType || '—' }}</template>
-                </el-table-column>
-              </el-table>
-              <div style="font-size:12px;color:#909399;margin-top:6px">共 {{ r14Results.length }} 种原料符合价位区间</div>
+                </CompatTableColumn>
+              </CompatTable>
+              <div style="font-size:12px;color:#909399;margin-top:6px">{{ t('rd.samples_list.text_76e547a8fa54') }} {{ r14Results.length }} {{ t('rd.samples_list.text_dfd7ca3f06c0') }}</div>
             </div>
-            <el-empty v-else-if="!r14Loading && r14Results.length === 0 && (r14MinPrice != null || r14MaxPrice != null)" description="该价位区间暂无候选原料" :image-size="48" style="padding:12px 0" />
-          </el-card>
+            <CompatEmpty v-else-if="!r14Loading && r14Results.length === 0 && (r14MinPrice != null || r14MaxPrice != null)" :description="t('rd.samples_list.description_ca6c9675595b')" :image-size="48" style="padding:12px 0" />
+          </UCard>
         </div>
       </el-collapse-transition>
 
       <!-- 研发需求列表 -->
-      <el-table v-if="activeTab === 'requests'" :data="tableData" border stripe>
+      <CompatTable v-if="activeTab === 'requests'" :data="tableData" border stripe>
         <template #empty><ListEmptyExplain empty-title="还没有研发需求" empty-hint="客户提出新品需求后，点右上角新建研发需求，再逐步推进到打样、报价。" /></template>
-        <el-table-column prop="requestNumber" label="需求编号" width="180" />
-        <el-table-column prop="customerName" label="客户" min-width="130" />
-        <el-table-column prop="requirements" label="需求描述" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="urgency" label="紧急" width="80" align="center">
+        <CompatTableColumn prop="requestNumber" :label="t('rd.samples_list.label_8fd88b852542')" width="180" />
+        <CompatTableColumn prop="customerName" :label="t('rd.samples_list.label_ad4af312dbc2')" min-width="130" />
+        <CompatTableColumn prop="requirements" :label="t('rd.samples_list.label_700e2b8e48da')" min-width="200" show-overflow-tooltip />
+        <CompatTableColumn prop="urgency" :label="t('rd.samples_list.label_0efa477b24b1')" width="80" align="center">
           <template #default="{ row }">
-            <el-tag :type="row.urgency === 'HIGH' ? 'danger' : row.urgency === 'LOW' ? 'info' : 'warning'" size="small">
+            <CompatTag :type="row.urgency === 'HIGH' ? 'danger' : row.urgency === 'LOW' ? 'info' : 'warning'" size="small">
               {{ ({ HIGH: '紧急', MEDIUM: '普通', LOW: '低' } as Record<string, string>)[row.urgency] || row.urgency }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="status" :label="t('rd.samples_list.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="requestStatusMap[row.status]?.type || 'info'" size="small">{{ requestStatusMap[row.status]?.text || row.status }}</el-tag>
+            <CompatTag :type="requestStatusMap[row.status]?.type || 'info'" size="small">{{ requestStatusMap[row.status]?.text || row.status }}</CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column prop="submittedAt" label="提交时间" width="170" />
-      </el-table>
+        </CompatTableColumn>
+        <CompatTableColumn prop="submittedAt" :label="t('rd.samples_list.label_6bc352ca0ce0')" width="170" />
+      </CompatTable>
 
       <!-- 样品列表 -->
-      <el-table v-if="activeTab === 'samples'" :data="tableData" border stripe>
+      <CompatTable v-if="activeTab === 'samples'" :data="tableData" border stripe>
         <template #empty><ListEmptyExplain empty-title="还没有研发样品" empty-hint="研发需求进入打样阶段后，样品记录会出现在这里。" /></template>
-        <el-table-column prop="sampleCode" label="样品编码" width="180" />
-        <el-table-column prop="name" label="样品名称" min-width="130" />
-        <el-table-column prop="customerName" label="客户名称" min-width="110" show-overflow-tooltip />
-        <el-table-column prop="specification" label="成品规格" width="120" />
-        <el-table-column prop="productLevel" label="产品级别" width="90" align="center">
+        <CompatTableColumn prop="sampleCode" :label="t('rd.samples_list.label_83412a7aea0b')" width="180" />
+        <CompatTableColumn prop="name" :label="t('rd.samples_list.label_7537a030f007')" min-width="130" />
+        <CompatTableColumn prop="customerName" :label="t('rd.samples_list.label_27375b325d9d')" min-width="110" show-overflow-tooltip />
+        <CompatTableColumn prop="specification" :label="t('rd.samples_list.label_9a5f70cfce43')" width="120" />
+        <CompatTableColumn prop="productLevel" :label="t('rd.samples_list.label_09196b50b991')" width="90" align="center">
           <template #default="{ row }">{{ row.productLevel || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="salesperson" label="业务员" width="90" />
-        <el-table-column prop="storageMethod" label="储存方式" width="90">
+        </CompatTableColumn>
+        <CompatTableColumn prop="salesperson" :label="t('rd.samples_list.label_5403222964c4')" width="90" />
+        <CompatTableColumn prop="storageMethod" :label="t('rd.samples_list.label_735b1325bfb6')" width="90">
           <template #default="{ row }">{{ row.storageMethod || '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="status" label="产品状态" width="110" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="status" :label="t('rd.samples_list.label_2b200a85b94a')" width="110" align="center">
           <template #default="{ row }">
-            <el-tag :type="sampleStatusMap[row.status]?.type || 'info'" size="small">{{ sampleStatusMap[row.status]?.text || row.status }}</el-tag>
+            <CompatTag :type="sampleStatusMap[row.status]?.type || 'info'" size="small">{{ sampleStatusMap[row.status]?.text || row.status }}</CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column label="操作" width="300" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('rd.samples_list.label_ed31fbb483ee')" width="300" align="center">
           <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="openTrackingDialog(row)">追踪记录</el-button>
+            <UButton color="primary" variant="link" size="sm" @click="openTrackingDialog(row)">{{ t('rd.samples_list.action_6a94c58bfc90') }}</UButton>
             <template v-if="canWrite">
-              <el-button v-if="['DRAFT','IN_PROGRESS','TESTING'].includes(row.status)" type="warning" link size="small" @click="handleSampleAction(row.id, 'submit')">提交审核</el-button>
+              <UButton v-if="['DRAFT','IN_PROGRESS','TESTING'].includes(row.status)" color="warning" variant="link" size="sm" @click="handleSampleAction(row.id, 'submit')">{{ t('rd.samples_list.action_034829aca81d') }}</UButton>
               <!-- SP10: 审核通过后由 SampleApprovedEvent 自动创建 BOM + 报价任务, 无需手动"提交报价申请" (旧按钮调用的 /request-quotation 端点不存在) -->
-              <el-tag v-if="row.status === 'APPROVED'" type="success" size="small" effect="plain" style="margin:0 4px">已自动进入报价</el-tag>
-              <el-button v-if="row.status === 'SUBMITTED'" type="success" link size="small" @click="handleSampleAction(row.id, 'approve')">通过</el-button>
-              <el-button v-if="row.status === 'SUBMITTED'" type="danger" link size="small" @click="handleSampleAction(row.id, 'reject')">驳回</el-button>
+              <UBadge v-if="row.status === 'APPROVED'" color="success" size="sm" variant="outline" style="margin:0 4px">{{ t('rd.samples_list.text_f13fefa62f57') }}</UBadge>
+              <UButton v-if="row.status === 'SUBMITTED'" color="success" variant="link" size="sm" @click="handleSampleAction(row.id, 'approve')">{{ t('rd.samples_list.action_1e9f2561b7cf') }}</UButton>
+              <UButton v-if="row.status === 'SUBMITTED'" color="error" variant="link" size="sm" @click="handleSampleAction(row.id, 'reject')">{{ t('rd.samples_list.action_089e6ed3f55f') }}</UButton>
             </template>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
 
       <!-- 报价任务列表 -->
-      <el-table v-if="activeTab === 'quotations'" :data="tableData" border stripe>
+      <CompatTable v-if="activeTab === 'quotations'" :data="tableData" border stripe>
         <template #empty><ListEmptyExplain empty-title="还没有样品报价" empty-hint="样品确认后，给客户的报价会出现在这里。" /></template>
-        <el-table-column prop="taskNumber" label="任务编号" width="180" />
-        <el-table-column v-if="canViewPrice" prop="totalCost" label="总成本" width="120" align="right">
+        <CompatTableColumn prop="taskNumber" :label="t('rd.samples_list.label_160691af2acc')" width="180" />
+        <CompatTableColumn v-if="canViewPrice" prop="totalCost" :label="t('rd.samples_list.label_62a99c3d0282')" width="120" align="right">
           <template #default="{ row }">{{ row.totalCost || '-' }}</template>
-        </el-table-column>
-        <el-table-column v-if="canViewPrice" prop="suggestedPrice" label="建议售价" width="120" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="canViewPrice" prop="suggestedPrice" :label="t('rd.samples_list.label_f51c365f0b1c')" width="120" align="right">
           <template #default="{ row }">{{ row.suggestedPrice || '-' }}</template>
-        </el-table-column>
-        <el-table-column v-if="canViewPrice" prop="finalPrice" label="最终报价" width="120" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="canViewPrice" prop="finalPrice" :label="t('rd.samples_list.label_e7f972865b23')" width="120" align="right">
           <template #default="{ row }">{{ row.finalPrice || '-' }}</template>
-        </el-table-column>
-        <el-table-column v-if="canViewPrice" prop="profitMargin" label="毛利率" width="90" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="canViewPrice" prop="profitMargin" :label="t('rd.samples_list.label_7ab0b643f4a5')" width="90" align="center">
           <template #default="{ row }">{{ row.profitMargin != null ? `${row.profitMargin}%` : '-' }}</template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn prop="status" :label="t('rd.samples_list.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="(({ PENDING: 'warning', IN_PROGRESS: '', QUOTED: 'success', CONFIRMED: 'success' } as Record<string, string>)[row.status] || 'info')" size="small">
+            <CompatTag :type="(({ PENDING: 'warning', IN_PROGRESS: '', QUOTED: 'success', CONFIRMED: 'success' } as Record<string, string>)[row.status] || 'info')" size="small">
               {{ ({ PENDING: '待报价', IN_PROGRESS: '报价中', QUOTED: '已报价', CONFIRMED: '已确认' } as Record<string, string>)[row.status] || row.status }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('rd.samples_list.label_ed31fbb483ee')" width="160" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="router.push(`/rd/quotations/${row.id}`)">查看详情</el-button>
-            <el-button type="info" link size="small" @click="router.push(`/rd/quotations/${row.id}/three-price`)">三价对比</el-button>
+            <UButton color="primary" variant="link" size="sm" @click="router.push(`/rd/quotations/${row.id}`)">{{ t('rd.samples_list.action_a748cc074f78') }}</UButton>
+            <UButton color="info" variant="link" size="sm" @click="router.push(`/rd/quotations/${row.id}/three-price`)">{{ t('rd.samples_list.action_29b169eca644') }}</UButton>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </CompatTable>
 
-      <el-pagination
+      <CompatPagination
         v-if="pagination.total > pagination.size"
         style="margin-top:16px;justify-content:flex-end"
         :current-page="pagination.page + 1" :page-size="pagination.size" :total="pagination.total"
         layout="total, prev, pager, next"
         @current-change="(p: number) => { pagination.page = p - 1; loadData(); }"
       />
-    </el-card>
+    </UCard>
 
     <!-- 新建研发需求 -->
-    <el-dialog v-model="requestDialogVisible" title="新建研发需求" width="520px" destroy-on-close>
-      <el-form label-width="90px">
-        <el-form-item label="客户名称" required><el-input v-model="requestForm.customerName" /></el-form-item>
-        <el-form-item label="联系方式"><el-input v-model="requestForm.customerContact" /></el-form-item>
-        <el-form-item label="紧急程度">
-          <el-select v-model="requestForm.urgency" style="width:100%">
-            <el-option label="紧急" value="HIGH" /><el-option label="普通" value="MEDIUM" /><el-option label="低" value="LOW" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="需求描述" required><el-input v-model="requestForm.requirements" type="textarea" :rows="4" /></el-form-item>
-      </el-form>
+    <CompatDialog v-model="requestDialogVisible" :title="t('rd.samples_list.title_cbe79e01aee3')" width="520px" destroy-on-close>
+      <CompatForm label-width="90px">
+        <CompatFormItem :label="t('rd.samples_list.label_27375b325d9d')" required><UInput v-model="requestForm.customerName" /></CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_323a881ebd47')"><UInput v-model="requestForm.customerContact" /></CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_077a801ceb9c')">
+          <CompatSelect v-model="requestForm.urgency" style="width:100%">
+            <CompatOption :label="t('rd.samples_list.label_0efa477b24b1')" value="HIGH" /><CompatOption :label="t('rd.samples_list.label_de907d10df98')" value="MEDIUM" /><CompatOption :label="t('rd.samples_list.label_aa9e366f68d3')" value="LOW" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_700e2b8e48da')" required><CompatInput v-model="requestForm.requirements" type="textarea" :rows="4" /></CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="requestDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleCreateRequest">提交</el-button>
+        <UButton color="neutral" variant="outline" @click="requestDialogVisible = false">{{ t('rd.samples_list.action_2cd0f3be8738') }}</UButton>
+        <UButton color="primary" :loading="submitting" @click="handleCreateRequest">{{ t('rd.samples_list.action_08a85f4ab4ba') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 新建样品 -->
-    <el-dialog v-model="sampleDialogVisible" title="新建样品" width="600px" destroy-on-close>
-      <el-form label-width="90px">
-        <el-form-item label="客户名称"><el-input v-model="sampleForm.customerName" placeholder="客户名称" /></el-form-item>
-        <el-form-item label="业务员">
-          <el-select v-model="sampleForm.salesperson" placeholder="选择业务员" filterable allow-create clearable style="width: 100%">
-            <el-option v-for="u in salespersonList" :key="u.id" :label="u.fullName || u.username" :value="u.fullName || u.username" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="样品名称" required><el-input v-model="sampleForm.name" /></el-form-item>
-        <el-form-item label="成品规格"><el-input v-model="sampleForm.specification" placeholder="如 200g/盒, 310g*42袋/箱" /></el-form-item>
-        <el-form-item label="产品级别">
-          <el-select v-model="sampleForm.productLevel" placeholder="选择产品级别" clearable style="width: 100%">
-            <el-option label="A" value="A" />
-            <el-option label="B" value="B" />
-            <el-option label="C" value="C" />
-            <el-option label="D" value="D" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="储存方式">
-          <el-select v-model="sampleForm.storageMethod" placeholder="选择储存方式" clearable style="width: 100%">
-            <el-option label="冷冻" value="冷冻" />
-            <el-option label="冷藏" value="冷藏" />
-            <el-option label="常温" value="常温" />
-          </el-select>
-        </el-form-item>
+    <CompatDialog v-model="sampleDialogVisible" :title="t('rd.samples_list.title_a5af5dc0545d')" width="600px" destroy-on-close>
+      <CompatForm label-width="90px">
+        <CompatFormItem :label="t('rd.samples_list.label_27375b325d9d')"><UInput v-model="sampleForm.customerName" :placeholder="t('rd.samples_list.placeholder_27375b325d9d')" /></CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_5403222964c4')">
+          <CompatSelect v-model="sampleForm.salesperson" :placeholder="t('rd.samples_list.placeholder_fa4a273f73c2')" filterable allow-create clearable style="width: 100%">
+            <CompatOption v-for="u in salespersonList" :key="u.id" :label="u.fullName || u.username" :value="u.fullName || u.username" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_7537a030f007')" required><UInput v-model="sampleForm.name" /></CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_9a5f70cfce43')"><UInput v-model="sampleForm.specification" :placeholder="t('rd.samples_list.placeholder_0aff8fe761bd')" /></CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_09196b50b991')">
+          <CompatSelect v-model="sampleForm.productLevel" :placeholder="t('rd.samples_list.placeholder_7922a1ba6cf3')" clearable style="width: 100%">
+            <CompatOption label="A" value="A" />
+            <CompatOption label="B" value="B" />
+            <CompatOption label="C" value="C" />
+            <CompatOption label="D" value="D" />
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_735b1325bfb6')">
+          <CompatSelect v-model="sampleForm.storageMethod" :placeholder="t('rd.samples_list.placeholder_9f385c0c9b95')" clearable style="width: 100%">
+            <CompatOption :label="t('rd.samples_list.label_3d79ec370a92')" value="冷冻" />
+            <CompatOption :label="t('rd.samples_list.label_94cb8480bd78')" value="冷藏" />
+            <CompatOption :label="t('rd.samples_list.label_9f66215f4022')" value="常温" />
+          </CompatSelect>
+        </CompatFormItem>
         <!-- Rule 3: 关联需求改 el-select (UUID → 研发需求编号+客户名) -->
-        <el-form-item label="关联需求">
-          <el-select
+        <CompatFormItem :label="t('rd.samples_list.label_6e12b9cd15ec')">
+          <CompatSelect
             v-model="sampleForm.rdRequestId"
             filterable
             clearable
             :loading="rdRequestOptionsLoading"
-            placeholder="按需求编号/客户搜索（可选）"
+            :placeholder="t('rd.samples_list.placeholder_6ec1c6e2d3ff')"
             style="width: 100%"
             @focus="loadRdRequestOptions"
           >
-            <el-option
+            <CompatOption
               v-for="r in rdRequestOptions"
               :key="r.id"
               :label="r.label"
               :value="r.id"
             />
-          </el-select>
-        </el-form-item>
-      </el-form>
+          </CompatSelect>
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="sampleDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleCreateSample">创建</el-button>
+        <UButton color="neutral" variant="outline" @click="sampleDialogVisible = false">{{ t('rd.samples_list.action_2cd0f3be8738') }}</UButton>
+        <UButton color="primary" :loading="submitting" @click="handleCreateSample">{{ t('rd.samples_list.action_cde2cd071d25') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 追踪记录 -->
-    <el-dialog v-model="trackingDialogVisible" title="追踪记录" width="700px" destroy-on-close>
-      <el-table v-if="trackingRecords.length > 0" :data="trackingRecords" border size="small" style="margin-bottom: 16px">
-        <el-table-column prop="date" label="日期" width="120" />
-        <el-table-column prop="content" label="追踪内容" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="attachment" label="附件" width="100">
+    <CompatDialog v-model="trackingDialogVisible" :title="t('rd.samples_list.title_6a94c58bfc90')" width="700px" destroy-on-close>
+      <CompatTable v-if="trackingRecords.length > 0" :data="trackingRecords" border size="small" style="margin-bottom: 16px">
+        <CompatTableColumn prop="date" :label="t('rd.samples_list.label_70d0c1b33626')" width="120" />
+        <CompatTableColumn prop="content" :label="t('rd.samples_list.label_330ca4e9382e')" min-width="200" show-overflow-tooltip />
+        <CompatTableColumn prop="attachment" :label="t('rd.samples_list.label_c7225dbf105e')" width="100">
           <template #default="{ row }">
-            <a v-if="row.attachment" :href="row.attachment" target="_blank" style="color: var(--el-color-primary)">查看</a>
+            <a v-if="row.attachment" :href="row.attachment" target="_blank" style="color: var(--el-color-primary)">{{ t('rd.samples_list.text_db8db0530432') }}</a>
             <span v-else>-</span>
           </template>
-        </el-table-column>
-        <el-table-column prop="recorder" label="记录员" width="100" />
-      </el-table>
-      <el-empty v-else description="暂无追踪记录" :image-size="60" />
+        </CompatTableColumn>
+        <CompatTableColumn prop="recorder" :label="t('rd.samples_list.label_e6105bf7567b')" width="100" />
+      </CompatTable>
+      <CompatEmpty v-else :description="t('rd.samples_list.description_45e2b810f5f2')" :image-size="60" />
 
-      <el-divider>添加追踪记录</el-divider>
-      <el-form label-width="80px">
-        <el-form-item label="日期">
-          <el-date-picker v-model="newTracking.date" type="date" value-format="YYYY-MM-DD" style="width: 100%" disabled />
-        </el-form-item>
-        <el-form-item label="追踪内容" required>
-          <el-input v-model="newTracking.content" type="textarea" :rows="3" placeholder="输入追踪内容..." />
-        </el-form-item>
-        <el-form-item label="附件">
-          <el-input v-model="newTracking.attachment" placeholder="附件链接URL（可选）" />
-        </el-form-item>
-        <el-form-item label="记录员">
-          <el-input v-model="newTracking.recorder" disabled />
-        </el-form-item>
-      </el-form>
+      <USeparator>{{ t('rd.samples_list.text_e5bb02117105') }}</USeparator>
+      <CompatForm label-width="80px">
+        <CompatFormItem :label="t('rd.samples_list.label_70d0c1b33626')">
+          <CompatDatePicker v-model="newTracking.date" type="date" value-format="YYYY-MM-DD" style="width: 100%" disabled />
+        </CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_330ca4e9382e')" required>
+          <CompatInput v-model="newTracking.content" type="textarea" :rows="3" :placeholder="t('rd.samples_list.placeholder_e841274d912b')" />
+        </CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_c7225dbf105e')">
+          <UInput v-model="newTracking.attachment" :placeholder="t('rd.samples_list.placeholder_91b3987f11a4')" />
+        </CompatFormItem>
+        <CompatFormItem :label="t('rd.samples_list.label_e6105bf7567b')">
+          <UInput v-model="newTracking.recorder" disabled />
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="trackingDialogVisible = false">关闭</el-button>
-        <el-button type="primary" :loading="submitting" @click="addTrackingRecord" :disabled="!newTracking.content">添加记录</el-button>
+        <UButton color="neutral" variant="outline" @click="trackingDialogVisible = false">{{ t('rd.samples_list.action_3fd47edce45b') }}</UButton>
+        <UButton color="primary" :loading="submitting" @click="addTrackingRecord" :disabled="!newTracking.content">{{ t('rd.samples_list.action_42845d86b969') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>

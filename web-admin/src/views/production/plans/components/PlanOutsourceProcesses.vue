@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatTable, CompatTableColumn } from '@/components/compat';
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 /**
@@ -58,34 +60,34 @@ watch(() => [props.factoryId, props.planId], load, { immediate: true });
     <div class="detail-section-title">{{ t('production.plan_outsource_processes.text_3b1813dc17fe') }}</div>
     <p v-if="error" class="state error" data-testid="plan-outsource-error">
       {{ t('production.plan_outsource_processes.copy_bf038fb5a95a', { error }) }}
-      <el-button link type="primary" @click="load">{{ t('production.plan_outsource_processes.text_b8784c8dd563') }}</el-button>
+      <UButton variant="link" color="primary" @click="load">{{ t('production.plan_outsource_processes.text_b8784c8dd563') }}</UButton>
     </p>
-    <el-table v-else v-loading="loading" :data="links" size="small" border>
-      <el-table-column :label="t('production.plan_outsource_processes.label_ecf80ccae82d')" min-width="140">
+    <CompatTable v-else v-loading="loading" :data="links" size="small" border>
+      <CompatTableColumn :label="t('production.plan_outsource_processes.label_ecf80ccae82d')" min-width="140">
         <template #default="{ row }">
-          <el-button link type="primary" data-testid="plan-outsource-open" @click="openOrder(row.orderId)">{{ row.orderNo }}</el-button>
+          <UButton variant="link" color="primary" data-testid="plan-outsource-open" @click="openOrder(row.orderId)">{{ row.orderNo }}</UButton>
         </template>
-      </el-table-column>
-      <el-table-column :label="t('production.plan_outsource_processes.label_92e7302ff837')" min-width="120">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.plan_outsource_processes.label_92e7302ff837')" min-width="120">
         <template #default="{ row }">{{ row.supplierName ?? row.supplierId }}</template>
-      </el-table-column>
-      <el-table-column :label="t('production.plan_outsource_processes.label_a672ca95795b')" width="90">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.plan_outsource_processes.label_a672ca95795b')" width="90">
         <template #default="{ row }">
           <el-tag size="small" :type="ORDER_STATUS_TAG[row.orderStatus as keyof typeof ORDER_STATUS_TAG]" disable-transitions>
             {{ ORDER_STATUS_LABEL[row.orderStatus as keyof typeof ORDER_STATUS_LABEL] ?? row.orderStatus }}
           </el-tag>
         </template>
-      </el-table-column>
-      <el-table-column :label="t('production.plan_outsource_processes.label_648cd106a0b7')" width="80">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.plan_outsource_processes.label_648cd106a0b7')" width="80">
         <template #default="{ row }">{{ LINE_STATUS_LABEL[row.lineStatus as keyof typeof LINE_STATUS_LABEL] ?? row.lineStatus }}</template>
-      </el-table-column>
-      <el-table-column :label="t('production.plan_outsource_processes.label_d7d1050a43dd')" width="120">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.plan_outsource_processes.label_d7d1050a43dd')" width="120">
         <template #default="{ row }">{{ qty(row.receivedGoodQuantity) }} / {{ qty(row.plannedQuantity) }}</template>
-      </el-table-column>
-      <el-table-column :label="t('production.plan_outsource_processes.label_9e0f2e9c406f')" width="90" align="right">
+      </CompatTableColumn>
+      <CompatTableColumn :label="t('production.plan_outsource_processes.label_9e0f2e9c406f')" width="90" align="right">
         <template #default="{ row }">{{ money(row.feeAmount) }}</template>
-      </el-table-column>
-    </el-table>
+      </CompatTableColumn>
+    </CompatTable>
   </div>
 </template>
 

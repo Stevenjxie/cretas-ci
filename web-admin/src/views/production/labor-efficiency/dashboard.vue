@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatCol, CompatDatePicker, CompatDescriptions, CompatDescriptionsItem, CompatDrawer, CompatForm, CompatFormItem, CompatOption, CompatRow, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * SP9-M5: 人效看板 — 达成率趋势 + 工序对比图表
  *
@@ -10,7 +16,7 @@
  */
 import { ref, computed, onMounted, watch, nextTick } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
-import { ElMessage } from 'element-plus';
+
 import DateWindowFallbackNotice from '@/components/common/DateWindowFallbackNotice.vue';
 import { resolveWindowWithFallback, type DateWindow } from '@/utils/dateWindowFallback';
 import { Search } from '@element-plus/icons-vue';
@@ -98,7 +104,7 @@ async function fetchSummary(w: DateWindow): Promise<LaborAchievementSummaryDTO[]
 async function loadData(opts: { fallback?: boolean } = {}) {
   if (!factoryId.value) return;
   if (!dateRange.value?.[0] || !dateRange.value?.[1]) {
-    ElMessage({ message: '请选择日期范围', type: 'warning', duration: 3000 });
+    ElMessage({ message: t('production.labor_efficiency_dashboard.message_4942666cbc6f'), type: 'warning', duration: 3000 });
     return;
   }
   loading.value = true;
@@ -301,7 +307,7 @@ async function openStepBreakdown(batchId: number, batchNumber: string) {
       ElMessage({ message: res.message || '加载失败', type: 'error', duration: 0, showClose: true });
     }
   } catch {
-    ElMessage({ message: '网络错误', type: 'error', duration: 0, showClose: true });
+    ElMessage({ message: t('production.labor_efficiency_dashboard.message_88c035ff99b6'), type: 'error', duration: 0, showClose: true });
   } finally {
     stepBreakdownLoading.value = false;
   }
@@ -401,67 +407,67 @@ onMounted(async () => {
 <template>
   <div class="labor-dashboard-page">
     <div class="page-header">
-      <h2 class="title">人效看板</h2>
-      <span class="subtitle">达成率趋势 · 工序对比</span>
+      <h2 class="title">{{ t('production.labor_efficiency_dashboard.text_7f62eb708db7') }}</h2>
+      <span class="subtitle">{{ t('production.labor_efficiency_dashboard.text_46bda55f3d44') }}</span>
     </div>
 
-    <el-alert
+    <CompatAlert
       type="info"
       :closable="false"
-      title="达成率 = 实际工时 / 计划工时 × 100%。计划工时取自工序配置 estimatedMinutes；未配置时显示 —。成本字段对非财务角色不可见。"
+      :title="t('production.labor_efficiency_dashboard.title_9264ea380d27')"
       style="margin-bottom: 16px"
     />
 
     <DateWindowFallbackNotice :notice="windowNotice" :fell-back="windowFellBack" @restore="restoreOriginalWindow" />
 
     <!-- 查询条件 -->
-    <el-card shadow="never" class="filter-card">
-      <el-form inline>
-        <el-form-item label="日期范围">
-          <el-date-picker
+    <UCard  class="filter-card">
+      <CompatForm inline>
+        <CompatFormItem :label="t('production.labor_efficiency_dashboard.label_c95ff6b50078')">
+          <CompatDatePicker
             v-model="dateRange"
             type="daterange"
             range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
+            :start-placeholder="t('production.labor_efficiency_dashboard.start_placeholder_760506491eef')"
+            :end-placeholder="t('production.labor_efficiency_dashboard.end_placeholder_895cd52fbbb6')"
             value-format="YYYY-MM-DD"
             style="width: 260px"
           />
-        </el-form-item>
-        <el-form-item label="产品">
-          <el-select
+        </CompatFormItem>
+        <CompatFormItem :label="t('production.labor_efficiency_dashboard.label_aea82737cc01')">
+          <CompatSelect
             v-model="selectedProductTypeId"
             clearable
-            placeholder="全部产品"
+            :placeholder="t('production.labor_efficiency_dashboard.placeholder_474fdad251a8')"
             style="width: 200px"
           >
-            <el-option
+            <CompatOption
               v-for="pt in productTypes"
               :key="pt.id"
               :label="pt.name"
               :value="pt.id"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :icon="Search" :loading="loading" @click="loadData()">
-            查询
-          </el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem>
+          <CompatButton type="primary" :icon="Search" :loading="loading" @click="loadData()">
+            {{ t('production.labor_efficiency_dashboard.action_bcd6771e08ec') }}
+          </CompatButton>
+        </CompatFormItem>
+      </CompatForm>
+    </UCard>
 
     <!-- 汇总卡片 -->
-    <el-row :gutter="12" v-loading="loading" style="margin-bottom: 16px">
-      <el-col
+    <CompatRow :gutter="12" v-loading="loading" style="margin-bottom: 16px">
+      <CompatCol
         v-for="row in summaryList"
         :key="row.productTypeId ?? 'overall'"
         :span="summaryList.length <= 2 ? 12 : summaryList.length <= 3 ? 8 : 6"
         :xs="24"
         :sm="12"
       >
-        <el-card
-          shadow="hover"
+        <UCard
+          
           class="summary-card"
           :class="{
             'card-critical': row.achievementAlert === 'ABOVE_ALERT',
@@ -477,150 +483,150 @@ onMounted(async () => {
             {{ fmtPct(row.achievementRatePct) }}
           </div>
           <div class="card-meta">
-            <span>实际: {{ fmtMin(row.totalActualWorkMinutes) }}</span>
+            <span>{{ t('production.labor_efficiency_dashboard.text_afd709972aeb') }} {{ fmtMin(row.totalActualWorkMinutes) }}</span>
             <span class="divider">|</span>
-            <span>计划: {{ fmtMin(row.totalPlannedWorkMinutes) }}</span>
+            <span>{{ t('production.labor_efficiency_dashboard.text_a6521845d394') }} {{ fmtMin(row.totalPlannedWorkMinutes) }}</span>
             <span class="divider">|</span>
-            <span>{{ row.batchCount }} 批</span>
+            <span>{{ row.batchCount }} {{ t('production.labor_efficiency_dashboard.text_3c7d528881fd') }}</span>
           </div>
           <div class="card-alert">
-            <el-tag v-if="row.achievementAlert" :type="alertTagType(row.achievementAlert)" size="small">
+            <CompatTag v-if="row.achievementAlert" :type="alertTagType(row.achievementAlert)" size="small">
               {{ alertLabel(row.achievementAlert) }}
-            </el-tag>
-            <span v-else class="text-muted" style="font-size: 12px">计划工时未配置</span>
+            </CompatTag>
+            <span v-else class="text-muted" style="font-size: 12px">{{ t('production.labor_efficiency_dashboard.text_cf735b9d9ef6') }}</span>
           </div>
-        </el-card>
-      </el-col>
-    </el-row>
+        </UCard>
+      </CompatCol>
+    </CompatRow>
 
     <!-- ECharts: 产品达成率对比 + 批次趋势 -->
-    <el-row :gutter="16" v-if="summaryList.length > 0 && !loading">
-      <el-col :span="12" :xs="24">
-        <el-card shadow="never" class="chart-card">
+    <CompatRow :gutter="16" v-if="summaryList.length > 0 && !loading">
+      <CompatCol :span="12" :xs="24">
+        <UCard  class="chart-card">
           <div ref="achievementChartRef" style="height: 300px" />
           <ChartInsight :insight="productInsight" depth="detailed" data-testid="labor-insight-product" />
-        </el-card>
-      </el-col>
-      <el-col :span="12" :xs="24">
-        <el-card shadow="never" class="chart-card">
+        </UCard>
+      </CompatCol>
+      <CompatCol :span="12" :xs="24">
+        <UCard  class="chart-card">
           <div ref="batchTrendChartRef" style="height: 300px" />
           <ChartInsight :insight="batchInsight" depth="detailed" data-testid="labor-insight-batch" />
-        </el-card>
-      </el-col>
-    </el-row>
+        </UCard>
+      </CompatCol>
+    </CompatRow>
 
     <!-- 批次明细表 -->
     <el-card shadow="never" v-loading="loading" class="data-card">
       <template #header>
-        <span>批次达成率明细</span>
+        <span>{{ t('production.labor_efficiency_dashboard.text_3c6e65d7fb94') }}</span>
       </template>
       <template v-for="summary in summaryList" :key="summary.productTypeId ?? 'overall'">
         <div v-if="summary.batchItems && summary.batchItems.length > 0">
           <div class="product-group-header">{{ summary.productName }}</div>
-          <el-table
+          <CompatTable
             :data="summary.batchItems"
             size="small"
             stripe
             style="margin-bottom: 16px"
           >
-            <el-table-column prop="batchNumber" label="批次号" min-width="160" />
-            <el-table-column prop="productName" label="产品" min-width="120" />
-            <el-table-column label="实际工时" align="right" min-width="100">
+            <CompatTableColumn prop="batchNumber" :label="t('production.labor_efficiency_dashboard.label_cb5386f1a98a')" min-width="160" />
+            <CompatTableColumn prop="productName" :label="t('production.labor_efficiency_dashboard.label_aea82737cc01')" min-width="120" />
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_fc0846a50434')" align="right" min-width="100">
               <template #default="{ row }">{{ fmtMin(row.actualWorkMinutes) }}</template>
-            </el-table-column>
-            <el-table-column label="计划工时" align="right" min-width="100">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_4a3042cbe3d0')" align="right" min-width="100">
               <template #default="{ row }">{{ fmtMin(row.plannedWorkMinutes) }}</template>
-            </el-table-column>
-            <el-table-column label="达成率" align="right" min-width="100">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_49e919c691e4')" align="right" min-width="100">
               <template #default="{ row }">
                 <span :class="achievementRateClass(row.achievementRatePct, row.achievementAlert)">
                   {{ fmtPct(row.achievementRatePct) }}
                 </span>
               </template>
-            </el-table-column>
-            <el-table-column label="状态" align="center" min-width="100">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_6320b4a8722a')" align="center" min-width="100">
               <template #default="{ row }">
-                <el-tag v-if="row.achievementAlert" :type="alertTagType(row.achievementAlert)" size="small">
+                <CompatTag v-if="row.achievementAlert" :type="alertTagType(row.achievementAlert)" size="small">
                   {{ alertLabel(row.achievementAlert) }}
-                </el-tag>
+                </CompatTag>
                 <span v-else class="text-muted">—</span>
               </template>
-            </el-table-column>
-          </el-table>
+            </CompatTableColumn>
+          </CompatTable>
         </div>
       </template>
-      <el-empty
+      <UEmpty
         v-if="!loading && summaryList.length === 0"
-        description="暂无数据 — 请调整日期范围后重新查询"
+        :description="t('production.labor_efficiency_dashboard.description_752af77450f8')"
       />
     </el-card>
 
     <!-- Step-breakdown 抽屉 -->
-    <el-drawer
+    <CompatDrawer
       v-model="stepDrawerVisible"
-      title="逐工序人效拆分"
+      :title="t('production.labor_efficiency_dashboard.title_c31a9384ae55')"
       size="640px"
       direction="rtl"
     >
       <div v-loading="stepBreakdownLoading">
         <template v-if="currentStepBreakdown">
           <div class="drawer-subtitle">
-            批次: {{ currentStepBreakdown.batchNumber }} — {{ currentStepBreakdown.productName }}
+            {{ t('production.labor_efficiency_dashboard.text_efa545ae17e8') }} {{ currentStepBreakdown.batchNumber }} — {{ currentStepBreakdown.productName }}
           </div>
-          <el-descriptions :column="3" size="small" border style="margin-bottom: 16px">
-            <el-descriptions-item label="实际总工时">
+          <CompatDescriptions :column="3" size="small" border style="margin-bottom: 16px">
+            <CompatDescriptionsItem :label="t('production.labor_efficiency_dashboard.label_c8b47cac9fe2')">
               {{ fmtMin(currentStepBreakdown.totalActualWorkMinutes) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="计划总工时">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.labor_efficiency_dashboard.label_106ea4b03bbc')">
               {{ fmtMin(currentStepBreakdown.totalPlannedWorkMinutes) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="整体达成率">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.labor_efficiency_dashboard.label_b912cbb1e29a')">
               <span :class="achievementRateClass(currentStepBreakdown.overallAchievementRatePct, currentStepBreakdown.overallAchievementAlert)">
                 {{ fmtPct(currentStepBreakdown.overallAchievementRatePct) }}
               </span>
-            </el-descriptions-item>
-          </el-descriptions>
+            </CompatDescriptionsItem>
+          </CompatDescriptions>
 
           <!-- Step 工时对比图 -->
           <div ref="stepChartRef" style="height: 220px; margin-bottom: 8px" />
           <ChartInsight :insight="stepInsight" depth="detailed" style="margin-bottom: 16px" data-testid="labor-insight-step" />
 
           <!-- Step 明细表 -->
-          <el-table :data="currentStepBreakdown.steps" size="small" border>
-            <el-table-column prop="processName" label="工序" min-width="120" />
-            <el-table-column label="实际工时" align="right" min-width="90">
+          <CompatTable :data="currentStepBreakdown.steps" size="small" border>
+            <CompatTableColumn prop="processName" :label="t('production.labor_efficiency_dashboard.label_648cd106a0b7')" min-width="120" />
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_fc0846a50434')" align="right" min-width="90">
               <template #default="{ row }">{{ fmtMin(row.actualWorkMinutes) }}</template>
-            </el-table-column>
-            <el-table-column label="人次" align="right" min-width="70">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_136784a3efa0')" align="right" min-width="70">
               <template #default="{ row }">{{ row.actualWorkers ?? '—' }}</template>
-            </el-table-column>
-            <el-table-column label="计划工时" align="right" min-width="90">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_4a3042cbe3d0')" align="right" min-width="90">
               <template #default="{ row }">{{ fmtMin(row.plannedWorkMinutes) }}</template>
-            </el-table-column>
-            <el-table-column label="达成率" align="right" min-width="90">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_49e919c691e4')" align="right" min-width="90">
               <template #default="{ row }">
                 <span :class="achievementRateClass(row.achievementRatePct, row.achievementAlert)">
                   {{ fmtPct(row.achievementRatePct) }}
                 </span>
               </template>
-            </el-table-column>
-            <el-table-column label="状态" align="center" min-width="90">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_6320b4a8722a')" align="center" min-width="90">
               <template #default="{ row }">
-                <el-tag v-if="row.achievementAlert" :type="alertTagType(row.achievementAlert)" size="small">
+                <CompatTag v-if="row.achievementAlert" :type="alertTagType(row.achievementAlert)" size="small">
                   {{ alertLabel(row.achievementAlert) }}
-                </el-tag>
+                </CompatTag>
                 <span v-else class="text-muted">—</span>
               </template>
-            </el-table-column>
-            <el-table-column label="工序人工成本" align="right" min-width="120">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.labor_efficiency_dashboard.label_99e3cc8f800c')" align="right" min-width="120">
               <template #default="{ row }">
                 {{ row.laborCost != null ? `¥${row.laborCost.toFixed(2)}` : '—' }}
               </template>
-            </el-table-column>
-          </el-table>
+            </CompatTableColumn>
+          </CompatTable>
         </template>
       </div>
-    </el-drawer>
+    </CompatDrawer>
   </div>
 </template>
 

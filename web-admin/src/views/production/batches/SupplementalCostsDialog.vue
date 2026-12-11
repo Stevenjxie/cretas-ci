@@ -1,7 +1,7 @@
 <template>
-  <el-dialog
+  <CompatDialog
     v-model="visible"
-    title="补录设备和其他费用"
+    :title="t('production.batches_supplementalcostsdialog.title_bab3c6a06a93')"
     width="480px"
     :close-on-click-modal="false"
     :close-on-press-escape="!saving"
@@ -10,16 +10,16 @@
     destroy-on-close
   >
     <div class="cost-context">
-      <strong>当前批次：{{ batchNumber || productionPlanId }}</strong><br>
-      只补录这两项；原料、人工、包材沿用已记录实际数据。留空保持原值，确认无费用请填 0。
-      <p>本次按生产计划补录。联产多批次只可统一确认无费用（填 0），不会覆盖已记录的实际费用。</p>
+      <strong>{{ t('production.batches_supplementalcostsdialog.text_e7d8ffa5bae4') }}{{ batchNumber || productionPlanId }}</strong><br>
+      {{ t('production.batches_supplementalcostsdialog.text_ecb437fc8538') }}
+      <p>{{ t('production.batches_supplementalcostsdialog.text_89d9aa8cf3b6') }}</p>
     </div>
 
-    <el-alert v-if="savedParamsKey !== null && !saving" type="warning" :closable="false" show-icon
-      :title="costsSaved ? '费用已保存，核算尚未完成。直接重试即可，无需重复保存。' : '金额已修改，请保存新金额并重新核算。'"
+    <CompatAlert v-if="savedParamsKey !== null && !saving" type="warning" :closable="false" show-icon
+      :title="costsSaved ? t('production.batches_supplementalcostsdialog.title_087c994cac65') : t('production.batches_supplementalcostsdialog.title_fb3f6030e87f')"
       class="dialog-error" />
 
-    <el-alert
+    <CompatAlert
       v-if="errorMessage"
       :title="errorMessage"
       type="error"
@@ -28,8 +28,8 @@
       class="dialog-error"
     />
 
-    <el-form label-width="110px" @submit.prevent="submit">
-      <el-form-item label="设备成本">
+    <CompatForm label-width="110px" @submit.prevent="submit">
+      <CompatFormItem :label="t('production.batches_supplementalcostsdialog.label_8334d00ff0c7')">
         <el-input data-testid="supplemental-equipment-cost"
           v-model="equipmentInput"
           :disabled="saving"
@@ -37,12 +37,12 @@
           min="0"
           step="0.01"
           inputmode="decimal"
-          placeholder="留空保持原值"
+          :placeholder="t('production.batches_supplementalcostsdialog.placeholder_a4de4ac23621')"
         >
-          <template #append>元</template>
+          <template #append>{{ t('production.batches_supplementalcostsdialog.text_7f77f23af7b0') }}</template>
         </el-input>
-      </el-form-item>
-      <el-form-item label="其他成本">
+      </CompatFormItem>
+      <CompatFormItem :label="t('production.batches_supplementalcostsdialog.label_d91321cafd0f')">
         <el-input data-testid="supplemental-other-cost"
           v-model="otherInput"
           :disabled="saving"
@@ -50,23 +50,27 @@
           min="0"
           step="0.01"
           inputmode="decimal"
-          placeholder="留空保持原值"
+          :placeholder="t('production.batches_supplementalcostsdialog.placeholder_a4de4ac23621')"
         >
-          <template #append>元</template>
+          <template #append>{{ t('production.batches_supplementalcostsdialog.text_7f77f23af7b0') }}</template>
         </el-input>
-      </el-form-item>
-    </el-form>
+      </CompatFormItem>
+    </CompatForm>
 
     <template #footer>
-      <el-button :disabled="saving" @click="visible = false">{{ savedParamsKey !== null ? '稍后核算' : '取消' }}</el-button>
-      <el-button data-testid="supplemental-costs-submit" type="primary" :loading="saving" @click="submit">
-        {{ costsSaved ? '重试重新核算' : '保存并重新核算' }}
-      </el-button>
+      <UButton color="neutral" variant="outline" :disabled="saving" @click="visible = false">{{ savedParamsKey !== null ? t('production.batches_supplementalcostsdialog.text_f8b3d208dbaa') : t('production.batches_supplementalcostsdialog.text_2cd0f3be8738') }}</UButton>
+      <UButton data-testid="supplemental-costs-submit" color="primary" :loading="saving" @click="submit">
+        {{ costsSaved ? t('production.batches_supplementalcostsdialog.text_27f676f81a5e') : t('production.batches_supplementalcostsdialog.text_9d962557f2d3') }}
+      </UButton>
     </template>
-  </el-dialog>
+  </CompatDialog>
 </template>
 
 <script setup lang="ts">
+import { CompatAlert, CompatDialog, CompatForm, CompatFormItem } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { put } from '@/api/request';
 import { recalculateSettledPlanCosts } from '@/api/productionPlan';

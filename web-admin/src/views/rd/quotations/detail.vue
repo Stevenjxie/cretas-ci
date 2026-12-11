@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatInputNumber, CompatOption, CompatSelect, CompatTag, CompatText } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+
 /**
  * SP10: 报价任务详情/表单
  * - laborPerKg 输入 (元/kg 成品口径, 经验填写)
@@ -12,7 +16,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import type { TableRow } from '@/types/api';
 
 const route = useRoute();
@@ -134,97 +138,97 @@ function goMidQuote() {
 
 <template>
   <div class="page-wrapper" v-loading="loading">
-    <el-card shadow="never">
+    <UCard >
       <template #header>
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div style="display:flex;align-items:center;gap:12px">
-            <el-button link @click="router.back()">← 返回</el-button>
+            <UButton color="neutral" variant="link" @click="router.back()">← 返回</UButton>
             <span style="font-size:16px;font-weight:600">报价任务详情</span>
-            <el-tag v-if="task?.quoteStage" :type="quoteStageMap[task.quoteStage]?.type || 'info'" size="small">
+            <CompatTag v-if="task?.quoteStage" :type="quoteStageMap[task.quoteStage]?.type || 'info'" size="small">
               {{ quoteStageMap[task?.quoteStage]?.text || task.quoteStage }}
-            </el-tag>
-            <el-tag v-if="task?.status" :type="statusMap[task.status]?.type || 'info'" size="small">
+            </CompatTag>
+            <CompatTag v-if="task?.status" :type="statusMap[task.status]?.type || 'info'" size="small">
               {{ statusMap[task?.status]?.text || task.status }}
-            </el-tag>
+            </CompatTag>
           </div>
           <div style="display:flex;gap:8px" v-if="task && canWrite">
-            <el-button @click="goThreePrice" type="info" plain>三价对比</el-button>
-            <el-button @click="goMidQuote" type="warning" plain>中报价汇算</el-button>
-            <el-button
+            <UButton @click="goThreePrice" color="info" variant="outline">三价对比</UButton>
+            <UButton @click="goMidQuote" color="warning" variant="outline">中报价汇算</UButton>
+            <UButton
               v-if="['PENDING','IN_PROGRESS'].includes(String(task?.status))"
-              type="primary"
+              color="primary"
               @click="openSubmitDialog"
-            >提交预报价</el-button>
+            >提交预报价</UButton>
           </div>
         </div>
       </template>
 
-      <el-empty v-if="!task && !loading" description="报价任务未找到" />
+      <UEmpty v-if="!task && !loading" description="报价任务未找到" />
 
       <template v-if="task">
-        <el-descriptions :column="3" border>
-          <el-descriptions-item label="任务编号">{{ task.taskNumber || task.id }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="statusMap[task.status]?.type || 'info'" size="small">
+        <CompatDescriptions :column="3" border>
+          <CompatDescriptionsItem label="任务编号">{{ task.taskNumber || task.id }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem label="状态">
+            <CompatTag :type="statusMap[task.status]?.type || 'info'" size="small">
               {{ statusMap[task.status]?.text || task.status }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="报价阶段">
-            <el-tag :type="quoteStageMap[task.quoteStage]?.type || 'info'" size="small">
+            </CompatTag>
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem label="报价阶段">
+            <CompatTag :type="quoteStageMap[task.quoteStage]?.type || 'info'" size="small">
               {{ quoteStageMap[task.quoteStage]?.text || task.quoteStage || 'PRE' }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="样品名称">{{ task.sampleName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="样品编号">{{ task.sampleCode || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="创建时间">{{ task.createdAt ? String(task.createdAt).slice(0, 10) : '-' }}</el-descriptions-item>
-        </el-descriptions>
+            </CompatTag>
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem label="样品名称">{{ task.sampleName || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem label="样品编号">{{ task.sampleCode || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem label="创建时间">{{ task.createdAt ? String(task.createdAt).slice(0, 10) : '-' }}</CompatDescriptionsItem>
+        </CompatDescriptions>
 
         <!-- 成本信息 (PriceSensitive: canViewPrice) -->
-        <el-card shadow="never" style="margin-top:16px" v-if="canViewPrice">
+        <UCard  style="margin-top:16px" v-if="canViewPrice">
           <template #header>
             <span style="font-weight:600">成本与报价信息</span>
           </template>
-          <el-descriptions :column="3" border>
-            <el-descriptions-item label="BOM 材料成本 (自动)">
+          <CompatDescriptions :column="3" border>
+            <CompatDescriptionsItem label="BOM 材料成本 (自动)">
               <span v-if="task.bomMaterialCost != null">¥{{ task.bomMaterialCost }}/kg</span>
-              <el-text v-else type="info">BOM 尚未完成，材料成本待填</el-text>
-            </el-descriptions-item>
-            <el-descriptions-item label="人工成本 元/kg (SP10)">
+              <CompatText v-else type="info">BOM 尚未完成，材料成本待填</CompatText>
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="人工成本 元/kg (SP10)">
               <span v-if="task.laborPerKg != null">¥{{ task.laborPerKg }}/kg</span>
-              <el-text v-else type="warning">—（待填写）</el-text>
-            </el-descriptions-item>
-            <el-descriptions-item label="预估成本价/kg">
+              <CompatText v-else type="warning">—（待填写）</CompatText>
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="预估成本价/kg">
               <span v-if="task.bomMaterialCost != null && task.laborPerKg != null" style="color:#e6a23c;font-weight:600">
                 ¥{{ (parseFloat(String(task.bomMaterialCost)) + parseFloat(String(task.laborPerKg))).toFixed(4) }}/kg
               </span>
-              <el-text v-else type="info">—（需 BOM 成本 + 人工）</el-text>
-            </el-descriptions-item>
-            <el-descriptions-item label="材料成本（总）">
+              <CompatText v-else type="info">—（需 BOM 成本 + 人工）</CompatText>
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="材料成本（总）">
               {{ task.materialCost != null ? `¥${task.materialCost}` : '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="人工成本（总）">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="人工成本（总）">
               {{ task.laborCost != null ? `¥${task.laborCost}` : '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="间接成本（总）">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="间接成本（总）">
               {{ task.overheadCost != null ? `¥${task.overheadCost}` : '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="建议售价">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="建议售价">
               {{ task.suggestedPrice != null ? `¥${task.suggestedPrice}` : '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="最终报价">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="最终报价">
               {{ task.finalPrice != null ? `¥${task.finalPrice}` : '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="毛利率">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="毛利率">
               {{ task.profitMargin != null ? `${task.profitMargin}%` : '—' }}
-            </el-descriptions-item>
-          </el-descriptions>
-        </el-card>
+            </CompatDescriptionsItem>
+          </CompatDescriptions>
+        </UCard>
 
         <!-- 无价格权限时 -->
-        <el-alert v-if="!canViewPrice" type="info" :closable="false" style="margin-top:16px" title="您的角色无成本查看权限，成本字段已隐藏" />
+        <CompatAlert v-if="!canViewPrice" type="info" :closable="false" style="margin-top:16px" title="您的角色无成本查看权限，成本字段已隐藏" />
 
         <!-- BOM 未完成提示 -->
-        <el-alert
+        <CompatAlert
           v-if="task.bomMaterialCost == null && canViewPrice"
           type="warning"
           :closable="false"
@@ -233,14 +237,14 @@ function goMidQuote() {
         >
           <template #default>
             BOM 尚未完成，材料成本由您手填。
-            <el-button type="primary" link size="small" @click="router.push('/production/bom')">前往 BOM 配置</el-button>
+            <UButton color="primary" variant="link" size="sm" @click="router.push('/production/bom')">前往 BOM 配置</UButton>
           </template>
-        </el-alert>
+        </CompatAlert>
       </template>
-    </el-card>
+    </UCard>
 
     <!-- 提交预报价 Dialog (Fool-Proof Rule 1+2+3+4) -->
-    <el-dialog
+    <CompatDialog
       v-model="submitDialogVisible"
       :title="`提交预报价 — ${task?.sampleName || ''} ${task?.sampleCode ? '(' + task.sampleCode + ')' : ''}`"
       width="560px"
@@ -248,14 +252,14 @@ function goMidQuote() {
       :close-on-click-modal="false"
     >
       <!-- Rule 1: 预先显示边界 (BOM 成本) -->
-      <el-alert
+      <CompatAlert
         v-if="task?.bomMaterialCost != null"
         type="success"
         :closable="false"
         style="margin-bottom:16px"
         :title="`本产品 BOM 材料成本: ¥${task.bomMaterialCost}/kg（已自动带入）`"
       />
-      <el-alert
+      <CompatAlert
         v-else
         type="warning"
         :closable="false"
@@ -263,65 +267,65 @@ function goMidQuote() {
         title="BOM 尚未完成，材料成本请手填"
       />
 
-      <el-form label-width="120px">
+      <CompatForm label-width="120px">
         <!-- SP10 核心新字段: laborPerKg -->
-        <el-form-item label="人工 元/kg成品" required>
-          <el-input-number
+        <CompatFormItem label="人工 元/kg成品" required>
+          <CompatInputNumber
             v-model="submitForm.laborPerKg"
             :min="0"
             :precision="4"
             style="width:200px"
             placeholder="经验值填写"
           />
-          <el-text type="info" style="margin-left:8px;font-size:12px">元/kg 成品（R&D 经验估算）</el-text>
-        </el-form-item>
+          <CompatText type="info" style="margin-left:8px;font-size:12px">元/kg 成品（R&D 经验估算）</CompatText>
+        </CompatFormItem>
 
         <!-- 实时显示预估总成本 -->
-        <el-form-item label="预估成本/kg">
-          <el-text v-if="estimatedCostPerKg" style="color:#e6a23c;font-weight:600">
+        <CompatFormItem label="预估成本/kg">
+          <span v-if="estimatedCostPerKg" style="color:#e6a23c;font-weight:600">
             ¥{{ estimatedCostPerKg }}/kg（BOM 材料 + 人工）
-          </el-text>
-          <el-text v-else type="info">填写人工成本后自动计算</el-text>
-        </el-form-item>
+          </span>
+          <CompatText v-else type="info">填写人工成本后自动计算</CompatText>
+        </CompatFormItem>
 
         <!-- 总额三项：从任务数据带入只读展示，不可手动录入（批量尺寸换算引擎待 R13 上线） -->
-        <el-form-item label="材料成本（总）">
-          <el-text v-if="submitForm.materialCost !== '' && submitForm.materialCost != null" style="font-weight:600">
+        <CompatFormItem label="材料成本（总）">
+          <span v-if="submitForm.materialCost !== '' && submitForm.materialCost != null" style="font-weight:600">
             ¥{{ submitForm.materialCost }}
-          </el-text>
-          <el-text v-else type="info">—（待 R13 批量换算引擎）</el-text>
-          <el-text type="info" style="margin-left:8px;font-size:12px">元（总金额，只读）</el-text>
-        </el-form-item>
-        <el-form-item label="人工成本（总）">
-          <el-text v-if="submitForm.laborCost !== '' && submitForm.laborCost != null" style="font-weight:600">
+          </span>
+          <CompatText v-else type="info">—（待 R13 批量换算引擎）</CompatText>
+          <CompatText type="info" style="margin-left:8px;font-size:12px">元（总金额，只读）</CompatText>
+        </CompatFormItem>
+        <CompatFormItem label="人工成本（总）">
+          <span v-if="submitForm.laborCost !== '' && submitForm.laborCost != null" style="font-weight:600">
             ¥{{ submitForm.laborCost }}
-          </el-text>
-          <el-text v-else type="info">—（待 R13 批量换算引擎）</el-text>
-        </el-form-item>
-        <el-form-item label="间接成本（总）">
-          <el-text v-if="submitForm.overheadCost !== '' && submitForm.overheadCost != null" style="font-weight:600">
+          </span>
+          <CompatText v-else type="info">—（待 R13 批量换算引擎）</CompatText>
+        </CompatFormItem>
+        <CompatFormItem label="间接成本（总）">
+          <span v-if="submitForm.overheadCost !== '' && submitForm.overheadCost != null" style="font-weight:600">
             ¥{{ submitForm.overheadCost }}
-          </el-text>
-          <el-text v-else type="info">—（待 R13 批量换算引擎）</el-text>
-        </el-form-item>
-        <el-form-item label="建议售价" required>
-          <el-input-number v-model="submitForm.suggestedPrice" :min="0" :precision="2" style="width:200px" />
-        </el-form-item>
+          </span>
+          <CompatText v-else type="info">—（待 R13 批量换算引擎）</CompatText>
+        </CompatFormItem>
+        <CompatFormItem label="建议售价" required>
+          <CompatInputNumber v-model="submitForm.suggestedPrice" :min="0" :precision="2" style="width:200px" />
+        </CompatFormItem>
         <!-- Rule 3: 成本偏高原因 dropdown -->
-        <el-form-item label="成本说明">
-          <el-select v-model="submitForm.costHighReason" clearable placeholder="成本偏高原因（可选）" style="width:100%">
-            <el-option label="原料价格波动" value="原料价格波动" />
-            <el-option label="季节性供应紧张" value="季节性供应紧张" />
-            <el-option label="新工艺学习期" value="新工艺学习期" />
-            <el-option label="小批量试制成本高" value="小批量试制成本高" />
-            <el-option label="其他" value="其他" />
-          </el-select>
-        </el-form-item>
-      </el-form>
+        <CompatFormItem label="成本说明">
+          <CompatSelect v-model="submitForm.costHighReason" clearable placeholder="成本偏高原因（可选）" style="width:100%">
+            <CompatOption label="原料价格波动" value="原料价格波动" />
+            <CompatOption label="季节性供应紧张" value="季节性供应紧张" />
+            <CompatOption label="新工艺学习期" value="新工艺学习期" />
+            <CompatOption label="小批量试制成本高" value="小批量试制成本高" />
+            <CompatOption label="其他" value="其他" />
+          </CompatSelect>
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="submitDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleSubmitQuotation">提交预报价</el-button>
+        <UButton color="neutral" variant="outline" @click="submitDialogVisible = false">取消</UButton>
+        <UButton color="primary" :loading="submitting" @click="handleSubmitQuotation">提交预报价</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>

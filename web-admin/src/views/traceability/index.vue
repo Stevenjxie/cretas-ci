@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatCol, CompatDescriptions, CompatDescriptionsItem, CompatEmpty, CompatInput, CompatRadioButton, CompatRadioGroup, CompatResult, CompatRow, CompatSkeleton, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+
 import ClayIllustration from '@/components/common/ClayIllustration.vue';
 /**
  * 溯源查询 —— 一条批次从源头个体到出货的完整链路, 投屏讲「一条链路」时不用举手机。
@@ -407,15 +409,15 @@ const productionRows = computed(() => {
   const p = trace.value?.production;
   if (!p) return [];
   const rows: Array<{ label: string; value: string }> = [
-    { label: '批次号', value: p.batchNumber },
-    { label: '产品名称', value: traceProductName(p.productName) },
-    { label: '生产工厂', value: p.factoryName },
-    { label: '生产日期', value: formatLocalDateTimeMinute(p.productionDate) },
-    { label: '负责人', value: p.supervisorName ?? '' },
-    { label: '设备', value: p.equipmentName ?? '' },
-    { label: '总产量（含不良）', value: p.quantity != null ? `${p.quantity} ${p.unit || ''}`.trim() : '' },
-    { label: '合格产出', value: p.goodQuantity != null ? `${p.goodQuantity} ${p.unit || ''}`.trim() : '' },
-    { label: '不良产出', value: p.defectQuantity != null ? `${p.defectQuantity} ${p.unit || ''}`.trim() : '' },
+    { label: t('traceability.index.label_cb5386f1a98a'), value: p.batchNumber },
+    { label: t('traceability.index.label_4198a6b3c066'), value: traceProductName(p.productName) },
+    { label: t('traceability.index.label_72639684fa53'), value: p.factoryName },
+    { label: t('traceability.index.label_5f7ee6022bd9'), value: formatLocalDateTimeMinute(p.productionDate) },
+    { label: t('traceability.index.label_a525346277ed'), value: p.supervisorName ?? '' },
+    { label: t('traceability.index.label_e1506406a5bd'), value: p.equipmentName ?? '' },
+    { label: t('traceability.index.label_a066e03cd3ac'), value: p.quantity != null ? `${p.quantity} ${p.unit || ''}`.trim() : '' },
+    { label: t('traceability.index.label_8ef4733a9adc'), value: p.goodQuantity != null ? `${p.goodQuantity} ${p.unit || ''}`.trim() : '' },
+    { label: t('traceability.index.label_6a04d0a94acc'), value: p.defectQuantity != null ? `${p.defectQuantity} ${p.unit || ''}`.trim() : '' },
   ];
   return rows.filter((r) => !isBlank(r.value));
 });
@@ -502,35 +504,35 @@ function openIndividual(id: string) {
   <div class="page-container trace-page">
     <div class="page-header">
       <div>
-        <h2>溯源查询</h2>
-        <p>输入批次号，查看从源头个体到出货的完整链路</p>
+        <h2>{{ t('traceability.index.text_06e0c6eb48af') }}</h2>
+        <p>{{ t('traceability.index.text_351716f4109f') }}</p>
       </div>
     </div>
 
-    <el-card shadow="never" class="content-card query-card">
-      <div data-tour="trace.query" class="query-mode" role="tablist" aria-label="溯源入口">
-        <el-button :type="sourceMode === 'batch' ? 'primary' : 'default'" data-tour="trace.by-batch" data-testid="mode-batch" @click="sourceMode = 'batch'">
-          按批次号
-        </el-button>
-        <el-button :type="sourceMode === 'sales-order' ? 'primary' : 'default'" data-testid="mode-sales-order" @click="sourceMode = 'sales-order'">
-          按销售单号追溯
-        </el-button>
+    <UCard  class="content-card query-card">
+      <div data-tour="trace.query" class="query-mode" role="tablist" :aria-label="t('traceability.index.aria_label_82dbde5b27d2')">
+        <CompatButton :type="sourceMode === 'batch' ? 'primary' : 'default'" data-tour="trace.by-batch" data-testid="mode-batch" @click="sourceMode = 'batch'">
+          {{ t('traceability.index.action_3acd971e9307') }}
+        </CompatButton>
+        <CompatButton :type="sourceMode === 'sales-order' ? 'primary' : 'default'" data-testid="mode-sales-order" @click="sourceMode = 'sales-order'">
+          {{ t('traceability.index.action_f2be19803e72') }}
+        </CompatButton>
       </div>
       <form v-if="sourceMode === 'batch'" class="query-bar" @submit.prevent="handleSearch">
-        <el-input
+        <CompatInput
           v-model="batchInput"
           data-tour="trace.input"
           data-tour-control="input"
           data-tour-action="type"
           :prefix-icon="Search"
           clearable
-          placeholder="输入批次号，例如 PB-2026-001"
+          :placeholder="t('traceability.index.placeholder_b47327edad8f')"
           data-testid="batch-input"
           @keyup.enter="handleSearch"
         />
-        <el-button
-          type="primary"
-          native-type="submit"
+        <UButton
+          color="primary"
+          type="submit"
           data-tour="trace.search"
           data-tour-action="click"
           @click.prevent="handleSearch"
@@ -538,110 +540,110 @@ function openIndividual(id: string) {
           :disabled="!batchInput.trim()"
           data-testid="search-button"
         >
-          查询
-        </el-button>
+          {{ t('traceability.index.action_bcd6771e08ec') }}
+        </UButton>
       </form>
       <div v-if="sourceMode === 'sales-order'" class="sales-order-trace" data-testid="sales-order-trace">
         <form class="query-bar" @submit.prevent="lookupSalesOrders">
-          <el-input v-model="salesOrderInput" placeholder="输入销售单号" data-testid="sales-order-input" />
-          <el-button type="primary" native-type="submit" :loading="salesLookupStatus === 'loading'" :disabled="!salesOrderInput.trim()" data-testid="sales-order-search">
-            查找销售单
-          </el-button>
+          <UInput v-model="salesOrderInput" :placeholder="t('traceability.index.placeholder_eb9aa9ac7147')" data-testid="sales-order-input" />
+          <UButton color="primary" type="submit" :loading="salesLookupStatus === 'loading'" :disabled="!salesOrderInput.trim()" data-testid="sales-order-search">
+            {{ t('traceability.index.action_c4719a723cfd') }}
+          </UButton>
         </form>
-        <el-alert v-if="salesLookupStatus === 'error'" type="error" :title="salesLookupError" :closable="false" data-testid="sales-order-error" />
-        <el-empty v-else-if="salesLookupStatus === 'ready' && salesOrders.length === 0" description="未找到匹配销售单" :image-size="60" data-testid="sales-order-empty" />
+        <CompatAlert v-if="salesLookupStatus === 'error'" type="error" :title="salesLookupError" :closable="false" data-testid="sales-order-error" />
+        <CompatEmpty v-else-if="salesLookupStatus === 'ready' && salesOrders.length === 0" :description="t('traceability.index.description_c5b0b0c66b88')" :image-size="60" data-testid="sales-order-empty" />
         <div v-else-if="salesOrders.length > 1" class="sales-order-options" data-testid="sales-order-options">
-          <el-button v-for="order in salesOrders" :key="order.id" link type="primary" @click="selectSalesOrder(order)">
+          <UButton v-for="order in salesOrders" :key="order.id" variant="link" color="primary" @click="selectSalesOrder(order)">
             {{ order.orderNumber }}
-          </el-button>
+          </UButton>
         </div>
-        <el-alert v-if="selectedSalesOrder && salesLookupStatus === 'ready'" type="info" :closable="false" data-testid="sales-order-anchor">
-          销售单 <strong>{{ selectedSalesOrder.orderNumber }}</strong> → 计划 → 批次（按真实 ID 关联）
-        </el-alert>
+        <CompatAlert v-if="selectedSalesOrder && salesLookupStatus === 'ready'" type="info" :closable="false" data-testid="sales-order-anchor">
+          {{ t('traceability.index.text_1fa1f762cd49') }} <strong>{{ selectedSalesOrder.orderNumber }}</strong> {{ t('traceability.index.text_2875bfaad818') }}
+        </CompatAlert>
         <div v-if="selectedSalesOrder && salesLookupStatus === 'ready'" class="sales-source-documents" data-testid="sales-source-documents">
-          <span class="sales-plan-title">该销售单的上游采购/收货单：</span>
+          <span class="sales-plan-title">{{ t('traceability.index.text_ac37ca8c7e88') }}</span>
           <template v-if="salesUpstreamDocuments.length > 0">
-            <el-button
+            <UButton
               v-for="document in salesUpstreamDocuments"
               :key="`${document.documentType}-${document.documentId}`"
-              link
-              type="primary"
+              variant="link"
+              color="primary"
               data-testid="sales-source-document"
               @click="openTraceDocument(document)"
             >
               {{ traceDocumentLabel(document.documentType) }} {{ document.documentNumber || document.documentId }}
-            </el-button>
+            </UButton>
           </template>
-          <span v-else data-testid="sales-source-documents-empty">无关联采购单或收货单</span>
+          <span v-else data-testid="sales-source-documents-empty">{{ t('traceability.index.text_f5bc71d33004') }}</span>
         </div>
-        <el-empty v-if="selectedSalesOrder && salesLookupStatus === 'ready' && salesBatches.length === 0" description="该销售单暂无可追溯生产批次" :image-size="60" data-testid="sales-batch-empty" />
+        <CompatEmpty v-if="selectedSalesOrder && salesLookupStatus === 'ready' && salesBatches.length === 0" :description="t('traceability.index.description_17a99e5d3a29')" :image-size="60" data-testid="sales-batch-empty" />
         <div v-for="plan in salesPlans" :key="plan.id" class="sales-plan-group">
-          <div class="sales-plan-title">生产计划 {{ plan.planNumber || plan.id }}</div>
-          <el-button
+          <div class="sales-plan-title">{{ t('traceability.index.text_d8393f4287a5') }} {{ plan.planNumber || plan.id }}</div>
+          <UButton
             v-for="batch in salesBatches.filter(item => item.productionPlanId === plan.id)"
             :key="batch.id"
-            link
-            type="primary"
+            variant="link"
+            color="primary"
             data-testid="sales-batch-option"
             @click="selectSalesBatch(batch, plan)"
           >
-            批次 {{ batch.batchNumber }}
-          </el-button>
+            {{ t('traceability.index.action_620226469b1a') }} {{ batch.batchNumber }}
+          </UButton>
         </div>
       </div>
-    </el-card>
+    </UCard>
 
-    <el-card v-if="sourceMode === 'batch'" shadow="never" class="content-card recent-batches" data-tour="trace.recent" :data-tour-data="recentBatchesStatus === 'loading' ? 'loading' : recentBatches.length ? 'ready' : 'empty'" data-testid="recent-batches">
-      <div class="card-title">最近生产批次</div>
-      <el-skeleton v-if="recentBatchesStatus === 'loading'" :rows="2" animated data-testid="recent-batches-loading" />
-      <el-alert v-else-if="recentBatchesStatus === 'error'" type="error" :title="recentBatchesError" :closable="false" data-testid="recent-batches-error" />
-      <el-empty v-else-if="recentBatches.length === 0" description="暂无最近批次" :image-size="60" data-testid="recent-batches-empty" />
-      <el-table v-else :data="recentBatches" size="small" data-testid="recent-batches-table">
-        <el-table-column prop="batchNumber" label="批次号" min-width="170">
+    <UCard v-if="sourceMode === 'batch'"  class="content-card recent-batches" data-tour="trace.recent" :data-tour-data="recentBatchesStatus === 'loading' ? 'loading' : recentBatches.length ? 'ready' : 'empty'" data-testid="recent-batches">
+      <div class="card-title">{{ t('traceability.index.text_477f75f714f4') }}</div>
+      <CompatSkeleton v-if="recentBatchesStatus === 'loading'" :rows="2" animated data-testid="recent-batches-loading" />
+      <CompatAlert v-else-if="recentBatchesStatus === 'error'" type="error" :title="recentBatchesError" :closable="false" data-testid="recent-batches-error" />
+      <CompatEmpty v-else-if="recentBatches.length === 0" :description="t('traceability.index.description_eac2635b9c56')" :image-size="60" data-testid="recent-batches-empty" />
+      <CompatTable v-else :data="recentBatches" size="small" data-testid="recent-batches-table">
+        <CompatTableColumn prop="batchNumber" :label="t('traceability.index.label_cb5386f1a98a')" min-width="170">
           <template #default="{ row }"><span data-tour="trace.batch-number">{{ row.batchNumber }}</span></template>
-        </el-table-column>
-        <el-table-column label="产品" min-width="140">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('traceability.index.label_aea82737cc01')" min-width="140">
           <template #default="{ row }">{{ traceProductName(row.productName) }}</template>
-        </el-table-column>
-        <el-table-column label="生产日期" min-width="130">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('traceability.index.label_5f7ee6022bd9')" min-width="130">
           <template #default="{ row }">{{ formatLocalDateTimeMinute(row.productionDate) }}</template>
-        </el-table-column>
-        <el-table-column label="质量" min-width="100">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('traceability.index.label_55847d2e5bed')" min-width="100">
           <template #default="{ row }"><span data-testid="recent-batch-quality">{{ qualityStatusCellText(row.qualityStatus) }}</span></template>
-        </el-table-column>
-        <el-table-column prop="completedQuantity" label="数量" min-width="90" />
-        <el-table-column label="操作" width="90">
+        </CompatTableColumn>
+        <CompatTableColumn prop="completedQuantity" :label="t('traceability.index.label_5e29d121dda0')" min-width="90" />
+        <CompatTableColumn :label="t('traceability.index.label_ed31fbb483ee')" width="90">
           <template #default="{ row }">
-            <el-button link type="primary" data-testid="recent-batch-query" @click="selectedSalesOrder = null; selectedSalesPlan = null; batchInput = row.batchNumber; void runQuery(row.batchNumber)">查询</el-button>
+            <UButton variant="link" color="primary" data-testid="recent-batch-query" @click="selectedSalesOrder = null; selectedSalesPlan = null; batchInput = row.batchNumber; void runQuery(row.batchNumber)">{{ t('traceability.index.action_bcd6771e08ec') }}</UButton>
           </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+        </CompatTableColumn>
+      </CompatTable>
+    </UCard>
 
     <!-- 未查询 -->
-    <el-empty
+    <CompatEmpty
       v-if="status === 'idle'"
-      description="输入批次号开始查询"
+      :description="t('traceability.index.description_b7f2d4c8980f')"
       :image-size="80"
       data-testid="trace-idle"
     />
 
     <!-- 加载中 -->
-    <el-card v-else-if="status === 'loading'" shadow="never" class="content-card" data-testid="trace-loading">
-      <el-skeleton :rows="6" animated />
-    </el-card>
+    <UCard v-else-if="status === 'loading'"  class="content-card" data-testid="trace-loading">
+      <CompatSkeleton :rows="6" animated />
+    </UCard>
 
     <!-- 未找到: ⛔ 不显示空表格装作没数据 -->
-    <el-result
+    <CompatResult
       v-else-if="status === 'not-found'"
       icon="warning"
       :title="`未找到批次 ${queriedBatch}`"
-      sub-title="请核对批次号是否正确，或该批次是否属于当前工厂"
+      :sub-title="t('traceability.index.sub_title_c416567c1d8c')"
       data-testid="trace-not-found"
     />
 
     <!-- 出错: 原话显示 -->
-    <el-alert
+    <CompatAlert
       v-else-if="status === 'error'"
       type="error"
       :title="`溯源查询失败：${errorMessage}`"
@@ -652,63 +654,63 @@ function openIndividual(id: string) {
 
     <!-- 有数据 -->
     <template v-else-if="status === 'ready' && trace">
-      <el-alert v-if="selectedSalesOrder" type="info" :closable="false" class="trace-anchor" data-testid="trace-sales-anchor">
+      <CompatAlert v-if="selectedSalesOrder" type="info" :closable="false" class="trace-anchor" data-testid="trace-sales-anchor">
         <div data-testid="trace-document-anchors">
-          销售单 {{ selectedSalesOrder.orderNumber }}<span v-if="selectedSalesPlan"> · 生产计划 {{ selectedSalesPlan.planNumber || selectedSalesPlan.id }}</span>
-          <span v-if="trace.shipments.length > 0"> · 本批次全部出货：{{ trace.shipments.map(shipment => shipment.shipmentNumber).join('、') }}</span>
-          <span v-else> · 本批次暂无出货单记录</span>
+          {{ t('traceability.index.text_1fa1f762cd49') }} {{ selectedSalesOrder.orderNumber }}<span v-if="selectedSalesPlan"> {{ t('traceability.index.text_f1e018eb31e1') }} {{ selectedSalesPlan.planNumber || selectedSalesPlan.id }}</span>
+          <span v-if="trace.shipments.length > 0"> {{ t('traceability.index.text_ee4d22aaf1e4') }}{{ trace.shipments.map(shipment => shipment.shipmentNumber).join('、') }}</span>
+          <span v-else> {{ t('traceability.index.text_f18b88af8bc0') }}</span>
         </div>
-      </el-alert>
-      <el-row :gutter="16" class="trace-row">
+      </CompatAlert>
+      <CompatRow :gutter="16" class="trace-row">
         <!-- 溯源码卡 -->
-        <el-col :xs="24" :md="8">
-          <el-card shadow="never" class="content-card trace-code-card" data-testid="trace-code-card">
-            <div class="trace-code-card__label">溯源码</div>
+        <CompatCol :xs="24" :md="8">
+          <UCard  class="content-card trace-code-card" data-testid="trace-code-card">
+            <div class="trace-code-card__label">{{ t('traceability.index.text_20176b24824e') }}</div>
             <div v-if="trace.traceCode" class="trace-code-card__code" data-testid="trace-code">
               {{ trace.traceCode }}
             </div>
-            <div v-else class="trace-code-card__missing" data-testid="trace-code-missing">未打印标签</div>
+            <div v-else class="trace-code-card__missing" data-testid="trace-code-missing">{{ t('traceability.index.text_87c4347e48b4') }}</div>
             <div class="trace-code-card__batch" data-testid="trace-code-batch">
-              批次号 <span class="mono">{{ trace.production.batchNumber }}</span>
+              {{ t('traceability.index.text_cb5386f1a98a') }} <span class="mono">{{ trace.production.batchNumber }}</span>
             </div>
-          </el-card>
-        </el-col>
+          </UCard>
+        </CompatCol>
 
         <!-- 生产信息 -->
-        <el-col :xs="24" :md="16">
-          <el-card shadow="never" class="content-card" data-testid="production-card">
+        <CompatCol :xs="24" :md="16">
+          <UCard  class="content-card" data-testid="production-card">
             <template #header>
-              <span class="card-title">生产信息</span>
-              <el-button v-if="canOpenBatchEvidence" link type="primary" data-testid="batch-evidence-link" @click="openBatchEvidence">查看投入产出与成本</el-button>
+              <span class="card-title">{{ t('traceability.index.text_2d8aa52af832') }}</span>
+              <UButton v-if="canOpenBatchEvidence" variant="link" color="primary" data-testid="batch-evidence-link" @click="openBatchEvidence">{{ t('traceability.index.action_354140be8c06') }}</UButton>
             </template>
-            <el-descriptions :column="2" size="default">
-              <el-descriptions-item v-for="row in productionRows" :key="row.label" :label="row.label">
+            <CompatDescriptions :column="2" size="default">
+              <CompatDescriptionsItem v-for="row in productionRows" :key="row.label" :label="row.label">
                 <span :class="{ mono: row.label === '批次号' }">{{ row.value }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item v-if="qualityLabel" label="质量状态">
-                <el-tag :type="qualityStatusTag(trace.production.qualityStatus)" size="small" data-testid="quality-status">
+              </CompatDescriptionsItem>
+              <CompatDescriptionsItem v-if="qualityLabel" :label="t('traceability.index.label_a19057a3d4b3')">
+                <CompatTag :type="qualityStatusTag(trace.production.qualityStatus)" size="small" data-testid="quality-status">
                   {{ qualityLabel }}
-                </el-tag>
-              </el-descriptions-item>
-            </el-descriptions>
-          </el-card>
-        </el-col>
-      </el-row>
+                </CompatTag>
+              </CompatDescriptionsItem>
+            </CompatDescriptions>
+          </UCard>
+        </CompatCol>
+      </CompatRow>
 
       <!-- 「本批来自 N 头牛」横幅 —— 前面一个图标让投屏时一眼抓到, 文案本身不变 -->
       <div v-if="banner" class="source-banner" data-testid="source-individual-banner">
-        <el-icon class="source-banner__icon" data-testid="source-individual-banner-icon"><Connection /></el-icon>
+        <span class="source-banner__icon" data-testid="source-individual-banner-icon"><Connection /></span>
         <span>{{ banner }}</span>
       </div>
 
       <!-- 追溯线: 图 / 列表 切换, 默认图 -->
-      <el-card shadow="never" class="content-card" data-testid="trace-view-card">
+      <UCard  class="content-card" data-testid="trace-view-card">
         <template #header>
-          <span class="card-title">追溯线</span>
-          <el-radio-group v-model="viewMode" size="small" class="card-title__trailing" data-testid="trace-view-toggle">
-            <el-radio-button value="graph" data-testid="trace-view-graph">图</el-radio-button>
-            <el-radio-button value="list" data-testid="trace-view-list">列表</el-radio-button>
-          </el-radio-group>
+          <span class="card-title">{{ t('traceability.index.text_1b9605793aea') }}</span>
+          <CompatRadioGroup v-model="viewMode" size="small" class="card-title__trailing" data-testid="trace-view-toggle">
+            <CompatRadioButton value="graph" data-testid="trace-view-graph">{{ t('traceability.index.text_8013578e5e87') }}</CompatRadioButton>
+            <CompatRadioButton value="list" data-testid="trace-view-list">{{ t('traceability.index.text_aedd6814ff8c') }}</CompatRadioButton>
+          </CompatRadioGroup>
         </template>
         <TraceDagView
           v-if="viewMode === 'graph'"
@@ -718,38 +720,38 @@ function openIndividual(id: string) {
           @open-quality="openBatchQuality"
           @open-batch="(b: string) => router.push({ path: '/production/traceability', query: { batchNumber: b } })"
         />
-        <p v-else class="muted">下方为分段列表：来源链、加工环节、质检记录、出货记录。</p>
-      </el-card>
+        <p v-else class="muted">{{ t('traceability.index.text_8b2b9ff8bef0') }}</p>
+      </UCard>
 
       <!-- 来源链 -->
-      <el-card v-if="viewMode === 'list'" shadow="never" class="content-card" data-testid="lineage-card">
+      <UCard v-if="viewMode === 'list'"  class="content-card" data-testid="lineage-card">
         <template #header>
           <ClayIllustration v-if="trace.materials.length" name="trace-material" :width="26" :height="26" class="align-middle mr-2" />
-          <span class="card-title">来源链</span>
+          <span class="card-title">{{ t('traceability.index.text_f75c9ebac2dd') }}</span>
           <span v-if="ancestorCount > 0" class="card-title__trailing">
-            {{ ancestorCount }} 个上游节点
+            {{ ancestorCount }} {{ t('traceability.index.text_a8ca2a7e4484') }}
           </span>
         </template>
 
-        <el-alert v-if="trace.sharedInputSourceBatchNumber" type="info" :closable="false" show-icon
-          title="本批次与主产品共用原料" data-testid="shared-input-notice">
-          <p>以下原料及工序投入量为同组生产共用投入，不代表本产品单独耗用，也不重复计算成本。</p>
-          <el-button link type="primary" data-testid="shared-input-source-link"
+        <CompatAlert v-if="trace.sharedInputSourceBatchNumber" type="info" :closable="false" show-icon
+          :title="t('traceability.index.title_dcc953f75c75')" data-testid="shared-input-notice">
+          <p>{{ t('traceability.index.text_aabb44751c1d') }}</p>
+          <UButton variant="link" color="primary" data-testid="shared-input-source-link"
             @click="router.push({ path: '/production/traceability', query: { batchNumber: trace.sharedInputSourceBatchNumber } })">
-            查看主批次 {{ trace.sharedInputSourceBatchNumber }} 的来源链
-          </el-button>
-        </el-alert>
+            {{ t('traceability.index.action_c289536eb27f') }} {{ trace.sharedInputSourceBatchNumber }} {{ t('traceability.index.action_c12743eeea3f') }}
+          </UButton>
+        </CompatAlert>
 
         <!-- ① 本次没拿到 —— 与「没有上游」是两句话 -->
         <p v-if="lineageUnavailable" class="muted" data-testid="lineage-unavailable">
-          来源链暂时取不到，请稍后重试
+          {{ t('traceability.index.text_6d78c371f331') }}
         </p>
         <!-- ② 确实没有上游 -->
         <p v-else-if="lineageGroups.length === 0 && trace.sharedInputSourceBatchNumber" class="muted" data-testid="lineage-shared">
-          原料消费及上游血缘保留在同组主批次，可通过上方入口查看。
+          {{ t('traceability.index.text_921f20673b27') }}
         </p>
         <p v-else-if="lineageGroups.length === 0" class="muted" data-testid="lineage-empty">
-          无上游血缘记录
+          {{ t('traceability.index.text_fe8f47ee16d6') }}
         </p>
         <!-- ③ 有链 -->
         <el-timeline v-else class="lineage-timeline" data-testid="lineage-timeline">
@@ -775,21 +777,21 @@ function openIndividual(id: string) {
         </el-timeline>
 
         <!-- 一跳原料: 只在没有多跳祖先时退回显示 (有祖先时来源链已经画过 depth=1 那层) -->
-        <el-table
+        <CompatTable
           v-if="showOneHopMaterials && trace.materials.length > 0"
           :data="trace.materials"
           size="small"
           class="one-hop-table"
           data-testid="materials-table"
         >
-          <el-table-column prop="batchNumber" label="原料批次" width="180" />
-          <el-table-column prop="materialName" label="原料" min-width="140" />
-          <el-table-column :label="trace.sharedInputSourceBatchNumber ? '同组投入量' : '消耗量'" width="120">
+          <CompatTableColumn prop="batchNumber" :label="t('traceability.index.label_89c47ef5e018')" width="180" />
+          <CompatTableColumn prop="materialName" :label="t('traceability.index.label_e63280c7ebcc')" min-width="140" />
+          <CompatTableColumn :label="trace.sharedInputSourceBatchNumber ? t('traceability.index.label_fbc77b9e0675') : t('traceability.index.label_07aa510e346c')" width="120">
             <template #default="{ row }">{{ row.quantity != null ? `${row.quantity} ${row.unit || ''}` : '' }}</template>
-          </el-table-column>
-          <el-table-column prop="receiptDate" label="入库日期" width="120" />
-        </el-table>
-      </el-card>
+          </CompatTableColumn>
+          <CompatTableColumn prop="receiptDate" :label="t('traceability.index.label_12adbd42e7c9')" width="120" />
+        </CompatTable>
+      </UCard>
 
       <!-- S3-16 按锅追溯 -->
       <PotTracePanel
@@ -800,141 +802,141 @@ function openIndividual(id: string) {
       />
 
       <!-- 加工环节 -->
-      <el-card v-if="viewMode === 'list' && processingStages.length > 0" shadow="never" class="content-card" data-testid="processing-card">
+      <UCard v-if="viewMode === 'list' && processingStages.length > 0"  class="content-card" data-testid="processing-card">
         <template #header>
-          <span class="card-title">加工环节</span>
-          <span class="card-title__trailing">{{ processingStages.length }} 道工序</span>
+          <span class="card-title">{{ t('traceability.index.text_d24da4abd393') }}</span>
+          <span class="card-title__trailing">{{ processingStages.length }} {{ t('traceability.index.text_46b393e3d684') }}</span>
         </template>
-        <el-table :data="processingStages" size="default" data-testid="processing-table">
-          <el-table-column label="工序" min-width="160">
-            <template #default="{ row }">第{{ row.stageOrder }}道 · {{ row.stageName || row.stageType }}</template>
-          </el-table-column>
-          <el-table-column prop="operatorName" label="操作员" width="120" />
-          <el-table-column prop="equipmentName" label="设备" width="140" />
-          <el-table-column label="耗时" width="100">
+        <CompatTable :data="processingStages" size="default" data-testid="processing-table">
+          <CompatTableColumn :label="t('traceability.index.label_648cd106a0b7')" min-width="160">
+            <template #default="{ row }">{{ t('traceability.index.text_af50a0fe2a50') }}{{ row.stageOrder }}{{ t('traceability.index.text_d59ee5172bcd') }} {{ row.stageName || row.stageType }}</template>
+          </CompatTableColumn>
+          <CompatTableColumn prop="operatorName" :label="t('traceability.index.label_454ed9f387d4')" width="120" />
+          <CompatTableColumn prop="equipmentName" :label="t('traceability.index.label_e1506406a5bd')" width="140" />
+          <CompatTableColumn :label="t('traceability.index.label_e77e3d58b0dc')" width="100">
             <template #default="{ row }">{{ row.durationMinutes != null ? `${row.durationMinutes} 分钟` : '' }}</template>
-          </el-table-column>
-          <el-table-column label="投入 / 产出" width="160">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_282d8f66c77e')" width="160">
             <template #default="{ row }">
               <ClayIllustration v-if="row.inputWeight != null && row.outputWeight != null" name="trace-feed" :width="24" :height="24" class="align-middle mr-1" />
               {{ processQuantities(row) }}
             </template>
-          </el-table-column>
-          <el-table-column label="损耗率" width="100">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_95c52b9d8ede')" width="100">
             <template #default="{ row }">
               <span :title="stageLoss(row).reason" data-testid="stage-loss-rate">{{ stageLoss(row).text }}</span>
             </template>
-          </el-table-column>
-          <el-table-column label="合格率" width="100">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_fbffda229a2e')" width="100">
             <template #default="{ row }">{{ percent(row.passRate) }}</template>
-          </el-table-column>
-          <el-table-column label="时间" min-width="200">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_8b6ff498515b')" min-width="200">
             <template #default="{ row }">{{ formatTimeRange(row.startTime, row.endTime) }}</template>
-          </el-table-column>
-        </el-table>
-      </el-card>
+          </CompatTableColumn>
+        </CompatTable>
+      </UCard>
 
       <!-- 质检 -->
-      <el-card v-if="trace.production.batchId != null" shadow="never" class="content-card" data-testid="quality-entry">
-        <div class="card-title">本批次质检</div>
-        <p v-if="qualityInspections.length === 0">尚未记录抽检结果。已出货不代表已经质检放行，请核对放行依据。</p>
-        <p v-else>抽检合格率仅反映被抽取的样本，不代替生产良品率或正式放行结论。</p>
-        <el-button v-if="canViewQuality" @click="openBatchQuality">查看或登记本批次质检</el-button>
-        <el-button v-if="canViewQuality" @click="openBatchRecall">查看退货与召回</el-button>
-        <el-button :loading="evidenceBusy" data-testid="export-evidence-pack"
-          @click="handleExportEvidencePack">导出证据包</el-button>
+      <UCard v-if="trace.production.batchId != null"  class="content-card" data-testid="quality-entry">
+        <div class="card-title">{{ t('traceability.index.text_21c011242433') }}</div>
+        <p v-if="qualityInspections.length === 0">{{ t('traceability.index.text_fe38ec354b0b') }}</p>
+        <p v-else>{{ t('traceability.index.text_5103be5e5d5b') }}</p>
+        <UButton color="neutral" variant="outline" v-if="canViewQuality" @click="openBatchQuality">{{ t('traceability.index.action_4c4505785752') }}</UButton>
+        <UButton color="neutral" variant="outline" v-if="canViewQuality" @click="openBatchRecall">{{ t('traceability.index.action_63a67a876622') }}</UButton>
+        <UButton color="neutral" variant="outline" :loading="evidenceBusy" data-testid="export-evidence-pack"
+          @click="handleExportEvidencePack">{{ t('traceability.index.action_4a6f0a0b410f') }}</UButton>
         <div v-if="evidenceNotice" class="evidence-notice" data-testid="evidence-notice">
-          <el-alert :type="evidenceNotice.type" :closable="false" show-icon :title="evidenceNotice.text" />
+          <CompatAlert :type="evidenceNotice.type" :closable="false" show-icon :title="evidenceNotice.text" />
           <ul v-if="evidenceGaps.length > 0" data-testid="evidence-gaps">
             <li v-for="(g, i) in evidenceGaps" :key="i">
               {{ g.kind }}{{ g.batchNumber ? `（${g.batchNumber}）` : '' }}：{{ g.detail }}
             </li>
           </ul>
-          <el-button v-if="evidenceGaps.length > 0" size="small" :loading="evidenceBusy" data-testid="export-evidence-pack-anyway"
-            @click="downloadEvidencePack(trace.production.batchNumber, true)">仍然下载（带缺口）</el-button>
+          <UButton color="neutral" variant="outline" v-if="evidenceGaps.length > 0" size="sm" :loading="evidenceBusy" data-testid="export-evidence-pack-anyway"
+            @click="downloadEvidencePack(trace.production.batchNumber, true)">{{ t('traceability.index.action_2bacd0ea4087') }}</UButton>
         </div>
         <BatchDispositionEvidence v-if="canViewQuality && qualityInspections.length > 0"
           :factory-id="trace.production.factoryId" :batch-id="trace.production.batchId" />
-      </el-card>
+      </UCard>
       <!-- 召回影响面：在库 / 已发箱数 -->
-      <el-card v-if="trace.production.batchId != null" shadow="never" class="content-card" data-testid="recall-box-card">
-        <div class="card-title">召回影响面 · 箱数</div>
-        <p v-if="recallImpactLoading">正在计算箱数…</p>
-        <p v-else-if="recallImpactError" data-testid="recall-box-error">召回影响面暂时取不到：{{ recallImpactError }}</p>
+      <UCard v-if="trace.production.batchId != null"  class="content-card" data-testid="recall-box-card">
+        <div class="card-title">{{ t('traceability.index.text_7f93a69a139d') }}</div>
+        <p v-if="recallImpactLoading">{{ t('traceability.index.text_033377d7e7b1') }}</p>
+        <p v-else-if="recallImpactError" data-testid="recall-box-error">{{ t('traceability.index.text_c8b3efbedac1') }}{{ recallImpactError }}</p>
         <template v-else-if="recallImpact">
-          <p data-testid="recall-box-stock"><ClayIllustration name="trace-pack" :width="24" :height="24" class="align-middle mr-1" />在库箱数：{{ boxText(recallImpact.boxExposure?.stock) }}</p>
-          <p data-testid="recall-box-shipped">已发箱数：{{ boxText(recallImpact.boxExposure?.shipped, 'shipped') }}</p>
+          <p data-testid="recall-box-stock"><ClayIllustration name="trace-pack" :width="24" :height="24" class="align-middle mr-1" />{{ t('traceability.index.text_f40cea1b896c') }}{{ boxText(recallImpact.boxExposure?.stock) }}</p>
+          <p data-testid="recall-box-shipped">{{ t('traceability.index.text_3f7d544f37bd') }}{{ boxText(recallImpact.boxExposure?.shipped, 'shipped') }}</p>
           <ul v-if="boxGapMessages.length > 0" data-testid="recall-box-gaps">
             <li v-for="(m, i) in boxGapMessages" :key="i">{{ m }}</li>
           </ul>
-          <p class="recall-box-hint">箱数按包装快照折算，是记录数量的折算，不代表实物封箱数。</p>
+          <p class="recall-box-hint">{{ t('traceability.index.text_daf890732225') }}</p>
         </template>
-      </el-card>
-      <el-card v-if="viewMode === 'list' && qualityInspections.length > 0" shadow="never" class="content-card" data-testid="quality-card">
+      </UCard>
+      <UCard v-if="viewMode === 'list' && qualityInspections.length > 0"  class="content-card" data-testid="quality-card">
         <template #header>
-          <span class="card-title">质检记录</span>
-          <span class="card-title__trailing">{{ qualityInspections.length }} 次</span>
+          <span class="card-title">{{ t('traceability.index.text_9201783cb6bb') }}</span>
+          <span class="card-title__trailing">{{ qualityInspections.length }} {{ t('traceability.index.text_172fb7e67b9b') }}</span>
         </template>
-        <el-table :data="qualityInspections" size="default" data-testid="quality-table">
-          <el-table-column label="检验编号" width="140">
-            <template #default="{ $index }">质检 第{{ $index + 1 }}次</template>
-          </el-table-column>
-          <el-table-column label="检验日期" width="120">
+        <CompatTable :data="qualityInspections" size="default" data-testid="quality-table">
+          <CompatTableColumn :label="t('traceability.index.label_c88eebcb32d0')" width="140">
+            <template #default="{ $index }">{{ t('traceability.index.text_62d5fdc41b11') }}{{ $index + 1 }}{{ t('traceability.index.text_172fb7e67b9b') }}</template>
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_6512eaafcc4d')" width="120">
             <template #default="{ row }">{{ dateOnly(row.inspectionDate) }}</template>
-          </el-table-column>
-          <el-table-column label="检验员" width="120">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_d264b078ab42')" width="120">
             <template #default="{ row }">{{ row.inspectorName || (row.inspectorId != null ? `编号 #${row.inspectorId}` : '') }}</template>
-          </el-table-column>
-          <el-table-column label="结果" width="120">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_bb7ef73495dd')" width="120">
             <template #default="{ row }">
-              <el-tag :type="qualityStatusTag(row.result)" size="small">{{ qualityStatusLabel(row.result) || '待定' }}</el-tag>
+              <CompatTag :type="qualityStatusTag(row.result)" size="small">{{ qualityStatusLabel(row.result) || t('traceability.index.text_63ec276c6386') }}</CompatTag>
             </template>
-          </el-table-column>
-          <el-table-column prop="sampleSize" label="抽样数" width="90" />
-          <el-table-column prop="passCount" label="抽检合格数" width="110" />
-          <el-table-column prop="failCount" label="抽检不合格数" width="120" />
-          <el-table-column label="抽检合格率" width="110">
+          </CompatTableColumn>
+          <CompatTableColumn prop="sampleSize" :label="t('traceability.index.label_c4eda86e5406')" width="90" />
+          <CompatTableColumn prop="passCount" :label="t('traceability.index.label_59775c86cc07')" width="110" />
+          <CompatTableColumn prop="failCount" :label="t('traceability.index.label_005631823943')" width="120" />
+          <CompatTableColumn :label="t('traceability.index.label_0e152f6ab5d4')" width="110">
             <template #default="{ row }">{{ row.passRate != null ? `${row.passRate}%` : '' }}</template>
-          </el-table-column>
-          <el-table-column prop="remarks" label="备注" min-width="160" show-overflow-tooltip />
-        </el-table>
-      </el-card>
+          </CompatTableColumn>
+          <CompatTableColumn prop="remarks" :label="t('traceability.index.label_daede9881787')" min-width="160" show-overflow-tooltip />
+        </CompatTable>
+      </UCard>
 
       <!-- 出货 -->
-      <el-card v-if="viewMode === 'list' && shipments.length > 0" shadow="never" class="content-card" data-testid="shipment-card">
+      <UCard v-if="viewMode === 'list' && shipments.length > 0"  class="content-card" data-testid="shipment-card">
         <template #header>
-          <span class="card-title">出货记录</span>
-          <span class="card-title__trailing">{{ shipments.length }} 单</span>
+          <span class="card-title">{{ t('traceability.index.text_adada1b9e718') }}</span>
+          <span class="card-title__trailing">{{ shipments.length }} {{ t('traceability.index.text_26092b300f84') }}</span>
         </template>
-        <el-table :data="shipments" size="default" data-testid="shipment-table">
-          <el-table-column prop="shipmentNumber" label="出货单号" width="180" />
-          <el-table-column label="实际出货时间" width="200">
+        <CompatTable :data="shipments" size="default" data-testid="shipment-table">
+          <CompatTableColumn prop="shipmentNumber" :label="t('traceability.index.label_7c9e03f7f57f')" width="180" />
+          <CompatTableColumn :label="t('traceability.index.label_221bacff6f10')" width="200">
             <template #default="{ row }">
               <span v-if="row.shipmentTimeSource === 'LINEAGE_EVENT' && row.shippedAt" data-testid="actual-shipment-time">{{ formatDateTime(row.shippedAt) }}</span>
-              <span v-else-if="row.shipmentTimeSource === 'LEGACY_DATE_ONLY' && row.shipmentDate">{{ dateOnly(row.shipmentDate) }}（仅日期）</span>
-              <span v-else>未留存实际时间</span>
+              <span v-else-if="row.shipmentTimeSource === 'LEGACY_DATE_ONLY' && row.shipmentDate">{{ dateOnly(row.shipmentDate) }}{{ t('traceability.index.text_f8c1491b53d8') }}</span>
+              <span v-else>{{ t('traceability.index.text_b0e74b099c81') }}</span>
             </template>
-          </el-table-column>
-          <el-table-column label="计划交付日期" width="140">
-            <template #default="{ row }">{{ dateOnly(row.plannedDeliveryDate) || '未记录' }}</template>
-          </el-table-column>
-          <el-table-column prop="customerName" label="客户" min-width="160" />
-          <el-table-column label="数量" width="120">
+          </CompatTableColumn>
+          <CompatTableColumn :label="t('traceability.index.label_e495a5504d18')" width="140">
+            <template #default="{ row }">{{ dateOnly(row.plannedDeliveryDate) || t('traceability.index.text_7450cc5b16e2') }}</template>
+          </CompatTableColumn>
+          <CompatTableColumn prop="customerName" :label="t('traceability.index.label_ad4af312dbc2')" min-width="160" />
+          <CompatTableColumn :label="t('traceability.index.label_5e29d121dda0')" width="120">
             <template #default="{ row }">{{ row.quantity != null ? `${row.quantity} ${row.unit || ''}` : '' }}</template>
-          </el-table-column>
-          <el-table-column prop="logisticsCompany" label="物流公司" width="140" />
-          <el-table-column prop="trackingNumber" label="物流单号" width="160" />
-          <el-table-column label="状态" width="100">
+          </CompatTableColumn>
+          <CompatTableColumn prop="logisticsCompany" :label="t('traceability.index.label_0173a4bad64a')" width="140" />
+          <CompatTableColumn prop="trackingNumber" :label="t('traceability.index.label_a01f8e0ecaf7')" width="160" />
+          <CompatTableColumn :label="t('traceability.index.label_6320b4a8722a')" width="100">
             <template #default="{ row }">
-              <el-tag :type="shipmentStatusTag(row.status)" size="small">{{ shipmentStatusLabel(row.status) }}</el-tag>
+              <CompatTag :type="shipmentStatusTag(row.status)" size="small">{{ shipmentStatusLabel(row.status) }}</CompatTag>
             </template>
-          </el-table-column>
-        </el-table>
-      </el-card>
+          </CompatTableColumn>
+        </CompatTable>
+      </UCard>
 
       <!-- 三段里真正为空的那些, 合成一行灰字; 一段都不空时这一行不出现。 -->
       <p v-if="emptyLine" class="muted footer-line" data-testid="empty-sections-line">{{ emptyLine }}</p>
-      <p v-if="queryTimeText" class="muted footer-line" data-testid="query-time">查询时间: {{ queryTimeText }}</p>
+      <p v-if="queryTimeText" class="muted footer-line" data-testid="query-time">{{ t('traceability.index.text_082e7c97deb5') }} {{ queryTimeText }}</p>
     </template>
 
     <IndividualDrawer
