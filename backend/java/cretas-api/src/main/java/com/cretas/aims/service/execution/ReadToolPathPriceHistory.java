@@ -13,13 +13,15 @@ import java.util.Optional;
  * 与原料批次查询同一个解析器, 只查调用者所在工厂) 把模型照抄的原字换成 ID:
  * 唯一 → 换; 多个 → 列出来让人选; 没有 → 如实说没找到 (有相近的列出来), 都不查价格。⛔ 不猜、不取第一个。
  *
- * <p>没说原料: 模型用判别参数说明这是「涨幅排名」时照旧出全厂排名; 否则追问是哪种原料, 不拿排名顶替。
+ * <p>模型同时给了原料和「涨幅排名」: 两者互斥, 追问是哪一种, 不执行。
+ * 没说原料: 模型用判别参数说明这是「涨幅排名」时照旧出全厂排名; 否则追问是哪种原料, 不拿排名顶替。
  * 判据只有模型填的结构化参数, 不看句子里的词。
  */
 final class ReadToolPathPriceHistory {
 
     static final String MATERIAL_KEY = "materialTypeId";
     static final String ASK_MATERIAL = "请告诉我要查哪一种原料的采购价历史（例如「牛前腱最近三个月的采购价」）。没有指定原料，未执行查询。";
+    static final String ASK_MODE_CONFLICT = "您同时给了一种原料和「涨幅排名」，这是两种不同的查询：查这一种原料的采购价历史，还是看全厂哪些原料涨得最多？请说明，未执行查询。";
     static final String RESOLVER_UNAVAILABLE = "暂时没能在本厂原料主数据里核对这个原料，没有执行查询。请稍后再试。";
     private static final int MAX_LISTED = 8;
 
@@ -37,6 +39,10 @@ final class ReadToolPathPriceHistory {
         if (said.isEmpty()) {
             params.remove(MATERIAL_KEY);
             return ReadToolPathCatalog.MODE_RISE_RANKING.equals(queryMode) ? Optional.empty() : Optional.of(ASK_MATERIAL);
+        }
+        if (ReadToolPathCatalog.MODE_RISE_RANKING.equals(queryMode)) {
+            // 排名与单一原料互斥: 不悄悄丢掉原料去出排名, 也不悄悄忽略排名去出单一原料, 问清楚
+            return Optional.of(ASK_MODE_CONFLICT);
         }
         if (resolver == null || factoryId == null || factoryId.isBlank()) {
             return Optional.of(RESOLVER_UNAVAILABLE);

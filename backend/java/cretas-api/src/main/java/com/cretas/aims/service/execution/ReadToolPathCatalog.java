@@ -55,8 +55,8 @@ final class ReadToolPathCatalog {
 
     static final Map<String, Discriminator> DISCRIMINATORS = Map.of(
             "production_batch_count", new Discriminator(MEASURE,
-                    List.of(MEASURE_BATCH_COUNT, MEASURE_OUTPUT_QUANTITY), Set.of(MEASURE_BATCH_COUNT), false, false,
-                    "用户要的统计量: 批次的个数选 " + MEASURE_BATCH_COUNT + "; 产量、重量、数量 (公斤、吨、件、箱等) 选 "
+                    List.of(MEASURE_BATCH_COUNT, MEASURE_OUTPUT_QUANTITY), Set.of(MEASURE_BATCH_COUNT), true, false,
+                    "必填。用户要的统计量: 批次的个数选 " + MEASURE_BATCH_COUNT + "; 产量、重量、数量 (公斤、吨、件、箱等) 选 "
                             + MEASURE_OUTPUT_QUANTITY + " (本函数只统计批次个数, 不统计产量)。"),
             "price_history_query", new Discriminator(QUERY_MODE,
                     List.of(MODE_MATERIAL_HISTORY, MODE_RISE_RANKING), Set.of(MODE_MATERIAL_HISTORY, MODE_RISE_RANKING),

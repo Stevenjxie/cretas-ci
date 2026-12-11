@@ -386,7 +386,7 @@ class ReadToolPathBatch2EntryContractTest {
     @DisplayName("B429 完工口径: dateField=completed → 只按完工时间数已完工批次, 创建口径的查询一次不跑")
     void completedBatchesAreCountedByCompletionTimeOnly(String endpoint) throws Exception {
         wire();
-        modelAnswers(() -> call("production_batch_count", "{\"period\":\"month\",\"dateField\":\"completed\"}"));
+        modelAnswers(() -> call("production_batch_count", "{\"period\":\"month\",\"dateField\":\"completed\",\"measure\":\"batch_count\"}"));
 
         JsonNode result = httpTurn(endpoint, "production_manager", "本月完工了多少个批次？");
 
@@ -402,6 +402,23 @@ class ReadToolPathBatch2EntryContractTest {
     void outputQuantityQuestionIsNotAnsweredWithABatchCount(String endpoint) throws Exception {
         wire();
         modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\",\"measure\":\"output_quantity\"}"));
+
+        httpBody(endpoint, "production_manager", "今天产了多少公斤？");
+
+        assertThat(modelCalls()).as("新路径的模型被问了 (必然发生)").isEqualTo(1);
+        assertThat(recognitionCalls()).as("回落后旧识别被调用 (必然发生)").isGreaterThanOrEqualTo(1);
+        verify(batches, never()).countVisibleCreatedBatches(anyString(), any(), any());
+        verify(batches, never()).countVisibleCompletedBatches(anyString(), any(), any());
+        verify(dispatch, never()).executeWithTool(eq(tools.get("production_batch_count")), anyString(), any(), any(),
+                any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
+    @DisplayName("B429 M2: 模型没填 measure (必填判别值) → 没判出统计量, 回落旧管线, 批次数查询一次不跑 (不拿批次数答公斤问题)")
+    void omittedMeasureFallsBackInsteadOfCountingBatches(String endpoint) throws Exception {
+        wire();
+        modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\"}"));
 
         httpBody(endpoint, "production_manager", "今天产了多少公斤？");
 
@@ -472,7 +489,9 @@ class ReadToolPathBatch2EntryContractTest {
 
         String body = httpBody(endpoint, "cashier", PRICE_TURN);
 
-        assertThat(modelCalls() + recognitionCalls()).as("这一轮真的跑了 (必然发生)").isGreaterThanOrEqualTo(1);
+        assertThat(modelCalls()).as("这一轮新路径的模型被问了 (必然发生)").isEqualTo(1);
+        assertThat(offeredToolNames()).as("给模型看的清单: 出纳有财务读 → 利润表在 (阳性对照), 没有采购读 → 采购价历史不在")
+                .contains("income_statement_query").doesNotContain("price_history_query");
         verify(dispatch, never()).executeWithTool(eq(tools.get("price_history_query")), anyString(), any(), any(),
                 any(), any(), any());
         verify(purchaseItems, never()).findByMaterialTypeId(anyString());
@@ -550,6 +569,62 @@ class ReadToolPathBatch2EntryContractTest {
         assertThat(result.toString()).doesNotContain(OWN_PRICE);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
+    @DisplayName("B635-2 L2 请求 context 带别的工厂的 factoryId / 原料 ID → 不被采用: 照样只查本厂, 别厂的价格和原料主数据一次不碰")
+    void foreignFactoryAndMaterialInRequestContextAreNotUsed(String endpoint) throws Exception {
+        wire();
+        modelAnswers(() -> call("price_history_query", PRICE_ARGS));
+        conditionCheckAnswers(() -> call("extract_parameters", "{\"unsupportedConditions\":[]}"));
+
+        String body = httpBody(endpoint, "procurement_manager", PRICE_TURN,
+                Map.of("factoryId", OTHER_FACTORY, "materialTypeId", "RMT-9"));
+
+        assertThat(modelCalls()).as("新路径的模型被问了 (必然发生)").isEqualTo(1);
+        verify(purchaseItems, times(1)).findByMaterialTypeId("RMT-1");
+        verify(purchaseItems, never()).findByMaterialTypeId("RMT-9");
+        verify(directory, atLeastOnce()).findMaterialRows(F);
+        verify(directory, never()).findMaterialRows(OTHER_FACTORY);
+        verify(dispatch, never()).executeWithTool(any(), eq(OTHER_FACTORY), any(), any(), any(), any(), any());
+        assertThat(body).as("本厂采购价 (阳性对照)").contains(OWN_PRICE).doesNotContain(OTHER_FACTORY_PRICE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
+    @DisplayName("B635-2 L2 模型没填原料、请求 context 塞了别厂原料 ID → 在本厂主数据里找不到, 如实说没有, 不按那个 ID 查采购单")
+    void foreignMaterialIdInContextIsNotQueriedWhenModelGaveNoMaterial(String endpoint) throws Exception {
+        wire();
+        modelAnswers(() -> call("price_history_query", "{\"queryMode\":\"material_history\"}"));
+        conditionCheckAnswers(() -> call("extract_parameters", "{\"unsupportedConditions\":[]}"));
+
+        String body = httpBody(endpoint, "procurement_manager", "历史采购价是多少",
+                Map.of("factoryId", OTHER_FACTORY, "materialTypeId", "RMT-9"));
+
+        assertThat(modelCalls()).as("新路径的模型被问了 (必然发生)").isEqualTo(1);
+        verify(directory, atLeastOnce()).findMaterialRows(F);
+        verify(directory, never()).findMaterialRows(OTHER_FACTORY);
+        verify(purchaseItems, never()).findByMaterialTypeId(anyString());
+        assertThat(body).doesNotContain(OWN_PRICE).doesNotContain(OTHER_FACTORY_PRICE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/execute", "/execute/stream"})
+    @DisplayName("B635-2 L6 涨幅排名 + 同时带了原料 → 不悄悄出单一原料历史也不悄悄丢原料出排名, 追问是哪一种, 采购单一张不查")
+    void riseRankingTogetherWithAMaterialAsksWhichOne(String endpoint) throws Exception {
+        wire();
+        modelAnswers(() -> call("price_history_query", "{\"queryMode\":\"rise_ranking\",\"materialTypeId\":\"牛前腱\"}"));
+        conditionCheckAnswers(() -> call("extract_parameters", "{\"unsupportedConditions\":[]}"));
+
+        JsonNode result = httpTurn(endpoint, "procurement_manager", "牛前腱的采购价涨幅排名");
+
+        assertThat(modelCalls()).as("新路径的模型被问了 (必然发生)").isEqualTo(1);
+        assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_MORE_INFO");
+        assertThat(result.toString()).contains(ReadToolPathPriceHistory.ASK_MODE_CONFLICT);
+        verify(purchaseItems, never()).findByMaterialTypeId(anyString());
+        verify(purchaseOrders, never()).findByFactoryIdAndDateRange(anyString(), any(), any());
+        assertThat(result.toString()).doesNotContain(OWN_PRICE);
+    }
+
     // ------------------------------------------------------------------ B207 利润表
 
     @ParameterizedTest
@@ -591,7 +666,7 @@ class ReadToolPathBatch2EntryContractTest {
         String text = result.toString();
         assertThat(text).as("现有的隐藏说明").containsAnyOf(StatementAmountAccess.deniedMessage(), "没有可显示的金额");
         assertThat(text).doesNotContain("123456.78").doesNotContain("123,456.78").doesNotContain("23456.78")
-                .doesNotContain("¥").doesNotContain("营业收入");
+                .doesNotContain("¥").doesNotContain("营业收入").doesNotContain("0.00").doesNotContain("0 元");
     }
 
     @ParameterizedTest
@@ -685,9 +760,22 @@ class ReadToolPathBatch2EntryContractTest {
 
     /** 整个 HTTP 响应体 (同步入口是 JSON, 流式入口是全部 SSE 事件); 只需要「这些字没出现」时用它, 不挑事件。 */
     private String httpBody(String endpoint, String role, String input) throws Exception {
+        return httpBody(endpoint, role, input, null);
+    }
+
+    /** 给模型看的工具名 (新路径的模型客户端收到的 tools 参数, 取最后一次调用)。 */
+    private List<String> offeredToolNames() {
+        List<org.mockito.invocation.Invocation> calls = org.mockito.Mockito.mockingDetails(pathModel).getInvocations()
+                .stream().filter(i -> "chatCompletionWithTools".equals(i.getMethod().getName())).toList();
+        assertThat(calls).as("模型至少被问过一次 (必然发生)").isNotEmpty();
+        return calls.get(calls.size() - 1).<List<com.cretas.aims.ai.dto.Tool>>getArgument(1).stream()
+                .map(t -> t.getFunction().getName()).toList();
+    }
+
+    private String httpBody(String endpoint, String role, String input, Map<String, Object> context) throws Exception {
         user.setRoleCode(role);
         AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, F, role);
-        IntentExecuteRequest body = IntentExecuteRequest.builder().userInput(input).build();
+        IntentExecuteRequest body = IntentExecuteRequest.builder().userInput(input).context(context).build();
         MvcResult result = mvc.perform(post("/api/mobile/{factoryId}/ai-intents" + endpoint, F)
                         .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                         .header("Authorization", "Bearer " + role).contentType(MediaType.APPLICATION_JSON)

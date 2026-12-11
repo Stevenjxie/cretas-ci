@@ -199,7 +199,7 @@ class ReadToolPathContractTest {
     @Test
     @DisplayName("开关默认关: 不问模型; 文件里按工厂 × 入口打开即生效 (热更新), 认不出的值按关")
     void switchDefaultsOffAndIsPerFactoryAndEntry(@TempDir Path dir) throws Exception {
-        modelAnswers(call("production_batch_count", "{\"period\":\"today\"}"));
+        modelAnswers(call("production_batch_count", "{\"period\":\"today\",\"measure\":\"batch_count\"}"));
         ReadToolPath off = path("off", "");
         assertThat(decide(off, "今天创建了多少生产批次").reason()).isEqualTo(ReadToolPath.Reason.SWITCH_OFF);
         assertThat(new ReadToolPathSwitch(null, null, 0L, null).enabled(FACTORY, "stream")).as("没配 = 关").isFalse();
@@ -326,7 +326,7 @@ class ReadToolPathContractTest {
         org.mockito.Mockito.reset(llm);
         when(llm.chatCompletionWithTools(anyList(), anyList(), any(), any(), any())).thenAnswer(inv -> {
             Thread.sleep(3000);
-            return call("production_batch_count", "{\"period\":\"today\"}");
+            return call("production_batch_count", "{\"period\":\"today\",\"measure\":\"batch_count\"}");
         });
         long started = System.currentTimeMillis();
         ReadToolPath.Decision slow = decide(path("off", file.toString()), "今天创建了多少生产批次");
@@ -346,7 +346,7 @@ class ReadToolPathContractTest {
 
         // 阳性对照: 同一句、同一个人, 模型正常回答时是选中的
         org.mockito.Mockito.reset(llm);
-        modelAnswers(call("production_batch_count", "{\"period\":\"today\"}"));
+        modelAnswers(call("production_batch_count", "{\"period\":\"today\",\"measure\":\"batch_count\"}"));
         assertThat(decide(path("on", ""), "今天创建了多少生产批次").selected()).isTrue();
     }
 
@@ -439,14 +439,14 @@ class ReadToolPathContractTest {
     @Test
     @DisplayName("选中: 枚举周期 / 日期区间 / 用户原话里的原料名进参数; 分页参数不由模型定; 空值丢掉")
     void validSelectionsCarryModelFilledFilters() {
-        modelAnswers(call("production_batch_count", "{\"period\":\"last_week\",\"startDate\":null,\"endDate\":\"\"}"));
+        modelAnswers(call("production_batch_count", "{\"period\":\"last_week\",\"startDate\":null,\"endDate\":\"\",\"measure\":\"batch_count\"}"));
         ReadToolPath.Decision period = decide(path("on", ""), "上周创建了多少生产批次");
         assertThat(period.selected()).isTrue();
         assertThat(period.intent().getIntentCode()).isEqualTo("PRODUCTION_BATCH_COUNT_QUERY");
         assertThat(period.arguments()).isEqualTo(Map.of("period", "last_week"));
 
         org.mockito.Mockito.reset(llm);
-        modelAnswers(call("production_batch_count", "{\"startDate\":\"2026-12-01\",\"endDate\":\"2026-12-05\"}"));
+        modelAnswers(call("production_batch_count", "{\"startDate\":\"2026-12-01\",\"endDate\":\"2026-12-05\",\"measure\":\"batch_count\"}"));
         assertThat(decide(path("on", ""), "十二月一号到五号创建了多少生产批次").arguments())
                 .isEqualTo(Map.of("startDate", "2026-12-01", "endDate", "2026-12-05"));
 

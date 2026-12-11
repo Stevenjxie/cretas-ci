@@ -378,7 +378,7 @@ class ReadToolPathEntryContractTest {
         Path file = dir.resolve("llm-path.json");
         Files.writeString(file, "{\"read_tools\":{\"factories\":{\"F999\":{\"default\":\"on\"}}}}");
         wire("off", file.toString());
-        modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\"}"));
+        modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\",\"measure\":\"batch_count\"}"));
 
         JsonNode result = httpTurn(endpoint, "operator", WRITE_TURN);
 
@@ -393,7 +393,7 @@ class ReadToolPathEntryContractTest {
     @DisplayName("生产批次数: 模型选工具并填 period=today → 经统一执行入口查仓库 (今天的起止), 不走旧识别、不跑旧抽参")
     void batchCountRunsThroughTheUnifiedDispatchWithModelFilledPeriod(String endpoint) throws Exception {
         wire("on", "");
-        modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\"}"));
+        modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\",\"measure\":\"batch_count\"}"));
 
         JsonNode result = httpTurn(endpoint, "production_manager", "今天创建了多少生产批次");
 
@@ -552,7 +552,7 @@ class ReadToolPathEntryContractTest {
         wire("on", "");
         modelAnswers(() -> {
             user.setIsActive(false);
-            return call("production_batch_count", "{\"period\":\"today\"}");
+            return call("production_batch_count", "{\"period\":\"today\",\"measure\":\"batch_count\"}");
         });
 
         JsonNode result = httpTurn(endpoint, "production_manager", "今天创建了多少生产批次");
@@ -564,7 +564,7 @@ class ReadToolPathEntryContractTest {
                 any(), any(), any());
 
         user.setIsActive(true);
-        modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\"}"));
+        modelAnswers(() -> call("production_batch_count", "{\"period\":\"today\",\"measure\":\"batch_count\"}"));
         httpTurn(endpoint, "production_manager", "今天创建了多少生产批次");
         verify(batches, times(1)).countVisibleCreatedBatches(anyString(), any(), any());
     }

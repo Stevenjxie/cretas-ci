@@ -213,6 +213,8 @@ class ReadToolPathBatch2ContractTest {
                     .as(toolName + " 判别参数是否必填").isEqualTo(discriminator.required());
         });
         assertThat(ReadToolPathCatalog.DISCRIMINATORS.get("price_history_query").required()).isTrue();
+        assertThat(ReadToolPathCatalog.DISCRIMINATORS.get("production_batch_count").required())
+                .as("M2: measure 必填, 没填 = 没判出 = 回落").isTrue();
         assertThat(ReadToolPathCatalog.DISCRIMINATORS.get("production_batch_count").executable())
                 .containsExactly(ReadToolPathCatalog.MEASURE_BATCH_COUNT);
         assertThat(ReadToolPath.offeredSchema("income_statement_query", tools.get("income_statement_query")
@@ -302,8 +304,10 @@ class ReadToolPathBatch2ContractTest {
         assertThat(batches.arguments()).isEqualTo(Map.of("period", "today", "dateField", "completed"));
 
         modelAnswers(call("production_batch_count", "{\"period\":\"month\"}"));
-        assertThat(decide("本月生产了多少批").arguments()).as("没填判别值按批次个数 (首批行为不变)")
-                .isEqualTo(Map.of("period", "month"));
+        ReadToolPath.Decision noMeasure = decide("本月生产了多少批");
+        assertThat(noMeasure.selected()).as("没填判别值 = 没判出统计量, 不当批次个数, 回落旧管线").isFalse();
+        assertThat(noMeasure.reason()).isEqualTo(ReadToolPath.Reason.MISSING_REQUIRED);
+        assertThat(noMeasure.arguments()).isEmpty();
         user.setRoleCode("procurement_manager");
 
         modelAnswers(call("price_history_query",
@@ -355,6 +359,11 @@ class ReadToolPathBatch2ContractTest {
                 .as("没有判别值也按要原料处理").contains(ReadToolPathPriceHistory.ASK_MATERIAL);
         assertThat(ReadToolPathPriceHistory.prepare(new HashMap<>(), ReadToolPathCatalog.MODE_RISE_RANKING, resolver,
                 FACTORY)).as("涨幅排名不需要原料").isEmpty();
+
+        Map<String, Object> rankingWithMaterial = new HashMap<>(Map.of("materialTypeId", "牛前腱"));
+        assertThat(ReadToolPathPriceHistory.prepare(rankingWithMaterial, ReadToolPathCatalog.MODE_RISE_RANKING, resolver,
+                FACTORY)).as("L6: 排名 + 原料 = 追问, 不悄悄忽略任何一边")
+                .contains(ReadToolPathPriceHistory.ASK_MODE_CONFLICT);
 
         Map<String, Object> elsewhere = new HashMap<>(Map.of("materialTypeId", "龙虾"));
         assertThat(ReadToolPathPriceHistory.prepare(elsewhere, history, resolver, FACTORY)).get().asString()
