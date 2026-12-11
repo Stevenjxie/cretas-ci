@@ -134,6 +134,18 @@ describe('FactoryAnalysisChat mounted workflow', () => {
     expect(facts[2]!.get('strong').text()).toBe('0 g');
     expect(facts[3]!.get('strong').text()).toBe('—');
     expect(page.findAll('[data-testid="factory-analysis-answer"]').at(-1)?.text()).toBe('需关注');
+    const original = explicitLocale.value;
+    try {
+      for (const locale of ['en-US', 'it-IT', 'zh-CN'] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(page.get('[data-testid="factory-analysis-facts"] .fact span').text()).toBe(name);
+      }
+    } finally {
+      setExplicitLocale(original ?? undefined);
+      await whenLocaleReady();
+    }
   });
   it.each([
     ['en-US', 'Factory AI analysis', 'For example: What has changed in production and quality recently?', 'Not helpful', 'Line chart · kg'],
