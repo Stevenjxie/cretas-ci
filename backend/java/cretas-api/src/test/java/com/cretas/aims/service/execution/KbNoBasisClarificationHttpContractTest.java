@@ -73,7 +73,7 @@ class KbNoBasisClarificationHttpContractTest {
         for (String language : List.of("en-US", "it-IT")) {
             try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
                 assertThat(SseStreamingService.kbNoBasisMessage()).as(language)
-                        .isNotBlank().doesNotContainPattern("\p{IsHan}");
+                        .isNotBlank().doesNotContainPattern("\\p{IsHan}");
             }
         }
     }
@@ -88,7 +88,7 @@ class KbNoBasisClarificationHttpContractTest {
         try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
             expected = SseStreamingService.kbNoBasisMessage();
         }
-        assertThat(turn.response.path("message").asText()).isEqualTo(expected).doesNotContainPattern("\p{IsHan}");
+        assertThat(turn.response.path("message").asText()).isEqualTo(expected).doesNotContainPattern("\\p{IsHan}");
         assertThat(turn.response.path("formattedText").asText()).isEqualTo(expected);
         assertThat(turn.selectIntentNames).isEmpty();
     }
