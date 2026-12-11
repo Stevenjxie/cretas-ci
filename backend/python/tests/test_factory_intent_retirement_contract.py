@@ -39,6 +39,20 @@ def test_packaged_catalog_matches_java_source_snapshot():
     assert catalog.PACKAGED_CATALOG_PATH.read_bytes() == catalog.JAVA_CATALOG_PATH.read_bytes()
 
 
+def test_inventory_report_description_explains_scope_without_naming_other_intents():
+    row = {
+        "intent_code": "REPORT_INVENTORY",
+        "factory_id": None,
+        "description": "特定批号、逐批入库记录及批次余量由原料批次查询处理。",
+    }
+    description = catalog.project_reclassified_row(row)["description"]
+    assert "原料批次查询" not in description
+    assert "期间入库流水汇总" not in description
+    assert "库存快照" in description
+    assert "入库重量或入库批次数" in description
+    assert "特定批号、逐批入库记录或批次余量" in description
+
+
 def test_purchase_order_description_overrides_only_platform_rows():
     row = {"intent_code": "PURCHASE_ORDER_LIST", "description": "旧描述"}
     assert catalog.project_reclassified_row(row)["description"] == "旧描述"
