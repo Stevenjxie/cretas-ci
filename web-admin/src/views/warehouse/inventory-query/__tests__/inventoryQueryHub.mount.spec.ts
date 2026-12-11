@@ -2,6 +2,8 @@ import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
+import { createPinia } from 'pinia';
+import { usePermissionStore, type PermissionLevel } from '@/store/modules/permission';
 
 /**
  * 库存查询 hub —— 行为验收 (硬约束 9)。
@@ -28,14 +30,6 @@ vi.mock('@/store/modules/auth', () => ({
   useAuthStore: () => ({ factoryId: 'LIUSHANMEN', factoryType: 'FACTORY', hasRole: () => false }),
 }));
 
-vi.mock('@/store/modules/permission', () => ({
-  usePermissionStore: () => ({
-    canWrite: () => true,
-    canAccess: () => true,
-    canViewPrice: true,
-  }),
-}));
-
 const apiGet = vi.fn();
 const apiPost = vi.fn();
 const apiPut = vi.fn();
@@ -52,6 +46,7 @@ import WarehouseInventoryBatch from '@/views/warehouse/inventory/index.vue';
 import WarehouseSemiFinished from '@/views/warehouse/semi-finished/list.vue';
 
 beforeEach(() => {
+  mockRoute.query = {};
   apiGet.mockReset();
   apiPost.mockReset();
   apiPut.mockReset();
@@ -61,15 +56,26 @@ beforeEach(() => {
   apiPut.mockResolvedValue({ success: true, data: [] });
 });
 
-function mountHub() {
+function mountHub(role = 'warehouse_manager', inventory: PermissionLevel = 'rw') {
+  const pinia = createPinia();
+  const permissions = usePermissionStore(pinia);
+  permissions.setRole(role, 'LIUSHANMEN', 'FACTORY', 7, { skipDbLoad: true });
+  permissions.dbPermissions = { ...permissions.currentPermissions, inventory };
   return mount(InventoryQueryHub, {
-    global: { plugins: [ElementPlus], stubs: nuxtPilotStubs },
+    global: { plugins: [pinia, ElementPlus], stubs: nuxtPilotStubs },
   });
 }
 
 describe('库存查询 hub —— 4 个视角逐一挂载真实子页面 (LIUSHANMEN IA 收拢)', () => {
   it('默认 tab (分仓库存查询): 只有这一个子组件被真实挂载, 并调用它自己原来的接口', async () => {
-    mockRoute.query = { tab: 'by-warehouse' };
+    apiGet.mockImplementation(async (url: string) => ({
+      success: true,
+      data: url.endsWith('/factory/warehouses')
+        ? [{ id: 'WH-1', code: 'WH-LOG', isActive: true }]
+        : url.includes('/inventory/by-warehouse')
+          ? { factoryId: 'LIUSHANMEN', warehouseId: 'WH-1', materials: [], products: [], materialCount: 0, productCount: 0 }
+          : [],
+    }));
     const wrapper = mountHub();
     await flushPromises();
     // 正面: 子页面自己的 hint 文案 (不是 tab 导航标签 —— 4 个标签任何 tab 下都会
@@ -77,6 +83,7 @@ describe('库存查询 hub —— 4 个视角逐一挂载真实子页面 (LIUSHA
     expect(wrapper.text()).toContain('按工厂 × 仓库查看当前快照');
     // by-warehouse/index.vue onMounted → loadFactoryNetwork() → get(`/${factoryId}/factories/network`)
     expect(apiGet).toHaveBeenCalledWith(expect.stringContaining('/factories/network'));
+    expect(apiGet).toHaveBeenCalledWith('/LIUSHANMEN/inventory/by-warehouse?targetFactoryId=LIUSHANMEN&warehouseId=WH-1');
     // 硬约束 9: 用组件身份 (不是文案子串) 证明「只有这一个视角真的挂载了」——
     // el-tab-pane 的 lazy 语义: 没激活过的 pane 连子组件实例都不存在。
     expect(wrapper.findComponent(InventoryByWarehouse).exists()).toBe(true);
@@ -84,6 +91,40 @@ describe('库存查询 hub —— 4 个视角逐一挂载真实子页面 (LIUSHA
     expect(wrapper.findComponent(WarehouseInventoryBatch).exists()).toBe(false);
     expect(wrapper.findComponent(WarehouseSemiFinished).exists()).toBe(false);
     wrapper.unmount();
+  });
+
+  it.each([undefined, 'by-warehouse', 'documents'])(
+    '车间主任在 %s 只看到可读 tab，默认请求总库存',
+    async (tab) => {
+      mockRoute.query = { tab };
+      const wrapper = mountHub('workshop_supervisor', '-');
+      await flushPromises();
+      const tabs = wrapper.get('[role="tablist"]').findAll('[role="tab"]');
+      expect(tabs.map(item => item.text())).toEqual(['总库存查询', '库存批次查询', '半成品库存']);
+      expect(wrapper.findComponent(WarehouseInventoryTotal).exists()).toBe(true);
+      expect(apiGet.mock.calls).toEqual([['/LIUSHANMEN/material-batches/stock-summary']]);
+      expect(apiPost).not.toHaveBeenCalled();
+      expect(apiPut).not.toHaveBeenCalled();
+    },
+  );
+
+  it('库存仅写权限不能打开分仓库存或单据', async () => {
+    mockRoute.query = { tab: 'documents' };
+    const wrapper = mountHub('workshop_supervisor', 'w');
+    await flushPromises();
+    expect(wrapper.get('[role="tablist"]').findAll('[role="tab"]').map(item => item.text()))
+      .toEqual(['总库存查询', '库存批次查询', '半成品库存']);
+    expect(apiGet.mock.calls).toEqual([['/LIUSHANMEN/material-batches/stock-summary']]);
+  });
+
+  it('没有可读 tab 时显示现有权限空态，不请求数据', async () => {
+    const wrapper = mountHub('hr_admin', '-');
+    await flushPromises();
+    expect(wrapper.text()).toContain('权限不足');
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false);
+    expect(apiGet).not.toHaveBeenCalled();
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(apiPut).not.toHaveBeenCalled();
   });
 
   it('总量 tab: 只有这一个子组件被真实挂载, 并调用它自己原来的接口', async () => {

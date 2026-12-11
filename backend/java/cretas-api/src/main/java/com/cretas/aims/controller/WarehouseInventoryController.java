@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.material.MaterialBatchDTO;
 import com.cretas.aims.entity.MaterialBatch;
@@ -57,6 +58,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/inventory")
+@RequirePermission({"inventory:read"})
 @RequiredArgsConstructor
 @Tag(name = "分仓库存查询", description = "按 factoryId × warehouseId 查询库存 (PR #309 B2)")
 public class WarehouseInventoryController {
@@ -226,6 +228,7 @@ public class WarehouseInventoryController {
      * <p>未来 cleanup: 让 FactoryWarehouseController 也支持 targetFactoryId, 删此端点。
      */
     @GetMapping("/warehouses")
+    @RequirePermission({"inventory:read", "inventory:write"})
     @Operation(summary = "获取工厂仓库列表 (支持跨可见工厂)",
                description = "默认列出 path factoryId 的仓库; 若指定 targetFactoryId 且在可见网络中, 列目标工厂的仓库")
     public ApiResponse<List<FactoryWarehouse>> listWarehouses(

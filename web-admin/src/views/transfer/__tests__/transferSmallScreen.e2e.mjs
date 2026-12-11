@@ -49,10 +49,9 @@ try {
         return;
       }
       let data = [];
-      if (url.includes('/api/admin/role-permissions')) {
-        data = [{ roleCode: 'factory_super_admin', moduleCode: 'warehouse', permissionLevel: 'rw' }];
+      if (url.endsWith('/permissions/current')) {
+        data = { inventory: 'rw', warehouse: 'rw' };
       }
-      if (url.includes('role-module-override')) data = {};
       if (url.includes('/factories/network')) {
         data = [{ factoryId: 'F006', factoryName: '小屏验收工厂' }];
       }
@@ -136,7 +135,7 @@ try {
       await page.getByRole('button', { name: '取消' }).click();
       await page.waitForURL('**/transfer/list');
       await page.getByRole('button', { name: '手动新建调拨单' }).click();
-      await page.waitForURL('**/transfer/new');
+      await page.waitForURL(url => url.pathname === '/transfer/new');
       await page.getByRole('heading', { name: '手动新建调拨单' }).waitFor();
     }
 
