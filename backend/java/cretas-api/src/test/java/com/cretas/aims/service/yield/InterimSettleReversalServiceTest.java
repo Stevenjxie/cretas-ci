@@ -7,6 +7,7 @@ import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductionInputAllocation;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.entity.enums.PlanSourceType;
+import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.MaterialBatchRepository;
@@ -19,6 +20,7 @@ import com.cretas.aims.service.factory.FactoryMaterialRequisitionService;
 import com.cretas.aims.service.inventory.FinishedGoodsFeedService;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.service.yield.impl.InterimSettleReversalServiceImpl;
+import jakarta.persistence.EntityManager;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -71,6 +73,7 @@ class InterimSettleReversalServiceTest {
     @Mock private WipInventoryService wipInventoryService;
     @Mock private FinishedGoodsFeedService finishedGoodsFeedService;
     @Mock private ProductionInputAllocationRepository inputAllocationRepository;
+    @Mock private EntityManager em;
 
     private InterimSettleReversalServiceImpl service;
 
@@ -80,6 +83,7 @@ class InterimSettleReversalServiceTest {
                 planRepository, settlementRepository, consumptionRepository,
                 materialBatchRepository, rowRepository, wipInventoryService, finishedGoodsFeedService);
         ReflectionTestUtils.setField(service, "inputAllocationRepository", inputAllocationRepository);
+        ReflectionTestUtils.setField(service, "em", em);
         // 交接单 11-11 二.1: 数量恢复前问一次判没判过不合格 (两个仓储必注入; 空桩 = 没判过)
         ReflectionTestUtils.setField(service, "qcReleaseRecordRepository", org.mockito.Mockito.mock(com.cretas.aims.repository.quality.QcReleaseRecordRepository.class));
         ReflectionTestUtils.setField(service, "processTimeLimitEventRepository", org.mockito.Mockito.mock(com.cretas.aims.repository.foodsafety.ProcessTimeLimitEventRepository.class));
@@ -233,6 +237,7 @@ class InterimSettleReversalServiceTest {
         MaterialBatch rb1 = new MaterialBatch();
         rb1.setId("RB1");
         rb1.setFactoryId(FACTORY);
+        rb1.setMaterialTypeId("RAW-MATERIAL-1");
         rb1.setReceiptQuantity(new BigDecimal("200"));
         rb1.setUsedQuantity(new BigDecimal("150"));
         rb1.setReservedQuantity(BigDecimal.ZERO);
@@ -258,6 +263,11 @@ class InterimSettleReversalServiceTest {
         assertThat(rb1.getStatus()).isEqualTo(MaterialBatchStatus.AVAILABLE);
         assertThat(mc.getInterimSettledAt()).isNull();
         assertThat(r.get("rawRestored")).isEqualTo(1);
+        var reversal = org.mockito.ArgumentCaptor.forClass(MaterialSettlementReversal.class);
+        verify(em).persist(reversal.capture());
+        assertThat(reversal.getValue()).extracting("factoryId", "materialTypeId", "batchId", "postedAt",
+                "postedQty", "restoredQty").containsExactly(FACTORY, "RAW-MATERIAL-1", "RB1", postedAt,
+                new BigDecimal("100"), new BigDecimal("100"));
     }
 
     // ── (f) 🔒🔒 幻库存回归 (mirror #1167): 逐工序首/中间道 raw 消耗 production_plan_id=null (只有

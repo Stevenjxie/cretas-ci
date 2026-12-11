@@ -10,7 +10,14 @@ import com.cretas.aims.entity.enums.*;
 import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.inventory.InternalTransfer;
 import com.cretas.aims.entity.inventory.InternalTransferItem;
+import com.cretas.aims.entity.inventory.InventoryLedgerSnapshot;
+import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import com.cretas.aims.entity.inventory.WarehouseTransferMovement;
+import com.cretas.aims.entity.factory.FactoryMaterialRequisition;
+import com.cretas.aims.entity.factory.FactoryMaterialRequisitionItem;
+import com.cretas.aims.entity.finance.AccountingPeriod;
+import com.cretas.aims.entity.quality.QcSampleConsumption;
+import com.cretas.aims.entity.quality.QcSampleStockMovement;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.UserRepository;
@@ -22,6 +29,8 @@ import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
@@ -38,7 +47,9 @@ import org.springframework.test.context.DynamicPropertySource;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -218,6 +229,258 @@ class WarehouseInventoryLedgerPostgresContractTest {
             assertThat(row.getCell(11).getNumericCellValue()).isEqualTo(3);
             assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 12);
         }
+    }
+
+    @Test
+    void openingAndCustomerBatchesUseOriginalReceiptAndReconcilePostingDates() {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var opening = batch("POST-OPEN", SOURCE, day, "30.004321", "1.01", owner);
+        opening.setSourceDocType("OPENING");
+        var customer = batch("POST-CUSTOMER", SOURCE, day, "10", "2", owner);
+        customer.setSourceDocType("SALES_ORDER_CUSTOMER_SUPPLIED");
+        batch("POST-CUSTOMER-ARRIVAL", SOURCE, day, "1", "0", owner)
+                .setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+
+        adjustment(opening, day, owner, "30", "0.004321", "30.004321", "STOCKTAKE");
+        consumption(opening, "1", "RAW_MATERIAL", day.atTime(9, 0), day.atTime(10, 0), owner);
+        consumption(opening, "4.15", "PACKAGING", day.atTime(9, 0), null, owner);
+        consumption(customer, "2", "RAW_MATERIAL", day.atTime(9, 0), day.plusDays(1).atTime(10, 0), owner);
+        var legacy = consumption(opening, "0.01", "PRODUCTION_ISSUE", day.atTime(11, 0), null, owner);
+        legacy.setConsumedAt(null);
+        var manualBatch = batch("POST-MANUAL", TARGET, day, "1", "1", owner);
+        manualBatch.setSourceDocType("OPENING");
+        consumption(manualBatch, "1", "MANUAL_ISSUE", day.atTime(11, 0), null, owner).setConsumedAt(null);
+        sample(opening, day.atTime(12, 0), "-2", null, owner);
+        var sampleOutId = em.createQuery("SELECT m.id FROM QcSampleStockMovement m WHERE m.stockId = :bid", Long.class)
+                .setParameter("bid", opening.getId()).getSingleResult();
+        sample(opening, day.atTime(13, 0), "2", sampleOutId, owner);
+        em.flush();
+
+        var posted = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(posted.getInboundQty()).isEqualByComparingTo("42");
+        assertThat(posted.getOutboundProductionQty()).isEqualByComparingTo("2.01");
+        assertThat(posted.getStocktakeProfitQty()).isEqualByComparingTo("0.004321");
+        assertThat(posted.getSampleConsumptionQty()).isNull();
+        assertThat(posted.getClosingQty()).isEqualByComparingTo("49.994321");
+        var afterSettlement = ledger.getLedger(FACTORY, day.plusDays(1), day.plusDays(1), MATERIAL).get(0);
+        assertThat(afterSettlement.getOpeningQty()).isEqualByComparingTo(posted.getClosingQty());
+        assertThat(afterSettlement.getOutboundProductionQty()).isEqualByComparingTo("2");
+        assertThat(afterSettlement.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"23, 0", "20, 3"})
+    void requisitionTransfersAndReturnsCancelForFactoryButReconcileBothWarehouses(String settled, String wastage) {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var source = batch("BC066-RAW", SOURCE, day.minusDays(1), "83", "23", owner);
+        source.setSourceDocType("OPENING");
+        var workshop = batch("BC066-WORKSHOP", TARGET, day, "33", "33", owner);
+        var requisition = new FactoryMaterialRequisition();
+        requisition.setId("LEDGER-MR");
+        requisition.setFactoryId(FACTORY);
+        requisition.setRequisitionNo("LEDGER-MR");
+        requisition.setProductionPlanId("LEDGER-PLAN");
+        requisition.setSourceWarehouseId(SOURCE);
+        requisition.setTargetWarehouseId(TARGET);
+        requisition.setTransferredAt(day.atTime(8, 0));
+        requisition.setStatus(FactoryMaterialRequisition.Status.CLOSED);
+        requisition.setClosedAt(day.atTime(11, 0));
+        em.persist(requisition);
+        var item = new FactoryMaterialRequisitionItem();
+        item.setId("LEDGER-MR-ITEM");
+        item.setRequisition(requisition);
+        item.setMaterialTypeId(MATERIAL);
+        item.setWastageQty(new BigDecimal(wastage));
+        item.setBatchNumbers(List.of(Map.of("batchId", source.getId(),
+                "workshopBatchId", workshop.getId(), "qty", new BigDecimal("33"))));
+        em.persist(item);
+        workshop.setSourceDocType("MATERIAL_REQUISITION");
+        workshop.setSourceDocId(requisition.getId());
+        consumption(workshop, settled, "PACKAGING", day.atTime(9, 0), day.atTime(10, 0), owner);
+        consumption(workshop, "1", "PACKAGING", day.atTime(9, 0), null, owner);
+        consumption(source, "-10", "MATERIAL_RETURN", day.atTime(11, 0), null, owner)
+                .setNotes("production material return: requisition=LEDGER-MR, item=LEDGER-MR-ITEM");
+        em.flush();
+
+        var factory = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(factory.getOpeningQty()).isEqualByComparingTo("93");
+        assertThat(factory.getOutboundProductionQty()).isEqualByComparingTo("23");
+        assertThat(factory.getTransferInQty()).isZero();
+        assertThat(factory.getTransferOutQty()).isZero();
+        assertThat(factory.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+        var sourceLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, SOURCE).get(0);
+        assertThat(sourceLedger.getTransferOutQty()).isEqualByComparingTo("33");
+        assertThat(sourceLedger.getTransferInQty()).isEqualByComparingTo("10");
+        assertThat(sourceLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(SOURCE));
+        var workshopLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, TARGET).get(0);
+        assertThat(workshopLedger.getTransferInQty()).isEqualByComparingTo("33");
+        assertThat(workshopLedger.getTransferOutQty()).isEqualByComparingTo("10");
+        assertThat(workshopLedger.getOutboundProductionQty()).isEqualByComparingTo("23");
+        assertThat(workshopLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(TARGET));
+    }
+
+    @Test
+    void reversalKeepsThePostedDayBeforeRestoringStockOnTheReversalDay() {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var carton = batch("L1-CARTON", SOURCE, day.minusDays(1), "174.5", "0", owner);
+        carton.setSourceDocType("OPENING");
+        consumption(carton, "2", "PACKAGING", day.atTime(8, 0), null, owner);
+        em.persist(new MaterialSettlementReversal(FACTORY, MATERIAL, carton.getId(),
+                day.atTime(9, 0), day.plusDays(1).atTime(10, 0), new BigDecimal("2"), new BigDecimal("2")));
+        em.flush();
+
+        var posted = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(posted.getOutboundProductionQty()).isEqualByComparingTo("2");
+        assertThat(posted.getClosingQty()).isEqualByComparingTo("182.5");
+        var reversed = ledger.getLedger(FACTORY, day.plusDays(1), day.plusDays(1), MATERIAL).get(0);
+        assertThat(reversed.getOpeningQty()).isEqualByComparingTo(posted.getClosingQty());
+        assertThat(reversed.getOutboundProductionQty()).isEqualByComparingTo("-2");
+        assertThat(reversed.getClosingQty()).isEqualByComparingTo("184.5");
+        assertThat(reversed.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @Test
+    void purchaseReturnIsCountedOnceAsPostedStockLoss() {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var batch = batch("RETURN-RAW", SOURCE, day.minusDays(1), "10", "2.123456", owner);
+        batch.setSourceDocType("OPENING");
+        adjustment(batch, day, owner, "10", "-2.123456", "7.876544", "PURCHASE_RETURN");
+        em.flush();
+
+        var ledgerLine = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(ledgerLine.getOpeningQty()).isEqualByComparingTo("20");
+        assertThat(ledgerLine.getStocktakeLossQty()).isEqualByComparingTo("2.123456");
+        assertThat(ledgerLine.getOutboundProductionQty()).isZero();
+        assertThat(ledgerLine.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @Test
+    void rollsClosedSnapshotThroughPostedEventsBeforeTheRequestedDay() {
+        LocalDate day = transferDay.withDayOfMonth(1).plusMonths(2).plusDays(8);
+        LocalDate closedMonth = day.minusMonths(1);
+        var period = AccountingPeriod.builder().factoryId(FACTORY).year(closedMonth.getYear())
+                .month(closedMonth.getMonthValue()).status(AccountingPeriod.Status.CLOSED).build();
+        em.persist(period);
+        em.persist(InventoryLedgerSnapshot.builder().factoryId(FACTORY).accountingPeriodId(period.getId())
+                .materialTypeId(MATERIAL).unit("kg").closingQty(BigDecimal.TEN).build());
+        Long owner = material.getCreatedBy();
+        var added = batch("POST-GAP", SOURCE, day.minusDays(2), "5", "2", owner);
+        added.setSourceDocType("OPENING");
+        consumption(added, "2", "RAW_MATERIAL", day.minusDays(1).atTime(8, 0), day.atTime(10, 0), owner);
+        em.flush();
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getOpeningQty()).isEqualByComparingTo("15");
+        assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("2");
+        assertThat(line.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @Test
+    void formalSettlementBooksItsActualBatchAndQuantityInsteadOfStampedReport() {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var nominalBatch = batch("NOMINAL-RAW", SOURCE, day.minusDays(1), "10", "0", owner);
+        var actualBatch = batch("ACTUAL-RAW", TARGET, day.minusDays(1), "10", "2", owner);
+        var plan = new ProductionPlan();
+        plan.setId("FORMAL-PLAN");
+        plan.setFactoryId(FACTORY);
+        plan.setPlanNumber("FORMAL-PLAN");
+        plan.setProductTypeId("SKU-A");
+        plan.setPlannedQuantity(BigDecimal.TEN);
+        plan.setPlannedUnit("kg");
+        plan.setCreatedBy(owner);
+        em.persist(plan);
+        LocalDateTime postedAt = day.atTime(10, 0);
+        consumption(nominalBatch, "5", "RAW_MATERIAL", day.minusDays(1).atTime(8, 0), postedAt, owner)
+                .setProductionPlanId(plan.getId());
+        var settlement = new ProductionSettlement();
+        settlement.setId("FORMAL-SETTLEMENT");
+        settlement.setFactoryId(FACTORY);
+        settlement.setProductionPlanId(plan.getId());
+        settlement.setPlanNumber("FORMAL-PLAN");
+        settlement.setIdempotencyKey("FORMAL-SETTLEMENT");
+        settlement.setPlannedQuantity(BigDecimal.TEN);
+        settlement.setPlanStatusAfter(ProductionPlanStatus.COMPLETED);
+        settlement.setSettledAt(postedAt);
+        em.persist(settlement);
+        var line = new ProductionSettlementConsumption();
+        line.setSettlementId(settlement.getId());
+        line.setFactoryId(FACTORY);
+        line.setProductionPlanId(settlement.getProductionPlanId());
+        line.setSourceType("RAW_MATERIAL");
+        line.setMaterialBatchId(actualBatch.getId());
+        line.setQuantity(new BigDecimal("2"));
+        em.persist(line);
+        em.flush();
+
+        var factoryLine = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(factoryLine.getOpeningQty()).isEqualByComparingTo("30");
+        assertThat(factoryLine.getOutboundProductionQty()).isEqualByComparingTo("2");
+        assertThat(factoryLine.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+        var sourceLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, SOURCE).get(0);
+        assertThat(sourceLedger.getOutboundProductionQty()).isZero();
+        assertThat(sourceLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(SOURCE));
+        var targetLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, TARGET).get(0);
+        assertThat(targetLedger.getOutboundProductionQty()).isEqualByComparingTo("2");
+        assertThat(targetLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(TARGET));
+    }
+
+    private BigDecimal physicalBalance(String warehouseId) {
+        return jdbc.queryForObject("""
+                SELECT SUM(receipt_quantity - used_quantity) FROM material_batches
+                WHERE factory_id = ? AND material_type_id = ? AND deleted_at IS NULL
+                  AND (CAST(? AS varchar) IS NULL OR warehouse_id = ?)
+                """, BigDecimal.class, FACTORY, MATERIAL, warehouseId, warehouseId);
+    }
+
+    private MaterialConsumption consumption(MaterialBatch batch, String quantity, String source,
+                                             LocalDateTime reportedAt, LocalDateTime postedAt, Long owner) {
+        var row = new MaterialConsumption();
+        row.setFactoryId(FACTORY);
+        row.setBatchId(batch.getId());
+        row.setMaterialTypeId(MATERIAL);
+        row.setSourceType(source);
+        row.setQuantity(new BigDecimal(quantity));
+        row.setUnitPrice(BigDecimal.ZERO);
+        row.setTotalCost(BigDecimal.ZERO);
+        row.setRecordedBy(owner);
+        row.setConsumptionTime(reportedAt);
+        row.setConsumedAt(reportedAt);
+        row.setInterimSettledAt(postedAt);
+        em.persist(row);
+        return row;
+    }
+
+    private void adjustment(MaterialBatch batch, LocalDate day, Long owner, String before, String delta,
+                            String after, String type) {
+        var row = new MaterialBatchAdjustment();
+        row.setId(batch.getId() + "-" + type);
+        row.setMaterialBatchId(batch.getId());
+        row.setAdjustmentType(type);
+        row.setQuantityBefore(new BigDecimal(before));
+        row.setAdjustmentQuantity(new BigDecimal(delta));
+        row.setQuantityAfter(new BigDecimal(after));
+        row.setReason("台账精度回归");
+        row.setAdjustmentTime(day.atTime(10, 0));
+        row.setAdjustedBy(owner);
+        em.persist(row);
+    }
+
+    private void sample(MaterialBatch batch, LocalDateTime time, String quantity, Long reversalOf, Long owner) {
+        BigDecimal change = new BigDecimal(quantity);
+        BigDecimal current = batch.getReceiptQuantity().subtract(batch.getUsedQuantity());
+        BigDecimal before = reversalOf == null ? current : current.subtract(change);
+        em.persist(QcSampleStockMovement.builder()
+                .factoryId(FACTORY).materialTypeId(MATERIAL).stockId(batch.getId())
+                .stockType(QcSampleConsumption.StockType.MATERIAL_BATCH)
+                .consumptionId(650669L).movementType(reversalOf == null
+                        ? QcSampleStockMovement.CONSUMPTION : QcSampleStockMovement.REVERSAL)
+                .quantity(change).unit("kg").balanceBefore(before).balanceAfter(before.add(change))
+                .reversalOfId(reversalOf).operatorId(owner).occurredAt(time).build());
     }
 
     private InventoryLedgerLineDTO line(String warehouseId) {
