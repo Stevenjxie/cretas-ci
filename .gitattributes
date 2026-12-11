@@ -60,3 +60,6 @@ backend/java/cretas-api/src/main/java/com/cretas/aims/service/impl/LabelServiceI
 
 # B672: BatchRelationController still stores a CRLF blob; same rule as above.
 backend/java/cretas-api/src/main/java/com/cretas/aims/controller/BatchRelationController.java whitespace=trailing-space,cr-at-eol
+# Legacy RN user creation files retain CRLF; actual trailing spaces still fail diff checks.
+frontend/CretasFoodTrace/src/screens/hr/staff/StaffAddScreen.tsx whitespace=trailing-space,cr-at-eol
+frontend/CretasFoodTrace/src/services/api/userApiClient.ts whitespace=trailing-space,cr-at-eol
