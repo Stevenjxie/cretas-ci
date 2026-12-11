@@ -140,16 +140,33 @@ async def invalidate_enrichment_cache(conn: asyncpg.Connection, upload_ids: set)
     """Delete enrichment_cache rows so next page load recomputes KPI summary."""
     if not upload_ids:
         return 0
-    deleted = await conn.fetchval(
-        """WITH del AS (
-             DELETE FROM smart_bi_pg_analysis_results
-             WHERE upload_id = ANY($1::bigint[]) AND analysis_type = 'enrichment_cache'
-             RETURNING 1
-           )
-           SELECT COUNT(*) FROM del""",
-        list(upload_ids),
+    from smartbi.tenant_ctx import PLATFORM_SCOPE, is_real_factory
+
+    await conn.execute(
+        "SELECT set_config('app.factory_id', $1, true), set_config('app.smartbi_platform_scope', 'on', true)",
+        PLATFORM_SCOPE,
     )
-    return deleted or 0
+    uploads = await conn.fetch(
+        "SELECT id, factory_id FROM smart_bi_pg_excel_uploads WHERE id = ANY($1::bigint[])", list(upload_ids)
+    )
+    await conn.execute("SELECT set_config('app.smartbi_platform_scope', 'off', true)")
+    by_factory = defaultdict(list)
+    for upload in uploads:
+        if is_real_factory(upload["factory_id"]):
+            by_factory[upload["factory_id"]].append(upload["id"])
+    deleted = 0
+    for factory, ids in by_factory.items():
+        await conn.execute("SELECT set_config('app.factory_id', $1, true)", factory)
+        deleted += await conn.fetchval(
+            """WITH del AS (
+                 DELETE FROM smart_bi_pg_analysis_results
+                 WHERE factory_id = $1 AND upload_id = ANY($2::bigint[]) AND analysis_type = 'enrichment_cache'
+                 RETURNING 1
+               )
+               SELECT COUNT(*) FROM del""",
+            factory, ids,
+        )
+    return deleted
 
 
 async def main(apply: bool, upload_id: Optional[int], verbose: bool):
