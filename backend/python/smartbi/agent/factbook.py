@@ -330,7 +330,7 @@ class FactBook:
             lines.append("## 经营计数")
             for key, label, unit in (
                 ("bill_count", "订单数", "单"),
-                ("customer_count", "POS就餐人数", "人"),
+                ("customer_count", "收银记录的就餐人数", "人"),
                 ("store_count", "门店数", "家"),
                 ("day_count", "营业天数", "天"),
             ):
@@ -338,7 +338,7 @@ class FactBook:
                     lines.append(f"- {label} {fin[key]:,} {unit}")
             lines.append("")
             return
-        lines.append(f"## 经营（gold agg_daily，{fin.get('start_date')}~{fin.get('end_date')}）")
+        lines.append(f"## 经营（每日经营汇总，{fin.get('start_date')}~{fin.get('end_date')}）")
         revenue = fin.get("total_revenue")
         bills = fin.get("bill_count") or 0
         customers = fin.get("customer_count") or 0
@@ -365,7 +365,7 @@ class FactBook:
             lines.append(f"- 客单价 ¥{_money(avg_bill)}")
         if customers:
             lines.append(
-                f"- POS就餐人数 {int(customers):,} 人；人均消费 "
+                f"- 收银记录的就餐人数 {int(customers):,} 人；人均消费 "
                 f"¥{_money(fin.get('avg_per_capita'))}。这是已上传的就餐人数，不是商场/门前物理客流。"
             )
         stores = fin.get("top_stores") or []
@@ -630,7 +630,7 @@ class FactBook:
         # F2: render ONLY the deltas (grounded via facts_index 营收同比/环比增长率 等);
         # 绝对值(营收/加权毛利率)由 finance 维度呈现 (pc 触发时 finance 必开) — 避免
         # 未 grounded 的绝对数字重复出现。
-        lines.append("## 同比环比（gold agg_daily；绝对值见「经营」）")
+        lines.append("## 同比环比（每日经营汇总；金额和数量见「经营」）")
         yoy = _seg(rev.get("yoy_available"), rev.get("yoy_pct"), "%")
         mom = _seg(rev.get("mom_available"), rev.get("mom_pct"), "%")
         lines.append("- 营收增速：" + "，".join([
@@ -942,7 +942,7 @@ class FactBook:
 
         fin = self.finance or {}
         for label, key in (("总营业额", "total_revenue"), ("订单数", "bill_count"),
-                           ("POS就餐人数", "customer_count"), ("人均消费", "avg_per_capita"),
+                           ("收银记录的就餐人数", "customer_count"), ("人均消费", "avg_per_capita"),
                            ("客单价", "avg_bill_value"), ("门店数", "store_count"),
                            ("总成本", "total_cost"), ("净利润", "net_profit"),
                            ("净利率", "net_margin_pct"), ("食材成本", "material_cost")):

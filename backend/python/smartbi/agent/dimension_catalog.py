@@ -28,22 +28,22 @@ class DimensionDefinition:
 DIMENSIONS: tuple[DimensionDefinition, ...] = (
     DimensionDefinition(
         "revenue", "营收与订单", "内部经营",
-        "POS营业额、实收额、订单数和营业日期",
+        "收银记录中的营业额、实收额、订单数和营业日期",
         "判断整体生意规模、趋势和客单价变化",
     ),
     DimensionDefinition(
         "period_comparison", "同比环比", "内部经营",
-        "至少两个可比较周期的POS和成本数据",
+        "至少两个可比较周期的收银和成本数据",
         "区分短期波动、季节性变化和持续下滑",
     ),
     DimensionDefinition(
         "store_comparison", "多门店比较", "内部经营",
-        "门店标识以及各店同期POS数据",
+        "门店标识以及各店同期的收银记录",
         "识别领先店、落后店及客流/客单价差异",
     ),
     DimensionDefinition(
         "guest_traffic", "真实就餐人数", "内部经营",
-        "POS中的就餐人数/客流量字段",
+        "收银记录中的就餐人数",
         "区分订单数、就餐人数、桌均人数和人均消费",
     ),
     DimensionDefinition(

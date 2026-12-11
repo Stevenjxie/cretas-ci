@@ -88,6 +88,21 @@ GROUPED = {**PLAN, "publish": "exact", "group_by": ["产品"], "filters": [
 
 
 @pytest.mark.asyncio
+async def test_out_of_scope_question_cannot_replay_unrelated_sales_advice(monkeypatch, analysis_cache):
+    rows = [{"产品": "卤鸭掌", "销售额(元)": 476000}, {"产品": "酱牛肉", "销售额(元)": 988000}]
+    fields = [("产品", False, True, False), ("销售额(元)", True, False, False)]
+    events, done, narrative, planner_calls = await wire.ask(
+        monkeypatch, "明天伦敦天气怎么样？", {UPLOAD: (rows, fields)}, sheet_id=str(UPLOAD),
+        plans=[{"intent": "none"}], answer="建议调整卤鸭掌定价，销售额 476000 元。", post=True,
+    )
+    assert any("问题与当前表无关" in prompt and "明天伦敦天气怎么样？" in prompt for prompt in planner_calls)
+    assert not narrative and done["incompleteReason"] == "no_usable_plan"
+    assert done["charts"] == [] and all(event != "charts" for event, _ in events)
+    assert "".join(payload for event, payload in events if event == "chunk") == done["answer"]
+    assert all(term not in str(events) for term in ("卤鸭掌", "酱牛肉", "476000", "定价"))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("plan, reason", [
     ({"intent": "none"}, "no_usable_plan"),
     ({"intent": "no_metric", "missing": "不存在的重量"}, "missing_metric"),
