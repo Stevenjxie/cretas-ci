@@ -20,6 +20,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useTranslation as useT } from 'react-i18next';
+import { appAlert } from '../../components/ui/AppDialog';
 import { materialTypeApiClient, MaterialType, CreateMaterialTypeRequest, UpdateMaterialTypeRequest, MaterialCodeSegmentNode } from '../../services/api/materialTypeApiClient';
 import { materialSpecApiClient, DEFAULT_SPEC_CONFIG, SpecConfig } from '../../services/api/materialSpecApiClient';
 import { dictionaryApiClient, DictionaryItem, UnitItem } from '../../services/api/dictionaryApiClient';
@@ -371,7 +372,9 @@ export default function MaterialTypeManagementScreen() {
   const handleSave = async () => {
     const unit = formData.unit?.trim();
     if (!unit) {
-      Alert.alert(t('common:hint'), t('materialTypeManagement.messages.unitRequired'));
+      appAlert(t('common:hint'), t('materialTypeManagement.messages.unitRequired'), [
+        { text: t('common:buttons.ok') },
+      ]);
       return;
     }
     // 验证必填项（编码不需要验证，由后端自动生成）
