@@ -379,6 +379,28 @@ def _strip_money(frame: pd.DataFrame) -> pd.DataFrame:
                                "销售金额", "销售目标", "部门成本"], errors="ignore")
 
 
+SALES_QUANTITY_LINES = "sales_quantity_lines"
+_SALES_QUANTITY_COLUMNS = ("日期", "订单ID", _SALES_LINE_ID, "产品ID", "产品", "单位", "数量")
+
+
+def sales_sku_frame(rows: Iterable[dict[str, Any]], can_price: bool
+                    ) -> tuple[pd.DataFrame, list[dict[str, Any]], str]:
+    """Shape the sales-sku dataset frame for one price tier.
+
+    Reconciliation only qualifies amounts. The priced frame therefore also
+    carries every order line's quantity facts (no price column), so quantity
+    views cover the same orders with and without price access.
+    """
+    raw = [dict(row) for row in rows]
+    if not can_price:
+        return _strip_money(pd.DataFrame(raw)), [], ""
+    reconciled, gaps = reconcile_sales_rows(raw)
+    frame = pd.DataFrame(reconciled)
+    frame.attrs[SALES_QUANTITY_LINES] = [
+        {column: row.get(column) for column in _SALES_QUANTITY_COLUMNS} for row in raw]
+    return frame, gaps, "CNY"
+
+
 async def load(factory_id: str, request: Any, can_price: bool):
     """Load authoritative operational datasets with explicit errors and gaps."""
     start, end = _dates(request)
@@ -423,12 +445,8 @@ async def load(factory_id: str, request: Any, can_price: bool):
             local_gaps: list[dict[str, Any]] = []
             currency = ""
             financial = False
-            if name == "sales-sku" and can_price:
-                reconciled, local_gaps = reconcile_sales_rows([dict(row) for row in rows])
-                frame = pd.DataFrame(reconciled)
-                currency = "CNY"
-            elif name == "sales-sku":
-                frame = _strip_money(frame)
+            if name == "sales-sku":
+                frame, local_gaps, currency = sales_sku_frame(raw_rows[name], can_price)
             elif name == "department":
                 if can_price:
                     frame = frame.rename(columns={

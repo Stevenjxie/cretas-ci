@@ -663,10 +663,9 @@ def factory_candidates(dataset, request, can_price):
     if (dataset.source.startswith('production · ') and getattr(request, 'guided', False)
             and not getattr(request, 'analysis_subject', None)):
         eligible.extend(_production_product_views(frame, cols, dataset.source))
-    if (dataset.source.startswith('sales-sku · ') and getattr(request, 'guided', False)
-            and not getattr(request, 'analysis_subject', None)):
+    if dataset.source.startswith('sales-sku · '):
         from .cross_dimension import sales_product_month
-        extra, extra_gaps = sales_product_month(frame, dataset.source, can_price)
+        extra, extra_gaps = sales_product_month(frame, request, dataset.source, can_price)
         eligible.extend(extra)
         gaps.extend(extra_gaps)
     # Unit grouping precedes rates, so kg and boxes never share a denominator.
@@ -1033,7 +1032,13 @@ def _build_dataset(dataset, request, can_price):
     source_key = dataset.source.split(' · ', 1)[0]
     trusted_source = source_key in _TRUSTED_SOURCE_PREFIXES
     if dataset.frame.empty:
-        return [], [{'id': dataset.source, 'title': dataset.source, 'missing': ['所选期间没有来源记录']}]
+        empty_gaps = [{'id': dataset.source, 'title': dataset.source, 'missing': ['所选期间没有来源记录']}]
+        if source_key == 'sales-sku':
+            # No reconciled amount row does not mean no order quantity.
+            from .cross_dimension import sales_product_month
+            charts, gaps = sales_product_month(dataset.frame, request, dataset.source, can_price)
+            return charts, empty_gaps + gaps
+        return [], empty_gaps
     if dataset.source.startswith('cashflow ·'):
         # finance_sources loads this source only after Java verifies statement amounts.
         from .financial_addons import build as financial_addons
