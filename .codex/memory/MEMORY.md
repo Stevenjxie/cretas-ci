@@ -45,6 +45,12 @@ Codex 侧长期记忆入口。项目入口规则见 `AGENTS.md`; 详细规范见
 6. **prod Java 蓝绿槽 `10010` 与 `10020` 交替 active**。部署/核对前必须读
    `139.196.165.140:/www/server/panel/vhost/nginx/_upstream_cretas.conf`, 禁止假设某槽永久停用。
 
+## Canada mini CI 路由
+
+- 查 [CI runner 路由规则](../../.claude/rules/ci-runner-routing.md) 和 [Java Gate 的分片及 `runs-on`](../../.github/workflows/java-gate-pr.yml)。早期白天「1 PG + 1 fast」来自 #1933 的旧路由。
+- 在共用池路线准入通过时，白天允许 Java PG 矩阵中索引 `>= 3` 的片和 fast 片 `3`，夜间允许全部 PG 和 fast 片 `2`、`3`。PG 拆为六片后，白天符合条件的是 `3`、`4`、`5`。槽数、开关和回退条件以路由规则为准。白天全开需要仓库的 `MINI_DAY_FULL=1` 和 mini 的 `~/gh-gate/day-full` 同时生效。
+- 核对实际接单以具体 run 的 `runner_name` 为准。合并 #1974 证明规则进入主线。`ROLLOUT-1974/R7` 回执只证明该轮开关保留为 `0`、托管探针失败，未覆盖 mini 接单。仓库单独启用 Java mini 开关时，按工作流的独立分支及其条件核对。
+
 ## 红线 (执行者不许独立收尾)
 
 - prod 部署 / DB migration / 权限 RLS / 架构 → 只做到 "实现+自测+PR off origin/main", 不自部署不自 merge, 回 main 由 organizer 终审。
