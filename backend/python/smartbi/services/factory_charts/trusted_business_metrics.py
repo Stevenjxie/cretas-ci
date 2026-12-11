@@ -20,6 +20,7 @@ TRUSTED_SOURCE_PREFIXES = frozenset({
     "purchase-batch-lineage",
     "finished-goods-shipment",
     "finished-goods-inventory",
+    "wip-inventory",
 })
 
 
@@ -319,9 +320,32 @@ def _finished_goods(frame: pd.DataFrame, source: str, request: Any, can_price: b
     return candidates, []
 
 
+def _wip_inventory(frame: pd.DataFrame, source: str, request: Any):
+    key = "wip.inventory.current"
+    title = "半成品库存当前快照"
+    required = ("工序批次号", "可用量", "单位", "状态")
+    missing = [column for column in required if column not in frame]
+    if missing:
+        return [], [_gap(source, key, title, missing)]
+    from .trusted_business_sources import _decimal
+
+    amounts = frame["可用量"].map(_decimal)
+    if (amounts.isna().any() or frame["工序批次号"].fillna("").astype(str).str.strip().eq("").any()
+            or frame["状态"].ne("AVAILABLE").any()):
+        return [], [_gap(source, key, title, ["须使用批次号与可用量均可核验的AVAILABLE半成品批次"])]
+    candidates, unit_gaps = _quantity_candidates(
+        frame.assign(可用量=amounts, 数量单位=frame["单位"]),
+        source, request, key, title, "库存", "可用量", "工序批次号",
+        fact="semi_finished_inventory.available_quantity",
+        detail="按工序批次核对当前可用数量", role="quantity-read",
+        limitations=["当前快照，不代表历史期间库存；不同单位不相加"],
+    )
+    return candidates, [_gap(source, key, title, unit_gaps)] if unit_gaps else []
+
+
 def build(frame: pd.DataFrame, cols: dict[str, Any], request: Any, can_price: bool,
           source: str, dataset: Any = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Build only named metrics for the four trusted adapter datasets."""
+    """Build only named metrics for trusted adapter datasets."""
     prefix = str(source).split(" · ", 1)[0]
     if prefix == "customer-source-sales":
         return _customer_source(frame, source, request, can_price, dataset)
@@ -331,4 +355,6 @@ def build(frame: pd.DataFrame, cols: dict[str, Any], request: Any, can_price: bo
         return _shipment(frame, source, request, can_price, dataset)
     if prefix == "finished-goods-inventory":
         return _finished_goods(frame, source, request, can_price, dataset)
+    if prefix == "wip-inventory":
+        return _wip_inventory(frame, source, request)
     return [], []

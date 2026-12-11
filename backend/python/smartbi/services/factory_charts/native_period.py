@@ -89,7 +89,7 @@ STOCK_EVIDENCE_SOURCES = SNAPSHOT_SOURCES | {
 QUANTITY_CHART_PREFIXES = {
     "inventory": ("inventory.stock.materials@",),
     "finished-goods-inventory": ("finished-goods-inventory.finished_goods.inventory.current@",),
-    "wip-inventory": (),
+    "wip-inventory": ("wip-inventory.wip.inventory.current@",),
     "production": ("production.production.products@", "production.production.output@"),
 }
 

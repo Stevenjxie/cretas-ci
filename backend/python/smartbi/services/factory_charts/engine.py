@@ -71,7 +71,7 @@ _GUIDED_SPECIALIZED_PREFIXES = ('cost.dual', 'cost.distribution', 'cost.scatter'
                                  'production.fused', 'production.anomaly')
 _TRUSTED_SOURCE_PREFIXES = frozenset({
     'customer-source-sales', 'purchase-batch-lineage',
-    'finished-goods-shipment', 'finished-goods-inventory',
+    'finished-goods-shipment', 'finished-goods-inventory', 'wip-inventory',
     'commerce-joint',
 })
 _FAMILY_LABELS = {

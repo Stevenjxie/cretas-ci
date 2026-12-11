@@ -751,6 +751,35 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         assertThat(persisted.getOutputOwnership()).isEqualTo(InventoryOwnership.CUSTOMER_OWNED);
     }
 
+    @Test
+    void webEditWithEmptyLegacyOrderListPreservesPrimaryOrderAndOwnership() throws Exception {
+        String plan = tollPlan();
+        String order = planPrimaryOrder(plan);
+        assertThat(jdbc.update("update production_plans set source_order_ids = null where id = ?", plan))
+                .isEqualTo(1);
+
+        putPlan(plan, """
+                , "notes": "网页排产调整", "sourceType": "CUSTOMER_ORDER", "sourceOrderId": "%s",
+                  "sourceOrderIds": [], "sourceOrderItemId": null
+                """.formatted(order))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sourceOrderId").value(order))
+                .andExpect(jsonPath("$.data.sourceOrderIds").isEmpty());
+
+        ProductionPlan persisted = plans.findById(plan).orElseThrow();
+        assertThat(persisted.getPlannedDate()).isEqualTo(LocalDate.of(2026, 12, 16));
+        assertThat(persisted.getPlannedQuantity()).isEqualByComparingTo("150");
+        assertThat(persisted.getNotes()).isEqualTo("网页排产调整");
+        assertThat(persisted.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
+        assertThat(persisted.getSourceOrderId()).isEqualTo(order);
+        assertThat(persisted.getSourceOrderIds()).isNull();
+        assertThat(persisted.getSourceOrderItemId()).isNull();
+        assertThat(persisted.getCustomerId()).isEqualTo("C-1");
+        assertThat(persisted.getProcessingMode()).isEqualTo(SalesProcessingMode.TOLL_PROCESSING);
+        assertThat(persisted.getMaterialSupplyMode()).isEqualTo(MaterialSupplyMode.CUSTOMER_SUPPLIED);
+        assertThat(persisted.getOutputOwnership()).isEqualTo(InventoryOwnership.CUSTOMER_OWNED);
+    }
+
     private String tollOrder(String customer) {
         String order = contractOrder(customer);
         tx.executeWithoutResult(status -> {
