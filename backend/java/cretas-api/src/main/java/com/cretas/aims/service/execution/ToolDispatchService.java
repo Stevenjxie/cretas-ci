@@ -3219,11 +3219,8 @@ public class ToolDispatchService {
     static Object rowNarrowingConditions(Object conditions, Object subject, String userInput) {
         if (!(conditions instanceof Collection<?> items) || !(subject instanceof String said)) return conditions;
         String topic = LlmParameterGrounding.normalizeText(said);
-        String whole = userInput == null ? "" : LlmParameterGrounding.normalizeText(userInput);
-        if (topic.isEmpty() || !whole.contains(topic)) return conditions;
-        // 模型把整句原话当成「查什么」= 没有把条件分出去, 这个主题不可信: 任何条件都在整句里,
-        // 放过就会把「A线」之类真正的筛选条件当主题丢掉、查出全厂数据 (P0-3 失败即关不变)。
-        if (topic.equals(whole)) return conditions;
+        if (topic.isEmpty() || userInput == null
+                || !LlmParameterGrounding.normalizeText(userInput).contains(topic)) return conditions;
         List<Object> narrowing = new ArrayList<>();
         for (Object item : items) {
             if (item instanceof String condition) {
