@@ -15,7 +15,7 @@ from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
 from . import conversation
 from .planner_catalog import rule_selection
 
-_FIELDS = ("id", "familyId", "familyLabel", "domain", "sourceKey", "chartType", "unit", "priority")
+_CATALOG_ROW_FIELDS = ("id", "familyId", "familyLabel", "domain", "sourceKey", "chartType", "unit", "priority")
 _ROWS = (
     ("production.cost.unit@0785f07990fd", "production.cost.unit", "产品单位成本", "成本", "production", "bar_horizontal", "元/袋", "required"),
     ("production.production.heatmap@ca7e269056a4", "production.heatmap", "日期与维度产量", "生产", "production", "heatmap", "袋", "required"),
@@ -61,7 +61,7 @@ _ROWS = (
     ("wip-plan-flow.plan-flow:sankey@131ed734290d", "wip-plan-flow.plan-flow", "普通Web在制过账流", "生产", "wip-plan-flow", "sankey", "kg", "optional"),
     ("sales.sales.trend@647686d95893", "sales.trend", "销售金额趋势", "销售", "sales", "area", "元", "optional"),
 )
-CATALOG = [{**dict(zip(_FIELDS, row)), "metric": row[0].split("@")[0]} for row in _ROWS]
+CATALOG = [{**dict(zip(_CATALOG_ROW_FIELDS, row)), "metric": row[0].split("@")[0]} for row in _ROWS]
 BY_ID = {item["id"]: item for item in CATALOG}
 REVENUE_YOY = "2026年11月本厂的营业收入同比变化是多少？"
 # What production returned for REVENUE_YOY before the fix.
