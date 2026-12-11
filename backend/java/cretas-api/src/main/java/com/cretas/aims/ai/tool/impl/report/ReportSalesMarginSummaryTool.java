@@ -14,7 +14,7 @@ import java.time.format.DateTimeParseException;
 import java.util.*;
 
 /**
- * 本月销售额与毛利 (只读, 对应意图 REPORT_SALES_MARGIN_SUMMARY) —— 「本月销售额多少、毛利多少」。
+ * 销售订单明细的期间销售额与毛利，可限定明确的销售渠道 (只读，对应意图 REPORT_SALES_MARGIN_SUMMARY)。
  *
  * <p>口径 = {@link SkuGrossMarginTool} 的「实际销售毛利」(同一条 {@link OperatingReportGrossMarginQuery} SQL):
  * 销售额 = 折后未税收入 (有售价的明细); 毛利 = 已回填成本明细的收入 − 成本, 并给成本覆盖率;
@@ -49,23 +49,24 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
 
     @Override
     public String getDescription() {
-        return "按指定起止日期查询业务系统销售订单明细的期间销售额（折后未税）、销售成本、毛利金额（销售额减成本）、毛利率、成本覆盖率和产品柱图（只读，未指定期间时默认本月）。"
-                + "用于查询销售额，或用户明确要求销售订单明细口径的毛利；一般毛利或毛利率使用 report_shipped_gross_profit。数据粒度为销售订单明细，与发货和财务利润表各自独立。毛利只算已回填成本的明细，缺成本会明说；口径同 SKU 毛利率。"
-                + "本工具只有全厂合计：如果指定销售渠道、客户、产品或其他条件（如地区、业务员），必须把它填进对应参数，执行器会明确说明不支持，不会给出全厂数字。"
-                + "渠道、客户等维度的销售额和毛利系统暂不支持（发货毛利同样不能筛选）；按产品看毛利使用 report_sku_gross_margin。"
-                + "按订单明细、本月这类口径和时间说法不是筛选条件。";
+        return "查询业务系统销售订单明细的折后未税销售额、销售成本、毛利金额、毛利率和成本覆盖率。"
+                + "明确要查某个销售渠道的销售明细指标时选本工具，填写 channel 及完整起止日期或 period。渠道来自销售订单的显式渠道字段，与产品名、客户来源无关。"
+                + "要求渠道口径时填 channelRequested=true，渠道原值或期间不明确就省略该值，执行器会请用户补充。全厂汇总未指定期间时默认本月。"
+                + "按产品看毛利用 report_sku_gross_margin；一般全厂毛利或明确发货口径用 report_shipped_gross_profit；利润表和净利润用已过账利润表。"
+                + "毛利只算已回填成本的明细。用户指定的客户、产品或其他限制仍须传入相应参数，由执行器说明支持范围。";
     }
 
     @Override
     public Map<String, Object> getParametersSchema() {
-        // Optional extraction must stay on: it is what carries a spoken filter to the refusals in doExecute.
+        // Optional extraction preserves the requested channel, period and remaining filters.
         return ReportToolSchemas.withOptionalExtraction(Map.of(
                 "type", "object",
                 "properties", UnsupportedScopeFilters.withDeclared(Map.of(
                         "startDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的起始日期（含），yyyy-MM-dd"),
                         "endDate", Map.of("type", "string", "format", "date", "description", "所查销售期间的截止日期（含），yyyy-MM-dd"),
                         "period", Map.of("type", "string", "description", "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准"),
-                        "channel", Map.of("type", "string", "description", "用户指定的销售渠道原值。没有指定时省略")
+                        "channel", Map.of("type", "string", "description", "用户指定的单一实际销售渠道原值。与产品和客户来源是独立维度，未明确时省略"),
+                        "channelRequested", Map.of("type", "boolean", "description", "用户要求按销售渠道查询时为 true，渠道原值缺失时也填 true；全厂合计时省略")
                 ), SCOPE_FILTERS),
                 "required", List.of()));
     }
@@ -87,6 +88,23 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         String startText = blank(getString(params, "startDate"));
         String endText = blank(getString(params, "endDate"));
         String period = blank(getString(params, "period"));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("source", "sales_order_items");
+        data.put("grain", "sales_order_line");
+        boolean channelRequested = params.containsKey("channel") || Boolean.TRUE.equals(params.get("channelRequested"));
+        String channel = params.get("channel") instanceof String value
+                && UnsupportedScopeFilters.requested(params, List.of(UnsupportedScopeFilters.CHANNEL)) ? value.strip() : null;
+        // A customer / product / other filter is refused before any channel or period follow-up: asking for the
+        // period first would let the next turn answer without the filter (BI-ASK-Q28-R3-1211).
+        if (UnsupportedScopeFilters.requested(params, SCOPE_FILTERS)) {
+            return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("salesMargin.unsupportedDimensions"), data);
+        }
+        if (channelRequested && channel == null) {
+            return buildSimpleResult("请指定一个明确的销售渠道，才能汇总渠道销售明细。", data);
+        }
+        if (channel != null && ((startText == null) != (endText == null) || (startText == null && period == null))) {
+            return buildSimpleResult("请指定完整的销售期间（起止日期或相对周期），才能汇总渠道销售明细。", data);
+        }
         LocalDate start;
         LocalDate end;
         if (startText != null || endText != null) {
@@ -106,30 +124,25 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         boolean showAmounts = replyShowsAmounts(context, SkuGrossMarginTool.MARGIN_AMOUNT_KEYS);
         boolean showCoverage = replyShowsAmount(context, "costCoverage");
 
-        Map<String, Object> data = new LinkedHashMap<>();
         data.put("period", Map.of("startDate", start.toString(), "endDate", end.toString()));
-        data.put("source", "sales_order_items");
-        data.put("grain", "sales_order_line");
-        if (UnsupportedScopeFilters.requested(params, List.of(UnsupportedScopeFilters.CHANNEL))) {
-            return buildSimpleResult("当前业务系统销售明细查询无法按指定渠道汇总，无法计算该渠道的销售成本或毛利。", data);
+        if (channel != null) {
+            data.put("channel", channel);
         }
-        // Same rule for customer / product / any other condition (region, salesperson ...): this summary is
-        // whole-factory, so the filter is refused, never ignored.
-        if (UnsupportedScopeFilters.requested(params, SCOPE_FILTERS)) {
-            return buildSimpleResult(com.cretas.aims.i18n.ChatReadMessages.text("salesMargin.unsupportedDimensions"), data);
-        }
+        String heading = start + " 至 " + end + (channel == null ? "" : " 渠道「" + channel + "」");
         data.put("basis", "销售额 = 销售订单明细折后未税收入（有售价的明细）；毛利 = 已回填成本明细的收入 − 成本；与 SKU 毛利率「实际销售毛利」同口径");
-        boolean marginHidden = !replyShowsPriceSpec(context, SkuGrossMarginTool.MARGIN_RATE_SPEC) || !replyShowsAmount(context, "marginRate");
+        boolean priceView = replyShowsPriceSpec(context, SkuGrossMarginTool.MARGIN_RATE_SPEC);
+        boolean marginHidden = !priceView || !replyShowsAmount(context, "marginRate");
         // 「销售额是多少」也走本工具 (#1853): 看不到毛利的角色, 销售额只要「revenue」本身看得见就照给, 毛利 / 成本 / 覆盖率一个字不写
-        boolean salesOnly = marginHidden && replyShowsAmount(context, "revenue");
+        boolean salesOnly = marginHidden && (channel == null || priceView) && replyShowsAmount(context, "revenue");
         if (marginHidden && !salesOnly) {
             data.put("marginHidden", true);
-            return buildSimpleResult(start + " 至 " + end + " 的" + SkuGrossMarginTool.MARGIN_RATE_HIDDEN_MESSAGE, data);
+            return buildSimpleResult(heading + " 的" + SkuGrossMarginTool.MARGIN_RATE_HIDDEN_MESSAGE, data);
         }
 
         ProcessSecretLlmCostScope.Excluded secret = llmCostScope == null
                 ? ProcessSecretLlmCostScope.Excluded.NONE : llmCostScope.forCurrentCaller(factoryId);
-        Map<String, Object> payload = marginQuery.fetch(factoryId, start, end);
+        Map<String, Object> payload = channel == null ? marginQuery.fetch(factoryId, start, end)
+                : marginQuery.fetchForChannel(factoryId, start, end, channel);
         Map<String, Object> view = OperatingReportGrossMarginQuery.withoutProducts(
                 payload, secret.withheldProducts(), secret.protectedProductTypeIds(), false);
         Map<String, Object> summary = (Map<String, Object>) view.get("summary");
@@ -139,7 +152,11 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         int excludedProtected = ((Number) view.get("excludedProtectedProductCount")).intValue();
 
         if (rank.isEmpty()) {
-            return buildSimpleResult(start + " 至 " + end + " 没有可统计的销售记录"
+            if (channel != null && excludedProtected == 0) {
+                return buildSimpleResult(heading + "的销售明细无法核验（渠道维度未启用或没有匹配记录），"
+                        + "无法计算该渠道的销售额、成本或毛利。", data);
+            }
+            return buildSimpleResult(heading + " 没有可统计的销售记录"
                     + (excludedProtected > 0 ? "（" + ProcessSecretLlmCostScope.note(excludedProtected) + "）" : "")
                     + "，销售额和毛利无从计算。", data);
         }
@@ -157,7 +174,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
             data.put("marginHidden", true);
             data.put("revenue", money(revenue));
             StringBuilder only = new StringBuilder();
-            only.append(start).append(" 至 ").append(end).append(" 销售额 ¥").append(money(revenue)).append("（共 ")
+            only.append(heading).append(" 销售额 ¥").append(money(revenue)).append("（共 ")
                     .append(summary.get("productCount")).append(" 个产品）。毛利按当前账号的权限配置不显示。");
             if (excludedProtected > 0) {
                 only.append("\n").append(ProcessSecretLlmCostScope.note(excludedProtected));
@@ -165,7 +182,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
             return buildSimpleResult(only.toString(), data);
         }
         if (!showAmounts) {
-            return amountsHiddenResult(start, end, summary, margin, showCoverage ? coverage : null, excludedProtected, rank, data);
+            return amountsHiddenResult(heading, summary, margin, showCoverage ? coverage : null, excludedProtected, rank, data);
         }
         data.put("revenue", money(revenue));
         data.put("costedRevenue", money(costedRevenue));
@@ -192,7 +209,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         data.put("charts", List.of(chart(top)));
 
         StringBuilder sb = new StringBuilder();
-        sb.append(start).append(" 至 ").append(end).append(" 销售额 ¥").append(money(revenue)).append("（共 ")
+        sb.append(heading).append(" 销售额 ¥").append(money(revenue)).append("（共 ")
                 .append(summary.get("productCount")).append(" 个产品）。");
         if (cost == null || margin == null) {
             sb.append("\n没有已回填成本的销售明细，毛利和毛利率算不出，不估算。");
@@ -215,7 +232,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
      * 过了工具门、但金额按权限配置看不到: 与 SKU 毛利率给同样多 —— 毛利率、成本覆盖率、各产品毛利率照给,
      * 销售额 / 成本 / 毛利金额字段不放、文字里不写、金额图不出。
      */
-    private Map<String, Object> amountsHiddenResult(LocalDate start, LocalDate end, Map<String, Object> summary,
+    private Map<String, Object> amountsHiddenResult(String heading, Map<String, Object> summary,
                                                     BigDecimal margin, BigDecimal coverage, int excludedProtected,
                                                     List<Map<String, Object>> rank, Map<String, Object> data) {
         data.put("marginRate", margin);
@@ -235,7 +252,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         data.put("products", products);
 
         StringBuilder sb = new StringBuilder();
-        sb.append(start).append(" 至 ").append(end).append(" 共 ").append(summary.get("productCount")).append(" 个产品有销售。");
+        sb.append(heading).append(" 共 ").append(summary.get("productCount")).append(" 个产品有销售。");
         if (margin == null) {
             sb.append("\n没有已回填成本的销售明细，毛利率算不出，不估算。");
         } else {
