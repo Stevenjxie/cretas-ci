@@ -4,6 +4,7 @@ Rows have the SALES_SKU_SQL shape and pass through the production
 ``sales_sku_frame`` (real ``reconcile_sales_rows``); only the query is stubbed.
 """
 import json
+import time
 from decimal import Decimal
 
 import pytest
@@ -41,7 +42,8 @@ AMOUNT_TEXT = ('864.15', '123.45', '103.7', '10.37', '158.7')
 
 @pytest.fixture
 def sales_lines(monkeypatch, harness):
-    state = {'calls': [], 'rows': {factory: list(rows) for factory, rows in LINES.items()}, 'leak_price': False}
+    state = {'calls': [], 'rows': {factory: list(rows) for factory, rows in LINES.items()}, 'leak_price': False,
+             'inject_subtotal': False}
 
     async def load(factory, _request, can_price):
         state['calls'].append((factory, can_price))
@@ -52,8 +54,13 @@ def sales_lines(monkeypatch, harness):
         if not can_price and not state['leak_price']:
             # SALES_SKU_NO_PRICE_SQL never selects these columns.
             rows = [{key: value for key, value in row.items() if key not in PRICE_COLUMNS} for row in rows]
-        frame, gaps, currency = operational_sources.sales_sku_frame(rows, can_price)
-        return [Dataset(frame, 'sales-sku · 销售订单行 · 逐单对账', currency=currency)], [], gaps
+        frame, lines, gaps, currency = operational_sources.sales_sku_frame(rows, can_price)
+        if not can_price and state['inject_subtotal']:
+            # Not producible by the loader: proves the builder's own price gate.
+            frame['订单行小计'] = [Decimal(row[6]) for row in state['rows'][factory]]
+            currency = 'CNY'
+        return [Dataset(frame, 'sales-sku · 销售订单行 · 逐单对账', currency=currency,
+                        quantity_lines=lines)], [], gaps
 
     monkeypatch.setattr(operational_sources, 'load', load)
     return state
@@ -141,9 +148,10 @@ async def test_no_price_role_gets_the_same_quantities_and_no_amount(sales_lines,
     assert '元' not in text and not [value for value in AMOUNT_TEXT if value in text]
 
 
-@pytest.mark.parametrize('leak_price', [False, True])
-async def test_no_price_role_cannot_get_the_amount_chart(sales_lines, monkeypatch, leak_price):
+@pytest.mark.parametrize(('leak_price', 'inject_subtotal'), [(False, False), (True, False), (True, True)])
+async def test_no_price_role_cannot_get_the_amount_chart(sales_lines, monkeypatch, leak_price, inject_subtotal):
     sales_lines['leak_price'] = leak_price
+    sales_lines['inject_subtotal'] = inject_subtotal
     planner(monkeypatch, AMOUNT)
     result = await ask('各产品的月度销售金额变化', role='viewer')
     assert result['status'] == 'unavailable'
@@ -172,3 +180,28 @@ async def test_line_without_quantity_makes_quantity_not_calculable(sales_lines, 
     assert seen and not any(name.endswith(QUANTITY) for name in seen[0])
     assert result['status'] == 'unavailable'
     assert not (result['recommendations'] or result['facts'])
+
+
+async def test_all_orders_unreconciled_still_answers_quantity_and_names_the_amount_gap(sales_lines, monkeypatch):
+    sales_lines['rows']['F006'] = [(day, pid, name, unit, qty, price, '999999.99')
+                                   for day, pid, name, unit, qty, price, _ in LINES['F006']]
+    seen = planner(monkeypatch, QUANTITY)
+    result = await ask('各产品的月度销售量变化')
+    assert seen and not any(family.endswith(AMOUNT) for family in seen[0])
+    assert series_of(quantity_charts(result)['kg']) == (['2026-09', '2026-10', '2026-11'], KG_QUANTITY)
+    assert '所选期间没有来源记录' not in json.dumps(result, ensure_ascii=False)
+
+
+def test_quantity_lines_stay_off_frame_attrs_and_filters_stay_fast():
+    rows = [{'订单行ID': f'L{i}', '订单ID': f'O{i}', '日期': '2026-09-03', '产品ID': f'P{i % 7}', '产品': '酱牛肉',
+             '单位': 'kg', '数量': Decimal(1), '单价': Decimal(2), '折扣率': Decimal(0), '报价含税单价': Decimal(2),
+             '订单总额': Decimal('2.00')} for i in range(10000)]
+    frame, lines, gaps, _currency = operational_sources.sales_sku_frame(rows, True)
+    assert len(frame) == len(lines) == 10000 and not gaps
+    # pandas deep-copies attrs on every operation; rows there cost ~330 ms per filter.
+    assert frame.attrs == {} and lines.attrs == {}
+    mask = frame['产品ID'] == 'P3'
+    started = time.perf_counter()
+    for _ in range(20):
+        frame[mask]
+    assert time.perf_counter() - started < 1.0

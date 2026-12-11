@@ -73,16 +73,15 @@ def _attributed(frame: pd.DataFrame, request: Any):
     return identity, _text(frame['产品']), dates.dt.strftime('%Y-%m'), keep
 
 
-def sales_product_month(frame: pd.DataFrame, request: Any, source: str, can_price: bool
+def sales_product_month(frame: pd.DataFrame, request: Any, source: str, can_price: bool,
+                        quantity_lines: pd.DataFrame | None = None
                         ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Product × month order quantity from every order line, plus reconciled amounts when priced.
 
-    The priced sales-sku frame holds reconciled orders only; its quantity lines
-    travel separately so both price tiers count the same orders.
+    The priced sales-sku frame holds reconciled orders only; ``quantity_lines``
+    (``Dataset.quantity_lines``) holds every order line so both price tiers count the same orders.
     """
     from .engine import _analysis_metadata
-    from .operational_sources import SALES_QUANTITY_LINES
-
     if not _applies(request):
         return [], []
 
@@ -90,8 +89,7 @@ def sales_product_month(frame: pd.DataFrame, request: Any, source: str, can_pric
         return {'id': key, 'title': title, 'missing': [reason]}
 
     quantity_title, amount_title = '各产品月度销售订单数量趋势', '各产品月度销售金额趋势'
-    raw_lines = frame.attrs.get(SALES_QUANTITY_LINES)
-    lines = frame if raw_lines is None else pd.DataFrame(raw_lines, columns=_QUANTITY_COLUMNS)
+    lines = frame if quantity_lines is None else quantity_lines
     if lines.empty:
         return [], []
     if any(column not in lines for column in _QUANTITY_COLUMNS):
