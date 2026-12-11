@@ -303,9 +303,10 @@ it.each([true, false])('stops automatic upload analysis only for a KB clarificat
   const outcome = cannotConfirm ? { kbOutcome: 'cannot_confirm' } : {};
   vi.mocked(executeIntent).mockResolvedValueOnce({
     status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null, intentName: null,
-    message: cannotConfirm ? `${notice}，以下是可能相关的功能：\n您是要「查询当前库存」吗？` : '请补充要查询的内容。',
+    // B643: 服务端在知识库无依据时不再附业务候选 (桩跟着线上形状走); 没认出的普通澄清仍带候选并续接。
+    message: cannotConfirm ? `${notice}，无法确认。请核对名称或编号后重新提问，或查阅官方原文。` : '请补充要查询的内容。',
     formattedText: '',
-    suggestedActions: [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
+    suggestedActions: cannotConfirm ? [] : [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
     ...outcome,
   });
   const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
@@ -320,7 +321,9 @@ it.each([true, false])('stops automatic upload analysis only for a KB clarificat
     if (cannotConfirm) {
       expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
       expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text()).toContain(notice);
-      expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('查询当前库存');
+      // 原断言钉的是「无依据仍出候选按钮」这个字面; 性质是终态说明、不续接、不出无关候选。
+      // 带候选时按钮照常渲染的对照在 AIQuery.unrecognizedKbStop.spec.ts (候选无关 / 合法澄清)。
+      expect(wrapper.find('[data-testid="suggested-action-0"]').exists()).toBe(false);
     } else {
       expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
       expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toMatchObject({ autoSelectUpload: true });
