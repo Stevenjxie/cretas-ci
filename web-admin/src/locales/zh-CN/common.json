@@ -2652,6 +2652,7 @@
   "common.financePage.typePayable": "应付分析",
   "common.financePage.typeBudget": "预算分析",
   "common.financePage.profitSourceNote": "收入和成本数据都齐了才能算出利润",
+  "common.financePage.unavailableWithNote": "{reason}；{note}",
   "common.financePage.noData": "暂无数据",
   "common.financePage.dataQualityTitle": "数据质量提示",
   "common.financePage.noPermission": "您没有查看价格/财务数据的权限",

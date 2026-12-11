@@ -1,0 +1,158 @@
+"""BI-IT-BACKEND-1212: finance profit metric descriptions follow the request Accept-Language.
+
+Real entry point: GET /api/mobile/{factory}/smart-bi/analysis/finance?analysisType=profit through the
+router with the real JWT dependency. zh-CN stays the original text; it-IT / en-US carry no Chinese.
+"""
+from __future__ import annotations
+
+import os
+from datetime import date
+from decimal import Decimal
+from time import time
+
+import jwt
+import pytest
+
+os.environ.setdefault("JWT_SECRET", "finance-report-consistency-test-secret")
+
+from smartbi_compat import finance_locale  # noqa: E402
+from smartbi_compat.api import analysis_finance as mod  # noqa: E402
+from smartbi_compat.auth import JWT_ALGORITHM  # noqa: E402
+
+pytestmark = [pytest.mark.api_endpoint("analysis_finance")]
+
+JWT_SECRET = "finance-report-consistency-test-secret"
+_PATH = (
+    "/api/mobile/F006/smart-bi/analysis/finance"
+    "?startDate=2026-10-01&endDate=2026-11-30&analysisType=profit"
+)
+_HAN = "[㐀-鿿]"
+
+_ZH = {
+    "GROSS_PROFIT": "销售收入减去销售成本",
+    "GROSS_MARGIN": "毛利额占销售收入的比例",
+    "NET_PROFIT": "毛利减去各项费用后的利润",
+    "NET_MARGIN": "净利润占销售收入的比例",
+    "ROI": "毛利额与成本的比率",
+}
+
+
+@pytest.fixture(autouse=True)
+def _jwt_env(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _factory_tenant_lookup(monkeypatch):
+    class _Acquire:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class _Pool:
+        def acquire(self):
+            return _Acquire()
+
+    async def factory_pool():
+        return _Pool()
+
+    async def factory_type(*_args, **_kwargs):
+        from smartbi_compat.tenant import TenantType
+        return TenantType.FACTORY
+
+    monkeypatch.setattr("smartbi.config.get_cretas_pool", factory_pool)
+    monkeypatch.setattr(mod, "get_tenant_type", factory_type)
+
+
+@pytest.fixture(autouse=True)
+def _priced_caller(monkeypatch):
+    """This suite asserts the wording a caller WITH price access sees (no Java permission service here)."""
+    from smartbi.services import dashboard_price_projection
+
+    async def visible(_request):
+        return True
+
+    monkeypatch.setattr(dashboard_price_projection, "amounts_visible", visible)
+
+
+@pytest.fixture
+def client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    app.include_router(mod.router)
+    return TestClient(app)
+
+
+def _token() -> str:
+    payload = {"userId": 1, "username": "f006_admin", "role": "factory_super_admin",
+               "factoryId": "F006", "exp": int(time()) + 3600}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def _patch_seams(monkeypatch, sales_rows):
+    async def fake_finance(_fid, _record_type, _s, _e):
+        return []
+
+    async def fake_sales(_fid, _s, _e):
+        return sales_rows
+
+    monkeypatch.setattr("smartbi_compat.api.analysis_finance._query_finance_data", fake_finance)
+    monkeypatch.setattr("smartbi_compat.api.analysis_finance._query_finance_sales_fallback", fake_sales)
+
+
+def _descriptions(client, accept_language):
+    headers = {"Authorization": f"Bearer {_token()}"}
+    if accept_language is not None:
+        headers["Accept-Language"] = accept_language
+    resp = client.get(_PATH, headers=headers)
+    assert resp.status_code == 200, resp.text[:300]
+    return {m["metricCode"]: m["description"] for m in resp.json()["data"]["metrics"]}
+
+
+def _rows():
+    return [
+        {"amount": Decimal("10000"), "cost": Decimal("7000"), "order_date": date(2026, 10, 20)},
+        {"amount": Decimal("5000"), "cost": Decimal("3000"), "order_date": date(2026, 11, 3)},
+    ]
+
+
+def test_profit_metric_descriptions_follow_accept_language(client, monkeypatch):
+    import re
+    _patch_seams(monkeypatch, _rows())
+
+    zh = _descriptions(client, "zh-CN")
+    assert {k: zh[k] for k in _ZH} == _ZH
+    # no header keeps the original Chinese (factory default)
+    assert _descriptions(client, None)["NET_PROFIT"] == _ZH["NET_PROFIT"]
+
+    it = _descriptions(client, "it-IT")
+    assert it["NET_PROFIT"] == "Utile dopo la detrazione delle spese dal margine lordo"
+    en = _descriptions(client, "en-US,en;q=0.9")
+    assert en["NET_PROFIT"] == "Profit after expenses are deducted from gross profit"
+    for table in (it, en):
+        for code in _ZH:
+            assert not re.search(_HAN, table[code]), (code, table[code])
+
+
+def test_missing_data_description_is_localised(client, monkeypatch):
+    import re
+    _patch_seams(monkeypatch, [
+        {"amount": Decimal("1000"), "cost": None, "order_date": date(2026, 10, 20)},
+    ])
+    zh = _descriptions(client, "zh-CN")
+    assert zh["GROSS_PROFIT"] == "所选期间缺少收入或成本数据，无法计算"
+    it = _descriptions(client, "it-IT")
+    assert it["GROSS_PROFIT"] == finance_locale.say("MISSING", "it-IT")
+    assert not re.search(_HAN, it["GROSS_PROFIT"])
+
+
+def test_catalogs_cover_the_same_keys():
+    zh_keys = set(finance_locale._TEXTS["zh-CN"])
+    for code in finance_locale._TEXTS:
+        assert set(finance_locale._TEXTS[code]) == zh_keys
+    from common.locale import LOCALES
+    assert set(finance_locale._TEXTS) == set(LOCALES)
