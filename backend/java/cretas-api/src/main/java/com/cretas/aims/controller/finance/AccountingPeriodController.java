@@ -196,6 +196,50 @@ public class AccountingPeriodController {
             @PathVariable String factoryId,
             @PathVariable String periodId,
             HttpServletRequest request) {
+        requireFactorySuperAdmin(factoryId, request);
+        InventoryLedgerSnapshotService.RepairResult result =
+                inventoryLedgerSnapshotService.repairMissingInventorySnapshots(factoryId, periodId);
+        return ResponseEntity.ok(ApiResponse.success("库存期末快照修复完成", result));
+    }
+
+    /**
+     * Regenerate the PERIOD_CLOSE inventory snapshots of an already CLOSED period from the
+     * strict ledger. Unlike {@code repair-missing-inventory-snapshots}, existing rows are
+     * replaced: the period's live rows are soft-deleted and a fresh set is inserted in one
+     * transaction, with an audit row in {@code operation_logs}. Period status, vouchers and
+     * batches are not written.
+     *
+     * <p>Same gate as repair: {@code finance:read_write}, and only the authenticated
+     * {@code factory_super_admin} of the path factory. The period must belong to that factory.
+     *
+     * <p><b>No chaining.</b> Only this period is rewritten; regenerating June does not change
+     * July. Run the months in ascending order. A later month whose opening no longer equals
+     * the regenerated closing is corrected by regenerating that later month.
+     *
+     * <p>Opening balance: the previous month's live snapshots when they exist; otherwise the
+     * ledger's own no-snapshot opening. The branch taken is returned as {@code openingSource}.
+     * A second call leaves the same live quantities and returns {@code changedRows = 0}.
+     */
+    @PostMapping("/{periodId}/regenerate-inventory-snapshots")
+    @RequirePermission("finance:read_write")
+    public ResponseEntity<ApiResponse<InventoryLedgerSnapshotService.RegenerateResult>>
+    regenerateInventorySnapshots(
+            @PathVariable String factoryId,
+            @PathVariable String periodId,
+            HttpServletRequest request) {
+        long operatorUserId = requireFactorySuperAdmin(factoryId, request);
+        InventoryLedgerSnapshotService.RegenerateResult result =
+                inventoryLedgerSnapshotService.regenerateInventorySnapshots(factoryId, periodId, operatorUserId);
+        return ResponseEntity.ok(ApiResponse.success("库存期末快照重算完成", result));
+    }
+
+    /**
+     * Shared gate of the snapshot repair/regenerate endpoints: a trusted authentication
+     * context whose factory equals the path factory and whose role is factory_super_admin.
+     *
+     * @return the authenticated user id
+     */
+    private static long requireFactorySuperAdmin(String factoryId, HttpServletRequest request) {
         String authenticatedFactory = attribute(request, "factoryId");
         String authenticatedUser = attribute(request, "userId");
         String authenticatedRole = attribute(request, "role");
@@ -207,15 +251,14 @@ public class AccountingPeriodController {
             throw new BusinessException(403, "Only the authenticated factory super admin may repair snapshots");
         }
         try {
-            if (Long.parseLong(authenticatedUser) <= 0) {
+            long userId = Long.parseLong(authenticatedUser);
+            if (userId <= 0) {
                 throw new NumberFormatException("userId must be positive");
             }
+            return userId;
         } catch (NumberFormatException ex) {
             throw new BusinessException(403, "Authenticated identity is invalid");
         }
-        InventoryLedgerSnapshotService.RepairResult result =
-                inventoryLedgerSnapshotService.repairMissingInventorySnapshots(factoryId, periodId);
-        return ResponseEntity.ok(ApiResponse.success("库存期末快照修复完成", result));
     }
 
     private static String attribute(HttpServletRequest request, String name) {

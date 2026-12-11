@@ -231,3 +231,5 @@ PurchaseRequisitionResubmitConcurrencyPostgresContractTest
 PlanCopyUpdateSalesOrderLockPostgresContractTest
 WarehouseDocumentQueryPostgresContractTest
 WarehouseInventoryLedgerPostgresContractTest
+# LSMDEMO-SNAPREGEN-CODE-1211: regenerate CLOSED-period inventory snapshots (soft-delete + insert, tenant/period untouched).
+InventoryLedgerSnapshotRegeneratePostgresContractTest

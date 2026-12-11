@@ -698,13 +698,15 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 throw new IllegalStateException("Strict inventory ledger read requires a period-close opening snapshot for material "
                         + materialTypeId);
             }
+            // STRICT_NO_SNAPSHOT_OPENING 与 NORMAL 走同一条无快照期初 (下面这两行), 不另立公式;
+            // 它只在这一处与 STRICT_REPAIR 不同, 其余来源读取同样失败即抛。
             // 从当前旧批次实物余额倒推期初，撤回起点之后已过账的领用、调出、抽样和调整。
             // 查询期结束后的扣减也在当前余额里，撤回后只重放查询期内的流水。
             assertLegacyTransfersReconstructable(factoryId, materialTypeId, start);
             return new OpeningBalance(aggregateBatchQtyBefore(factoryId, materialTypeId, start, null), null);
         }
 
-        if (readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR
+        if (readMode.isStrict()
                 && openingSnap.getClosingQty() == null) {
             throw new IllegalStateException("Strict inventory ledger read requires a non-null opening quantity for material "
                     + materialTypeId);
@@ -712,7 +714,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
         LocalDate periodEnd = resolveSnapshotPeriodEnd(openingSnap);
         if (periodEnd == null) {
-            if (readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
+            if (readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read cannot resolve the accounting period for opening snapshot "
                         + openingSnap.getId());
             }
@@ -1059,7 +1061,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .getResultList();
             return result.isEmpty() ? ZERO : toBD(result.get(0));
         } catch (Exception e) {
-            if (warehouseId != null || readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
+            if (warehouseId != null || readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read failed for production consumption", e);
             }
             log.debug("[InventoryLedger] MaterialConsumption query failed (entity may not exist): {}", e.getMessage());
@@ -1263,7 +1265,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            if (warehouseId != null || readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
+            if (warehouseId != null || readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read failed for transfer quantity", e);
             }
             throw new BusinessException(409, "调拨流水读取失败，台账结果不完整，请核对流水后重试", e)
@@ -1358,7 +1360,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .getResultList();
             return result.isEmpty() ? ZERO : toBD(result.get(0)).setScale(QTY_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
+            if (warehouseId != null || readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read failed for stocktake profit quantity", e);
             }
             log.debug("[InventoryLedger] Stocktake profit qty query failed: {}", e.getMessage());
@@ -1394,7 +1396,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .getResultList();
             return result.isEmpty() ? ZERO : toBD(result.get(0)).abs().setScale(QTY_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
+            if (warehouseId != null || readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read failed for stocktake loss quantity", e);
             }
             log.debug("[InventoryLedger] Stocktake loss qty query failed: {}", e.getMessage());
@@ -1429,7 +1431,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             Object val = result.isEmpty() ? null : result.get(0);
             return val == null ? null : toBD(val).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
+            if (warehouseId != null || readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read failed for stocktake profit amount", e);
             }
             log.debug("[InventoryLedger] Stocktake profit amount query failed: {}", e.getMessage());
@@ -1465,7 +1467,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             // ABS() 已在 SQL 层逐行取绝对值; Java 侧 .abs() 作双重防御 (理论上 unitPrice 若为负会破坏此不变式)
             return val == null ? null : toBD(val).abs().setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
+            if (warehouseId != null || readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read failed for stocktake loss amount", e);
             }
             log.debug("[InventoryLedger] Stocktake loss amount query failed: {}", e.getMessage());

@@ -1,11 +1,14 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.audit.inventory.InventoryAuditIdentity;
 import com.cretas.aims.entity.RawMaterialType;
+import com.cretas.aims.entity.datacenter.OperationLog;
 import com.cretas.aims.entity.enums.SnapshotType;
 import com.cretas.aims.entity.finance.AccountingPeriod;
 import com.cretas.aims.entity.inventory.InventoryLedgerSnapshot;
 import com.cretas.aims.repository.finance.AccountingPeriodRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
+import com.cretas.aims.repository.datacenter.OperationLogRepository;
 import com.cretas.aims.repository.inventory.InventoryLedgerSnapshotRepository;
 import com.cretas.aims.service.inventory.InventoryLedgerService;
 import com.cretas.aims.service.inventory.InventoryLedgerSnapshotService;
@@ -14,11 +17,13 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,6 +49,13 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
     private final InventoryLedgerService ledgerService;
     private final EntityManager entityManager;
 
+    static final String REGENERATE_AUDIT_MODULE = "FINANCE";
+    static final String REGENERATE_AUDIT_ACTION = "REGENERATE_INVENTORY_SNAPSHOTS";
+
+    /** 字段注入: 保持既有 5 参构造器不变 (手工构造的契约测试在用)。重算没有它就拒绝执行, 不会无痕写入。 */
+    @Autowired
+    private OperationLogRepository operationLogRepository;
+
     @Override
     @Transactional
     public void createForPeriod(String factoryId, String accountingPeriodId) {
@@ -64,24 +76,8 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
     @Override
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public RepairResult repairMissingInventorySnapshots(String factoryId, String accountingPeriodId) {
-        AccountingPeriod period = accountingPeriodRepo.findById(accountingPeriodId)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "AccountingPeriod not found: " + accountingPeriodId));
-        assertFactory(period, factoryId, accountingPeriodId);
-
-        // The repository lookup above only validates the request. Clear it
-        // before the pessimistic refresh so the lock is acquired against a
-        // fresh row inside the coherent REPEATABLE_READ repair snapshot.
-        entityManager.clear();
-        AccountingPeriod lockedPeriod = entityManager.find(
-                AccountingPeriod.class, accountingPeriodId, LockModeType.PESSIMISTIC_WRITE);
-        if (lockedPeriod == null) {
-            throw new IllegalArgumentException("AccountingPeriod not found: " + accountingPeriodId);
-        }
-        assertFactory(lockedPeriod, factoryId, accountingPeriodId);
-        if (lockedPeriod.getStatus() != AccountingPeriod.Status.CLOSED) {
-            throw new IllegalStateException("Inventory snapshot repair requires a CLOSED accounting period");
-        }
+        AccountingPeriod lockedPeriod = lockClosedPeriod(factoryId, accountingPeriodId,
+                "Inventory snapshot repair requires a CLOSED accounting period");
 
         List<InventoryLedgerSnapshot> existing = snapshotRepo
                 .findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
@@ -107,6 +103,186 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         }
         return new RepairResult(factoryId, accountingPeriodId, created.createdCount(), 0,
                 created.materialTypeIds());
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public RegenerateResult regenerateInventorySnapshots(String factoryId, String accountingPeriodId,
+                                                         Long operatorUserId) {
+        if (operatorUserId == null || operatorUserId <= 0) {
+            throw new IllegalArgumentException("Inventory snapshot regeneration requires an authenticated operator");
+        }
+        if (operationLogRepository == null) {
+            throw new IllegalStateException("Inventory snapshot regeneration requires the operation audit log");
+        }
+        AccountingPeriod lockedPeriod = lockClosedPeriod(factoryId, accountingPeriodId,
+                "Inventory snapshot regeneration requires a CLOSED accounting period");
+        String month = String.format("%04d-%02d", lockedPeriod.getYear(), lockedPeriod.getMonth());
+
+        List<InventoryLedgerSnapshot> existing = snapshotRepo
+                .findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
+                        factoryId, accountingPeriodId, SnapshotType.PERIOD_CLOSE);
+        Map<String, BigDecimal> oldClosingByMaterial = new LinkedHashMap<>();
+        for (InventoryLedgerSnapshot snapshot : existing) {
+            if (!factoryId.equals(snapshot.getFactoryId())
+                    || !accountingPeriodId.equals(snapshot.getAccountingPeriodId())
+                    || snapshot.getSnapshotType() != SnapshotType.PERIOD_CLOSE
+                    || snapshot.getMaterialTypeId() == null || snapshot.getMaterialTypeId().isBlank()
+                    || snapshot.getClosingQty() == null) {
+                throw new IllegalStateException(
+                        "Existing inventory snapshots contain an incomplete or cross-scope row");
+            }
+            if (oldClosingByMaterial.putIfAbsent(snapshot.getMaterialTypeId(), snapshot.getClosingQty()) != null) {
+                throw new IllegalStateException("Existing inventory snapshots contain duplicate material rows");
+            }
+        }
+
+        // Opening: the previous month's live snapshots when they exist (validated exactly as
+        // repair does); otherwise the ledger's own no-snapshot opening. No third formula.
+        AccountingPeriod previousPeriod = requirePreviousClosedPeriod(factoryId, lockedPeriod);
+        List<InventoryLedgerSnapshot> previousSnapshots = snapshotRepo
+                .findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
+                        factoryId, previousPeriod.getId(), SnapshotType.PERIOD_CLOSE);
+        String openingSource;
+        List<InventoryLedgerLineDTO> ledgerLines;
+        if (!previousSnapshots.isEmpty()) {
+            PreviousSnapshotState previous = validatePreviousSnapshotState(factoryId, previousSnapshots);
+            ledgerLines = validateLedgerOpeningBalances(factoryId, lockedPeriod, previous);
+            openingSource = OPENING_PREVIOUS_PERIOD_SNAPSHOT;
+        } else {
+            ledgerLines = readLedgerWithNoSnapshotOpening(factoryId, lockedPeriod);
+            openingSource = OPENING_LEDGER_NO_SNAPSHOT;
+        }
+
+        Map<String, BigDecimal> newClosingByMaterial = new LinkedHashMap<>();
+        for (InventoryLedgerLineDTO line : ledgerLines) {
+            if (newClosingByMaterial.putIfAbsent(line.getMaterialTypeId(), line.getClosingQty()) != null) {
+                throw new IllegalStateException("Validated inventory ledger contains duplicate material rows");
+            }
+        }
+        java.util.Set<String> allMaterials = new java.util.LinkedHashSet<>(oldClosingByMaterial.keySet());
+        allMaterials.addAll(newClosingByMaterial.keySet());
+        int changedRows = 0;
+        for (String materialTypeId : allMaterials) {
+            BigDecimal before = oldClosingByMaterial.get(materialTypeId);
+            BigDecimal after = newClosingByMaterial.get(materialTypeId);
+            if (before == null || after == null || before.compareTo(after) != 0) {
+                changedRows++;
+            }
+        }
+
+        // Write: retire this factory's live rows of the period, then insert the fresh set.
+        // The modifying query clears the persistence context, so nothing read above is reused below
+        // except plain values.
+        int softDeleted = snapshotRepo.softDeleteLiveByFactoryAndPeriod(
+                factoryId, accountingPeriodId, SnapshotType.PERIOD_CLOSE, LocalDateTime.now());
+        if (softDeleted != existing.size()) {
+            throw new IllegalStateException("Inventory snapshot regeneration retired " + softDeleted
+                    + " rows but read " + existing.size() + " live rows");
+        }
+        int inserted = 0;
+        for (InventoryLedgerLineDTO line : ledgerLines) {
+            InventoryLedgerSnapshot snap = new InventoryLedgerSnapshot();
+            snap.setId(UUID.randomUUID().toString());
+            snap.setFactoryId(factoryId);
+            snap.setAccountingPeriodId(accountingPeriodId);
+            snap.setMaterialTypeId(line.getMaterialTypeId());
+            snap.setSnapshotType(SnapshotType.PERIOD_CLOSE);
+            copyClosing(snap, line);
+            snapshotRepo.save(snap);
+            inserted++;
+        }
+        // Surface a live-key collision here, inside the transaction that also holds the audit row.
+        snapshotRepo.flush();
+
+        Map<String, Object> auditBefore = new LinkedHashMap<>();
+        auditBefore.put("liveSnapshotRows", softDeleted);
+        Map<String, Object> auditAfter = new LinkedHashMap<>();
+        auditAfter.put("liveSnapshotRows", inserted);
+        auditAfter.put("changedClosingQtyRows", changedRows);
+        auditAfter.put("openingSource", openingSource);
+        auditAfter.put("month", month);
+        Map<String, Object> rowsDiff = new LinkedHashMap<>();
+        rowsDiff.put("field", "liveSnapshotRows");
+        rowsDiff.put("from", softDeleted);
+        rowsDiff.put("to", inserted);
+        Map<String, Object> changedDiff = new LinkedHashMap<>();
+        changedDiff.put("field", "changedClosingQtyRows");
+        changedDiff.put("from", 0);
+        changedDiff.put("to", changedRows);
+        // Same transaction: if the audit row cannot be written, the snapshot rewrite rolls back with it.
+        operationLogRepository.save(OperationLog.builder()
+                .factoryId(factoryId)
+                .userId(operatorUserId)
+                .module(REGENERATE_AUDIT_MODULE)
+                .action(REGENERATE_AUDIT_ACTION)
+                .entityType("AccountingPeriod")
+                .entityId(InventoryAuditIdentity.indexId(accountingPeriodId))
+                .oldValue(auditBefore)
+                .newValue(auditAfter)
+                .diff(List.of(rowsDiff, changedDiff))
+                .summary("重算会计期 " + month + " 库存期末快照: 软删 " + softDeleted + " 行, 写入 " + inserted
+                        + " 行, 期末数量变化 " + changedRows + " 行, 期初来源 " + openingSource)
+                .success(Boolean.TRUE)
+                .build());
+
+        log.info("[SP11] regenerateInventorySnapshots: factoryId={} accountingPeriodId={} month={} softDeleted={} "
+                        + "inserted={} changedRows={} openingSource={} operator={}",
+                factoryId, accountingPeriodId, month, softDeleted, inserted, changedRows, openingSource,
+                operatorUserId);
+        return new RegenerateResult(accountingPeriodId, month, softDeleted, inserted, changedRows, openingSource);
+    }
+
+    /**
+     * Ledger read for a target period whose previous period has no live snapshots.
+     * Refuses a mixed state (an older period still has live snapshots) so the result is
+     * the no-snapshot opening for every material, never a roll-forward across the gap.
+     */
+    private List<InventoryLedgerLineDTO> readLedgerWithNoSnapshotOpening(
+            String factoryId, AccountingPeriod targetPeriod) {
+        Map<MaterialKey, RawMaterialType> catalog = catalogByKey(factoryId);
+        int targetYearMonth = targetPeriod.getYear() * 100 + targetPeriod.getMonth();
+        for (MaterialKey key : catalog.keySet()) {
+            if (!snapshotRepo.findLatestBeforePeriod(factoryId, key.materialTypeId(),
+                    SnapshotType.PERIOD_CLOSE, targetYearMonth).isEmpty()) {
+                throw new IllegalStateException("An earlier period still has live inventory snapshots while the "
+                        + "previous period has none; regenerate the periods in ascending order");
+            }
+        }
+        LedgerRead read = readAndIndexLedger(factoryId, targetPeriod,
+                InventoryLedgerService.LedgerReadMode.STRICT_NO_SNAPSHOT_OPENING);
+        if (!read.byMaterial().keySet().equals(catalog.keySet())) {
+            throw new IllegalStateException(
+                    "Inventory ledger material rows do not match the factory material catalog");
+        }
+        return read.lines();
+    }
+
+    /**
+     * Request validation plus the accounting-period row lock shared by repair and regenerate.
+     * The period must belong to {@code factoryId} and be CLOSED; it is never modified.
+     */
+    private AccountingPeriod lockClosedPeriod(String factoryId, String accountingPeriodId,
+                                              String notClosedMessage) {
+        AccountingPeriod period = accountingPeriodRepo.findById(accountingPeriodId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "AccountingPeriod not found: " + accountingPeriodId));
+        assertFactory(period, factoryId, accountingPeriodId);
+
+        // The repository lookup above only validates the request. Clear it
+        // before the pessimistic refresh so the lock is acquired against a
+        // fresh row inside the coherent REPEATABLE_READ repair snapshot.
+        entityManager.clear();
+        AccountingPeriod lockedPeriod = entityManager.find(
+                AccountingPeriod.class, accountingPeriodId, LockModeType.PESSIMISTIC_WRITE);
+        if (lockedPeriod == null) {
+            throw new IllegalArgumentException("AccountingPeriod not found: " + accountingPeriodId);
+        }
+        assertFactory(lockedPeriod, factoryId, accountingPeriodId);
+        if (lockedPeriod.getStatus() != AccountingPeriod.Status.CLOSED) {
+            throw new IllegalStateException(notClosedMessage);
+        }
+        return lockedPeriod;
     }
 
     private void validateExistingTargetSnapshots(
@@ -164,6 +340,14 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
 
     private PreviousSnapshotState validatePreviousPeriodAndSnapshotState(
             String factoryId, AccountingPeriod targetPeriod) {
+        AccountingPeriod previousPeriod = requirePreviousClosedPeriod(factoryId, targetPeriod);
+        List<InventoryLedgerSnapshot> snapshots = snapshotRepo
+                .findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
+                        factoryId, previousPeriod.getId(), SnapshotType.PERIOD_CLOSE);
+        return validatePreviousSnapshotState(factoryId, snapshots);
+    }
+
+    private AccountingPeriod requirePreviousClosedPeriod(String factoryId, AccountingPeriod targetPeriod) {
         YearMonth target = YearMonth.of(targetPeriod.getYear(), targetPeriod.getMonth());
         YearMonth previousMonth = target.minusMonths(1);
         AccountingPeriod previousPeriod = accountingPeriodRepo
@@ -176,10 +360,11 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
             throw new IllegalStateException(
                     "Previous accounting period must be CLOSED before inventory snapshot repair");
         }
+        return previousPeriod;
+    }
 
-        List<InventoryLedgerSnapshot> snapshots = snapshotRepo
-                .findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
-                        factoryId, previousPeriod.getId(), SnapshotType.PERIOD_CLOSE);
+    private PreviousSnapshotState validatePreviousSnapshotState(
+            String factoryId, List<InventoryLedgerSnapshot> snapshots) {
         Map<MaterialKey, BigDecimal> closingQtyByMaterial = new LinkedHashMap<>();
         for (InventoryLedgerSnapshot snapshot : snapshots) {
             String materialTypeId = snapshot.getMaterialTypeId();
@@ -196,6 +381,15 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
             }
         }
 
+        Map<MaterialKey, RawMaterialType> materialTypesByKey = catalogByKey(factoryId);
+        if (!closingQtyByMaterial.keySet().equals(materialTypesByKey.keySet())) {
+            throw new IllegalStateException(
+                    "Previous inventory snapshots do not match the factory material catalog");
+        }
+        return new PreviousSnapshotState(closingQtyByMaterial);
+    }
+
+    private Map<MaterialKey, RawMaterialType> catalogByKey(String factoryId) {
         Map<MaterialKey, RawMaterialType> materialTypesByKey = new LinkedHashMap<>();
         for (RawMaterialType materialType : materialTypeRepo.findByFactoryId(factoryId)) {
             String materialTypeId = materialType.getId();
@@ -209,19 +403,34 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                 throw new IllegalStateException("Factory material catalog contains duplicate material rows");
             }
         }
-        if (!closingQtyByMaterial.keySet().equals(materialTypesByKey.keySet())) {
-            throw new IllegalStateException(
-                    "Previous inventory snapshots do not match the factory material catalog");
-        }
-        return new PreviousSnapshotState(closingQtyByMaterial);
+        return materialTypesByKey;
     }
 
     private List<InventoryLedgerLineDTO> validateLedgerOpeningBalances(
             String factoryId, AccountingPeriod targetPeriod, PreviousSnapshotState previous) {
+        LedgerRead read = readAndIndexLedger(factoryId, targetPeriod,
+                InventoryLedgerService.LedgerReadMode.STRICT_REPAIR);
+        Map<MaterialKey, InventoryLedgerLineDTO> ledgerByMaterial = read.byMaterial();
+        if (!ledgerByMaterial.keySet().equals(previous.closingQtyByMaterial().keySet())) {
+            throw new IllegalStateException(
+                    "Inventory ledger material rows do not match the previous inventory snapshot");
+        }
+        for (Map.Entry<MaterialKey, BigDecimal> entry : previous.closingQtyByMaterial().entrySet()) {
+            BigDecimal openingQty = ledgerByMaterial.get(entry.getKey()).getOpeningQty();
+            if (openingQty == null || openingQty.compareTo(entry.getValue()) != 0) {
+                throw new IllegalStateException(
+                        "Inventory ledger opening quantity does not match the previous snapshot");
+            }
+        }
+        return read.lines();
+    }
+
+    /** One strict ledger read of the whole target month, with every row complete and unique per material. */
+    private LedgerRead readAndIndexLedger(String factoryId, AccountingPeriod targetPeriod,
+                                          InventoryLedgerService.LedgerReadMode mode) {
         YearMonth target = YearMonth.of(targetPeriod.getYear(), targetPeriod.getMonth());
         List<InventoryLedgerLineDTO> ledgerLines = ledgerService.getLedger(
-                factoryId, target.atDay(1), target.atEndOfMonth(), null,
-                InventoryLedgerService.LedgerReadMode.STRICT_REPAIR);
+                factoryId, target.atDay(1), target.atEndOfMonth(), null, mode);
         if (ledgerLines == null || ledgerLines.isEmpty()) {
             throw new IllegalStateException("Inventory ledger returned no rows for accounting period: "
                     + targetPeriod.getId());
@@ -241,18 +450,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                 throw new IllegalStateException("Inventory ledger contains duplicate material rows");
             }
         }
-        if (!ledgerByMaterial.keySet().equals(previous.closingQtyByMaterial().keySet())) {
-            throw new IllegalStateException(
-                    "Inventory ledger material rows do not match the previous inventory snapshot");
-        }
-        for (Map.Entry<MaterialKey, BigDecimal> entry : previous.closingQtyByMaterial().entrySet()) {
-            BigDecimal openingQty = ledgerByMaterial.get(entry.getKey()).getOpeningQty();
-            if (openingQty == null || openingQty.compareTo(entry.getValue()) != 0) {
-                throw new IllegalStateException(
-                        "Inventory ledger opening quantity does not match the previous snapshot");
-            }
-        }
-        return ledgerLines;
+        return new LedgerRead(ledgerLines, ledgerByMaterial);
     }
 
     private CreationResult createSnapshotsForPeriod(
@@ -307,12 +505,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                         return s;
                     });
 
-            snap.setMaterialCode(line.getMaterialCode());
-            snap.setMaterialName(line.getMaterialName());
-            snap.setUnit(line.getUnit());
-            snap.setClosingQty(line.getClosingQty() != null ? line.getClosingQty() : BigDecimal.ZERO);
-            snap.setClosingUnitPrice(line.getMovingAvgUnitPrice()); // null if price-sensitive
-            snap.setClosingAmount(line.getClosingAmount());         // null if price-sensitive
+            copyClosing(snap, line);
 
             snapshotRepo.save(snap);
             upsertCount++;
@@ -326,7 +519,21 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         return new CreationResult(createdMaterialTypeIds.size(), List.copyOf(createdMaterialTypeIds));
     }
 
+    /** The closing figures a snapshot row freezes from one ledger line (close, repair and regenerate share it). */
+    private static void copyClosing(InventoryLedgerSnapshot snap, InventoryLedgerLineDTO line) {
+        snap.setMaterialCode(line.getMaterialCode());
+        snap.setMaterialName(line.getMaterialName());
+        snap.setUnit(line.getUnit());
+        snap.setClosingQty(line.getClosingQty() != null ? line.getClosingQty() : BigDecimal.ZERO);
+        snap.setClosingUnitPrice(line.getMovingAvgUnitPrice()); // null if price-sensitive
+        snap.setClosingAmount(line.getClosingAmount());         // null if price-sensitive
+    }
+
     private record CreationResult(int createdCount, List<String> materialTypeIds) {
+    }
+
+    private record LedgerRead(List<InventoryLedgerLineDTO> lines,
+                              Map<MaterialKey, InventoryLedgerLineDTO> byMaterial) {
     }
 
     private record MaterialKey(String materialTypeId, String unit) {
