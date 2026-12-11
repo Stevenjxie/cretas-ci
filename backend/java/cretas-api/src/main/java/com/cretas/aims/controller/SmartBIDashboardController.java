@@ -447,7 +447,7 @@ public class SmartBIDashboardController {
             dashboard.setProcurement(DashboardPriceProjection.restrict(dashboard.getProcurement()));
             if (InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
                 dashboard.setFinance(DashboardPriceProjection.platformSection(dashboard.getFinance()));
-                dashboard.setInventory(DashboardPriceProjection.platformSection(dashboard.getInventory()));
+                dashboard.setInventory(DashboardPriceProjection.platformInventorySection(dashboard.getInventory()));
                 dashboard.setProduction(DashboardPriceProjection.platformSection(dashboard.getProduction()));
                 dashboard.setQuality(DashboardPriceProjection.platformSection(dashboard.getQuality()));
             }

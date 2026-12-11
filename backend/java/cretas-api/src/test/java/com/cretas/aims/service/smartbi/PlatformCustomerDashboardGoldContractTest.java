@@ -245,9 +245,10 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertAmounts(sales, true),
                 () -> assertChartAmounts(sales, "sales_trend", "16.25", "27.50"),
                 () -> assertChartAmounts(sales, "category_distribution", "12.75", "9.50"),
-                // Production row shape: department names are the keys, one of them reads like a count.
-                () -> assertNumber(sales.at("/charts/department_trend/data/0/华北部"), "6411.01"),
-                () -> assertNumber(sales.at("/charts/department_trend/data/0/订单数量"), "4333.29"),
+                // Production row shape: department names are the keys. Both names carry a money word, so the
+                // response mask nulls them by name unless the chart was approved.
+                () -> assertNumber(sales.at("/charts/department_trend/data/0/华北营收部"), "6411.01"),
+                () -> assertNumber(sales.at("/charts/department_trend/data/0/成本核算部"), "4333.29"),
                 () -> assertNumber(sales.at("/rankings/department/0/value"), "14321.07"),
                 () -> assertNumber(data.at("/departmentRanking/0/value"), "14321.07"),
                 () -> assertNumber(data.at("/regionRanking/0/value"), "2727.45"),
@@ -270,8 +271,8 @@ class PlatformCustomerDashboardGoldContractTest {
         JsonNode data = readDashboardData(path, platformToken());
         assertAll(
                 () -> assertAmounts(data, true),
-                () -> assertNumber(data.at("/charts/department_trend/data/0/华北部"), "6411.01"),
-                () -> assertNumber(data.at("/charts/department_trend/data/0/订单数量"), "4333.29"),
+                () -> assertNumber(data.at("/charts/department_trend/data/0/华北营收部"), "6411.01"),
+                () -> assertNumber(data.at("/charts/department_trend/data/0/成本核算部"), "4333.29"),
                 () -> assertNumber(data.at("/rankings/department/0/value"), "14321.07"),
                 () -> assertThat(data.path("procurement").isMissingNode() || data.path("procurement").isNull())
                         .as("no procurement summary for a platform reader: %s", data.path("procurement")).isTrue(),
@@ -282,29 +283,62 @@ class PlatformCustomerDashboardGoldContractTest {
     void platformNeverGetsPurchaseAmounts() throws Exception {
         stubEveryDashboardSection();
         JsonNode data = readDashboardData(YEAR, platformToken());
-        // The response was built and approved: without this reading the absences below prove nothing.
-        assertNumber(data.at("/sales/charts/department_trend/data/0/华北部"), "6411.01");
+        // The response was built and approved: without these readings the absences below prove nothing.
+        assertNumber(data.at("/sales/charts/department_trend/data/0/华北营收部"), "6411.01");
         assertNumber(data.at("/finance/charts/成本结构分析/data/0/value"), "4101.11");
+        assertNumber(data.at("/finance/charts/金额走势壬/data/0/amount"), "5521.37");
 
         JsonNode purchases = data.path("procurement");
+        JsonNode financeCharts = data.at("/finance/charts");
         JsonNode costRow = data.at("/finance/charts/成本结构分析/data/1");
-        JsonNode profitRow = data.at("/finance/charts/利润趋势分析/data/0");
+        JsonNode profit = data.at("/finance/charts/利润趋势分析");
         assertAll(
                 // Typed KPI / ranking amounts are not reached by the response mask; the section is projected.
                 () -> assertThat(purchases.path("amountsHidden").asBoolean()).as("procurement.amountsHidden").isTrue(),
                 () -> assertThat(purchases.path("kpiCards")).as("procurement.kpiCards").isEmpty(),
                 () -> assertThat(purchases.path("rankings")).as("procurement.rankings").isEmpty(),
                 () -> assertThat(purchases.path("charts").has("采购趋势")).as("procurement chart").isFalse(),
-                () -> assertThat(purchases.toString()).doesNotContain("975311.53"),
-                // A purchase chart inside an approved section is removed, not approved.
-                () -> assertThat(data.at("/finance/charts").has("采购金额趋势")).as("finance purchase chart").isFalse(),
-                // A purchase row and a purchase key inside an approved chart stay under the response mask.
+                // A purchase chart inside an approved section is removed, whichever single place names purchase.
+                () -> assertThat(financeCharts.has("金额趋势甲")).as("purchase in the title only").isFalse(),
+                () -> assertThat(financeCharts.has("走势乙")).as("purchase in the y axis only").isFalse(),
+                () -> assertThat(financeCharts.has("走势丙")).as("supplier in the series field only").isFalse(),
+                () -> assertThat(financeCharts.has("采购走势")).as("purchase in the chart key only").isFalse(),
+                () -> assertThat(financeCharts.has("走势戊")).as("supplier in the x axis only").isFalse(),
+                () -> assertThat(financeCharts.has("走势己")).as("purchase in the options subtitle only").isFalse(),
+                () -> assertThat(financeCharts.has("走势庚")).as("traditional characters with spaces").isFalse(),
+                () -> assertThat(financeCharts.has("走势辛")).as("Italian wording").isFalse(),
+                () -> assertThat(data.at("/finance/chartList").findValuesAsText("title"))
+                        .as("chartList").containsExactly("应收账款账龄分布"),
+                () -> assertNumber(data.at("/finance/chartList/0/data/0/amount"), "6612.48"),
+                // Inside a chart that stays: the purchase row, the purchase key, the supplier key and the
+                // purchase series nested in the options are null in the platform copy.
                 () -> assertThat(costRow.path("name").asText()).isEqualTo("原料采购"),
                 () -> assertMaskedAmount(costRow.path("value"), "finance.成本结构分析[原料采购].value"),
-                () -> assertNumber(profitRow.path("利润"), "512.34"),
-                () -> assertMaskedAmount(profitRow.path("采购单价"), "finance.利润趋势分析[0].采购单价"),
-                () -> assertThat(data.toString())
-                        .doesNotContain("975311.53", "861422.61", "742533.81", "633644.77"));
+                () -> assertNumber(profit.at("/data/0/利润"), "512.34"),
+                () -> assertMaskedAmount(profit.at("/data/0/采购单价"), "finance.利润趋势分析[0].采购单价"),
+                () -> assertMaskedAmount(profit.at("/data/0/供应商甲"), "finance.利润趋势分析[0].供应商甲"),
+                () -> assertThat(profit.at("/options/series/0/name").asText()).isEqualTo("采购额"),
+                () -> assertMaskedAmount(profit.at("/options/series/0/data/0/value"), "finance.利润趋势分析 options 采购额 series"),
+                () -> assertNumber(profit.at("/options/average/value"), "498.76"),
+                () -> assertThat(data.toString()).doesNotContain("975311.53", "742533.81", "742544.82",
+                        "633644.77", "633655.78", "861422.61", "861433.62", "861444.63", "861455.64", "861466.65",
+                        "861477.66", "861488.67", "861499.68", "861511.69"));
+    }
+
+    @Test
+    void platformInventoryRankingsCarryTheAmountWithoutTheQuantity() throws Exception {
+        stubEveryDashboardSection();
+        JsonNode data = readDashboardData(YEAR, platformToken());
+        JsonNode batch = data.at("/inventory/rankings/expiring/0");
+        JsonNode quantity = batch.path("completionRate");
+        assertAll(
+                () -> assertThat(batch.path("name").asText()).isEqualTo("B-001"),
+                () -> assertNumber(batch.path("value"), "1500.25"),
+                () -> assertNumber(batch.path("target"), "5"),
+                // Amount and quantity of one batch together give its purchase unit price.
+                () -> assertThat(quantity.isMissingNode() || quantity.isNull())
+                        .as("inventory.rankings.expiring[0].completionRate, got %s", quantity).isTrue(),
+                () -> assertThat(data.path("inventory").toString()).doesNotContain("30.01"));
     }
 
     @Test
@@ -322,7 +356,7 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertThat(data.at("/finance/charts")).isEmpty(),
                 () -> assertThat(data.at("/inventory/charts")).isEmpty(),
                 () -> assertThat(data.toString()).doesNotContain("6411.01", "4333.29", "14321.07", "2727.45",
-                        "4101.11", "512.34", "498.76", "903.25", "975311.53", "861422.61", "742533.81", "633644.77"));
+                        "4101.11", "512.34", "498.76", "903.25", "1500.25", "975311.53", "861422.61", "742533.81", "633644.77"));
     }
 
     @Test
@@ -332,22 +366,25 @@ class PlatformCustomerDashboardGoldContractTest {
         JsonNode sales = data.path("sales");
         assertAll(
                 () -> assertAmounts(sales, true),
-                () -> assertNumber(sales.at("/charts/department_trend/data/0/华北部"), "6411.01"),
-                () -> assertNumber(sales.at("/charts/department_trend/data/0/订单数量"), "4333.29"),
+                () -> assertNumber(sales.at("/charts/department_trend/data/0/华北营收部"), "6411.01"),
+                () -> assertNumber(sales.at("/charts/department_trend/data/0/成本核算部"), "4333.29"),
                 () -> assertNumber(sales.at("/rankings/department/0/value"), "14321.07"),
                 () -> assertNumber(data.at("/regionRanking/0/value"), "2727.45"),
                 () -> assertNumber(data.at("/finance/charts/成本结构分析/data/0/value"), "4101.11"),
                 // Not a platform projection: the factory reader keeps the chart and its rows as built.
-                () -> assertThat(data.at("/finance/charts").has("采购金额趋势")).isTrue(),
-                () -> assertNumber(data.at("/inventory/charts/库龄分布/data/0/value"), "903.25"));
+                () -> assertThat(data.at("/finance/charts").has("金额趋势甲")).isTrue(),
+                () -> assertNumber(data.at("/inventory/charts/库龄分布/data/0/value"), "903.25"),
+                () -> assertNumber(data.at("/inventory/rankings/expiring/0/value"), "1500.25"),
+                () -> assertNumber(data.at("/inventory/rankings/expiring/0/completionRate"), "30.01"),
+                () -> assertNumber(data.at("/finance/charts/利润趋势分析/data/0/供应商甲"), "633655.78"));
     }
 
     /** Every section of the unified dashboard, in the row shapes the services produce. */
     private void stubEveryDashboardSection() {
         Map<String, Object> trend = new LinkedHashMap<>();
         trend.put("period", "2026-W32");
-        trend.put("华北部", new BigDecimal("6411.01"));
-        trend.put("订单数量", new BigDecimal("4333.29"));
+        trend.put("华北营收部", new BigDecimal("6411.01"));
+        trend.put("成本核算部", new BigDecimal("4333.29"));
         when(departments.getDepartmentTrendComparison(eq(FACTORY), any(), any(), eq("WEEK")))
                 .thenReturn(ChartConfig.builder().chartType("LINE").title("部门销售趋势对比").xAxisField("period")
                         .yAxisField("amount").seriesField("department").data(List.of(trend)).build());
@@ -355,41 +392,73 @@ class PlatformCustomerDashboardGoldContractTest {
                 .thenReturn(List.of(rank("华北部", "14321.07")));
         when(region.getRegionRanking(eq(FACTORY), any(), any())).thenReturn(List.of(rank("华北", "2727.45")));
 
-        Map<String, Object> average = new LinkedHashMap<>();
-        average.put("value", new BigDecimal("498.76"));
-        Map<String, Object> options = new LinkedHashMap<>();
-        options.put("average", average);
         Map<String, ChartConfig> financeCharts = new LinkedHashMap<>();
         financeCharts.put("成本结构分析", ChartConfig.builder().chartType("PIE").title("成本结构分析")
                 .xAxisField("name").yAxisField("value")
                 .data(List.of(row("name", "原材料", "value", "4101.11"), row("name", "原料采购", "value", "742533.81")))
                 .build());
+        // One ordinary chart carrying a purchase key, a supplier key and a purchase series nested in its options.
         Map<String, Object> profit = row("month", "2026-08", "利润", "512.34");
         profit.put("采购单价", new BigDecimal("633644.77"));
+        profit.put("供应商甲", new BigDecimal("633655.78"));
+        Map<String, Object> average = new LinkedHashMap<>();
+        average.put("value", new BigDecimal("498.76"));
+        Map<String, Object> purchaseSeries = new LinkedHashMap<>();
+        purchaseSeries.put("name", "采购额");
+        purchaseSeries.put("data", List.of(row("month", "2026-08", "value", "742544.82")));
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("average", average);
+        options.put("series", List.of(purchaseSeries));
         financeCharts.put("利润趋势分析", ChartConfig.builder().chartType("LINE").title("利润趋势分析")
                 .xAxisField("month").yAxisField("利润").data(List.of(profit)).options(options).build());
-        financeCharts.put("采购金额趋势", ChartConfig.builder().chartType("LINE").title("采购金额趋势")
-                .xAxisField("date").yAxisField("amount").data(List.of(row("date", "2026-08-08", "amount", "861422.61")))
+        // Purchase charts, each naming purchase in exactly one place.
+        financeCharts.put("金额趋势甲", line("采购金额趋势", "date", "amount", null, null, "amount", "861422.61"));
+        financeCharts.put("走势乙", line("金额走势乙", "date", "采购额", null, null, "采购额", "861433.62"));
+        financeCharts.put("走势丙", line("金额走势丙", "date", "amount", "供应商", null, "甲", "861444.63"));
+        financeCharts.put("采购走势", line("金额走势丁", "date", "amount", null, null, "amount", "861455.64"));
+        financeCharts.put("走势戊", line("金额走势戊", "supplier", "amount", null, null, "amount", "861466.65"));
+        Map<String, Object> subtitle = new LinkedHashMap<>();
+        subtitle.put("subtext", "来料成本说明");
+        Map<String, Object> described = new LinkedHashMap<>();
+        described.put("title", subtitle);
+        financeCharts.put("走势己", line("金额走势己", "date", "amount", null, described, "amount", "861477.66"));
+        financeCharts.put("走势庚", line("採 購 額", "date", "amount", null, null, "amount", "861488.67"));
+        financeCharts.put("走势辛", line("Costi di approvvigionamento", "date", "amount", null, null, "amount", "861499.68"));
+        // And one that names no purchase at all: it must stay, with its amount.
+        financeCharts.put("金额走势壬", line("金额走势壬", "date", "amount", null, null, "amount", "5521.37"));
+        when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(DashboardResponse.builder()
+                .charts(financeCharts)
+                .chartList(List.of(
+                        line("进料金额", "date", "amount", null, null, "amount", "861511.69"),
+                        line("应收账款账龄分布", "date", "amount", null, null, "amount", "6612.48")))
                 .build());
-        when(finance.getFinanceOverview(eq(FACTORY), any(), any()))
-                .thenReturn(DashboardResponse.builder().charts(financeCharts).build());
 
         Map<String, ChartConfig> inventoryCharts = new LinkedHashMap<>();
         inventoryCharts.put("库龄分布", ChartConfig.builder().chartType("BAR").title("库龄分布")
                 .xAxisField("category").yAxisField("value")
                 .data(List.of(row("category", "0-30天", "value", "903.25"))).build());
+        // Batch ranking as InventoryHealthAnalysisServiceImpl builds it: value = quantity x unit price,
+        // completionRate = quantity, target = days. 1500.25 / 30.01 would be the purchase unit price.
+        Map<String, List<RankingItem>> batches = new LinkedHashMap<>();
+        batches.put("expiring", List.of(RankingItem.builder().rank(1).name("B-001").value(new BigDecimal("1500.25"))
+                .target(new BigDecimal("5")).completionRate(new BigDecimal("30.01")).alertLevel("RED").build()));
         when(inventory.getInventoryHealth(eq(FACTORY), any(), any()))
-                .thenReturn(DashboardResponse.builder().charts(inventoryCharts).build());
+                .thenReturn(DashboardResponse.builder().charts(inventoryCharts).rankings(batches).build());
 
         Map<String, ChartConfig> purchaseCharts = new LinkedHashMap<>();
-        purchaseCharts.put("采购趋势", ChartConfig.builder().chartType("LINE").title("采购趋势")
-                .xAxisField("date").yAxisField("amount").data(List.of(row("date", "2026-08-08", "amount", "975311.53")))
-                .build());
+        purchaseCharts.put("采购趋势", line("采购趋势", "date", "amount", null, null, "amount", "975311.53"));
         Map<String, List<RankingItem>> suppliers = new LinkedHashMap<>();
         suppliers.put("supplier", List.of(rank("供应商甲", "975311.53")));
         when(procurement.getProcurementOverview(eq(FACTORY), any(), any())).thenReturn(DashboardResponse.builder()
                 .kpiCards(List.of(KPICard.of("procurement_total", "采购总额", new BigDecimal("975311.53"), "元")))
                 .rankings(suppliers).charts(purchaseCharts).build());
+    }
+
+    /** A one-row line chart; the x cell is a plain label, the number sits under {@code valueKey}. */
+    private static ChartConfig line(String title, String xField, String yField, String seriesField,
+                                    Map<String, Object> options, String valueKey, String value) {
+        return ChartConfig.builder().chartType("LINE").title(title).xAxisField(xField).yAxisField(yField)
+                .seriesField(seriesField).options(options).data(List.of(row(xField, "2026-08-08", valueKey, value))).build();
     }
 
     private static Map<String, Object> row(String labelKey, String label, String valueKey, String value) {

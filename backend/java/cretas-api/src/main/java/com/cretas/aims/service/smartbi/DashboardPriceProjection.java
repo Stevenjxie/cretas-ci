@@ -7,6 +7,7 @@ import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.KPICard;
 import com.cretas.aims.dto.smartbi.MetricResult;
 import com.cretas.aims.dto.smartbi.NLQueryResponse;
+import com.cretas.aims.dto.smartbi.RankingItem;
 import com.cretas.aims.dto.smartbi.UnifiedDashboardResponse;
 import com.cretas.aims.dto.smartbi.chart.AdaptiveChartResponse;
 import com.cretas.aims.i18n.ChatReadMessages;
@@ -574,28 +575,47 @@ public final class DashboardPriceProjection {
 
     // ---------------------------------------------------------------- 平台看客户驾驶舱: 按图放行
 
-    /** 采购口径的名称 (采购额 / 进价 / 供应商维度)。平台看客户驾驶舱时这些不放行 (Steve 2026-12-11)。 */
+    /**
+     * 采购口径的名称 (采购额 / 进价 / 来料 / 供应商维度; 简繁、英、意)。平台看客户驾驶舱时这些不给 (Steve 2026-12-11)。
+     * 比对前先做 NFKC、去掉空白、转小写 ({@link #namesPurchase})。
+     */
     private static final Pattern PURCHASE_NAME = Pattern.compile(
-            "(?i)采购|采買|进价|进货|供应商|purchas|procure|supplier|vendor|acquist|fornitor");
-    /** 登记「这一层什么都不放行」: 不登记的话内层 Map 会沿用外层放行的键。不会与真实键相同。 */
-    private static final Set<String> NOTHING_APPROVED = Set.of("\u0000");
+            "采购|采买|採購|採買|进价|進價|进货|進貨|进料|進料|来料|來料|入库价|入庫價|到货价|到貨價|成本价|成本價|供应商|供應商"
+                    + "|purchas|procure|supplier|vendor|sourcing|acquist|approvvigion|fornitor");
+    private static final Pattern BLANKS = Pattern.compile("[\\s\\p{Z}]+");
+    /** 图的说明文字所在的键 (ChartConfig 没有说明字段, 说明和副标题在 options 里)。 */
+    private static final Set<String> CHART_TEXT_KEYS = Set.of("title", "text", "subtext", "subtitle", "description");
 
     static boolean namesPurchase(String text) {
-        return text != null && PURCHASE_NAME.matcher(text).find();
+        if (text == null) return false;
+        String folded = BLANKS.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC)).replaceAll("");
+        return PURCHASE_NAME.matcher(folded.toLowerCase(Locale.ROOT)).find();
+    }
+
+    /** options 里的标题 / 副标题 / 说明 (任意深度) 写的是采购。 */
+    private static boolean describesPurchase(Object node, String key) {
+        if (node instanceof Map<?, ?> map) {
+            return map.entrySet().stream().anyMatch(cell -> describesPurchase(cell.getValue(), String.valueOf(cell.getKey())));
+        }
+        if (node instanceof Collection<?> list) return list.stream().anyMatch(item -> describesPurchase(item, key));
+        return node instanceof String text && CHART_TEXT_KEYS.contains(key) && namesPurchase(text);
     }
 
     private static boolean purchaseChart(String key, ChartConfig chart) {
         return namesPurchase(key) || namesPurchase(chart.getTitle()) || namesPurchase(chart.getXAxisField())
-                || namesPurchase(chart.getYAxisField()) || namesPurchase(chart.getSeriesField());
+                || namesPurchase(chart.getYAxisField()) || namesPurchase(chart.getSeriesField())
+                || describesPurchase(chart.getOptions(), "");
     }
 
     /**
-     * 平台账号看客户驾驶舱的一节 (经营 / 财务 / 库存, 由调用方点名; 采购那一节不走这里)。
+     * 平台账号看客户驾驶舱的一节 (经营 / 财务 / 生产 / 质量, 由调用方点名; 库存走
+     * {@link #platformInventorySection}, 采购那一节不走这里)。
      *
      * <p>这一节每张图里的数全部放行: 依据是「它是这一节的图」, 不看行键叫什么 —— 部门趋势的行键是部门名,
-     * 成本结构 / 库存图的键是 value, 响应层按键名既会漏也会多遮。采购口径不放行: 图的键 / 标题 / 轴名是采购的
-     * 整张从副本里去掉; 留下的图里, 有采购名称的那一行和采购名的键不登记放行, 仍由响应层按键名遮盖。
-     * 只在副本上去图、只登记放行, 不改缓存里的原对象和行数据。
+     * 成本结构 / 库存图的键是 value, 响应层按键名既会漏也会多遮。采购口径不给, 而且不靠响应层:
+     * 图的键 / 标题 / 轴名 / 系列名 / options 说明是采购的, 整张从副本里去掉; 留下的图里, 有采购名称的那一行
+     * (连同它里面的各层) 和采购名的键, 数在副本里直接清成 null。
+     * 图和行都是副本, 不改缓存里的原对象。
      */
     public static DashboardResponse platformSection(DashboardResponse section) {
         if (section == null) return null;
@@ -604,35 +624,82 @@ public final class DashboardPriceProjection {
             charts = new LinkedHashMap<>();
             for (var entry : section.getCharts().entrySet()) {
                 if (entry.getValue() != null && !purchaseChart(entry.getKey(), entry.getValue())) {
-                    charts.put(entry.getKey(), entry.getValue());
+                    charts.put(entry.getKey(), platformChart(entry.getValue()));
                 }
             }
         }
-        List<ChartConfig> chartList = section.getChartList() == null ? null : section.getChartList().stream()
-                .filter(chart -> chart != null && !purchaseChart(null, chart)).toList();
-        if (charts != null) charts.values().forEach(DashboardPriceProjection::approveChart);
-        if (chartList != null) chartList.forEach(DashboardPriceProjection::approveChart);
+        List<ChartConfig> chartList = null;
+        if (section.getChartList() != null) {
+            chartList = new ArrayList<>();
+            for (ChartConfig chart : section.getChartList()) {
+                if (chart != null && !purchaseChart(null, chart)) chartList.add(platformChart(chart));
+            }
+        }
         return section.toBuilder().charts(charts).chartList(chartList).build();
     }
 
-    private static void approveChart(ChartConfig chart) {
-        approveCells(chart.getData());
-        approveCells(chart.getOptions());
+    /**
+     * 库存一节。批次榜单 (临期 / 库龄) 每行的金额是「数量 × 采购单价」, 同一行再给数量就能除出这一批的采购单价。
+     * 平台的裁定是金额可见、采购价不可见, 所以平台副本留金额, 去掉同一行的数量 (completionRate); 天数 (target) 不涉及价格, 保留。
+     * 工厂账号不走这里。
+     */
+    public static DashboardResponse platformInventorySection(DashboardResponse section) {
+        DashboardResponse view = platformSection(section);
+        if (view == null || view.getRankings() == null) return view;
+        var rankings = new LinkedHashMap<String, List<RankingItem>>();
+        view.getRankings().forEach((key, rows) -> {
+            if (rows == null) {
+                rankings.put(key, null);
+                return;
+            }
+            var kept = new ArrayList<RankingItem>();
+            for (RankingItem row : rows) {
+                kept.add(row == null ? null : RankingItem.builder().rank(row.getRank()).name(row.getName())
+                        .value(row.getValue()).target(row.getTarget()).alertLevel(row.getAlertLevel()).build());
+            }
+            rankings.put(key, kept);
+        });
+        return view.toBuilder().rankings(rankings).build();
     }
 
-    private static void approveCells(Object node) {
+    @SuppressWarnings("unchecked")
+    private static ChartConfig platformChart(ChartConfig chart) {
+        List<Map<String, Object>> data = null;
+        if (chart.getData() != null) {
+            data = new ArrayList<>();
+            for (Map<String, Object> row : chart.getData()) {
+                data.add(row == null ? null : (Map<String, Object>) platformCopy(row, false));
+            }
+        }
+        Map<String, Object> options = chart.getOptions() == null ? null
+                : (Map<String, Object>) platformCopy(chart.getOptions(), false);
+        return ChartConfig.builder().chartType(chart.getChartType()).title(chart.getTitle())
+                .xAxisField(chart.getXAxisField()).yAxisField(chart.getYAxisField()).seriesField(chart.getSeriesField())
+                .data(data).options(options).build();
+    }
+
+    /**
+     * 一份副本: 采购行 (行里有采购名称) 和采购名的键下面, 数一律清成 null, 并带到里面各层;
+     * 副本每一层的键都登记放行, 响应层不再按键名遮这张图 (清掉的已经是 null)。
+     */
+    private static Object platformCopy(Object node, boolean purchase) {
         if (node instanceof Map<?, ?> map) {
-            boolean purchaseRow = map.values().stream().anyMatch(cell -> cell instanceof String text && namesPurchase(text));
-            var keys = new java.util.HashSet<String>();
+            boolean purchaseRow = purchase
+                    || map.values().stream().anyMatch(cell -> cell instanceof String text && namesPurchase(text));
+            var copy = new LinkedHashMap<String, Object>();
             map.forEach((name, value) -> {
                 String key = String.valueOf(name);
-                if (value instanceof Map<?, ?> || value instanceof Collection<?>) approveCells(value);
-                else if (!purchaseRow && !namesPurchase(key)) keys.add(key);
+                copy.put(key, platformCopy(value, purchaseRow || namesPurchase(key)));
             });
-            PriceSensitiveContext.approveKeys(map, keys.isEmpty() ? NOTHING_APPROVED : keys);
-        } else if (node instanceof Collection<?> list) {
-            list.forEach(DashboardPriceProjection::approveCells);
+            if (!copy.isEmpty()) PriceSensitiveContext.approveKeys(copy, new java.util.HashSet<>(copy.keySet()));
+            return copy;
         }
+        if (node instanceof Collection<?> list) {
+            var copy = new ArrayList<Object>();
+            for (Object item : list) copy.add(platformCopy(item, purchase));
+            return copy;
+        }
+        return purchase && figure(node) ? null : node;
     }
 
     private static boolean blank(Object node) {
