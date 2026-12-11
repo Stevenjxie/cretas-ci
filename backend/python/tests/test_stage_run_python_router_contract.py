@@ -61,8 +61,14 @@ class StageModelGuardTest(unittest.TestCase):
         run_python.configure_stage_models(app, router)
         return app
 
+    def router_accepts(self, pair):
+        # Independent oracle: the router's own refusal, tried the ways the router really calls a pair.
+        return any(self.original_refusal(*pair, **kw) is None
+                   for kw in [{}, {"workspace": True}] + [{"fallback_slot": s.value} for s in router.SLOT])
+
     def stage_pairs(self):
-        return [p for p in router.stage_allowed_pairs() if p[0] in SETTINGS["accounts"]]
+        """A/C pairs in the router's free chains that the router does not refuse today."""
+        return [p for p in router.stage_allowed_pairs() if p[0] in SETTINGS["accounts"] and self.router_accepts(p)]
 
     def test_configures_against_the_real_router_without_private_names(self):
         app = self.configure()
@@ -109,6 +115,60 @@ class StageModelGuardTest(unittest.TestCase):
             run_python.configure_stage_models(DummyApp(), router)
             self.assertNotEqual(router._refuse_reason(*choice), "stage_model_not_approved")
 
+    def test_writes_the_allowed_set_for_smoke_when_a_models_file_is_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "ask-allowed-models.json"
+            with mock.patch.dict(os.environ, {"STAGE_ASK_MODELS_FILE": str(target)}):
+                self.configure()
+            rows = json.loads(target.read_text(encoding="utf-8"))
+        written = {(row["account"], row["model"]) for row in rows}
+        self.assertEqual(written, set(self.stage_pairs()))
+        self.assertTrue(written)
+        for _, model in written:
+            self.assertFalse(router.is_paid_denied(model), model)
+
+    def test_no_models_file_is_written_without_the_env_var(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            os.environ.pop("STAGE_ASK_MODELS_FILE", None)
+            before = os.getcwd()
+            os.chdir(directory)
+            try:
+                self.configure()
+                self.assertEqual(list(Path(directory).iterdir()), [])
+            finally:
+                os.chdir(before)
+
+    def test_launcher_and_smoke_agree_on_the_models_file(self):
+        up = (HERE / "up.ps1").read_text(encoding="utf-8")
+        smoke = (HERE / "smoke.ps1").read_text(encoding="utf-8")
+        self.assertIn("STAGE_ASK_MODELS_FILE = Join-Path $run 'ask-allowed-models.json'", up)
+        self.assertIn("Join-Path $run 'ask-allowed-models.json'", smoke)
+        self.assertIn("$configuredModels.Count -gt 0", smoke)
+
+    def test_recorded_set_is_stage_accounts_and_excludes_pairs_the_router_refuses_today(self):
+        expired = ("aliyun_c_vl", "qwen3.8-max-0902")
+        live = self.stage_pairs()[0]
+        pairs = router.stage_allowed_pairs()
+        self.assertIn(expired, pairs, "fixture pair left the router chains; pick another expired registry pair")
+        self.assertIsNotNone(self.original_refusal(*expired), "fixture pair is no longer refused by the router")
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "ask-allowed-models.json"
+            with mock.patch.dict(os.environ, {"STAGE_ASK_MODELS_FILE": str(target)}):
+                self.configure()
+            rows = json.loads(target.read_text(encoding="utf-8"))
+        recorded = {(row["account"], row["model"]) for row in rows}
+        self.assertNotIn(expired, recorded)
+        self.assertNotIn(("aliyun_a_vl", "qwen3.8-flash"), recorded)
+        self.assertEqual({account for account, _ in recorded} - set(SETTINGS["accounts"]), set())
+        self.assertNotIn(tuple(router.DECISION_CHOICE_PAIR), recorded)
+        self.assertEqual(recorded, set(self.stage_pairs()))
+        self.assertIn(live, recorded)
+
+    def test_launcher_only_passes_choice_settings_with_explicit_opt_in(self):
+        up = (HERE / "up.ps1").read_text(encoding="utf-8")
+        self.assertIn("(Get-StageSetting CRETAS_STAGE_ALLOW_CHOICE_MODEL) -eq '1'", up)
+        self.assertIn("if ($approved -and $allowChoice -and $choiceSettings.Count", up)
+
     def test_fails_loudly_when_the_router_accessor_is_missing(self):
         fake = mock.Mock(spec=[name for name in dir(router) if name != "stage_allowed_pairs"])
         with self.assertRaisesRegex(RuntimeError, "stage_allowed_pairs"):
@@ -120,11 +180,12 @@ class StageModelGuardTest(unittest.TestCase):
                 run_python.configure_stage_models(DummyApp(), router)
 
     def test_banned_model_in_router_output_is_still_refused(self):
-        leaked = [("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_a_vl", "qwen4-leaked")]
+        routed = self.stage_pairs()[0]
+        leaked = [("aliyun_a_vl", "qwen3.8-flash"), routed]
         with mock.patch.object(router, "stage_allowed_pairs", return_value=leaked):
             run_python.configure_stage_models(DummyApp(), router)
         self.assertEqual(router._refuse_reason("aliyun_a_vl", "qwen3.8-flash"), "stage_model_not_approved")
-        self.assertNotEqual(router._refuse_reason("aliyun_a_vl", "qwen4-leaked"), "stage_model_not_approved")
+        self.assertNotEqual(router._refuse_reason(*routed), "stage_model_not_approved")
 
 
 class ModelEventTest(unittest.TestCase):
@@ -166,10 +227,12 @@ class ModelEventTest(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as directory:
                 target = Path(directory) / "ask-models.jsonl"
-                with mock.patch.dict(os.environ, {"STAGE_ASK_OBSERVATIONS": str(target)}):
+                models = Path(directory) / "ask-allowed-models.json"
+                with mock.patch.dict(os.environ, {"STAGE_ASK_OBSERVATIONS": str(target), "STAGE_ASK_MODELS_FILE": str(models)}):
                     run_python.configure_stage_models(DummyApp(), router)
                     logger.setLevel(logging.INFO)
-                    pair = [p for p in router.stage_allowed_pairs() if p[0] in SETTINGS["accounts"]][0]
+                    row = json.loads(models.read_text(encoding="utf-8"))[0]
+                    pair = (row["account"], row["model"])
                     line = "[llm_router] slot=chat OK via %s/%s elapsed_ms=1 chain_ms=2" % pair
                     logger.info(line)  # no ask identity: not recorded
                     self.assertFalse(target.exists())
