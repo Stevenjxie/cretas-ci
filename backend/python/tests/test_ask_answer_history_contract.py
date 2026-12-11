@@ -1,5 +1,6 @@
 """B335: identity gate and read-time price masking of stored ask-data answers (no DB)."""
 import ast
+import json
 from itertools import chain, combinations
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,8 +14,11 @@ from auth_middleware import JWTAuthMiddleware
 from smartbi.api import ask_answer_history as history_api
 from smartbi.services import insight_price_visibility
 from smartbi.services.ask_answer_history import (
+    FACTORY_ANSWER_KEYS,
     HIDDEN_CELL,
+    MAX_FACTORY_ANSWER_BYTES,
     PRICE_SPECS,
+    STORED_KEYS,
     feedback_patch,
     mask_message,
     mask_table,
@@ -22,7 +26,7 @@ from smartbi.services.ask_answer_history import (
     read_mask_mode,
     sanitize_message,
 )
-from tests.test_ask_answer_history_postgres import ANSWER, SECRET, SESSION, headers
+from tests.test_ask_answer_history_postgres import ANSWER, FA_ANSWER, SECRET, SESSION, headers
 
 AMOUNTS = ("12,345", "67890", "8800")
 
@@ -103,6 +107,59 @@ def test_feedback_patch_takes_feedback_fields_only():
     masked = {**mask_message(sanitize_message(ANSWER), strong=True), "feedbackValue": -1, "feedbackTarget": "cache"}
     assert feedback_patch(masked) == {"feedbackValue": -1, "feedbackTarget": "cache"}
     assert feedback_patch({"content": "（已隐藏）", "feedbackValue": None}) == {}
+
+
+def test_stored_keys_add_only_factory_answer():
+    """B335-FA: the allow-list grew by exactly one structured field, nothing else."""
+    before = {
+        "id", "role", "content", "timestamp", "query", "origQuery", "source", "templateCode",
+        "logId", "cacheToken", "feedbackTarget", "feedbackValue", "incompleteAnswer",
+        "incompleteReason", "warning", "autoSourceLabel", "autoSourceUploadId", "sourceUploadId",
+        "chartConfig", "charts", "blockCharts", "blocks", "table", "insights",
+    }
+    assert set(STORED_KEYS) - before == {"factoryAnswer"}
+    assert before <= set(STORED_KEYS) and len(STORED_KEYS) == len(set(STORED_KEYS))
+    assert set(FACTORY_ANSWER_KEYS) == {
+        "recommendations", "facts", "metadata", "scopeKey", "status", "limitations",
+        "sourceErrors", "followUps", "clarification", "clarificationHasSubjects"}
+
+
+def test_factory_answer_is_kept_only_for_factory_analysis_assistant_messages():
+    stored = sanitize_message({**FA_ANSWER, "factoryAnswer": {**FA_ANSWER["factoryAnswer"], "contextId": "ctx", "x": 1}})
+    assert stored["factoryAnswer"] == FA_ANSWER["factoryAnswer"]  # unknown inner keys dropped
+    # Any other entry (AIQuery, a forged source) cannot store it.
+    for source in (None, "ai-query", "FACTORY-ANALYSIS"):
+        raw = {**FA_ANSWER, "source": source} if source else {k: v for k, v in FA_ANSWER.items() if k != "source"}
+        assert "factoryAnswer" not in sanitize_message(raw)
+    # A question never carries one.
+    assert "factoryAnswer" not in sanitize_message({**FA_ANSWER, "role": "user"})
+    # Malformed / empty values are not stored.
+    for value in ("text", [1], {}, {"contextId": "only-unknown"}):
+        assert "factoryAnswer" not in sanitize_message({**FA_ANSWER, "factoryAnswer": value})
+
+
+def test_factory_answer_over_the_size_cap_keeps_only_the_text():
+    big = {**FA_ANSWER["factoryAnswer"], "limitations": ["汇" * (MAX_FACTORY_ANSWER_BYTES // 3 + 10)]}
+    stored = sanitize_message({**FA_ANSWER, "factoryAnswer": big})
+    assert "factoryAnswer" not in stored and stored["content"] == FA_ANSWER["content"]
+    # Just under the cap (measured in UTF-8 bytes) is kept.
+    base = len(json.dumps({**FA_ANSWER["factoryAnswer"], "limitations": [""]}, ensure_ascii=False).encode("utf-8"))
+    fits = {**FA_ANSWER["factoryAnswer"], "limitations": ["汇" * ((MAX_FACTORY_ANSWER_BYTES - base) // 3)]}
+    assert sanitize_message({**FA_ANSWER, "factoryAnswer": fits})["factoryAnswer"] == fits
+
+
+def test_strong_mask_removes_the_whole_factory_answer_light_keeps_it():
+    stored = sanitize_message(FA_ANSWER)
+    strong = mask_message(stored, strong=True)
+    assert "factoryAnswer" not in strong
+    assert strong["factoryAnswerRemoved"] is True and strong["priceMasked"] is True
+    for amount in ("12,345", "8800"):
+        assert amount not in str(strong), amount
+    # Writer held nothing and reader holds nothing: generated under no price permission, kept as is.
+    light = mask_message(stored, strong=False)
+    assert light["factoryAnswer"] == FA_ANSWER["factoryAnswer"] and "factoryAnswerRemoved" not in light
+    # A message without one is not flagged.
+    assert "factoryAnswerRemoved" not in mask_message(sanitize_message(ANSWER), strong=True)
 
 
 class _Java:

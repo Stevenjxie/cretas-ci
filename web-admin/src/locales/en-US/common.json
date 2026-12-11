@@ -2123,6 +2123,7 @@
   "common.factoryChat.exportPeriodMissing": "This answer has no valid period. Ask again before exporting.",
   "common.factoryChat.exportFailed": "Could not export. Try again later.",
   "common.factoryChat.identityChanged": "Your sign-in or factory has changed. The previous analysis session was cleared.",
+  "common.factoryChat.permissionChangedAskAgain": "Your permissions have changed. Please ask again.",
   "common.factoryChat.sourceChanged": "The data source has changed. Ask your question again.",
   "common.factoryChat.newSession": "A new analysis session has started.",
   "common.factoryChat.title": "Factory AI analysis",

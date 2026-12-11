@@ -6,9 +6,10 @@ same (factory, user, session). Because price permission can be revoked after the
 answer was stored, every read re-checks the caller's current price policies:
 
 * the caller lost a policy the writer held, or the current policies could not be
-  determined  -> strong mask: drop chart options, KPI/insight blocks and
-  structured blocks, mask non-operating numeric table columns, and hide amounts
-  plus unqualified numbers in prose;
+  determined  -> strong mask: drop chart options, KPI/insight blocks,
+  structured blocks and the whole factory-analysis answer (factoryAnswer), mask
+  non-operating numeric table columns, and hide amounts plus unqualified numbers
+  in prose;
 * the caller holds no price policy at all (and the writer held none either)
   -> light mask: hide currency/label anchored amounts in prose and mask
   price-labelled table columns.
@@ -43,11 +44,21 @@ STORED_KEYS = (
     "id", "role", "content", "timestamp", "query", "origQuery", "source", "templateCode",
     "logId", "cacheToken", "feedbackTarget", "feedbackValue", "incompleteAnswer",
     "incompleteReason", "warning", "autoSourceLabel", "autoSourceUploadId", "sourceUploadId",
-    "chartConfig", "charts", "blockCharts", "blocks", "table", "insights",
+    "chartConfig", "charts", "blockCharts", "blocks", "table", "insights", "factoryAnswer",
 )
 CHART_KEYS = ("chart", "chartConfig", "charts", "blockCharts", "blocks", "insights", "kpis")
 # A question is text only: it never carries rendered data.
-_ANSWER_ONLY_KEYS = frozenset(CHART_KEYS) | {"table"}
+_ANSWER_ONLY_KEYS = frozenset(CHART_KEYS) | {"table", "factoryAnswer"}
+# Factory-analysis answers (FactoryAnalysisChat) keep their structured response as the
+# writer saw it. It was already masked by the writer's permission when generated, so it
+# has no per-field read mask: it is returned whole when the reader still holds every
+# policy the writer held, and removed whole otherwise (see mask_message).
+FACTORY_ANALYSIS_SOURCE = "factory-analysis"
+FACTORY_ANSWER_KEYS = (
+    "recommendations", "facts", "metadata", "scopeKey", "status", "limitations",
+    "sourceErrors", "followUps", "clarification", "clarificationHasSubjects",
+)
+MAX_FACTORY_ANSWER_BYTES = 256 * 1024
 FEEDBACK_KEYS = ("feedbackTarget", "feedbackValue")
 _UNIT_SUFFIX = re.compile(r"\s*[（(][^）)]*[）)]\s*$")
 _DIGIT = re.compile(r"\d")
@@ -63,9 +74,29 @@ def sanitize_message(raw: Any) -> dict[str, Any]:
         key: raw[key] for key in STORED_KEYS
         if key in raw and raw[key] is not None and not (role == "user" and key in _ANSWER_ONLY_KEYS)
     }
+    if "factoryAnswer" in message:
+        answer = _factory_answer(message["factoryAnswer"]) if raw.get("source") == FACTORY_ANALYSIS_SOURCE else None
+        if answer is None:
+            message.pop("factoryAnswer")
+        else:
+            message["factoryAnswer"] = answer
     if len(json.dumps(message, ensure_ascii=False)) > MAX_PAYLOAD_CHARS:
         raise ValueError("message too large")
     return message
+
+
+def _factory_answer(raw: Any) -> Optional[dict[str, Any]]:
+    """Allow-listed factory-analysis fields; None when absent, malformed or over the size cap.
+
+    Over the cap only the text is kept: a partial structure could not be told apart
+    from a complete one on read-back.
+    """
+    if not isinstance(raw, dict):
+        return None
+    answer = {key: raw[key] for key in FACTORY_ANSWER_KEYS if raw.get(key) is not None}
+    if not answer or len(json.dumps(answer, ensure_ascii=False).encode("utf-8")) > MAX_FACTORY_ANSWER_BYTES:
+        return None
+    return answer
 
 
 def feedback_patch(raw: Any) -> dict[str, Any]:
@@ -163,6 +194,11 @@ def mask_message(payload: dict[str, Any], *, strong: bool) -> dict[str, Any]:
     if strong:
         for key in CHART_KEYS:
             message.pop(key, None)
+        # A policy the writer held is gone (or unknown): the factory answer was generated
+        # under it, so none of it is returned. The page shows the masked text only and
+        # asks the user to ask again.
+        if message.pop("factoryAnswer", None) is not None:
+            message["factoryAnswerRemoved"] = True
     if "table" in message:
         masked = mask_table(message["table"], strong=strong)
         if masked is None:
