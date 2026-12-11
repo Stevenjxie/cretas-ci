@@ -464,6 +464,10 @@ def production_totals(rows, tr, *, stages: bool, by_product: bool = False, unit_
         f"{metric_label.capitalize()} al carico dei prodotti finiti")
     if zero_stages:
         count = len(zero_stages)
+        if not values:
+            return tr(f"有报工记录的 {count} 道工序均未记录到不良。",
+                      f"No defects were recorded in any of the {count} reported stages.",
+                      f"Nessuna non conformità registrata nelle {count} fasi con dati.")
         values.append(tr(f"其余 {count} 道工序为 0", f"{count} other stages are zero", f"altre {count} fasi sono a zero"))
     return heading + tr("：", ": ", ": ") + tr("；", "; ", "; ").join(values) + tr("。", ".", ".")
 
