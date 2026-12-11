@@ -150,11 +150,29 @@ async def _do_match(
     # 候选集合摘要含上传候选 (同一句话候选集合变了, 蒸馏 / 飞轮不能当同一道题)
     note_trace("optionSetHash", option_set_hash(visible_rows))
 
+    # WEIMEI-ASK-1212: Java 每次识别都带 Accept-Language (RequestLocaleContext)。语言只用于两件事:
+    # ① 决策层自己说的固定话术 (以上都不是 / 先问清楚) 按这个语言取 (ai/replies.py);
+    # ② 候选召回的向量/重排只覆盖中文时, 别的语言并上 LLM 粗选 (见 orchestrator._recall_covers)。⛔ 不改选哪个功能。
+    from ai.replies import REPLY_LOCALE
+    from common.ai_output_language import request_ai_locale
+    from common.locale import DEFAULT_LANGUAGE
+    locale = request_ai_locale(request)
+    locale_token = REPLY_LOCALE.set(locale)
+    try:
+        result = await _orchestrate(orchestrator, body, visible_rows, allowed_reads, upload_candidate, write_options,
+                                    locale if locale != DEFAULT_LANGUAGE else None)
+    finally:
+        REPLY_LOCALE.reset(locale_token)
+    if allowed_reads is not None:
+        result.timingMs = {**(result.timingMs or {}), "authorizedReadOptions": 1}
+    return result
+
+
+async def _orchestrate(orchestrator, body, visible_rows, allowed_reads, upload_candidate, write_options, locale):
     options = body.options
     min_confidence = options.minConfidence
     enable_llm = options.enableLlmFallback
-
-    result = await orchestrator.match(
+    return await orchestrator.match(
         query=body.query,
         factoryId=body.factoryId,
         businessType=body.businessType,
@@ -171,12 +189,12 @@ async def _do_match(
         **({"require_decision": True} if body.requireDecision or allowed_reads is not None else {}),
         **({"upload_candidate": True} if upload_candidate else {}),
         **({"write_options": write_options} if write_options is not None else {}),
+        # 默认语言不传: 与改动前的调用逐字相同 (老的假编排器签名不受影响)
+        **({"locale": locale} if locale is not None else {}),
+        **({"multi_read": True} if body.multiReadCapable else {}),
         min_confidence=min_confidence,
         enable_llm=enable_llm,
     )
-    if allowed_reads is not None:
-        result.timingMs = {**(result.timingMs or {}), "authorizedReadOptions": 1}
-    return result
 
 
 def option_set_hash(visible_rows) -> str:

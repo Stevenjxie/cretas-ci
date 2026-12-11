@@ -102,5 +102,15 @@
     "daily": "Daily figures",
     "noValues": "No values are available to summarize. See the charts for details.",
     "limitations": "See the charts for the limitations of the available data."
+  },
+  "decisionReplies": {
+    "none": "I couldn't match this to a function in the system, so nothing was done. Try rephrasing, or say “help” to see what I can do.",
+    "cancel": "OK, I won't do that for now. Just tell me when you need it.",
+    "askWhat": "Please tell me what you want to look up or do.",
+    "lookupOptions": "The system can look up: {names}. Nothing has been looked up yet, so no figures can be given. Please say which one you need.",
+    "listSeparator": ", ",
+    "howToOrDoNow": "Do you want the steps for a function, or should I do something now? Please tell me a bit more.",
+    "discussOrDo": "Are you asking how something works, or do you want me to look it up or do it now? Please tell me a bit more.",
+    "purposeUnavailable": "The system can't confirm your request right now. Please try again later. No business operation has been carried out."
   }
 }

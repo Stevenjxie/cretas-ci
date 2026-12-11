@@ -26,6 +26,8 @@ from ai.dto import (
     ActionType,
     AIIntentConfigDto,
     CandidateIntentDto,
+    ExecutionStrategy,
+    IntentMatchInner,
     IntentMatchResultDto,
     MatchMethod,
     QuestionType,
@@ -46,11 +48,20 @@ from ai.matcher.decision import (ASK_KEY, ASK_UNAVAILABLE_KEY, CLARIFY_KEY, DIAL
                                  intent_text, is_unique_choice_winner)
 from ai.matcher.fallback_combo import HOPS, FallbackDecision, FallbackThresholds, run_fallback
 from ai.ask_policy import AGGRESSIVE, AskTier, resolve as resolve_ask_tier
+from ai.replies import join_names, reply_text
+from common.locale import DEFAULT_LANGUAGE
 
 # 判「以上都不是」时给用户的话: 不执行, 并告诉他怎么继续 (说「帮助」走 SYSTEM_HELP)。
-NONE_REPLY = "这句话我没对上系统里的功能，所以先不做任何操作。可以换个说法，或者说「帮助」看看我能做什么。"
+# 话术按请求语言取 (ai/replies.py, 资源在 common/ai_output_<locale>.json); 这两个常量是默认语言那一份, 供比较与旧测试用。
+NONE_REPLY = reply_text("none", DEFAULT_LANGUAGE)
+# WEIMEI-ASK-1212 r2 (F3): Java MultiReadAnswerService.MAX_READS = 3; 配置再大也不超过它 (选项数按 2^n 涨)
+JAVA_MULTI_READ_MAX = 3
+
+
+def multi_read_limit(config) -> int:
+    return min(JAVA_MULTI_READ_MAX, max(2, int(getattr(config, "multi_read_max", JAVA_MULTI_READ_MAX))))
 # 合并理解判为取消 (CANCEL): 不执行, 也不追问。
-CANCEL_REPLY = "好的，这件事先不办了。需要时再告诉我。"
+CANCEL_REPLY = reply_text("cancel", DEFAULT_LANGUAGE)
 
 # REPORT-WORK-CLARIFY-1201: 「判断用户目的」这一步不可用 (失败 / 空 / 超时 / 坏 JSON, purpose is None) 时,
 # 只有这些已选中的报工写意图照常交给 Java, 其余意图仍按受限处理 (fail closed: 写意图压成澄清, 读意图只读)。
@@ -130,6 +141,8 @@ class Orchestrator:
         require_decision: bool = False,
         upload_candidate: bool = False,
         write_options: Optional[Dict[str, str]] = None,
+        locale: Optional[str] = None,
+        multi_read: bool = False,
     ) -> IntentMatchResultDto:
         """三层识别对开启的业态生效; 其余业态 (以及三层拿不到结果时) 走旧的 5-8 级。
 
@@ -179,7 +192,8 @@ class Orchestrator:
                 result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                     history, task_state=task_state, ask_policy=ask_policy,
                                                     catalog_version=catalog_version, scope_state=scope_state, phrase_hints=hints,
-                                                    upload_candidate=upload_candidate, write_options=write_options)
+                                                    upload_candidate=upload_candidate, write_options=write_options,
+                                                    locale=locale, multi_read=multi_read)
                 if (scope_state.get("used") and not scope_state.get("purposeRestricted")
                         and self._wants_wide_retry(result)):
                     # 业务域收窄后判成「以上都不是 / 先问清楚 / 没答出来」: 可能是域判错把对的意图挤掉了。
@@ -188,7 +202,8 @@ class Orchestrator:
                                                         history, task_state=task_state, ask_policy=ask_policy,
                                                         catalog_version=catalog_version, scope_state=scope_state,
                                                         widen=True, phrase_hints=hints,
-                                                        upload_candidate=upload_candidate, write_options=write_options)
+                                                        upload_candidate=upload_candidate, write_options=write_options,
+                                                        locale=locale, multi_read=multi_read)
                     if result is not None:
                         result.timingMs = {**(result.timingMs or {}), "domainRetryWide": 1}
             except Exception as ex:
@@ -258,6 +273,8 @@ class Orchestrator:
         phrase_hints: Optional[List[str]] = None,
         upload_candidate: bool = False,
         write_options: Optional[Dict[str, str]] = None,
+        locale: Optional[str] = None,
+        multi_read: bool = False,
     ) -> Optional[IntentMatchResultDto]:
         """① 已审核精确表 → ② 读概率决策 → ③ 置信不够则 requiresConfirmation (Java 出按钮)。
 
@@ -360,6 +377,10 @@ class Orchestrator:
                 and isinstance(retriever, BlendRetriever)):
             if turns:
                 timing["rerankSkippedHistory"] = 1
+            elif not self.config.recall_covers(locale):
+                # WEIMEI-ASK-1212: 向量 (gte-base-zh) 与微调重排只覆盖中文; 别的语言只靠它们会把对的功能挤出候选
+                # (线上意大利语原话 10 个候选里没有生产类)。改走 LLM 粗选 (看全目录) + 向量补足, 与带对话历史的轮次同一条路。
+                timing["rerankSkippedLocale"] = 1
             else:
                 codes = await self._rerank_candidates(query, factoryId, businessType, retriever, by_code, timing)
 
@@ -475,12 +496,104 @@ class Orchestrator:
                 "decision_no_probs_" + (exit_metrics.get_luna_failure_reason() and "after_luna" or "qwen_only"))
 
 
-        return self._resolve_decision(
-            result, fallback.choice_probs if fallback is not None else (probs or {}),
+        probabilities = fallback.choice_probs if fallback is not None else (probs or {})
+        resolved = self._resolve_decision(
+            result, probabilities,
             codes, by_code, query, timing, t0, state, purpose,
             purpose_enabled=special, purpose_ms=timing.get("requestPurposeMs"),
             fallback=fallback, ask_tier=ask_tier, purpose_parse=purpose_meta["parse"], purpose_source=purpose_meta["source"],
         )
+        if multi_read:
+            both = await self._multi_read(resolved, query, role, history, probabilities, codes, by_code,
+                                          visible_intents, timing, t0, state, purpose, special, fallback, ask_tier)
+            if both is not None:
+                return both
+        return resolved
+
+    async def _multi_read(self, resolved, query, role, history, probabilities, codes, by_code, visible_intents,
+                          timing, t0, state, purpose, purpose_enabled, fallback, ask_tier):
+        """WEIMEI-ASK-1212: 单选没定下、正要出按钮时, 问决策模型这句话是不是同时要几项只读数据。
+
+        线上「10月一共生产了多少批，总产量多少公斤」: 批次数与产量分属两个只读功能, 没有一个功能两样都给,
+        模型就把概率压在「以上都不是」(0.46) 上, 结果出了二选一的按钮, 一个数都没给。
+        这里只在「本来就要澄清」时多问一道组合题; 模型选中的是 ≥2 项的组合、概率够且唯一最高 ⇒ 交 Java 逐项只读执行
+        (Java 再按自己的工具登记核一遍是不是只读, 逐项过权限与遮价), 否则原样返回原来的澄清。
+        ⛔ 不看原话: 候选、组合、选不选都由模型给的概率定; 写意图不进组合; 「必须先问」的信号在时不问这道题。
+        """
+        threshold = getattr(self.config, "multi_read_threshold", 0.0)
+        if (threshold <= 0 or resolved is None or resolved.bestMatch is not None
+                or not resolved.requiresConfirmation or state.get("purposeRestricted")):
+            return None
+        marks = resolved.timingMs or {}
+        if any(marks.get(k) for k in ("requestPurposeUnresolved", "requestPurposeUnavailable",
+                                      "requestPurposeInformation", "mergedCancel")):
+            return None
+        if purpose_enabled and purpose != RequestPurpose.CURRENT:
+            return None
+        if fallback is not None and fallback.outcome == "CLARIFY" and fallback.reason == "clarify_signal":
+            return None  # 判断题说这一轮必须先问 (指代不明 / 查还是改两可 …): 真含糊的照旧问
+        if (ask_tier is not None and ASK_KEY in probabilities
+                and probabilities[ASK_KEY] >= ask_tier.ask_threshold):
+            return None
+        model_probs = {k: v for k, v in probabilities.items() if k not in NON_INTENT_KEYS}
+        reads = [c for c in sorted((c for c in (codes or []) if c in by_code and model_probs.get(c, 0.0) > 0),
+                                   key=lambda c: -model_probs.get(c, 0.0))
+                 if not _is_write_row(by_code[c])][:multi_read_limit(self.config)]
+        if len(reads) < 2:
+            return None
+        started = time.time()
+        dist = await self.decision_matcher.read_set(query, role, [by_code[c] for c in reads], history)
+        timing["multiReadMs"] = int((time.time() - started) * 1000)
+        if not dist:
+            timing["multiReadUnavailable"] = 1
+            return None
+        winner = max(dist, key=dist.get)
+        p = dist[winner]
+        trace = exit_metrics.get_decision_trace()
+        log = trace.get("_decision_log") if trace is not None else None
+        readable = {"+".join(k) or "NONE": round(v, 4) for k, v in dist.items()}
+        # 只记意图码与概率, 不记原话
+        logger.info("intent_multi_read reads=%s winner=%s p=%.4f dist=%s", ",".join(reads),
+                    "+".join(winner) or "NONE", p, readable)
+        if isinstance(log, dict):
+            log["multi_read"] = readable
+        if len(winner) < 2 or p < threshold or any(v >= p for k, v in dist.items() if k != winner):
+            timing["multiReadDeclined"] = 1
+            return None
+        # r2 (F4): 与 bestMatch 同一份规范化 (_build_result 也这样做); 退役 / 规范化后重复 / 不在可见意图里 ⇒ 不合并
+        canonical = [canonical_code(c) for c in winner]
+        if (any(is_retired(c) for c in winner) or len(set(canonical)) != len(canonical)
+                or any(c not in by_code for c in canonical)):
+            timing["multiReadDeclined"] = 1
+            return None
+        winner = tuple(canonical)
+        cands = [CandidateIntentDto(
+            intentCode=c, intentName=by_code[c].get("intent_name") or c, intentCategory=by_code[c].get("intent_category"),
+            confidence=round(float(p), 4), matchMethod=MatchMethod.LLM, description=by_code[c].get("description"),
+        ) for c in winner]
+        # 副本: 原来的澄清结果与 timing 共用同一个字典, 下面放弃时它必须原样 (仍带 purposeConfirmationOnly)
+        multi_timing = {k: v for k, v in timing.items()
+                        if k not in ("decisionNoSelection", "purposeConfirmationOnly", "decisionMultiChoiceOnly",
+                                     "decisionNone")}
+        multi_timing.update({"multiRead": 1, "multiReadExecute": 1, "multiReadCount": len(winner),
+                             # Java 侧按它的工具登记再核一遍: 任何一项是写 ⇒ 不执行 (MultiReadAnswerService)
+                             "purposeReadOnly": 1, "totalMs": int((time.time() - t0) * 1000)})
+        result = self._build_result(query=query, top_candidates=cands, method=MatchMethod.LLM,
+                                    visible_intents=visible_intents, min_confidence=0.0, timing=multi_timing)
+        if result.bestMatch is None or result.bestMatch.intentCode != winner[0]:
+            timing["multiReadDeclined"] = 1
+            return None
+        # r2 (F2): Java 不合并时回到改动前的澄清按钮 —— 按钮用的就是这份候选 (改动前那次澄清的 topCandidates)
+        result.topCandidates = list(resolved.topCandidates or [])
+        result.questionType = QuestionType.OPERATIONAL_COMMAND
+        result.isMultiIntent = True
+        result.additionalIntents = [IntentMatchInner(
+            intentCode=c, intentName=by_code[c].get("intent_name") or c, confidence=round(float(p), 4),
+            executionOrder=i + 2) for i, c in enumerate(winner[1:])]
+        result.executionStrategy = ExecutionStrategy.PARALLEL
+        if isinstance(log, dict):
+            log["gate"] = "multi_read"
+        return result
 
     def _resolve_decision(self, result, probabilities, codes, by_code, query, timing, t0, state,
                           purpose, *, purpose_enabled=True, purpose_ms=None, merged=None, fallback=None, ask_tier=None, purpose_parse="fail", purpose_source="none"):
@@ -565,7 +678,7 @@ class Orchestrator:
         selected_read = selected is not None and not _is_write_row(by_code[selected])
         if (question_type is not None and not selected_read
                 and not timing.get("mergedCancel") and not (
-                    result is not None and result.conversationMessage == CANCEL_REPLY)):
+                    result is not None and result.conversationMessage in (CANCEL_REPLY, reply_text("cancel")))):
             answer = self._none_result(query, timing, t0)
             answer.questionType = question_type
             answer.conversationMessage = None
@@ -613,7 +726,7 @@ class Orchestrator:
                 clarification = self._none_result(query, timing, t0)
                 clarification.conversationMessage = None
                 clarification.requiresConfirmation = True
-                clarification.clarificationQuestion = "请再说明您想查询或办理什么。"
+                clarification.clarificationQuestion = reply_text("askWhat")
                 # A model abstention remains an abstention: offer its ranked business
                 # alternatives for an explicit user choice, never execute one here.
                 ranked = sorted((c for c in codes if c in by_code and model_probs.get(c, 0.0) > 0),
@@ -627,10 +740,7 @@ class Orchestrator:
                 lookup_names = [by_code[c].get("intent_name") or c for c in ranked
                                 if not _is_write_row(by_code[c])][:3]
                 if lookup_names:
-                    clarification.clarificationQuestion = (
-                        "系统可以查询的数据包括：" + "、".join(lookup_names)
-                        + "。尚未查询，不能给出数值；请说明您要查询哪项。"
-                    )
+                    clarification.clarificationQuestion = reply_text("lookupOptions", names=join_names(lookup_names))
                 if ranked:
                     clarification.timingMs["purposeConfirmationOnly"] = 1
                     # B643: the model's own vote was "none of these functions" (NONE is the
@@ -726,7 +836,7 @@ class Orchestrator:
 
         if u.act == "CANCEL":
             timing["mergedCancel"] = 1
-            return finish(self._none_result(query, timing, t0, CANCEL_REPLY), {})
+            return finish(self._none_result(query, timing, t0, reply_text("cancel")), {})
         if not codes:
             return finish(None, {})
         clarify = u.act == "NEED_CLARIFY" or u.clarify_probability >= self.config.decision_clarify_threshold
@@ -786,26 +896,24 @@ class Orchestrator:
         if purpose == RequestPurpose.INFORMATION_ONLY:
             timing["requestPurposeInformation"] = 1
             result.requiresConfirmation = True
-            result.clarificationQuestion = "您想了解哪个功能的操作步骤，或需要我现在处理什么？请再说明一下。"
+            result.clarificationQuestion = reply_text("howToOrDoNow")
         else:
             if purpose is None:
                 logger.info("ai_cannot_confirm reason=purpose_unavailable")
             timing["requestPurposeUnresolved" if purpose is not None else "requestPurposeUnavailable"] = 1
             result.requiresConfirmation = True
-            result.clarificationQuestion = ("您是在讨论操作方法，还是希望我现在查询或办理？请再说明一下。"
-                                            if purpose is not None else
-                                            "系统暂时无法确认您的请求，请稍后重试。当前不会进行业务操作。")
+            result.clarificationQuestion = reply_text("discussOrDo" if purpose is not None else "purposeUnavailable")
         timing["totalMs"] = int((time.time() - t0) * 1000)
         result.timingMs = timing
         return result
 
     def _none_result(self, query: str, timing: Dict[str, int], t0: float,
-                     message: str = NONE_REPLY) -> IntentMatchResultDto:
+                     message: Optional[str] = None) -> IntentMatchResultDto:
         timing["decisionNone"] = 1
         timing["totalMs"] = int((time.time() - t0) * 1000)
         result = IntentMatchResultDto.empty(userInput=query)
         result.matchMethod = MatchMethod.LLM
-        result.conversationMessage = message
+        result.conversationMessage = reply_text("none") if message is None else message
         result.timingMs = timing
         return result
 
@@ -897,7 +1005,7 @@ class Orchestrator:
         if fb.outcome == "NONE":
             if fb.reason == "choice_none" and fb.choice_probs and max(fb.choice_probs, key=fb.choice_probs.get) == NONE_KEY:
                 timing["decisionModelAbstained"] = 1
-            return self._none_result(query, timing, t0, CANCEL_REPLY if fb.reason == "act_cancel" else NONE_REPLY)
+            return self._none_result(query, timing, t0, reply_text("cancel" if fb.reason == "act_cancel" else "none"))
         if fb.outcome == "EXECUTE" and fb.intent in by_code:
             row = by_code[fb.intent]
             if _is_write_row(row):
