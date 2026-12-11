@@ -895,6 +895,23 @@ public class SseStreamingService {
                 return;
             }
 
+            // SUSPEND-RESUME-1212: 决策模型给的是「请选择」(没有选中), 但它候选里排在最前的那件事 —— 直接是最近挂起的
+            // 那个任务, 或排在「继续上一件事」类选项之后紧跟着的就是它 —— 指向任务状态里的栈顶挂起任务: 按「模型选中了
+            // 那个挂起任务」走下面与选中时同一条准入 + 恢复 (意图权限 / 写准入 / 只读页拦写 / 审批 / 新值不恢复全部照旧;
+            // 只恢复槽位, 补齐后仍出写确认)。依据只有模型的候选顺序与结构化任务状态, 不看原话。没有挂起任务 = 原样澄清。
+            IntentMatchResult modelClarification = null;
+            if (!matchResult.hasMatch() && trustedFactoryActor && !factoryPackConstrained && !openTaskAtStart
+                    && !negationVetoWrite && verifiedUpload == null && !Boolean.TRUE.equals(request.getPreviewOnly())
+                    && !Boolean.TRUE.equals(request.getSkipSlotFilling())) {
+                IntentMatchResult chosen = clarificationChoosingSuspendedTask(factoryId, matchResult, taskState);
+                if (chosen != null) {
+                    log.info("[SSE][TaskResume] 模型澄清候选指向栈顶挂起任务, 按选中该任务处理: intent={}",
+                            chosen.getBestMatch().getIntentCode());
+                    modelClarification = matchResult;
+                    matchResult = chosen;
+                }
+            }
+
             // 5. 处理识别结果
             if (!matchResult.hasMatch()) {
                 if (factoryPackConstrained) {
@@ -1036,7 +1053,8 @@ public class SseStreamingService {
                         return;
                     }
                 }
-                streamRecognitionClarification(emitter, factoryId, userId, userRole, request, matchResult,
+                streamRecognitionClarification(emitter, factoryId, userId, userRole, request,
+                        modelClarification != null ? modelClarification : matchResult,
                         trustedFactoryActor, startTime);
                 return;
             }
@@ -1095,7 +1113,8 @@ public class SseStreamingService {
                     return;
                 }
                 if (needsClarification) {
-                    streamRecognitionClarification(emitter, factoryId, userId, userRole, request, matchResult,
+                    streamRecognitionClarification(emitter, factoryId, userId, userRole, request,
+                            modelClarification != null ? modelClarification : matchResult,
                             trustedFactoryActor, startTime);
                     return;
                 }
@@ -2088,11 +2107,9 @@ public class SseStreamingService {
         // A model clarification may still select the top suspended task. Only the
         // most recently suspended task is eligible; slot collection is reopened,
         // and streamTaskResume separately rejects new values and checks admission.
-        boolean topSuspendedCandidate = match.getTopCandidates() != null && !match.getTopCandidates().isEmpty()
-                && code.equals(match.getTopCandidates().get(0).getIntentCode())
-                && taskState.get("tasks") instanceof List<?> tasks && tasks.stream().anyMatch(
-                        task -> task instanceof Map<?, ?> summary && Integer.valueOf(1).equals(summary.get("level"))
-                                && code.equals(summary.get("intentCode")));
+        // SUSPEND-RESUME-1212: 「排在最前」跳过模型排在它前面的「继续上一件事」类选项 (见 leadingTaskCandidate)。
+        boolean topSuspendedCandidate = code.equals(leadingTaskCandidate(match))
+                && code.equals(topSuspendedIntent(taskState));
         if (match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM || Boolean.TRUE.equals(match.getIsMultiIntent())
                 || Long.valueOf(1L).equals(timing.get("lunaWriteNearTie"))
                 || Long.valueOf(1L).equals(timing.get(RoleAwareIntentRepicker.REPICK_MARKER))
@@ -2102,6 +2119,72 @@ public class SseStreamingService {
         return taskState.get("tasks") instanceof List<?> tasks && tasks.stream().anyMatch(
                 task -> task instanceof Map<?, ?> summary && code.equals(summary.get("intentCode"))
                         && summary.get("level") instanceof Integer level && level > 0);
+    }
+
+    /**
+     * 「继续上一件事」类会话选项 (ContextContinueTool 的三个意图码)。决策模型把它排在最前 = 它认为用户在接着刚才的事;
+     * 本身不是一件可办的业务, 所以找「模型排在最前的那件事」时跳过它。只看模型输出的意图码, 不看原话。
+     */
+    static final Set<String> CONTINUATION_OPTIONS =
+            Set.of("CONTEXT_CONTINUE", "CONTINUE_LAST_OPERATION", "SYSTEM_RESUME_LAST_ACTION");
+
+    /**
+     * 模型候选 (按模型给的顺序) 里排在最前的那件事: 跳过排在它前面的 {@link #CONTINUATION_OPTIONS},
+     * 取第一个其它意图码。候选为空 / 只有「继续」类选项 / 遇到空项 = null。
+     */
+    static String leadingTaskCandidate(IntentMatchResult match) {
+        if (match == null || match.getTopCandidates() == null) return null;
+        for (IntentMatchResult.CandidateIntent candidate : match.getTopCandidates()) {
+            if (candidate == null || candidate.getIntentCode() == null || candidate.getIntentCode().isBlank()) {
+                return null;
+            }
+            if (!CONTINUATION_OPTIONS.contains(candidate.getIntentCode())) return candidate.getIntentCode();
+        }
+        return null;
+    }
+
+    /** 任务状态摘要里的栈顶挂起任务 (level 1 = 最近挂起的) 的意图码; 没有 = null。 */
+    static String topSuspendedIntent(Map<String, Object> taskState) {
+        if (taskState == null || !(taskState.get("tasks") instanceof List<?> tasks)) return null;
+        for (Object task : tasks) {
+            if (task instanceof Map<?, ?> summary && Integer.valueOf(1).equals(summary.get("level"))
+                    && summary.get("intentCode") instanceof String code && !code.isBlank()) {
+                return code;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * SUSPEND-RESUME-1212: 决策模型给了「请选择」而没有选中任何意图, 但它排在最前的那件事 ({@link #leadingTaskCandidate})
+     * 就是栈顶挂起任务 → 返回「选中了该任务」的识别结果 (置信度 = 模型给该候选的分, 仍要求确认), 交给与选中时同一条
+     * 准入 + 恢复路径; 其余情况 (没有挂起任务、排在最前的是别的事、不是模型给的、模型没给分、意图已停用) = null, 原样澄清。
+     */
+    private IntentMatchResult clarificationChoosingSuspendedTask(String factoryId, IntentMatchResult match,
+                                                                 Map<String, Object> taskState) {
+        if (match == null || match.getBestMatch() != null
+                || match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM
+                || !Boolean.TRUE.equals(match.getRequiresConfirmation())) {
+            return null;
+        }
+        // 有意覆盖模型的「以上都不是」(none 分最高): 只在模型自己把「继续上一件事」类选项排在第一时才算有继续的依据。
+        // 挂起任务直接排第一而没有继续类选项领先 = 没有「接着刚才」的证据 (如「报工怎么填」), 照旧出选项 (复审 N1)。
+        List<IntentMatchResult.CandidateIntent> ranked = match.getTopCandidates();
+        if (ranked == null || ranked.isEmpty() || ranked.get(0) == null
+                || !CONTINUATION_OPTIONS.contains(ranked.get(0).getIntentCode())) {
+            return null;
+        }
+        String code = leadingTaskCandidate(match);
+        if (code == null || !code.equals(topSuspendedIntent(taskState))) return null;
+        double confidence = match.getTopCandidates().stream()
+                .filter(c -> c != null && code.equals(c.getIntentCode()) && c.getConfidence() != null)
+                .mapToDouble(IntentMatchResult.CandidateIntent::getConfidence).findFirst().orElse(0.0);
+        if (!(confidence > 0)) return null;
+        Optional<AIIntentConfig> config = aiIntentService.getIntentByCode(factoryId, code)
+                .filter(c -> Boolean.TRUE.equals(c.getIsActive()));
+        if (config.isEmpty()) return null;
+        IntentMatchResult chosen = match.toBuilder().bestMatch(config.get()).confidence(confidence).build();
+        return mayResumeSelectedTask(chosen, code, taskState) ? chosen : null;
     }
 
     private boolean hasToolParameters(IntentExecuteRequest request, AIIntentConfig intent) {
