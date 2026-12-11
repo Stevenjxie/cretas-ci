@@ -12,34 +12,36 @@ from contextvars import ContextVar
 
 ask_id = ContextVar("stage_ask_id", default=None)
 model_event = re.compile(
-    r"\[llm_router\] (?:slot=[\w-]+|aliyun decision|decision) OK via ([\w-]+)/([\w.-]+)(?: \((?:\d+|None)ms model\))?"
-    r"|\[llm_router_stream\] slot=[\w-]+ streaming via ([\w-]+)/([\w.-]+)"
+    r"\[llm_router\] (?:slot=[\w-]+ OK|aliyun decision OK|decision OK) via ([\w-]+)/([\w.:-]+)"
+    r"(?: elapsed_ms=\d+ chain_ms=\d+(?: waited_ms=\d+)?| \((?:\d+|None)ms model\))?"
+    r"|\[llm_router_stream\] slot=[\w-]+ streaming via ([\w-]+)/([\w.:-]+)"
 )
 
 
 def configure_stage_models(app, router):
     settings = json.loads(Path(__file__).with_name("ask-models.json").read_text(encoding="utf-8"))
-    accounts = ("aliyun_a_vl", "aliyun_c_vl")
-    fast = [(account, model) for model in settings["fast"] for account in accounts]
-    quality = [(account, model) for model in settings["quality"] for account in accounts]
-    decision = (accounts[1], settings["decision"])
-    choice = ("openai", settings["choice"])
-    allowed = set(fast + quality + [decision, choice])
-    parity = (
-        [pair for pair in router._FREE_FAST if pair[0] in accounts] == fast
-        and [pair for pair in router._FREE_QUALITY if pair[0] in accounts] == quality
-        and router.ALIYUN_DECISION_PAIR == decision
-        and router.DECISION_CHOICE_PAIR == choice
-        and bool(settings["banned"])
-        and all(router.is_paid_denied(name) for name in settings["banned"])
-    )
+    accounts = tuple(settings["accounts"])
+    banned = tuple(settings["banned"])
+    if not hasattr(router, "stage_allowed_pairs"):
+        raise RuntimeError("Stage cannot start: common.llm_router has no stage_allowed_pairs(); the router changed, update the stage guard")
+    if not banned or not all(router.is_paid_denied(name) for name in banned):
+        raise RuntimeError("Stage cannot start: the router does not deny every banned model in ask-models.json")
+    allowed = {
+        pair for pair in router.stage_allowed_pairs()
+        if pair[0] in accounts and not router.is_paid_denied(pair[1])
+        and not any(pair[1].lower().startswith(name) for name in banned)
+    }
+    if router.decision_choice_enabled():
+        allowed.add(tuple(router.DECISION_CHOICE_PAIR))
+    if not allowed:
+        raise RuntimeError("Stage cannot start: the router returned no free model pairs for accounts " + ",".join(accounts))
     original_refusal = router._refuse_reason
 
-    def refuse(account, model, today=None):
-        if (not parity or (account, model) not in allowed or router.is_paid_denied(model)
-                or any(model.lower().startswith(name) for name in settings["banned"])):
+    def refuse(account, model, *args, **kwargs):
+        if ((account, model) not in allowed or router.is_paid_denied(model)
+                or any(model.lower().startswith(name) for name in banned)):
             return "stage_model_not_approved"
-        return original_refusal(account, model, today)
+        return original_refusal(account, model, *args, **kwargs)
 
     router._refuse_reason = refuse
 
