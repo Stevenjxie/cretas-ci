@@ -99,7 +99,7 @@ def evidence_model(needle):
         for key, table in context["tables"].items():
             values = [v for item in table.get("values", {}).values() for v in item.get("values", [])]
             columns = " ".join(table["columns"])
-            if any(needle in v for v in values) or (needle == "计划与实际" and "计划品项数" in columns and "产出" in columns):
+            if any(needle in v for v in values) or (needle == "计划与实际" and table.get("plan_item_count_pair")):
                 strong.append(key)
             elif needle.split("与")[0] in columns:
                 weak.append(key)
@@ -472,7 +472,13 @@ async def test_q10_end_to_end_plan_vs_actual_numbers(monkeypatch, decision):
     blocks = []
     model, events, done, _ = await pick_and_compute(
         monkeypatch, decision, Q10, "计划与实际", {"intent": "none"}, computed_blocks=blocks)
-    assert any(e == "data_source" and d["uploadId"] == DAY for e, d in events), events
+    assert any(e == "data_source" and d["uploadId"] == DAY and d["autoSelected"] for e, d in events), events
+    assert done["success"] and done["uploadId"] == DAY
+    machine, daily, detail = model.seen[0]["context"]["tables"].values()
+    assert daily["plan_item_count_pair"] == {
+        "planned": "原表计划品项数", "produced_within_plan": "已产出计划品项数",
+    }
+    assert "plan_item_count_pair" not in machine and "plan_item_count_pair" not in detail
     assert "| 75 | 55 | 20 | 73.33% | 9 |" in blocks[0]
 
 

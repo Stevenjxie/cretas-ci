@@ -300,6 +300,9 @@ class Response(io.BytesIO):
 
 @pytest.mark.parametrize("body, status, expected", [
     ('{ "success":false, "data":{"status":"NO_PERMISSION","message":"保留  原始答复"} }', 200, 1),
+    ('{ "success":false, "code":400, "message":"AI 未返回任何结果，请重试或换一种说法。", "data":null }', 200, 1),
+    ('{ "success":false, "code":200, "message":"contradictory", "data":null }', 200, 2),
+    ('{ "success":false, "code":400, "message":"", "data":null }', 200, 2),
     ('{ broken  json', 200, 2),
     ('{ "message":"HTTP拒绝" }', 403, 2),
 ])
