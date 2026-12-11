@@ -111,5 +111,15 @@
     "daily": "Dati giornalieri",
     "noValues": "Non ci sono valori da riepilogare. Consulta i grafici per i dettagli.",
     "limitations": "Consulta i grafici per i limiti dei dati disponibili."
+  },
+  "decisionReplies": {
+    "none": "Non ho trovato una funzione del sistema che corrisponda a questa frase, quindi non ho eseguito nessuna operazione. Prova a riformulare, oppure scrivi «aiuto» per vedere cosa posso fare.",
+    "cancel": "Va bene, per ora non procedo. Dimmelo quando ti serve.",
+    "askWhat": "Indica che cosa vuoi consultare o fare.",
+    "lookupOptions": "Il sistema può consultare: {names}. Non ho ancora eseguito nessuna ricerca, quindi non posso indicare valori. Dimmi quale dato ti serve.",
+    "listSeparator": ", ",
+    "howToOrDoNow": "Vuoi sapere come si usa una funzione, oppure vuoi che faccia qualcosa adesso? Spiegami meglio.",
+    "discussOrDo": "Mi chiedi come si fa un'operazione, oppure vuoi che consulti o esegua qualcosa adesso? Spiegami meglio.",
+    "purposeUnavailable": "Al momento il sistema non riesce a confermare la richiesta. Riprova più tardi. Non è stata eseguita nessuna operazione."
   }
 }
