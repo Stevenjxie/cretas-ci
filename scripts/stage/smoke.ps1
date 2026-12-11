@@ -33,15 +33,21 @@ try {
         if (!(Get-StageProcess $state.processes.$name)) { throw "Stage-owned $name process is absent" }
     }
     $python = Invoke-RestMethod -Uri $StageHealth.python -TimeoutSec 4 -MaximumRedirection 0
+    # run-python.py writes the router-derived allowed set at startup; missing/unreadable/empty = not measured.
+    $allowedFile = Join-Path $run 'ask-allowed-models.json'
+    $configuredModels = @()
+    if (Test-Path -LiteralPath $allowedFile) {
+        try { $configuredModels = @((Get-Content -Raw -LiteralPath $allowedFile | ConvertFrom-Json) | ForEach-Object { "$($_.account)/$($_.model)" }) } catch { $configuredModels = @() }
+    }
     $report.askConfiguration = [ordered]@{
-        ready = [bool]($manifest.llmConfigured -and $python.llmProvidersReady -eq $true)
-        configuredModels = @($manifest.askModels | Where-Object { $_ })
+        ready = [bool]($manifest.llmConfigured -and $python.llmProvidersReady -eq $true -and $configuredModels.Count -gt 0)
+        configuredModels = $configuredModels
         missingEnvironment = @($manifest.askMissingEnvironment | Where-Object { $_ })
         issue = $manifest.askConfigurationIssue
         observations = Join-Path $run 'ask-models.jsonl'
     }
     if (!$report.askConfiguration.ready -and !$report.askConfiguration.issue) {
-        $report.askConfiguration.issue = 'model_router_not_ready'
+        $report.askConfiguration.issue = if (!$configuredModels.Count) { 'model_set_unavailable' } else { 'model_router_not_ready' }
     }
     $askConfigPath = Join-Path $shots 'ask-config.json'
     Write-StageJson $askConfigPath $report.askConfiguration

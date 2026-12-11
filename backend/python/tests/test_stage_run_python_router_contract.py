@@ -109,6 +109,36 @@ class StageModelGuardTest(unittest.TestCase):
             run_python.configure_stage_models(DummyApp(), router)
             self.assertNotEqual(router._refuse_reason(*choice), "stage_model_not_approved")
 
+    def test_writes_the_allowed_set_for_smoke_when_a_models_file_is_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "ask-allowed-models.json"
+            with mock.patch.dict(os.environ, {"STAGE_ASK_MODELS_FILE": str(target)}):
+                self.configure()
+            rows = json.loads(target.read_text(encoding="utf-8"))
+        written = {(row["account"], row["model"]) for row in rows}
+        self.assertEqual(written, set(self.stage_pairs()))
+        self.assertTrue(written)
+        for _, model in written:
+            self.assertFalse(router.is_paid_denied(model), model)
+
+    def test_no_models_file_is_written_without_the_env_var(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            os.environ.pop("STAGE_ASK_MODELS_FILE", None)
+            before = os.getcwd()
+            os.chdir(directory)
+            try:
+                self.configure()
+                self.assertEqual(list(Path(directory).iterdir()), [])
+            finally:
+                os.chdir(before)
+
+    def test_launcher_and_smoke_agree_on_the_models_file(self):
+        up = (HERE / "up.ps1").read_text(encoding="utf-8")
+        smoke = (HERE / "smoke.ps1").read_text(encoding="utf-8")
+        self.assertIn("STAGE_ASK_MODELS_FILE = Join-Path $run 'ask-allowed-models.json'", up)
+        self.assertIn("Join-Path $run 'ask-allowed-models.json'", smoke)
+        self.assertIn("$configuredModels.Count -gt 0", smoke)
+
     def test_fails_loudly_when_the_router_accessor_is_missing(self):
         fake = mock.Mock(spec=[name for name in dir(router) if name != "stage_allowed_pairs"])
         with self.assertRaisesRegex(RuntimeError, "stage_allowed_pairs"):
