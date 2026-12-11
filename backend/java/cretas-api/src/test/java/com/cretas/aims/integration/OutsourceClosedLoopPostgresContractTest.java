@@ -565,6 +565,7 @@ class OutsourceClosedLoopPostgresContractTest {
         input.put("sourceOrderNo", d.orderNo());
         var created = executeQualityReturnTool(input);
         assertThat(created.path("success").asBoolean()).as(created.toString()).isTrue();
+        assertThat(created.path("data").path("message").asText()).contains(d.orderNo());
         String draftId = created.path("data").path("id").asText();
         var aiDraft = qros.findById(draftId).orElseThrow();
         assertThat(aiDraft.getFactoryId()).isEqualTo(F);
