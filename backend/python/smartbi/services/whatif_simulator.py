@@ -147,7 +147,7 @@ class WhatIfSimulator:
             '总收入', '营收',
         ])
         if revenue_col:
-            cs.totalRevenue = pd.to_numeric(df[revenue_col], errors='coerce').sum()
+            cs.totalRevenue = self._column_total(df, revenue_col)
 
         # --- Cost detection ---
         cost_col = self._find_column(cols_lower, [
@@ -155,14 +155,14 @@ class WhatIfSimulator:
             '销售成本', '直接成本',
         ])
         if cost_col:
-            cs.totalCost = pd.to_numeric(df[cost_col], errors='coerce').sum()
+            cs.totalCost = self._column_total(df, cost_col)
 
         # --- If no explicit columns, try to infer from totals / summary rows ---
         if cs.totalRevenue == 0:
             # Try summing all numeric columns whose header contains 金额/amount
             amount_col = self._find_column(cols_lower, ['金额', 'amount', '合计'])
             if amount_col:
-                cs.totalRevenue = pd.to_numeric(df[amount_col], errors='coerce').sum()
+                cs.totalRevenue = self._column_total(df, amount_col)
 
         # Ingredient / labor / rent ratios
         ingredient_col = self._find_column(cols_lower, [
@@ -177,13 +177,13 @@ class WhatIfSimulator:
 
         if cs.totalRevenue > 0:
             if ingredient_col:
-                val = pd.to_numeric(df[ingredient_col], errors='coerce').sum()
+                val = self._column_total(df, ingredient_col)
                 cs.ingredientRatio = val / cs.totalRevenue if cs.totalRevenue else 0.35
             if labor_col:
-                val = pd.to_numeric(df[labor_col], errors='coerce').sum()
+                val = self._column_total(df, labor_col)
                 cs.laborRatio = val / cs.totalRevenue if cs.totalRevenue else 0.25
             if rent_col:
-                val = pd.to_numeric(df[rent_col], errors='coerce').sum()
+                val = self._column_total(df, rent_col)
                 cs.rentRatio = val / cs.totalRevenue if cs.totalRevenue else 0.10
 
             if cs.totalCost == 0:
@@ -346,6 +346,16 @@ class WhatIfSimulator:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _column_total(df: pd.DataFrame, column: str) -> float:
+        """Sum a column as a plain Python float.
+
+        A whole-number column sums to ``numpy.int64``, ``round()`` keeps that type and
+        the response model cannot serialize it: the route answered HTTP 500 for an
+        upload whose amounts were all integers (B653, ACC-C-1211-r2 upload 5364).
+        """
+        return float(pd.to_numeric(df[column], errors='coerce').sum())
 
     @staticmethod
     def _find_column(cols_lower: Dict[str, str], keywords: List[str]) -> Optional[str]:
