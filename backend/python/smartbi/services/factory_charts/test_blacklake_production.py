@@ -212,7 +212,7 @@ async def test_blacklake_decimal_quantities_through_both_routes(blacklake_app, m
 
     async def plan(_question, catalog, *_args, **_kwargs):
         return [item["id"] for item in catalog
-                if item["familyId"] == f"blacklake-production.{metric}" and item["unit"] == "KG"], {"mode": "ai"}
+                if item["metric"] == f"blacklake-production.{metric}" and item["unit"] == "KG"], {"mode": "ai"}
 
     monkeypatch.setattr(blacklake_production, "build", observe_build)
     monkeypatch.setattr(conversation, "plan", plan)
@@ -918,62 +918,3 @@ async def test_blacklake_foreign_answers_translate_generic_units_and_stages(blac
         assert cutting in lines[1]
         assert "1 box" in lines[2] if (n, locale) == (5, "en-US") else True
         assert "1 scatola;" in lines[2] if (n, locale) == (5, "it-IT") else True
-
-
-_LANGUAGE_NEUTRAL_QUESTIONS = [
-    ("zh-CN", "2026年11月切配工序的良品量是多少？请标单位。"),
-    ("en-US", "How much good output did the 切配 process record in Nov 2026? Please show the unit."),
-    ("it-IT", "Quanta produzione conforme ha registrato la fase 切配 a nov. 2026? Indica l’unità di misura."),
-]
-
-
-@pytest.mark.asyncio
-async def test_blacklake_good_by_process_route_is_language_neutral(blacklake_app, monkeypatch):
-    """B130: language may only change the wording; the decision model picks the same tool and parameters."""
-    app, _, read, _ = blacklake_app
-    today = date(2026, 11, 24)
-    monkeypatch.setattr(external_production, "business_today", lambda: today)
-    monkeypatch.setattr(external_production, "has_configured_blacklake", AsyncMock(return_value=True))
-
-    async def read_configured(factory_id, start, end, *, configured_source):
-        assert configured_source
-        return await read(factory_id, start, end)
-
-    monkeypatch.setattr(external_production, "load_external_production", read_configured)
-    decisions = []
-
-    async def stub_model(_slot, request, **_kwargs):
-        payload = json.loads(request["messages"][-1]["content"])
-        catalog = payload["catalog"]
-        if "periodContext" in payload:
-            # Period step: any non-comparison candidate, plus the November window.
-            chosen = next(item for item in catalog if not item["id"].endswith("compare-periods"))
-            body = {"selected_ids": [chosen["id"]], "periods": [
-                {"start": "2026-11-01", "end": "2026-11-30", "label": "2026-11"}]}
-        else:
-            chosen = next(item for item in catalog
-                          if item["familyId"] == "blacklake-production.process.good" and item["unit"] == "KG")
-            decisions.append((chosen["familyId"], chosen["unit"]))
-            body = {"selected_ids": [chosen["id"]]}
-        return {"choices": [{"message": {"content": json.dumps(body)}}]}
-
-    monkeypatch.setattr("common.llm_router.call_chain", stub_model)
-    answers = {}
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        for locale, question in _LANGUAGE_NEUTRAL_QUESTIONS:
-            conversation.clear_contexts()
-            response = await client.post(f"{PREFIX}/factory-analysis", headers={"Accept-Language": locale}, json={
-                "question": question, "source": "business", "year": 2026, "period_type": "all"})
-            assert response.status_code == 200, response.text
-            data = response.json()["data"]
-            answers[locale] = data
-            assert data["status"] == "answered", (locale, data["answer"])
-            assert data["plannerMode"]["mode"] == "ai", (locale, data["plannerMode"])
-            assert "15.75" in data["answer"].replace(",", "."), (locale, data["answer"])
-
-    # The model was asked for the same family and unit once per language, over the same period.
-    assert decisions == [("blacklake-production.process.good", "KG")] * 3
-    selected = {tuple(item["id"].split("@")[0] for item in data["recommendations"]) for data in answers.values()}
-    assert selected == {("blacklake-production.process.good",)}, selected
-    assert {(data["period"]["startDate"], data["period"]["endDate"]) for data in answers.values()} == {
-        ("2026-11-01", "2026-11-30")}

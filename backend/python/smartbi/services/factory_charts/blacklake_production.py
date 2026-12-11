@@ -19,9 +19,7 @@ from .engine import Dataset, series_candidate
 from .metrics import Series
 from .blacklake_cost import point_candidate
 
-STAGE_GOOD_SUFFIX = "良品数量"
-STAGE_DEFECT_SUFFIX = "不良数量"
-_STAGE_SCOPE ="工序单独统计；同一批物料经过多个工序时，各工序的产量不相加"
+_STAGE_SCOPE = "工序单独统计；同一批物料经过多个工序时，各工序的产量不相加"
 logger = logging.getLogger(__name__)
 
 
@@ -122,18 +120,12 @@ def build(dataset):
             candidate['aiMetric'] = '全部工序的不良数量明细；未指定工序时用于查询不良有哪些，逐工序列示，不跨工序相加'
             nonzero = [(stage, value) for stage, value in points if value != 0]
             zeros = len(points) - len(nonzero)
-            candidate['kpis'] = [{'label': f'{stage}{STAGE_DEFECT_SUFFIX}', 'value': series.display(value), 'unit': unit}
+            candidate['kpis'] = [{'label': f'{stage}不良数量', 'value': series.display(value), 'unit': unit}
                                  for stage, value in nonzero]
             if zeros:
                 candidate['kpis'].append({'label': '不良数量为零的其余工序', 'value': str(zeros), 'unit': '道'})
         elif key.startswith("finished.defects@"):
             candidate['aiMetric'] = '仅成品入库工序的每日不良数量，不包含其他工序'
-        elif key.startswith("process.good@"):
-            candidate['aiMetric'] = '全部工序的良品数量明细；问某个工序（如分切、包装）的良品数量或产出时选择此项，逐工序列示，不跨工序相加'
-            candidate['kpis'] = [{'label': f'{stage}{STAGE_GOOD_SUFFIX}', 'value': series.display(value), 'unit': unit}
-                                 for stage, value in points]
-        elif key.startswith("finished.good@"):
-            candidate['aiMetric'] = '仅成品入库工序的每日良品数量，只有问题明确限定成品入库时选择，不包含其他工序'
         elif key.startswith("finished.defect_rate@"):
             candidate = point_candidate(series, kind, '成品入库每日不良率趋势，逐日展示',
                                         [scope, '缺报工或分母为零的日期无不良率'])

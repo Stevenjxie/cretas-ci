@@ -170,9 +170,6 @@ async def test_defect_scope_planner_sees_server_descriptions(monkeypatch, analys
     seen = []
 
     async def provider(_slot, payload, **_kwargs):
-        if legacy:
-            # B130: the keyword route answers only when the decision model gives no decision.
-            raise TimeoutError('fixture decision model unavailable')
         body = json.loads(payload['messages'][1]['content'])
         if isinstance(body, list):
             return {'choices': [{'message': {'content': json.dumps({'rankings': [
