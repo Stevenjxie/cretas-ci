@@ -18,6 +18,8 @@ AURORA = ("aurora_chart", "qwen3:14b")
 REX = ("local_canada", "qwen3:8b")
 ALIYUN_A = ("aliyun_a_vl", "kimi-k3.1-pro")
 ALIYUN_C = ("aliyun_c_vl", "kimi-k3.1-pro")
+C35 = ("aliyun_c_vl", "qwen4-35b-a3b")
+ALIYUN_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 BASE_URL = "http://127.0.0.1:11440/v1"
 REX_URL = "http://127.0.0.1:11437/v1"
 PAYLOAD = {"messages": [{"role": "user", "content": "return a JSON object"}]}
@@ -181,6 +183,12 @@ async def test_foreground_plan_ignores_shared_chart_cloud_candidates(configured_
     assert (await llm_router.call_chain(llm_router.SLOT.CHART, PAYLOAD, chart_background=False))["choices"]
     assert client.calls == [(REX_URL + "/chat/completions", "Bearer canada-test", REX[1], 15.0)]
 
+    # 12-11 (CHART-SLOT-FREE-1211): Rex 忙时接的是严格 JSON 档实测过的 C 35B, 不是共享 CHART 链里的 A kimi
+    client.calls.clear()
+    monkeypatch.setitem(llm_router._local_inflight, REX, llm_router._LOCAL_MAX_INFLIGHT)
+    assert (await llm_router.call_chain(llm_router.SLOT.CHART, PAYLOAD, chart_background=False))["choices"]
+    assert [call[1:3] for call in client.calls] == [("Bearer c-test", C35[1])]
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["f006_lease", "invalid_ids", "missing_config"])
@@ -271,11 +279,12 @@ async def test_main_planner_accepts_a_rex_result_within_20_seconds(timed_planner
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("background", "url", "model", "attempt", "deadline"), [
-    pytest.param(False, REX_URL, REX[1], 15.0, 20.0, id="rex"),
-    pytest.param(True, BASE_URL, AURORA[1], 52.0, 60.0, id="aurora"),
+@pytest.mark.parametrize(("background", "calls", "deadline"), [
+    # 12-11 (CHART-SLOT-FREE-1211): Rex 超时后前台规划接 C 35B(本夹具 B 没 key); 两跳都卡住时仍以规划截止落规则选图
+    pytest.param(False, [(REX_URL, REX[1], 15.0), (ALIYUN_URL, C35[1], 15.0)], 20.0, id="rex"),
+    pytest.param(True, [(BASE_URL, AURORA[1], 52.0)], 60.0, id="aurora"),
 ])
-async def test_planner_timeout_returns_rule(timed_planner, monkeypatch, background, url, model, attempt, deadline):
+async def test_planner_timeout_returns_rule(timed_planner, monkeypatch, background, calls, deadline):
     conversation, planner_waits, router_waits = timed_planner
     client = _PlanningClient(model_seconds=None)
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: client)
@@ -283,10 +292,43 @@ async def test_planner_timeout_returns_rule(timed_planner, monkeypatch, backgrou
     chosen, result = await conversation.plan("今天的生产产量", CATALOG, background=background)
 
     assert (chosen, result["mode"]) == (["production"], "rule")
-    assert client.calls == [(url + "/chat/completions", model, attempt)]
+    assert client.calls == [(url + "/chat/completions", model, attempt) for url, model, attempt in calls]
     assert client.cancelled
-    assert router_waits.timeouts == [attempt]
+    assert router_waits.timeouts == [attempt for _url, _model, attempt in calls]
     assert planner_waits.timeouts == [deadline]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rex", ["busy", "timeout"])
+async def test_main_planner_falls_back_to_c_35b_with_strict_json_params(timed_planner, monkeypatch, rex):
+    """12-11 14:16 现场: Rex 8B local_busy 6 秒后整链失败。现在 Rex 忙 / 超时后由 C 35B 给出合格规划(真实 content_validator)。"""
+    conversation, planner_waits, router_waits = timed_planner
+    bodies = []
+
+    class Client(_PlanningClient):
+        async def post(self, url, *, headers, json, timeout):
+            bodies.append(json)
+            if url.startswith(REX_URL):
+                self.model_seconds = None  # Rex 卡住直到它的 15 秒(缩放后)上限
+            else:
+                self.model_seconds = 0.5
+            return await super().post(url, headers=headers, json=json, timeout=timeout)
+
+    client = Client(model_seconds=None)
+    monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: client)
+    if rex == "busy":
+        monkeypatch.setitem(llm_router._local_inflight, REX, llm_router._LOCAL_MAX_INFLIGHT)
+
+    chosen, result = await conversation.plan("今天的生产产量", CATALOG)
+
+    assert (chosen, result["mode"]) == (["production"], "ai")
+    assert [call[:2] for call in client.calls] == (
+        [(ALIYUN_URL + "/chat/completions", C35[1])] if rex == "busy"
+        else [(REX_URL + "/chat/completions", REX[1]), (ALIYUN_URL + "/chat/completions", C35[1])])
+    cloud = bodies[-1]
+    assert cloud["model"] == C35[1] and cloud["response_format"] == {"type": "json_object"}
+    assert (cloud["temperature"], cloud["seed"], cloud["enable_thinking"]) == (0, 1234, False)
+    assert "max_tokens" not in cloud
 
 
 @pytest.mark.asyncio
@@ -402,6 +444,8 @@ async def test_planner_cache_keeps_main_rules_separate_from_background_ai(config
     scope = smartbi_analysis_cache.AnalysisScope("F001", "test")
     client = _PlanningClient(model_seconds=0)
     monkeypatch.delenv("LLM_LOCAL_CANADA_API_KEY")
+    # 12-11 (CHART-SLOT-FREE-1211): 前台规划 Rex 之后还有 C 35B; 本条量的是「前台没有可用模型 → 规则」与后台缓存分开
+    monkeypatch.delenv("LLM_ALIYUN_C_API_KEY")
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: client)
     _, main = await conversation.plan("今天的生产产量", CATALOG, factory_id="F001", cache_scope=scope)
     _, background = await conversation.plan("今天的生产产量", CATALOG, factory_id="F001", background=True, cache_scope=scope)

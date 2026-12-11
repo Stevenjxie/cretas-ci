@@ -1,6 +1,6 @@
 # Aurora 图表规划网关
 
-工厂问数默认使用 Rex 的 `local_canada / qwen3:8b`。后台调用可通过 `conversation.plan(..., background=True)` 选择专用 Aurora 网关的 `aurora_chart / qwen3:14b`。**`SMARTBI_CHART_PLANNER_BACKGROUND=1` 只能设在专用后台进程，禁止设在主服务。** 该变量会让进程内未显式指定通道的规划调用选用 Aurora。两档分别缓存规划结果，模型超时或无法返回合格目录 ID 时使用 #2001 的确定性规则选图。AI 超时且规则未命中时，问数返回不可用并说明原因。
+工厂问数默认使用 Rex 的 `local_canada / qwen3:8b`；Rex 忙、超时或输出不合格时，接阿里云 C、B 的 `qwen4-35b-a3b`（2026-12-11 用真实规划提示词实测严格 JSON 档，CHART-SLOT-FREE-1211）。后台调用可通过 `conversation.plan(..., background=True)` 选择专用 Aurora 网关的 `aurora_chart / qwen3:14b`。**`SMARTBI_CHART_PLANNER_BACKGROUND=1` 只能设在专用后台进程，禁止设在主服务。** 该变量会让进程内未显式指定通道的规划调用选用 Aurora。两档分别缓存规划结果，模型超时或无法返回合格目录 ID 时使用 #2001 的确定性规则选图。AI 超时且规则未命中时，问数返回不可用并说明原因。
 
 两档本地通道及预算仅用于工厂问数规划。普通图表推荐、洞察及排序沿用共享 `CHART` 槽的 Rex → 阿里云 A → 阿里云 B 链路与既有超时。
 

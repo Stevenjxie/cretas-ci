@@ -429,6 +429,12 @@ _QWEN4_35B_PAIRS = {
 _QWEN4_35B_TEXT_PAIRS = [pair for pair in _QWEN4_35B_PAIRS if pair[0] != "aliyun_a_vl"]
 # 12-11 (VL-FREE-1211): 识图槽的回落只收带图实测过的组合(见 `_VISION_VERIFIED`), 顺序同文本回落: C → B。
 _QWEN4_35B_VISION_PAIRS = [pair for pair in _QWEN4_35B_TEXT_PAIRS if pair in _VISION_VERIFIED]
+# 12-11 (CHART-SLOT-FREE-1211): CHART / MAPPER 的严格 JSON 档(关思考 + json_object + temperature 0 + seed 1234)
+# 在 47 上各探 C、B 一次, 请求体由本文件 `_apply_slot_params` 生成: 真实工厂图表规划提示词(合成目录)
+# C 200 1106 ms / B 200 1324 ms, 真实字段映射提示词(合成字段) C 200 3839 ms / B 200 4339 ms;
+# 4/4 严格 json.loads 通过, 规划器 content_validator 接受且选中正确候选, mapper 解析为 llm 且字段全在标准表内。
+# A 不进(12-11 文本探针 403)。顺序同文本回落: C → B。
+_QWEN4_35B_STRICT_JSON_PAIRS = list(_QWEN4_35B_TEXT_PAIRS)
 
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
 #   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
@@ -559,9 +565,10 @@ _ALIYUN_FREE_QUOTA = {
 
 
 # 12-11 FREE-CHAIN-1211-r2 (PHASE 1b): INSIGHTS / REVIEW 与 CHAT / EXTRACTION 共用同一份 35B 授权。
-# 不进的槽: CHART / MAPPER 的严格 JSON 档(json_object + temperature 0 + seed)没有在 35B 上测过;
-# SIMPLE_TEXT / CHART / MAPPER 是本地优先(8B 在链头, 实测胜任); DECISION / 识图槽另有登记表。
-_QWEN4_TEXT_FALLBACK_SLOTS: frozenset = frozenset({"chat", "extraction", "insights", "review"})
+# 12-11 (CHART-SLOT-FREE-1211): CHART / MAPPER 的严格 JSON 档已在 35B 上实测(见 `_QWEN4_35B_STRICT_JSON_PAIRS`),
+# 接在 8B 之后(两槽仍本地优先, 8B 在链头)。
+# 不进的槽: SIMPLE_TEXT(本地优先, 未测); DECISION / 识图槽另有登记表。
+_QWEN4_TEXT_FALLBACK_SLOTS: frozenset = frozenset({"chat", "extraction", "insights", "review", "chart", "mapper"})
 
 
 def _is_qwen4_text_fallback(slot_name: Optional[str], pair: Tuple[str, str]) -> bool:
@@ -1866,7 +1873,10 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
     SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
     # CHART — 紧凑 JSON (关思考 + json_object)。与 CHAT 同一批快模型。
-    SLOT.CHART: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
+    # 12-11 (CHART-SLOT-FREE-1211): 47 上 B 四个型号全部额度用完, 链上实际只剩 8B, 8B 忙 6 秒即整链失败。
+    # B 白名单之后接严格 JSON 档实测过的 C、B 35B; 8B 仍由本地优先挪到链头。27B 不进: 见回执(单并发、
+    # 与 CHAT / EXTRACTION / INSIGHTS 共用按型号的熔断, 没有严格 JSON 档读数, 探针额度已用完)。
+    SLOT.CHART: _Q1_B_FALLBACK_ORDER + _QWEN4_35B_STRICT_JSON_PAIRS + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
     # MAPPER — 短 JSON 字段映射。契约是「短 JSON, 快而有界」, 由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 强制:
     # 池内不得含 _THINKING_ONLY / _SLOW_MODELS / Max 档。
@@ -1882,7 +1892,9 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     #    都没跑过, "快"不是"会输出合契约的 JSON"的证据。要用先测。
     # 池内约束(非 _THINKING_ONLY / 非 _SLOW_MODELS / 非 Max 档)由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 守。
-    SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
+    # 12-11 (CHART-SLOT-FREE-1211): 与 CHART 同时接 C、B 35B —— 按上面的规矩, 不是因为 CHART 测过,
+    # 而是 MAPPER 自己的真实提示词在同一参数档上单独探过(见 `_QWEN4_35B_STRICT_JSON_PAIRS`)。
+    SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _QWEN4_35B_STRICT_JSON_PAIRS + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
     # INSIGHTS / REVIEW — 共用质量档池, 见上方 _QUALITY_TIER_POOL 定义。
     # 2026-12-01 与 Q1 四槽同口径: B 白名单(_Q1_B_FALLBACK_ORDER)在前 → A/C kimi → 本地 8B。
     # 12-11 (PHASE 1b): 上面的云端全部额度用完时，上传表问数的规划落到 8B，产出的计划多数不合法。
@@ -3161,7 +3173,7 @@ async def _call_chain_attempts(
     "reject this candidate", never propagated to the user.
 
     Per-call timeout defaults to 30s. Factory chart planning opts in through
-    ``chart_background``: False selects Rex (15s attempt, 18s chain) and True
+    ``chart_background``: False selects Rex then C/B qwen4-35b-a3b (15s attempt, 18s chain) and True
     selects Aurora (52s attempt, 56s chain). None uses the shared CHART chain.
     Callers with an interactive latency contract may also set ``total_timeout``;
     it is a wall-clock budget for the entire provider cascade, not another
@@ -3190,7 +3202,9 @@ async def _call_chain_attempts(
             chain_limit = CHART_PLAN_BACKGROUND_CHAIN_TIMEOUT_SECONDS
         else:
             if level_chain is None:
-                slot_chain = [_LOCAL_PAIR]
+                # 12-11 (CHART-SLOT-FREE-1211): Rex 8B 仍在链头; 忙 / 超时 / 不合格时接严格 JSON 档实测过的
+                # C、B 35B(用真实规划提示词探过)。共享 CHART 链的其它云端候选仍不进前台规划。
+                slot_chain = [_LOCAL_PAIR] + _QWEN4_35B_STRICT_JSON_PAIRS
             attempt_limit = CHART_PLAN_ATTEMPT_TIMEOUT_SECONDS
             chain_limit = CHART_PLAN_CHAIN_TIMEOUT_SECONDS
         timeout = attempt_limit if timeout is None else min(timeout, attempt_limit)
