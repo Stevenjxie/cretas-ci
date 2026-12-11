@@ -126,7 +126,11 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     COALESCE(r.transferred_at, CAST(w.inbound_date AS timestamp)) AS moved_at,
                     CAST(COALESCE(a->>'qty', a->>'quantity', a->>'pickedQty', a->>'issuedQty') AS numeric) AS quantity
                 FROM factory_material_requisitions r
-                JOIN factory_material_requisition_items i ON i.requisition_id = r.id AND i.deleted_at IS NULL
+                JOIN (
+                    SELECT id, requisition_id, material_type_id, batch_numbers
+                    FROM factory_material_requisition_items
+                    WHERE deleted_at IS NULL
+                ) i ON i.requisition_id = r.id
                 CROSS JOIN LATERAL jsonb_array_elements(
                     CASE WHEN jsonb_typeof(i.batch_numbers) = 'array' THEN i.batch_numbers ELSE '[]' END) a
                 JOIN material_batches w ON w.factory_id = r.factory_id AND w.id = a->>'workshopBatchId'
@@ -165,7 +169,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 SELECT r.closed_at, i.wastage_qty, a.workshop_warehouse_id, NULL,
                     MIN(a.workshop_inbound_date), NULL, FALSE, TRUE
                 FROM requisition_allocations a
-                JOIN factory_material_requisition_items i ON i.id = a.item_id
+                JOIN (
+                    SELECT id, material_type_id, wastage_qty
+                    FROM factory_material_requisition_items
+                ) i ON i.id = a.item_id
                 JOIN factory_material_requisitions r ON r.id = a.requisition_id
                 WHERE r.factory_id = :fid AND i.material_type_id = :mid
                   AND r.status = 'CLOSED' AND i.wastage_qty > 0
