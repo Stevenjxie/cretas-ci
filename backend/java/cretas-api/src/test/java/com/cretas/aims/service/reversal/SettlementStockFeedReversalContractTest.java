@@ -242,6 +242,29 @@ class SettlementStockFeedReversalContractTest {
         assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.IN_PROGRESS);
     }
 
+    /** B662 L9: 撤回后手工替换标记必须清掉, 否则重结/成本会沿用已冲回流水的引用。 */
+    @Test
+    void reversalClearsTheManualReplacementMarkersOnSurvivingRows() throws Exception {
+        settlement.setStockFeedDetail(SettlementStockFeedDetail.write(List.of()));
+        var carrier = ref("SRC", "30", true, false);
+        carrier.setManualSemiFeedLedgerRefs(List.of("settlement-consumption-out:S-1:1"));
+        var replaced = ref("SRC", "5", true, false);
+        replaced.setManualSemiFeedLedgerRefs(List.of());
+        ProcessSheetRow survivor = stampedRow(11L, carrier, replaced);
+        var before = JSON.readTree(survivor.getRowPayload()).path("upstreamSources");
+        assertThat(before.get(0).path("manualSemiFeedLedgerRefs").size()).as("阳性对照: 撤回前标记在").isEqualTo(1);
+        assertThat(before.get(1).path("manualSemiFeedLedgerRefs").isArray()).isTrue();
+        when(rowRepo.findByFactoryIdAndPlanIdAndInterimSettledAt(F, PLAN, SETTLED_AT)).thenReturn(List.of(survivor));
+
+        reversal.executeReversal(LOG, F);
+
+        assertThat(survivor.getInterimSettledAt()).as("撤回走完, 行重新待扣").isNull();
+        var refs = JSON.readTree(survivor.getRowPayload()).path("upstreamSources");
+        assertThat(refs.get(0).has("manualSemiFeedLedgerRefs")).as("挂流水的引用清掉手工替换标记").isFalse();
+        assertThat(refs.get(1).has("manualSemiFeedLedgerRefs")).as("空标记同样清掉").isFalse();
+        assertThat(settlement.getDeletedAt()).isNotNull();
+    }
+
     @Test
     void legacySettlementThatDeductedFeedsWithoutDetailIsRefusedBeforeAnyChange() {
         settlement.setStockFeedDetail(null);

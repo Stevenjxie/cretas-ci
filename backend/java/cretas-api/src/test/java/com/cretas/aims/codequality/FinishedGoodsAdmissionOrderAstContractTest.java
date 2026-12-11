@@ -71,7 +71,7 @@ class FinishedGoodsAdmissionOrderAstContractTest {
             "ProductionPlanServiceImpl#settleProduction/4",
             "ProductionPlanServiceImpl#stopProduction/2",
             "ProductionPlanServiceImpl#updateActualCosts/6",
-            "ReturnOrderServiceImpl#createReturnOrder/3",
+            "ReturnOrderServiceImpl#createReturnOrder/4",
             "ReturnOrderServiceImpl#completeReturnOrder/2",
             "SalesServiceImpl#closeShortShipment/4",
             "SalesServiceImpl#createDeliveryShipment/4",

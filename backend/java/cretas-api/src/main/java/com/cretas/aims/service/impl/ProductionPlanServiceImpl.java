@@ -8541,6 +8541,41 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     }
 
     /**
+     * B662 L10: the manual OUT lines of one semi-finished batch are charged on exactly one process-sheet row.
+     * Order cost reads rows by production batch, so a row without a batch would hide the whole amount there
+     * while plan variance still counts it. Prefer the first replaced row that has a production batch; only
+     * when no such row exists does the first replaced row carry it (that plan has no row order cost can read).
+     */
+    private Map<String, ProcessSheetRow> manualLedgerCarriers(List<ProcessSheetRow> rows, Set<String> manualBatches) {
+        Map<String, ProcessSheetRow> carriers = new HashMap<>();
+        if (manualBatches.isEmpty()) {
+            return carriers;
+        }
+        List<ProductionSettlementPrefillResponse.Issue> ignore = new ArrayList<>();
+        for (ProcessSheetRow row : rows) {
+            if (!isUsableProcessSheetRow(row)) {
+                continue;
+            }
+            ProcessSheetRowRequest req = parseProcessSheetRowPayload(row, ignore);
+            if (req == null || isEmpty(req.getUpstreamSources())) {
+                continue;
+            }
+            for (ProcessSheetRowRequest.UpstreamRef ref : req.getUpstreamSources()) {
+                if (!ref.isSemiFinished() || ref.isFinishedGoods() || ref.isStockConsumedAtSubmit()
+                        || zeroIfNull(ref.getFeedQuantityKg()).signum() <= 0
+                        || !manualBatches.contains(ref.getSourceBatchNumber())) {
+                    continue;
+                }
+                ProcessSheetRow current = carriers.get(ref.getSourceBatchNumber());
+                if (current == null || current.getBatchId() == null && row.getBatchId() != null) {
+                    carriers.put(ref.getSourceBatchNumber(), row);
+                }
+            }
+        }
+        return carriers;
+    }
+
+    /**
      * 🔴🔒 R2 (2026-07-04): 结单族 —— 按 process-row 严格扣减常驻 SFI/FG 投料 (防 phantom 库存腐蚀)。
      *
      * <p>逐道录入把常驻半成品(SFI, {@code semiFinished=true})/成品(FG, {@code finishedGoods=true})作投料记在
@@ -8581,6 +8616,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                                 + line.getSettlementId() + ":" + line.getId());
             }
         }
+        Map<String, ProcessSheetRow> manualLedgerCarrierByBatch =
+                manualLedgerCarriers(rows, manualLedgerRefsByBatch.keySet());
         Set<String> linkedManualBatches = new HashSet<>();
         BigDecimal sfiOut = BigDecimal.ZERO;
         BigDecimal fgOut = BigDecimal.ZERO;
@@ -8626,8 +8663,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                         continue;   // 回料已在正式报工事务内严格扣减；结单只做一次消费
                     }
                     if (manualLedgerRefsByBatch.containsKey(srcBatchNo)) {
-                        // All matching references are replaced. Charge the actual OUT lines once per batch.
-                        ref.setManualSemiFeedLedgerRefs(linkedManualBatches.add(srcBatchNo)
+                        // All matching references are replaced. Charge the actual OUT lines once per batch,
+                        // on the reference chosen by manualLedgerCarriers (B662 L10).
+                        ref.setManualSemiFeedLedgerRefs(manualLedgerCarrierByBatch.get(srcBatchNo) == row
+                                && linkedManualBatches.add(srcBatchNo)
                                 ? manualLedgerRefsByBatch.get(srcBatchNo) : List.of());
                         savedDeduction = true;
                         continue;
