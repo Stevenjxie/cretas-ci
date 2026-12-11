@@ -1858,7 +1858,7 @@ class ComprehensiveSynthesisEngine:
             "window": window, "source": snapshot.source, "version": snapshot.version,
             "collected_at": snapshot.collected_at, "stale": snapshot.is_stale(now), "can_view_prices": self._can_view_prices,
             "coverage_date": now.date() if snapshot.blacklake else None,
-        }, prompt_version="factory-production-v6", model_version="deterministic", question=question)
+        }, prompt_version="factory-production-v7", model_version="deterministic", question=question)
         async with analysis_result(key) as cached:
             if cached.entry.hit:
                 return response(**cached.entry.value, source=RESULT_SOURCE_CACHE,

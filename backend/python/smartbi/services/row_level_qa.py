@@ -1025,6 +1025,7 @@ class ExecResult:
     group_descending: bool = True
     group_order_func: str = ""     # server-side operation behind the ranking ("" for a plain column)
     group_order_col: str = ""      # server-side column behind the ranking
+    group_ranked: bool = False     # the plan asked for an order/limit (a ranking), not a plain breakdown
 
 
 def strip_code_hash(s: str) -> str:
@@ -2084,7 +2085,9 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
                          group_by=gb, mode="grouped", metric_functions={m["name"]: m["func"] for m in metrics},
                          group_count=len(out), group_shown=len(shown),
                          group_order="time" if trend else sb, group_descending=bool(plan["descending"]),
-                         group_order_func=order_func, group_order_col=order_col)
+                         group_order_func=order_func, group_order_col=order_col,
+                         group_ranked=bool(plan.get("sort_explicit") or plan.get("limit_explicit")
+                                           or plan.get("all_week_groups")))
         code_groups = set(identifier_columns(gb, list(roles.values()), df))
         groups = []
         for row in res.rows:

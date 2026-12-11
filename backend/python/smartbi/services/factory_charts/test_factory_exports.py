@@ -1,6 +1,7 @@
 """Read actual exported documents, not only successful HTTP responses."""
 import base64
 import io
+from unittest.mock import AsyncMock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ import openpyxl
 from pptx import Presentation
 from pypdf import PdfReader
 
+from common import llm_router
 from smartbi.api import financial_dashboard as api
 from smartbi.services.ppt_generator import _wrap_for_ppt
 
@@ -106,6 +108,42 @@ def test_factory_ppt_actual_titles_period_images_kpi_and_last_fact_survive():
         assert value in text
     assert sum(shape.shape_type==13 for slide in ppt.slides for shape in slide.shapes)==2
     assert 'AI 分析' not in text
+
+
+def test_financial_analysis_uses_requested_language_and_exports_the_same_prose(monkeypatch):
+    monkeypatch.setattr(api, "can_view_insight_prices", AsyncMock(return_value=True))
+    answers = {
+        "zh-CN": "报告显示销售额为 12 元。",
+        "en-US": "The sales amount was 12 CNY.",
+        "it-IT": "Il valore delle vendite è di 12 CNY.",
+    }
+    provider = AsyncMock(side_effect=[
+        {"choices": [{"message": {"content": answer}}]} for answer in [*answers.values(), answers["zh-CN"]]
+    ])
+    monkeypatch.setattr(llm_router, "call_chain", provider)
+    request = {"chart_type": "one", "analysis_context": "销售额 12 元"}
+    with client() as browser:
+        for index, (locale, answer) in enumerate(answers.items()):
+            headers = {"Accept-Language": locale}
+            response = browser.post("/analyze", json=request, headers=headers)
+            assert response.status_code == 200
+            assert response.json()["analysis"] == answer
+            system_prompt = provider.await_args_list[index].args[1]["messages"][0]["content"]
+            expected_instruction = "请用简洁的中文回复。" if locale == "zh-CN" else f"({locale})"
+            assert expected_instruction in system_prompt
+            export = {**payload(), "analysis_results": {"one": response.json()["analysis"]}}
+            artifact = browser.post("/export-ppt", json=export, headers=headers)
+            assert artifact.status_code == 200
+            presentation = Presentation(io.BytesIO(artifact.content))
+            text = "\n".join(shape.text for slide in presentation.slides
+                             for shape in slide.shapes if shape.has_text_frame)
+            assert answer in text
+
+        rejected = browser.post("/analyze", json=request, headers={"Accept-Language": "it-IT"})
+        assert rejected.status_code == 502
+        assert rejected.json()["code"] == "RESULT_UNAVAILABLE"
+        assert rejected.json()["data"] is None
+        assert answers["zh-CN"] not in rejected.text
 
 
 def test_factory_ppt_keeps_ascii_status_tokens_intact_when_paginating():

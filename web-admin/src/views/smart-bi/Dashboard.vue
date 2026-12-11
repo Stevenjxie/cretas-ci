@@ -37,7 +37,7 @@ import {
 } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
 import TourChartPoint from '@/views/demo-tour/TourChartPoint.vue';
-import { formatNumber, formatPlainNumber, formatCount, formatAxisValue } from '@/utils/format-number';
+import { formatLocalizedNumber, formatPlainNumber, formatCount, formatAxisValue } from '@/utils/format-number';
 import { CHART_COLORS } from '@/constants/chart-colors';
 import { sparklinePath } from '@/utils/sparkline';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
@@ -462,7 +462,7 @@ const aiInsights = computed<AIInsight[]>(() => {
 
   // Extract key numbers from a message (e.g. "-34.7%" → "34.7")
   const extractNumbers = (text: string) => {
-    const matches = text.match(/[\d.]+%/g) || [];
+    const matches = text.match(/\d+(?:[.,]\d+)?%/g) || [];
     return matches.map(m => m.replace('%', ''));
   };
 
@@ -985,6 +985,11 @@ watch([
   () => t('smartbi.dashboard.chart.salesTrend'),
 ], ([newCharts]) => {
   nextTick(() => initCharts(newCharts));
+});
+
+watch(() => i18n.global.locale.value, () => {
+  if (!factoryId.value || isRestaurantTenant.value || !abortController) return;
+  void loadDashboardData();
 });
 
 watch([factoryId, () => authStore.currentRole, () => authStore.user?.id,
@@ -1627,20 +1632,20 @@ function initTrendChart(chartConfig: ChartConfig | undefined, titleKey: string) 
           type: 'value',
           name: seriesName(chartConfig.series[0]?.name || t('smartbi.dashboard.kpi.sales')),
           axisLabel: {
-            formatter: formatAxisValue
+            formatter: formatDashboardAxisValue
           }
         },
         {
           type: 'value',
           name: seriesName(chartConfig.series[1]?.name || t('smartbi.dashboard.kpi.profit')),
           axisLabel: {
-            formatter: formatAxisValue
+            formatter: formatDashboardAxisValue
           }
         }
       ] : {
         type: 'value',
         axisLabel: {
-          formatter: formatAxisValue
+          formatter: formatDashboardAxisValue
         }
       },
       series: chartConfig.series.map((s, index) => ({
@@ -1828,9 +1833,14 @@ function getCategoryTitle(level: string): string {
   }
 }
 
+function formatDashboardAxisValue(value: number): string {
+  const locale = i18n.global.locale.value;
+  return locale.startsWith('zh') ? formatAxisValue(value) : formatLocalizedNumber(value, 1, locale);
+}
+
 function formatMoney(value: number | null | undefined): string {
   if (value == null) return '--';
-  return formatNumber(value, 1);
+  return formatLocalizedNumber(value, 1, i18n.global.locale.value);
 }
 
 function formatProcurementAmount(amount: number | null | undefined, hidden: boolean): string {

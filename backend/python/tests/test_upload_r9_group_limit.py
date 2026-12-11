@@ -61,6 +61,20 @@ async def test_explicit_top_n_says_how_it_was_cut(monkeypatch):
     assert len(body_labels(done)) == 3 and body_labels(done)[0] == "产品15"
 
 
+async def test_complete_ranking_names_its_group_count_and_order(monkeypatch):
+    rows = [
+        {"产品": "A", "产量": 5},
+        {"产品": "A", "产量": 9},
+        {"产品": "B", "产量": 10},
+        {"产品": "C", "产量": 20},
+    ]
+    done = await ask(monkeypatch, "各产品按产量从高到低排列", rows, grouped("产品"))
+
+    assert "排序范围共 3 组，按合计「产量」降序。" in done["answer"]
+    assert body_labels(done) == ["C", "A", "B"]
+    assert chart_labels(done) == ["C", "A", "B"]
+
+
 DAYS = [{"日期": f"2026-{10 + (i // 31):02}-{i % 31 + 1:02}", "产量": 100 - i} for i in range(40)]   # 40 days, falling
 
 
