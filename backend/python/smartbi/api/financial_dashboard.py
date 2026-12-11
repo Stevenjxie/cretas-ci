@@ -1388,6 +1388,18 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       follow_up_questions=[], planner_mode=planner_mode)
         unsupported = 'metric'
         planner_mode = {'mode': 'unavailable', 'unsupported': unsupported}
+    if unsupported == 'purchase_order' and context.source == 'business':
+        from client_requirement.completeness_calculator import _java_user_has_any_permission
+
+        try:
+            can_read_orders = await _java_user_has_any_permission(
+                factory_id, context.user_id, ['procurement:read', 'procurement:read_write'])
+        except HTTPException:
+            # Without a confirmed denial, report the missing analysis capability.
+            can_read_orders = None
+        if can_read_orders is False:
+            unsupported = 'purchase_order_denied'
+            planner_mode = {**planner_mode, 'unsupported': unsupported}
     if unsupported:
         answer = conversation.unsupported_scope_message(unsupported, locale, planner_mode.get('unsupportedFilter', ''))
         conversation.touch_context(context, request.question, [], scope=effective_scope)
