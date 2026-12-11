@@ -195,6 +195,56 @@ class IntentFlywheelTurnPostgresContractTest {
         assertThat(turns.findById(notACard.getId()).orElseThrow().getReaction()).isNull();
     }
 
+    /** B684: 无引用令牌找卡的 JPQL 在真 PostgreSQL 上: 只回本人本厂同意图、窗口内、未判 (或只判跳过) 的确认卡。 */
+    @Test
+    void unreferencedTokenCardLookupFiltersOwnerIntentWindowAndReactionOnPostgres() {
+        String factory = "QA-FW-" + UUID.randomUUID().toString().substring(0, 8);
+        LocalDateTime minted = LocalDateTime.now();
+        IntentFlywheelTurn first = card(factory, 7L, "ORDER_CREATE", minted.minusMinutes(5), null);
+        IntentFlywheelTurn second = card(factory, 7L, "ORDER_CREATE", minted.minusMinutes(1),
+                IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED);
+        // 都不该回: 别人 / 别厂 / 别意图 / 窗口外 / 已判 UNKNOWN / 已 CONFIRMED / 不是确认卡
+        card(factory, 8L, "ORDER_CREATE", minted, null);
+        card(factory + "X", 7L, "ORDER_CREATE", minted, null);
+        card(factory, 7L, "ORDER_DELETE", minted, null);
+        card(factory, 7L, "ORDER_CREATE", minted.minusMinutes(31), null);
+        card(factory, 7L, "ORDER_CREATE", minted.minusMinutes(2), IntentFlywheelTurn.Reaction.UNKNOWN);
+        card(factory, 7L, "ORDER_CREATE", minted.minusMinutes(3), IntentFlywheelTurn.Reaction.CONFIRMED);
+        IntentFlywheelTurn notACard = turn(factory, "s-" + UUID.randomUUID(), minted, null);
+        notACard.setFinalStatus("COMPLETED");
+        notACard.setResponseIntentCode("ORDER_CREATE");
+        turns.saveAndFlush(notACard);
+
+        var two = unreferenced(factory, 7L, "ORDER_CREATE", minted, 2);
+        assertThat(two).extracting(IntentFlywheelTurn::getId).containsExactly(second.getId(), first.getId());
+        // ≥2 张候选: 调用方 (IntentFlywheelRecorder) 判 ambiguous 不落标; 只剩一张时才是唯一候选
+        assertThat(turns.confirmSourceTurn(second.getTurnId(), factory, 7L, "ORDER_CREATE",
+                List.of("WRITE_CONFIRM_REQUIRED", "NEED_CONFIRMATION"), IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
+                IntentFlywheelTurn.Reaction.CONFIRMED, "digest-b684", minted)).isEqualTo(1);
+        IntentFlywheelTurn labelled = turns.findById(second.getId()).orElseThrow();
+        assertThat(labelled.getConfirmDigest()).isEqualTo("digest-b684");
+        assertThat(unreferenced(factory, 7L, "ORDER_CREATE", minted, 2))
+                .extracting(IntentFlywheelTurn::getId).containsExactly(first.getId());
+        assertThat(unreferenced(factory, 8L, "ORDER_CREATE", minted, 2)).hasSize(1);   // 别人只看到自己那张
+        assertThat(unreferenced(factory, 9L, "ORDER_CREATE", minted, 2)).isEmpty();
+    }
+
+    private IntentFlywheelTurn card(String factory, long user, String intent, LocalDateTime at,
+                                    IntentFlywheelTurn.Reaction reaction) {
+        IntentFlywheelTurn t = turn(factory, "s-" + UUID.randomUUID(), at, null);
+        t.setUserId(user);
+        t.setResponseIntentCode(intent);
+        t.setReaction(reaction);
+        if (reaction != null) t.setReactedAt(at);
+        return turns.saveAndFlush(t);
+    }
+
+    private List<IntentFlywheelTurn> unreferenced(String factory, Long user, String intent, LocalDateTime minted, int max) {
+        return turns.findCardsForUnreferencedToken(factory, user, intent,
+                List.of("WRITE_CONFIRM_REQUIRED", "NEED_CONFIRMATION"), IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
+                minted.minusMinutes(30), minted.plusMinutes(2), org.springframework.data.domain.PageRequest.of(0, max));
+    }
+
     @Test
     void sourceTurnJudgedSkippedByAnInterveningSentenceCanStillBeConfirmed() {
         String factory = "QA-FW-" + UUID.randomUUID().toString().substring(0, 8);
@@ -222,7 +272,7 @@ class IntentFlywheelTurnPostgresContractTest {
     private int confirmSource(String turnId, String factory, Long userId, String intentCode, LocalDateTime at) {
         return turns.confirmSourceTurn(turnId, factory, userId, intentCode,
                 List.of("WRITE_CONFIRM_REQUIRED", "NEED_CONFIRMATION"), IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
-                IntentFlywheelTurn.Reaction.CONFIRMED, at);
+                IntentFlywheelTurn.Reaction.CONFIRMED, null, at);
     }
 
     private List<IntentFlywheelTurn> confirmable(String factory, String digest) {

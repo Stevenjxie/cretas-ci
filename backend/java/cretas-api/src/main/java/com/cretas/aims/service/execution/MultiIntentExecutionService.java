@@ -383,14 +383,24 @@ public class MultiIntentExecutionService {
                 multiResult.getReasoning() :
                 String.format("检测到 %d 个意图，请确认要执行的操作", multiResult.getIntents().size());
 
+        List<String> intentCodes = multiResult.getIntents().stream()
+                .map(MultiIntentResult.SingleIntentMatch::getIntentCode)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toList());
+        MultiIntentResult.SingleIntentMatch first = multiResult.getIntents().get(0);
         return IntentExecuteResponse.builder()
                 .intentRecognized(true)
                 .status("NEED_CONFIRMATION")
+                // B684: 卡片轮要带意图与引用, 用户确认后飞轮才能把这一轮记 CONFIRMED
+                .intentCode(first.getIntentCode())
+                .intentName(first.getIntentName())
+                .sourceTurnId(java.util.UUID.randomUUID().toString())
                 .message(message)
                 .suggestedActions(actions)
                 .multiIntentResult(true)
                 .metadata(Map.of(
                         "multiIntent", true,
+                        "intentCodes", intentCodes,
                         "intentCount", multiResult.getIntents().size(),
                         "executionStrategy", multiResult.getExecutionStrategy().name(),
                         "overallConfidence", multiResult.getOverallConfidence(),
@@ -427,12 +437,19 @@ public class MultiIntentExecutionService {
             }
         }
 
+        com.cretas.aims.entity.config.AIIntentConfig best = intentResult.getBestMatch();
         return IntentExecuteResponse.builder()
                 .status("NEED_CONFIRMATION")
+                // B684: 卡片轮要带意图与引用, 用户确认后飞轮才能把这一轮记 CONFIRMED
+                .intentCode(best == null ? null : best.getIntentCode())
+                .intentName(best == null ? null : best.getIntentName())
+                .sourceTurnId(java.util.UUID.randomUUID().toString())
                 .message("检测到多个意图，请确认要执行的操作")
                 .suggestedActions(actions)
                 .metadata(Map.of(
                         "multiIntent", true,
+                        "intentCodes", actions.stream().map(IntentExecuteResponse.SuggestedAction::getActionCode)
+                                .filter(java.util.Objects::nonNull).collect(Collectors.toList()),
                         "intentCount", actions.size(),
                         "confidence", intentResult.getConfidence()
                 ))
