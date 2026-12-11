@@ -39,7 +39,7 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v7"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v8"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -429,7 +429,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "本厂业务目录中的 purchase 及 purchase-batch-lineage 来源是确认收货或入库事实，"
                         "不代表采购订单。未明确要求实收/入库口径的采购量、采购金额或采购单价，"
                         "以及订购和到货的比较，都需要采购订单口径。"
-                        '缺少该口径时返回{"selected_ids":[],"unsupported":"purchase_order"}；'
+                        "sourceKey 为 purchase-order 的候选是有效采购订单明细（订购数量、不含税订单金额、"
+                        "加权订单单价、订单行订购与实收对比），即采购订单口径；选它们时返回 "
+                        '"purchaseBasis":"purchase_order"，且只选符合所需原料、供应商、月份或订单行维度的候选。'
+                        '没有符合所需维度的 purchase-order 候选时返回{"selected_ids":[],"unsupported":"purchase_order"}；'
                         "不得选入库、客户销售或发货图表代答。明确要求实收时仍须核对所需原料、供应商和月份维度。"
                         '当 purchaseBasisRequired 为 true，选图时明确返回 "purchaseBasis":"confirmed_receipts"，'
                         "且只能选择符合所需维度的确认收货候选；缺维度返回 unsupported:metric。"
@@ -535,7 +538,8 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if period_context is not None:
                 fields.add("periods")
             else:
-                fields.update({"aggregation", "purchaseBasis"})
+                fields.add("aggregation")
+            fields.add("purchaseBasis")
             if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
@@ -551,7 +555,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     decision["unsupportedFilter"] = condition
                 return [], 0, decision, periods
             basis = parsed.get("purchaseBasis")
-            if basis is not None and basis != "confirmed_receipts":
+            if basis is not None and basis not in ("confirmed_receipts", "purchase_order"):
                 raise ValueError("invalid purchase basis")
             if require_purchase_basis and basis is None:
                 return [], 0, {"unsupported": "purchase_order"}, periods
@@ -566,6 +570,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 item = provider_lookup[alias]
                 if basis == "confirmed_receipts" and item.get("sourceKey") not in {"purchase", "purchase-batch-lineage"}:
                     return [], 0, {"unsupported": "metric"}, periods
+                # Order-basis answers come only from order lines, and order lines
+                # are used only under an explicit order basis.
+                if (basis == "purchase_order") != (item.get("sourceKey") == "purchase-order"):
+                    return [], 0, {"unsupported": "purchase_order"}, periods
                 family = str(item.get("familyId") or alias)
                 if family not in families:
                     families.add(family)
