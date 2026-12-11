@@ -17,7 +17,8 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES, strip_price_for_role
+from smartbi.services.insight_price_visibility import can_view_insight_prices_for_spec
+from smartbi_compat._rbac_strip import strip_price_for_role
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["SupplierPrice"])
@@ -25,10 +26,6 @@ router = APIRouter(tags=["SupplierPrice"])
 
 def _get_factory_id(request: Request) -> Optional[str]:
     return getattr(request.state, "factory_id", None)
-
-
-def _get_role(request: Request) -> Optional[str]:
-    return getattr(request.state, "role", None)
 
 
 def _get_auth_method(request: Request) -> Optional[str]:
@@ -43,14 +40,10 @@ def _require_internal_write(request: Request) -> None:
         )
 
 
-def _apply_rbac_strip(data: Any, role: Optional[str]) -> Any:
-    """Null monetary fields (unit_price/line_amount) for non price-view roles."""
-    if role and role in PURCHASE_PRICE_ROLES:
-        return data
-    if data is None:
-        return data
-    strip_price_for_role(data, None)
-    return data
+async def _apply_rbac_strip(data: Any, request: Request) -> None:
+    """Project monetary fields using the authenticated caller's configured purchase grant."""
+    if data and not await can_view_insight_prices_for_spec(request, "PURCHASE"):
+        strip_price_for_role(data, None)
 
 
 @router.post("/gold/supplier-price/batch-upsert")
@@ -149,7 +142,7 @@ async def price_trend(
         logger.exception("[supplier-price] trend failed for %s", factory_id)
         return {"success": False, "message": f"query failed: {e}"}
 
-    _apply_rbac_strip(data, _get_role(request))
+    await _apply_rbac_strip(data, request)
     return {"success": True, "data": data}
 
 
@@ -174,5 +167,5 @@ async def latest_prices(request: Request) -> Dict[str, Any]:
         logger.exception("[supplier-price] latest failed for %s", factory_id)
         return {"success": False, "message": f"query failed: {e}"}
 
-    _apply_rbac_strip(data, _get_role(request))
+    await _apply_rbac_strip(data, request)
     return {"success": True, "data": data}

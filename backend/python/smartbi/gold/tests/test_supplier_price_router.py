@@ -26,6 +26,7 @@ def _make_app(factory_id="F006", role="factory_super_admin", auth_method="intern
         request.state.factory_id = factory_id
         request.state.role = role
         request.state.auth_method = auth_method
+        request.state.user_id = 19
         return await call_next(request)
 
     app.include_router(sp.router, prefix="/api/smartbi")
@@ -116,7 +117,9 @@ def test_batch_upsert_rejects_jwt_user_before_db(patch_pool, monkeypatch):
     assert "仅允许 Java 后端内部同步调用" in resp.text
 
 
-def test_trend_strips_money_for_non_price_role(patch_pool, monkeypatch):
+def test_trend_strips_money_when_purchase_policy_is_unavailable(patch_pool, monkeypatch):
+    monkeypatch.delenv("INTERNAL_API_SECRET", raising=False)
+
     async def fake_trend(pool, factory_id, ingredient, days=90):
         return [{"deliveryDate": "2026-06-01", "unitPrice": 12.5,
                  "supplierName": "鑫农", "quantity": 10.0}]
@@ -124,7 +127,7 @@ def test_trend_strips_money_for_non_price_role(patch_pool, monkeypatch):
     import smartbi.gold.supplier_price_etl as etl
     monkeypatch.setattr(etl, "get_supplier_price_trend", fake_trend)
 
-    # waiter role is NOT in PRICE_VIEW_ROLES → unitPrice must be nulled
+    # No configured purchase grant is available for this caller.
     client = TestClient(_make_app(role="restaurant_waiter"))
     resp = client.get("/api/smartbi/gold/supplier-price/trend?ingredient=猪肉")
     assert resp.status_code == 200
@@ -134,7 +137,7 @@ def test_trend_strips_money_for_non_price_role(patch_pool, monkeypatch):
     assert j["data"][0]["supplierName"] == "鑫农"   # non-money preserved
 
 
-def test_trend_visible_for_price_role(patch_pool, monkeypatch):
+def test_trend_visible_for_configured_purchase_grant(patch_pool, monkeypatch):
     async def fake_trend(pool, factory_id, ingredient, days=90):
         return [{"deliveryDate": "2026-06-01", "unitPrice": 12.5,
                  "supplierName": "鑫农", "quantity": 10.0}]
@@ -142,9 +145,14 @@ def test_trend_visible_for_price_role(patch_pool, monkeypatch):
     import smartbi.gold.supplier_price_etl as etl
     monkeypatch.setattr(etl, "get_supplier_price_trend", fake_trend)
 
+    async def allow_purchase(request, spec):
+        assert (request.state.factory_id, request.state.user_id, spec) == ("F006", 19, "PURCHASE")
+        return True
+
+    monkeypatch.setattr(sp, "can_view_insight_prices_for_spec", allow_purchase)
     client = TestClient(_make_app(role="factory_super_admin"))
     resp = client.get("/api/smartbi/gold/supplier-price/trend?ingredient=猪肉")
-    assert resp.json()["data"][0]["unitPrice"] == 12.5  # price-view role sees it
+    assert resp.json()["data"][0]["unitPrice"] == 12.5
 
 
 def test_missing_factory_context_returns_error(monkeypatch):
@@ -164,9 +172,12 @@ def test_missing_factory_context_returns_error(monkeypatch):
     assert "factory" in resp.json()["message"]
 
 
-@pytest.mark.parametrize("role,visible", [("finance_manager", False), ("sales_manager", False), ("procurement_manager", True)])
+@pytest.mark.parametrize("role,visible", [
+    ("finance_manager", False), ("sales_manager", False), ("procurement_manager", False),
+    ("procurement_manager", True), ("finance_manager", True),
+])
 @pytest.mark.parametrize("endpoint", ["trend?ingredient=pork", "latest"])
-def test_purchase_price_defaults_on_read_endpoints(patch_pool, monkeypatch, role, visible, endpoint):
+def test_purchase_reads_follow_the_configured_grant(patch_pool, monkeypatch, role, visible, endpoint):
     import smartbi.gold.supplier_price_etl as etl
 
     async def fake_rows(*args, **kwargs):
@@ -174,6 +185,14 @@ def test_purchase_price_defaults_on_read_endpoints(patch_pool, monkeypatch, role
 
     monkeypatch.setattr(etl, "get_supplier_price_trend", fake_rows)
     monkeypatch.setattr(etl, "get_latest_ingredient_prices", fake_rows)
+
+    async def configured_grant(request, spec):
+        assert (request.state.factory_id, request.state.user_id, request.state.role, spec) == (
+            "F006", 19, role, "PURCHASE"
+        )
+        return visible
+
+    monkeypatch.setattr(sp, "can_view_insight_prices_for_spec", configured_grant)
     response = TestClient(_make_app(role=role)).get("/api/smartbi/gold/supplier-price/" + endpoint)
     assert response.status_code == 200
     row = response.json()["data"][0]
