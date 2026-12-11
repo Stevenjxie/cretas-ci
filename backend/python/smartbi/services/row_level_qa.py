@@ -3152,6 +3152,15 @@ def _validate_plan_comparisons(plan, question, *, bound):
         raise PlanError("比较阈值须来自所问条件或源表字段")
 
 
+def _log_final_plan_failure(error, plan, *, retry_unavailable: bool) -> None:
+    """The user text carries only the code (plan_invalid); keep the concrete error and the rejected plan in the log (B309)."""
+    try:
+        shown = json.dumps(plan, ensure_ascii=False, default=str)[:1500]
+    except (TypeError, ValueError):
+        shown = repr(plan)[:1500]
+    logger.warning("[row-level-qa] plan rejected: %s retry_unavailable=%s plan=%s", error, retry_unavailable, shown)
+
+
 async def _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer, daily_locale=None,
                        *, bind_answer=False, previous_question=None, required_calendar=None):
     from common.ai_level_context import cache_identity, decision_phase, note_cache_hit
@@ -3265,10 +3274,12 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                 logger.info("[row-level-qa] plan invalid (%s), retrying once", e)
                 raw = await _ask_planner(f"\n\n上一次的计划无效: {e}。只能使用上面列出的字段, 请重新输出 JSON。")
                 if raw is None:
+                    _log_final_plan_failure(e, plan, retry_unavailable=True)
                     return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(e)), plan=plan,
                                     refusal=_refusal_of(e))
                 attempt = 2
                 continue
+            _log_final_plan_failure(e, plan, retry_unavailable=False)
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(e)), plan=plan,
                                     refusal=_refusal_of(e))
         if intent in ("compute", "query") and (
