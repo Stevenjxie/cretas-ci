@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.testutil.FactoryActorScopeFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -29,6 +32,9 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class CanvasAIApplyDiffsResultTest {
+    @RegisterExtension
+    final FactoryActorScopeFixture identity = new FactoryActorScopeFixture(1L, "LOCAL_B05", "permission_admin");
+
     private ToolRegistry registry;
     private CanvasAIController controller;
     private MobileService mobile;

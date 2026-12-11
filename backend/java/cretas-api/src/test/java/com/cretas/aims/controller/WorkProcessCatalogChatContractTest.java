@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.testutil.FactoryActorScopeFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionCommand;
@@ -49,6 +52,9 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class WorkProcessCatalogChatContractTest {
+    @RegisterExtension
+    final FactoryActorScopeFixture identity = new FactoryActorScopeFixture(42L, "F006", "factory_super_admin");
+
 
     private static final String CATALOG_TOOL = "canvas_work_process_catalog";
     private static final String CATALOG_MODULE = "work_process_catalog";

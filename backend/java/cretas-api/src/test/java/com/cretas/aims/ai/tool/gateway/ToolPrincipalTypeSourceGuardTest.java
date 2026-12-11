@@ -43,7 +43,7 @@ class ToolPrincipalTypeSourceGuardTest {
     private static final Path MAIN = Paths.get("src", "main", "java");
 
     private static final Pattern INTERACTIVE = Pattern.compile(
-            "^(PrincipalType\\.fromActor\\(.+\\)"
+            "^(PrincipalType\\.fromActor\\([a-zA-Z_$][\\w$]*\\.type\\(\\)\\)"
                     + "|(com\\.cretas\\.aims\\.ai\\.tool\\.gateway\\.)?AuthenticatedToolPrincipalFactory"
                     + "\\.interactiveType\\(.+\\))$", Pattern.DOTALL);
 
@@ -136,6 +136,18 @@ class ToolPrincipalTypeSourceGuardTest {
         assertThat(creates).isNotEmpty();
         assertThat(creates).allSatisfy(method -> assertThat(method.getParameterTypes()[0])
                 .as(method.toString()).isEqualTo(PrincipalType.class));
+    }
+
+    @Test
+    void interactiveTypeRequiresAnAuthenticatedActorEvenWithoutAnHttpRequest() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> AuthenticatedToolPrincipalFactory.interactiveType(42L))
+                .isInstanceOf(SecurityException.class);
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 42L, "FACTORY-A", "viewer");
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
+            assertThat(AuthenticatedToolPrincipalFactory.interactiveType(42L)).isEqualTo(PrincipalType.FACTORY_USER);
+        }
     }
 
     private static void check(String file, String site, String type, String code,

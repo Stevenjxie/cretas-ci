@@ -1,5 +1,8 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.testutil.FactoryActorScopeFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
@@ -45,6 +48,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ToolDispatchServiceGatewayMigrationTest {
+    @RegisterExtension
+    final FactoryActorScopeFixture identity = new FactoryActorScopeFixture(42L, "R-1", "restaurant_manager");
+
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ToolRegistry toolRegistry;

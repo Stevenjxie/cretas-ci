@@ -1,5 +1,8 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.testutil.FactoryActorScopeFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.*;
 import com.cretas.aims.ai.tool.gateway.*;
@@ -24,6 +27,9 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ConfirmedWriteDispatchContractTest {
+    @RegisterExtension
+    final FactoryActorScopeFixture identity = new FactoryActorScopeFixture(42L, "F006", "factory_super_admin");
+
     /** 同一 JVM 里别的测试可能留下「隐藏价格」的线程状态（线上由 PriceSensitiveContextFilter 清）。 */
     @org.junit.jupiter.api.BeforeEach
     @org.junit.jupiter.api.AfterEach
@@ -104,7 +110,7 @@ class ConfirmedWriteDispatchContractTest {
         when(registry.isToolEnabledForFactory("F006", "material_list")).thenReturn(true);
         intent.setIntentCode("MATERIAL_LIST");
         var advice = mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
-        when(advice.toolPriceDecision(isNull()))
+        when(advice.toolPriceDecision(any(com.cretas.aims.security.AuthenticatedActor.class)))
                 .thenReturn(new com.cretas.aims.security.PriceFieldResponseAdvice.ToolPriceDecision(
                         new com.cretas.aims.security.AuthenticatedActor(
                                 com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,

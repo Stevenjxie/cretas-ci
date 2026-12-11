@@ -6,10 +6,8 @@ import com.cretas.aims.security.AuthenticatedActor;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.web.context.request.RequestContextHolder;
 
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -55,26 +53,13 @@ public class AuthenticatedToolPrincipalFactory {
     }
 
     /**
-     * Type of the actor behind an interactive call, read from the authenticated execution context
-     * (same three sources as {@code ToolRbacGuard.subjectOf}):
-     * <ol>
-     *   <li>the JWT actor of the current request, or the captured actor of a trusted async worker:
-     *       its id must be {@code userId}, and its type is used as is;</li>
-     *   <li>inside an HTTP request without a matching typed actor: rejected;</li>
-     *   <li>server-side execution with no request and no captured actor: only a factory-user claim,
-     *       which {@link ToolPrincipalPolicy#rehydrate} still binds to {@code users} and the factory.
-     *       A platform identity can never come from here.</li>
-     * </ol>
+     * Resolve the JWT actor of the current request or the actor captured for a trusted async worker.
+     * Missing or mismatched identities fail closed.
      */
     public static PrincipalType interactiveType(Long userId) {
-        Optional<AuthenticatedActor> actor = AuthenticatedActor.fromCurrentExecution();
-        if (actor.isPresent()) {
-            return typeOf(actor.get(), userId);
-        }
-        if (RequestContextHolder.getRequestAttributes() != null) {
-            throw new SecurityException("Authenticated actor type is unavailable");
-        }
-        return PrincipalType.FACTORY_USER;
+        return AuthenticatedActor.fromCurrentExecution()
+                .map(actor -> typeOf(actor, userId))
+                .orElseThrow(() -> new SecurityException("Authenticated actor type is unavailable"));
     }
 
     /** Type of the JWT actor attached to {@code request}; the request must carry one for {@code userId}. */

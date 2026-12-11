@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.testutil.FactoryActorScopeFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
@@ -44,6 +47,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class CanvasAIGatewayApplyContractTest {
+    @RegisterExtension
+    final FactoryActorScopeFixture identity = new FactoryActorScopeFixture(7L, FACTORY, "permission_admin");
+
     private static final String FACTORY = "LOCAL_B05";
     private static final String TOOL = "canvas_toggle_module";
     private final ObjectMapper mapper = new ObjectMapper();
@@ -271,10 +277,14 @@ class CanvasAIGatewayApplyContractTest {
         CanvasAIController otherController = new CanvasAIController(
                 mock(ToolRegistry.class), mapper, mock(DashScopeClient.class), otherMobile, h.gateway);
         ReflectionTestUtils.setField(otherController, "previewTokenService", h.previewTokens);
-        var crossActor = otherController.applyDiffs(
-                FACTORY, "Bearer other-user", List.of(h.diff())).getData();
-        assertThat(crossActor.items()).singleElement()
-                .extracting(CanvasAIController.ApplyDiffResult::status).isEqualTo("FAILURE");
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 8L, FACTORY, "permission_admin"))) {
+            var crossActor = otherController.applyDiffs(
+                    FACTORY, "Bearer other-user", List.of(h.diff())).getData();
+            assertThat(crossActor.items()).singleElement()
+                    .extracting(CanvasAIController.ApplyDiffResult::status).isEqualTo("FAILURE");
+        }
         verify(h.executor, never()).execute(any(ToolCall.class), any());
 
         var crossTenant = h.controller.applyDiffs(

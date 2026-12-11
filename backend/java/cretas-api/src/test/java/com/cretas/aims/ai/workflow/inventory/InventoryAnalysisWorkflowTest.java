@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.workflow.inventory;
 
+import com.cretas.aims.testutil.FactoryActorScopeFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRegistry;
 import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
 import com.cretas.aims.ai.tool.gateway.ExecutionPrincipal;
@@ -26,6 +29,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class InventoryAnalysisWorkflowTest {
+    @RegisterExtension
+    final FactoryActorScopeFixture identity = new FactoryActorScopeFixture(42L, "F006", "factory_super_admin");
+
 
     @Test
     void executesExactlyThreePackApprovedGatewayCallsInFixedOrder() {

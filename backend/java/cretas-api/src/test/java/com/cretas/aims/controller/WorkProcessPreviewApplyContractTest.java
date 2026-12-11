@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.testutil.FactoryActorScopeFixture;
+import org.junit.jupiter.api.extension.RegisterExtension;
+
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.gateway.*;
@@ -36,6 +39,9 @@ import static org.mockito.ArgumentMatchers.*;
 
 /** Public chat -> actual gateway/tool -> protocol apply -> actual service -> repository IO. */
 class WorkProcessPreviewApplyContractTest {
+    @RegisterExtension
+    final FactoryActorScopeFixture identity = new FactoryActorScopeFixture(42L, "F006", "factory_super_admin");
+
     final ObjectMapper mapper = new ObjectMapper();
     final WorkProcessRepository repository = mock(WorkProcessRepository.class);
     final DashScopeClient llm = mock(DashScopeClient.class);

@@ -137,13 +137,18 @@ class ToolDispatchStockSummaryGatewayBoundaryContractTest {
             assertThat(ReflectionTestUtils.getField(dispatch, "intentDispatchGatewayMigrationEnabled")).isEqualTo(false);
         }
         IntentExecuteResponse execute(long actor, boolean preview) {
-            return dispatch.executeWithTool(stock.stock, "F006", IntentExecuteRequest.builder()
-                    .userInput("查看库存").mode("READ").previewOnly(preview)
-                    .context(Map.of("factoryId", "F007", "userId", 150L, "userRole", "factory_super_admin",
-                            "canViewPrices", true, "permissions", List.of("*:read_write"))).build(),
-                    AIIntentConfig.builder().intentCode("MATERIAL_STOCK_SUMMARY").intentName("库存汇总")
-                            .intentCategory("MATERIAL").toolName("material_stock_summary").build(),
-                    actor, actor == 150L ? "factory_super_admin" : "warehouse_worker", null);
+            String role = actor == 150L ? "factory_super_admin" : "warehouse_worker";
+            try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                    new com.cretas.aims.security.AuthenticatedActor(
+                            com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, actor, "F006", role))) {
+                return dispatch.executeWithTool(stock.stock, "F006", IntentExecuteRequest.builder()
+                        .userInput("查看库存").mode("READ").previewOnly(preview)
+                        .context(Map.of("factoryId", "F007", "userId", 150L, "userRole", "factory_super_admin",
+                                "canViewPrices", true, "permissions", List.of("*:read_write"))).build(),
+                        AIIntentConfig.builder().intentCode("MATERIAL_STOCK_SUMMARY").intentName("库存汇总")
+                                .intentCategory("MATERIAL").toolName("material_stock_summary").build(),
+                        actor, role, null);
+            }
         }
     }
 }
