@@ -205,3 +205,36 @@ def test_quantity_lines_stay_off_frame_attrs_and_filters_stay_fast():
     for _ in range(20):
         frame[mask]
     assert time.perf_counter() - started < 1.0
+
+
+# Monday 2026-11-23 is "today" in the harness, so 上周 is 2026-11-16 .. 2026-11-22.
+WINDOW_LINES = [
+    ('2026-11-05', 'P1', '酱牛肉', 'kg', 100, '10', '1000.00'),  # same month, outside the window
+    ('2026-11-17', 'P1', '酱牛肉', 'kg', 4, '10', '40.00'),
+    ('2026-11-20', 'P1', '酱牛肉', 'kg', 2, '10', '20.00'),
+    ('2026-11-18', 'P2', '卤鸡爪', 'kg', 6, '5', '30.02'),  # in the window, does not reconcile
+]
+
+
+@pytest.mark.parametrize('role', ['factory_super_admin', 'viewer'])
+async def test_day_window_quantities_match_across_price_tiers(sales_lines, monkeypatch, role):
+    sales_lines['rows']['F006'] = list(WINDOW_LINES)
+    planner(monkeypatch, QUANTITY)
+    result = await ask('上周各产品的销售量变化', role=role)
+    assert (result['period']['startDate'], result['period']['endDate']) == ('2026-11-16', '2026-11-22')
+    assert result['status'] == 'answered'
+    (chart,) = result['recommendations']
+    assert chart['analysis']['familyId'].endswith(QUANTITY)
+    assert series_of(chart) == (['2026-11'], {'卤鸡爪': [6], '酱牛肉': [6]})
+
+
+@pytest.mark.parametrize('role', ['factory_super_admin', 'viewer'])
+async def test_day_window_with_only_unreconciled_orders_shows_no_whole_month_quantity(sales_lines, monkeypatch, role):
+    sales_lines['rows']['F006'] = [WINDOW_LINES[0], WINDOW_LINES[3]]
+    planner(monkeypatch, QUANTITY)
+    result = await ask('上周各产品的销售量变化', role=role)
+    assert (result['period']['startDate'], result['period']['endDate']) == ('2026-11-16', '2026-11-22')
+    # The subject catalogue may still list the product; no chart or fact may carry its month total.
+    shown = json.dumps([result['recommendations'], result['facts']], ensure_ascii=False)
+    assert '酱牛肉' not in shown and '100' not in shown
+    assert [series_of(chart) for chart in result['recommendations']] == [(['2026-11'], {'卤鸡爪': [6]})]
