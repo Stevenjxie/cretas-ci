@@ -953,6 +953,9 @@ app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
 from smartbi.api.ai_levels import router as ai_levels_router  # noqa: E402
 
 app.include_router(ai_levels_router)
+from smartbi.api.ask_answer_history import router as ask_answer_history_router  # noqa: E402
+
+app.include_router(ask_answer_history_router)  # B335 ask-data answer read-back
 app.include_router(cross_sheet.router, prefix="/api/smartbi", tags=["Cross-Sheet Analysis"])
 app.include_router(yoy.router, prefix="/api/smartbi", tags=["YoY Comparison"])
 app.include_router(statistical.router, prefix="/api/statistical", tags=["Statistical Analysis"])

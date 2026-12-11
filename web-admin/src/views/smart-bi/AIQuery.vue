@@ -99,6 +99,8 @@ import { attachClosingParenthesis, fitCompactCategoryLabels, isGroupedDailyAvera
 import { askPromptLabel } from './components/chat/askPromptLabel';
 import FactoryAnalysisChat from './FactoryAnalysisChat.vue';
 import { markAnalysisUnhelpful } from '@/api/smartbi/analysis-feedback';
+import { readAskHistory, saveAskHistoryMessage } from '@/api/smartbi/askHistory';
+import { fromStoredMessage, storedSignature, toStoredMessage } from './askAnswerHistory';
 import AnswerBlocksView from './components/chat/AnswerBlocksView.vue';
 import { answerTable, chartForAnswerTable, excelTableRows, isTimeSeries, parseAnswerBlocks, SHORT_TIME_SERIES_LIMIT, tableChartView, type AnswerBlocks, type AnswerTable, type FollowUp } from './components/chat/answerBlocks';
 
@@ -533,6 +535,80 @@ function resetChatSession(): void {
   } catch {
     // ignore — sessionStorage blocked
   }
+}
+
+// B335: 问数答复 (正文/图表/缓存档/反馈) 刷新或重挂载后回读。只读本人 + 本厂 + 本标签页会话
+// (服务端按 JWT 再校验, 他人会话读成 404); 金额由服务端按「当前」价格权限重新遮盖。
+// 每条消息首次保存时绑定到当时的会话, 之后「新话题」换会话也不会把旧答复搬进新会话。
+const historySessionByMessage = new Map<string, string>();
+const historySignatures = new Map<string, string>();
+let historyIdentity = '';
+let historyPersistTimer: ReturnType<typeof setTimeout> | undefined;
+let historyRestoreAbort: AbortController | undefined;
+
+function readExistingChatSessionId(): string | null {
+  try {
+    return sessionStorage.getItem(CHAT_SESSION_KEY.value);
+  } catch {
+    return null;
+  }
+}
+
+function resetAnswerHistoryTracking(): void {
+  clearTimeout(historyPersistTimer);
+  historyRestoreAbort?.abort();
+  historySessionByMessage.clear();
+  historySignatures.clear();
+}
+
+function renderRestoredCharts(messages: ChatMessage[]): void {
+  void nextTick(() => {
+    for (const message of messages) {
+      if (message.role !== 'assistant' || answerTable(message.blocks)) continue;
+      if (message.chartConfig) renderChartFromConfig(message.id, message.chartConfig);
+      message.charts?.forEach((chart, index) => renderChartFromConfig(`${message.id}__${index}`, chart));
+    }
+  });
+}
+
+async function restoreAnswerHistory(): Promise<void> {
+  const identity = CHAT_SESSION_KEY.value;
+  historyIdentity = identity;
+  const sessionId = readExistingChatSessionId();
+  if (!sessionId) return;
+  const controller = new AbortController();
+  historyRestoreAbort = controller;
+  const result = await readAskHistory(sessionId, controller.signal);
+  if (controller.signal.aborted || identity !== CHAT_SESSION_KEY.value || result.status !== 'ok') return;
+  // 用户在回读返回前已经开始提问: 不覆盖当前屏幕。
+  if (chatHistory.value.some(message => message.id !== 'welcome')) return;
+  const restored = result.messages.map((stored) => {
+    const message = fromStoredMessage(stored) as unknown as ChatMessage;
+    historySessionByMessage.set(message.id, sessionId);
+    const signature = toStoredMessage(message);
+    if (signature) historySignatures.set(message.id, storedSignature(signature));
+    return message;
+  });
+  chatHistory.value = [...chatHistory.value.filter(message => message.id === 'welcome'), ...restored];
+  renderRestoredCharts(restored);
+}
+
+function persistAnswerHistory(): void {
+  clearTimeout(historyPersistTimer);
+  if (!historyIdentity || historyIdentity !== CHAT_SESSION_KEY.value) return;
+  const sessionId = readExistingChatSessionId();
+  chatHistory.value.forEach((message, seq) => {
+    const stored = toStoredMessage(message);
+    const owner = historySessionByMessage.get(message.id) ?? sessionId;
+    if (!stored || !owner) return;
+    historySessionByMessage.set(message.id, owner);
+    const signature = storedSignature(stored);
+    if (historySignatures.get(message.id) === signature) return;
+    historySignatures.set(message.id, signature);
+    void saveAskHistoryMessage(owner, seq, stored).then((ok) => {
+      if (!ok && historySignatures.get(message.id) === signature) historySignatures.delete(message.id);
+    });
+  });
 }
 
 // P1-B: 时间变体追问 map — 前端静态补充. 后端 gold 工具已对时间参数化,
@@ -1127,6 +1203,9 @@ onMounted(async () => {
     });
   }
 
+  // B335: 欢迎语之后、路由问题提交之前回读本会话答复 (失败静默, 不影响提问)。
+  await restoreAnswerHistory();
+
   // R47 BUG-18 fix: 之前两段 logic (一段立即 send + 一段 nextTick+300ms)
   // 都监听 route.query.q, 导致快捷问答 button 双发. 保留 nextTick 那段 (等
   // data-source auto-select), 删掉立即 send 那段.
@@ -1201,6 +1280,27 @@ let activeStreamController: AbortController | null = null;
 // Cancel flag for chart retry timers after unmount
 let isComponentAlive = true;
 onBeforeUnmount(() => { isComponentAlive = false; });
+
+// B335: 完成的答复与反馈变化 (去抖) 写回本会话; 卸载/关页前立即写一次。
+watch(chatHistory, () => {
+  clearTimeout(historyPersistTimer);
+  historyPersistTimer = setTimeout(persistAnswerHistory, 400);
+}, { deep: true });
+// 换账号/换厂: 清掉屏上旧身份的答复, 只回读新身份自己的会话。
+watch(CHAT_SESSION_KEY, () => {
+  if (isFactoryAnalysisMode.value) return;
+  resetAnswerHistoryTracking();
+  historyIdentity = '';
+  chatHistory.value = [{ id: 'welcome', role: 'assistant', content: buildWelcomeMessage(), timestamp: new Date() }];
+  void restoreAnswerHistory();
+});
+const flushAnswerHistory = () => persistAnswerHistory();
+window.addEventListener('pagehide', flushAnswerHistory);
+onBeforeUnmount(() => {
+  persistAnswerHistory();
+  window.removeEventListener('pagehide', flushAnswerHistory);
+  resetAnswerHistoryTracking();
+});
 
 // ── AI Chat Unification (2026-05-13) ──────────────────────────────────
 // AIQuery.vue now primarily routes user queries to Java AIIntentService
