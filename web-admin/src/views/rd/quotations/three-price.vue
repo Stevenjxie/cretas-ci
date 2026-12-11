@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatEmpty, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * SP10: 三价对比看板
  * GET /api/mobile/{factoryId}/rd/quotations/{taskId}/three-price-comparison
@@ -9,7 +15,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
-import { ElMessage } from 'element-plus';
+
 import { Refresh, ArrowRight, Money } from '@element-plus/icons-vue';
 
 const route = useRoute();
@@ -44,7 +50,7 @@ async function loadData() {
   if (!factoryId.value || !taskId.value) return;
   // Guard: if taskId looks like a keyword (not a UUID/numeric ID), redirect to list
   if (taskId.value === 'three-price' || taskId.value === 'new') {
-    ElMessage({ message: '请从报价列表选择具体任务再查看三价对比', type: 'warning', duration: 4000, showClose: true });
+    ElMessage({ message: t('rd.quotations_three_price.message_4eef839cec5b'), type: 'warning', duration: 4000, showClose: true });
     router.replace('/rd/samples');
     return;
   }
@@ -72,62 +78,62 @@ function getVarianceAlert(stage: string): VarianceAlert | undefined {
 
 <template>
   <div class="page-wrapper" v-loading="loading">
-    <el-card shadow="never">
+    <UCard >
       <template #header>
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div style="display:flex;align-items:center;gap:12px">
-            <el-button link @click="router.back()">← 返回</el-button>
-            <span style="font-size:16px;font-weight:600">三价对比看板</span>
+            <UButton color="neutral" variant="link" @click="router.back()">{{ t('rd.quotations_three_price.action_3a14a3c2be4d') }}</UButton>
+            <span style="font-size:16px;font-weight:600">{{ t('rd.quotations_three_price.text_b7ad17cc7457') }}</span>
           </div>
-          <el-button @click="loadData" :icon="Refresh">刷新</el-button>
+          <CompatButton @click="loadData" :icon="Refresh">{{ t('rd.quotations_three_price.action_aee887434131') }}</CompatButton>
         </div>
       </template>
 
       <!-- 无价格权限 -->
-      <el-alert v-if="!canViewPrice" type="warning" :closable="false"
-        title="您的角色无成本查看权限，三价对比受脱敏限制" style="margin-bottom:16px" />
+      <CompatAlert v-if="!canViewPrice" type="warning" :closable="false"
+        :title="t('rd.quotations_three_price.title_69d77f3472b4')" style="margin-bottom:16px" />
 
       <div v-if="threePrice" style="display:flex;gap:16px;flex-wrap:wrap">
         <!-- 预报价 -->
-        <el-card style="flex:1;min-width:240px;border:2px solid var(--el-color-primary)" shadow="hover">
+        <UCard style="flex:1;min-width:240px;border:2px solid var(--el-color-primary)" >
           <template #header>
             <div style="display:flex;align-items:center;gap:8px">
-              <el-icon style="color:var(--el-color-primary);font-size:18px"><Money /></el-icon>
-              <span style="font-weight:600;color:var(--el-color-primary)">预报价</span>
-              <el-tag type="info" size="small">PRE</el-tag>
+              <span style="color:var(--el-color-primary);font-size:18px"><Money /></span>
+              <span style="font-weight:600;color:var(--el-color-primary)">{{ t('rd.quotations_three_price.text_971dacc11032') }}</span>
+              <UBadge variant="soft" color="info" size="sm">PRE</UBadge>
             </div>
           </template>
           <div style="text-align:center;padding:16px 0">
             <div style="font-size:28px;font-weight:700;color:var(--el-color-primary)">
               {{ formatPrice(threePrice.preQuote) }}
             </div>
-            <div style="color:#909399;font-size:12px;margin-top:8px">研发经验估算</div>
+            <div style="color:#909399;font-size:12px;margin-top:8px">{{ t('rd.quotations_three_price.text_9ab1ef988e82') }}</div>
           </div>
-        </el-card>
+        </UCard>
 
         <!-- 预→中 差异 -->
         <div style="display:flex;align-items:center;padding:0 8px">
           <div style="text-align:center">
             <div v-if="getVarianceAlert('PRE_TO_MID')">
-              <el-tag
+              <CompatTag
                 :type="getVarianceAlert('PRE_TO_MID')?.alert ? 'danger' : 'success'"
                 size="large"
               >
                 {{ getVarianceAlert('PRE_TO_MID')?.variancePct != null ? `${Number(getVarianceAlert('PRE_TO_MID')!.variancePct).toFixed(1)}%` : '—' }}
-              </el-tag>
-              <div style="font-size:11px;color:#909399;margin-top:4px">预→中</div>
+              </CompatTag>
+              <div style="font-size:11px;color:#909399;margin-top:4px">{{ t('rd.quotations_three_price.text_c2cecd1d09ac') }}</div>
             </div>
-            <el-icon style="font-size:24px;color:#c0c4cc"><ArrowRight /></el-icon>
+            <span style="font-size:24px;color:#c0c4cc"><ArrowRight /></span>
           </div>
         </div>
 
         <!-- 中报价 -->
-        <el-card style="flex:1;min-width:240px;border:2px solid #e6a23c" shadow="hover">
+        <UCard style="flex:1;min-width:240px;border:2px solid #e6a23c" >
           <template #header>
             <div style="display:flex;align-items:center;gap:8px">
-              <el-icon style="color:#e6a23c;font-size:18px"><Money /></el-icon>
-              <span style="font-weight:600;color:#e6a23c">中报价</span>
-              <el-tag type="warning" size="small">MID</el-tag>
+              <span style="color:#e6a23c;font-size:18px"><Money /></span>
+              <span style="font-weight:600;color:#e6a23c">{{ t('rd.quotations_three_price.text_a18b80581d03') }}</span>
+              <UBadge variant="soft" color="warning" size="sm">MID</UBadge>
             </div>
           </template>
           <div style="text-align:center;padding:16px 0">
@@ -135,14 +141,14 @@ function getVarianceAlert(stage: string): VarianceAlert | undefined {
               <div style="font-size:28px;font-weight:700;color:#e6a23c">
                 {{ formatPrice(threePrice.midQuote) }}
               </div>
-              <div style="color:#909399;font-size:12px;margin-top:8px">试制批次实际汇算</div>
+              <div style="color:#909399;font-size:12px;margin-top:8px">{{ t('rd.quotations_three_price.text_ae7f18f5b626') }}</div>
             </template>
             <template v-else>
-              <el-tag type="info" size="large">等待中试</el-tag>
-              <div style="color:#909399;font-size:12px;margin-top:8px">小试批次完成后汇算</div>
+              <UBadge variant="soft" color="info" size="lg">{{ t('rd.quotations_three_price.text_42deda8bc22a') }}</UBadge>
+              <div style="color:#909399;font-size:12px;margin-top:8px">{{ t('rd.quotations_three_price.text_d3a228c5b763') }}</div>
             </template>
             <!-- 超支预警 -->
-            <el-alert
+            <CompatAlert
               v-if="getVarianceAlert('PRE_TO_MID')?.alert"
               type="error"
               :closable="false"
@@ -150,31 +156,31 @@ function getVarianceAlert(stage: string): VarianceAlert | undefined {
               :title="`⚠️ 中试成本超出预报价 ${Number(getVarianceAlert('PRE_TO_MID')?.variancePct ?? 0).toFixed(1)}%，已超出设定阈值`"
             />
           </div>
-        </el-card>
+        </UCard>
 
         <!-- 中→实际 差异 -->
         <div style="display:flex;align-items:center;padding:0 8px">
           <div style="text-align:center">
             <div v-if="getVarianceAlert('MID_TO_ACTUAL')">
-              <el-tag
+              <CompatTag
                 :type="getVarianceAlert('MID_TO_ACTUAL')?.alert ? 'danger' : 'success'"
                 size="large"
               >
                 {{ getVarianceAlert('MID_TO_ACTUAL')?.variancePct != null ? `${Number(getVarianceAlert('MID_TO_ACTUAL')!.variancePct).toFixed(1)}%` : '—' }}
-              </el-tag>
-              <div style="font-size:11px;color:#909399;margin-top:4px">中→实际</div>
+              </CompatTag>
+              <div style="font-size:11px;color:#909399;margin-top:4px">{{ t('rd.quotations_three_price.text_c0cc87d8462a') }}</div>
             </div>
-            <el-icon style="font-size:24px;color:#c0c4cc"><ArrowRight /></el-icon>
+            <span style="font-size:24px;color:#c0c4cc"><ArrowRight /></span>
           </div>
         </div>
 
         <!-- 实际成本 -->
-        <el-card style="flex:1;min-width:240px;border:2px solid #67c23a" shadow="hover">
+        <UCard style="flex:1;min-width:240px;border:2px solid #67c23a" >
           <template #header>
             <div style="display:flex;align-items:center;gap:8px">
-              <el-icon style="color:#67c23a;font-size:18px"><Money /></el-icon>
-              <span style="font-weight:600;color:#67c23a">实际成本</span>
-              <el-tag type="success" size="small">ACTUAL</el-tag>
+              <span style="color:#67c23a;font-size:18px"><Money /></span>
+              <span style="font-weight:600;color:#67c23a">{{ t('rd.quotations_three_price.text_c8e1c8527a47') }}</span>
+              <UBadge variant="soft" color="success" size="sm">ACTUAL</UBadge>
             </div>
           </template>
           <div style="text-align:center;padding:16px 0">
@@ -182,14 +188,14 @@ function getVarianceAlert(stage: string): VarianceAlert | undefined {
               <div style="font-size:28px;font-weight:700;color:#67c23a">
                 {{ formatPrice(threePrice.actualCost) }}
               </div>
-              <div style="color:#909399;font-size:12px;margin-top:8px">出库结算后真实成本</div>
+              <div style="color:#909399;font-size:12px;margin-top:8px">{{ t('rd.quotations_three_price.text_46f6a7d5b5bf') }}</div>
             </template>
             <template v-else>
-              <el-tag type="info" size="large">等待出库结算</el-tag>
-              <div style="color:#909399;font-size:12px;margin-top:8px">SP3 成本引擎计算</div>
+              <UBadge variant="soft" color="info" size="lg">{{ t('rd.quotations_three_price.text_11adcaf240e5') }}</UBadge>
+              <div style="color:#909399;font-size:12px;margin-top:8px">{{ t('rd.quotations_three_price.text_af4a73f1c478') }}</div>
             </template>
             <!-- 超支预警 -->
-            <el-alert
+            <CompatAlert
               v-if="getVarianceAlert('MID_TO_ACTUAL')?.alert"
               type="error"
               :closable="false"
@@ -197,15 +203,15 @@ function getVarianceAlert(stage: string): VarianceAlert | undefined {
               :title="`⚠️ 实际成本超出中报价 ${Number(getVarianceAlert('MID_TO_ACTUAL')?.variancePct ?? 0).toFixed(1)}%，已超出设定阈值`"
             />
           </div>
-        </el-card>
+        </UCard>
       </div>
 
-      <el-empty v-if="!threePrice && !loading" description="暂无三价对比数据，请先提交预报价" :image-size="80" />
+      <CompatEmpty v-if="!threePrice && !loading" :description="t('rd.quotations_three_price.description_0554198ed974')" :image-size="80" />
 
       <!-- 阈值说明 -->
       <div v-if="threePrice" style="margin-top:16px;color:#909399;font-size:12px">
-        红色徽标表示该阶段偏差已超出中报价汇算时设定的超支阈值
+        {{ t('rd.quotations_three_price.text_4868e79431a3') }}
       </div>
-    </el-card>
+    </UCard>
   </div>
 </template>

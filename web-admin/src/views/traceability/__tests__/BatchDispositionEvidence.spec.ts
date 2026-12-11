@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 const state = vi.hoisted(() => ({ history: vi.fn(), push: vi.fn() }));
 const auth = reactive({ factoryId: 'NEW-FACTORY', user: { id: 2 } });
 const access = reactive({ quality: true });
@@ -12,7 +13,7 @@ vi.mock('@/api/quality-disposition', () => ({ getDispositionHistory: (...args: u
 import Evidence from '../BatchDispositionEvidence.vue';
 const approved = { id: 'APP-17', batchId: 17, inspectionId: 'QC-17', action: 'CONDITIONAL_RELEASE',
   requiresApproval: true, approvalStatus: 'APPROVED', approverName: '独立复核员', approvedAt: '2026-10-16T23:20:00' };
-const open = (factoryId = 'NEW-FACTORY') => mount(Evidence, { props: { factoryId, batchId: 17 }, global: { plugins: [ElementPlus] } });
+const open = (factoryId = 'NEW-FACTORY') => mount(Evidence, { props: { factoryId, batchId: 17 }, global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs } } });
 beforeEach(() => { vi.clearAllMocks(); auth.factoryId = 'NEW-FACTORY'; auth.user.id = 2; access.quality = true; state.history.mockResolvedValue([]); });
 describe('复用质检复核历史', () => {
   it('独立展示条件放行、审批人和时间，不把原检验改为合格', async () => {

@@ -1312,5 +1312,9 @@
   "common.blacklakeFixed.drill.col.process": "648cd106a0b73ab9392f91b0aad78e66ddec35231f976eec0fb2a846aa7c0260",
   "common.blacklakeCost.detail.rowHint": "f1548ef50efc854aa1375a35b00019660024d79e3b097f627da0c9ef09fa996c",
   "common.compatTable.collapse": "0ae7312510f4b495b658402129dd2c794689cfb63573698cf40ab78f029b27b5",
-  "common.compatTable.expand": "4bf0fb2140bae8f4bdc32afa69f5b36c3a0ae05ab4982e66d6193d79b2a1fc3c"
+  "common.compatTable.expand": "4bf0fb2140bae8f4bdc32afa69f5b36c3a0ae05ab4982e66d6193d79b2a1fc3c",
+  "common.dashboard.blacklake.emptyOutput": "ee9a197344fe38259de148a3b4162fc8f22ced2bc9b06dfae96704ad29cac076",
+  "common.dashboard.blacklake.source": "0c8c8accb7c50c6779f58aeabc49f273e589be9b04f0459537d33bafef718f41",
+  "common.language.names.zh-CN": "9937e365aaf3a0854053a3179584ad9cd82e1164ea8535b50c1e6ae7102b373c",
+  "common.login.features.weighing.title": "1fcd262390dfad3199d9dd9e3b7c0663e55b5b38deac9d6b4a47f0665a7e8e88"
 }

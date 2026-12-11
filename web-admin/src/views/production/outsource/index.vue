@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+
 /**
  * 委外单 (生产管理 → 生产过程; DECISIONS 第十九节, 不新增委外菜单组)。
  * 一张委外单 = 一个委外厂, 下面若干任务行 (工序委外挂工单工序 / 整单委外可不挂工单)。
@@ -10,7 +13,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+
 import type { CsTableColumn as TableColumn, CsTabItem as TabsItem } from '@/types/csTable';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -113,9 +116,9 @@ const movementColumns: TableColumn<OutsourceOrderDetail['movements'][number]>[] 
   { id: 'created', header: '录入时间' },
 ];
 const DETAIL_TABS: TabsItem[] = [
-  { label: '任务行', value: 'lines', slot: 'lines' },
-  { label: '委外厂结存', value: 'balances', slot: 'balances' },
-  { label: '收发明细', value: 'movements', slot: 'movements' },
+  { label: t('production.outsource_index.label_c1b144ad3f74'), value: 'lines', slot: 'lines' },
+  { label: t('production.outsource_index.label_a843bc4b8cbf'), value: 'balances', slot: 'balances' },
+  { label: t('production.outsource_index.label_03eef2582d40'), value: 'movements', slot: 'movements' },
 ];
 function clearFilters() {
   keyword.value = '';
@@ -250,12 +253,12 @@ watch(() => route.query.orderId, (q) => {
 
 <template>
   <div class="page" data-testid="outsource-orders">
-    <UAlert v-if="loadFailed" color="error" variant="subtle" title="加载失败，下面的列表不代表没有委外单" class="mb-3" />
+    <UAlert v-if="loadFailed" color="error" variant="subtle" :title="t('production.outsource_index.title_9bcd7ceca753')" class="mb-3" />
 
     <section class="cs-card">
       <header class="cs-card-head">
-        <h2>委外单</h2>
-        <span class="count">共 {{ total }} 条记录</span>
+        <h2>{{ t('production.outsource_index.text_ecf80ccae82d') }}</h2>
+        <span class="count">{{ t('production.outsource_index.text_76e547a8fa54') }} {{ total }} {{ t('production.outsource_index.text_6016bf63b0ff') }}</span>
         <div class="ml-auto flex flex-wrap gap-2">
           <UButton color="neutral" variant="outline" icon="i-lucide-download" :loading="exporting"
             :disabled="loading || loadFailed || !factoryId" @click="downloadOrders">{{ t('production.outsource.export') }}</UButton>
@@ -265,13 +268,13 @@ watch(() => route.query.orderId, (q) => {
         </div>
       </header>
       <div class="filters">
-        <UInput v-model="keyword" icon="i-lucide-search" placeholder="搜索委外单号" class="w-70" data-testid="outsource-keyword" @keyup.enter="search">
+        <UInput v-model="keyword" icon="i-lucide-search" :placeholder="t('production.outsource_index.placeholder_58936cea7764')" class="w-70" data-testid="outsource-keyword" @keyup.enter="search">
           <template v-if="keyword" #trailing>
-            <UButton color="neutral" variant="link" size="xs" icon="i-lucide-x" aria-label="清空" @click="clearKeyword" />
+            <UButton color="neutral" variant="link" size="xs" icon="i-lucide-x" :aria-label="t('production.outsource_index.aria_label_1ef3de06b32e')" @click="clearKeyword" />
           </template>
         </UInput>
-        <USelectMenu v-model="statusFilter" multiple value-key="value" :items="STATUS_ITEMS" placeholder="全部状态" class="w-52" data-testid="outsource-status" @update:model-value="search" />
-        <UButton color="neutral" variant="outline" icon="i-lucide-search" @click="search">搜索</UButton>
+        <USelectMenu v-model="statusFilter" multiple value-key="value" :items="STATUS_ITEMS" :placeholder="t('production.outsource_index.placeholder_0a379c1e7398')" class="w-52" data-testid="outsource-status" @update:model-value="search" />
+        <UButton color="neutral" variant="outline" icon="i-lucide-search" @click="search">{{ t('production.outsource_index.action_44ce7ae909bb') }}</UButton>
       </div>
       <UTable
         :data="rows"
@@ -313,25 +316,25 @@ watch(() => route.query.orderId, (q) => {
     <USlideover
       :open="detailVisible"
       side="right"
-      :title="detail ? `委外单 ${detail.orderNo} — ${detail.supplierName ?? detail.supplierId}` : '委外单'"
-      description="委外单详情（只读）"
+      :title="detail ? `委外单 ${detail.orderNo} — ${detail.supplierName ?? detail.supplierId}` : t('production.outsource_index.title_ecf80ccae82d')"
+      :description="t('production.outsource_index.description_a9f414aff600')"
       :ui="{ content: 'cs-outsource-slide', description: 'sr-only' }"
       @update:open="onDrawerChange"
     >
       <template #body>
         <div v-if="detailError" class="state error" data-testid="outsource-detail-error">
-          {{ detailError }} <UButton variant="link" size="xs" @click="detail ? openDetail(detail.id) : undefined">重试</UButton>
+          {{ detailError }} <UButton variant="link" size="xs" @click="detail ? openDetail(detail.id) : undefined">{{ t('production.outsource_index.action_b8784c8dd563') }}</UButton>
         </div>
-        <div v-else-if="!detail" class="state" data-testid="outsource-detail-loading">正在读取…</div>
+        <div v-else-if="!detail" class="state" data-testid="outsource-detail-loading">{{ t('production.outsource_index.text_86b6d0d63062') }}</div>
         <template v-else>
           <dl class="summary" data-testid="outsource-detail-summary">
-            <div><dt>状态</dt><dd><UBadge :color="BADGE_COLOR[ORDER_STATUS_TAG[detail.status]]" variant="soft">{{ ORDER_STATUS_LABEL[detail.status] }}</UBadge></dd></div>
-            <div><dt>预计回厂</dt><dd>{{ detail.expectedReturnDate ?? '—' }}</dd></div>
-            <div><dt>加工费合计</dt><dd class="num">{{ money(detail.feeAmount) }}</dd></div>
-            <div><dt>下达时间</dt><dd>{{ time(detail.releasedAt) }}</dd></div>
-            <div><dt>结单时间</dt><dd>{{ time(detail.closedAt) }}</dd></div>
-            <div><dt>委外厂结存</dt><dd>{{ balanceTotal ? `${balanceTotal} 个批次未清` : '已清' }}</dd></div>
-            <div v-if="detail.remark" class="wide"><dt>备注</dt><dd>{{ detail.remark }}</dd></div>
+            <div><dt>{{ t('production.outsource_index.text_6320b4a8722a') }}</dt><dd><UBadge :color="BADGE_COLOR[ORDER_STATUS_TAG[detail.status]]" variant="soft">{{ ORDER_STATUS_LABEL[detail.status] }}</UBadge></dd></div>
+            <div><dt>{{ t('production.outsource_index.text_c0c70afecf76') }}</dt><dd>{{ detail.expectedReturnDate ?? '—' }}</dd></div>
+            <div><dt>{{ t('production.outsource_index.text_1e8712c6da39') }}</dt><dd class="num">{{ money(detail.feeAmount) }}</dd></div>
+            <div><dt>{{ t('production.outsource_index.text_f8b9d0d6d2ed') }}</dt><dd>{{ time(detail.releasedAt) }}</dd></div>
+            <div><dt>{{ t('production.outsource_index.text_99eae218558f') }}</dt><dd>{{ time(detail.closedAt) }}</dd></div>
+            <div><dt>{{ t('production.outsource_index.text_a843bc4b8cbf') }}</dt><dd>{{ balanceTotal ? `${balanceTotal} 个批次未清` : t('production.outsource_index.text_8e840f020156') }}</dd></div>
+            <div v-if="detail.remark" class="wide"><dt>{{ t('production.outsource_index.text_daede9881787') }}</dt><dd>{{ detail.remark }}</dd></div>
           </dl>
 
           <UTabs v-model="activeTab" :items="DETAIL_TABS" variant="link" class="mt-3" :ui="{ content: 'pt-3' }">
@@ -340,7 +343,7 @@ watch(() => route.query.orderId, (q) => {
                 <template #type-cell="{ row }">{{ OUTSOURCE_TYPE_LABEL[row.original.outsourceType as 'PROCESS' | 'WHOLE'] }}</template>
                 <template #plan-cell="{ row }">
                   <template v-if="row.original.productionPlanId">{{ row.original.productionPlanNumber ?? row.original.productionPlanId }}<span v-if="row.original.processName"> · {{ row.original.processName }}</span></template>
-                  <span v-else class="muted">不挂工单</span>
+                  <span v-else class="muted">{{ t('production.outsource_index.text_4c2f758d99f5') }}</span>
                 </template>
                 <template #output-cell="{ row }">{{ row.original.outputName ?? row.original.productTypeId }}</template>
                 <template #planned-cell="{ row }"><span class="num">{{ num(row.original.plannedQuantity, row.original.unit) }}</span></template>
@@ -354,9 +357,9 @@ watch(() => route.query.orderId, (q) => {
             </template>
 
             <template #balances>
-              <p class="hint">发到委外厂的料仍是我方库存，放在本单的委外仓里；结单前每个批次都要收完、退回或登记损耗。</p>
+              <p class="hint">{{ t('production.outsource_index.text_cee6c657cfb2') }}</p>
               <UTable :data="detail.balances" :columns="balanceColumns" class="cs-table" data-testid="outsource-balances">
-                <template #empty>还没有发料</template>
+                <template #empty>{{ t('production.outsource_index.text_4332685248ee') }}</template>
                 <template #line-cell="{ row }">{{ lineNoById[row.original.lineId] ?? '—' }}</template>
                 <template #material-cell="{ row }">{{ row.original.name ?? row.original.materialTypeId ?? row.original.productTypeId }}</template>
                 <template #issued-cell="{ row }"><span class="num">{{ num(row.original.issuedQuantity, row.original.unit) }}</span></template>
@@ -367,13 +370,13 @@ watch(() => route.query.orderId, (q) => {
 
             <template #movements>
               <UTable :data="detail.movements" :columns="movementColumns" class="cs-table" data-testid="outsource-movements">
-                <template #empty>还没有收发记录</template>
+                <template #empty>{{ t('production.outsource_index.text_00d73a8bfc7d') }}</template>
                 <template #date-cell="{ row }">{{ row.original.bizDate ?? '—' }}</template>
                 <template #mtype-cell="{ row }">{{ movementTypeText(row.original) }}</template>
                 <template #mline-cell="{ row }">{{ lineNoById[row.original.lineId] ?? '—' }}</template>
                 <template #source-cell="{ row }">{{ row.original.sourceBatchNumber ?? '—' }}</template>
                 <template #target-cell="{ row }">{{ row.original.targetBatchNumber ?? '—' }}</template>
-                <template #qty-cell="{ row }"><span class="num">{{ movementShowsQuantity(row.original) ? num(row.original.quantity, row.original.unit) : '—' }}</span><span v-if="row.original.defectQuantity" class="muted"> (不良 {{ row.original.defectQuantity }})</span></template>
+                <template #qty-cell="{ row }"><span class="num">{{ movementShowsQuantity(row.original) ? num(row.original.quantity, row.original.unit) : '—' }}</span><span v-if="row.original.defectQuantity" class="muted"> {{ t('production.outsource_index.text_cd201ae553f1') }} {{ row.original.defectQuantity }})</span></template>
                 <template #amount-cell="{ row }"><span class="num">{{ money(row.original.amount) }}</span></template>
                 <template #reason-cell="{ row }">{{ movementReasonText(row.original) }}</template>
                 <template #created-cell="{ row }">{{ time(row.original.createdAt) }}</template>

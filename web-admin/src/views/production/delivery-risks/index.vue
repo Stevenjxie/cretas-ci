@@ -1,11 +1,16 @@
 <script setup lang="ts">
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * 交付风险: 扫描未交订单, 有风险的成为处理实例, 走 证据 → 影响 → 处理建议 → 负责人 → 处理结果。
  * 「无法判断」单独列出, 不算正常。这里只记录任务和结果, 排程、采购到各自页面处理。
  * 组件: Nuxt UI (UTable / UBadge / USlideover / USelectMenu / UTextarea / UButton) + --cs-*; 详情抽屉整体是 USlideover。
  */
 import { ref, computed, onMounted } from 'vue';
-import { ElMessage } from 'element-plus';
+
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
 import { useAuthStore } from '@/store/modules/auth';
@@ -87,7 +92,7 @@ async function load() {
       rows.value = res.data ?? [];
     } else {
       loadFailed.value = true;
-      ElMessage.error(res.message || '交付风险加载失败');
+      ElMessage.error(res.message || t('production.delivery_risks_index.message_25f3652aa992'));
     }
   } catch (e) {
     loadFailed.value = true;
@@ -105,7 +110,7 @@ async function runScan() {
       scan.value = res.data;
       await load();
     } else {
-      ElMessage.error(res.message || '扫描失败');
+      ElMessage.error(res.message || t('production.delivery_risks_index.message_b1ca0741b05c'));
     }
   } catch (e) {
     ElMessage.error(errorText(e, '扫描失败，请稍后重试'));
@@ -126,7 +131,7 @@ async function openDetail(row: DeliveryRiskCase) {
       detail.value = d.data;
       // 负责人以服务端最新值为准: 传进来的 row 可能是指派之前的
       ownerUserId.value = d.data.case.ownerUserId;
-    } else ElMessage.error(d.message || '详情加载失败');
+    } else ElMessage.error(d.message || t('production.delivery_risks_index.message_19a7ca44a09a'));
     assignees.value = a.success ? a.data ?? [] : [];
   } catch (e) {
     ElMessage.error(errorText(e, '详情加载失败'));
@@ -143,7 +148,7 @@ async function act(run: () => Promise<{ success: boolean; message?: string }>, d
       ElMessage.success(done);
       await Promise.all([openDetail(current), load()]);
     } else {
-      ElMessage.error(res.message || '操作失败');
+      ElMessage.error(res.message || t('production.delivery_risks_index.message_0c3b4cf7aa25'));
     }
   } catch (e) {
     ElMessage.error(errorText(e, '操作失败，请稍后重试'));
@@ -162,39 +167,39 @@ onMounted(load);
   <div class="page">
     <div class="cs-page-head">
       <div>
-        <h2>交付风险</h2>
-        <p>按交期、计划、入库进度、工序和物料找出可能延期的订单。这里只记录任务和结果，不改排程、不下采购。</p>
+        <h2>{{ t('production.delivery_risks_index.text_549b9ed2803e') }}</h2>
+        <p>{{ t('production.delivery_risks_index.text_df162154927a') }}</p>
       </div>
       <div class="head-actions">
-        <UCheckbox v-model="openOnly" label="只看未结束" @update:model-value="load" />
-        <UButton v-if="canWrite" icon="i-lucide-refresh-cw" :loading="scanning" data-testid="scan" @click="runScan">扫描未交订单</UButton>
+        <UCheckbox v-model="openOnly" :label="t('production.delivery_risks_index.label_bd8bc9516c17')" @update:model-value="load" />
+        <UButton v-if="canWrite" icon="i-lucide-refresh-cw" :loading="scanning" data-testid="scan" @click="runScan">{{ t('production.delivery_risks_index.action_59fdd967a6dd') }}</UButton>
       </div>
     </div>
 
-    <UAlert v-if="loadFailed" color="error" variant="subtle" title="加载失败，下面的列表不代表没有风险" class="mb-3" />
+    <UAlert v-if="loadFailed" color="error" variant="subtle" :title="t('production.delivery_risks_index.title_f7dce7fe00aa')" class="mb-3" />
 
     <section v-if="scan" class="cs-card" data-testid="scan-result">
       <header class="cs-card-head">
-        本次扫描 {{ scan.scanned }} 张：有风险 {{ scan.risk }}，无法判断 {{ scan.unknown }}，正常 {{ scan.ok }}；新建 {{ scan.created }}，更新 {{ scan.refreshed }}
+        {{ t('production.delivery_risks_index.text_5c4e5554a76a') }} {{ scan.scanned }} {{ t('production.delivery_risks_index.text_106a08d3755e') }} {{ scan.risk }}{{ t('production.delivery_risks_index.text_899d426736e5') }} {{ scan.unknown }}{{ t('production.delivery_risks_index.text_27d8bae0c0d0') }} {{ scan.ok }}{{ t('production.delivery_risks_index.text_7d5a9f525851') }} {{ scan.created }}{{ t('production.delivery_risks_index.text_8bb7671f9a58') }} {{ scan.refreshed }}
       </header>
-      <UAlert v-if="scan.truncated" color="warning" variant="subtle" title="订单过多，只扫描了最新的一部分" class="m-3" />
+      <UAlert v-if="scan.truncated" color="warning" variant="subtle" :title="t('production.delivery_risks_index.title_fbe3bd98f247')" class="m-3" />
       <UTable :data="scan.orders" :columns="scanColumns" class="cs-table">
-        <template #due-cell="{ row }">{{ row.original.dueDate ?? '未知' }}</template>
+        <template #due-cell="{ row }">{{ row.original.dueDate ?? t('production.delivery_risks_index.text_4d8c1c5b4283') }}</template>
         <template #level-cell="{ row }"><UBadge :color="badgeColor(LEVEL_TAG[row.original.level as RiskLevel])" variant="soft">{{ LEVEL_LABEL[row.original.level as RiskLevel] }}</UBadge></template>
-        <template #note-cell="{ row }">{{ [...row.original.signals.map((s: { label: string }) => s.label), ...row.original.unknowns].join('；') || '排程或产能显示能按期' }}</template>
+        <template #note-cell="{ row }">{{ [...row.original.signals.map((s: { label: string }) => s.label), ...row.original.unknowns].join('；') || t('production.delivery_risks_index.text_922b533e0fda') }}</template>
       </UTable>
     </section>
 
     <section class="cs-card">
-      <header class="cs-card-head">处理实例</header>
+      <header class="cs-card-head">{{ t('production.delivery_risks_index.text_9a5bd8a620a9') }}</header>
       <UTable :data="rows" :columns="caseColumns" :loading="loading" class="cs-table cs-clickable" @select="onSelect">
-        <template #empty>没有处理实例</template>
-        <template #order-cell="{ row }">{{ row.original.orderNumber ?? '订单已不存在' }}</template>
-        <template #customer-cell="{ row }">{{ row.original.customerName ?? '未知' }}</template>
-        <template #due-cell="{ row }">{{ row.original.dueDate ?? '未知' }}</template>
+        <template #empty>{{ t('production.delivery_risks_index.text_ae6684d86f53') }}</template>
+        <template #order-cell="{ row }">{{ row.original.orderNumber ?? t('production.delivery_risks_index.text_a5f43ce5b9d2') }}</template>
+        <template #customer-cell="{ row }">{{ row.original.customerName ?? t('production.delivery_risks_index.text_4d8c1c5b4283') }}</template>
+        <template #due-cell="{ row }">{{ row.original.dueDate ?? t('production.delivery_risks_index.text_4d8c1c5b4283') }}</template>
         <template #level-cell="{ row }">
           <UBadge v-if="row.original.riskLevel" :color="badgeColor(LEVEL_TAG[row.original.riskLevel as RiskLevel])" variant="soft">{{ LEVEL_LABEL[row.original.riskLevel as RiskLevel] }}</UBadge>
-          <span v-else>未知</span>
+          <span v-else>{{ t('production.delivery_risks_index.text_4d8c1c5b4283') }}</span>
         </template>
         <template #owner-cell="{ row }">{{ row.original.ownerName ?? `待指派（${ROLE_LABEL[row.original.ownerRole] ?? row.original.ownerRole}）` }}</template>
         <template #assessed-cell="{ row }">{{ time(row.original.assessedAt) }}</template>
@@ -204,8 +209,8 @@ onMounted(load);
     <USlideover
       :open="detailVisible"
       side="right"
-      :title="detail ? `交付风险 ${detail.case.orderNumber ?? ''}` : '交付风险'"
-      description="交付风险处理详情"
+      :title="detail ? `交付风险 ${detail.case.orderNumber ?? ''}` : t('production.delivery_risks_index.title_549b9ed2803e')"
+      :description="t('production.delivery_risks_index.description_9fd8604d2c7c')"
       :ui="{ content: 'cs-slide', description: 'sr-only' }"
       @update:open="(o: boolean) => (detailVisible = o)"
     >
@@ -213,49 +218,49 @@ onMounted(load);
         <template v-if="detail">
           <p>
             <UBadge :color="badgeColor(LEVEL_TAG[detail.assessment.level])" variant="soft" data-testid="detail-level">{{ LEVEL_LABEL[detail.assessment.level] }}</UBadge>
-            {{ detail.case.stageLabel }} · 交期 {{ detail.assessment.dueDate ?? '未知' }}
+            {{ detail.case.stageLabel }} {{ t('production.delivery_risks_index.text_f53e43c9f2d3') }} {{ detail.assessment.dueDate ?? t('production.delivery_risks_index.text_4d8c1c5b4283') }}
           </p>
-          <h4>异常</h4>
-          <ul><li v-for="s in detail.assessment.signals" :key="s.code">{{ s.label }}</li><li v-if="!detail.assessment.signals.length">当前没有风险信号</li></ul>
-          <h4>证据</h4>
+          <h4>{{ t('production.delivery_risks_index.text_428fb8bfeecf') }}</h4>
+          <ul><li v-for="s in detail.assessment.signals" :key="s.code">{{ s.label }}</li><li v-if="!detail.assessment.signals.length">{{ t('production.delivery_risks_index.text_48d786f90829') }}</li></ul>
+          <h4>{{ t('production.delivery_risks_index.text_d883c636d3f8') }}</h4>
           <ul><li v-for="(t, i) in detail.assessment.evidence" :key="i">{{ t }}</li></ul>
           <template v-if="detail.assessment.unknowns.length">
-            <h4>不知道的</h4>
+            <h4>{{ t('production.delivery_risks_index.text_436fde674629') }}</h4>
             <ul><li v-for="(t, i) in detail.assessment.unknowns" :key="i">{{ t }}</li></ul>
           </template>
-          <h4>影响</h4>
+          <h4>{{ t('production.delivery_risks_index.text_dfdcd4e5e7bb') }}</h4>
           <ul><li v-for="(t, i) in detail.assessment.impact" :key="i">{{ t }}</li></ul>
-          <h4>处理建议</h4>
-          <ul><li v-for="(t, i) in detail.assessment.suggestions" :key="i">{{ t }}</li><li v-if="!detail.assessment.suggestions.length">暂无</li></ul>
+          <h4>{{ t('production.delivery_risks_index.text_d90d28a06816') }}</h4>
+          <ul><li v-for="(t, i) in detail.assessment.suggestions" :key="i">{{ t }}</li><li v-if="!detail.assessment.suggestions.length">{{ t('production.delivery_risks_index.text_b336a174cd1f') }}</li></ul>
 
           <template v-if="isOpen && canWrite">
-            <h4>负责人与任务</h4>
-            <USelectMenu v-model="ownerUserId" :items="assignees" value-key="id" label-key="name" placeholder="选择负责人" class="w-full" data-testid="owner" />
-            <UTextarea v-model="task" :rows="2" placeholder="要做什么" class="gap w-full" data-testid="task" />
+            <h4>{{ t('production.delivery_risks_index.text_42193c84124e') }}</h4>
+            <USelectMenu v-model="ownerUserId" :items="assignees" value-key="id" label-key="name" :placeholder="t('production.delivery_risks_index.placeholder_5b894d63abb8')" class="w-full" data-testid="owner" />
+            <UTextarea v-model="task" :rows="2" :placeholder="t('production.delivery_risks_index.placeholder_9bcbe4a8b777')" class="gap w-full" data-testid="task" />
             <div class="actions">
-              <UButton :loading="busy" :disabled="!ownerUserId || !task.trim()" data-testid="assign" @click="assign">指派</UButton>
-              <UButton color="neutral" variant="outline" :loading="busy" data-testid="recheck" @click="recheck">按当前数据复核</UButton>
+              <UButton :loading="busy" :disabled="!ownerUserId || !task.trim()" data-testid="assign" @click="assign">{{ t('production.delivery_risks_index.action_af0cb59bcd74') }}</UButton>
+              <UButton color="neutral" variant="outline" :loading="busy" data-testid="recheck" @click="recheck">{{ t('production.delivery_risks_index.action_308f6f47419a') }}</UButton>
             </div>
 
-            <h4>处理结果</h4>
-            <UTextarea v-model="result" :rows="2" placeholder="做了什么、结果如何" class="w-full" data-testid="result" />
+            <h4>{{ t('production.delivery_risks_index.text_f62360f6e574') }}</h4>
+            <UTextarea v-model="result" :rows="2" :placeholder="t('production.delivery_risks_index.placeholder_57da355b8a1c')" class="w-full" data-testid="result" />
             <div class="actions">
-              <UButton color="success" :loading="busy" :disabled="!result.trim()" data-testid="close" @click="finish('CLOSE')">写结果并关闭</UButton>
-              <UButton color="neutral" variant="outline" :loading="busy" :disabled="!result.trim()" data-testid="cancel" @click="finish('CANCEL')">误报，取消</UButton>
+              <UButton color="success" :loading="busy" :disabled="!result.trim()" data-testid="close" @click="finish('CLOSE')">{{ t('production.delivery_risks_index.action_b88768cbeea9') }}</UButton>
+              <UButton color="neutral" variant="outline" :loading="busy" :disabled="!result.trim()" data-testid="cancel" @click="finish('CANCEL')">{{ t('production.delivery_risks_index.action_6887372bdd16') }}</UButton>
             </div>
           </template>
 
-          <h4>处理任务与结果</h4>
+          <h4>{{ t('production.delivery_risks_index.text_84fa4ccaece2') }}</h4>
           <ul>
-            <li v-for="a in detail.actions" :key="a.id">{{ time(a.createdAt) }} {{ a.actionType === 'HANDLING_TASK' ? '任务' : '结果' }}：{{ a.reason }}</li>
-            <li v-if="!detail.actions.length">暂无</li>
+            <li v-for="a in detail.actions" :key="a.id">{{ time(a.createdAt) }} {{ a.actionType === 'HANDLING_TASK' ? t('production.delivery_risks_index.text_5253040db864') : t('production.delivery_risks_index.text_bb7ef73495dd') }}：{{ a.reason }}</li>
+            <li v-if="!detail.actions.length">{{ t('production.delivery_risks_index.text_b336a174cd1f') }}</li>
           </ul>
-          <h4>结果核对</h4>
+          <h4>{{ t('production.delivery_risks_index.text_2a7c9696d4f1') }}</h4>
           <ul>
             <li v-for="c in detail.checks" :key="c.id">{{ time(c.createdAt) }} {{ c.verdictLabel }}：{{ c.detail }}</li>
-            <li v-if="!detail.checks.length">暂无</li>
+            <li v-if="!detail.checks.length">{{ t('production.delivery_risks_index.text_b336a174cd1f') }}</li>
           </ul>
-          <h4>留痕</h4>
+          <h4>{{ t('production.delivery_risks_index.text_53e532dc4b08') }}</h4>
           <ul><li v-for="(e, i) in detail.events" :key="i">{{ time(e.createdAt) }} {{ e.detail }}</li></ul>
         </template>
       </template>

@@ -3,41 +3,45 @@
     <template v-if="hasFactoryContext">
       <div class="page-header">
         <div>
-          <p class="eyebrow">质量管理 · 本厂日常检查</p>
-          <h1>视觉质检训练</h1>
+          <p class="eyebrow">{{ t('quality.vision_training_index.text_3ee3797be8ef') }}</p>
+          <h1>{{ t('quality.vision_training_index.text_809d4486bfd0') }}</h1>
           <p class="subtitle">
-            告诉系统要检查什么，再按提示准备照片、确认效果。
+            {{ t('quality.vision_training_index.text_3086e1474b24') }}
           </p>
         </div>
         <div class="factory-scope" data-testid="vision-factory-scope">
-          <span>当前工厂</span>
+          <span>{{ t('quality.vision_training_index.text_bb4144bf8836') }}</span>
           <strong>{{ factoryName }}</strong>
         </div>
       </div>
 
-      <el-alert
+      <CompatAlert
         class="daily-note"
         type="info"
         :closable="false"
         show-icon
-        title="每个工厂单独准备、单独试用"
-        description="使用本厂照片，由质量负责人确认合格要求。新照片试用通过后，才能按流程启用。"
+        :title="t('quality.vision_training_index.title_129fc62ce78f')"
+        :description="t('quality.vision_training_index.description_2bef29dbead8')"
       />
 
       <FactoryVisionTrainingSetup :factory-id="factoryId" />
     </template>
 
-    <el-result
+    <CompatResult
       v-else
       data-testid="vision-training-no-auth"
       icon="warning"
-      title="需要工厂账号"
-      sub-title="当前登录账号没有工厂业务上下文，请使用工厂账号登录后再进入视觉质检训练。"
+      :title="t('quality.vision_training_index.title_24be9993c9a3')"
+      :sub-title="t('quality.vision_training_index.sub_title_4eccc683f3ad')"
     />
   </div>
 </template>
 
 <script setup lang="ts">
+import { CompatAlert, CompatResult } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { computed } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import FactoryVisionTrainingSetup from '@/components/vision-training/FactoryVisionTrainingSetup.vue';

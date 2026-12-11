@@ -133,7 +133,8 @@ describe('抽样消耗', () => {
   });
 
   it('三种语言的键齐全', () => {
-    const keys = (catalog: object) => Object.keys(catalog).filter(key => /^quality\.(sampleConsumption|disposals)\./.test(key));
+    // 键集合必须完全相同；目录里的书写顺序不是契约（en/it 由导入流程按另一顺序写入）
+    const keys = (catalog: object) => Object.keys(catalog).filter(key => /^quality\.(sampleConsumption|disposals)\./.test(key)).sort();
     expect(keys(zh).length).toBeGreaterThan(60);
     expect(keys(en)).toEqual(keys(zh));
     expect(keys(it_)).toEqual(keys(zh));

@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
-import { ElMessage } from 'element-plus';
+
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
 import type { TableRow } from '@/types/api';
@@ -157,15 +162,15 @@ function handleEdit(row: TableRow) {
 async function submitForm() {
   // 防呆 Rule 2: 逐字段提示缺什么, 不再用 generic "请填写完整信息"
   if (!conversionForm.value.materialTypeId) {
-    ElMessage.warning('请选择原料类型');
+    ElMessage.warning(t('production.conversions_index.message_c23b611e58ad'));
     return;
   }
   if (!conversionForm.value.productTypeId) {
-    ElMessage.warning('请选择产品类型');
+    ElMessage.warning(t('production.conversions_index.message_7ddb27f93df1'));
     return;
   }
   if (!conversionForm.value.conversionRate) {
-    ElMessage.warning('请输入转换率（需大于 0）');
+    ElMessage.warning(t('production.conversions_index.message_8eb6f9428368'));
     return;
   }
 
@@ -178,11 +183,11 @@ async function submitForm() {
       response = await post(`/${factoryId.value}/conversions`, conversionForm.value);
     }
     if (response.success) {
-      ElMessage.success(isEdit.value ? '更新成功' : '创建成功');
+      ElMessage.success(isEdit.value ? t('production.conversions_index.message_7c0d2664869c') : t('production.conversions_index.message_1ab62884f4ee'));
       dialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('production.conversions_index.message_0c3b4cf7aa25'));
     }
   } catch (error) {
     // Interceptor already shows specific sticky toast; debug-only log.
@@ -203,11 +208,11 @@ async function doDelete() {
   try {
     const response = await del(`/${factoryId.value}/conversions/${deleteTarget.value.id}`);
     if (response.success) {
-      ElMessage.success('删除成功');
+      ElMessage.success(t('production.conversions_index.message_5223f91b9670'));
       deleteVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '删除失败');
+      ElMessage.error(response.message || t('production.conversions_index.message_c228558cf257'));
     }
   } catch (error) {
     // Interceptor shows specific toast; debug-only log.
@@ -230,10 +235,10 @@ async function doDelete() {
 
     <div class="cs-page-head">
       <div>
-        <h2>转换率配置</h2>
-        <p>共 {{ pagination.total }} 条记录</p>
+        <h2>{{ t('production.conversions_index.text_9c5c2ef5e5b5') }}</h2>
+        <p>{{ t('production.conversions_index.text_76e547a8fa54') }} {{ pagination.total }} {{ t('production.conversions_index.text_6016bf63b0ff') }}</p>
       </div>
-      <UButton v-if="canWrite" icon="i-lucide-plus" data-testid="conversion-create" @click="handleCreate">新增配置</UButton>
+      <UButton v-if="canWrite" icon="i-lucide-plus" data-testid="conversion-create" @click="handleCreate">{{ t('production.conversions_index.action_6ffb181775bf') }}</UButton>
     </div>
 
     <section class="cs-card">
@@ -241,16 +246,16 @@ async function doDelete() {
         <UInput
           v-model="searchKeyword"
           icon="i-lucide-search"
-          placeholder="搜索原料/产品名称"
+          :placeholder="t('production.conversions_index.placeholder_3df20c623da0')"
           class="w-72"
           @keyup.enter="handleSearch"
         />
-        <UButton icon="i-lucide-search" @click="handleSearch">搜索</UButton>
-        <UButton icon="i-lucide-rotate-ccw" color="neutral" variant="outline" @click="handleRefresh">重置</UButton>
+        <UButton icon="i-lucide-search" @click="handleSearch">{{ t('production.conversions_index.action_44ce7ae909bb') }}</UButton>
+        <UButton icon="i-lucide-rotate-ccw" color="neutral" variant="outline" @click="handleRefresh">{{ t('production.conversions_index.action_cb5d682bac3d') }}</UButton>
       </div>
 
       <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table">
-        <template #empty>暂无数据</template>
+        <template #empty>{{ t('production.conversions_index.text_497c85690c4c') }}</template>
         <template #product-cell="{ row }">{{ row.original.productTypeName || row.original.productName || row.original.productTypeId || '-' }}</template>
         <template #rate-cell="{ row }">
           <span v-if="isProcessSecretHidden(row.original, 'conversionRate')" :title="processSecretMessage(row.original)">
@@ -267,56 +272,56 @@ async function doDelete() {
         <template #actions-cell="{ row }">
           <!-- 工艺保密: 转换率已隐藏的行不能在这里改 (否则会把空值 / 0 存回去), 需保密负责人授权 -->
           <span v-if="canWrite && isProcessSecretRow(row.original)" :title="processSecretMessage(row.original)">
-            <UBadge color="neutral" variant="outline">需授权才能修改</UBadge>
+            <UBadge color="neutral" variant="outline">{{ t('production.conversions_index.text_716ee2611694') }}</UBadge>
           </span>
           <div v-else-if="canWrite" class="row-actions">
-            <UButton size="xs" variant="link" icon="i-lucide-pencil" @click="handleEdit(row.original)">编辑</UButton>
-            <UButton size="xs" variant="link" color="error" icon="i-lucide-trash-2" @click="handleDelete(row.original)">删除</UButton>
+            <UButton size="xs" variant="link" icon="i-lucide-pencil" @click="handleEdit(row.original)">{{ t('production.conversions_index.action_051836569928') }}</UButton>
+            <UButton size="xs" variant="link" color="error" icon="i-lucide-trash-2" @click="handleDelete(row.original)">{{ t('production.conversions_index.action_2f9daa828907') }}</UButton>
           </div>
         </template>
       </UTable>
 
       <div class="pagination-wrapper">
-        <span class="total">共 {{ pagination.total }} 条</span>
+        <span class="total">{{ t('production.conversions_index.text_76e547a8fa54') }} {{ pagination.total }} {{ t('production.conversions_index.text_f004f1d84cf9') }}</span>
         <USelect v-model="pagination.size" :items="sizeItems" class="w-28" @update:model-value="handleSizeChange" />
         <UPagination v-model:page="pagination.page" :items-per-page="pagination.size" :total="pagination.total" show-edges :sibling-count="1" @update:page="handlePageChange" />
       </div>
     </section>
 
     <!-- 编辑弹窗 -->
-    <UModal v-model:open="dialogVisible" :title="isEdit ? '编辑转换率' : '新增转换率'" description="维护单一原料到单一成品的转换率" :ui="{ content: 'max-w-[500px]', description: 'sr-only' }">
+    <UModal v-model:open="dialogVisible" :title="isEdit ? t('production.conversions_index.title_6a5dea7dbf9c') : t('production.conversions_index.title_9dca4a269a6b')" :description="t('production.conversions_index.description_8f2d5e5f1771')" :ui="{ content: 'max-w-[500px]', description: 'sr-only' }">
       <template #body>
         <div class="form">
-          <UFormField label="原料类型" required>
-            <USelectMenu v-model="conversionForm.materialTypeId" :items="materialTypes" value-key="id" label-key="name" placeholder="选择原料类型" class="w-full" />
+          <UFormField :label="t('production.conversions_index.label_1eab99853e63')" required>
+            <USelectMenu v-model="conversionForm.materialTypeId" :items="materialTypes" value-key="id" label-key="name" :placeholder="t('production.conversions_index.placeholder_656b207c73ef')" class="w-full" />
           </UFormField>
-          <UFormField label="产品类型" required>
-            <USelectMenu v-model="conversionForm.productTypeId" :items="productTypes" value-key="id" label-key="name" placeholder="选择产品类型" class="w-full" />
+          <UFormField :label="t('production.conversions_index.label_0b3894ed2a38')" required>
+            <USelectMenu v-model="conversionForm.productTypeId" :items="productTypes" value-key="id" label-key="name" :placeholder="t('production.conversions_index.placeholder_9cc452bbfdbe')" class="w-full" />
           </UFormField>
-          <UFormField label="转换率" required help="0-1之间的小数，如0.85表示85%">
+          <UFormField :label="t('production.conversions_index.label_3f6119764db5')" required help="0-1之间的小数，如0.85表示85%">
             <UInputNumber v-model="conversionForm.conversionRate" :min="0" :max="1" :step="0.01" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" :increment="false" :decrement="false" class="w-full" />
           </UFormField>
-          <UFormField label="损耗率">
+          <UFormField :label="t('production.conversions_index.label_95c52b9d8ede')">
             <UInputNumber v-model="conversionForm.wastageRate" :min="0" :max="1" :step="0.01" :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }" :increment="false" :decrement="false" class="w-full" />
           </UFormField>
-          <UFormField label="备注">
+          <UFormField :label="t('production.conversions_index.label_daede9881787')">
             <UTextarea v-model="conversionForm.notes" :rows="3" class="w-full" />
           </UFormField>
         </div>
       </template>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="dialogVisible = false">取消</UButton>
-        <UButton :loading="dialogLoading" data-testid="conversion-submit" @click="submitForm">确定</UButton>
+        <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('production.conversions_index.action_2cd0f3be8738') }}</UButton>
+        <UButton :loading="dialogLoading" data-testid="conversion-submit" @click="submitForm">{{ t('production.conversions_index.action_fac2a67ad878') }}</UButton>
       </template>
     </UModal>
 
-    <UModal v-model:open="deleteVisible" title="删除转换率配置" description="确认删除" :ui="{ content: 'max-w-[440px]', description: 'sr-only' }">
+    <UModal v-model:open="deleteVisible" :title="t('production.conversions_index.title_ed4ee10aba4e')" :description="t('production.conversions_index.description_a3ea3c17b401')" :ui="{ content: 'max-w-[440px]', description: 'sr-only' }">
       <template #body>
-        <p class="confirm">确定删除此转换率配置？</p>
+        <p class="confirm">{{ t('production.conversions_index.text_a7caaf8ee312') }}</p>
       </template>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="deleteVisible = false">取消</UButton>
-        <UButton color="error" :loading="deleting" @click="doDelete">删除</UButton>
+        <UButton color="neutral" variant="outline" @click="deleteVisible = false">{{ t('production.conversions_index.action_2cd0f3be8738') }}</UButton>
+        <UButton color="error" :loading="deleting" @click="doDelete">{{ t('production.conversions_index.action_2f9daa828907') }}</UButton>
       </template>
     </UModal>
   </div>

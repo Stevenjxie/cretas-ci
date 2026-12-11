@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatInput } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 import {
@@ -9,7 +13,7 @@ import {
   ref,
   watch,
 } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import {
   Aim,
   Check,
@@ -844,7 +848,7 @@ async function confirmCurrentPhotoNormal(): Promise<void> {
     try {
       await ElMessageBox.confirm(
         t('quality.label_qc_review_workbench.copy_2831f5bc21a8', { count: normalAiImpactCount.value }),
-        '确认整图正常？',
+        t('quality.label_qc_labelqcreviewworkbench.message_b37607067a35'),
         {
           type: 'warning',
           confirmButtonText: t('quality.label_qc_review_workbench.copy_654a22d3268c', { count: normalAiImpactCount.value }),
@@ -1579,7 +1583,7 @@ onBeforeUnmount(() => {
               <span>{{ pendingItems.length === 0 ? t('quality.label_qc_review_workbench.text_004ec4a85345') : t('quality.label_qc_review_workbench.text_b7ea2e5f6ae7') }}</span>
             </div>
 
-            <el-input
+            <CompatInput
               v-if="selectedItem"
               :model-value="selectedItem.notes === AI_REJECTION_NOTE ? t('quality.label_qc_review_workbench.ai_rejection_note_f5993aa2001b') : selectedItem.notes"
               class="review-note"
