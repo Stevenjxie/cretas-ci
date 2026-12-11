@@ -42,6 +42,7 @@ import com.cretas.aims.service.impl.ConversationServiceImpl;
 import com.cretas.aims.service.impl.SlotFillingServiceImpl;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.production.PendingProductionCost;
 import com.cretas.aims.service.reports.OperatingReportGrossMarginQuery;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,6 +51,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -92,7 +95,7 @@ import static org.mockito.Mockito.when;
  * ③ 归属失败 = 识别与上传流零调用; ④ 伪造 intentCode / 开关关 / 旧客户端不进新入口;
  * ⑤ 先问时有「分析已选的表」按钮, 点选 (按钮 / 「1」) 按选项会话里存的 uploadId 重验后进上传流, 不信客户端 id。
  */
-class UploadAnalysisEntryStreamContractTest {
+public class UploadAnalysisEntryStreamContractTest {
 
     private static final String F = "F006";
     private static final long USER = 1686L;
@@ -232,32 +235,83 @@ class UploadAnalysisEntryStreamContractTest {
     }
 
     @Test
-    void q28AndQ31ReachTheSalesLineContractThroughTheSwitchOffEntry() throws Exception {
-        for (boolean channel : List.of(true, false)) {
-            Harness h = new Harness();
-            when(h.thresholds.getString(eq(F), eq(ThresholdKeys.AI_UPLOAD_ENTRY_ENABLED), anyString())).thenReturn("false");
-            String question = channel ? "只查业务系统：十月门店的销售成本合计多少元？"
-                    : "取业务系统的销售额和成本，算出九月全厂毛利金额。";
-            LocalDate start = LocalDate.of(2026, channel ? 10 : 9, 1);
-            LocalDate end = start.plusMonths(1).minusDays(1);
-            Map<String, Object> arguments = new LinkedHashMap<>();
-            arguments.put("startDate", start.toString());
-            arguments.put("endDate", end.toString());
-            if (channel) {
-                arguments.put("channel", "门店");
-            }
+    void q28BindsSalesChannelAndPeriodThroughTheSystemReadEntry() throws Exception {
+        var jdbc = channelSalesFixture();
+        var pendingCost = mock(PendingProductionCost.class);
+        var source = new OperatingReportGrossMarginQuery(jdbc, pendingCost);
+        var period = Map.of("startDate", "2026-10-01", "endDate", "2026-10-31");
+        var arguments = new LinkedHashMap<String, Object>(period);
+        arguments.put("channel", "门店");
+        String question = "只查业务系统：十月门店的销售成本合计多少元？";
+        BigDecimal sourceCost = jdbc.queryForObject("""
+                SELECT SUM(soi.quantity * soi.cost_unit_price)
+                FROM sales_order_items soi
+                JOIN sales_orders so ON so.id = soi.sales_order_id
+                WHERE so.id = 'B355-SYS-05'
+                """, BigDecimal.class);
+        assertThat(sourceCost).isEqualByComparingTo("680");
+        var wholeFactory = JSON.valueToTree(source.fetch(F, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)));
+        assertThat(wholeFactory.path("summary").path("cost").decimalValue()).isEqualByComparingTo("1340");
 
-            OperatingReportGrossMarginQuery dataSource = mock(OperatingReportGrossMarginQuery.class);
-            when(dataSource.fetch(F, start, end)).thenReturn(OperatingReportGrossMarginQuery.payload(List.of(
-                    Map.of("product_type_id", "sales-sentinel", "product_name", "系统哨兵",
-                            "revenue", new BigDecimal(channel ? "2400" : "2410"),
-                            "costed_revenue", new BigDecimal(channel ? "2400" : "2410"),
-                            "costed_line_count", 3, "cost", new BigDecimal(channel ? "1340" : "1425"))), false));
+        for (boolean uploadEntryEnabled : List.of(false, true)) {
+            IntentExecuteResponse result = executeSales(question, arguments, source, true, uploadEntryEnabled);
+            JsonNode data = JSON.valueToTree(result.getResultData());
+            System.out.println("Q28 uploadEntry=" + uploadEntryEnabled + " -> " + result.getMessage());
+            assertThat(data.path("cost").decimalValue()).as(result.getMessage()).isEqualByComparingTo(sourceCost);
+            assertThat(data.path("revenue").decimalValue()).isEqualByComparingTo("1200");
+            assertThat(data.path("grossProfit").decimalValue()).isEqualByComparingTo("520");
+            assertThat(data.path("channel").asText()).isEqualTo("门店");
+            assertThat(data.path("period")).isEqualTo(JSON.valueToTree(period));
+            assertThat(result.getMessage()).contains("门店", "680.00").doesNotContain("1340");
+        }
+
+        IntentExecuteResponse masked = executeSales(question, arguments, source, false, false);
+        String maskedData = JSON.valueToTree(masked.getResultData()).toString();
+        assertThat(maskedData).doesNotContain("\"cost\"", "\"revenue\"", "\"costedRevenue\"", "\"grossProfit\"", "\"marginRate\"", "\"charts\"");
+        assertThat(masked.getMessage()).contains("权限").doesNotContain("680", "1200", "520", "1340");
+
+        var unknownChannel = new LinkedHashMap<>(arguments);
+        unknownChannel.put("channel", "未知渠道");
+        IntentExecuteResponse noMatch = executeSales(question, unknownChannel, source, true, false);
+        assertThat(noMatch.getMessage()).contains("无法核验", "无法计算").doesNotContain("680", "1340");
+        assertThat(JSON.valueToTree(noMatch.getResultData()).has("cost")).isFalse();
+
+        jdbc.update("UPDATE canvas_dynamic_field SET status = 'DISABLED' WHERE factory_id = ?", F);
+        IntentExecuteResponse missing = executeSales(question, arguments, source, true, false);
+        assertThat(missing.getMessage()).contains("无法核验", "无法计算").doesNotContain("680", "1340");
+        assertThat(JSON.valueToTree(missing.getResultData()).has("cost")).isFalse();
+    }
+
+    @Test
+    void q31UsesTheWholeFactorySalesLineContractThroughTheSystemReadEntry() throws Exception {
+        String question = "取业务系统的销售额和成本，算出九月全厂毛利金额。";
+        LocalDate start = LocalDate.of(2026, 9, 1);
+        LocalDate end = LocalDate.of(2026, 9, 30);
+        OperatingReportGrossMarginQuery source = mock(OperatingReportGrossMarginQuery.class);
+        when(source.fetch(F, start, end)).thenReturn(OperatingReportGrossMarginQuery.payload(List.of(
+                Map.of("product_type_id", "sales-sentinel", "product_name", "系统哨兵",
+                        "revenue", new BigDecimal("2410"), "costed_revenue", new BigDecimal("2410"),
+                        "costed_line_count", 3, "cost", new BigDecimal("1425"))), false));
+        IntentExecuteResponse result = executeSales(question,
+                Map.of("startDate", start.toString(), "endDate", end.toString()), source, true, false);
+        System.out.println(question + " -> " + result.getMessage());
+        assertThat(JSON.valueToTree(result.getResultData()).path("grossProfit").decimalValue()).isEqualByComparingTo("985");
+        verify(source).fetch(F, start, end);
+    }
+
+    private static IntentExecuteResponse executeSales(String question, Map<String, Object> arguments,
+            OperatingReportGrossMarginQuery source, boolean canViewPrices, boolean uploadEntryEnabled) throws Exception {
+        Harness h = new Harness();
+        try {
+            when(h.thresholds.getString(eq(F), eq(ThresholdKeys.AI_UPLOAD_ENTRY_ENABLED), anyString()))
+                    .thenReturn(Boolean.toString(uploadEntryEnabled));
             ReportSalesMarginSummaryTool tool = new ReportSalesMarginSummaryTool();
             PriceFieldResponseAdvice prices = mock(PriceFieldResponseAdvice.class);
-            when(prices.showsKey(any(), any())).thenReturn(true);
-            when(prices.showsSpec(any(), any())).thenReturn(true);
-            ReflectionTestUtils.setField(tool, "marginQuery", dataSource);
+            when(prices.showsKey(any(), any())).thenReturn(canViewPrices);
+            when(prices.showsSpec(any(), any())).thenReturn(canViewPrices);
+            // A permissive revenue key alone cannot authorize amounts on the channel path.
+            when(prices.showsKey(any(), eq("revenue"))).thenReturn(true);
+            ReflectionTestUtils.setField(tool, "marginQuery", source);
             ReflectionTestUtils.setField(tool, "objectMapper", JSON);
             ReflectionTestUtils.setField(tool, "priceView", prices);
             AIIntentConfig selected = Harness.intent("REPORT_SALES_MARGIN_SUMMARY", "销售明细汇总", tool);
@@ -273,20 +327,64 @@ class UploadAnalysisEntryStreamContractTest {
                                 .status("COMPLETED").message(raw.path("data").path("message").asText())
                                 .resultData(raw.path("data").path("data")).build();
                     });
-            IntentExecuteResponse result = h.execute(IntentExecuteRequest.builder().mode("READ").userInput(question).build());
-            System.out.println(question + " -> " + result.getMessage());
+            IntentExecuteResponse result = h.execute(IntentExecuteRequest.builder().mode("READ")
+                    .userInput(question).build());
             JsonNode data = JSON.valueToTree(result.getResultData());
             assertThat(data.path("source").asText()).isEqualTo("sales_order_items");
             assertThat(data.path("grain").asText()).isEqualTo("sales_order_line");
-            if (channel) {
-                assertThat(result.getMessage()).contains("无法按指定渠道汇总");
-                assertThat(data.has("cost")).isFalse();
-                org.mockito.Mockito.verifyNoInteractions(dataSource);
-            } else {
-                assertThat(data.path("grossProfit").decimalValue()).isEqualByComparingTo("985");
-                verify(dataSource).fetch(F, start, end);
-            }
+            return result;
+        } finally {
+            h.service.destroy();
         }
+    }
+
+    private static JdbcTemplate channelSalesFixture() {
+        var jdbc = new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:q28_sales_" + System.nanoTime()
+                + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", ""));
+        jdbc.execute("CREATE ALIAS jsonb_extract_path_text FOR '"
+                + UploadAnalysisEntryStreamContractTest.class.getName() + ".jsonText'");
+        jdbc.execute("""
+                CREATE TABLE sales_orders (id VARCHAR PRIMARY KEY, factory_id VARCHAR, order_date DATE,
+                    status VARCHAR, deleted_at TIMESTAMP, cf_smartbi_sales_channel VARCHAR)
+                """);
+        jdbc.execute("""
+                CREATE TABLE sales_order_items (id BIGINT GENERATED BY DEFAULT AS IDENTITY, sales_order_id VARCHAR,
+                    product_type_id VARCHAR, product_name VARCHAR, unit VARCHAR, quantity DECIMAL(15,4),
+                    unit_price DECIMAL(15,4), discount_rate DECIMAL(5,2), cost_unit_price DECIMAL(15,4),
+                    deleted_at TIMESTAMP)
+                """);
+        jdbc.execute("""
+                CREATE TABLE canvas_dynamic_field (factory_id VARCHAR, module_code VARCHAR, field_code VARCHAR,
+                    status VARCHAR, field_type VARCHAR, column_name VARCHAR, config VARCHAR)
+                """);
+        jdbc.update("""
+                INSERT INTO canvas_dynamic_field VALUES (?, 'sales_order', 'smartbi_sales_channel', 'ACTIVE',
+                    'TEXT', 'cf_smartbi_sales_channel', '{"smartbiSemantic":"sales_channel.v1"}')
+                """, F);
+        // Original October facts from the B355 fixture. Use the same SKU across channels
+        // so filtering the grouped product rows cannot accidentally satisfy the assertion.
+        salesLine(jdbc, "B355-SYS-04", F, "2026-10-05", "网店", 16, 60, new BigDecimal("32.50"));
+        salesLine(jdbc, "B355-SYS-05", F, "2026-10-12", "门店", 20, 60, new BigDecimal("34.00"));
+        salesLine(jdbc, "B355-SYS-06", F, "2026-10-19", "网店", 4, 60, new BigDecimal("35.00"));
+        salesLine(jdbc, "prior", F, "2026-09-30", "门店", 1, 800, new BigDecimal("500"));
+        salesLine(jdbc, "later", F, "2026-11-01", "门店", 1, 900, new BigDecimal("600"));
+        salesLine(jdbc, "other-factory", "F999", "2026-10-10", "门店", 1, 900, new BigDecimal("800"));
+        return jdbc;
+    }
+
+    private static void salesLine(JdbcTemplate jdbc, String id, String factory, String date, String channel,
+            int quantity, int price, BigDecimal unitCost) {
+        jdbc.update("INSERT INTO sales_orders VALUES (?, ?, ?, 'CONFIRMED', NULL, ?)",
+                id, factory, LocalDate.parse(date), channel);
+        jdbc.update("""
+                INSERT INTO sales_order_items (sales_order_id, product_type_id, product_name, unit, quantity,
+                    unit_price, discount_rate, cost_unit_price)
+                VALUES (?, 'same-sku', '同一商品', '件', ?, ?, 0, ?)
+                """, id, quantity, price, unitCost);
+    }
+
+    public static String jsonText(String config, String key) throws IOException {
+        return config == null ? null : JSON.readTree(config).path(key).asText(null);
     }
 
     // ---------------------------------------------------------------- ③ 归属失败
