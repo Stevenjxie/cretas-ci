@@ -76,13 +76,18 @@ class FreeGiftInboundRepositoryQueryValidationTest {
 
         BigDecimal mixedQty = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundQty",
                 "F006", "MAT-MIXED", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
-        BigDecimal mixedAmount = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundAmount",
+        Object mixedValuation = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundAmount",
                 "F006", "MAT-MIXED", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
         BigDecimal giftOnlyQty = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundQty",
                 "F006", "MAT-GIFT-ONLY", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
-        BigDecimal giftOnlyAmount = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundAmount",
+        Object giftOnlyValuation = ReflectionTestUtils.invokeMethod(ledger, "aggregateInboundAmount",
                 "F006", "MAT-GIFT-ONLY", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31), null);
 
+        // B669-AMT: aggregateInboundAmount returns InboundValuation(amount, unknown, customerQty).
+        BigDecimal mixedAmount = ReflectionTestUtils.invokeMethod(mixedValuation, "amount");
+        BigDecimal giftOnlyAmount = ReflectionTestUtils.invokeMethod(giftOnlyValuation, "amount");
+        assertThat((Boolean) ReflectionTestUtils.invokeMethod(mixedValuation, "unknown")).isFalse();
+        assertThat((Boolean) ReflectionTestUtils.invokeMethod(giftOnlyValuation, "unknown")).isFalse();
         assertThat(mixedQty).isEqualByComparingTo("8");
         assertThat(mixedAmount).isEqualByComparingTo("23.00");
         assertThat(giftOnlyQty).isEqualByComparingTo("4");
