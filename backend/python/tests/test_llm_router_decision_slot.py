@@ -24,13 +24,15 @@ def test_decision_pool_is_exactly_the_verified_entries_in_written_order():
     # 2026-11-12: 登记表里的付费候选(openai/gpt-4.1-mini)默认不进链, 只在可选启用时追加。
     # 2026-11-30 (AI-DECISION-HOTFIX-1130): 阿里云部分 = 白名单内的 ③④⑤⑥ 书写顺序。
     expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
-    assert chain == expected == [
+    # 12-11 (DECISION-JSON-FREE-1211): 短 JSON 的免费尾巴 C → B qwen4-35b-a3b(只服务生成短 JSON, 不读概率)
+    tail = [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")]
+    assert chain == expected + tail == [
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_a_vl", "kimi-k3.1-pro"),
-        ("aliyun_c_vl", "qwen3.8-max-0902")]
-    # 读首 token logprobs 的两跳(③④)有读概率登记
-    assert [p for p in chain if p in llm_router._LOGPROB_VERIFIED] == chain[:2]
-    for pair in chain:
+        ("aliyun_c_vl", "qwen3.8-max-0902")] + tail
+    # 读首 token logprobs 的两跳(③④)有读概率登记; 尾巴两条虽在登记表里, 只供动作池(见 call_chain 的摘除)
+    assert [p for p in chain[:-2] if p in llm_router._LOGPROB_VERIFIED] == chain[:2]
+    for pair in chain[:-2]:
         assert pair in llm_router._SAFE_MODELS, f"{pair} 有能力证据但不在计费白名单"
         # registry 超龄时也必须可用, 否则 21 天后决策层静默死掉(与 VL 同一个坑)
         assert pair in llm_router._MINIMAL_SAFE_SET, f"{pair} 不在 _MINIMAL_SAFE_SET"
@@ -51,7 +53,7 @@ def test_decision_has_no_text_floor():
     #    改成直接比: 链 == 登记表筛出的池, 一条都没被追加(文本地板的成员
     #    2026-11-25 起只剩 local)。
     expected = [p for p in llm_router._DECISION_ALIYUN_ORDER if llm_router._in_decision_allowlist(p)]
-    assert llm_router.SLOT_MODELS[SLOT.DECISION] == expected
+    assert llm_router.SLOT_MODELS[SLOT.DECISION] == expected + list(llm_router._QWEN4_35B_STRICT_JSON_PAIRS)
     assert not set(llm_router._TEXT_TAIL) & set(llm_router.SLOT_MODELS[SLOT.DECISION]), (
         "文本地板里不在 logprob 登记表的那条被追加进来了")
 
@@ -191,7 +193,8 @@ def test_every_aliyun_entry_in_the_decision_slot_is_allowlisted(monkeypatch, pai
         monkeypatch.setenv("LLM_PAID_GENERATIVE", "1")
     entries = _decision_aliyun_entries(llm_router._build_chain(SLOT.DECISION))
     assert entries
-    bad = [p for p in entries if p[0] not in _ALIYUN or not llm_router._in_decision_allowlist(p)]
+    bad = [p for p in entries if p[0] not in _ALIYUN
+           or not (llm_router._in_decision_allowlist(p) or p in llm_router._QWEN4_35B_STRICT_JSON_PAIRS)]
     assert bad == []
     for p in entries:
         assert not llm_router.is_paid_denied(p[1]), p
@@ -206,5 +209,6 @@ def test_every_aliyun_entry_in_the_decision_slot_is_allowlisted(monkeypatch, pai
 def test_allowlist_gate_turns_red_on_an_off_list_aliyun_entry(monkeypatch):
     """阳性对照: 往决策槽塞一个白名单外的阿里云条目(A 的 qwen4-max), 同一判据当场挑出来。"""
     chain = llm_router._build_chain(SLOT.DECISION) + [("aliyun_a_vl", "qwen4-max")]
-    bad = [p for p in _decision_aliyun_entries(chain) if not llm_router._in_decision_allowlist(p)]
+    bad = [p for p in _decision_aliyun_entries(chain)
+           if not (llm_router._in_decision_allowlist(p) or p in llm_router._QWEN4_35B_STRICT_JSON_PAIRS)]
     assert bad == [("aliyun_a_vl", "qwen4-max")]
