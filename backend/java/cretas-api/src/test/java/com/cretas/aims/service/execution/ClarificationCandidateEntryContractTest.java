@@ -177,6 +177,32 @@ class ClarificationCandidateEntryContractTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
+    void unsupportedOptionFillsOnlyAnUnusedBusinessSlot(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        IntentExecuteResponse response = h.clarifyWithBest("ORDER_LIST",
+                "UNSUPPORTED_CAPABILITY", "ORDER_LIST");
+
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(selectable(response)).containsExactly("ORDER_LIST", "UNSUPPORTED_CAPABILITY");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    void aliasAndCanonicalCodeShareOneBusinessSlot(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        var canonical = h.configService.getIntentByCode(FACTORY, "EFFICIENCY_COMPARISON");
+        when(h.configService.getIntentByCode(FACTORY, "EFFICIENCY_COMPARE_ALIAS"))
+                .thenReturn(canonical);
+
+        IntentExecuteResponse response = h.clarifyWithBest("EFFICIENCY_COMPARISON",
+                "EFFICIENCY_COMPARE_ALIAS", "EFFICIENCY_COMPARISON", "ORDER_LIST", "SHIPMENT_QUERY");
+
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(selectable(response)).containsExactly("EFFICIENCY_COMPARISON", "ORDER_LIST", "SHIPMENT_QUERY");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
     @DisplayName("业务名额没用满时, 会话类选项排在业务候选之后")
     void conversationOptionsFillOnlyTheRemainingSlotsAfterBusiness(Entry entry) throws Exception {
         Harness h = new Harness(entry);
@@ -258,7 +284,7 @@ class ClarificationCandidateEntryContractTest {
                     {"SHIPMENT_QUERY", "出货记录查询", "QUERY"}, {"OUT_OF_DOMAIN", "域外对话", "SYSTEM"},
                     {"UNSUPPORTED_CAPABILITY", "能力不支持-明确拒答", "SYSTEM"}, {"PAGINATION_NEXT", "下一页", "SYSTEM"},
                     {"BATCH_CONSUMPTION_QUERY", "生产耗料查询", "QUERY"}, {"REPORT_INVENTORY", "库存报表", "QUERY"},
-                    {"REPORT_PRODUCTION", "生产报表", "QUERY"}}) {
+                    {"REPORT_PRODUCTION", "生产报表", "QUERY"}, {"EFFICIENCY_COMPARISON", "生产效率对比", "QUERY"}}) {
                 AIIntentConfig config = AIIntentConfig.builder().intentCode(c[0]).intentName(c[1]).intentCategory(c[2])
                         .businessType("COMMON").sensitivityLevel("LOW").requiredPermission("any:read").build();
                 config.setIsActive(true);
