@@ -130,6 +130,7 @@ TMP_INDEX="/tmp/web-admin-index.$$.html"
 BACKUP_KEEP=3
 WEB_DEPLOY_REPORT_PATH="${CRETAS_WEB_DEPLOY_REPORT_PATH:-$HOME/.cache/cretas/deploy-reports/web-${WEB_DEPLOY_STARTED_AT}-$$.json}"
 WEB_DEPLOY_OUTCOME=unknown
+WEB_FOUR_WAY_STATUS=none
 WEB_HTTP_CODE=
 WEB_HASH_LOCAL=
 WEB_HASH_SERVER=
@@ -183,6 +184,7 @@ ensure_web_admin_dependencies() {
     log "📦 Dependency cache miss; running npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund..."
     if ! (cd "$web_admin_dir" && npm ci --legacy-peer-deps --prefer-offline --no-audit --no-fund); then
         log "❌ Web 依赖恢复失败 — 拒绝确认或构建部署"
+        echo "[ERROR] Web dependency restore (npm ci) failed or was killed -- refusing to build or deploy" >&2
         return 1
     fi
 
@@ -252,6 +254,24 @@ write_web_deploy_report() {
 
 web_deploy_on_exit() {
     local rc=$?
+    # 2026-12-11 fail-closed guards. A release once looked green (WEB_EXIT=0) although the
+    # fallback build was killed and nothing was built or uploaded. rc=0 is only legitimate
+    # when an outcome receipt was recorded, and a real prod/all deploy additionally needs
+    # the four-way hash check to have printed WEB_HASH_FOUR_WAY=pass.
+    if [ "$rc" -eq 0 ]; then
+        case "$WEB_DEPLOY_OUTCOME" in
+            dry-run|no-op|deployed) ;;
+            *) echo "[ERROR] deploy-web-admin.sh exited 0 without a deployed/no-op/dry-run outcome (outcome=$WEB_DEPLOY_OUTCOME) -- forcing failure" >&2; rc=1 ;;
+        esac
+        if [ "$rc" -eq 0 ] && [ "$WEB_DEPLOY_OUTCOME" != "dry-run" ] && [[ "$ENV" =~ ^(prod|all)$ ]] \
+            && [ "$WEB_FOUR_WAY_STATUS" != "pass" ]; then
+            echo "[ERROR] prod web deploy would exit 0 but WEB_HASH_FOUR_WAY=pass was never printed -- forcing failure" >&2
+            rc=1
+        fi
+    fi
+    if [ "$rc" -ne 0 ]; then
+        echo "[ERROR] deploy-web-admin.sh failed (rc=$rc, outcome=$WEB_DEPLOY_OUTCOME); nothing may be treated as deployed" >&2
+    fi
     write_web_deploy_report "$rc" || true
     # 🔴 R43 同款坑 (与 deploy-backend.sh cleanup() / release-cretas.sh on_exit()
     # 同一处修法): 这个 `trap web_deploy_on_exit EXIT` 会【整个替换】前面
@@ -264,8 +284,16 @@ web_deploy_on_exit() {
     #    而被拒那次退出还会删掉别人正持有的锁文件 —— release_deploy_lock 按模式分叉,
     #    没拿到锁时什么都不做 (test-deploy-lock-orphan-holder.sh D/E 读数)。
     release_deploy_lock
+    # Re-exit so a guard-forced rc (or the original rc) is what the caller sees.
+    exit "$rc"
 }
 trap web_deploy_on_exit EXIT
+# 2026-12-11: a TERM/INT/HUP delivered to this script (operator kill, CI cancel) must not be
+# able to surface as rc=0 (the EXIT trap sees $?=0 after a signal on some shells/MSYS).
+# Convert each signal into an explicit nonzero exit with an [ERROR] line.
+trap 'echo "[ERROR] deploy-web-admin.sh received SIGTERM -- aborting, nothing deployed" >&2; exit 143' TERM
+trap 'echo "[ERROR] deploy-web-admin.sh received SIGINT -- aborting, nothing deployed" >&2; exit 130' INT
+trap 'echo "[ERROR] deploy-web-admin.sh received SIGHUP -- aborting, nothing deployed" >&2; exit 129' HUP
 
 # index.html 引用的 entry chunk 必须真的取得到。
 #
@@ -310,6 +338,7 @@ verify_prod_web_four_way() {
         && [ "$WEB_HASH_LOCAL" = "$WEB_HASH_GATEWAY_HTTP" ] \
         && [ "$WEB_HASH_LOCAL" = "$WEB_HASH_PUBLIC_HTTPS" ]; then
         printf 'WEB_HASH_FOUR_WAY=pass\n'
+        WEB_FOUR_WAY_STATUS=pass
         return 0
     fi
     printf 'WEB_HASH_FOUR_WAY=failed\n' >&2
@@ -427,17 +456,20 @@ if [ "$WEB_DIST_REUSED" = "0" ]; then
     cd "$PROJECT_ROOT/web-admin"
 
     # Apr 29 2026 fix: preserve npm's real exit code instead of tail's status.
+    # 2026-12-11: do not rely on set -e to stop here; capture rc explicitly and print [ERROR].
+    BUILD_RC=0
     set -o pipefail
-    npm run build 2>&1 | tail -5
-    BUILD_RC=${PIPESTATUS[0]}
+    npm run build 2>&1 | tail -5 || BUILD_RC=$?
     set +o pipefail
     if [ "$BUILD_RC" != "0" ]; then
         log "❌ 构建失败 (npm run build exit=$BUILD_RC) — 拒绝继续部署"
+        echo "[ERROR] npm run build failed or was killed (rc=$BUILD_RC) -- refusing to deploy" >&2
         exit 1
     fi
 
     if ! web_release_verify_dist "$LOCAL_BUILD_DIR"; then
         log "❌ 构建失败: dist/index.html、assets 或引用完整性检查未通过"
+        echo "[ERROR] dist validation failed after build (missing/empty dist/index.html or assets)" >&2
         exit 1
     fi
 
