@@ -323,6 +323,46 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
         assertFeedCosts(costs, "30", "120");
     }
 
+    /** B662 L10: 第一条被替换的行没有生产批次 (订单成本按批次读行, 读不到它), 手工成本不能挂在它身上。 */
+    @Test
+    void manualReplacementIsChargedOnARowTheOrderCostReads() throws Exception {
+        ProcessSheetRow withoutBatch = rowFeed("12", false);
+        withoutBatch.setBatchId(null);
+        ProcessSheetRow withBatch = rowFeed("18", false);
+        withBatch.setId(42L);
+        Costs costs = wireCosts(List.of(withoutBatch, withBatch));
+        when(rows.findByFactoryIdAndBatchId(F, 31L)).thenReturn(List.of(withBatch));
+        semi.setUnitCost(new BigDecimal("4"));
+
+        service.settleProduction(F, PLAN, manual("30", true), 10L);
+
+        ArgumentCaptor<SemiFinishedInventoryTransaction> posted =
+                ArgumentCaptor.forClass(SemiFinishedInventoryTransaction.class);
+        verify(ledger).save(posted.capture());
+        SemiFinishedInventoryTransaction out = posted.getValue();
+        when(ledger.findByFactoryIdAndSourceRefAndTxnType(F, out.getSourceRef(), "OUT"))
+                .thenReturn(Optional.of(out));
+        assertThat(JSON.readTree(withBatch.getRowPayload()).path("upstreamSources").get(0)
+                .path("manualSemiFeedLedgerRefs").path(0).asText()).isEqualTo(out.getSourceRef());
+        assertThat(JSON.readTree(withoutBatch.getRowPayload()).path("upstreamSources").get(0)
+                .path("manualSemiFeedLedgerRefs").size()).as("整份流水只挂一处").isZero();
+        assertFeedCosts(costs, "30", "120");
+    }
+
+    /** B662 L11: 结单入口本就拒收数量 0 的手工半成品领用, 所以不会留下没有负数 OUT 的手工引用。 */
+    @Test
+    void zeroQuantityManualSemiDrawIsRefusedAtSettlementBeforeAnythingIsPosted() throws Exception {
+        rowFeed("30", false);
+
+        assertThatThrownBy(() -> service.settleProduction(F, PLAN, manual("0", true), 10L))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(400);
+                    assertThat(e.getMessage()).contains(SEMI_NO).contains("领用数量必须大于 0");
+                });
+        assertNothingDeducted();
+        verify(ledger, never()).save(any(SemiFinishedInventoryTransaction.class));
+    }
+
     @Test
     void settlementStampsDraftButBothCostsUseOnlyTheSubmittedSnapshot() throws Exception {
         ProcessSheetRow submitted = rowFeed("3", false);
