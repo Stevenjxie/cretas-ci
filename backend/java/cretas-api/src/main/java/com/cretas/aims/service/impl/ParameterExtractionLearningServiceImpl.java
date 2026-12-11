@@ -3,6 +3,8 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.entity.learning.ParameterExtractionRule;
 import com.cretas.aims.repository.ParameterExtractionRuleRepository;
 import com.cretas.aims.service.ParameterExtractionLearningService;
+import com.cretas.aims.service.entity.EntityKind;
+import com.cretas.aims.service.entity.FactoryEntityResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +35,7 @@ import java.util.regex.Pattern;
 public class ParameterExtractionLearningServiceImpl implements ParameterExtractionLearningService {
 
     private final ParameterExtractionRuleRepository ruleRepository;
+    private final FactoryEntityResolver entityResolver;
 
     /**
      * 最低置信度阈值，低于此值的规则不会被使用
@@ -113,7 +116,8 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
 
             for (ParameterExtractionRule rule : paramRules) {
                 String extractedValue = applyRule(rule, userInput);
-                if (extractedValue != null && !extractedValue.isEmpty()) {
+                if (extractedValue != null && !extractedValue.isEmpty()
+                        && isRealEntityValue(factoryId, paramName, extractedValue)) {
                     extractedParams.put(paramName, extractedValue);
                     // 记录规则命中
                     updateRuleSuccess(rule.getId());
@@ -147,7 +151,7 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
             }
 
             String valueStr = value.toString();
-            if (valueStr.isEmpty()) {
+            if (valueStr.isEmpty() || !isRealEntityValue(factoryId, paramName, valueStr)) {
                 continue;
             }
 
@@ -212,7 +216,7 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
             }
 
             String valueStr = value.toString();
-            if (valueStr.isEmpty()) {
+            if (valueStr.isEmpty() || !isRealEntityValue(factoryId, paramName, valueStr)) {
                 continue;
             }
 
@@ -276,6 +280,28 @@ public class ParameterExtractionLearningServiceImpl implements ParameterExtracti
     }
 
     // ==================== 私有方法 ====================
+
+    /**
+     * B679 数据有效性闸: 实体参数 (客户 / 供应商 / 产品 / 物料 / 员工的 ID 或名字) 的值必须是本厂一条真实主数据,
+     * 才许存成规则、才许由规则填进参数; 否则这条规则当作没有, 走正常抽参 / 追问。
+     * 非实体参数不受影响。查主数据失败按「不认」(fail-closed)。不看句子里的词。
+     */
+    private boolean isRealEntityValue(String factoryId, String paramName, String value) {
+        Optional<EntityKind> kind = EntityKind.forLearnedValue(paramName);
+        if (kind.isEmpty()) {
+            return true;
+        }
+        try {
+            boolean known = entityResolver.isKnownEntity(factoryId, kind.get(), value);
+            if (!known) {
+                log.info("学习规则的值不是本厂{}, 不存不用: factory={}, param={}", kind.get().label, factoryId, paramName);
+            }
+            return known;
+        } catch (RuntimeException e) {
+            log.warn("学习规则的值核对失败, 按不认处理: factory={}, param={}, error={}", factoryId, paramName, e.getMessage());
+            return false;
+        }
+    }
 
     /**
      * 应用规则提取参数值
