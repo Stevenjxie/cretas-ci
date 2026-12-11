@@ -2182,6 +2182,7 @@
   "common.blacklakeFixed.board.verifyExternal": "Verifica i dati del software esterno",
   "common.blacklakeFixed.board.ask": "Fai domande sui dati Blacklake",
   "common.blacklakeFixed.board.askTitle": "Analisi dei dati Blacklake",
+  "common.blacklakeFixed.board.pageSeed": "In base ai dati della pagina corrente «{page}» (fonte: Blacklake, dal {start} al {end}): ",
   "common.blacklakeFixed.chart.aria": "{title}, unità: {unit}",
   "common.blacklakeFixed.chart.analysis": "Analisi del grafico",
   "common.blacklakeFixed.chart.verify": "Verifica i dati del grafico ({count})",

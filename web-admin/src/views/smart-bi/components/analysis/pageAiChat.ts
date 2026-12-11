@@ -18,6 +18,8 @@ export interface PageAiRegistration {
   pageTitle: () => string;
   contexts: () => AnalysisChartContext[];
   enabled: () => boolean;
+  /** 页面自带对话时 (黑湖固定看板)：点统一的「问 AI」按钮改为调用它，而不是打开通用抽屉。 */
+  onAsk?: () => void;
 }
 
 export interface PageAiRegistry {
@@ -27,6 +29,7 @@ export interface PageAiRegistry {
 export interface PageAiActive {
   pageTitle: string;
   contexts: AnalysisChartContext[];
+  onAsk?: () => void;
 }
 
 export const pageAiRegistryKey: InjectionKey<PageAiRegistry> = Symbol('pageAiRegistry');
@@ -49,7 +52,8 @@ export function createPageAiRegistry(): { registry: PageAiRegistry; active: Comp
     const contexts = enabled.length === 1
       ? enabled[0].contexts()
       : enabled.flatMap((entry, i) => entry.contexts().map((c) => ({ ...c, key: `${i}:${c.key}` })));
-    return { pageTitle: enabled[enabled.length - 1].pageTitle(), contexts };
+    const last = enabled[enabled.length - 1];
+    return { pageTitle: last.pageTitle(), contexts, onAsk: last.onAsk };
   });
   return { registry, active };
 }
@@ -76,7 +80,7 @@ export function providePageAiScope(isActive: MaybeRefOrGetter<boolean>): void {
 export function usePageAiContexts(
   pageTitle: MaybeRefOrGetter<string>,
   contexts: MaybeRefOrGetter<AnalysisChartContext[]>,
-  options: { enabled?: MaybeRefOrGetter<boolean> } = {},
+  options: { enabled?: MaybeRefOrGetter<boolean>; onAsk?: () => void } = {},
 ): void {
   const registry = inject(pageAiRegistryKey, null);
   if (!registry) return;
@@ -84,6 +88,7 @@ export function usePageAiContexts(
     pageTitle: () => toValue(pageTitle),
     contexts: () => toValue(contexts),
     enabled: () => (options.enabled === undefined ? true : toValue(options.enabled)),
+    onAsk: options.onAsk,
   });
   onBeforeUnmount(off);
 }
