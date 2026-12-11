@@ -1,4 +1,7 @@
 {
+  "userCreate": {
+    "factoryRequired": "请选择一个工厂"
+  },
   "title": "平台管理中心",
   "home": {
     "greetings": {
