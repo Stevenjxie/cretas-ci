@@ -1290,6 +1290,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         # (Rows but too few for any chart is a different case and keeps the normal path.)
         conversation.touch_context(context, request.question, [], scope=scope)
         text = stock_fallback or native_period.empty_answer(*window, locale, purchase=inbound == [])
+        if getattr(http_request.state, 'configured_blacklake_catalogue', False):
+            text += ' ' + blacklake_ask.localized_text(
+                locale, '缺失记录不能视为零值。', 'Missing records cannot be treated as zero.',
+                'Le registrazioni mancanti non equivalgono a valori pari a zero.')
         notice = '' if stock_fallback else native_period.excluded_notice(
             recommendation_data.get('windowExcluded') or [], request.question, locale)
         if notice:

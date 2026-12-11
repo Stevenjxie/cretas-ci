@@ -147,7 +147,8 @@ def period_route(blacklake_route, monkeypatch):
             and (end is None or row['report_date'] <= end)
         ])
 
-    async def ask_periods(question, periods, *, compare=False, unsupported=None, unsupported_filter=None, **params):
+    async def ask_periods(question, periods, *, compare=False, unsupported=None, unsupported_filter=None,
+                          chart_family=DECISIONS['不良率趋势'], **params):
         decisions = []
 
         async def decision(slot, payload, *, content_validator, **kwargs):
@@ -166,7 +167,7 @@ def period_route(blacklake_route, monkeypatch):
                 if unsupported_filter and '"unsupportedFilter"' in payload['messages'][0]['content']:
                     result.update(unsupported='filter', unsupportedFilter=unsupported_filter)
             else:
-                item = next(item for item in catalog if item['familyId'] == DECISIONS['不良率趋势'])
+                item = next(item for item in catalog if item['familyId'] == chart_family)
                 result = {'selected_ids': [item['id']], 'reason': 'chart fixture'}
             content = json.dumps(result)
             assert content_validator(content) is None
@@ -179,6 +180,60 @@ def period_route(blacklake_route, monkeypatch):
 
     monkeypatch.setattr(external_production, 'load_external_production', load)
     return ask_periods, reads
+
+
+@pytest.mark.parametrize(
+    'question, start, end, amount',
+    [
+        ('上周产量', date(2026, 11, 30), date(2026, 12, 6), None),
+        ('上周不良', date(2026, 11, 30), date(2026, 12, 6), None),
+        ('上周不良', date(2026, 11, 30), date(2026, 12, 6), 0),
+        ('上周不良', date(2026, 11, 30), date(2026, 12, 6), 7),
+        ('本月产量', date(2026, 12, 1), date(2026, 12, 11), None),
+        ('昨天产量', date(2026, 12, 10), date(2026, 12, 10), None),
+    ],
+)
+async def test_all_history_uses_shanghai_relative_window(period_route, monkeypatch, question, start, end, amount):
+    ask_periods, reads = period_route
+    now = datetime(2026, 12, 10, 23, 55, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(external_production, 'datetime', FrozenDateTime)
+    historical_day = date(2026, 11, 10)
+    rows = [dict(report_date=historical_day, product_code='A', product_name='甲',
+                 process_name='成品入库', unit='KG', good_qty=Decimal('21685.787'), defect_qty=Decimal(0))]
+    if amount is not None:
+        rows.append({**rows[0], 'report_date': end, 'good_qty': Decimal(10), 'defect_qty': Decimal(amount)})
+
+    async def load(factory_id, from_day, to_day, *, configured_source):
+        assert factory_id == 'LIUSHANMEN' and configured_source
+        reads.append((from_day, to_day))
+        return external_production.ExternalProduction(now, [
+            row for row in rows if (from_day is None or from_day <= row['report_date'])
+            and (to_day is None or row['report_date'] <= to_day)
+        ])
+
+    monkeypatch.setattr(external_production, 'load_external_production', load)
+    old_period = {'start': '2026-11-08', 'end': '2026-11-14', 'label': '上周'}
+    reply, decisions = await ask_periods(question, [old_period],
+                                         chart_family='blacklake-production.finished.defects',
+                                         periodType='all', startMonth=1, endMonth=12, analysisSubject=None)
+
+    assert decisions[0]['periodContext']['today'] == '2026-12-11'
+    assert (reply['period']['startDate'], reply['period']['endDate']) == (start.isoformat(), end.isoformat())
+    assert set(reads) == {(start, end)}
+    if amount is None:
+        assert reply['status'] == 'unavailable'
+        assert '没有' in reply['answer'] and '不能视为' in reply['answer']
+        assert not reply['facts']
+    else:
+        assert reply['status'] == 'answered'
+        assert f'{amount}KG' in reply['answer']
+        assert '不能视为' not in reply['answer']
 
 
 @pytest.mark.parametrize('periods', [..., [], None], ids=['legacy-rule', 'empty-model-period', 'unresolved-model-period'])
