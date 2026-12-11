@@ -2123,6 +2123,7 @@
   "common.factoryChat.exportPeriodMissing": "La risposta non indica un periodo valido. Ripeti la domanda prima di esportare.",
   "common.factoryChat.exportFailed": "Esportazione non riuscita. Riprova più tardi.",
   "common.factoryChat.identityChanged": "L’account o la fabbrica sono cambiati. La sessione di analisi precedente è stata cancellata.",
+  "common.factoryChat.permissionChangedAskAgain": "I tuoi permessi sono cambiati. Fai di nuovo la domanda.",
   "common.factoryChat.sourceChanged": "La fonte dati è cambiata. Ripeti la domanda.",
   "common.factoryChat.newSession": "È iniziata una nuova sessione di analisi.",
   "common.factoryChat.title": "Analisi AI di fabbrica",
