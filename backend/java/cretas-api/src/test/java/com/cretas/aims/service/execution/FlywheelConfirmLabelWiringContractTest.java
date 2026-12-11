@@ -78,6 +78,9 @@ class FlywheelConfirmLabelWiringContractTest extends WriteOutcomeUnknownRealTool
         // 同厂同人同意图、都在窗口内、都还没判: 服务端分不出是哪张卡 → 一张都不标 (错标会进训练 / 评测数据)
         IntentFlywheelTurn older = card(IntentFlywheelTurn.Entry.STREAM, FACTORY, USER, null);
         IntentFlywheelTurn newer = card(IntentFlywheelTurn.Entry.NORMAL, FACTORY, USER, null);
+        for (var row : List.of(older, newer)) {
+            assertThat(flywheelTurns.findById(row.getId()).orElseThrow().getReaction()).as("确认前两张卡都还没判").isNull();
+        }
 
         ConfirmationProof proof = preview(null);
         assertThat(confirmEntry.confirm(FACTORY, proof, USER, ROLE).getStatus()).as("确认本身照常成功").isEqualTo("SUCCESS");
@@ -199,10 +202,12 @@ class FlywheelConfirmLabelWiringContractTest extends WriteOutcomeUnknownRealTool
     /** 经真实 recordTurn 写一张写确认卡片轮 (入口形状同 SseStreamingService / IntentExecutorServiceImpl)。 */
     private IntentFlywheelTurn card(IntentFlywheelTurn.Entry entry, String factory, long user, String sourceTurnId) {
         long before = recorder.recordedCount();
+        // 每张卡各自一个会话: 同会话里下一张卡会把上一张判成 CONFIRM_SKIPPED (persist 的回填), 那不是确认入口写的
+        String session = "card-session-" + UUID.randomUUID();
         IntentExecuteRequest request = IntentExecuteRequest.builder()
-                .userInput("批次 MB-1 出库").sessionId("card-session-" + user).build();
+                .userInput("批次 MB-1 出库").sessionId(session).build();
         IntentExecuteResponse response = IntentExecuteResponse.builder()
-                .status("WRITE_CONFIRM_REQUIRED").intentCode("STOCK_OUT").sessionId("card-session-" + user)
+                .status("WRITE_CONFIRM_REQUIRED").intentCode("STOCK_OUT").sessionId(session)
                 .sourceTurnId(sourceTurnId).build();
         recorder.recordTurn(entry, factory, user, request, response, null, 5);
         assertThat(recorder.recordedCount()).as("卡片轮必须真的写进去").isEqualTo(before + 1);

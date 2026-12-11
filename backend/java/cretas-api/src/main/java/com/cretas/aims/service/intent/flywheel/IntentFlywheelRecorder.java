@@ -197,7 +197,7 @@ public class IntentFlywheelRecorder {
             } else if (previewTokens != null && token != null && userId != null) {
                 previewTokens.findByToken(token)
                         .filter(t -> factoryId.equals(t.getFactoryId()) && factoryId.equals(t.getTenantId())
-                                && userId.equals(t.getUserId()) && t.getSourceTurnId() != null
+                                && userId.equals(t.getUserId())
                                 && t.getIntentCode() != null)
                         .ifPresent(t -> {
                             String digest = t.getCommandDigest() == null || t.getCommandDigest().isBlank()
