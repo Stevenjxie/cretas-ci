@@ -590,10 +590,18 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
 
         @ParameterizedTest
         @ValueSource(strings = {"/execute", "/execute/stream"})
-        @DisplayName("SUSPEND-RESUME-1212: 三轮 — 模型「请选择」里挂起的报工直接排第一 (没有选中) → 恢复")
-        void modelClarificationLedBySuspendedIntentResumesTheSuspendedReport(String endpoint) throws Exception {
-            assertClarificationResumes(endpoint, modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+        @DisplayName("SUSPEND-RESUME-1212 阴性 (复审 N1): 模型「请选择」里挂起的报工直接排第一、没有「继续」类选项领先 → 没有接着刚才的依据, 照旧出选项")
+        void clarificationLedBySuspendedIntentWithoutContinuationStaysAClarification(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            modelAnswersResumeTurnWith(modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
                     INTENT, "PROCESS_TASK_QUERY", "PROCESS_TASK_SUMMARY"));
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
+
+            assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
+            assertThat(recognitionCallsFor(RESUME_TURN)).as("模型被问过这句话 (阴性读数有效的前提)").isPositive();
         }
 
         private void assertClarificationResumes(String endpoint, IntentMatchResult clarification) throws Exception {

@@ -2166,6 +2166,13 @@ public class SseStreamingService {
                 || !Boolean.TRUE.equals(match.getRequiresConfirmation())) {
             return null;
         }
+        // 有意覆盖模型的「以上都不是」(none 分最高): 只在模型自己把「继续上一件事」类选项排在第一时才算有继续的依据。
+        // 挂起任务直接排第一而没有继续类选项领先 = 没有「接着刚才」的证据 (如「报工怎么填」), 照旧出选项 (复审 N1)。
+        List<IntentMatchResult.CandidateIntent> ranked = match.getTopCandidates();
+        if (ranked == null || ranked.isEmpty() || ranked.get(0) == null
+                || !CONTINUATION_OPTIONS.contains(ranked.get(0).getIntentCode())) {
+            return null;
+        }
         String code = leadingTaskCandidate(match);
         if (code == null || !code.equals(topSuspendedIntent(taskState))) return null;
         double confidence = match.getTopCandidates().stream()
