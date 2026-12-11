@@ -97,7 +97,16 @@ public class ToolDispatchService {
     private static final String UNSUPPORTED_CONDITIONS = "unsupportedConditions";
     private static final Map<String, Object> UNSUPPORTED_CONDITIONS_PROPERTY = Map.of(
             "type", "array", "items", Map.of("type", "string"),
-            "description", "用户明确提出而本工具其他字段无法表达的筛选条件，例如产线、仓库、客户或产品；照抄用户原话。全部可表达时返回空数组。");
+            "description", "用户明确提出、把结果限定到其中一部分、而本工具其他字段无法表达的筛选条件，例如某条产线、某个仓库、某个客户或某个产品；照抄用户原话。"
+                    + "说明查什么数据的查询对象、指标或报表名称不是筛选条件，填到 querySubject，不要填在这里。没有这类条件或全部可表达时返回空数组。");
+    /**
+     * 抽参合同里和 unsupportedConditions 成对的字段: 用户这次「查什么」(查询对象 / 指标 / 报表名称)。
+     * 它只用来把查询主题和限定结果范围的条件分开 (RW-STATS-EXTRACT-1211), 不是工具参数: 不进执行参数, 也不进规则学习。
+     */
+    static final String QUERY_SUBJECT = "querySubject";
+    private static final Map<String, Object> QUERY_SUBJECT_PROPERTY = Map.of(
+            "type", "string",
+            "description", "用户这次要查的对象、指标或报表名称（查什么数据）：去掉全部筛选条件后照抄用户原话。它说明查的是什么，不限定结果范围。");
     /** 读工具新路径上没能判出「有没有本工具表达不了的条件」时的回答: 不执行查询 (失败即关)。 */
     static final String UNSUPPORTED_CHECK_UNAVAILABLE =
             "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
@@ -2960,11 +2969,13 @@ public class ToolDispatchService {
             if (addUnsupported) {
                 parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
                 properties = new java.util.LinkedHashMap<>(properties);
+                properties.put(QUERY_SUBJECT, QUERY_SUBJECT_PROPERTY);
                 properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
                 parametersSchema.put("properties", properties);
             }
             Collection<String> candidates = optionalOnly
-                    ? (extractOptional ? properties.keySet() : List.<String>of())
+                    ? (extractOptional ? properties.keySet().stream()
+                            .filter(name -> !QUERY_SUBJECT.equals(name)).collect(Collectors.toList()) : List.<String>of())
                     : requiredParams;
             java.util.function.Predicate<String> given = p -> existingParams.containsKey(p)
                     && existingParams.get(p) != null
@@ -2992,7 +3003,7 @@ public class ToolDispatchService {
                     parametersSchema
             );
 
-            String systemPrompt = parameterExtractionPrompt(tool);
+            String systemPrompt = parameterExtractionPrompt(tool, addUnsupported);
 
             // 原话里的号码 / 人名 / 公司名 / 保密产品名换代号再发; 抽出的参数换回真值后再做落地校验; 脱敏不了就不抽
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userInput);
@@ -3033,6 +3044,13 @@ public class ToolDispatchService {
                             // LLM 给的数字 / 备注必须在用户原话或上下文里落得了地, 否则丢掉 (参数保持缺失,
                             // 必填的由工具走 NEED_MORE_INFO 追问)。规则只有一份, 见 LlmParameterGrounding。
                             if (addUnsupported) {
+                                // 查询主题不是筛选条件: 先按模型自己回的 querySubject 把主题从条件里分出去,
+                                // querySubject 本身不是工具参数, 不往下传 (不执行、不学习)。
+                                Object subject = raw.remove(QUERY_SUBJECT);
+                                if (raw.containsKey(UNSUPPORTED_CONDITIONS)) {
+                                    raw.put(UNSUPPORTED_CONDITIONS, rowNarrowingConditions(factoryId, userInput, tool,
+                                            raw.get(UNSUPPORTED_CONDITIONS), subject));
+                                }
                                 // Refusal must precede entity resolution, which can itself read repositories.
                                 LlmParameterGrounding.Result preliminary = LlmParameterGrounding.groundForRefusalOnly(
                                         raw, existingParams, userInput, parametersSchema);
@@ -3104,7 +3122,20 @@ public class ToolDispatchService {
         return extractedParams;
     }
 
-    private static String parameterExtractionPrompt(ToolExecutor tool) {
+    private static String parameterExtractionPrompt(ToolExecutor tool, boolean reportsUnsupportedConditions) {
+        String prompt = baseParameterExtractionPrompt(tool);
+        if (!reportsUnsupportedConditions) return prompt;
+        return prompt + """
+
+                区分「查什么」和「限定哪一部分」:
+                - querySubject 填用户要查的对象、指标或报表名称（查什么数据）。它是查询主题，不是筛选条件
+                - unsupportedConditions 只填把结果限定到其中一部分的条件（某个具体的取值范围），
+                  并且本工具其他字段表达不了；查询主题里的词不要再填进 unsupportedConditions
+                - 用户没有提限定条件时，unsupportedConditions 返回空数组
+                """;
+    }
+
+    private static String baseParameterExtractionPrompt(ToolExecutor tool) {
         return String.format("""
                 你是一个参数提取助手。你的任务是从用户的自然语言输入中提取操作所需的参数。
 
@@ -3138,6 +3169,7 @@ public class ToolDispatchService {
             Map<String, Object> schema = base == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(base);
             Map<String, Object> properties = schema.get("properties") instanceof Map<?, ?> p
                     ? new java.util.LinkedHashMap<>((Map<String, Object>) p) : new java.util.LinkedHashMap<>();
+            properties.put(QUERY_SUBJECT, QUERY_SUBJECT_PROPERTY);
             properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
             schema.put("type", "object");
             schema.put("properties", properties);
@@ -3146,7 +3178,7 @@ public class ToolDispatchService {
             Tool extractionTool = Tool.of("extract_parameters",
                     "从用户输入中提取 " + tool.getToolName() + " 操作所需的参数", schema);
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId,
-                    parameterExtractionPrompt(tool), userInput);
+                    parameterExtractionPrompt(tool, true), userInput);
             if (redacted.refused()) return null;
             // 强制调用: 不强制时「模型没调工具」分不清是没有条件还是失败
             ChatCompletionResponse response = dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1),
@@ -3167,12 +3199,165 @@ public class ToolDispatchService {
             if (!(reported instanceof Collection<?> items)
                     || items.stream().anyMatch(item -> !(item instanceof String))) return null;
             // 只认本次真正要执行的参数带不带得走这些条件; 这次抽出的其他参数不执行, 也不算「带走了」
-            return remainingUnsupportedConditions(reported, base, params == null ? Map.of() : params);
+            return remainingUnsupportedConditions(
+                    rowNarrowingConditions(factoryId, userInput, tool, reported, args.get(QUERY_SUBJECT)),
+                    base, params == null ? Map.of() : params);
         } catch (Exception failure) {
             log.warn("read_unsupported_condition_check_failed tool={} error={}", tool.getToolName(),
                     failure.getClass().getSimpleName());
             return null;
         }
+    }
+
+    /**
+     * 矛盾核对那一次调用的函数名、回答字段和判定值 (RW-STATS-EXTRACT-1211 r3)。
+     * 函数名必须仍是 extract_parameters 且只给这一个工具: Python /api/llm/tool-call 只放行这一种具名强制调用
+     * (其余具名 tool_choice 一律 400), 也只按这个函数名把调用路由到抽参槽 —— 换名字就既调不通、也不是同一个模型。
+     * 和抽参那次靠回答字段 {@link #CONDITION_ROLE_FIELD} 区分。
+     */
+    static final String CONDITION_ROLE_TOOL = "extract_parameters";
+    static final String CONDITION_ROLE_FIELD = "decisions";
+    static final String CONDITION_ROLE_TOPIC = "topic";
+    static final String CONDITION_ROLE_FILTER = "filter";
+    static final String SUBJECT_DROP_LOG = "read_unsupported_condition_subject_dropped";
+    static final String SUBJECT_OVERLAP_LOG = "read_subject_overlap_check";
+    private static final String SUBJECT_DROP_SOURCE = "contradiction_check";
+
+    /**
+     * 把查询主题从模型报的「不支持的筛选条件」里分出去 (RW-STATS-EXTRACT-1211)。
+     *
+     * <p>判据只看模型回的结构化结果, 不看句子里有什么词。模型在 {@code querySubject} 里声明了「查什么」, 这段话
+     * 确实是用户原话, 某条条件又整段落在这个主题里 —— 这是模型自相矛盾的输出: 可能是主题的一部分 (「报工产量统计」
+     * 里的「报工」), 也可能是模型把真条件连同主题一起抄进了 querySubject (「A线的报工产量统计」里的「A线」)。
+     * 只看字符串分不出这两种, 所以只在出现这种矛盾时再问同一个抽参模型一次 ({@link #conditionRoles}),
+     * 逐条要「filter / topic」的结构化回答; 只有明确回 topic 的那一条才不当筛选条件。
+     * 没有重叠 → 不多调用; 没回、回错、异常、脱敏拒发、超时 → 条件保留, 照旧拒绝 (P0-3 失败即关)。
+     * 规范化后只有一个字的条件不参与 (和 {@link #remainingUnsupportedConditions} 的长度门一致)。
+     */
+    Object rowNarrowingConditions(String factoryId, String userInput, ToolExecutor tool,
+                                  Object conditions, Object subject) {
+        java.util.Set<String> overlap = subjectOverlap(conditions, subject, userInput);
+        if (overlap.isEmpty()) return conditions;
+        String toolName = tool == null ? null : tool.getToolName();
+        java.util.Set<String> topics = conditionRoles(factoryId, userInput, tool, overlap);
+        boolean subjectIsWholeInput = LlmParameterGrounding.normalizeText((String) subject)
+                .equals(LlmParameterGrounding.normalizeText(userInput));
+        List<Object> narrowing = new ArrayList<>();
+        for (Object item : (Collection<?>) conditions) {
+            if (item instanceof String condition && topics.contains(condition)) {
+                // 不记原话 (隐私 / 脱敏): 只记长度和判定来源, 上线后可按日志数放过了多少条
+                log.info(SUBJECT_DROP_LOG + " tool={} factoryId={} conditionLength={} subjectIsWholeInput={} source={}",
+                        toolName, factoryId, LlmParameterGrounding.normalizeText(condition).length(),
+                        subjectIsWholeInput, SUBJECT_DROP_SOURCE);
+                continue;
+            }
+            narrowing.add(item);
+        }
+        return narrowing;
+    }
+
+    /**
+     * 同时落在 querySubject 里的条件 (结构比对, 不看词义)。querySubject 不是字符串、为空、不是用户原话 → 空集
+     * (不放过任何条件, 也不多调用)。
+     */
+    static java.util.Set<String> subjectOverlap(Object conditions, Object subject, String userInput) {
+        java.util.Set<String> overlap = new java.util.LinkedHashSet<>();
+        if (!(conditions instanceof Collection<?> items) || !(subject instanceof String said)) return overlap;
+        String topic = LlmParameterGrounding.normalizeText(said);
+        if (topic.isEmpty() || userInput == null
+                || !LlmParameterGrounding.normalizeText(userInput).contains(topic)) return overlap;
+        for (Object item : items) {
+            if (!(item instanceof String condition)) continue;
+            String normalized = LlmParameterGrounding.normalizeText(condition);
+            if (normalized.length() > 1 && topic.contains(normalized)) overlap.add(condition);
+        }
+        return overlap;
+    }
+
+    /**
+     * 矛盾核对: 用同一个抽参模型、同一道出境脱敏、强制工具调用, 逐条问「这个词是限定返回哪些行 (filter),
+     * 还是只说明查什么 (topic)」。
+     *
+     * @return 模型对「恰好这条条件原文」明确回 topic 的条件; 任何失败返回空集 (全部保留 → 拒绝)
+     */
+    @SuppressWarnings("unchecked")
+    java.util.Set<String> conditionRoles(String factoryId, String userInput, ToolExecutor tool,
+                                         java.util.Set<String> overlap) {
+        String toolName = tool == null ? null : tool.getToolName();
+        String outcome = "invalid_response";
+        java.util.Set<String> topics = new java.util.LinkedHashSet<>();
+        java.util.Set<String> filters = new java.util.LinkedHashSet<>();
+        try {
+            Map<String, Object> decision = new java.util.LinkedHashMap<>();
+            decision.put("type", "object");
+            decision.put("properties", Map.of(
+                    "condition", Map.of("type", "string", "description", "照抄给出的词，不要改写"),
+                    "role", Map.of("type", "string", "enum", List.of(CONDITION_ROLE_FILTER, CONDITION_ROLE_TOPIC),
+                            "description", "filter = 把返回的数据限定到其中一部分；topic = 只说明查什么数据，不缩小返回范围")));
+            decision.put("required", List.of("condition", "role"));
+            Map<String, Object> schema = new java.util.LinkedHashMap<>();
+            schema.put("type", "object");
+            schema.put("properties", Map.of(CONDITION_ROLE_FIELD, Map.of("type", "array", "items", decision,
+                    "description", "每个给出的词回答一次")));
+            schema.put("required", List.of(CONDITION_ROLE_FIELD));
+            Tool roleTool = Tool.of(CONDITION_ROLE_TOOL, "核对条件作用: 逐条判断给出的词在用户这句查询里是筛选条件还是查询主题", schema);
+            String systemPrompt = conditionRolePrompt(tool);
+            String userMessage = "用户原话：" + userInput + "\n需要判断的词（JSON 数组）："
+                    + objectMapper.writeValueAsString(new ArrayList<>(overlap));
+            LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userMessage);
+            if (redacted.refused()) {
+                outcome = "egress_refused";
+                return java.util.Set.of();
+            }
+            ChatCompletionResponse response = dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1),
+                    List.of(roleTool), Map.of("type", "function", "function", Map.of("name", CONDITION_ROLE_TOOL)));
+            if (response == null || response.hasError() || response.getChoices() == null
+                    || response.getChoices().isEmpty() || response.getChoices().get(0) == null
+                    || response.getChoices().get(0).getMessage() == null) return java.util.Set.of();
+            List<ToolCall> calls = response.getChoices().get(0).getMessage().getToolCalls();
+            if (calls == null || calls.size() != 1 || calls.get(0) == null || calls.get(0).getFunction() == null
+                    || !CONDITION_ROLE_TOOL.equals(calls.get(0).getFunction().getName())) return java.util.Set.of();
+            String argumentsJson = redacted.restoreJsonText(calls.get(0).getFunction().getArguments());
+            if (argumentsJson == null || argumentsJson.isBlank()) return java.util.Set.of();
+            Map<String, Object> args = objectMapper.readValue(argumentsJson, Map.class);
+            if (args == null || !(args.get(CONDITION_ROLE_FIELD) instanceof Collection<?> decisions)) return java.util.Set.of();
+            for (Object entry : decisions) {
+                if (!(entry instanceof Map<?, ?> answer) || !(answer.get("condition") instanceof String condition)
+                        || !overlap.contains(condition) || !(answer.get("role") instanceof String role)) continue;
+                if (CONDITION_ROLE_TOPIC.equals(role)) topics.add(condition);
+                else if (CONDITION_ROLE_FILTER.equals(role)) filters.add(condition);
+            }
+            topics.removeAll(filters); // 同一条既回 topic 又回 filter: 不算明确, 保留
+            outcome = "answered";
+            return new java.util.LinkedHashSet<>(topics);
+        } catch (Exception failure) {
+            outcome = "exception_" + failure.getClass().getSimpleName();
+            topics.clear();
+            return java.util.Set.of();
+        } finally {
+            if (!"answered".equals(outcome)) topics.clear();
+            log.info(SUBJECT_OVERLAP_LOG + " tool={} factoryId={} overlaps={} topic={} filter={} unanswered={} outcome={}",
+                    toolName, factoryId, overlap.size(), topics.size(), filters.size(),
+                    overlap.size() - topics.size() - filters.size(), outcome);
+        }
+    }
+
+    private static String conditionRolePrompt(ToolExecutor tool) {
+        return String.format("""
+                你是查询条件核对助手。前一步把下面这些词同时当成了用户这次「查什么」和「限定哪一部分」，两者矛盾，
+                需要你逐条判断每个词在用户这句话里的作用。
+
+                当前查询: %s
+                查询描述: %s
+
+                - filter: 这个词把返回的数据限定到其中一部分（只返回某一部分行或记录）。去掉它，查到的范围会变大
+                - topic: 这个词只说明要查的是什么数据、指标或报表，本身不缩小返回的范围。去掉它，查到的还是同一批数据
+                - 拿不准时回答 filter
+                - 每个给出的词回答一次，condition 照抄给出的词，不要改写
+
+                请使用 extract_parameters 工具，在 decisions 里逐条返回。
+                """, tool == null ? "" : tool.getToolName(),
+                tool == null || tool.getDescription() == null ? "查询业务数据" : tool.getDescription());
     }
 
     private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,
