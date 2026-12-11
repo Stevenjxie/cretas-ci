@@ -712,22 +712,26 @@ public class FactoryRecallService {
                 : null;
         boolean hasStrictSameNumber = strictSameNumber(factoryId, production, sameNumber);
         boolean legacy = batches.size() == 1 && hasStrictSameNumber;
-        if (legacy && eligible.getFirst().shipments().stream().anyMatch(FactoryRecallDTO.TraceShipment::packagingConverted)) {
-            // A converted shipment needs an immutable scope and an exact batch-return reference.
+        List<PackagedShipments> packaged = eligible.stream()
+                .map(row -> packagedShipments(factoryId, production.getProductTypeId(), row)).toList();
+        if (legacy && packaged.getFirst().simpleConverted()) {
+            // A converted shipment that enters the scope needs an immutable scope and an exact batch-return reference.
             legacy = false;
         }
         List<ShipmentEvidence> shipments = new ArrayList<>();
-        for (var row : eligible) {
-            List<ShipmentEvidence> evidence = legacy ? List.of()
-                    : shipmentEvidenceForTrace(factoryId, production.getProductTypeId(), row);
+        for (int index = 0; index < eligible.size(); index++) {
+            var row = eligible.get(index);
+            List<ShipmentEvidence> evidence = legacy ? List.of() : shipmentEvidenceForTrace(factoryId,
+                    production.getProductTypeId(), row, packaged.get(index).blocked().keySet());
             if (evidence.isEmpty() && hasStrictSameNumber && sameNumber.getId().equals(row.id())) {
                 evidence = shipmentEvidence(factoryId, production, legacy);
-                if (legacy && evidence.isEmpty() && row.shipments().stream()
-                        .anyMatch(shipment -> !sameUnit(factoryId, row.unit(), shipment.unit()))) {
-                    shipmentEvidenceForTrace(factoryId, production.getProductTypeId(), row);
-                }
             }
             shipments.addAll(evidence);
+        }
+        if (shipments.isEmpty()) {
+            // 按箱出货不满足简单情形时照旧不进范围; 只有范围里一张出货单都没有 (本来就开不了召回) 才报包装原因。
+            var blocked = packaged.stream().flatMap(item -> item.blocked().values().stream()).findFirst();
+            if (blocked.isPresent()) throw blocked.get();
         }
         boolean incomplete = trace.status() != FactoryRecallDTO.MatchStatus.MATCHED
                 || eligible.stream().anyMatch(row -> row.shipmentCoverage() != FactoryRecallDTO.ShipmentCoverage.COMPLETE
@@ -936,8 +940,43 @@ public class FactoryRecallService {
         return byDelivery.values().stream().map(ShipmentEvidenceBuilder::build).toList();
     }
 
+    /**
+     * B344: 按箱出货只放开简单情形。不满足的出货单记进 blocked, 照旧不进召回范围 (同一批的其它出货单照常召回);
+     * simpleConverted 表示至少有一张换算后的出货单满足简单情形、会进范围。
+     */
+    private PackagedShipments packagedShipments(String factoryId, String productId,
+                                                FactoryRecallDTO.FinishedBatchTrace row) {
+        BatchRef ref = new BatchRef(row.id(), row.batchNumber(), productId, row.unit());
+        Map<String, List<FactoryRecallDTO.TraceShipment>> byShipment = row.shipments().stream()
+                .collect(Collectors.groupingBy(FactoryRecallDTO.TraceShipment::shipmentId, LinkedHashMap::new, Collectors.toList()));
+        Map<String, BusinessException> blocked = new LinkedHashMap<>();
+        boolean simpleConverted = false;
+        for (var lines : byShipment.values()) {
+            var first = lines.getFirst();
+            boolean converted = lines.stream().anyMatch(FactoryRecallDTO.TraceShipment::packagingConverted);
+            boolean differentUnit = lines.stream().anyMatch(line -> !sameUnit(factoryId, row.unit(), line.unit()));
+            if (!converted && !differentUnit) continue;
+            SalesDeliveryRecord delivery = salesDeliveryRecordRepository
+                    .findByFactoryIdAndDeliveryNumber(factoryId, first.shipmentNumber()).orElse(null);
+            if (!isRealShipment(factoryId, delivery) || !first.shipmentId().equals(delivery.getId())) continue;
+            boolean convertible = differentUnit && nullSafe(delivery.getItems()).stream().anyMatch(item ->
+                    !sameUnit(factoryId, row.unit(), item.getUnit()) && ShipmentStockUnitConversion.factor(
+                            factoryId, unitContractService, item, item.getUnit(), row.unit()) != null);
+            if (!converted && !convertible) continue;
+            try {
+                requireSimplePackagedShipment(factoryId, delivery, ref, converted);
+                simpleConverted |= converted && !differentUnit;
+            } catch (BusinessException ex) {
+                if (!"RECALL_PACKAGED_SHIPMENT_UNSUPPORTED".equals(ex.getErrorCode())) throw ex;
+                blocked.put(delivery.getId(), ex);
+            }
+        }
+        return new PackagedShipments(blocked, simpleConverted);
+    }
+
     private List<ShipmentEvidence> shipmentEvidenceForTrace(String factoryId, String productId,
-                                                           FactoryRecallDTO.FinishedBatchTrace row) {
+                                                           FactoryRecallDTO.FinishedBatchTrace row,
+                                                           Set<String> packagingBlocked) {
         if (row.shipments().isEmpty()) return List.of();
         BatchRef ref = new BatchRef(row.id(), row.batchNumber(), productId, row.unit());
         Map<String, List<FactoryRecallDTO.TraceShipment>> byShipment = row.shipments().stream()
@@ -950,14 +989,9 @@ public class FactoryRecallService {
             SalesDeliveryRecord delivery = salesDeliveryRecordRepository
                     .findByFactoryIdAndDeliveryNumber(factoryId, first.shipmentNumber()).orElse(null);
             if (!isRealShipment(factoryId, delivery) || !first.shipmentId().equals(delivery.getId())) continue;
-            boolean converted = lines.stream().anyMatch(FactoryRecallDTO.TraceShipment::packagingConverted);
-            boolean differentUnit = lines.stream().anyMatch(line -> !sameUnit(factoryId, row.unit(), line.unit()));
-            if (converted || differentUnit && nullSafe(delivery.getItems()).stream().anyMatch(item ->
-                    !sameUnit(factoryId, row.unit(), item.getUnit()) && ShipmentStockUnitConversion.factor(
-                            factoryId, unitContractService, item, item.getUnit(), row.unit()) != null)) {
-                requireSimplePackagedShipment(factoryId, delivery, ref, converted);
-            }
-            if (differentUnit) continue;
+            // A boxed shipment outside the simple cases stays out of the scope, as before packaged recall existed.
+            if (packagingBlocked.contains(delivery.getId())) continue;
+            if (lines.stream().anyMatch(line -> !sameUnit(factoryId, row.unit(), line.unit()))) continue;
 
             var direct = legacyLines.stream().filter(line -> delivery.getId().equals(line.getDeliveryRecordId())
                     && productId.equals(line.getProductTypeId()) && sameUnit(factoryId, row.unit(), line.getUnit())
@@ -990,7 +1024,10 @@ public class FactoryRecallService {
         var allocations = nullSafe(allocationRepository.findByFactoryIdAndDeliveryItemId(
                 factoryId, line.getId().toString()));
         if (allocations.isEmpty()) throw packagingBlocked("allocation");
-        long realShipments = nullSafe(salesDeliveryRecordRepository.findBySalesOrderId(delivery.getSalesOrderId()))
+        // Both beans exist in production; without them the simple case cannot be proven, so refuse.
+        if (shipmentLineage == null || salesOrderRepository == null) throw packagingBlocked("allocation");
+        long realShipments = nullSafe(salesDeliveryRecordRepository
+                .findByFactoryIdAndSalesOrderId(factoryId, delivery.getSalesOrderId()))
                 .stream().filter(candidate -> isRealShipment(factoryId, candidate)).count();
         if (allocations.size() != 1 || realShipments != 1
                 || ShipmentStockUnitConversion.hasOtherShippedBatch(factoryId, shipmentLineage, line, batch.id())) {
@@ -1658,6 +1695,8 @@ public class FactoryRecallService {
 
     private record ReturnLedger(List<ReturnOrder> orders, BigDecimal completed, BigDecimal pending,
                                 BigDecimal remaining, BigDecimal overage, boolean acknowledged) { }
+
+    private record PackagedShipments(Map<String, BusinessException> blocked, boolean simpleConverted) { }
 
     private record AllocationEvidence(BigDecimal quantity, Set<BigDecimal> prices,
                                       boolean missingPrice, boolean converted) {

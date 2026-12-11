@@ -655,6 +655,95 @@ class FactoryRecallLineageWritePostgresContractTest {
         assertPackagingBlocked(f, "缺少可核验的实际发货批次分配", "请补齐出货行与成品批次的分配记录后重试");
     }
 
+    /**
+     * 同一批既有同单位出货 (客户 X, 10 盒) 又有不满足简单情形的按箱出货 (客户 Y, 1 箱, 订单带折扣):
+     * 召回照旧能开, X 的出货单在范围内, Y 的不进范围 (范围标记不全), 剩余库存被隔离。
+     * secondLot=false 走同号旧口径, true 走血缘多批口径。
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nonSimplePackagedShipmentStaysOutOfScopeAndTheRestOfTheLotIsStillRecalled(boolean secondLot) {
+        String prefix = "QA-B344-MIXED-" + secondLot;
+        String sameUnitShipment = prefix + "-same-unit";
+        var f = packagedShipment(prefix, new BigDecimal("5"));
+        tx(() -> {
+            em.find(SalesOrder.class, "ORDER-" + prefix).setDiscountAmount(BigDecimal.ONE);
+            var lot = em.find(FinishedGoodsBatch.class, f.first());
+            lot.setProducedQuantity(new BigDecimal("20"));
+            lot.setShippedQuantity(new BigDecimal("15"));
+            if (em.find(Customer.class, "QA-CUSTOMER-X") == null) {
+                var customer = new Customer();
+                customer.setId("QA-CUSTOMER-X");
+                customer.setFactoryId(FACTORY);
+                customer.setName("同单位客户X");
+                customer.setCreatedBy(7L);
+                customer.setCode("QA-CUSTOMER-X");
+                customer.setCustomerCode("QA-CUSTOMER-X");
+                customer.setIsActive(true);
+                em.persist(customer);
+            }
+            var sale = orderLine(sameUnitShipment, f.sku(), "盒");
+            em.find(SalesOrder.class, sale.getSalesOrderId()).setCustomerId("QA-CUSTOMER-X");
+            var shipment = delivery(sameUnitShipment, sale, "SHIPMENT");
+            shipment.setCustomerId("QA-CUSTOMER-X");
+            shipmentLine(shipment, sale, f.first(), prefix, "盒", "10");
+            if (secondLot) {
+                stock(f.second(), f.secondNumber(), FACTORY, f.sku(), "盒", "0");
+                edge(em.find(ProductionBatch.class, f.batchId()), f.second());
+            }
+            return null;
+        });
+        when(traceability.getFullTrace(FACTORY, prefix)).thenReturn(TraceabilityDTO.FullTraceResponse.builder()
+                .shipments(List.of(
+                        TraceabilityDTO.ShipmentInfo.builder().shipmentNumber(sameUnitShipment).quantity(10d).unit("盒").build(),
+                        TraceabilityDTO.ShipmentInfo.builder().shipmentNumber(f.delivery()).quantity(1d).unit("箱").build()))
+                .build());
+
+        var preview = recall.preview(FACTORY, f.batchId());
+        assertThat(preview.getOperationBlockedReason()).isNull();
+        assertThat(preview.getScopeIncomplete()).isTrue();
+
+        var created = recall.create(FACTORY, f.batchId(), prefix, 7L);
+        assertThat(created.getScopeIncomplete()).isTrue();
+        assertThat(created.getShipments()).singleElement().satisfies(shipment -> {
+            assertThat(shipment.getShipmentId()).isEqualTo(sameUnitShipment);
+            assertThat(shipment.getQuantity()).isEqualByComparingTo("10");
+            assertThat(shipment.getUnit()).isEqualTo("盒");
+        });
+        assertThat(linkTargets(created.getId(), "SALES_DELIVERY")).containsExactly(sameUnitShipment);
+        assertThat(stockStatus(f.first())).isEqualTo("DEFECTIVE");
+        if (secondLot) {
+            assertThat(stockStatus(f.second())).isEqualTo("DEFECTIVE");
+            assertThat(linkTargets(created.getId(), "FINISHED_GOODS_BATCH")).containsExactlyInAnyOrder(f.first(), f.second());
+        } else {
+            assertThat(linkTargets(created.getId(), "FINISHED_GOODS_BATCH")).isEmpty();
+        }
+        assertThat(recall.get(FACTORY, created.getId()).getShipments()).singleElement()
+                .extracting(FactoryRecallDTO.ShipmentView::getShipmentId).isEqualTo(sameUnitShipment);
+    }
+
+    /** 唯一的出货单是不满足简单情形的按箱出货: 和放开前一样 409 拦住, 不建召回事件, 不动库存。 */
+    @Test
+    void onlyNonSimplePackagedShipmentStillCannotOpenRecallOrFreezeStock() {
+        String prefix = "QA-B344-ONLY-NONSIMPLE";
+        var f = packagedShipment(prefix, new BigDecimal("5"));
+        tx(() -> {
+            em.find(SalesOrder.class, "ORDER-" + prefix).setDiscountAmount(BigDecimal.ONE);
+            return null;
+        });
+        var error = assertThrows(BusinessException.class, () -> recall.create(FACTORY, f.batchId(), prefix, 7L));
+        assertThat(error.getCode()).isEqualTo(409);
+        assertThat(error.getErrorCode()).isEqualTo("RECALL_PACKAGED_SHIPMENT_UNSUPPORTED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM recall_events WHERE trigger_reason = ?",
+                Long.class, prefix)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM business_links WHERE owner_type = 'RECALL_EVENT' AND target_id IN (?, ?, ?)",
+                Long.class, f.batchId().toString(), f.first(), f.delivery())).isZero();
+        assertThat(stockStatus(f.first())).isEqualTo("AVAILABLE");
+        var preview = recall.preview(FACTORY, f.batchId());
+        assertThat(preview.getOperationBlockedReason()).isNotBlank();
+        assertThat(preview.getShipments()).isNullOrEmpty();
+    }
+
     private void assertPackagingBlocked(Fixture f, String message, String hint) {
         try (var ignored = RequestLocaleContext.bind("zh-CN")) {
             var error = assertThrows(BusinessException.class, () -> recall.create(FACTORY, f.batchId(), "B344", 7L));
