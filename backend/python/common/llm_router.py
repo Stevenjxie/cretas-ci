@@ -60,6 +60,7 @@ import logging
 import os
 import tempfile
 import time
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
@@ -242,7 +243,8 @@ _REGISTRY_AUDIT_DATE = datetime.date(2026, 11, 25)  # 11-25 复审(B467): A、C 
 #: ⇒ 推日期必须同时换上新一轮的逐条读数, 「只推日期过闸」在结构上做不到不留痕。
 _REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 11, 25)
 _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
-    ("aliyun_a_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 385/435 ms",
+    ("aliyun_a_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 385/435 ms; "
+        "2026-12-11 47 CHAT: 403 (270 ms), probe stopped after one request",
     ("aliyun_c_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 409/538 ms",
     ("aliyun_b_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 504/559 ms",
     # ── 2026-11-12 新增(付费, owner 授权), 本机评测密钥 + 合成内容, 走生产管线
@@ -329,6 +331,11 @@ _VISION_VERIFIED: Dict[Tuple[str, str], str] = {
         "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 前两张图 4/4 次 HTTP 200, 字段全对; 只登记, 不进缺省链(12-13 到期)。",
     ("aliyun_c_vl", "deepseek-v4.1-flash"):
         "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 8/8 次 HTTP 200, 40/40 字段全对, 0.7–1.6s; 只登记, 不进缺省链(12-13 到期)。",
+    # ── 2026-12-11 (VL-FREE-1211): A、C 的 kimi 额度用完, 识图槽整链失败。生产在用型号, 每个组合只探 1 次 ──
+    ("aliyun_c_vl", "qwen4-35b-a3b"):
+        "2026-12-11 47 直调合成送货单图(3 行英文数字, 420x150 PNG) 1/1 次 HTTP 200, 三行逐字全对, image_tokens=67, 0.95s。只验过读字。",
+    ("aliyun_b_vl", "qwen4-35b-a3b"):
+        "2026-12-11 47 直调合成送货单图(3 行英文数字, 420x150 PNG) 1/1 次 HTTP 200, 三行逐字全对, image_tokens=67, 0.80s。只验过读字。",
 }
 
 # ── 读概率能力登记表 (2026-10-02, SLOT.DECISION) ──────────────────────────
@@ -412,12 +419,16 @@ DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date
     },
 }
 
-# Action-only free-quota pairs; never enter a general slot chain.
-_ACTION_ONLY_PAIRS = {
+# Free-quota grants shared by action logprobs and the CHAT/EXTRACTION text fallback.
+_QWEN4_35B_PAIRS = {
     ("aliyun_a_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
     ("aliyun_c_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
     ("aliyun_b_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
 }
+# A returned 403 on both 12-11 text probes. Its action-logprob grant is separate.
+_QWEN4_35B_TEXT_PAIRS = [pair for pair in _QWEN4_35B_PAIRS if pair[0] != "aliyun_a_vl"]
+# 12-11 (VL-FREE-1211): 识图槽的回落只收带图实测过的组合(见 `_VISION_VERIFIED`), 顺序同文本回落: C → B。
+_QWEN4_35B_VISION_PAIRS = [pair for pair in _QWEN4_35B_TEXT_PAIRS if pair in _VISION_VERIFIED]
 
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
 #   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
@@ -501,7 +512,7 @@ def decision_choice_available() -> bool:
 #   REVIEW / REASONING 同属长篇解读档, 跟随 INSIGHTS; DECISION 粗选 top3 4/8、交际目的 6/8
 #   (阿里云 8/8、8/8), 且 mini 代理丢弃 logprobs ⇒ 不进 DECISION; VL / WAREHOUSE_VL 本地没有看图模型。
 _LOCAL_FIRST_SLOTS: frozenset = frozenset()  # 在 SLOT 定义之后填, 见下方 _LOCAL_FIRST_SLOT_NAMES
-# 2026-12-01 Steve 定: 三个槽保持本地优先; B 白名单与本地其余档作为 8B 之后的降级(见 _Q1_LOCAL_LADDER; 14B Aurora 隔离、27B 可选且仅抽参、4B 跳过)。
+# 2026-12-01 Steve 定: 三个槽保持本地优先；27B 可选进 CHAT/EXTRACTION/INSIGHTS，14B Aurora 隔离、4B 跳过。
 _LOCAL_FIRST_SLOT_NAMES: Tuple[str, ...] = ("simple_text", "chart", "mapper")
 _LOCAL_PAIR: Tuple[str, str] = ("local_canada", "qwen3:8b")
 _LOCAL_27B_MODEL = (os.getenv("LLM_LOCAL_27B_MODEL") or "").strip()
@@ -547,10 +558,26 @@ _ALIYUN_FREE_QUOTA = {
 }
 
 
+# 12-11 FREE-CHAIN-1211-r2 (PHASE 1b): INSIGHTS / REVIEW 与 CHAT / EXTRACTION 共用同一份 35B 授权。
+# 不进的槽: CHART / MAPPER 的严格 JSON 档(json_object + temperature 0 + seed)没有在 35B 上测过;
+# SIMPLE_TEXT / CHART / MAPPER 是本地优先(8B 在链头, 实测胜任); DECISION / 识图槽另有登记表。
+_QWEN4_TEXT_FALLBACK_SLOTS: frozenset = frozenset({"chat", "extraction", "insights", "review"})
+
+
+def _is_qwen4_text_fallback(slot_name: Optional[str], pair: Tuple[str, str]) -> bool:
+    if slot_name == "vl":
+        # 只读过字(送货单 / 扫描件); 仓库识图要认货架和区域, 没测过, 不进 warehouse_vl。
+        return pair in _QWEN4_35B_VISION_PAIRS
+    return slot_name in _QWEN4_TEXT_FALLBACK_SLOTS and pair in _QWEN4_35B_TEXT_PAIRS
+
+
 def _validate_free_quota_chain(source: str, pairs: List[Tuple[str, str]]) -> None:
     for position, pair in enumerate(pairs, 1):
         account, model = pair
-        if account.startswith("aliyun") and (pair not in _ALIYUN_FREE_QUOTA or is_paid_denied(model)):
+        if not account.startswith("aliyun"):
+            continue
+        registered = pair in _ALIYUN_FREE_QUOTA or _is_qwen4_text_fallback(source, pair)
+        if not registered or is_paid_denied(model):
             raise ValueError(f"{source}: Aliyun entry {position} is outside the free-quota allowlist")
 
 
@@ -813,7 +840,7 @@ _MINIMAL_SAFE_SET: frozenset = frozenset({
 def _expiry_of(account: str, model: str) -> datetime.date:
     """Sort key: the (account, model)'s free-grant expiry; _FAR_FUTURE if unknown/None
     (tencent/zhipu). Used to order chains soonest-expiry-first WITHIN a quality tier."""
-    exp = _SAFE_MODELS.get((account, model), _FAR_FUTURE)
+    exp = _SAFE_MODELS.get((account, model), _QWEN4_35B_PAIRS.get((account, model), _FAR_FUTURE))
     return exp if exp is not None else _FAR_FUTURE
 
 
@@ -1029,7 +1056,8 @@ def _registry_stale(today: Optional[datetime.date] = None) -> bool:
 
 
 def _refuse_reason(account: str, model: str,
-                   today: Optional[datetime.date] = None, *, workspace: bool = False) -> Optional[str]:
+                   today: Optional[datetime.date] = None, *, workspace: bool = False,
+                   fallback_slot: Optional[str] = None) -> Optional[str]:
     """SINGLE billing-safety gate — called from BOTH call_chain and call_chain_stream
     (streaming historically lacked the expiry gate — this unifies them). Returns a
     reason string to REFUSE (skip to next chain entry), or None to allow.
@@ -1042,16 +1070,20 @@ def _refuse_reason(account: str, model: str,
         if (account, model) != _AURORA_CHART_PAIR:
             return "not_allowlisted"
         return "provider_disabled" if account in _DISABLED_ACCOUNTS else None
+    pair = (account, model)
+    text_fallback = _is_qwen4_text_fallback(fallback_slot, pair)
     if account.startswith("aliyun"):
         if account in _DISABLED_ACCOUNTS:
             return "provider_disabled"
         if is_paid_denied(model):
             return "paid_denylist"
         policy = DECISION_ALIYUN_ALLOWLIST.get(account, {}).get(model)
-        if (policy is None and (account, model) in _ACTION_ONLY_PAIRS
-                and _ACTION_LOGPROB_CONTEXT.get()
-                and (account not in _B_ACCOUNT_NAMES or os.getenv("LLM_ACTION_POOL_B_QWEN4", "0") == "1")):
-            policy = ("compatible", _ACTION_ONLY_PAIRS[(account, model)])
+        if policy is None and pair in _QWEN4_35B_PAIRS:
+            action_allowed = _ACTION_LOGPROB_CONTEXT.get() and (
+                account not in _B_ACCOUNT_NAMES or os.getenv("LLM_ACTION_POOL_B_QWEN4", "0") == "1"
+            )
+            if text_fallback or action_allowed:
+                policy = ("compatible", _QWEN4_35B_PAIRS[pair])
         if policy is None:
             return "not_allowlisted"
         if policy[0] == "workspace":
@@ -1059,18 +1091,25 @@ def _refuse_reason(account: str, model: str,
         if workspace:
             return "not_workspace"
     today = today or _today()
-    if _registry_stale(today) and (account, model) not in _MINIMAL_SAFE_SET:
+    # Scoped text grants are explicitly registered through their own expiration date.
+    if _registry_stale(today) and pair not in _MINIMAL_SAFE_SET and not text_fallback:
         return "registry_stale"          # fail SAFE: only minimal set until re-audit
-    if (account, model) not in _SAFE_MODELS and not (account.startswith("aliyun") and policy is not None and (account, model) in _ACTION_ONLY_PAIRS):
+    if pair not in _SAFE_MODELS and pair not in _QWEN4_35B_PAIRS:
         return "not_allowlisted"         # not a confirmed-ON model on this account
     if account in _DISABLED_ACCOUNTS:
         return "provider_disabled"       # 停用账号(见 `_DISABLED_ACCOUNTS`), 不发请求
     if is_paid_denied(model):
         return "paid_denylist"           # final veto: 禁用型号(含前缀): qwen-max 系列 / qwen3.8-flash / qwen3.7-flash
-    exp = _SAFE_MODELS.get((account, model), _ACTION_ONLY_PAIRS.get((account, model)))
+    exp = _SAFE_MODELS.get(pair, _QWEN4_35B_PAIRS.get(pair))
     if exp is not None and today >= exp:
         return "expired"                 # free grant lapsed → may bill → hard-drop
     return None
+
+
+def _slot_refuse_reason(slot: "SLOT", account: str, model: str, *args: datetime.date) -> Optional[str]:
+    if (account, model) in _QWEN4_35B_PAIRS:
+        return _refuse_reason(account, model, *args, fallback_slot=slot.value)
+    return _refuse_reason(account, model, *args)
 
 
 class DirectCallRefused(RuntimeError):
@@ -1251,7 +1290,7 @@ def slot_has_usable_provider(slot: "SLOT") -> bool:
         if not api_key:
             continue
         configured += 1
-        if _refuse_reason(account, model, today) is not None:
+        if _slot_refuse_reason(slot, account, model, today) is not None:
             continue
         if _cb_is_open_readonly(f"{account}/{model}"):
             continue
@@ -1785,14 +1824,14 @@ _Q1_B_FALLBACK_ORDER = [
 ]
 
 # 本地四档(档位, 路由 pair, 位置/跳过原因)。都跑在两台 Mac mini 的 ollama 上(不是 GPU 机器), 2026-12-01 只读实测:
-#   27B  Canada mini 16K 变体按 LLM_LOCAL_27B_MODEL 可选启用，只进抽参链。
+#   27B  Canada mini 16K 变体按 LLM_LOCAL_27B_MODEL 可选启用，进对话和抽参链。
 #   14B  Aurora mini aurora_chart/qwen3:14b 网关(单次 1.8s)。⛔ 不进任何槽链(Steve 12-01 定: 本地降级链不用 Aurora; 守卫 test_llm_router_aurora_chart 同) ⇒ pair=None 跳过。
 #   8B   Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道, 常驻加载, 单次 0.27s。
 #   4B   两台 mini 的 ollama 里都没有 4B ⇒ 未部署, 跳过。
 # 「可用」不写死, 每次调用时按推理服务信号判: provider 配置缺失(服务地址/token 没配) → empty_api_key 跳过;
 # 网关 429 / 本地并发满 → local_busy 跳过(Aurora 白天还给 F006 用); 连不上 / 超时 / 空输出 → 记错换下一档。
 _Q1_LOCAL_LADDER: List[Tuple[str, Optional[Tuple[str, str]], str]] = [
-    ("27b", _LOCAL_27B_PAIR, "Canada mini 16K 变体，仅抽参；未设置 LLM_LOCAL_27B_MODEL 时跳过"),
+    ("27b", _LOCAL_27B_PAIR, "Canada mini 16K 变体，对话及抽参；未设置 LLM_LOCAL_27B_MODEL 时跳过"),
     ("14b", None, "Aurora 隔离(Steve 12-01 定: 本地降级链不用 Aurora; Aurora 白天给 F006 老板问题和黑湖复核用): 跳过"),
     ("8b", _LOCAL_PAIR, "Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道"),
     ("4b", None, "两台 mini 均无 4B: 未部署, 跳过"),
@@ -1800,7 +1839,7 @@ _Q1_LOCAL_LADDER: List[Tuple[str, Optional[Tuple[str, str]], str]] = [
 _Q1_LOCAL_LADDER_PAIRS: List[Tuple[str, str]] = [pair for _, pair, _ in _Q1_LOCAL_LADDER if pair is not None]
 # 8B 已在 `_TEXT_TAIL` 绝对置底; 14B 因 Aurora 隔离不进链, 故这里目前为空(保留机制, 将来 14B 放行时只改上表)。
 _Q1_LOCAL_EXTRA = [pair for pair in _Q1_LOCAL_LADDER_PAIRS if pair not in (_LOCAL_PAIR, _LOCAL_27B_PAIR)]
-_Q1_EXTRACTION_LOCAL = ([_LOCAL_27B_PAIR] if _LOCAL_27B_PAIR and _LOCAL_27B_PAIR != _LOCAL_PAIR else []) + _Q1_LOCAL_EXTRA
+_Q1_LOCAL_27B = [_LOCAL_27B_PAIR] if _LOCAL_27B_PAIR and _LOCAL_27B_PAIR != _LOCAL_PAIR else []
 
 
 def local_tier_status() -> List[Dict[str, object]]:
@@ -1819,8 +1858,10 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # AI-REPORT-MODEL-UNAVAIL-1202: 经营报告走这个槽。12-01 起 C qwen3.8-max-0902 到期(到期闸建链时剔掉)、
     # A/C 其余型号 403, 链里只剩 A/C kimi(temperature=0.4 又被 kimi 400) + 本地 8B(超时)
     # ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
-    SLOT.CHAT: _CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _FAST_TEXT_POOL,
-    SLOT.EXTRACTION: _EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _Q1_EXTRACTION_LOCAL + _FAST_TEXT_POOL,
+    SLOT.CHAT: (_CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
+                + _Q1_LOCAL_27B + _FAST_TEXT_POOL),
+    SLOT.EXTRACTION: (_EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
+                      + _Q1_LOCAL_27B + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL),
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
     SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
@@ -1844,8 +1885,12 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
     # INSIGHTS / REVIEW — 共用质量档池, 见上方 _QUALITY_TIER_POOL 定义。
     # 2026-12-01 与 Q1 四槽同口径: B 白名单(_Q1_B_FALLBACK_ORDER)在前 → A/C kimi → 本地 8B。
-    SLOT.INSIGHTS: _Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
-    SLOT.REVIEW: _Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
+    # 12-11 (PHASE 1b): 上面的云端全部额度用完时，上传表问数的规划落到 8B，产出的计划多数不合法。
+    # 云端之后接 C、B 的 35B；INSIGHTS 另在 8B 之前接 27B。REVIEW 是离线批量评审，不占 27B。
+    SLOT.INSIGHTS: (_Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QWEN4_35B_TEXT_PAIRS + _Q1_LOCAL_27B
+                    + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL),
+    SLOT.REVIEW: (_Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QWEN4_35B_TEXT_PAIRS
+                  + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL),
     # REASONING — 允许慢, profile 为 {} (不设 enable_thinking)。
     # aliyun 今天仅存的 4 类模型里有 3 类是 _THINKING_ONLY, 它们只能落在这里。
     SLOT.REASONING: [
@@ -1883,7 +1928,9 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # 2026-11-25 (B467): 换成 A、C 免费额度模型, 型号和顺序见 `_VL_DEFAULT_CHAIN`。免费额度按账号算, 换账号就是换一份额度。
     # 顺序与模型都由 env 决定(`LLM_VL_CHAIN`), 但只能在
     # `_VISION_VERIFIED` 登记过的组合里挑 —— 见 `_vl_pool()` 上方的说明。
-    SLOT.VL: _vl_pool(),
+    # 12-11 (VL-FREE-1211): kimi 之后接 C、B 的 qwen4-35b-a3b(免费额度到 2027-03-05)。它们不走 `LLM_VL_CHAIN`:
+    # 环境变量仍然点不进白名单以外的组合。
+    SLOT.VL: _vl_pool() + _QWEN4_35B_VISION_PAIRS,
     # 仓库识图: 保留已验过的视觉候选, 由 c2 免费额度白名单约束。
     SLOT.WAREHOUSE_VL: [
         # 2026-11-12: Sonnet 5.5 排头(仓库图要认货架 / 区域, 历史上弱模型在真实链路漏过货架),
@@ -1932,7 +1979,7 @@ _FREE_QUOTA_ACCOUNTS = frozenset(account for account, _ in _ALIYUN_FREE_QUOTA)
 def _action_logprob_chain() -> List[Tuple[str, str]]:
     # B qwen4 免费额度；路由不发 free-tier-only 标志，是否超额扣费取决于控制台「免费额度用完即停」，Steve 确认前默认关。
     enabled = os.getenv("LLM_ACTION_POOL_B_QWEN4", "0") == "1"
-    pool = [p for p in _LOGPROB_ORDER if p in _ACTION_ONLY_PAIRS
+    pool = [p for p in _LOGPROB_ORDER if p in _QWEN4_35B_PAIRS
             and (p[0] not in _B_ACCOUNT_NAMES or enabled)]
     logger.info("ACTION_LOGPROB_POOL pairs=%s", pool)
     return pool
@@ -1944,7 +1991,10 @@ def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
     entries = list(_SLOT_POOLS[slot])
     if slot not in _NO_TEXT_TAIL_SLOTS:
         entries += _TEXT_TAIL
-    entries = [p for p in entries if p[0] not in _DISABLED_ACCOUNTS and p not in _ACTION_ONLY_PAIRS]
+    entries = [
+        p for p in entries if p[0] not in _DISABLED_ACCOUNTS
+        and (p not in _QWEN4_35B_PAIRS or _is_qwen4_text_fallback(slot.value, p))
+    ]
     paid = [p for p in entries if p[0] in _PAID_ACCOUNTS]
     base = [p for p in entries if p[0] not in _PAID_ACCOUNTS]
     # 2026-11-25 (B467): 免费额度模型按池里写的顺序排在前面, 不按到期日重排 —— 同一型号先 A 后 C,
@@ -2582,7 +2632,21 @@ _LOCAL_ACCOUNT = "local_canada"
 _LOCAL_MAX_INFLIGHT = max(1, int((os.getenv("LLM_LOCAL_MAX_INFLIGHT") or "1").strip() or 1))
 _LOCAL_ATTEMPT_TIMEOUT_S = float((os.getenv("LLM_LOCAL_ATTEMPT_TIMEOUT_S") or "8").strip() or 8)
 _LOCAL_27B_MAX_ELAPSED_S = float((os.getenv("LLM_LOCAL_27B_MAX_ELAPSED_S") or "12").strip() or 12)
+_LOCAL_27B_ATTEMPT_TIMEOUT_S = 4.0
+_CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
+
+
+def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
+    if slot is SLOT.INSIGHTS:
+        # Not interactive: callers allow 30-60s per hop. Same cap as the 8B hop, no late skip.
+        return _LOCAL_ATTEMPT_TIMEOUT_S
+    if chain_elapsed > _LOCAL_27B_MAX_ELAPSED_S:
+        return 0.0
+    if slot is SLOT.CHAT:
+        # Give 27B at most the portion of the first five seconds still available.
+        return max(0.0, min(_LOCAL_27B_ATTEMPT_TIMEOUT_S, _CHAT_27B_WINDOW_S - chain_elapsed))
+    return _LOCAL_27B_ATTEMPT_TIMEOUT_S
 
 
 def _local_try_acquire(pair: Tuple[str, str]) -> bool:
@@ -2795,6 +2859,7 @@ async def _post_while_f006_idle(client, url, *, headers, payload, timeout):
 
 
 def _has_callable_fallback(
+    slot: SLOT,
     slot_chain: List[Tuple[str, str]],
     start_index: int,
 ) -> bool:
@@ -2802,7 +2867,7 @@ def _has_callable_fallback(
     for account, model in slot_chain[start_index:]:
         if (
             model
-            and _refuse_reason(account, model) is None
+            and _slot_refuse_reason(slot, account, model) is None
             and not _cb_should_skip(f"{account}/{model}")
             and not _quota_should_skip(f"{account}/{model}")
             and bool(_provider_config(account)[1])
@@ -3144,13 +3209,13 @@ async def _call_chain_attempts(
             # Action is restricted to Steve's three approved backup pairs.
             # The registry and expiry gates still run for every call.
         else:
-            slot_chain = [p for p in slot_chain if p not in _ACTION_ONLY_PAIRS]
+            slot_chain = [p for p in slot_chain if p not in _QWEN4_35B_PAIRS]
         # The combo fallback can only read probabilities from verified free-quota pairs.
         # Apply this after the level override so a DB pool cannot widen the scope.
         slot_chain = [
             pair for pair in slot_chain
-            if pair[0] in _FREE_QUOTA_ACCOUNTS and (pair[0] not in _B_ACCOUNT_NAMES or (_ACTION_LOGPROB_CONTEXT.get() and pair in _ACTION_ONLY_PAIRS)) and pair in _LOGPROB_VERIFIED
-            and (_SAFE_MODELS.get(pair) is not None or (_ACTION_LOGPROB_CONTEXT.get() and pair in _ACTION_ONLY_PAIRS))
+            if pair[0] in _FREE_QUOTA_ACCOUNTS and (pair[0] not in _B_ACCOUNT_NAMES or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS)) and pair in _LOGPROB_VERIFIED
+            and (_SAFE_MODELS.get(pair) is not None or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS))
         ]
     if not slot_chain:
         # 没有任何通道可试 —— 明确失败, ⛔ 不返回空结构、不静默降级(见 _no_candidates_reason)。
@@ -3177,22 +3242,26 @@ async def _call_chain_attempts(
         busy_candidates = []
         local_called = False
         for candidate_index, (account, model) in enumerate(retry_chain):
-            remaining = deadline - time.monotonic() if deadline is not None else None
+            now = time.monotonic()
+            remaining = deadline - now if deadline is not None else None
             if remaining is not None and remaining <= 0:
                 errors.append("chain: total_timeout")
                 break
             if not model:
                 continue
-            if _LOCAL_27B_PAIR and (account, model) == _LOCAL_27B_PAIR and time.monotonic() - chain_started > _LOCAL_27B_MAX_ELAPSED_S:
-                logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
-                errors.append(f"{account}/{model}: skipped_27b_late")
-                continue
+            attempt_27b = None
+            if (account, model) == _LOCAL_27B_PAIR:
+                attempt_27b = _local_27b_attempt_budget(slot, now - chain_started)
+                if attempt_27b <= 0:
+                    logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
+                    errors.append(f"{account}/{model}: skipped_27b_late")
+                    continue
             # ⛔ Unified billing-safety gate (allowlist ∧ ¬denylist ∧ ¬expired ∧ ¬stale).
             # SAME helper in call_chain_stream so the two paths cannot drift. The router
             # cannot detect a paid 200, so refusing non-ON / expired models here IS the
             # billing guard.
             _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
-            _refuse = _refuse or _refuse_reason(account, model)
+            _refuse = _refuse or _slot_refuse_reason(slot, account, model)
             if _refuse:
                 logger.error(
                     f"[llm_router] slot={slot.value} refusing {account}/{model} "
@@ -3252,12 +3321,15 @@ async def _call_chain_attempts(
                     timeout,
                     remaining,
                     has_callable_fallback=_has_callable_fallback(
+                        slot,
                         retry_chain,
                         candidate_index + 1,
                     ),
                 )
                 if holds_local and not is_factory_chart_plan:
                     request_timeout = min(request_timeout, _LOCAL_ATTEMPT_TIMEOUT_S)
+                if attempt_27b is not None:
+                    request_timeout = min(request_timeout, attempt_27b)
                 is_aurora_chart = account == _AURORA_CHART_PAIR[0]
                 # Apr 28 2026 (post-review P1, then reviewer round 2 correction):
                 # API consistency only — bare `timeout=timeout` and
@@ -3339,7 +3411,7 @@ async def _call_chain_attempts(
                         continue
                     _cb_record_success(cb_key)
                     _quota_record_success(cb_key)
-                    if _ACTION_LOGPROB_CONTEXT.get() and (account, model) in _ACTION_ONLY_PAIRS:
+                    if _ACTION_LOGPROB_CONTEXT.get() and (account, model) in _QWEN4_35B_PAIRS:
                         usage = body_json.get("usage")
                         if (isinstance(usage, dict) and all(
                             type(usage.get(k)) is int and usage[k] >= 0
@@ -4026,6 +4098,7 @@ async def _call_chain_stream_attempts(
     # flags. AgentOrchestrator already sets this; chat path does not need it.
     payload.setdefault("stream_options", {"include_usage": True})
 
+    chain_started = time.monotonic()
     for account, model in slot_chain:
         # The dedicated chart gateway produces a complete JSON plan.
         if account == _AURORA_CHART_PAIR[0]:
@@ -4033,11 +4106,18 @@ async def _call_chain_stream_attempts(
             continue
         if not model:
             continue
+        attempt_27b = None
+        if (account, model) == _LOCAL_27B_PAIR:
+            attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started)
+            if attempt_27b <= 0:
+                logger.info("[llm_router_stream] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
+                errors.append(f"{account}/{model}: skipped_27b_late")
+                continue
         # ⛔ Unified billing-safety gate — SAME _refuse_reason as call_chain. This
         # path historically LACKED the expiry gate (billing-audit CRITICAL 3); now
         # unified via one helper so the two paths cannot drift.
         _refuse = (_configured_candidate_refusal(slot, account, model) if level_chain is not None else None)
-        _refuse = _refuse or _refuse_reason(account, model)
+        _refuse = _refuse or _slot_refuse_reason(slot, account, model)
         if _refuse:
             logger.error(
                 f"[llm_router_stream] slot={slot.value} refusing {account}/{model} "
@@ -4109,16 +4189,22 @@ async def _call_chain_stream_attempts(
         restorer: Optional[StreamRestorer] = None
         try:
             logger.debug(f"[llm_router_stream] slot={slot.value} try {account}/{model}")
-            async with client.stream(
-                "POST",
-                stream_url,
-                headers=headers,
-                json=stream_body,
-                timeout=httpx.Timeout(min(timeout, _LOCAL_ATTEMPT_TIMEOUT_S) if holds_local else timeout),
-            ) as resp:
+            request_timeout = min(timeout, _LOCAL_ATTEMPT_TIMEOUT_S) if holds_local else timeout
+            # Bound headers and first content together. After content begins, retain
+            # the existing per-read timeout and partial-result behavior.
+            first_content_deadline = None
+            if attempt_27b is not None:
+                first_content_deadline = asyncio.get_running_loop().time() + min(request_timeout, attempt_27b)
+            async with AsyncExitStack() as stream:
+                async with asyncio.timeout_at(first_content_deadline):
+                    resp = await stream.enter_async_context(client.stream(
+                        "POST", stream_url, headers=headers, json=stream_body,
+                        timeout=httpx.Timeout(request_timeout),
+                    ))
                 # Pre-stream error branch — fallback before content yielded
                 if resp.status_code >= 400:
-                    body_text = (await resp.aread()).decode("utf-8", errors="replace")
+                    async with asyncio.timeout_at(first_content_deadline):
+                        body_text = (await resp.aread()).decode("utf-8", errors="replace")
                     _cb_record_failure(cb_key)
                     fails = _CB_FAILURES.get(account, 0)
                     if _is_quota_exhausted(resp.status_code, body_text):
@@ -4145,7 +4231,15 @@ async def _call_chain_stream_attempts(
 
                 finish_reason = None
                 protocol_done = False
-                async for line in resp.aiter_lines():
+                lines = resp.aiter_lines()
+                while True:
+                    if first_content_deadline is None:
+                        line = await anext(lines, None)
+                    else:
+                        async with asyncio.timeout_at(first_content_deadline):
+                            line = await anext(lines, None)
+                    if line is None:
+                        break
                     line = line.strip()
                     if not line:
                         continue
@@ -4217,6 +4311,7 @@ async def _call_chain_stream_attempts(
                         delta = choices[0].get("delta") or {}
                         content = delta.get("content")
                         if content:
+                            first_content_deadline = None
                             if not first_delta_yielded:
                                 _note_served(account, model)
                             first_delta_yielded = True

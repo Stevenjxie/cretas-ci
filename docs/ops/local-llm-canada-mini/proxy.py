@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cretas local-LLM auth proxy (canada-mini). Loopback only, bearer-token, one model.
+"""Cretas local-LLM auth proxy (canada-mini). Loopback only, bearer-token.
 
   client (47, through the reverse tunnel) -> 127.0.0.1:11500 -> ollama 127.0.0.1:11434
 
@@ -9,7 +9,8 @@ Rollback: unset both environment variables and restart the launchd service; opti
 `ollama rm qwen3.8:27b-cretas16k` to remove the extra model.
 Every chat request gets reasoning_effort=none (qwen3 otherwise spends the budget on hidden
 thinking and returns empty content) and has cloud-only fields dropped. A background thread
-keeps the model resident (keep_alive=-1) and re-warms it if ollama restarted.
+keeps 8B and the configured Canada 27B resident (keep_alive=-1). A cold 27B returns
+503 immediately so the router can fall back to 8B while the background thread warms it.
 Token: ~/cretas-llm/token (0600). Nothing here ever prints the token.
 """
 import hmac
@@ -25,23 +26,55 @@ OLLAMA = ("127.0.0.1", 11434)
 MODEL = os.environ.get("CRETAS_LLM_MODEL", "qwen3:8b")
 EXTRA_MODELS = tuple(dict.fromkeys(m.strip() for m in os.environ.get("CRETAS_LLM_EXTRA_MODELS", "").split(",") if m.strip() and m.strip() != MODEL))
 EXTRA_KEEP_ALIVE = os.environ.get("CRETAS_LLM_EXTRA_KEEP_ALIVE", "30m")
+WARM_EXTRA_MODEL = "qwen3.8:27b-cretas16k"
 TOKEN = open(os.path.expanduser("~/cretas-llm/token"), encoding="utf-8").read().strip()
 MAX_BODY = 512 * 1024
 DROP = {"enable_thinking", "thinking_budget", "logprobs", "top_logprobs", "stream_options", "response_format_ext"}
 
 
+def _resident_models():
+    conn = http.client.HTTPConnection(*OLLAMA, timeout=0.5)
+    try:
+        conn.request("GET", "/api/ps")
+        response = conn.getresponse()
+        if response.status != 200:
+            raise OSError(f"ollama /api/ps returned {response.status}")
+        return {model["name"] for model in json.loads(response.read())["models"]}
+    finally:
+        conn.close()
+
+
+def _warm_model(model):
+    conn = http.client.HTTPConnection(*OLLAMA, timeout=180)
+    try:
+        body = json.dumps({"model": model, "prompt": "", "keep_alive": -1})
+        conn.request("POST", "/api/generate", body, {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        response.read()
+        if response.status != 200:
+            raise OSError(f"ollama warmup returned {response.status} for {model}")
+    finally:
+        conn.close()
+
+
 def _warm():
-    # Re-assert keep_alive=-1 every cycle: an unset request falls back to ollama's 5-minute
-    # default and would unload the model; an empty generate is a no-op once it is resident.
+    # Re-assert keep_alive each cycle. An empty generate is a no-op once resident.
     while True:
         try:
-            c = http.client.HTTPConnection(*OLLAMA, timeout=180)
-            body = json.dumps({"model": MODEL, "prompt": "", "keep_alive": -1})
-            c.request("POST", "/api/generate", body, {"Content-Type": "application/json"})
-            c.getresponse().read()
-            c.close()
-        except Exception:
-            pass
+            if WARM_EXTRA_MODEL not in EXTRA_MODELS:
+                _warm_model(MODEL)
+            else:
+                resident = _resident_models()
+                if resident <= {MODEL, WARM_EXTRA_MODEL}:
+                    _warm_model(MODEL)
+                    _warm_model(WARM_EXTRA_MODEL)
+                else:
+                    # Refresh resident models without loading a third runner.
+                    for model in (MODEL, WARM_EXTRA_MODEL):
+                        if model in resident:
+                            _warm_model(model)
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
+            print(f"ollama warmup: {type(exc).__name__}", flush=True)
         time.sleep(60)
 
 
@@ -84,9 +117,18 @@ class H(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(n))
         except Exception:
             return self._send(400, {"error": "bad_json"})
-        if req.get("model") not in (MODEL, *EXTRA_MODELS):
+        model = req.get("model")
+        if model not in (MODEL, *EXTRA_MODELS):
             return self._send(400, {"error": "model_not_served", "served": MODEL})
-        if req.get("model") in EXTRA_MODELS:
+        if model == WARM_EXTRA_MODEL:
+            try:
+                ready = model in _resident_models()
+            except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+                ready = False
+            if not ready:
+                return self._send(503, {"error": "model_warming"})
+            req["keep_alive"] = -1
+        elif model in EXTRA_MODELS:
             req.setdefault("keep_alive", EXTRA_KEEP_ALIVE)
         for k in DROP:
             req.pop(k, None)
@@ -102,7 +144,7 @@ class H(BaseHTTPRequestHandler):
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 while True:
-                    chunk = r.read(1024)
+                    chunk = r.read1(1024) if model == WARM_EXTRA_MODEL else r.read(1024)
                     if not chunk:
                         break
                     self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
