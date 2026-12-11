@@ -55,6 +55,21 @@ CROSS JOIN LATERAL (VALUES ('intent', c.activated), ('vector', c.vector_added)) 
 WHERE change.occurred
 ORDER BY c.intent_code, change.kind, c.event_id DESC
 """
+# Natural keys (the tables' UNIQUE constraints) used to compare row sets, plus the stage-side
+# queries that mirror the READBACK scope so counts and key sets describe the same rows.
+ROW_KEYS = {
+    "examples": ("intent_code", "example_text"),
+    "phrases": ("factory_id", "business_type", "normalized_text"),
+    "lexicon": ("factory_id", "entity_type", "alias"),
+}
+ROW_KEY_QUERIES = {
+    "examples": "SELECT intent_code, example_text FROM ai_intent_examples",
+    "phrases": "SELECT factory_id, business_type, normalized_text FROM ai_intent_phrase_registry "
+               "WHERE status = 'APPROVED' AND factory_id IN ('', 'GLOBAL')",
+    "lexicon": "SELECT factory_id, entity_type, alias FROM ai_entity_lexicon WHERE factory_id IN ('', 'GLOBAL')",
+}
+ROW_CHANGES = "SELECT kind, key, statement FROM stage_catalog_audit.row_changes"
+ROW_LIST_LIMIT = 50
 APPLIED_SQL = "SELECT DISTINCT version, script FROM public.flyway_schema_history WHERE success AND type = 'SQL'"
 
 
@@ -144,7 +159,7 @@ def flyway_version(version):
     return tuple(parts)
 
 
-def migration_sources(changes, applied, production_version, migration_dir):
+def newer_migrations(applied, production_version, migration_dir):
     migrations = []
     for row in applied:
         version, script = row["version"], row["script"]
@@ -155,23 +170,70 @@ def migration_sources(changes, applied, production_version, migration_dir):
                 and flyway_version(version) > flyway_version(production_version)
                 and (migration_dir / script).is_file()):
             migrations.append((version, script, (migration_dir / script).read_text(encoding="utf-8-sig")))
+    return migrations
+
+
+def statement_source(statement, migrations):
+    # PostgreSQL sees the statement Flyway actually executes. Match the
+    # whole statement against a single applied file, even when Flyway
+    # records history through a separate PostgreSQL connection.
+    statement = statement.replace("\r\n", "\n").strip().removesuffix(";").rstrip()
+    if not statement:
+        return None
+    statement_pattern = re.compile(r"(?m)^[ \t]*" + re.escape(statement) + r"\s*;")
+    matches = [(version, script) for version, script, sql in migrations if statement_pattern.search(sql)]
+    if len(matches) == 1:
+        version, script = matches[0]
+        return {"version": version, "file": script}
+    return None
+
+
+def migration_sources(changes, applied, production_version, migration_dir):
+    migrations = newer_migrations(applied, production_version, migration_dir)
     sources = {}
     for row in changes:
-        # PostgreSQL sees the statement Flyway actually executes. Match the
-        # whole statement against a single applied file, even when Flyway
-        # records history through a separate PostgreSQL connection.
-        statement = row["statement"].replace("\r\n", "\n").strip().removesuffix(";").rstrip()
-        if not statement:
-            continue
-        statement_pattern = re.compile(r"(?m)^[ \t]*" + re.escape(statement) + r"\s*;")
-        matches = [(version, script) for version, script, sql in migrations if statement_pattern.search(sql)]
-        if len(matches) == 1:
-            version, script = matches[0]
-            sources[row["intent_code"], row["kind"]] = {"version": version, "file": script}
+        source = statement_source(row["statement"], migrations)
+        if source:
+            sources[row["intent_code"], row["kind"]] = source
     return sources
 
 
-def compare_catalog(data, summary, stage_by_code, canonical_codes, sources):
+def row_sources(changes, applied, production_version, migration_dir):
+    """Map (table kind, key tuple) of audited stage inserts to the newer migration file that ran them."""
+    migrations = newer_migrations(applied, production_version, migration_dir)
+    cache, sources = {}, {}
+    for row in changes:
+        if row["statement"] not in cache:
+            cache[row["statement"]] = statement_source(row["statement"], migrations)
+        if cache[row["statement"]]:
+            sources[row["kind"], tuple(row["key"])] = cache[row["statement"]]
+    return sources
+
+
+def compare_rows(data, stage_keys, sources, summary):
+    """Compare examples/phrases/lexicon by natural key; returns (ok, count of migration-proven extras)."""
+    ok, added_counts, files = True, {}, {}
+    for kind, fields in ROW_KEYS.items():
+        snapshot = {tuple(row[field] for field in fields) for row in data[kind]}
+        stage = set(stage_keys[kind])
+        extra = stage - snapshot
+        proven = {key for key in extra if (kind, key) in sources}
+        unproven, missing = extra - proven, snapshot - stage
+        added_counts[kind] = len(proven)
+        files[kind] = sorted({sources[kind, key]["file"] for key in proven})
+        label = kind.capitalize()
+        summary[f"missingSnapshot{label}"] = [list(key) for key in sorted(missing, key=repr)[:ROW_LIST_LIMIT]]
+        summary[f"unprovenStageOnly{label}"] = [list(key) for key in sorted(unproven, key=repr)[:ROW_LIST_LIMIT]]
+        summary[f"missingSnapshot{label}Count"] = len(missing)
+        summary[f"stageOnly{label}Count"] = len(extra)
+        summary[f"unprovenStageOnly{label}Count"] = len(unproven)
+        ok = ok and not missing and not unproven
+    summary["rowAdditionsFromMigrations"] = {
+        kind: {"count": added_counts[kind], "files": files[kind]} for kind in ROW_KEYS}
+    return ok, added_counts
+
+
+def compare_catalog(data, summary, stage_by_code, canonical_codes, sources, stage_keys=None, row_changes=None):
     production_codes = {row["intent_code"] for row in data["intents"]}
     stage_codes = stage_by_code.keys()
     added = stage_codes - production_codes
@@ -184,6 +246,11 @@ def compare_catalog(data, summary, stage_by_code, canonical_codes, sources):
     expected = dict(summary["production"])
     expected["active"] += len(new_intents)
     expected["descriptionVectors"] += len(new_vectors)
+    rows_ok = True
+    if stage_keys is not None:
+        rows_ok, added_rows = compare_rows(data, stage_keys, row_changes or {}, summary)
+        for kind, count in added_rows.items():
+            expected["approvedPhrases" if kind == "phrases" else kind] += count
     mismatches = [key for key, count in expected.items() if summary["stage"][key] != count]
     summary.update(
         repositoryActive=len(canonical_codes),
@@ -198,7 +265,7 @@ def compare_catalog(data, summary, stage_by_code, canonical_codes, sources):
         lostProductionDescriptionVectors=sorted(lost_vectors),
         countMismatches=mismatches,
     )
-    return not any(summary[key] for key in (
+    return rows_ok and not any(summary[key] for key in (
         "missingRepositoryIntents", "unexpectedRepositoryIntents", "productionOnlyIntents",
         "unprovenStageOnlyIntents", "unprovenVectorAdditions", "lostProductionDescriptionVectors",
         "countMismatches",
@@ -236,15 +303,20 @@ async def apply(data, summary, phase, canonical):
                 "SELECT intent_code, embedding IS NOT NULL AS has_vector FROM ai_intent_configs "
                 "WHERE factory_id IS NULL AND is_active AND deleted_at IS NULL")}
             migration_dir = canonical.parent.parent / "db" / "flyway"
-            sources = migration_sources(
-                await connection.fetch(MIGRATION_CHANGES), await connection.fetch(APPLIED_SQL),
-                data["flyway"], migration_dir,
-            )
+            applied = await connection.fetch(APPLIED_SQL)
+            sources = migration_sources(await connection.fetch(MIGRATION_CHANGES), applied, data["flyway"], migration_dir)
+            stage_keys = {kind: [tuple(row) for row in await connection.fetch(query)]
+                          for kind, query in ROW_KEY_QUERIES.items()}
+            row_changes = row_sources(await connection.fetch(ROW_CHANGES), applied, data["flyway"], migration_dir)
             summary["repositoryCatalogSha256"] = hashlib.sha256(canonical_raw).hexdigest()
-            ready = compare_catalog(data, summary, stage_by_code, canonical_codes, sources)
+            ready = compare_catalog(
+                data, summary, stage_by_code, canonical_codes, sources, stage_keys, row_changes)
             summary["status"] = "ready" if ready else "missing"
             await connection.execute(
                 "DROP TRIGGER stage_catalog_migration_audit ON public.ai_intent_configs; "
+                "DROP TRIGGER stage_catalog_row_audit ON public.ai_intent_examples; "
+                "DROP TRIGGER stage_catalog_row_audit ON public.ai_intent_phrase_registry; "
+                "DROP TRIGGER stage_catalog_row_audit ON public.ai_entity_lexicon; "
                 "DROP SCHEMA stage_catalog_audit CASCADE"
             )
             return summary
