@@ -234,3 +234,5 @@ WarehouseInventoryLedgerPostgresContractTest
 UserPreferredLanguageMigrationPostgresContractTest
 # LSMDEMO-SNAPREGEN-CODE-1211: regenerate CLOSED-period inventory snapshots (soft-delete + insert, tenant/period untouched).
 InventoryLedgerSnapshotRegeneratePostgresContractTest
+# B520: standard overhead denominator (factory / month / unit / soft delete) and numerator filters on real PostgreSQL.
+StandardOverheadAllocationPostgresContractTest
