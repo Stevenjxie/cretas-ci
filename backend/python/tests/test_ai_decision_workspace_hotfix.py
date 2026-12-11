@@ -539,7 +539,7 @@ def test_action_pool_switch_default_and_on(monkeypatch, caplog):
     assert "ACTION_LOGPROB_POOL" in caplog.text
     for slot in llm_router.SLOT:
         if slot not in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
-                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER):
+                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER, llm_router.SLOT.DECISION):
             assert not set(expected).intersection(llm_router._build_chain(slot)), slot
         else:
             # 文本回落只用 C、B, 顺序 C → B; A 的 35B(12-11 两次 403)不进任何文本链
@@ -550,7 +550,11 @@ def test_action_only_excluded_from_injected_decision_pool(monkeypatch):
     pairs = list(llm_router._QWEN4_35B_PAIRS)
     monkeypatch.setitem(llm_router._SLOT_POOLS, llm_router.SLOT.DECISION,
                         list(llm_router._SLOT_POOLS[llm_router.SLOT.DECISION]) + pairs)
-    assert all(pair not in llm_router._build_chain(llm_router.SLOT.DECISION) for pair in pairs)
+    chain = llm_router._build_chain(llm_router.SLOT.DECISION)
+    # 12-11 (DECISION-JSON-FREE-1211): C、B 现在是短 JSON 的免费尾巴(链末, 且只出现一次); A 的 35B 仍只属动作池, 不进
+    assert ("aliyun_a_vl", "qwen4-35b-a3b") not in chain
+    assert chain[-2:] == [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")] or         chain[-3:-1] == [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")]
+    assert chain.count(("aliyun_c_vl", "qwen4-35b-a3b")) == 1 and chain.count(("aliyun_b_vl", "qwen4-35b-a3b")) == 1
 
 
 @pytest.mark.parametrize('switch', ['0', '1'])

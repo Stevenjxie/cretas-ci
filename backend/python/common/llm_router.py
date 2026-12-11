@@ -462,7 +462,11 @@ def _in_decision_allowlist(pair: Tuple[str, str]) -> bool:
 def _decision_pool() -> List[Tuple[str, str]]:
     """DECISION 槽池 = 付费读概率候选(仅可选启用时进链) + 白名单内阿里云顺序 + 另一家生成型兜底。"""
     paid = [p for p in _LOGPROB_ORDER if p[0] in _PAID_ACCOUNTS and p in _LOGPROB_VERIFIED]
-    return paid + [p for p in _DECISION_ALIYUN_ORDER if _in_decision_allowlist(p)] + _DECISION_GENERATIVE_TAIL
+    # 12-11 (DECISION-JSON-FREE-1211): 短 JSON 调用(request_purpose / shortlist / understand / read_set)的免费尾巴:
+    # C → B qwen4-35b-a3b(同 `_QWEN4_35B_STRICT_JSON_PAIRS`, 到期 2027-03-05), 排在付费兜底(Haiku)之前。
+    # ⛔ 不给读概率调用: `call_chain` 对带 logprobs 的请求在非动作上下文里把它们摘掉(见那里)。
+    return (paid + [p for p in _DECISION_ALIYUN_ORDER if _in_decision_allowlist(p)]
+            + list(_QWEN4_35B_STRICT_JSON_PAIRS) + _DECISION_GENERATIVE_TAIL)
 
 # ── 账号停用 (2026-11-12, Steve 裁定「暂时全部停用阿里云的模型」) ──────────────────────
 # 条目、能力登记、provider 映射**全部保留**(删条目不删机制, 见 08-15 的教训), 只在两处生效:
@@ -568,7 +572,7 @@ _ALIYUN_FREE_QUOTA = {
 # 12-11 (CHART-SLOT-FREE-1211): CHART / MAPPER 的严格 JSON 档已在 35B 上实测(见 `_QWEN4_35B_STRICT_JSON_PAIRS`),
 # 接在 8B 之后(两槽仍本地优先, 8B 在链头)。
 # 不进的槽: SIMPLE_TEXT(本地优先, 未测); DECISION / 识图槽另有登记表。
-_QWEN4_TEXT_FALLBACK_SLOTS: frozenset = frozenset({"chat", "extraction", "insights", "review", "chart", "mapper"})
+_QWEN4_TEXT_FALLBACK_SLOTS: frozenset = frozenset({"chat", "extraction", "insights", "review", "chart", "mapper", "decision"})
 
 
 def _is_qwen4_text_fallback(slot_name: Optional[str], pair: Tuple[str, str]) -> bool:
@@ -3231,6 +3235,9 @@ async def _call_chain_attempts(
             if pair[0] in _FREE_QUOTA_ACCOUNTS and (pair[0] not in _B_ACCOUNT_NAMES or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS)) and pair in _LOGPROB_VERIFIED
             and (_SAFE_MODELS.get(pair) is not None or (_ACTION_LOGPROB_CONTEXT.get() and pair in _QWEN4_35B_PAIRS))
         ]
+    if slot is SLOT.DECISION and payload.get("logprobs") and not _ACTION_LOGPROB_CONTEXT.get():
+        # 35B 只是短 JSON 的免费尾巴(DECISION-JSON-FREE-1211); 读首 token 概率的调用(choose_qwen)不收。
+        slot_chain = [p for p in slot_chain if p not in _QWEN4_35B_PAIRS]
     if not slot_chain:
         # 没有任何通道可试 —— 明确失败, ⛔ 不返回空结构、不静默降级(见 _no_candidates_reason)。
         raise LLMChainExhausted(slot.value, [_no_candidates_reason(slot, chain, "llm_router")])

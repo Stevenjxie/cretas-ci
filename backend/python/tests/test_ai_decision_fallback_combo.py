@@ -819,7 +819,9 @@ def test_combo_logprobs_only_send_to_free_ac_pairs(monkeypatch, _isolate, config
         assert all(llm_router._refuse_reason(*pair) is None for pair in (allowed_a, allowed_c))
     finally:
         llm_router._ACTION_LOGPROB_CONTEXT.reset(token)
-    assert not {allowed_a, allowed_c} & set(pool)
+    # 12-11 (DECISION-JSON-FREE-1211): C/B 35B 是短 JSON 的免费尾巴, 现在在池里; A 35B(文本 403)不在。
+    # 它们不进读概率调用: 见 test_decision_json_free_tail.py(非动作上下文 + logprobs 请求会把它们摘掉)。
+    assert allowed_a not in pool and allowed_c in pool
     assert all(llm_router._refuse_reason(*pair) is None for pair in (paid, anthropic, unverified))
     monkeypatch.setitem(llm_router.SLOT_MODELS, slot, pool)
     if configured:
