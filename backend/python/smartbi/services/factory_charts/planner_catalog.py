@@ -28,9 +28,14 @@ _SIGNALS = (
     (r"成品入库|finished goods", r"成品入库|\bfinished\b", 8),
     (r"各工序|按工序|出料(?:工序)?|by process", r"按工序|\bprocess\b", 9),
     (r"出料.{0,20}比成品入库", r"按工序|\bprocess\b", 12),
+)
+# Chart shape (over time, ranked). These order candidates; they say nothing about
+# which metric was asked for, so they never count as a match on their own.
+_SHAPE_SIGNALS = (
     (r"每日|每天|哪天|逐日|趋势|变化|daily|trend", r"每日|每天|日趋势|趋势|daily|trend|\bline\b", 6),
     (rf"哪几个|哪款|最多的产品|{_RANKING}", r"排行|排名|ranking|top\b", 16),
 )
+_SHAPE_WORDS = re.compile("|".join(f"(?:{pattern})" for signal in _SHAPE_SIGNALS for pattern in signal[:2]), re.I)
 _UNIT = re.compile(r"(?<![a-z])(?:kg|g|mg|ml|l|t)(?![a-z])|千克|公斤|克|吨|盒|袋|箱|件|包|瓶|桶|支|个(?=计量)", re.I)
 _UNIT_ALIASES = {"千克": "kg", "公斤": "kg", "克": "g", "吨": "t"}
 _UNIT_SCOPE = re.compile(r"按\s*([^\s，。]+?)\s*计量")
@@ -73,21 +78,29 @@ def _ranked_catalog(question, catalog, required_families):
     scoped_unit = _UNIT_SCOPE.search(question)
     units = {_unit(scoped_unit[1])} if scoped_unit else {_unit(unit) for unit in _UNIT.findall(question)}
     signals = [(target, weight) for query, target, weight in _SIGNALS if re.search(query, question)]
+    shapes = [(target, weight) for query, target, weight in _SHAPE_SIGNALS if re.search(query, question)]
+    metric_terms = _terms(_SHAPE_WORDS.sub(" ", question))
 
     def score(item):
         metadata = " ".join(str(item.get(field, "")) for field in _FIELDS).casefold()
         unit = _unit(str(item.get("sourceQuantityUnit") or item.get("unit") or ""))
         score = min(8, len(question_terms & _terms(metadata)))
-        score += sum(weight for target, weight in signals if re.search(target, metadata))
+        metric = sum(weight for target, weight in signals if re.search(target, metadata))
+        score += metric + sum(weight for target, weight in shapes if re.search(target, metadata))
         if score and unit and unit in units:
             score += 7
+        # Evidence that this candidate carries the metric that was asked for: the
+        # question shares a metric signal or a non-shape word with it. "同比变化" and
+        # a line chart share only the shape (B064, ACC-C-1211-r2).
+        metric += len(metric_terms & _terms(_SHAPE_WORDS.sub(" ", metadata)))
         if item.get("familyId") in required_families:
             score += 1  # A verified match for the requested joint relationship.
-        return score, item.get("priority") == "required"
+            metric += 1
+        return score, item.get("priority") == "required", metric
 
     ranked = [(item, *score(item)) for item in catalog]
     ranked.sort(key=lambda entry: (entry[1], entry[2]), reverse=True)
-    return [(item, relevance) for item, relevance, _ in ranked]
+    return [(item, relevance, metric) for item, relevance, _, metric in ranked]
 
 
 def shortlist(question, catalog, required_families, limit):
@@ -95,7 +108,7 @@ def shortlist(question, catalog, required_families, limit):
     if len(catalog) <= limit:
         return catalog
 
-    ranked = [item for item, _ in _ranked_catalog(question, catalog, required_families)]
+    ranked = [item for item, _, _ in _ranked_catalog(question, catalog, required_families)]
     reserved = set()
     uncovered = set(required_families)
     for index, item in enumerate(ranked):
@@ -109,7 +122,12 @@ def shortlist(question, catalog, required_families, limit):
 
 
 def rule_selection(question, catalog, required_families, limit):
-    """Choose positively scored authorized IDs, once per family."""
+    """Choose authorized IDs that match the asked metric, once per family.
+
+    This runs only when the AI planner failed. Chart shape may order candidates,
+    but a candidate needs evidence for the metric itself; otherwise the caller
+    reports that nothing matched instead of answering with another metric.
+    """
     scoped_unit = _UNIT_SCOPE.search(question.casefold())
     if scoped_unit and not required_families:
         unit = _unit(scoped_unit[1])
@@ -127,10 +145,10 @@ def rule_selection(question, catalog, required_families, limit):
 
     selected = []
     families = set()
-    for item, score in _ranked_catalog(question, catalog, required_families):
+    for item, score, metric in _ranked_catalog(question, catalog, required_families):
         candidate_id = item.get("id")
         family = item.get("familyId") or candidate_id
-        if score <= 0 or not candidate_id or family in families:
+        if score <= 0 or metric <= 0 or not candidate_id or family in families:
             continue
         families.add(family)
         selected.append(candidate_id)
