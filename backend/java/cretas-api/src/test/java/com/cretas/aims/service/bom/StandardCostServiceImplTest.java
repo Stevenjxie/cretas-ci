@@ -31,6 +31,14 @@ class StandardCostServiceImplTest {
     private BomRecipeService bomRecipeService;
     @Mock
     private QuotationTaskRepository quotationTaskRepository;
+    // B520: 制费分摊依赖; 本类不配置制费 (mock 默认空列表 → NOT_CONFIGURED), 原有料 + 人工断言不变。
+    // 制费行为见 StandardCostOverheadAllocationContractTest。
+    @Mock
+    private com.cretas.aims.repository.bom.OverheadCostConfigRepository overheadCostConfigRepository;
+    @Mock
+    private com.cretas.aims.repository.ProductionBatchRepository productionBatchRepository;
+    @Mock
+    private com.cretas.aims.repository.ProductTypeRepository productTypeRepository;
 
     @InjectMocks
     private StandardCostServiceImpl service;

@@ -39,8 +39,27 @@ public class ThreePriceSkuDTO {
 
     // ---- 三价 (masked 时 null) ----
 
-    /** 标准BOM成本 = 料(BomRecipe.totalMaterialCost) + 研发预估标准人工, 同口径可比. */
+    /**
+     * 标准BOM成本 = 料(BomRecipe.totalMaterialCost) + 研发预估标准人工, 与实际成本同口径可比.
+     * <b>不含制费</b>: variancePct / overBudget 都按这个值算 (B520 评审 H1)。
+     */
     private BigDecimal standardCost;
+    /** 含制费的标准合计 = standardCost + overheadUnitCost. 仅展示, 不参与偏差与超支判定; 任一缺失/无权限 → null. */
+    private BigDecimal standardCostWithOverhead;
+    /**
+     * 标准制费单位成本 (B520) = overheadMonth 该月固定制费合计 ÷ 该月同单位完工成品数量, 单列展示.
+     * 仅 overheadStatus=ALLOCATED 时非 null; 无完工/未配置/无权限 → null (不是 0).
+     */
+    private BigDecimal overheadUnitCost;
+    /**
+     * 制费分摊状态: ALLOCATED / NO_COMPLETIONS (分摊月无完工，制费无法分摊) / NOT_CONFIGURED /
+     * NOT_APPLICABLE / PRODUCT_UNIT_MISSING / HIDDEN_BY_PERMISSION (无价格权限, 真实状态不回).
+     */
+    private String overheadStatus;
+    /** 制费分摊所用月份, 形如 2026-11. 本接口没有期间入参, 恒为 Asia/Shanghai 上一个已结束月. */
+    private String overheadMonth;
+    /** overheadMonth 的来源: LAST_CLOSED_MONTH (未指定期间, 取上一个已结束月) / REQUESTED (调用方指定). */
+    private String overheadMonthBasis;
     /** 销售价 (未税, ProductType.unitPrice). */
     private BigDecimal salesPrice;
     /** 含税销售价 (ProductType.taxIncludedUnitPrice). */
@@ -60,7 +79,10 @@ public class ThreePriceSkuDTO {
     /** variancePct > threshold. 标准成本口径不全 (variancePct=null) 时恒 false (诚实不报警, 与推送引擎一致). */
     private Boolean overBudget;
 
-    /** 标准成本口径说明 (含人工/缺什么), 直接透传 StandardCostService.caliberHint. */
+    /**
+     * 口径说明 = StandardCostService.caliberHint (含人工/缺什么) + 制费说明 (状态与所用月份, 不含金额).
+     * 无价格权限时制费部分固定为「制费信息按权限不显示」, 不反映真实状态。
+     */
     private String caliberHint;
 
     /** 实际成本取数来源批次号 (透明度: 让财审知道这条"实际"来自哪一批). */
