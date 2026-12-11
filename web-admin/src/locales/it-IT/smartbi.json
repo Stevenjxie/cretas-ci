@@ -108,5 +108,22 @@
   "smartbi.dashboard.quick.output": "Quali sono il volume e la resa di produzione di questo mese?",
   "smartbi.dashboard.quick.margin": "Quale prodotto ha il margine lordo più alto?",
   "smartbi.dashboard.quick.materialCost": "I costi delle materie prime sono aumentati?",
-  "smartbi.dashboard.quick.topCustomer": "Quale cliente ha acquistato di più questo mese?"
+  "smartbi.dashboard.quick.topCustomer": "Quale cliente ha acquistato di più questo mese?",
+  "smartbi.shippedGp.title": "Margine lordo di sistema (su ricavi spediti)",
+  "smartbi.shippedGp.loadFailedBackend": "Impossibile caricare il margine lordo di sistema ({reason})",
+  "smartbi.shippedGp.noBackendData": "il backend non ha restituito dati",
+  "smartbi.shippedGp.forbidden": "Nessun permesso per vedere il margine lordo di sistema: serve il permesso di visualizzazione finanza (secondo le impostazioni di permesso dello stabilimento)",
+  "smartbi.shippedGp.loadFailedReason": "Impossibile caricare il margine lordo di sistema ({reason}). Aggiorna e riprova più tardi.",
+  "smartbi.shippedGp.loadFailedRetry": "Impossibile caricare il margine lordo di sistema. Aggiorna e riprova più tardi.",
+  "smartbi.shippedGp.masked": "Nessun permesso per vedere gli importi (secondo le impostazioni di permesso dello stabilimento)",
+  "smartbi.shippedGp.shipmentLines": "{count} righe di spedizione confermate",
+  "smartbi.shippedGp.refundOnly": "In questo periodo ci sono solo resi di vendita completati",
+  "smartbi.shippedGp.marginRateNone": "Margine lordo percentuale — (i ricavi spediti sono 0)",
+  "smartbi.shippedGp.marginRate": "Margine lordo percentuale {rate}%",
+  "smartbi.shippedGp.revenueNet": "Ricavi spediti (netti di sconti e resi)",
+  "smartbi.shippedGp.revenueGross": "Ricavi spediti (prima degli sconti, resi non dedotti)",
+  "smartbi.shippedGp.cost": "Costo del venduto (lotti effettivamente usciti)",
+  "smartbi.shippedGp.profit": "Margine lordo",
+  "smartbi.shippedGp.unitYuan": "CNY",
+  "smartbi.shippedGp.basisNote": "I valori «Utile lordo / Utile netto» qui sotto derivano dall'analisi finanziaria di sistema del periodo selezionato e sono mostrati separatamente dalla base «ricavi spediti» di questa scheda."
 }

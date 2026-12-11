@@ -108,5 +108,22 @@
   "smartbi.dashboard.quick.output": "What are this month’s output and production yield?",
   "smartbi.dashboard.quick.margin": "Which product has the highest gross profit?",
   "smartbi.dashboard.quick.materialCost": "Have raw material costs increased?",
-  "smartbi.dashboard.quick.topCustomer": "Which customer purchased the most this month?"
+  "smartbi.dashboard.quick.topCustomer": "Which customer purchased the most this month?",
+  "smartbi.shippedGp.title": "System gross profit (by shipped revenue)",
+  "smartbi.shippedGp.loadFailedBackend": "Failed to load system gross profit ({reason})",
+  "smartbi.shippedGp.noBackendData": "the backend returned no data",
+  "smartbi.shippedGp.forbidden": "No permission to view system gross profit: finance view permission is required (per factory permission settings)",
+  "smartbi.shippedGp.loadFailedReason": "Failed to load system gross profit ({reason}). Please refresh and try again later.",
+  "smartbi.shippedGp.loadFailedRetry": "Failed to load system gross profit. Please refresh and try again later.",
+  "smartbi.shippedGp.masked": "No permission to view amounts (per factory permission settings)",
+  "smartbi.shippedGp.shipmentLines": "{count} confirmed shipment lines",
+  "smartbi.shippedGp.refundOnly": "Only completed sales returns in this period",
+  "smartbi.shippedGp.marginRateNone": "Gross margin percentage — (shipped revenue is 0)",
+  "smartbi.shippedGp.marginRate": "Gross margin percentage {rate}%",
+  "smartbi.shippedGp.revenueNet": "Shipped revenue (net of discounts and returns)",
+  "smartbi.shippedGp.revenueGross": "Shipped revenue (before discounts, returns not deducted)",
+  "smartbi.shippedGp.cost": "Cost of sales (actual issued batches)",
+  "smartbi.shippedGp.profit": "Gross profit",
+  "smartbi.shippedGp.unitYuan": "CNY",
+  "smartbi.shippedGp.basisNote": "The \"Gross profit / Net profit\" figures below come from the system financial analysis for the selected period and are shown separately from this card's shipped-revenue basis."
 }
