@@ -1696,6 +1696,11 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     if history_notice:
         answer = f'{answer}\n{history_notice}'
         limitations = [*limitations, history_notice]
+    if planner_mode.get('reason') == conversation.RULE_FALLBACK_REASON:
+        # B064-R2: the keyword fallback cannot tell a 同比 question apart, so say so.
+        rule_note = conversation.rule_fallback_note(locale)
+        answer = f'{answer}\n{rule_note}'
+        limitations = [*limitations, rule_note]
     if any(str(item.get('source', '')).split(' · ', 1)[0] in
            {'blacklake-production', 'blacklake-cost', 'blacklake-material-issue'} for item in selected):
         from smartbi.services.factory_charts import blacklake_gaps, sources
@@ -1745,16 +1750,28 @@ async def _year_over_year_response(request, http_request, context, factory_id, e
         }.get(locale, '同比需要指定一个工厂业务数据期间（例如本月或今年），当前问题无法计算同比。')
         limitations = [answer]
     else:
-        loaded = []
-        for start, end in windows:
+        async def read_span(start, end):
             span_request = _recommendation_request(
                 context.source, context.upload_id, factory_id,
                 native_period.window_scope(effective_scope, start, end), guided=True,
                 analysis_subject=effective_scope.get('analysis_subject'))
             span = _recommendation_body(await factory_recommendations(span_request, http_request))['data']
-            loaded.append(conversation._catalog_by_id(span.get('recommendations') or []))
+            return conversation._catalog_by_id(span.get('recommendations') or [])
+
+        current, prior = [await read_span(*window) for window in windows]
+        # B064-R2 (review P2-e): records in the prior span that start after its first
+        # day may only mean the factory's data starts there.  If the year before the
+        # span has no record of the metric either, last year is incomplete: no rate.
+        maybe_partial = [item_id for item_id in selected_ids
+                         if native_period.prior_may_be_partial(prior.get(item_id), windows[1])]
+        partial_prior: list[str] = []
+        if maybe_partial:
+            earlier = await read_span(*native_period.history_before(windows[1]))
+            partial_prior = [item_id for item_id in maybe_partial
+                             if native_period.sum_total(earlier.get(item_id)) is None]
         answer, facts, limitations = native_period.year_over_year_answer(
-            selected_ids, loaded[0], loaded[1], *windows, locale, labels=NATIVE_METRIC_LABELS)
+            selected_ids, current, prior, *windows, locale, labels=NATIVE_METRIC_LABELS,
+            partial_prior=partial_prior)
     status = 'answered' if facts else 'unavailable'
     conversation.touch_context(context, request.question, selected_ids if facts else [], unresolved_product=False,
                                unresolved_period=False, period_error=None, scope=scope)

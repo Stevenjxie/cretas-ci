@@ -937,7 +937,11 @@ def year_over_year_windows(scope: Mapping[str, Any], today: Optional[date] = Non
     today = today or snapshots.business_today()
     window = window_of(scope)
     if window:
-        current = window
+        # B064-R2 (review P2-a): an explicit range ending after today (12月1日至12月31日)
+        # is cut at today too, so part of this period never meets all of last year's.
+        if window[0] > today:
+            return None
+        current = (window[0], min(window[1], today))
     elif scope.get("period_type", "all") == "all":
         return None
     else:
@@ -974,6 +978,30 @@ def sum_total(candidate: Mapping[str, Any] | None) -> Optional[Decimal]:
     return None
 
 
+def first_record_day(candidate: Mapping[str, Any] | None) -> Optional[date]:
+    """Earliest day in a date-grouped candidate; None when it is not grouped by day."""
+    days = []
+    for row in (candidate or {}).get("tableData") or []:
+        try:
+            days.append(date.fromisoformat(str((row or {}).get("label", ""))[:10]))
+        except ValueError:
+            return None
+    return min(days) if days else None
+
+
+def prior_may_be_partial(candidate: Mapping[str, Any] | None, prior_window: tuple[date, date]) -> bool:
+    """B064-R2 (review P2-e): the prior span's records may start because the factory's
+    data starts, not because nothing happened.  True unless the first record is on
+    the span's first day; the route then checks the year before the span."""
+    first = first_record_day(candidate)
+    return candidate is not None and (first is None or first > prior_window[0])
+
+
+def history_before(prior_window: tuple[date, date]) -> tuple[date, date]:
+    """The year just before the prior span: any record there shows data was already kept."""
+    return prior_window[0] - timedelta(days=366), prior_window[0] - timedelta(days=1)
+
+
 def _yoy_text(locale: str, zh: str, en: str, it: str) -> str:
     return en if locale == "en-US" else it if locale == "it-IT" else zh
 
@@ -986,7 +1014,8 @@ def _number_text(value: Decimal) -> str:
 def year_over_year_answer(selected_ids: Iterable[str], current: Mapping[str, Mapping[str, Any]],
                           prior: Mapping[str, Mapping[str, Any]],
                           current_window: tuple[date, date], prior_window: tuple[date, date],
-                          locale: str, labels: Mapping[str, str] | None = None
+                          locale: str, labels: Mapping[str, str] | None = None,
+                          partial_prior: Iterable[str] = ()
                           ) -> tuple[str, list[dict[str, Any]], list[str]]:
     """Answer text, facts and limitations; no facts means nothing could be compared.
 
@@ -1029,6 +1058,18 @@ def year_over_year_answer(selected_ids: Iterable[str], current: Mapping[str, Map
             f"{metric}: {now_label} {now_text} {unit}; same period last year ({before_label}) {before_text} {unit}",
             f"{metric}: {now_label} {now_text} {unit}; stesso periodo dell'anno precedente ({before_label}) "
             f"{before_text} {unit}")
+        if candidate_id in set(partial_prior):
+            first = first_record_day(prior.get(candidate_id))
+            since = first.isoformat() if first else before_label
+            note = _yoy_text(
+                locale, f"去年同期数据不完整：{metric}在 {since} 之前（含此前一年）没有记录，可能尚未开始记录，不给出同比增长率。",
+                f"Last year's data is incomplete: {metric} has no records before {since} (nor in the year before), "
+                "so no growth rate is given.",
+                f"I dati dell'anno precedente sono incompleti: {metric} non ha registrazioni prima del {since} "
+                "(né nell'anno precedente), quindi nessun tasso di crescita.")
+            limitations.append(note)
+            lines.append(reading + _yoy_text(locale, "。", ".", "."))
+            continue
         if before_total > 0:
             change = ((now_total - before_total) / before_total * 100).quantize(_YOY_PLACES)
             sign = "+" if change > 0 else ""
