@@ -592,7 +592,7 @@ function canOpenAdjustment(status: string): boolean {
 }
 
 watch(
-  () => [route.query.batchId, route.query.recallId, factoryId.value, locale.value],
+  () => [route.query.batchId, route.query.recallId, factoryId.value],
   async () => {
     const queryBatchId = validBatchId(route.query.batchId);
     selectedBatchId.value = queryBatchId;
@@ -612,6 +612,55 @@ watch(
   },
   { immediate: true },
 );
+
+// Refresh translated server reasons without resetting forms or changing the selected event.
+let displayedReasonLanguage = locale.value;
+let localeRefreshSequence = 0;
+watch([locale, loading, detailLoading, actionLoading], async ([language, batchBusy, detailBusy, actionBusy]) => {
+  if (language === displayedReasonLanguage || batchBusy || detailBusy || actionBusy || !factoryId.value) return;
+  const factory = factoryId.value;
+  const batch = selectedBatchId.value;
+  const event = String(detail.value?.id ?? '');
+  const batchRequest = requestSequence;
+  const eventRequest = detailRequestSequence;
+  const originalPreview = preview.value;
+  const originalDetail = detail.value;
+  const refresh = ++localeRefreshSequence;
+  try {
+    const [list, batchView, eventView] = await Promise.all([
+      listFactoryRecalls(factory, batch ? Number(batch) : undefined),
+      batch ? previewFactoryRecall(factory, Number(batch)) : Promise.resolve(null),
+      event ? getFactoryRecall(factory, event) : Promise.resolve(null),
+    ]);
+    if (refresh !== localeRefreshSequence || locale.value !== language || factoryId.value !== factory
+      || batchRequest !== requestSequence || eventRequest !== detailRequestSequence || actionLoading.value
+      || preview.value !== originalPreview || detail.value !== originalDetail) return;
+    const traces = new Map(list.map(item => [String(item.id), item.trace]));
+    recalls.value = recalls.value.map(item => traces.has(String(item.id))
+      ? { ...item, trace: traces.get(String(item.id)) } : item);
+    if (batchView && String(batchView.batchId) === batch) {
+      startBlockedReason.value = batchView.operationBlockedReason ?? null;
+    }
+    if (eventView && originalDetail && String(eventView.id) === event && String(eventView.batchId) === batch) {
+      detail.value = {
+        ...originalDetail, trace: eventView.trace, traceWarning: eventView.traceWarning,
+        traceWarningCode: eventView.traceWarningCode, blockers: eventView.blockers,
+      };
+    }
+    const activeView = event ? eventView : batchView;
+    if (originalPreview && activeView && String(activeView.batchId) === batch) {
+      preview.value = {
+        ...originalPreview, trace: activeView.trace, traceWarning: activeView.traceWarning,
+        traceWarningCode: activeView.traceWarningCode,
+      };
+    }
+    displayedReasonLanguage = language;
+  } catch (error) {
+    if (refresh === localeRefreshSequence && locale.value === language && batchRequest === requestSequence) {
+      errorMessage.value = error instanceof Error ? error.message : t('quality.recall.traceUnavailable');
+    }
+  }
+});
 
 onMounted(() => {
   if (!route.query.batchId) void loadBatchOptions();
