@@ -240,6 +240,69 @@ describe('AIQuery 问数据统一入口 (B355-S1B)', () => {
     wrapper.unmount();
   });
 
+  it.each([false, true])('renders checked text and cumulative charts before completion (interrupted=%s)', async interrupted => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller; },
+    }))));
+    const frame = async (name: string, data: unknown) => {
+      stream.enqueue(new TextEncoder().encode(ev(name, data)));
+      await flushPromises();
+    };
+    const chart = (title: string) => ({
+      type: 'bar', title, option: { xAxis: { data: ['A', 'B'] }, series: [{ data: [10, 20] }] },
+    });
+    const first = chart('First');
+    const second = chart('Second');
+    const wrapper = await mountAs();
+    const vm = wrapper.vm as unknown as Vm;
+    vm.selectedUploadId = 77;
+    try {
+      await ask(wrapper, 'Show production by product');
+      await frame('chunk', 'Verified initial answer');
+      expect(wrapper.text()).toContain('Verified initial answer');
+      expect(wrapper.findAll('.chart-container')).toHaveLength(0);
+      await frame('charts', [first]);
+      expect(wrapper.findAll('.chart-container')).toHaveLength(1);
+      if (interrupted) {
+        stream.close();
+        await flushPromises();
+        expect(lastAssistant(wrapper).incompleteReason).toBe('connection_interrupted');
+        expect(wrapper.text()).toContain('Verified initial answer');
+        expect(wrapper.findAll('.chart-container')).toHaveLength(1);
+      } else {
+        await frame('charts', [first, second]);
+        await frame('charts', [first, second]);
+        expect(wrapper.findAll('.chart-container')).toHaveLength(2);
+        await frame('result', { ...okResult, resultData: {
+          ...okResult.resultData, answer: 'Verified corrected answer', charts: [first, second],
+        } });
+        await frame('complete', { status: 'COMPLETED' });
+        stream.close();
+        expect(wrapper.text()).toContain('Verified corrected answer');
+        expect(wrapper.text()).not.toContain('Verified initial answer');
+        expect(wrapper.findAll('.chart-container')).toHaveLength(2);
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it.each([
+    [{ log_id: 42 }, 2],
+    [{ cacheToken: 'fixture-cache-token' }, 1],
+  ])('shows only the feedback choices supported by the completed answer', async (feedback, expected) => {
+    stubSse([ev('result', { ...okResult, resultData: { ...okResult.resultData, ...feedback } })]);
+    const wrapper = await mountAs();
+    try {
+      (wrapper.vm as unknown as Vm).selectedUploadId = 77;
+      await ask(wrapper, 'Show production by product');
+      expect(wrapper.get('[data-testid="aiq-feedback"]').findAll('button')).toHaveLength(expected);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   const bodyOf = (fetchMock: ReturnType<typeof stubSse>, n: number) =>
     JSON.parse(String((fetchMock.mock.calls[n] as unknown as [string, RequestInit])[1].body));
   const settle = async () => {

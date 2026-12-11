@@ -1,3 +1,6 @@
+import { i18n } from '@/i18n';
+import { defaultLocale } from '@/i18n/preferences';
+
 /**
  * Week 6 — static mapping: which templates show on which page + their display labels.
  *
@@ -120,10 +123,19 @@ export function getVisiblePageCodes(
   return codes.filter((c) => !RESTAURANT_ONLY_TEMPLATE_CODES.has(c));
 }
 
+/** zh-CN 的标题/所需字段留在上面两张表（有测试钉住）；其它语言取 common.templateTitle.* / common.templateFields.*，缺了退回中文表。 */
+function localizedTemplateText(prefix: string, code: string): string | undefined {
+  const locale = String(i18n.global.locale.value);
+  const key = `common.${prefix}.${code}`;
+  return locale !== defaultLocale && i18n.global.te(key, locale) ? i18n.global.t(key) : undefined;
+}
+
 export function getTemplateTitle(code: string): string {
-  return TEMPLATE_TITLES[code] || code;
+  return localizedTemplateText('templateTitle', code) || TEMPLATE_TITLES[code] || code;
 }
 
 export function getRequiredFields(code: string): string {
-  return TEMPLATE_REQUIRED_FIELDS[code] || '对应业务数据';
+  return localizedTemplateText('templateFields', code)
+    || TEMPLATE_REQUIRED_FIELDS[code]
+    || i18n.global.t('common.templateFields.fallback');
 }
