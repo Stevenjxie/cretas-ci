@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { describeHarness, resolveScenarios, runSuiteWithPage } = require('./core/run-suite.js');
 const questionSet = require('./scenarios/factory-analysis-question-set-readonly');
+const { resolveCliCredentials } = require('./config/factory-credentials');
 
 function parseArgs(argv) {
   const options = { scenarios: [], scenarioFiles: [], viewport: { width: 1440, height: 900 } };
@@ -90,14 +91,7 @@ async function main() {
 
   const expectedFactoryId = process.env.E2E_FACTORY_ID || 'F006';
   for (const scenario of scenarios) scenario.validateFactory?.(expectedFactoryId);
-  const isLiushanmen = expectedFactoryId === 'LIUSHANMEN';
-  const username = isLiushanmen ? process.env.TEST_LIUSHANMEN_ADMIN_USER : process.env.E2E_USERNAME;
-  const password = isLiushanmen ? process.env.TEST_LIUSHANMEN_ADMIN_PASS : process.env.E2E_PASSWORD;
-  if (!username || !password) {
-    throw new Error(isLiushanmen
-      ? 'TEST_LIUSHANMEN_ADMIN_USER and TEST_LIUSHANMEN_ADMIN_PASS are required from a gitignored environment source'
-      : 'E2E_USERNAME and E2E_PASSWORD are required from a gitignored environment source');
-  }
+  const { username, password, expectedUsername } = resolveCliCredentials(expectedFactoryId, process.env);
   const runId = new Date().toISOString().replace(/[:.]/g, '-');
   const evidenceDir = path.resolve(args.evidenceDir || path.join('.playwright-mcp', 'production-readonly', runId));
   const chromium = await loadChromium();
@@ -111,7 +105,7 @@ async function main() {
       scenarios: selected,
       username,
       password,
-      expectedUsername: isLiushanmen ? username : process.env.E2E_EXPECTED_USERNAME || 'f006_admin',
+      expectedUsername,
       expectedFactoryId,
       factoryAnalysisQuestions,
       operatingReportId: process.env.E2E_OPERATING_REPORT_ID,
