@@ -513,8 +513,13 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
         return AccessMode.WRITE;
     }
 
+    /**
+     * Any-of. hr:read keeps the pre-B452 callers (dispatcher, workshop supervisor, factory-configured
+     * read-only roles) able to file their own leave, same as the App endpoint. Filing for someone else
+     * is decided in resolveApplicant (non-frontline + hr:read_write), not by this set.
+     */
     @Override
     public Set<String> getRequiredPermissions() {
-        return Set.of(PermissionService.LEAVE_SUBMIT_SELF_PERMISSION, "hr:read_write");
+        return Set.of("hr:read", PermissionService.LEAVE_SUBMIT_SELF_PERMISSION, "hr:read_write");
     }
 }
