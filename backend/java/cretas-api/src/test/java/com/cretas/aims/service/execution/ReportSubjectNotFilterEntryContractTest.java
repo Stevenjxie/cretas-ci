@@ -71,7 +71,6 @@ class ReportSubjectNotFilterEntryContractTest {
             ReflectionTestUtils.setField(report, "objectMapper", mapper);
             ReflectionTestUtils.setField(report, "reportService", reportService);
             ReflectionTestUtils.setField(report, "clock", java.time.Clock.systemDefaultZone());
-            when(h.toolRegistry.getExecutor(report.getToolName())).thenReturn(Optional.of(report));
             var jwt = mock(JwtUtil.class);
             when(jwt.getUserIdFromToken("test-only")).thenReturn(actor.id());
             when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
@@ -82,6 +81,8 @@ class ReportSubjectNotFilterEntryContractTest {
         /** 决策模型选中只读的 REPORT_PRODUCTION; 抽参模型按 {@code extraction} 回。 */
         void modelAnswers(String input, Map<String, Object> extraction) throws Exception {
             var intent = h.intent("REPORT_PRODUCTION", "生产报表", report.getToolName(), ToolExecutor.AccessMode.READ);
+            // h.intent 会给同名工具登记一个替身, 真工具要在它之后登记
+            when(h.toolRegistry.getExecutor(report.getToolName())).thenReturn(Optional.of(report));
             h.recognizerAnswers(IntentMatchResult.builder().userInput(input).questionType(QuestionType.OPERATIONAL_COMMAND)
                     .confidence(0.85).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(intent).build());
             var completion = mock(ChatCompletionResponse.class);
