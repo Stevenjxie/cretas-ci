@@ -387,6 +387,19 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         if (materialName != null) sb.append(String.format("物料名称：%s\n", materialName));
         String status = getString(data, "status");
         if (status != null) sb.append(String.format("状态：%s\n", translateStatus(status)));
+        Map<String, Object> traceInfo = asMap(data.get("traceInfo"));
+        if (traceInfo != null) {
+            Integer materialCount = getInteger(traceInfo, "materialCount");
+            if (materialCount != null) {
+                sb.append(materialCount == 0 ? "没有关联的原料批次记录。\n"
+                        : "关联原料记录：" + materialCount + " 条\n");
+            }
+            Integer shipmentCount = getInteger(traceInfo, "shipmentCount");
+            if (shipmentCount != null) {
+                sb.append(shipmentCount == 0 ? "没有关联的出货记录。\n"
+                        : "出货记录：" + shipmentCount + " 条\n");
+            }
+        }
         // 空数据兜底
         if (batchNumber == null && materialName == null) {
             sb.append("请提供批次号或物料名称以查询溯源信息。示例：「溯源 BAT-20250101-001」");
@@ -898,16 +911,19 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                 .noneMatch(amount -> amount != null && amount.signum() != 0)) {
             return restricted ? VoucherReportScope.emptyInScopeMessage(period, name) : period + " 暂无" + name + "数据。";
         }
-        if (Boolean.TRUE.equals(data.get("amountsHidden")) || items.isEmpty()) {
+        boolean amountsHidden = Boolean.TRUE.equals(data.get("amountsHidden"));
+        if (amountsHidden || items.isEmpty()) {
             String language = RequestLocaleContext.currentLanguage();
-            if (!AiOutputLanguage.foreign(language)) return period + " " + name + "：没有可显示的金额。";
+            if (!AiOutputLanguage.foreign(language)) {
+                return period + " " + name + (amountsHidden ? "：按当前账号权限不显示金额。" : "：没有可显示的金额。");
+            }
             String key = switch (name) {
                 case "利润表" -> "income";
                 case "资产负债表" -> "balance";
                 default -> "cashFlow";
             };
             String range = "本期".equals(period) ? "" : period.replace(" 至 ", " – ") + " ";
-            return OutputMessages.render("ai-output", language, "statement.empty", range,
+            return OutputMessages.render("ai-output", language, amountsHidden ? "statement.hidden" : "statement.empty", range,
                     OutputMessages.render("ai-output", language, "statement." + key));
         }
         String text = period + (restricted ? " 当前账号的数据范围内 " : " ") + name + "： "

@@ -65,6 +65,8 @@ import com.cretas.aims.service.QualityInspectionService;
 import com.cretas.aims.service.SemanticCacheService;
 import com.cretas.aims.service.ShipmentRecordService;
 import com.cretas.aims.service.TraceabilityService;
+import com.cretas.aims.service.trace.SalesOrderTraceService;
+import com.cretas.aims.ai.tool.impl.shipment.TraceBatchTool;
 import com.cretas.aims.service.calibration.CorrectionAgentService;
 import com.cretas.aims.service.calibration.ExternalVerifierService;
 import com.cretas.aims.service.calibration.SelfCorrectionService;
@@ -666,16 +668,41 @@ class DateFilterChatEntryContractTest {
         return shipment;
     }
 
+    @Test
+    void batchTraceShowsTheLinkedCountsReturnedByTheTraceService() throws Exception {
+        TraceabilityService traceability = mock(TraceabilityService.class);
+        when(traceability.getBatchTrace(TRACE_FACTORY, TRACE_BATCH)).thenReturn(
+                TraceabilityDTO.BatchTraceResponse.builder().materialCount(4).shipmentCount(1).build());
+        TraceBatchTool tool = withMapper(new TraceBatchTool());
+        ReflectionTestUtils.setField(tool, "traceabilityService", traceability);
+        ReflectionTestUtils.setField(tool, "salesOrderTraceService", mock(SalesOrderTraceService.class));
+
+        IntentExecuteResponse response = executeTraceRead(
+                "追溯成品批次 " + TRACE_BATCH + " 的原料批次和出货记录", "factory_super_admin",
+                tool, "TRACE_BATCH", "SHIPMENT", Map.of("batchNumber", TRACE_BATCH));
+
+        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+        assertThat(response.getFormattedText()).contains(TRACE_BATCH, "关联原料记录：4 条", "出货记录：1 条");
+        verify(traceability).getBatchTrace(TRACE_FACTORY, TRACE_BATCH);
+    }
+
     private IntentExecuteResponse executeTraceRead(String sentence, String role, ToolExecutor tool) throws Exception {
+        return executeTraceRead(sentence, role, tool, TRACE_INTENT, "QUERY",
+                Map.of("date", "9月20日", "customerName", "上海连锁餐饮", "productName", "酱卤牛肉"));
+    }
+
+    private IntentExecuteResponse executeTraceRead(String sentence, String role, ToolExecutor tool,
+                                                   String code, String category, Map<String, Object> parameters)
+            throws Exception {
         AIIntentService recognizer = mock(AIIntentService.class);
-        var intent = AIIntentConfig.builder().intentCode(TRACE_INTENT).intentName(TRACE_INTENT)
-                .intentCategory("QUERY").businessType("FACTORY").sensitivityLevel("LOW")
+        var intent = AIIntentConfig.builder().intentCode(code).intentName(code)
+                .intentCategory(category).businessType("FACTORY").sensitivityLevel("LOW")
                 .toolName(tool.getToolName()).build();
-        when(recognizer.getIntentByCode(TRACE_FACTORY, TRACE_INTENT)).thenReturn(Optional.of(intent));
-        when(recognizer.hasPermission(TRACE_INTENT, role)).thenReturn(true);
+        when(recognizer.getIntentByCode(TRACE_FACTORY, code)).thenReturn(Optional.of(intent));
+        when(recognizer.hasPermission(code, role)).thenReturn(true);
         when(registry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
         ToolDispatchService traceDispatch = spy(dispatch);
-        doReturn(Map.of("date", "9月20日", "customerName", "上海连锁餐饮", "productName", "酱卤牛肉"))
+        doReturn(parameters)
                 .when(traceDispatch).extractParametersWithLLM(eq(TRACE_FACTORY), anyString(), eq(tool), anyMap());
         when(recognizer.recognizeIntentWithConfidence(eq(sentence), eq(TRACE_FACTORY), eq(3), eq(1L),
                 eq(role), isNull(), eq("READ"), any(), eq(List.of())))
@@ -701,7 +728,7 @@ class DateFilterChatEntryContractTest {
                 new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, TRACE_FACTORY, role))) {
             IntentExecuteResponse response = new StreamTurnCollector(sse, steps).collect(TRACE_FACTORY,
                     IntentExecuteRequest.builder().mode("READ").userInput(sentence).build(), 1L, role);
-            verify(recognizer, atLeastOnce()).hasPermission(TRACE_INTENT, role);
+            verify(recognizer, atLeastOnce()).hasPermission(code, role);
             return response;
         } finally {
             sse.destroy();

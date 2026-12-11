@@ -204,7 +204,8 @@ async def cached_upload_answer(scope, question, upload_id, data_version, field_m
         return {"outcome": (
             dict(kind=outcome.kind, text=outcome.text, answer=outcome.answer,
                  charts=outcome.charts, blocks=outcome.blocks, direct_computed=outcome.direct_computed,
-                 native_refusal=outcome.native_refusal, missing=outcome.missing) if outcome is not None else None
+                 native_refusal=outcome.native_refusal, missing=outcome.missing,
+                 refusal=outcome.refusal) if outcome is not None else None
         )}
 
     result = await cached_response(key, compute, cacheable=lambda value: bool(

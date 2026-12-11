@@ -3047,6 +3047,7 @@ async def answer_row_level(
     *,
     upload_key: Optional[tuple[str, int]] = None,
     daily_locale: Optional[str] = None,
+    required_calendar: Optional[dict] = None,
     execution_timer=nullcontext,
     bind_answer: bool = False,
     previous_question: str | None = None,
@@ -3059,15 +3060,16 @@ async def answer_row_level(
         return RowLevelOutcome("none")
     if daily_locale is not None and not df.columns.is_unique:
         return RowLevelOutcome("uncomputed")
-    daily_answer = _daily_source_answer(question, df, field_meta)
-    if daily_answer is not None:
-        return daily_answer
+    if required_calendar is None:
+        daily_answer = _daily_source_answer(question, df, field_meta)
+        if daily_answer is not None:
+            return daily_answer
 
     if daily_locale is None:
         return await _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key, execution_timer,
                                       bind_answer, previous_question)
     return await _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer, daily_locale,
-                              bind_answer=bind_answer)
+                              bind_answer=bind_answer, required_calendar=required_calendar)
 
 
 async def _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key, execution_timer,
@@ -3151,12 +3153,12 @@ def _validate_plan_comparisons(plan, question, *, bound):
 
 
 async def _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer, daily_locale=None,
-                       *, bind_answer=False, previous_question=None):
+                       *, bind_answer=False, previous_question=None, required_calendar=None):
     from common.ai_level_context import cache_identity, decision_phase, note_cache_hit
     from common.smartbi_analysis_cache import UPLOAD_CALCULATION_SCHEMA_VERSION
 
     cache_key = None
-    if upload_key is not None:
+    if upload_key is not None and required_calendar is None:
         schema = tuple((str(c), str(dtype)) for c, dtype in df.dtypes.items())
         roles = tuple((f.get("original_name"), f.get("standard_name"), bool(f.get("is_time")),
                        bool(f.get("is_dimension")), bool(f.get("is_measure"))) for f in (field_meta or []))
@@ -3169,6 +3171,9 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             cache_key += (partition,)
     prompt = build_plan_prompt(question, df, daily=daily_locale is not None, bind_answer=bind_answer,
                                previous_question=previous_question)
+    if required_calendar is not None:
+        prompt += "\n须验证以下运算是否完整回答原问；如有其他未满足的条件，返回 intent=none。\n" + json.dumps(
+            required_calendar, ensure_ascii=False)
     raw = _PLAN_CACHE.get(cache_key) if cache_key is not None else None
     from_cache = raw is not None
 
@@ -3219,7 +3224,8 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
 
                 with execution_timer():
                     outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale,
-                                                bound_plan=bind_answer and plan.get("publish") == "exact")
+                                                bound_plan=bind_answer and plan.get("publish") == "exact",
+                                                required_calendar=required_calendar)
                 if outcome is not None and outcome.native_refusal and (
                         ambiguous := _ambiguous_total_refusal(df, field_meta, plan, daily_locale)) and (
                         outcome.text == ambiguous.text):

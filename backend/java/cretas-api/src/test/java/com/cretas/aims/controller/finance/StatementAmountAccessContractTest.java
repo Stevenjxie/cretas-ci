@@ -609,7 +609,7 @@ class StatementAmountAccessContractTest {
             }
         } else {
             assertThat(summary).isEqualTo(DENIED);
-            assertThat(formatted).contains("2026-10", "没有可显示的金额").doesNotContain("¥", "%");
+            assertThat(formatted).contains("2026-10", "按当前账号权限不显示金额").doesNotContain("¥", "%");
             assertThat(raw).containsEntry("amountsHidden", true).containsKeys("scopeApplied", "scopeLabel", "scopeNote", "actionHint");
             if (INCOME.equals(report.json())) assertThat(raw).containsEntry("marginHidden", true);
             assertThat(raw.keySet()).allMatch(Set.of("factoryId", "year", "month", "startYear", "startMonth",
