@@ -159,7 +159,7 @@ async function copy(table: AnswerTable) {
 <style scoped>
 .answer-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; container-type: inline-size; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .answer-blocks p, .answer-blocks dl, .answer-blocks dd { margin: 0; }
-.conclusion strong, .metric-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.conclusion strong, .metric-value { font-variant-numeric: tabular-nums; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, calc((100% - 8px) / 2)), 1fr)); gap: 8px; }
 .metric, .record { padding: 10px 12px; border: 1px solid var(--ui-border); border-radius: 8px; }
 .metric dt, .subtle, .answer-details { color: var(--ui-text-muted); font-size: 13px; }
@@ -182,7 +182,7 @@ async function copy(table: AnswerTable) {
 .record .share-track { width: 100px; max-width: 100%; }
 .record-list, .wide-desktop .result-table { display: none; }
 .wide-desktop .record-list { display: grid; gap: 8px; }
-.record > div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.record > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px; font-size: 13px; }
 .answer-details summary { width: fit-content; min-height: 40px; padding-block: 9px; cursor: pointer; }
 .answer-details dl { display: grid; gap: 6px; }
 .answer-details dt { font-weight: 650; }

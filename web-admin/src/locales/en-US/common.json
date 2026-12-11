@@ -2167,6 +2167,7 @@
   "common.blacklakeFixed.board.start": "Start date",
   "common.blacklakeFixed.board.end": "End date",
   "common.blacklakeFixed.board.matchPeriod": "Match external comparison period",
+  "common.blacklakeFixed.board.matchPeriodHelp": "Use the date range of the Blacklake comparison report",
   "common.blacklakeFixed.board.loading": "Loading the Blacklake snapshot and comparison period…",
   "common.blacklakeFixed.board.summary": "Summary analysis",
   "common.blacklakeFixed.board.periodSummary": "Current period: {start} to {end}. Comparison: {previousStart} to {previousEnd}. Periods use business dates.",
