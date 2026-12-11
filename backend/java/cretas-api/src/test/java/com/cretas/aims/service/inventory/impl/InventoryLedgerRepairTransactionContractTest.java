@@ -349,8 +349,13 @@ class InventoryLedgerRepairTransactionContractTest {
             Method method = InventoryLedgerServiceImpl.class.getDeclaredMethod(
                     methodName, String.class, String.class, LocalDate.class, LocalDate.class, String.class);
             method.setAccessible(true);
-            return (BigDecimal) method.invoke(service, "F006", "RMT-INBOUND",
+            Object result = method.invoke(service, "F006", "RMT-INBOUND",
                     LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31), null);
+            if (result == null || result instanceof BigDecimal) return (BigDecimal) result;
+            // B669-AMT: aggregateInboundAmount returns InboundValuation(amount, unknown, customerQty).
+            Method amount = result.getClass().getDeclaredMethod("amount");
+            amount.setAccessible(true);
+            return (BigDecimal) amount.invoke(result);
         } catch (InvocationTargetException e) {
             throw new IllegalStateException(e.getCause());
         } catch (ReflectiveOperationException e) {
