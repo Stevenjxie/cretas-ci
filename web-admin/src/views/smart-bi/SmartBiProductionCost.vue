@@ -37,17 +37,26 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const canSee = useSmartBiSections();
-const tabs = computed(() => productionTabs.filter(tab => canSee(tab.key)
-  || (tab.key === 'cost-summary' && (canSee('factory-cost') || canSee('cost-by-product') || canSee('yield-cost')))
-  || (tab.key === 'labor-efficiency' && canSee('analytics-efficiency'))));
-const active = computed(() => tabs.value.find(tab => tab.key === route.query.tab)?.key ?? tabs.value[0]?.key);
 const legacySectionsAllowed = computed(() => auth.factoryType !== 'RESTAURANT' && auth.factoryType !== 'FACTORY');
+type ProductionTab = (typeof productionTabs)[number]['key'];
+type ProductionSection = keyof typeof native | 'quality' | 'cost-by-product';
+const tabSections: Partial<Record<ProductionTab, readonly ProductionSection[]>> = {
+  'cost-summary': ['cost-summary', 'factory-cost', 'cost-by-product', 'yield-cost'],
+  'labor-efficiency': ['labor-efficiency', 'analytics-efficiency'],
+};
+const tabs = computed(() => productionTabs.flatMap(tab => {
+  const defaultSection = (tabSections[tab.key] ?? [tab.key]).find(key =>
+    (key !== 'yield-cost' || legacySectionsAllowed.value) && canSee(key));
+  return defaultSection ? [{ ...tab, defaultSection }] : [];
+}));
+const activeTab = computed(() => tabs.value.find(tab => tab.key === route.query.tab) ?? tabs.value[0]);
+const active = computed(() => activeTab.value?.key);
 const section = computed(() => {
   if (active.value === 'data-analysis' && route.query.section === 'workshop-report') return 'workshop-report';
   if (active.value === 'cost-summary' && route.query.section === 'yield-cost') return 'yield-cost';
   if (active.value === 'cost-summary' && (route.query.section === 'factory-cost' || route.query.section === 'cost-by-product')) return route.query.section;
-  if (active.value === 'labor-efficiency' && (route.query.section === 'analytics-efficiency' || !canSee('labor-efficiency'))) return 'analytics-efficiency';
-  return active.value;
+  if (active.value === 'labor-efficiency' && route.query.section === 'analytics-efficiency') return 'analytics-efficiency';
+  return activeTab.value?.defaultSection;
 });
 const showSection = computed(() => {
   if (section.value === 'workshop-report' || section.value === 'yield-cost') {
@@ -69,7 +78,7 @@ function select(tab: string, section?: string) {
       <strong>{{ group === 'production' ? t('common.smartBiNav.production') : t('common.smartBiNav.cost') }}</strong>
       <el-button v-for="tab in tabs.filter(tab => tab.group === group)" :key="tab.key"
         :type="active === tab.key ? 'primary' : 'default'" :aria-current="active === tab.key ? 'page' : undefined"
-        @click="select(tab.key)">{{ t(tab.titleKey) }}</el-button>
+        @click="select(tab.key, tab.defaultSection === tab.key ? undefined : tab.defaultSection)">{{ t(tab.titleKey) }}</el-button>
     </nav>
     <nav v-if="active === 'data-analysis' && legacySectionsAllowed && canSee('workshop-report')" class="bi-tab-group">
       <el-button :type="section === 'data-analysis' ? 'primary' : 'default'" @click="select(active)">{{ t('common.smartBiNav.productionAnalysis') }}</el-button>

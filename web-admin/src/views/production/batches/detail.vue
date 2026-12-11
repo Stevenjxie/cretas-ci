@@ -56,7 +56,7 @@ const canViewBatchQuality = computed(() => permissionStore.canAccess('quality')
 function openBatchQuality() {
   if (!canViewBatchQuality.value) return;
   void router.push({ path: '/quality/inspections', query: {
-    batchId: String(batch.value!.id), batchNumber: batch.value!.batchNumber,
+    view: 'records', batchId: String(batch.value!.id), batchNumber: batch.value!.batchNumber,
   } });
 }
 

@@ -802,7 +802,7 @@ describe('溯源查询页 — 带参直开', () => {
     expect(table.text()).not.toContain('PASS');
     expect(table.text()).toContain('编号 #93001');
     await wrapper.get('[data-testid="quality-entry"] button').trigger('click');
-    expect(pushMock).toHaveBeenCalledWith({ path: '/quality/inspections', query: { batchId: '8', batchNumber: 'PB-2026-001' } });
+    expect(pushMock).toHaveBeenCalledWith({ path: '/quality/inspections', query: { view: 'records', batchId: '8', batchNumber: 'PB-2026-001' } });
     await wrapper.findAll('[data-testid="quality-entry"] button')[1].trigger('click');
     expect(pushMock).toHaveBeenCalledWith({ path: '/quality/recalls', query: { batchId: '8' } });
   });

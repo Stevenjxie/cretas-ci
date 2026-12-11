@@ -1,19 +1,42 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { h } from 'vue';
 import { createMemoryHistory, createRouter, type RouteRecordRaw } from 'vue-router';
 import productionRouter, { setupRouterGuards } from '@/router';
+import { flushPromises, mount } from '@vue/test-utils';
+import { createI18n } from 'vue-i18n';
+import DashboardDefault from '@/components/dashboard/DashboardDefault.vue';
+import QualityRateWidget from '@/components/widgets/endpoint/QualityRateWidget.vue';
+import SmartBiProductionCost from '@/views/smart-bi/SmartBiProductionCost.vue';
+import { useT } from '@/i18n-pilot/useT';
 
 const auth = vi.hoisted(() => ({
   isAuthenticated: true, isPlatform: false, factoryId: 'F-BI', factoryType: 'CENTRAL_KITCHEN',
   currentRole: 'factory_super_admin', user: { id: 1, username: 'test' },
 }));
 const access = vi.hoisted(() => ({
-  canAccess: vi.fn<(module: string) => boolean>(), setRole: vi.fn(),
+  canAccess: vi.fn<(module: string) => boolean>(), getPermissionLevel: vi.fn(() => 'w'), setRole: vi.fn(),
   loadFromDb: vi.fn(), isDbLoaded: true,
-  currentPermissions: { sales: 'r', analytics: 'r', production: 'r' },
+  currentPermissions: { sales: 'r', analytics: 'r', production: 'r', quality: 'w' },
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => access }));
+vi.mock('@/api/request', async importOriginal => ({
+  ...await importOriginal<typeof import('@/api/request')>(),
+  get: vi.fn(async () => ({ success: true, data: null })),
+}));
+vi.mock('@/views/smart-bi/FixedBiSourcePage.vue', () => ({
+  default: { template: '<div><slot :has-external-source="false" /></div>' },
+}));
+vi.mock('@/views/smart-bi/components/analysis/PageAiChatHost.vue', () => ({ default: { template: '<slot />' } }));
+vi.mock('@/views/production-analytics/ProductionAnalysis.vue', () => ({
+  __esModule: true,
+  default: { render: () => h('div') },
+}));
+vi.mock('@/views/production-analytics/M67YieldCost.vue', () => ({
+  __esModule: true,
+  default: { render: () => h('div', { 'data-test': 'yield-cost' }) },
+}));
 vi.mock('@/api/externalIntegrations', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/externalIntegrations')>(),
   getFactoryExternalAuthorizations: vi.fn(async () => ({ blacklake: { authorized: true } })),
@@ -199,4 +222,75 @@ describe('B504 keeps original policies inside each consolidated entry', () => {
     await router.push('/smart-bi/data?period=month#filters');
     expect(router.currentRoute.value.fullPath).toBe('/external-software?period=month#filters');
   });
+});
+
+describe('B504 dashboard inspection shortcuts', () => {
+  const i18n = createI18n({ legacy: false });
+  const clickTargets = [
+    ['dashboard', DashboardDefault, '.module-item'],
+    ['quality rate widget', QualityRateWidget, '.widget-base-empty button'],
+  ] as const;
+
+  it.each(clickTargets)('opens inspection records from %s', async (_name, component, selector) => {
+    auth.currentRole = 'quality_inspector';
+    access.canAccess.mockImplementation(module => module === 'dashboard' || module === 'quality');
+    await router.push('/dashboard');
+    const wrapper = mount(component, {
+      global: {
+        plugins: [router, i18n],
+        directives: { loading: () => {} },
+        stubs: {
+          ElCard: { template: '<div><slot name="header" /><slot /></div>' },
+          ElButton: { template: '<button><slot /></button>' },
+          ElEmpty: { template: '<div><slot /></div>' },
+          ElIcon: true,
+          ElTag: true,
+        },
+      },
+    });
+    try {
+      if (component === QualityRateWidget) await wrapper.get('button[title="刷新"]').trigger('click');
+      await flushPromises();
+      await wrapper.get(selector).trigger('click');
+      await flushPromises();
+      expect(router.currentRoute.value.name).toBe('QualityInspections');
+      expect(router.currentRoute.value.fullPath).toBe('/quality/inspections?view=records');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
+it('B504 opens the only permitted cost subsection for central-kitchen production staff', async () => {
+  auth.currentRole = 'production_manager';
+  access.canAccess.mockImplementation(module => module === 'production');
+  await router.push('/smart-bi/production-cost?tab=cost-summary');
+  expect(router.currentRoute.value.path).toBe('/403');
+
+  await router.push('/smart-bi/production-cost?tab=data-analysis&period=month#filters');
+  const wrapper = mount(SmartBiProductionCost, {
+    global: {
+      plugins: [router],
+      stubs: {
+        ElButton: { template: '<button><slot /></button>' },
+        ElEmpty: true,
+      },
+    },
+  });
+  try {
+    const { t } = useT();
+    const costTab = wrapper.findAll('button').find(button => button.text() === t('common.smartBiNav.costSummary'));
+    expect(costTab).toBeDefined();
+    await costTab?.trigger('click');
+    await flushPromises();
+
+    expect(router.currentRoute.value.path).toBe('/smart-bi/production-cost');
+    expect(router.currentRoute.value.query).toEqual({ tab: 'cost-summary', section: 'yield-cost', period: 'month' });
+    expect(router.currentRoute.value.hash).toBe('#filters');
+    const sectionButtons = wrapper.findAll('nav').at(-1)?.findAll('button').map(button => button.text());
+    expect(sectionButtons).toEqual([t('common.smartBiNav.outboundCosting')]);
+    await vi.waitFor(() => expect(wrapper.find('[data-test="yield-cost"]').exists()).toBe(true));
+  } finally {
+    wrapper.unmount();
+  }
 });
