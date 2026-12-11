@@ -235,6 +235,14 @@ async def test_current_wip_chart_and_batch_drilldown_use_only_available_balances
             {"工序批次号": "QA-DEPLETED", "可用量": 0, "单位": "kg", "状态": "DEPLETED"},
         ],
     }
+    # Same shape as WIP_INVENTORY_SQL: internal ids, process order and cumulative
+    # quantities are present in the source so the drilldown whitelist has something to drop.
+    for index, row in enumerate(rows["semi_finished_inventory sfi"], start=1):
+        row.update({
+            "WIP库存ID": 700 + index, "__factory_id": "F006", "批次ID": 800 + index,
+            "来源工序任务ID": 900 + index, "工序序": index, "产品ID": "sku-wip-%d" % index,
+            "累计产出量": 100 + index, "累计领用量": 50 + index,
+        })
 
     async def get_pool():
         return FakePool(rows, calls)
@@ -262,6 +270,19 @@ async def test_current_wip_chart_and_batch_drilldown_use_only_available_balances
     assert {row["工序批次号"]: row["可用量"] for row in page["rows"]} == {"QA-KG": 4, "QA-ZERO": 0}
     assert {row["状态"] for row in page["rows"]} == {"AVAILABLE"}
     assert {row["单位"] for row in page["rows"]} == {"kg"}
+    # Viewers without price permission get exactly this field contract; widening the
+    # whitelist (product id, process order, source task id, ...) must turn this red.
+    no_price_columns = ["工序批次号", "可用量", "单位", "状态"]
+    assert page["columns"] == no_price_columns
+    assert page["rows"] and all(set(row) == set(no_price_columns) for row in page["rows"])
+    priced = details.page(context, owner, True, False)["data"]
+    priced_columns = [
+        "WIP库存ID", "工序批次号", "批次ID", "来源工序任务ID", "工序序", "产品ID",
+        "累计产出量", "累计领用量", "可用量", "单位", "状态",
+    ]
+    assert sorted(priced["columns"]) == sorted(priced_columns)
+    assert all(set(row) == set(priced_columns) for row in priced["rows"])
+    assert {row["工序批次号"]: row["可用量"] for row in priced["rows"]} == {"QA-KG": 4, "QA-ZERO": 0}
     point = details.page({**context, "point": {"name": "QA-KG"}}, owner, False, False)["data"]
     assert point["total"] == 1 and point["rows"][0]["可用量"] == 4
     with pytest.raises(details.DetailError) as denied:
