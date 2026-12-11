@@ -1,4 +1,4 @@
-from .configured_blacklake_ask import _metric, _production_answer
+from .configured_blacklake_ask import _metric, _production_answer, _production_fallback
 from .test_blacklake_metric_contract import _rows
 from . import blacklake_production
 from . import conversation
@@ -9,7 +9,8 @@ from datetime import datetime, timezone
 def test_legacy_ask_defects_cover_all_stages():
     rows = [row for row in _rows() if row["report_date"].day <= 22]
     question = "上周不良数量有哪些"
-    assert _metric(question) == "production"
+    # B130: the keyword route is only a fallback when the decision model is unavailable.
+    assert _metric(question) is None and _production_fallback(question) == "production"
     answer = _production_answer(rows, question, lambda zh, en, it: zh)
     assert "砍排修油 523 KG" in answer
     assert "其余 2 道工序为 0" in answer

@@ -17,6 +17,7 @@ from smartbi.services.factory_charts import blacklake_cost, conversation_store, 
 PATH = '/api/smartbi/financial-dashboard/factory-analysis'
 COMPARE = '11月16日到22日和11月23日到29日的产量对比一下'
 OVERVIEW = '帮我分析一下黑湖整体表现'
+FINISHED_GOOD = 'blacklake-production.finished.good'
 DECISIONS = {
     '总成本合计': 'blacklake-cost.work-order-total.total',
     '按产品对比工单总成本': 'blacklake-cost.work-order-total.product',
@@ -282,13 +283,13 @@ async def test_decision_compares_months_through_factory_analysis(period_route):
 async def test_decision_single_exact_period_through_factory_analysis(period_route):
     ask_periods, reads = period_route
     days = {'start': '2026-11-16', 'end': '2026-11-18', 'label': '盘点周'}
-    result, decisions = await ask_periods('盘点那三天的产量是多少？', [days],
+    result, decisions = await ask_periods('盘点那三天的产量是多少？', [days], chart_family=FINISHED_GOOD,
                                           periodType='month_range', startMonth=10, endMonth=10)
     assert result['status'] == 'answered', result
     assert result['period']['startDate'] == days['start']
     assert result['period']['endDate'] == days['end']
-    assert '160 KG' in result['answer']
-    assert reads == [(date(2026, 11, 16), date(2026, 11, 18))]
+    assert '160KG' in result['answer'].replace(' ', '')
+    assert set(reads) == {(date(2026, 11, 16), date(2026, 11, 18))}
     assert len(decisions) == 1
 
 
@@ -316,10 +317,12 @@ async def test_decision_period_reaches_generic_blacklake_catalogue(period_route)
 
 async def test_decision_without_period_keeps_chart_period(period_route):
     ask_periods, reads = period_route
-    result, decisions = await ask_periods('产量是多少？', [], periodType='month_range', startMonth=10, endMonth=10)
+    result, decisions = await ask_periods('产量是多少？', [], chart_family=FINISHED_GOOD,
+                                          periodType='month_range', startMonth=10, endMonth=10)
     assert result['status'] == 'answered', result
-    assert '100 KG' in result['answer'] and '160 KG' not in result['answer']
-    assert reads == [(date(2026, 10, 1), date(2026, 10, 31))]
+    answer = result['answer'].replace(' ', '')
+    assert '100KG' in answer and '160KG' not in answer
+    assert set(reads) == {(date(2026, 10, 1), date(2026, 10, 31))}
     assert len(decisions) == 1
 
 

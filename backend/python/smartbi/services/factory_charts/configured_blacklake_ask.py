@@ -165,9 +165,14 @@ def _metric(question: str) -> str | None:
         return "orders"
     if "出成率" in question:
         return "yield"
-    if re.search(r"产量|产出|成品入库|良品量|不良数量", question) or (
-        _foreign_production_period(question) is not None
-    ):
+    # Output / good-quantity questions are not routed here. The decision model picks the
+    # Blacklake production family from the catalogue, so zh/en/it reach the same tool.
+    return None
+
+
+def _production_fallback(question: str) -> str | None:
+    """Keyword route used ONLY when the decision model is unavailable (B130: it never runs ahead of the model)."""
+    if re.search(r"产量|产出|成品入库|良品量|不良数量", question) or _foreign_production_period(question) is not None:
         return "production"
     return None
 
@@ -702,6 +707,9 @@ async def answer(
         if decided and period_mode["periods"] in ([], None) and blacklake_ask.CHINESE_EXACT_DAY.search(period_question):
             # An empty or unresolved plan cannot widen a written date to the chart's whole period.
             decided = False
+        if not decided and not metric and not use_chart_report:
+            # The decision model gave no usable decision: only now may the keyword route answer.
+            metric = _production_fallback(metric_question)
         relative_scope = None
         if decided and scope["period_type"] == "all" and _COMPARE_ID not in selected_ids:
             relative_scope = _relative_window(period_question, scope, today)
