@@ -1644,6 +1644,16 @@ class StreamTurnCollectorEntryParityContractTest {
 
     // ------------------------------------------------------------------ #1782 终审低项: 数字班组 (mode=READ 调门面)
 
+    /**
+     * 本组只测「经门面走流式 + 交办」的路由; 写工具有没有安全预览 (B668 拒收) 由
+     * DigitalCrewPreviewUnsupportedRefusalMvcContractTest 用真工具测, 这里的执行门桩声明「有安全预览」。
+     */
+    private static com.cretas.aims.service.crew.DigitalCrewExecutionGate previewCapableCrewGate() {
+        com.cretas.aims.service.crew.DigitalCrewExecutionGate gate = mock(com.cretas.aims.service.crew.DigitalCrewExecutionGate.class);
+        when(gate.supportsWritePreview(any())).thenReturn(true);
+        return gate;
+    }
+
     @Test
     @DisplayName("数字班组 ask (READ, 带 sessionId) 走流式: 写意图有写权限 → READ_MODE_WRITE_BLOCKED, 执行层 0 次, 交办")
     void digitalCrewAskWithWritePermissionIsReadModeBlocked() throws Exception {
@@ -1757,7 +1767,7 @@ class StreamTurnCollectorEntryParityContractTest {
                     mock(DigitalCrewRoleMappingRepository.class), mock(DigitalCrewSettingLogRepository.class),
                     mock(DigitalCrewDelegationLockRepository.class), users, mock(PermissionService.class), h.facade(),
                     h.recognizer, mock(PreviewTokenService.class), mock(FactoryCapabilityPackSelector.class),
-                    mock(FactoryBusinessTypeResolver.class), mock(com.cretas.aims.service.crew.DigitalCrewExecutionGate.class),
+                    mock(FactoryBusinessTypeResolver.class), previewCapableCrewGate(),
                     mock(PlatformTransactionManager.class));
             view = crew.ask(FACTORY, new DigitalCrewService.Actor(AuthenticatedActorType.FACTORY_USER, USER, ROLE),
                     "planner", input, SESSION);
@@ -1802,7 +1812,7 @@ class StreamTurnCollectorEntryParityContractTest {
                     mock(DigitalCrewRoleMappingRepository.class), mock(DigitalCrewSettingLogRepository.class),
                     locks, users, mock(PermissionService.class), h.facade(), h.recognizer,
                     mock(PreviewTokenService.class), mock(FactoryCapabilityPackSelector.class),
-                    mock(FactoryBusinessTypeResolver.class), mock(com.cretas.aims.service.crew.DigitalCrewExecutionGate.class),
+                    mock(FactoryBusinessTypeResolver.class), previewCapableCrewGate(),
                     mock(PlatformTransactionManager.class));
             view = crew.ask(FACTORY, new DigitalCrewService.Actor(AuthenticatedActorType.FACTORY_USER, USER, ROLE),
                     member, input, SESSION);

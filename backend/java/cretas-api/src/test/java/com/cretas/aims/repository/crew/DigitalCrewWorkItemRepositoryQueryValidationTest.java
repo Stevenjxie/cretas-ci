@@ -130,6 +130,8 @@ class DigitalCrewWorkItemRepositoryQueryValidationTest {
 
     @BeforeEach
     void setUp() {
+        // 本类测交办 / 对账的 JPA 查询; 写工具有没有安全预览 (B668 拒收) 另由真工具的 MVC 契约测试测
+        when(executionGate.supportsWritePreview(any())).thenReturn(true);
         items.deleteAll();
         memberSettings.deleteAll();
         settingLogs.deleteAll();
