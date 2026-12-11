@@ -39,7 +39,7 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v7"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v8"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
@@ -426,6 +426,8 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "区分合计、分项对比、按期趋势和降序排序。指定分组、占比或时间粒度时必须匹配，不用合计降级。"
                         "产品分组不是产品筛选。各产品占总产量用 production.product-share；"
                         "按产品看产量随时间变化用 production.product-trend（月×产品），而非全厂单线或产品合计。"
+                        "按产品看各月销售数量用 sales.product-quantity-trend，按产品看各月销售金额用 "
+                        "sales.product-amount-trend；两者是销售订单口径，不能代替发货出库量，目录没有时返回 unsupported:metric。"
                         "本厂业务目录中的 purchase 及 purchase-batch-lineage 来源是确认收货或入库事实，"
                         "不代表采购订单。未明确要求实收/入库口径的采购量、采购金额或采购单价，"
                         "以及订购和到货的比较，都需要采购订单口径。"

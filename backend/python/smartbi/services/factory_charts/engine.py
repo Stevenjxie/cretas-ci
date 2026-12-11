@@ -78,6 +78,8 @@ _FAMILY_LABELS = {
     'production.output': '产量趋势', 'production.products': '产品产量',
     'production.product-share': '按产品的产量占比（同单位总产量为分母）',
     'production.product-trend': '各产品月度产量趋势（月×产品）',
+    'sales.product-quantity-trend': '各产品月度销售订单数量趋势（月×产品，订单口径，非发货出库）',
+    'sales.product-amount-trend': '各产品月度销售金额趋势（月×产品，逐单对账的订单行折后金额）',
     'production.quality': '生产良品率', 'production.yield': '生产出成率',
     'quality.pass': '检验合格率', 'quality.defect': '检验不良率',
     'quality.counts': '不良排名', 'sales.trend': '销售金额趋势',
@@ -562,27 +564,13 @@ def _production_product_views(frame, cols, source):
             candidates.append(share)
         if 'month' not in rows or rows['month'].isna().any():
             continue
-        monthly = rows.groupby(['month', 'product'])['quantity'].sum()
-        if len(monthly) > 100:
-            continue
-        months = pd.period_range(rows['month'].min(), rows['month'].max(), freq='M')
-        if len(months) > 100:
-            continue
-        months = months.astype(str).tolist()
-        points = [(f'{month} · {name}', quantity) for (month, name), quantity in monthly.items()]
-        value = Series(f'production.product-trend@{quantity_unit}', f'各产品月度产量趋势（{quantity_unit}）',
-                       '生产', quantity_unit, points, source, 'nonadditive')
-        trend = series_candidate(value, 'line')
-        option = trend['chart']['echartsOption']
-        option['xAxis']['data'] = months
-        option['legend'] = {'type': 'scroll'}
-        option['series'] = [
-            {'name': name, 'type': 'line', 'showSymbol': True, 'connectNulls': False,
-             'data': [monthly.get((month, name)) for month in months]}
-            for name in totals.index
-        ]
-        trend['findings']['limitations'] = [unit_note + '；没有记录的产品月份留空']
-        candidates.append(trend)
+        from .cross_dimension import month_trend_candidate
+        trend = month_trend_candidate(
+            rows.rename(columns={'product': 'label', 'quantity': 'value'}),
+            f'production.product-trend@{quantity_unit}', f'各产品月度产量趋势（{quantity_unit}）',
+            '生产', quantity_unit, source, unit_note + '；没有记录的产品月份留空')
+        if trend is not None:
+            candidates.append(trend)
     for candidate in candidates:
         candidate['pointSummary'] = {'count': len(candidate['tableData']), 'order': 'listed'}
         candidate.setdefault('engine', {})['sourceQuantityUnit'] = candidate['id'].split('@', 1)[1].split(':', 1)[0]
@@ -675,6 +663,12 @@ def factory_candidates(dataset, request, can_price):
     if (dataset.source.startswith('production · ') and getattr(request, 'guided', False)
             and not getattr(request, 'analysis_subject', None)):
         eligible.extend(_production_product_views(frame, cols, dataset.source))
+    if (dataset.source.startswith('sales-sku · ') and getattr(request, 'guided', False)
+            and not getattr(request, 'analysis_subject', None)):
+        from .cross_dimension import sales_product_month
+        extra, extra_gaps = sales_product_month(frame, dataset.source, can_price)
+        eligible.extend(extra)
+        gaps.extend(extra_gaps)
     # Unit grouping precedes rates, so kg and boxes never share a denominator.
     for value_key, denominator_key, key, title in [
         ('good', 'output', 'production.quality', '生产良品率'),
