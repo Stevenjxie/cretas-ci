@@ -468,7 +468,7 @@ async def write_usage_batch(connection, batch: list[dict]) -> None:
         columns = columns[:10]
     placeholders = ", ".join(f"${i}" for i in range(1, len(columns) + 1))
     # An explicit arbiter requires SELECT RLS on prospective rows. The
-    # background writer can INSERT tenant rows under __internal__, not read them.
+    # writer uses DO NOTHING without reading the conflicting record.
     conflict = " ON CONFLICT DO NOTHING" if has_level_rows else ""
     insert = f"INSERT INTO smart_bi_llm_usage ({', '.join(columns)}) VALUES ({placeholders})"
     await connection.executemany(
@@ -479,13 +479,15 @@ async def write_usage_batch(connection, batch: list[dict]) -> None:
 
 async def _persist_usage_batch(batch):
     from smartbi.config import get_pg_pool
+    from smartbi.tenant_ctx import cross_tenant_scope
 
     pool = await asyncio.wait_for(get_pg_pool(), timeout=2)
     if pool is None:
         logger.warning("No pg_pool available, dropping %d LLM usage records", len(batch))
         return
-    async with pool.acquire(timeout=2) as connection:
-        await asyncio.wait_for(write_usage_batch(connection, batch), timeout=4)
+    with cross_tenant_scope("flush server-collected LLM usage across factories"):
+        async with pool.acquire(timeout=2) as connection:
+            await asyncio.wait_for(write_usage_batch(connection, batch), timeout=4)
 
 
 async def _flush_loop() -> None:
