@@ -83,8 +83,9 @@ def dataset_for(payload, collected, day):
     import pandas as pd
     from .engine import Dataset
 
-    summary = payload["summary"]
-    if not summary["yieldComparableOrders"] or summary["yieldRate"] is None:
+    # An empty period's cost payload carries no summary at all: that is "no comparable order", not an error.
+    summary = (payload or {}).get("summary") or {}
+    if not summary.get("yieldComparableOrders") or summary.get("yieldRate") is None:
         return None
     stamp = f" · 快照采集 {collected.isoformat(timespec='minutes')}" if collected else ""
     # The yield is one whole-period figure; 日期 only keeps it inside the period window the caller asked for.
