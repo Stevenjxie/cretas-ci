@@ -36,6 +36,15 @@ OWN_UPLOAD, OTHER_UPLOAD = 11, 22
 # Amounts chosen so they cannot collide with anything else in a response.
 OWN_REVENUE, OWN_COST = 3200.57, 1234.51
 OTHER_REVENUE, OTHER_COST = 8123.45, 6543.21
+# ACC-C-1211-r2 B653: the production acceptance upload (three whole-number rows).
+# Whole numbers are the shape that broke: pandas sums them to numpy.int64.
+INT_UPLOAD = 33
+INT_ROWS = (
+    {"product": "QA-A", "quantity": 2, "revenue": 100, "cost": 60},
+    {"product": "QA-B", "quantity": 3, "revenue": 200, "cost": 90},
+    {"product": "QA-C", "quantity": 4, "revenue": 300, "cost": 150},
+)
+INT_REVENUE, INT_COST = 600, 300
 
 
 def _headers(factory=OWN, role="finance_manager"):
@@ -76,6 +85,10 @@ def db_file(tmp_path):
         db.execute("INSERT INTO smart_bi_pg_excel_uploads VALUES (?, ?)", (upload, factory))
         db.execute("INSERT INTO smart_bi_dynamic_data (factory_id, upload_id, row_data) VALUES (?, ?, ?)",
                    (factory, upload, json.dumps({"产品": "甲", "销售额": revenue, "成本": cost})))
+    db.execute("INSERT INTO smart_bi_pg_excel_uploads VALUES (?, ?)", (INT_UPLOAD, OWN))
+    for row in INT_ROWS:
+        db.execute("INSERT INTO smart_bi_dynamic_data (factory_id, upload_id, row_data) VALUES (?, ?, ?)",
+                   (OWN, INT_UPLOAD, json.dumps(row)))
     db.commit()
     db.close()
     return path
@@ -141,9 +154,16 @@ def _assert_masked(body):
     assert body["costStructure"] and all(v is None for v in body["costStructure"].values())
     scenario = body["scenarios"][0]
     assert (scenario["name"], scenario["priceChangePct"]) == ("s1", 10)
-    for key in ("currentRevenue", "currentCost", "currentGrossProfit", "currentGrossMargin",
-                "projectedRevenue", "projectedGrossProfit", "revenueImpact", "breakevenPriceChangePct"):
-        assert scenario[key] is None, key
+    # Inputs = what the caller sent (name, the scenario knobs); everything else in the
+    # response is derived from the upload's money columns and must be null. The key set
+    # comes from the response, so a newly added figure is covered without editing this list.
+    inputs = {"name", "priceChangePct", "costChangePct", "trafficChangePct"}
+    derived = set(scenario) - inputs
+    # Guard against a vacuous loop: the four figures once missed here must be present.
+    assert {"grossProfitImpact", "projectedGrossMargin", "revenueImpactPct",
+            "grossProfitImpactPct"} <= derived
+    for key in sorted(derived):
+        assert scenario[key] is None, f"scenario[{key!r}] not masked: {scenario[key]!r}"
     assert body["sensitivityMatrix"] and all(
         c["grossProfit"] is None and c["grossMargin"] is None for c in body["sensitivityMatrix"])
     chart = body["comparisonChart"]
@@ -180,3 +200,32 @@ async def test_body_factory_cannot_switch_tenant(client):
     response = await client.post(PATH, json=_body(OTHER_UPLOAD, factoryId=OTHER), headers=_headers(OWN))
     assert response.status_code == 403, response.text
     assert str(OTHER_REVENUE) not in response.text
+
+
+async def test_whole_number_upload_returns_baseline_600_300_to_price_viewer(client):
+    """ACC-C-1211-r2: this request answered HTTP 500 in production (upload 5364)."""
+    response = await client.post(PATH, json=_body(INT_UPLOAD), headers=_headers(OWN))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["success"] is True and body["amountsHidden"] is False
+    assert body["costStructure"]["totalRevenue"] == INT_REVENUE
+    assert body["costStructure"]["totalCost"] == INT_COST
+    scenario = body["scenarios"][0]
+    assert (scenario["currentRevenue"], scenario["currentCost"]) == (INT_REVENUE, INT_COST)
+    assert scenario["currentGrossProfit"] == INT_REVENUE - INT_COST
+    assert scenario["currentGrossMargin"] == 0.5
+    baseline = body["comparisonChart"]["labels"].index("基准")
+    assert body["comparisonChart"]["revenues"][baseline] == INT_REVENUE
+    assert body["comparisonChart"]["costs"][baseline] == INT_COST
+    assert client.price_calls == [OWN]
+
+
+async def test_whole_number_upload_stays_masked_without_price_permission(client):
+    response = await client.post(PATH, json=_body(INT_UPLOAD), headers=_headers(OWN, role="warehouse_worker"))
+    assert response.status_code == 200, response.text
+    _assert_masked(response.json())
+    scenario = response.json()["scenarios"][0]
+    assert scenario["currentCost"] is None and scenario["projectedCost"] is None
+    # 600 / 300 must not appear anywhere, in any key, for a caller without price permission.
+    assert not re.search(r"(?<![\d.])(600|300)(\.0+)?(?![\d.])", response.text), response.text
+    assert client.price_calls == [OWN]
