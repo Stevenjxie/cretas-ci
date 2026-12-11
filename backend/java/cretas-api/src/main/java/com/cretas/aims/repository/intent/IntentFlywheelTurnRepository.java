@@ -37,7 +37,8 @@ public interface IntentFlywheelTurnRepository extends JpaRepository<IntentFlywhe
      */
     @Modifying
     @Transactional
-    @Query("UPDATE IntentFlywheelTurn t SET t.reaction = :reaction, t.reactedAt = :at, t.reactionTurnId = NULL " +
+    @Query("UPDATE IntentFlywheelTurn t SET t.reaction = :reaction, t.reactedAt = :at, t.reactionTurnId = NULL, " +
+            "t.confirmDigest = COALESCE(t.confirmDigest, :digest) " +
             "WHERE t.turnId = :turnId AND t.factoryId = :factoryId AND t.userId = :userId " +
             "AND (t.reaction IS NULL OR t.reaction = :skipped) " +
             "AND t.finalStatus IN :confirmStatuses " +
@@ -47,5 +48,24 @@ public interface IntentFlywheelTurnRepository extends JpaRepository<IntentFlywhe
                           @Param("confirmStatuses") Collection<String> confirmStatuses,
                           @Param("skipped") IntentFlywheelTurn.Reaction skipped,
                           @Param("reaction") IntentFlywheelTurn.Reaction reaction,
+                          @Param("digest") String digest,
                           @Param("at") LocalDateTime at);
+
+    /**
+     * 确认入口 (令牌没带卡片引用, B684): 本人本厂、出过确认卡、卡片意图与令牌意图一致、还没判过 (或只被判「跳过」),
+     * 且在铸票时间窗口内的卡片轮, 新的在前。命中后仍走 {@link #confirmSourceTurn} 的同一组条件落标。
+     */
+    @Query("SELECT t FROM IntentFlywheelTurn t WHERE t.factoryId = :factoryId AND t.userId = :userId " +
+            "AND t.finalStatus IN :confirmStatuses " +
+            "AND COALESCE(t.responseIntentCode, t.decidedIntentCode) = :intentCode " +
+            "AND (t.reaction IS NULL OR t.reaction = :skipped) " +
+            "AND t.createdAt >= :from AND t.createdAt <= :to ORDER BY t.createdAt DESC, t.id DESC")
+    List<IntentFlywheelTurn> findCardsForUnreferencedToken(@Param("factoryId") String factoryId,
+                                                           @Param("userId") Long userId,
+                                                           @Param("intentCode") String intentCode,
+                                                           @Param("confirmStatuses") Collection<String> confirmStatuses,
+                                                           @Param("skipped") IntentFlywheelTurn.Reaction skipped,
+                                                           @Param("from") LocalDateTime from,
+                                                           @Param("to") LocalDateTime to,
+                                                           Pageable firstOnly);
 }

@@ -152,6 +152,30 @@ public class IntentFlywheelRecorder {
         submit(() -> persist(draft), factoryId);
     }
 
+    /** 流式卡片轮在流结束时才写, 客户端可能在那之前已拿到卡去铸预览票: 允许卡轮比票晚这么久。 */
+    static final java.time.Duration UNREFERENCED_CARD_SKEW = java.time.Duration.ofMinutes(2);
+    /** 没带引用的令牌只回看铸票前这么久的卡片: 令牌只活 300 秒, 30 分钟窗口会把用户早先没理的旧卡记成 CONFIRMED (B684 复审 nit 1)。 */
+    static final java.time.Duration UNREFERENCED_CARD_LOOKBACK = java.time.Duration.ofMinutes(10);
+
+    static final String METRIC_CONFIRM_UNREFERENCED = "cretas.ai.flywheel.confirm_unreferenced";
+
+    /** 无引用令牌找卡的结果: 恰好一张才算 labelled; 0 张 none; ≥2 张 ambiguous (不猜)。 */
+    static String unreferencedOutcome(int eligibleCards) {
+        if (eligibleCards == 1) return "labelled";
+        return eligibleCards == 0 ? "none" : "ambiguous";
+    }
+
+    private void countUnreferenced(String outcome) {
+        log.info("[flywheel] unreferenced confirmation outcome={}", outcome);
+        if (meterRegistry != null) {
+            try {
+                meterRegistry.counter(METRIC_CONFIRM_UNREFERENCED, "outcome", outcome).increment();
+            } catch (RuntimeException ignored) {
+                // 计数失败不影响记录
+            }
+        }
+    }
+
     /** 确认入口: 用户点了确认卡 → 出这张卡的那一轮记 CONFIRMED。从不抛。 */
     public void recordConfirm(String factoryId, String commandDigest) {
         recordConfirm(factoryId, null, commandDigest, null);
@@ -175,13 +199,33 @@ public class IntentFlywheelRecorder {
             } else if (previewTokens != null && token != null && userId != null) {
                 previewTokens.findByToken(token)
                         .filter(t -> factoryId.equals(t.getFactoryId()) && factoryId.equals(t.getTenantId())
-                                && userId.equals(t.getUserId()) && t.getSourceTurnId() != null
+                                && userId.equals(t.getUserId())
                                 && t.getIntentCode() != null)
                         .ifPresent(t -> {
+                            String digest = t.getCommandDigest() == null || t.getCommandDigest().isBlank()
+                                    ? commandDigest : t.getCommandDigest();
                             // 引用是客户端带回的: 只认出了确认卡、且卡片意图与令牌意图一致的本人轮次 (B600 N8)
-                            if (repository.confirmSourceTurn(t.getSourceTurnId(), factoryId, userId, t.getIntentCode(),
+                            String sourceTurnId = t.getSourceTurnId();
+                            if (sourceTurnId == null) {
+                                // B684: 客户端没带引用 (web-admin 从不带; 生产 0/545 卡轮有引用), 由服务端按令牌自己
+                                // 持有的 工厂+本人+意图+铸票时间 找还没判的确认卡。CONFIRMED 会进训练/评测数据, 错标比缺标更糟:
+                                // 只有恰好一张候选才落标, 0 张或 ≥2 张一律不标 (卡片轮不存工具参数, 无法再按参数做身份核对)。
+                                LocalDateTime minted = t.getCreatedAt() == null ? LocalDateTime.now() : t.getCreatedAt();
+                                var cards = repository.findCardsForUnreferencedToken(factoryId, userId, t.getIntentCode(),
+                                        FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
+                                        minted.minus(UNREFERENCED_CARD_LOOKBACK), minted.plus(UNREFERENCED_CARD_SKEW),
+                                        PageRequest.of(0, 2));
+                                String outcome = unreferencedOutcome(cards.size());
+                                if (!"labelled".equals(outcome)) {
+                                    countUnreferenced(outcome);
+                                    return;
+                                }
+                                sourceTurnId = cards.get(0).getTurnId();
+                                countUnreferenced(outcome);
+                            }
+                            if (repository.confirmSourceTurn(sourceTurnId, factoryId, userId, t.getIntentCode(),
                                     FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
-                                    IntentFlywheelTurn.Reaction.CONFIRMED, LocalDateTime.now()) == 1) {
+                                    IntentFlywheelTurn.Reaction.CONFIRMED, digest, LocalDateTime.now()) == 1) {
                                 countReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
                             } else {
                                 log.warn("[flywheel] confirmation source turn was not eligible or not found");

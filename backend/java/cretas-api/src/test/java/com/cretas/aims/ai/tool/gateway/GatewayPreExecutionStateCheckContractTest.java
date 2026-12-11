@@ -373,7 +373,7 @@ class GatewayPreExecutionStateCheckContractTest {
         AIIntentConfig config = intent(INTENT);
         IntentExecuteResponse preview = dispatch.executeToolPreview(tool, FACTORY,
                 IntentExecuteRequest.builder().intentCode(INTENT).userInput("开始任务 12")
-                        .context(new java.util.HashMap<>(Map.of("taskId", 12))).previewOnly(true).build(),
+                        .context(new java.util.HashMap<String, Object>(Map.of("taskId", 12))).previewOnly(true).build(),
                 config, USER, ROLE);
         IntentExecuteResponse.ConfirmableAction action = preview.getConfirmableAction();
         assertThat(action).as("写工具预览通过必须铸出凭据").isNotNull();
