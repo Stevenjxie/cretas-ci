@@ -595,6 +595,9 @@ public class PermissionServiceImpl implements PermissionService {
         if (SELF_WAGE_VIEW_PERMISSION.equals(permissionCode)) {
             return true;
         }
+        if (LEAVE_SUBMIT_SELF_PERMISSION.equals(permissionCode)) {
+            return com.cretas.aims.service.intent.FrontlineAiWriteGrantService.isFrontline(role.name());
+        }
 
         // 解析权限代码 (格式: module:action)
         String[] parts = permissionCode.split(":");

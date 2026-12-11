@@ -184,7 +184,8 @@ class ToolDescriptorCatalogTest {
                     boolean supplierComparison = "supplier_price_comparison".equals(entry.toolName());
                     boolean workflowAllocationPreview = "canvas_product_process_workflow_config".equals(entry.toolName());
                     // A new preview schema is explicitly v1.1; governance remains review-required.
-                    String expectedVersion = controlledPurchase || supplierComparison ? "2.0.0"
+                    boolean scopedLeaveSubmit = "hr_leave_submit".equals(entry.toolName());
+                    String expectedVersion = controlledPurchase || supplierComparison || scopedLeaveSubmit ? "2.0.0"
                             : workflowAllocationPreview ? "1.1.0" : "1.0.0";
                     assertThat(entry.version()).isEqualTo(expectedVersion);
                     if (controlledPurchase) {
