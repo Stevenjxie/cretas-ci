@@ -1,5 +1,6 @@
 package com.cretas.aims.service.smartbi.impl;
 
+import com.cretas.aims.client.AgentInsightsClient;
 import com.cretas.aims.client.GoldFinanceClient;
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.controller.SmartBIAnalysisController;
@@ -17,6 +18,7 @@ import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
 import com.cretas.aims.repository.smartbi.SmartBiUsageRecordRepository;
 import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.smartbi.DepartmentAnalysisService;
+import com.cretas.aims.service.smartbi.DynamicAnalysisService;
 import com.cretas.aims.service.smartbi.GoldDashboardBuilder;
 import com.cretas.aims.service.smartbi.InventoryHealthAnalysisService;
 import com.cretas.aims.service.smartbi.MetricCalculatorService;
@@ -202,7 +204,7 @@ class GoldDashboardSourceFailureContractTest {
     }
 
     @Test
-    void authenticatedPlatformRequestRejectsBlankFactoryBeforeGoldLookup() throws Exception {
+    void authenticatedPlatformRequestsRejectBlankFactoryBeforeGoldOrPython() throws Exception {
         String token = "synthetic-gold-platform-token";
         var jwt = mock(JwtUtil.class);
         when(jwt.validateToken(token)).thenReturn(true);
@@ -212,8 +214,11 @@ class GoldDashboardSourceFailureContractTest {
         var auth = new JwtAuthInterceptor();
         ReflectionTestUtils.setField(auth, "jwtUtil", jwt);
         ReflectionTestUtils.setField(auth, "tokenBlacklistService", mock(TokenBlacklistService.class));
+        var dynamics = mock(DynamicAnalysisService.class);
+        var python = mock(AgentInsightsClient.class);
         var controller = new SmartBIDashboardController(sales, departments, legacyRegion, finance,
-                mock(InventoryHealthAnalysisService.class), null, recommendations, dashboard, null, null);
+                mock(InventoryHealthAnalysisService.class), null, recommendations, dashboard, null, dynamics);
+        ReflectionTestUtils.setField(controller, "agentInsightsClient", python);
         var http = MockMvcBuilders.standaloneSetup(controller).addInterceptors(auth)
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
 
@@ -222,7 +227,22 @@ class GoldDashboardSourceFailureContractTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest());
         verify(jwt).isExplicitPlatformToken(token);
-        verifyNoInteractions(client, legacySales, legacyRegion, legacyFinance);
+        String dates = "?startDate=" + START + "&endDate=" + END;
+        for (String path : java.util.List.of(
+                "/dashboard",
+                "/dashboard/executive/custom" + dates,
+                "/dashboard/executive/insights",
+                "/dashboard/executive/insights/custom" + dates,
+                "/dashboard/executive/insights/custom/stream" + dates,
+                "/analysis/dynamic?uploadId=77",
+                "/analysis/dynamic/kpis?uploadId=77")) {
+            http.perform(get(URI.create("/api/mobile/%20/smart-bi" + path))
+                            .header("Authorization", "Bearer " + token)
+                            .accept(path.contains("/stream") ? MediaType.TEXT_EVENT_STREAM : MediaType.APPLICATION_JSON))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("工厂参数不能为空"));
+        }
+        verifyNoInteractions(client, legacySales, legacyRegion, legacyFinance, dynamics, python);
 
         String factory = "F_GOLD_BLANK_CONTROL";
         when(client.fetchDataRange(factory)).thenReturn(Map.of("day_count", 0));
@@ -230,6 +250,12 @@ class GoldDashboardSourceFailureContractTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
         verify(client).fetchDataRange(factory);
         verify(legacySales).findKpiSummary(eq(factory), any(), any());
+
+        when(dynamics.getKPIsOnly(factory, 77L)).thenReturn(java.util.List.of());
+        http.perform(get("/api/mobile/{factoryId}/smart-bi/analysis/dynamic/kpis", factory)
+                        .header("Authorization", "Bearer " + token).param("uploadId", "77"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
+        verify(dynamics).getKPIsOnly(factory, 77L);
     }
 
     private void stubGoldPresence() throws IOException {

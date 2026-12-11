@@ -248,6 +248,7 @@ async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch)
 
     import asyncpg
     from smartbi import config
+    from smartbi.api.insight import _load_agg_strategy_map, _load_upload_data
 
     dsn = os.getenv("SMARTBI_PG_DSN")
     if not dsn:
@@ -276,6 +277,11 @@ async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch)
             (2, 78, json.dumps({"数量": 45178, "销售额": 99999})),
         ])
 
+        await conn.executemany("INSERT INTO smart_bi_pg_field_definitions VALUES ($1, $2, $3)", [
+            (77, "数量", "sum"),
+            (78, "数量", "avg"),
+        ])
+
         class Pool:
             @asynccontextmanager
             async def acquire(self):
@@ -285,6 +291,12 @@ async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch)
             return Pool()
 
         monkeypatch.setattr(config, "get_pg_pool", get_pool)
+        foreign_factory = "F_FOREIGN_CONTRACT"
+        assert await _load_upload_data(78, factory_id=foreign_factory) == [{"数量": 45178, "销售额": 99999}]
+        assert await _load_upload_data(78, factory_id=FACTORY) == []
+        assert await _load_agg_strategy_map(78, factory_id=foreign_factory) == {"数量": "avg"}
+        assert await _load_agg_strategy_map(78, factory_id=FACTORY) == {}
+
         valid = await entry.client.post("/api/insight/quick-summary", json={"upload_id": 77})
         assert valid.status_code == 200
         assert _column(valid.json(), "数量")["sum"] == 1200

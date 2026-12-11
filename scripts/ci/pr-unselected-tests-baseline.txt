@@ -701,7 +701,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/SalesOrder
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/SalesOrderInvoiceTodoAfterCommitJpaTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/SalesOrderInvoiceTodoProcessorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/SalesReturnCostServiceTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/ShipmentSkuMarginServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/impl/CashMovementVoucherListenerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/impl/PaymentRecordServiceImplCrossTenantTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/finance/impl/VoucherExportKingdeeTemplateTest.java

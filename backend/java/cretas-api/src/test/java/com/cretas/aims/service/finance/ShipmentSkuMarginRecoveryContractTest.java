@@ -17,7 +17,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class ShipmentSkuMarginServiceTest {
+class ShipmentSkuMarginRecoveryContractTest {
     static final String F="TEST-FACTORY";
     static final LocalDate START=LocalDate.of(2026,10,1), END=LocalDate.of(2026,10,31);
     EmbeddedDatabase db; JdbcTemplate jdbc; SalesDeliveryItemRepository repo;
