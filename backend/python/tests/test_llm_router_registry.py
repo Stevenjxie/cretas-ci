@@ -456,11 +456,13 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
         assert all(
             p in llm_router._ALIYUN_FREE_QUOTA
             or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
-                         llm_router.SLOT.VL)
+                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER)
                 and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
             for p in _b(chain)
         ), slot
-        expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review"}
+        # 12-11 (CHART-SLOT-FREE-1211): chart / mapper 在 8B 之后接 C、B 35B ⇒ 也有 C
+        expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review",
+                                   "chart", "mapper"}
         assert any(a == "aliyun_c_vl" for a, _m in chain) is expects_c, slot
         if slot is llm_router.SLOT.VL:
             # 12-11 (VL-FREE-1211): A、C kimi 额度用完后识图只剩带图实测过的 35B; B 只有这一个型号
@@ -548,7 +550,10 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
             # 字面期望(不引用实现常量, 否则打乱顺序自己跟自己比也不红); 14B 因 Aurora 隔离不进链
             literal_b = [("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
                          ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash")]
-            assert chain == [local] + literal_b, f"{slot.value}: {chain}"
+            # 12-11 (CHART-SLOT-FREE-1211): 严格 JSON 两槽在 B 白名单之后再接实测过的 C、B 35B; simple_text 不接
+            literal_35b = ([("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")]
+                           if slot.value in ("chart", "mapper") else [])
+            assert chain == [local] + literal_b + literal_35b, f"{slot.value}: {chain}"
         elif slot is llm_router.SLOT.EXTRACTION:
             assert chain[-1] == local and chain[0] in llm_router._EXTRACTION_ALIYUN_ORDER
         elif slot not in llm_router._NO_TEXT_TAIL_SLOTS:

@@ -539,7 +539,7 @@ def test_action_pool_switch_default_and_on(monkeypatch, caplog):
     assert "ACTION_LOGPROB_POOL" in caplog.text
     for slot in llm_router.SLOT:
         if slot not in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
-                         llm_router.SLOT.VL):
+                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER):
             assert not set(expected).intersection(llm_router._build_chain(slot)), slot
         else:
             # 文本回落只用 C、B, 顺序 C → B; A 的 35B(12-11 两次 403)不进任何文本链

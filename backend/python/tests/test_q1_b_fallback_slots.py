@@ -22,8 +22,10 @@ from common.llm_router import SLOT
 pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
 
 Q1_SLOTS = [SLOT.EXTRACTION, SLOT.SIMPLE_TEXT, SLOT.CHART, SLOT.MAPPER]
-# 12-11 PHASE 1b: 这四个槽可用 C、B 的 qwen4-35b-a3b; 本地优先三槽 / 决策 / 识图不行。
-QWEN4_TEXT_SLOTS = (SLOT.CHAT, SLOT.EXTRACTION, SLOT.INSIGHTS, SLOT.REVIEW)
+# 12-11 PHASE 1b: 这四个槽可用 C、B 的 qwen4-35b-a3b; CHART-SLOT-FREE-1211 再加严格 JSON 两槽(CHART / MAPPER,
+# 8B 仍在链头)。SIMPLE_TEXT / 决策 / 识图不行。
+QWEN4_TEXT_SLOTS = (SLOT.CHAT, SLOT.EXTRACTION, SLOT.INSIGHTS, SLOT.REVIEW, SLOT.CHART, SLOT.MAPPER)
+STRICT_JSON_SLOTS = (SLOT.CHART, SLOT.MAPPER)
 B = "aliyun_b_vl"
 B_ORDER = [(B, "qwen4-max"), (B, "deepseek-v4.1-flash-1017"), (B, "kimi-k3.1-pro"), (B, "deepseek-v4.1-flash")]
 AURORA14 = ("aurora_chart", "qwen3:14b")
@@ -44,12 +46,13 @@ class _Resp:
 @pytest.fixture
 def wire(monkeypatch):
     """假 HTTP 客户端: mode[pair] ∈ ok / quota403 / empty / unreachable / busy429; 记录发出的 pair 与闸的每个结论。"""
-    state = {"sent": [], "gate": [], "mode": {}, "default": "empty"}
+    state = {"sent": [], "bodies": [], "gate": [], "mode": {}, "default": "empty"}
 
     async def fake_post(url, headers=None, json=None, timeout=None):
         account = url.split("//", 1)[1].split("/", 1)[0]
         pair = (account, json["model"])
         state["sent"].append(pair)
+        state["bodies"].append(json)
         mode = state["mode"].get(pair, state["default"])
         if mode == "ok":
             return _Resp()
@@ -59,6 +62,10 @@ def wire(monkeypatch):
             return _Resp(429, "", "busy")
         if mode == "unreachable":
             raise httpx.ConnectError("down")
+        if mode == "timeout":
+            raise httpx.ReadTimeout("slow")
+        if mode == "bad_json":
+            return _Resp(200, "好的，我选第一个图")  # 200 但不是 JSON
         return _Resp(200, "")  # empty: 200 但正文为空 = 无效输出
 
     client = mock.Mock()
@@ -81,8 +88,9 @@ def wire(monkeypatch):
     return state
 
 
-def _call(slot, **kw):
-    return asyncio.run(llm_router.call_chain(slot, {"messages": [{"role": "user", "content": "hi"}]}, **kw))
+def _call(slot, payload=None, **kw):
+    payload = payload or {"messages": [{"role": "user", "content": "hi"}]}
+    return asyncio.run(llm_router.call_chain(slot, payload, **kw))
 
 
 def _chain(slot):
@@ -207,6 +215,107 @@ def test_qwen4_35b_grant_expiry_goes_to_local(wire, slot, monkeypatch):
     assert wire["sent"] == [LOCAL8]
 
 
+# ── CHART-SLOT-FREE-1211: 严格 JSON 两槽(CHART / MAPPER) 8B 之后接 C、B 35B ─────────────────────
+
+STRICT_C35, STRICT_B35, STRICT_A35 = (
+    ("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"), ("aliyun_a_vl", "qwen4-35b-a3b"))
+# 形状同真实调用方: 工厂图表规划器传 temperature 0 / max_tokens 900, mapper 传 0.3 / 2000; 提示词里有 JSON。
+JSON_PAYLOAD = {"messages": [
+    {"role": "system", "content": "你是图表规划器。只返回JSON对象：{\"selected_ids\":[\"目录中的id\"]}"},
+    {"role": "user", "content": "{\"question\": \"看良品率趋势\", \"catalog\": []}"},
+], "temperature": 0.3, "max_tokens": 900, "enable_thinking": False}
+
+
+def _exhaust_b_whitelist(monkeypatch, tmp_path):
+    """12-11 47 现场: B 四个型号都在额度缓存里(请求不发)。"""
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 11))
+    monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
+    for pair in B_ORDER:
+        llm_router._quota_record_exhausted("/".join(pair))
+
+
+def _assert_strict_json_body(body):
+    """发给 35B 的就是 CHART / MAPPER 的严格 JSON 档(探针用的同一套参数)。"""
+    assert body["model"] == "qwen4-35b-a3b"
+    assert body["response_format"] == {"type": "json_object"}
+    assert body["temperature"] == 0 and body["seed"] == 1234
+    assert body["enable_thinking"] is False and body["enable_search"] is False
+    assert "max_tokens" not in body and "max_completion_tokens" not in body
+
+
+@pytest.mark.parametrize("slot", STRICT_JSON_SLOTS, ids=lambda s: s.value)
+def test_strict_json_chain_is_local8_then_b_whitelist_then_c_b_35b(slot):
+    assert _chain(slot) == [LOCAL8, *B_ORDER, STRICT_C35, STRICT_B35]
+    assert STRICT_A35 not in _chain(slot)
+    assert llm_router._SLOT_PARAMS[slot] == {
+        "enable_thinking": False, "json": True, "temperature": 0, "seed": 1234}
+
+
+@pytest.mark.parametrize("slot", STRICT_JSON_SLOTS, ids=lambda s: s.value)
+@pytest.mark.parametrize("local_state,expected", [
+    ("busy", [STRICT_C35]),                  # 12-11 14:16 现场: 8B local_busy
+    ("timeout", [LOCAL8, STRICT_C35]),       # 今天 8B 超时 3 次
+    ("bad_json", [LOCAL8, STRICT_C35]),      # 8B 答了但不是 JSON
+])
+def test_strict_json_local8_busy_or_failed_falls_to_c_35b_with_strict_json_params(
+        wire, slot, local_state, expected, monkeypatch, tmp_path):
+    _exhaust_b_whitelist(monkeypatch, tmp_path)
+    wire["mode"].update({STRICT_A35: "ok", STRICT_C35: "ok", STRICT_B35: "ok"})
+    if local_state == "busy":
+        monkeypatch.setitem(llm_router._local_inflight, LOCAL8, llm_router._LOCAL_MAX_INFLIGHT)
+    else:
+        wire["mode"][LOCAL8] = local_state
+
+    started = time.monotonic()
+    assert _call(slot, JSON_PAYLOAD)["choices"][0]["message"]["content"] == GOOD
+    assert wire["sent"] == expected
+    _assert_strict_json_body(wire["bodies"][-1])
+    if local_state == "busy":
+        # 后面有能调的云端候选: 不先等 8B 6 秒(忙等只在整轮没有本地被调用、且云端都失败时才发生)
+        assert time.monotonic() - started < 2.0
+
+
+@pytest.mark.parametrize("slot", STRICT_JSON_SLOTS, ids=lambda s: s.value)
+def test_strict_json_c_35b_quota_goes_to_b_35b_then_busy_wait_for_8b_is_unchanged(wire, slot, monkeypatch, tmp_path):
+    _exhaust_b_whitelist(monkeypatch, tmp_path)
+    monkeypatch.setenv("LLM_LOCAL_BUSY_WAIT_S", "0.4")
+    wire["mode"].update({STRICT_A35: "ok", STRICT_C35: "quota403", STRICT_B35: "ok"})
+    monkeypatch.setitem(llm_router._local_inflight, LOCAL8, llm_router._LOCAL_MAX_INFLIGHT)
+    assert _call(slot, JSON_PAYLOAD)
+    assert wire["sent"] == [STRICT_C35, STRICT_B35]
+    _assert_strict_json_body(wire["bodies"][-1])
+
+    # 两个 35B 也都失败: 回到原来的忙等语义 —— 等 8B, 一直忙就以 local_busy 失败, 不再多发请求
+    wire["sent"].clear()
+    llm_router._CB_FAILURES.clear()
+    wire["mode"][STRICT_B35] = "quota403"
+    with pytest.raises(llm_router.LLMChainExhausted) as exc:
+        _call(slot, JSON_PAYLOAD)
+    assert STRICT_A35 not in wire["sent"] and LOCAL8 not in wire["sent"]
+    assert any(e.endswith("local_busy") for e in exc.value.errors), exc.value.errors
+
+
+@pytest.mark.parametrize("local_state,expected", [
+    ("ok", [LOCAL8]),
+    ("busy", [STRICT_C35]),
+    ("timeout", [LOCAL8, STRICT_C35]),
+])
+def test_factory_foreground_plan_falls_from_rex_to_c_35b_only(wire, local_state, expected, monkeypatch, tmp_path):
+    """工厂问数前台规划(chart_background=False): Rex 8B 在链头, 之后只接实测过的 C、B 35B;
+    共享 CHART 链里的 B 白名单 / A 的 35B 一次不发。"""
+    _exhaust_b_whitelist(monkeypatch, tmp_path)
+    llm_router._QUOTA_EXHAUSTED_UNTIL.clear()  # 就算 B 四个型号没在额度缓存里, 前台规划也不该问它们
+    wire["default"] = "ok"
+    if local_state == "busy":
+        monkeypatch.setitem(llm_router._local_inflight, LOCAL8, llm_router._LOCAL_MAX_INFLIGHT)
+    elif local_state == "timeout":
+        wire["mode"][LOCAL8] = "timeout"
+    assert _call(SLOT.CHART, JSON_PAYLOAD, chart_background=False)
+    assert wire["sent"] == expected
+    if expected[-1] == STRICT_C35:
+        _assert_strict_json_body(wire["bodies"][-1])
+
+
 @pytest.mark.parametrize("slot", [SLOT.INSIGHTS, SLOT.REVIEW], ids=lambda s: s.value)
 @pytest.mark.parametrize("c_35b,b_35b,expected_tail", [
     ("ok", "ok", [("aliyun_c_vl", "qwen4-35b-a3b")]),
@@ -295,7 +404,7 @@ def test_vl_35b_entries_are_backed_by_vision_evidence_and_env_cannot_add_them(mo
         llm_router._vl_pool()
 
 
-@pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.SIMPLE_TEXT, SLOT.CHART, SLOT.MAPPER, SLOT.REASONING],
+@pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.SIMPLE_TEXT, SLOT.REASONING],
                          ids=lambda s: s.value)
 def test_qwen4_35b_text_fallback_is_refused_in_another_slot(wire, slot, monkeypatch):
     pair = ("aliyun_c_vl", "qwen4-35b-a3b")

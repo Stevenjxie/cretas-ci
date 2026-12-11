@@ -253,13 +253,20 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
         b_pairs = [p for p in chain if p[0] == "aliyun_b_vl"]
         assert all(llm_router._in_decision_allowlist(p)
                    or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
-                         llm_router.SLOT.VL)
+                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER)
                        and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
                    for p in b_pairs), (slot, b_pairs)
         if slot is llm_router.SLOT.VL:
             assert b_pairs == [("aliyun_b_vl", "qwen4-35b-a3b")], slot
         if slot is llm_router.SLOT.WAREHOUSE_VL:
             assert b_pairs == [], slot
+        if slot in (llm_router.SLOT.CHART, llm_router.SLOT.MAPPER):
+            # 12-11 (CHART-SLOT-FREE-1211): 严格 JSON 两槽 = 8B → B 白名单 → C 35B → B 35B; A 的 35B 不进
+            assert chain[0] == ("local_canada", "qwen3:8b"), (slot, chain)
+            assert chain[-2:] == [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")], (slot, chain)
+            assert ("aliyun_a_vl", "qwen4-35b-a3b") not in chain, (slot, chain)
+        if slot is llm_router.SLOT.SIMPLE_TEXT:
+            assert not [p for p in chain if p[1] == "qwen4-35b-a3b"], (slot, chain)
     assert [p for p in llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] if p[0] == "aliyun_b_vl"]
     assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
     # 阳性对照
