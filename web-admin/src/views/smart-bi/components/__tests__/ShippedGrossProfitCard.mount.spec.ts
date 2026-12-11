@@ -77,6 +77,15 @@ describe('ShippedGrossProfitCard', () => {
     expect(text(w, 'shipped-gp-revenue-note')).toContain('缺少有效的本厂订单折扣资料');
   });
 
+  it('说明系统财务来源，并显示接口返回的发货统计期间', async () => {
+    mockGet.mockResolvedValue({ success: true, data: payload({
+      periodStart: '2026-11-13', periodEnd: '2026-11-17',
+    }) });
+    const w = await render();
+    expect(text(w, 'shipped-gp-basis')).toContain('所选期间的系统财务分析');
+    expect(text(w, 'shipped-gp-period')).toBe('2026-11-13 ~ 2026-11-17');
+  });
+
   it('NO_SHIPMENT: 三个数都是「—」并说明缺少发货确认数据, 不出现 0', async () => {
     mockGet.mockResolvedValue({ success: true, data: payload({
       status: 'NO_SHIPMENT', unavailableReason: '缺少发货确认数据：所选期间没有已确认发货（已发货 / 已签收）的发运单，毛利无法计算；未发货的订单金额不计入收入',

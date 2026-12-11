@@ -3,7 +3,7 @@
  * 经营分析「财务 → 利润分析」的系统毛利卡 (PROTO-GP-SHIPPED, Steve 2026-11-18 拍板)。
  *
  * 发货收入按工厂配置的口径展示，成本取实际出库批次成本。
- * 系统数据优先: 本卡在前; 下方按上传报表计算的「毛利润 / 净利润」只作补充对照。
+ * 本卡展示发货口径，财务分析指标使用系统财务数据。
  * ⛔ 没有发货确认数据时显示「—」并说明, 不回退到订单金额, 不把 null 读成 0。
  * 金额是否可见由后端按工厂权限配置判定 (无权时金额为 null 或接口 403), 本卡只如实转述。
  */
@@ -92,7 +92,7 @@ function money(v: number | null | undefined): string {
   <el-card class="shipped-gp-card" shadow="never" v-loading="loading" data-testid="shipped-gp-card">
     <div class="shipped-gp-head">
       <span class="shipped-gp-title">系统毛利（按发货收入）</span>
-      <span class="shipped-gp-period">{{ periodStart }} ~ {{ periodEnd }}</span>
+      <span class="shipped-gp-period" data-testid="shipped-gp-period">{{ data?.periodStart ?? periodStart }} ~ {{ data?.periodEnd ?? periodEnd }}</span>
     </div>
 
     <div v-if="loadError" class="shipped-gp-error" data-testid="shipped-gp-error">{{ loadError }}</div>
@@ -129,7 +129,7 @@ function money(v: number | null | undefined): string {
     <div v-if="data" class="shipped-gp-basis" data-testid="shipped-gp-basis">
       <div>{{ data.revenueBasis }}</div>
       <div>{{ data.costBasis }}</div>
-      <div>下方「毛利润 / 净利润」按已上传的财务 / 销售报表计算，仅作补充对照。</div>
+      <div>下方「毛利润 / 净利润」取自所选期间的系统财务分析，与本卡的发货口径分别展示。</div>
     </div>
   </el-card>
 </template>

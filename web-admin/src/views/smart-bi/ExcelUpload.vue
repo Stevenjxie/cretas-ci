@@ -75,6 +75,7 @@ const parsedTableType = ref<string>('');
 // re-persistence and only update field definitions. Without this, the server
 // would re-persist from trimmed 50-row previewData instead of the original file.
 const currentUploadId = ref<number | null>(null);
+const savingAnalysis = ref(false);
 
 // 上传状态
 const uploading = ref(false);
@@ -254,7 +255,8 @@ function detectFieldType(values: string[]): FieldTypeName {
 /** Build field type confirmations from parsed data */
 function buildFieldTypeConfirmations() {
   const data = parseResult.value.sampleData;
-  const headers = parseResult.value.headers;
+  const masked = new Set(parseResult.value.maskedColumns);
+  const headers = parseResult.value.headers.filter(header => !masked.has(header));
 
   fieldTypeConfirmations.value = headers.map(header => {
     // Collect non-empty sample values from all preview data
@@ -299,8 +301,7 @@ function handleFieldTypeChange(index: number) {
 
 /** Are all fields confirmed? */
 const allFieldsConfirmed = computed(() => {
-  if (fieldTypeConfirmations.value.length === 0) return false;
-  return fieldTypeConfirmations.value.every(f => f.confirmed);
+  return parseResult.value.headers.length > 0 && fieldTypeConfirmations.value.every(f => f.confirmed);
 });
 
 // ==================== End field type detection ====================
@@ -634,8 +635,9 @@ function goToChat() {
 
 // 保存分析结果 (使用现有 Java 端点)
 async function handleSaveAnalysis() {
-  if (!fileList.value[0]) return;
+  if (!fileList.value[0] || currentStep.value !== 2 || savingAnalysis.value) return;
 
+  savingAnalysis.value = true;
   try {
     // 使用现有的 /upload/confirm 端点持久化
     const saveResponse = await confirmUploadAndPersist({
@@ -659,8 +661,8 @@ async function handleSaveAnalysis() {
       generateChart: chartConfigs.value.length > 0
     });
 
-    if (saveResponse && saveResponse.success === false) {
-      ElMessage.error(saveResponse.message || '保存失败');
+    if (saveResponse?.success !== true) {
+      ElMessage.error(saveResponse?.message || '保存失败');
       return;
     }
 
@@ -675,6 +677,8 @@ async function handleSaveAnalysis() {
   } catch (error) {
     console.error('保存失败:', error);
     ElMessage.error('保存分析结果失败');
+  } finally {
+    savingAnalysis.value = false;
   }
 }
 
@@ -1153,7 +1157,7 @@ function isPriceHeader(header: string): boolean {
             <el-icon><ChatDotRound /></el-icon>
             继续提问
           </el-button>
-          <el-button type="primary" @click="handleSaveAnalysis">
+          <el-button type="primary" :loading="savingAnalysis" @click="handleSaveAnalysis">
             保存分析结果
           </el-button>
         </div>

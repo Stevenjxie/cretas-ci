@@ -107,6 +107,9 @@ public class SmartBIAnalysisController {
             @Parameter(description = "Factory ID") @PathVariable String factoryId,
             @RequestBody NLQueryRequest request) {
 
+        if (factoryId.isBlank()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "工厂参数不能为空"));
+        }
         log.info("NL query: factoryId={}, query={}", factoryId,
                 request.getEffectiveQuery() != null && request.getEffectiveQuery().length() > 50
                         ? request.getEffectiveQuery().substring(0, 50) + "..."
