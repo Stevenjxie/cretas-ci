@@ -12,6 +12,7 @@ import com.cretas.aims.dto.smartbi.chart.AdaptiveChartResponse;
 import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceSensitiveContext;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -569,6 +570,69 @@ public final class DashboardPriceProjection {
             }
         }
         return kept;
+    }
+
+    // ---------------------------------------------------------------- 平台看客户驾驶舱: 按图放行
+
+    /** 采购口径的名称 (采购额 / 进价 / 供应商维度)。平台看客户驾驶舱时这些不放行 (Steve 2026-12-11)。 */
+    private static final Pattern PURCHASE_NAME = Pattern.compile(
+            "(?i)采购|采買|进价|进货|供应商|purchas|procure|supplier|vendor|acquist|fornitor");
+    /** 登记「这一层什么都不放行」: 不登记的话内层 Map 会沿用外层放行的键。不会与真实键相同。 */
+    private static final Set<String> NOTHING_APPROVED = Set.of("\u0000");
+
+    static boolean namesPurchase(String text) {
+        return text != null && PURCHASE_NAME.matcher(text).find();
+    }
+
+    private static boolean purchaseChart(String key, ChartConfig chart) {
+        return namesPurchase(key) || namesPurchase(chart.getTitle()) || namesPurchase(chart.getXAxisField())
+                || namesPurchase(chart.getYAxisField()) || namesPurchase(chart.getSeriesField());
+    }
+
+    /**
+     * 平台账号看客户驾驶舱的一节 (经营 / 财务 / 库存, 由调用方点名; 采购那一节不走这里)。
+     *
+     * <p>这一节每张图里的数全部放行: 依据是「它是这一节的图」, 不看行键叫什么 —— 部门趋势的行键是部门名,
+     * 成本结构 / 库存图的键是 value, 响应层按键名既会漏也会多遮。采购口径不放行: 图的键 / 标题 / 轴名是采购的
+     * 整张从副本里去掉; 留下的图里, 有采购名称的那一行和采购名的键不登记放行, 仍由响应层按键名遮盖。
+     * 只在副本上去图、只登记放行, 不改缓存里的原对象和行数据。
+     */
+    public static DashboardResponse platformSection(DashboardResponse section) {
+        if (section == null) return null;
+        Map<String, ChartConfig> charts = null;
+        if (section.getCharts() != null) {
+            charts = new LinkedHashMap<>();
+            for (var entry : section.getCharts().entrySet()) {
+                if (entry.getValue() != null && !purchaseChart(entry.getKey(), entry.getValue())) {
+                    charts.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        List<ChartConfig> chartList = section.getChartList() == null ? null : section.getChartList().stream()
+                .filter(chart -> chart != null && !purchaseChart(null, chart)).toList();
+        if (charts != null) charts.values().forEach(DashboardPriceProjection::approveChart);
+        if (chartList != null) chartList.forEach(DashboardPriceProjection::approveChart);
+        return section.toBuilder().charts(charts).chartList(chartList).build();
+    }
+
+    private static void approveChart(ChartConfig chart) {
+        approveCells(chart.getData());
+        approveCells(chart.getOptions());
+    }
+
+    private static void approveCells(Object node) {
+        if (node instanceof Map<?, ?> map) {
+            boolean purchaseRow = map.values().stream().anyMatch(cell -> cell instanceof String text && namesPurchase(text));
+            var keys = new java.util.HashSet<String>();
+            map.forEach((name, value) -> {
+                String key = String.valueOf(name);
+                if (value instanceof Map<?, ?> || value instanceof Collection<?>) approveCells(value);
+                else if (!purchaseRow && !namesPurchase(key)) keys.add(key);
+            });
+            PriceSensitiveContext.approveKeys(map, keys.isEmpty() ? NOTHING_APPROVED : keys);
+        } else if (node instanceof Collection<?> list) {
+            list.forEach(DashboardPriceProjection::approveCells);
+        }
     }
 
     private static boolean blank(Object node) {
