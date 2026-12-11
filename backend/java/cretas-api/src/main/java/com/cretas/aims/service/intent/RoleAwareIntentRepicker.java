@@ -192,6 +192,7 @@ public class RoleAwareIntentRepicker {
                                                     String businessDomain) {
         return resolve(factoryId, code)
                 .filter(cfg -> Boolean.TRUE.equals(cfg.getIsActive()) && cfg.getToolName() != null
+                        && !"SYSTEM".equalsIgnoreCase(cfg.getIntentCategory())
                         && BusinessTypeScope.isCompatible(cfg.getBusinessType(), businessDomain)
                         && !accessModeFilter.isWriteIntent(cfg))
                 .filter(cfg -> cfg.getRequiredPermission() == null || cfg.getRequiredPermission().isBlank()
