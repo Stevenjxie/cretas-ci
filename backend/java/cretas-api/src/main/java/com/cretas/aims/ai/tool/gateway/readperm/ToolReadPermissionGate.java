@@ -121,10 +121,15 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 .map(ToolReadPermission::fields).orElse(Set.of());
         Map<SensitiveField, Boolean> visible = new EnumMap<>(SensitiveField.class);
         List<String> stripped = new ArrayList<>();
+        String materialBatchRows = switch (tool.getToolName()) {
+            case "material_batch_query" -> "$.data.content[";
+            case "material_batch_wip_query" -> "$.data.batches[";
+            default -> "";
+        };
         collect(root, "$", declared, actor, visible, stripped, mode == ReadPermModeResolver.Mode.ENFORCE,
                 "report_shipped_gross_profit".equals(tool.getToolName()),
                 Set.of("income_statement_query", "balance_sheet_query", "cashflow_statement_query")
-                        .contains(tool.getToolName()));
+                        .contains(tool.getToolName()), materialBatchRows);
         if (stripped.isEmpty()) {
             return result;
         }
@@ -183,14 +188,23 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
 
     private void collect(JsonNode node, String path, Set<SensitiveField> declared, Actor actor,
                          Map<SensitiveField, Boolean> visible, List<String> stripped, boolean remove,
-                         boolean shippedProfit, boolean statement) {
+                         boolean shippedProfit, boolean statement, String materialBatchRows) {
         if (node instanceof ObjectNode object) {
+            boolean materialBatchRow = !materialBatchRows.isEmpty() && path.startsWith(materialBatchRows)
+                    && path.indexOf(']', materialBatchRows.length()) == path.length() - 1;
             Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
             List<String> toRemove = new ArrayList<>();
             while (fields.hasNext()) {
                 Map.Entry<String, JsonNode> entry = fields.next();
-                Optional<SensitiveField> field = SensitiveField.classify(entry.getKey());
                 JsonNode value = entry.getValue();
+                if (materialBatchRow && Set.of("unitPrice", "totalPrice", "totalValue").contains(entry.getKey())) {
+                    if (!value.isNull() && !visible.computeIfAbsent(SensitiveField.COST, f -> canView(f, actor))) {
+                        stripped.add(path + "." + entry.getKey() + "[COST]");
+                        if (remove) entry.setValue(com.fasterxml.jackson.databind.node.NullNode.getInstance());
+                    }
+                    continue;
+                }
+                Optional<SensitiveField> field = SensitiveField.classify(entry.getKey());
                 if (field.isPresent() && (field.get().global() || declared.contains(field.get()))
                         && value != null && !value.isNull() && value.isValueNode()
                         && !visible.computeIfAbsent(field.get(), f -> statement
@@ -201,7 +215,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                     stripped.add(path + "." + entry.getKey() + "[" + field.get() + "]");
                     toRemove.add(entry.getKey());
                 } else {
-                    collect(value, path + "." + entry.getKey(), declared, actor, visible, stripped, remove, shippedProfit, statement);
+                    collect(value, path + "." + entry.getKey(), declared, actor, visible, stripped, remove,
+                            shippedProfit, statement, materialBatchRows);
                 }
             }
             if (remove) {
@@ -209,7 +224,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             }
         } else if (node instanceof ArrayNode array) {
             for (int i = 0; i < array.size(); i++) {
-                collect(array.get(i), path + "[" + i + "]", declared, actor, visible, stripped, remove, shippedProfit, statement);
+                collect(array.get(i), path + "[" + i + "]", declared, actor, visible, stripped, remove,
+                        shippedProfit, statement, materialBatchRows);
             }
         }
     }

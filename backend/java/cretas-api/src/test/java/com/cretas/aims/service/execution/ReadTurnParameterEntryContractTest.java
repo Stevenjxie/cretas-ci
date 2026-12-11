@@ -272,7 +272,7 @@ class ReadTurnParameterEntryContractTest {
             Entry entry, String role, boolean allowed) throws Exception {
         Harness h = new Harness(entry);
         h.mapper.disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        h.bindPriceActor(role);
+        h.bindPriceActorWithMaterialPermissions(role, "viewer".equals(role) && allowed);
         String question = "今天入库的原料批次";
         h.recognize(question, h.materialBatches);
         h.recognize("下一页", h.paginationNext);
@@ -354,8 +354,10 @@ class ReadTurnParameterEntryContractTest {
     static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> priceRoles() {
         var roles = Map.of("factory_super_admin", true, "finance_manager", true, "warehouse_manager", false,
                 "viewer", false, "no_factory", false, "platform_admin", false);
-        return java.util.Arrays.stream(Entry.values()).flatMap(entry -> roles.entrySet().stream()
-                .map(role -> org.junit.jupiter.params.provider.Arguments.of(entry, role.getKey(), role.getValue())));
+        return java.util.Arrays.stream(Entry.values()).flatMap(entry -> java.util.stream.Stream.concat(
+                roles.entrySet().stream()
+                        .map(role -> org.junit.jupiter.params.provider.Arguments.of(entry, role.getKey(), role.getValue())),
+                java.util.stream.Stream.of(org.junit.jupiter.params.provider.Arguments.of(entry, "viewer", true))));
     }
 
     static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> priceCacheOrders() {
@@ -1063,6 +1065,15 @@ class ReadTurnParameterEntryContractTest {
         }
 
         void bindPriceActorWithPriceGrants(String role, java.util.function.BooleanSupplier priceGrants) {
+            bindPriceActor(role, priceGrants, false);
+        }
+
+        void bindPriceActorWithMaterialPermissions(String role, boolean configuredMaterialRead) {
+            bindPriceActor(role, null, configuredMaterialRead);
+        }
+
+        private void bindPriceActor(String role, java.util.function.BooleanSupplier priceGrants,
+                                    boolean configuredMaterialRead) {
             var users = mock(com.cretas.aims.repository.UserRepository.class);
             var permissions = new com.cretas.aims.service.impl.PermissionServiceImpl();
             if (priceGrants != null) {
@@ -1080,7 +1091,8 @@ class ReadTurnParameterEntryContractTest {
                     mock(com.cretas.aims.repository.config.FactoryModuleConfigRepository.class));
             when(platform.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenAnswer(call -> {
                 String module = call.getArgument(1);
-                if (!List.of("warehouse", "inventory").contains(module)) return Optional.empty();
+                boolean materialAmountGrant = configuredMaterialRead && List.of("procurement", "finance").contains(module);
+                if (!materialAmountGrant && !List.of("warehouse", "inventory").contains(module)) return Optional.empty();
                 var row = new com.cretas.aims.entity.permission.PlatformRolePermission();
                 row.setRoleCode(call.getArgument(0));
                 row.setModuleCode(module);

@@ -143,6 +143,37 @@ class ToolReadPermissionGateTest {
     }
 
     @Test
+    void materialBatchAmountsUseConfiguredRestVisibilityInEnforceMode() throws Exception {
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        var restVisibility = new PriceVisibility(permissions);
+        new ToolReadPermissionGate(new ReadPermModeResolver(env, features), new WriteGuardService(), users,
+                permissions, restVisibility, statements, new ObjectMapper()).install();
+        var scenarios = Map.of("material_batch_query", "content", "material_batch_wip_query", "batches");
+        for (var scenario : scenarios.entrySet()) {
+            var mapper = new ObjectMapper();
+            String slot = scenario.getValue();
+            var result = mapper.createObjectNode();
+            result.putObject("data").putArray(slot).addObject()
+                    .put("unitPrice", 12).put("totalPrice", 36).put("totalValue", 24).put("receiptQuantity", 3);
+            ToolExecutor tool = readTool(scenario.getKey(), Set.of("inventory:read"), result.toString());
+            String rowPointer = "/data/" + slot + "/0";
+            for (boolean configured : new boolean[]{true, false}) {
+                viewer.setRoleCode(configured ? "viewer" : "warehouse_manager");
+                when(permissions.hasConfiguredPermission(eq(viewer), eq("procurement:read"), any()))
+                        .thenReturn(configured);
+                assertThat(restVisibility.canView(viewer, com.cretas.aims.security.PriceSensitive.PURCHASE_OR_FINANCE))
+                        .isEqualTo(configured);
+                var row = mapper.readTree(run(tool)).at(rowPointer);
+                assertThat(row.path("receiptQuantity").intValue()).isEqualTo(3);
+                for (String field : Set.of("unitPrice", "totalPrice", "totalValue")) {
+                    assertThat(row.path(field)).as("%s, configured=%s", field, configured)
+                            .isEqualTo(configured ? result.at(rowPointer).path(field) : mapper.nullNode());
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("阴性对照: 按 AR/AP 页面判定看得到的账号, 不记 would-strip")
     void visibleReceivableIsNotFlagged() throws Exception {
         when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
