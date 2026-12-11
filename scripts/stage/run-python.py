@@ -26,16 +26,29 @@ def configure_stage_models(app, router):
         raise RuntimeError("Stage cannot start: common.llm_router has no stage_allowed_pairs(); the router changed, update the stage guard")
     if not banned or not all(router.is_paid_denied(name) for name in banned):
         raise RuntimeError("Stage cannot start: the router does not deny every banned model in ask-models.json")
+    original_refusal = router._refuse_reason
+    slots = [slot.value for slot in router.SLOT]
+
+    def router_accepts_today(account, model):
+        # Decision pairs are checked as workspace endpoints and the qwen4 text/vision grants per slot,
+        # so a pair counts as usable if any way the router really calls it is not refused.
+        attempts = [{}, {"workspace": True}] + [{"fallback_slot": slot} for slot in slots]
+        return any(original_refusal(account, model, **kwargs) is None for kwargs in attempts)
+
     allowed = {
         pair for pair in router.stage_allowed_pairs()
         if pair[0] in accounts and not router.is_paid_denied(pair[1])
         and not any(pair[1].lower().startswith(name) for name in banned)
+        and router_accepts_today(*pair)
     }
     if router.decision_choice_enabled():
         allowed.add(tuple(router.DECISION_CHOICE_PAIR))
     if not allowed:
         raise RuntimeError("Stage cannot start: the router returned no free model pairs for accounts " + ",".join(accounts))
-    original_refusal = router._refuse_reason
+    models_file = os.environ.get("STAGE_ASK_MODELS_FILE")
+    if models_file:
+        rows = [{"account": account, "model": model} for account, model in sorted(allowed)]
+        Path(models_file).write_text(json.dumps(rows), encoding="utf-8")
 
     def refuse(account, model, *args, **kwargs):
         if ((account, model) not in allowed or router.is_paid_denied(model)

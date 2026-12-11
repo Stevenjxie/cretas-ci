@@ -225,7 +225,9 @@ try {
       assert(response.ok() && body.success, 'Dashboard source lookup failed');
       await dashboard.locator('.smart-bi-dashboard, [data-testid="blacklake-fixed-board"]').first()
         .waitFor({ state: 'visible', timeout: 25000 });
-      assert.equal(new URL(dashboard.url()).pathname, '/smart-bi/dashboard');
+      // web-admin/src/router/smartBiNavigation.ts redirects the legacy /smart-bi/dashboard to /smart-bi/overview;
+      // the board locator above proves the target page mounted.
+      assert.equal(new URL(dashboard.url()).pathname, '/smart-bi/overview');
       return { status: response.status(), source: body.data?.sourceSystem ?? null };
     } finally { await screenshot(dashboard, 'dashboard'); }
   });
