@@ -14,11 +14,18 @@ class ImportReconToleranceContractTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"{", "null", "[]"})
-    void legacyDocumentWithoutReadableSettingsCanBeRepaired(String stored) {
+    void toleranceWriteRejectsUnreadableSettingsButGeneralSettingsCanRepairThem(String stored) {
         assertThat(ImportReconTolerance.read(stored)).isEqualTo(ImportReconTolerance.DEFAULT);
-        assertThat(ImportReconTolerance.read(ImportReconTolerance.write(stored, PERCENT))).isEqualTo(PERCENT);
+        assertThatThrownBy(() -> ImportReconTolerance.write(stored, PERCENT))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(409));
         String incoming = "{\"defaultBatchSize\":140}";
         assertThat(ImportReconTolerance.preserveOnUpdate(stored, incoming)).isEqualTo(incoming);
+    }
+
+    @Test
+    void toleranceCanBeInitializedWhenNoSettingsHaveBeenStored() {
+        assertThat(ImportReconTolerance.read(ImportReconTolerance.write(null, PERCENT))).isEqualTo(PERCENT);
+        assertThat(ImportReconTolerance.read(ImportReconTolerance.write(" ", PERCENT))).isEqualTo(PERCENT);
     }
 
     @Test

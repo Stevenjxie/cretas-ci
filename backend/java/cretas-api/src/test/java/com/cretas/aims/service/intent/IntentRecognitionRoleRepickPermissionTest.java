@@ -115,6 +115,9 @@ class IntentRecognitionRoleRepickPermissionTest {
                 "[\"factory_super_admin\"]", "[\"调整库存\", \"修改库存\"]");
         adjust.setSensitivityLevel("HIGH");
         catalog.put("MATERIAL_ADJUST_QUANTITY", adjust);
+        var unsupported = intent("UNSUPPORTED_CAPABILITY", "能力不支持", "unsupported_capability", null, null);
+        unsupported.setIntentCategory("SYSTEM");
+        catalog.put(unsupported.getIntentCode(), unsupported);
         // 所有角色都能用、只登记了裸话题词「库存」的泛化读意图 (照抄副本): 本机实测它曾把仓库员 / 操作员的
         // 库存问句全接走, 回「未返回可直接展示的明细数据」。只说了话题的词不算证据。
         catalog.put("SMART_INDICATOR_QUERY", intent("SMART_INDICATOR_QUERY", "智能指标分析", "smart_indicator_query",
@@ -159,6 +162,7 @@ class IntentRecognitionRoleRepickPermissionTest {
         ToolRegistry registry = mock(ToolRegistry.class);
         Map<String, ToolExecutor> tools = Map.ofEntries(
                 Map.entry("report_inventory", tool("report_inventory", AccessMode.READ)),
+                Map.entry("unsupported_capability", tool("unsupported_capability", AccessMode.READ)),
                 Map.entry("material_batch_query", new MaterialBatchQueryTool()),
                 Map.entry("material_adjust_quantity", tool("material_adjust_quantity", AccessMode.WRITE)),
                 Map.entry("smart_indicator_query", tool("smart_indicator_query", AccessMode.READ)),
@@ -206,6 +210,12 @@ class IntentRecognitionRoleRepickPermissionTest {
             String query = request.getQuery();
             if (request.getAllowedReadIntentCodes() != null) {
                 // Stand in for the decision model after Python has restricted its option set.
+                if (request.getAllowedReadIntentCodes().contains("UNSUPPORTED_CAPABILITY")
+                        && !request.getAllowedReadIntentCodes().contains("MATERIAL_BATCH_QUERY")) {
+                    return IntentMatchResult.builder().bestMatch(catalog.get("UNSUPPORTED_CAPABILITY"))
+                            .confidence(0.96).matchMethod(IntentMatchResult.MatchMethod.LLM)
+                            .timingMs(Map.of("decisionLayer", 1L, "authorizedReadOptions", 1L)).build();
+                }
                 if (!request.getAllowedReadIntentCodes().contains("MATERIAL_BATCH_QUERY")) {
                     return IntentMatchResult.empty(query);
                 }
@@ -319,12 +329,17 @@ class IntentRecognitionRoleRepickPermissionTest {
                 && req.getAllowedReadIntentCodes() != null));
 
         long warehouseUserWithoutToolPermission = 1556L;
-        IntentMatchResult denied = recognize("查库存", warehouseUserWithoutToolPermission, "warehouse_worker");
+        IntentMatchResult denied = facade.recognizeIntentWithConfidence("查库存", FACTORY, 3,
+                warehouseUserWithoutToolPermission, "warehouse_worker", null,
+                IntentAccessModeFilter.MODE_OPERATE, java.util.Set.of(), List.of());
         assertThat(code(denied)).isEqualTo("REPORT_INVENTORY");
         assertThat(repicked(denied)).isFalse();
+        assertThat(permission.check(denied.getBestMatch(), warehouseUserWithoutToolPermission, "warehouse_worker")
+                .isDenied()).isTrue();
         verify(python).match(argThat(req -> req.getUserId().equals(String.valueOf(warehouseUserWithoutToolPermission))
                 && req.getAllowedReadIntentCodes() != null
-                && !req.getAllowedReadIntentCodes().contains("MATERIAL_BATCH_QUERY")));
+                && !req.getAllowedReadIntentCodes().contains("MATERIAL_BATCH_QUERY")
+                && !req.getAllowedReadIntentCodes().contains("UNSUPPORTED_CAPABILITY")));
     }
 
     private static boolean repicked(IntentMatchResult r) {
