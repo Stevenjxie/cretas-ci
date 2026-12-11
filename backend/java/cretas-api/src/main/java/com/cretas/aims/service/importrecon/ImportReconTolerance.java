@@ -77,7 +77,7 @@ public record ImportReconTolerance(Mode mode, String value) {
 
     public static String write(String productionSettings, ImportReconTolerance tolerance) {
         ObjectNode document = document(productionSettings);
-        if (document == null) document = JSON.createObjectNode();
+        if (document == null) throw invalidStored();
         document.set(KEY, JSON.valueToTree(tolerance));
         return document.toString();
     }
