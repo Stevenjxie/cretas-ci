@@ -1,7 +1,35 @@
 """Synthetic equivalents of the five historical half-correct Weimei answers."""
+import re
+
 import pytest
 
 from tests.test_upload_ask_stream_delivery import assert_transport, post
+
+# A cacheToken is "<sha256 of the cache key>.<uuid4 hex>"; the key hashes the calculation source files, so any
+# chat.py edit reshuffles its digits (BI-NEXT-P2-R3-1211: r188b's digest happened to spell 7777). Only a value
+# in this exact opaque shape is blanked; everything else the stream carries is still searched for hidden values.
+_CACHE_TOKEN = re.compile(r"[0-9a-f]{64}\.[0-9a-f]{32}")
+
+
+def visible(events) -> str:
+    def scrub(value):
+        if isinstance(value, dict):
+            return {key: "<cacheToken>" if key == "cacheToken" and isinstance(item, str)
+                    and _CACHE_TOKEN.fullmatch(item) else scrub(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [scrub(item) for item in value]
+        return value
+    return str(scrub(events))
+
+
+def test_visible_blanks_only_well_formed_cache_tokens():
+    token = "7777" + "a" * 60 + "." + "0" * 32
+    assert "7777" not in visible([("done", {"answer": "984", "cacheToken": token})])
+    # Negative controls: the hidden value anywhere else, or a token not in the opaque shape, still shows.
+    assert "7777" in visible([("done", {"answer": "7777", "cacheToken": token})])
+    assert "7777" in visible([("chunk", "Runtime 7777"), ("done", {"cacheToken": token})])
+    assert "7777" in visible([("done", {"cacheToken": "Runtime 7777"})])
+    assert "7777" in visible([("done", {"note": token})])
 
 
 @pytest.fixture
@@ -78,11 +106,11 @@ async def test_weimei_product_post(monkeypatch, scenarios, locale, questions, qi
         # The en-US wording is not a rollup share and still reaches the planner, as on main.
         assert done.get("incompleteReason") and not done["charts"], done
         for value in (*amounts, "7,14", "553", "1127", "1680", "7777"):
-            assert value not in str(events), (value, done)
+            assert value not in visible(events), (value, done)
         return
     assert not narrative and not done.get("incompleteReason"), done
     assert all((value.replace(".", ",") if locale == "it-IT" else value) in done["answer"] for value in amounts), done
-    assert "7777" not in str(events)
+    assert "7777" not in visible(events)
     if qid == "Q05":
         assert {"zh-CN": "需要判断", "en-US": "calls for judgement", "it-IT": "richiede una valutazione"}[locale] in done["answer"]
         assert not done["charts"]

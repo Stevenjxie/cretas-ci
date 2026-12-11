@@ -16,9 +16,11 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from smartbi.api import yoy
 
 FACTORY = "F-YOY-R3"
-CURRENT = [{"项目": "营业收入", "本期": 98765.43}, {"项目": "净利润", "本期": 51234.57}, {"项目": "销量", "本期": 120}]
-PREVIOUS = [{"项目": "营业收入", "本期": 87654.32}, {"项目": "净利润", "本期": 41234.56}, {"项目": "销量", "本期": 100}]
-MONEY = ("98765", "87654", "51234", "41234")
+CURRENT = [{"销售额": "93210", "项目": "营业收入", "本期": 98765.43}, {"项目": "净利润", "本期": 51234.57},
+           {"销售额": "93210", "项目": "销量 (KG)", "本期": 120}]
+PREVIOUS = [{"销售额": "91234", "项目": "营业收入", "本期": 87654.32}, {"项目": "净利润", "本期": 41234.56},
+            {"销售额": "91234", "项目": "销量 (KG)", "本期": 100}]
+MONEY = ("98765", "87654", "51234", "41234", "93210", "91234")
 
 
 class _Identity(BaseHTTPMiddleware):
@@ -94,8 +96,9 @@ async def test_yoy_without_price_permission_masks_amount_rows_and_summary(entry)
         assert item["masked"] is True
         assert item["current_value"] is None and item["previous_value"] is None and item["yoy_growth"] is None
     assert body["summary"] and all(value is None for value in body["summary"].values())
-    qty = _row(body, "销量")  # positive control: an operating quantity is still compared
+    qty = _row(body, "销量 (KG)")
     assert qty["masked"] is False and qty["current_value"] == 120 and qty["yoy_growth"] == 20.0
+    assert qty["measure_kind"] == "quantity" and qty["unit"] == "KG"
 
 
 async def test_yoy_with_price_permission_keeps_amounts(entry):

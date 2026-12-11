@@ -245,10 +245,12 @@ async def test_scoped_projection_uses_safe_rollback_marker_and_survives_kpi_prec
         assert row.analysis_result["_partial"] is True
         assert not {"aiAnalysis", "aiCacheToken", "structuredAI"}.intersection(row.analysis_result)
 
-    async def data(_upload):
+    async def data(upload_id, *, factory_id):
+        assert (upload_id, factory_id) == (OWN_UPLOAD, OWN)
         return [{"名称": "样本"}]
 
-    async def strategies(_upload):
+    async def strategies(upload_id, *, factory_id):
+        assert (upload_id, factory_id) == (OWN_UPLOAD, OWN)
         return {}
 
     async def no_pool():

@@ -31,11 +31,12 @@
         </span>
       </div>
       <YoYMoMComparisonChart
-        v-if="transformYoYData(result.comparison).length"
+        v-for="chart in comparisonCharts"
+        :key="chart.key"
         :title="sheetName"
-        :data="transformYoYData(result.comparison)"
-        metric="金额"
-        unit="元"
+        :data="chart.data"
+        :metric="chart.metric"
+        :unit="chart.unit"
         :showViewToggle="true"
         defaultViewMode="yoy"
         :height="450"
@@ -53,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, defineAsyncComponent } from 'vue';
+import { computed, ref, defineAsyncComponent } from 'vue';
 import { PRICE_MASKED_TEXT, yoyChartRows, yoyMaskedLabels } from '@/utils/priceMask';
 import { ElMessage } from 'element-plus';
 import { Loading } from '@element-plus/icons-vue';
@@ -70,8 +71,25 @@ const props = defineProps<{
 
 const visible = ref(false);
 const loading = ref(false);
-const result = ref<YoYResult | null>(null);
+type MeasuredComparisonItem = YoYComparisonItem & { measureKind?: 'quantity' | 'amount'; unit?: string | null };
+const result = ref<(Omit<YoYResult, 'comparison'> & { comparison: MeasuredComparisonItem[] }) | null>(null);
 const sheetName = ref('');
+
+const comparisonCharts = computed(() => {
+  const charts = new Map<string, { key: string; metric: string; unit: string; data: ComparisonData[] }>();
+  for (const item of result.value?.comparison ?? []) {
+    const data = yoyChartRows([item]);
+    if (!data.length) continue;
+    const quantity = item.measureKind === 'quantity';
+    const metric = quantity ? '数量' : '金额';
+    const unit = item.unit ?? (quantity ? '' : '元');
+    const key = `${metric}:${unit}`;
+    const chart = charts.get(key);
+    if (chart) chart.data.push(...data);
+    else charts.set(key, { key, metric, unit, data });
+  }
+  return [...charts.values()];
+});
 
 const open = () => {
   result.value = null;
@@ -105,9 +123,6 @@ const runForSheet = async (sheet: SheetResult) => {
     loading.value = false;
   }
 };
-
-// B150 选 A: 按权限不显示的行不进图, 也不按 0 画。
-const transformYoYData = (comparison: YoYComparisonItem[]): ComparisonData[] => yoyChartRows(comparison);
 
 defineExpose({ open });
 </script>
