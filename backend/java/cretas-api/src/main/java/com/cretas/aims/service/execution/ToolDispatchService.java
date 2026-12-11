@@ -896,8 +896,19 @@ public class ToolDispatchService {
             // 2.75. 新路径跳过了下面的抽参, 「说了条件却查宽了」这道拒绝不能一起跳过 (P0-3):
             // 只靠这道拒绝兜底的读工具, 仍问一次用户有没有提本工具表达不了的条件; 有 → 如实说不支持,
             // 没判出来 → 不执行。判据是工具参数契约和模型回的结构化结果, 不看句子里的词。
-            if (modelSuppliedArguments
-                    && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) { // 不受旧开关 ai.read.unsupported-conditions.enabled 影响
+            // 第二批 (B635-2 采购价历史): 选工具时的判别参数到这里为止, 不进工具。看不到采购价的人 (工具自己的同一个判定)
+            // 不核对条件、不追问原料, 直接交给工具按现有出口拒绝。
+            boolean priceHistoryByModel = modelSuppliedArguments
+                    && tool instanceof com.cretas.aims.ai.tool.impl.workdesk.PriceHistoryQueryTool;
+            Object priceHistoryMode = modelSuppliedArguments ? params.remove(ReadToolPathCatalog.QUERY_MODE) : null;
+            // 原料只认这一轮模型按用户原字填的: 不从上一轮沿用 (排名问句不该被上一轮的原料变成单一原料查询)
+            if (priceHistoryByModel) readDoNotInherit.add(ReadToolPathPriceHistory.MATERIAL_KEY);
+            boolean priceHistoryVisible = priceHistoryByModel
+                    && ((com.cretas.aims.ai.tool.impl.workdesk.PriceHistoryQueryTool) tool).callerMayViewPurchasePrices(
+                            factoryId, TrustedExecutionContext.principal(factoryId, userId, userRole));
+            if (modelSuppliedArguments && (!priceHistoryByModel || priceHistoryVisible)
+                    && (GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName()) // 不受旧开关 ai.read.unsupported-conditions.enabled 影响
+                    || ReadToolPathCatalog.CONDITION_CHECKED.contains(tool.getToolName()))) {
                 List<String> unsupported = unsupportedConditionsForModelFilledRead(
                         factoryId, userInputToUse, tool, params);
                 if (unsupported == null) {
@@ -908,6 +919,15 @@ public class ToolDispatchService {
                     log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
                     return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
                             + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
+                }
+            }
+            if (priceHistoryVisible) {
+                // 条件核对在前 (比的是用户原字), 之后才把原料名换成本厂原料 ID; 缺原料 / 认不出 → 追问, 不查。
+                Optional<String> materialQuestion = ReadToolPathPriceHistory.prepare(
+                        params, priceHistoryMode, factoryEntityResolver, factoryId);
+                if (materialQuestion.isPresent()) {
+                    log.info("read_tool_path_price_history tool={} outcome=ASK_MATERIAL", tool.getToolName());
+                    return readTurnRefusal(intent, "NEED_MORE_INFO", materialQuestion.get());
                 }
             }
 
