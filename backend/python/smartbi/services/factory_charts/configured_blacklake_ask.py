@@ -716,8 +716,15 @@ async def answer(
             # The decision model gave no usable decision: only now may the keyword route answer.
             metric = _metric(metric_question)
         relative_scope = None
-        if decided and scope["period_type"] == "all" and _COMPARE_ID not in selected_ids:
+        # Gate on how many periods the model gave, not on which family it picked: a
+        # compare family with a single period is still a single relative window.
+        if decided and scope["period_type"] == "all" and len(period_mode["periods"] or []) <= 1:
             relative_scope = _relative_window(period_question, scope, today)
+        logger.info(
+            "blacklake period decision: selected_ids=%s period_type=%s model_periods=%s window=%s",
+            selected_ids, scope["period_type"], len(period_mode.get("periods") or []),
+            (relative_scope or {}).get(native_period.WINDOW_KEY) if relative_scope else None,
+        )
         if decided and period_mode["periods"] is None and relative_scope is None:
             return ask_for_period(scope)
         try:

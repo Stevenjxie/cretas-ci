@@ -237,6 +237,40 @@ async def test_all_history_uses_shanghai_relative_window(period_route, monkeypat
         assert '不能视为' not in reply['answer']
 
 
+@pytest.mark.parametrize('question', ['上周产量', '上周不良'])
+async def test_compare_family_with_single_model_period_still_uses_relative_window(period_route, monkeypatch, question):
+    # Production qwen3:8b can pick the compare family for a one-period question; the
+    # relative window must follow the period count, not the family, and never fall back.
+    ask_periods, reads = period_route
+    now = datetime(2026, 12, 10, 23, 55, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(external_production, 'datetime', FrozenDateTime)
+    rows = [dict(report_date=date(2026, 11, 10), product_code='A', product_name='甲',
+                 process_name='成品入库', unit='KG', good_qty=Decimal('21685.787'), defect_qty=Decimal(0))]
+
+    async def load(factory_id, from_day, to_day, *, configured_source):
+        reads.append((from_day, to_day))
+        return external_production.ExternalProduction(now, [
+            row for row in rows if (from_day is None or from_day <= row['report_date'])
+            and (to_day is None or row['report_date'] <= to_day)
+        ])
+
+    monkeypatch.setattr(external_production, 'load_external_production', load)
+    old_period = {'start': '2026-11-08', 'end': '2026-11-14', 'label': '上周'}
+    reply, _ = await ask_periods(question, [old_period], compare=True,
+                                 chart_family='blacklake-production.finished.defects',
+                                 periodType='all', startMonth=1, endMonth=12, analysisSubject=None)
+
+    assert (reply['period']['startDate'], reply['period']['endDate']) == ('2026-11-30', '2026-12-06')
+    assert set(reads) == {(date(2026, 11, 30), date(2026, 12, 6))}
+    assert reply['status'] == 'unavailable' and '没有' in reply['answer'] and not reply['facts']
+
+
 @pytest.mark.parametrize('periods', [..., [], None], ids=['legacy-rule', 'empty-model-period', 'unresolved-model-period'])
 async def test_r2_exact_chinese_day_through_factory_analysis(period_route, periods):
     ask_periods, reads = period_route
