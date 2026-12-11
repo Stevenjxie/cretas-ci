@@ -553,6 +553,16 @@ def _recommendation_body(response: Any) -> dict[str, Any]:
     raise HTTPException(503, '工厂图表数据暂不可用')
 
 
+def _exact_day_ranges(http_request, source: str, recommendation_data) -> bool:
+    """A written day range (YYYY年M月D日至M月D日) resolves on native business questions, not only configured Blacklake.
+
+    The legacy Blacklake report stays month-granular (it answers with a whole-month notice), so it is excluded.
+    """
+    if getattr(http_request.state, 'configured_blacklake_date_ranges', False):
+        return True
+    return source == 'business' and recommendation_data.get('blacklakeReport') is None
+
+
 def _recommendation_request(source: str, upload_id: Optional[int], factory_id: str,
                             scope: dict[str, Any], *, guided: bool = False,
                             analysis_subject: Optional[str] = None,
@@ -814,7 +824,7 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
     # Relative day/week/month words get a Shanghai calendar window first; the
     # legacy month resolver then only sees what is left of the question.
     natural_scope, natural_error = (planned_scope, None) if planned_scope is not None else _natural_analysis_period(
-        request, period_question, base_scope, source, exact_ranges)
+        request, period_question, base_scope, source, _exact_day_ranges(http_request, source, recommendation_data))
     if natural_error:
         scope = base_scope
         try:
@@ -938,7 +948,7 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
     else:
         scope, _, period_error = conversation.scope_for_context(
             context, request.question, request.analysis_subject, subjects,
-            exact_ranges=getattr(http_request.state, 'configured_blacklake_date_ranges', False),
+            exact_ranges=_exact_day_ranges(http_request, context.source, recommendation_data),
             defer_bare_subject=configured_blacklake,
             year=request.year, period_type=request.period_type,
             start_month=request.start_month, end_month=request.end_month)
@@ -1092,7 +1102,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     period_phrase = None
     if getattr(http_request.state, 'configured_blacklake_planned_scope', None) is None:
         consumed = native_period.calendar_spans(period_question)
-        if window and getattr(http_request.state, 'configured_blacklake_date_ranges', False):
+        if window and _exact_day_ranges(http_request, context.source, recommendation_data):
             consumed.extend(match.span() for match in configured_blacklake_ask.blacklake_ask.CHINESE_EXACT_DAY_RANGE.finditer(period_question))
         if window:
             consumed.extend(native_period.relative_spans(period_question, context.source))
