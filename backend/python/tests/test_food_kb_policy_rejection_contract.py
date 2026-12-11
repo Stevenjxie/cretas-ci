@@ -54,6 +54,40 @@ async def test_identity_denial_uses_the_same_registered_handler():
     _assert_policy_body(json.loads(response.body), "FOOD_KB_IDENTITY_DENIED")
 
 
+def _owner_is_none(request):
+    return None
+
+
+def _owner_lookup_raises_403(request):
+    raise HTTPException(status_code=403, detail="identity cannot write Food KB feedback")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write_owner", [_owner_is_none, _owner_lookup_raises_403],
+                         ids=["owner-is-none", "owner-lookup-raises-403"])
+@pytest.mark.parametrize("path,payload", [
+    ("/api/food-kb/feedback", {"query": "denied", "rating": 5}),
+    ("/api/food-kb/feedback/log-query", {"query": "denied"}),
+])
+async def test_identity_denial_keeps_reason_through_the_production_app(monkeypatch, write_owner, path, payload):
+    # Both raise sites in _feedback_owner, reached through main.app. Calling the
+    # registered handler directly (above) cannot see a raise site that falls back
+    # to a plain HTTPException: main.py would flatten it to code AUTH_ERROR with
+    # no ``detail``, which Java counts as a Python failure.
+    from food_kb.api import feedback
+
+    monkeypatch.setenv("INTERNAL_API_SECRET", SECRET)
+    monkeypatch.setenv("FOOD_KB_WRITES_ENABLED", "true")
+    monkeypatch.setattr(feedback, "_write_owner", write_owner)
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        response = await client.post(path, json=payload, headers=HEADERS)
+    assert response.status_code == 403
+    assert response.headers["content-type"].split(";")[0] == "application/json"
+    # Java's classifier refuses bodies over 8192 bytes.
+    assert 0 < len(response.content) <= 8192
+    _assert_policy_body(response.json(), "FOOD_KB_IDENTITY_DENIED")
+
+
 @pytest.mark.asyncio
 async def test_plain_http_exception_with_the_same_detail_is_not_promoted():
     # Negative control: only the dedicated class is a policy rejection. A generic
