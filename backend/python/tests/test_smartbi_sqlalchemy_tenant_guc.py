@@ -6,23 +6,20 @@ Two layers:
   smartbi/database/connection.py, and the JWT middleware's platform scope.
 * Real-PostgreSQL contracts (marker ``integration``; opt-in with
   ``SMARTBI_RLS_PG_TEST=1`` plus POSTGRES_HOST/PORT/DB/USER/PASSWORD pointing
-  at a LOCAL throwaway-safe database). They create a private schema with one
-  FORCE-RLS table using the same ``= GUC OR = '' OR IS NULL`` SELECT policy as
-  the 30 smartbi tenant tables, connect as a non-superuser / non-BYPASSRLS role,
-  and drop the schema afterwards. CI deselects ``integration``; there they are
-  not executed (not "passed").
+  at a LOCAL disposable cluster). POSTGRES_ADMIN_USER/PASSWORD run the full
+  SmartBI migration chain in a new database, while POSTGRES_USER exercises
+  RLS as a non-superuser, non-BYPASSRLS application role.
 """
 from __future__ import annotations
 
 import ast
 import hmac
 import logging
-import re
 import os
 import time
 from unittest.mock import Mock
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import jwt
@@ -369,7 +366,7 @@ def _pg_url():
     return URL.create(
         "postgresql+psycopg2",
         username=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"],
+        password=os.environ.get("POSTGRES_PASSWORD", ""),
         host=os.environ.get("POSTGRES_HOST", "localhost"),
         port=int(os.environ.get("POSTGRES_PORT", "5432")),
         database=os.environ["POSTGRES_DB"],
@@ -377,9 +374,31 @@ def _pg_url():
 
 
 MIGRATIONS = CONNECTION_PY.parent / "migrations"
-POLICY_MIGRATIONS = (
-    "V20260502_03", "V20260502_04", "V20260502_05", "V20260515_01", "V20260531_01",
-    "V20260601_01", "V20260602_02", "V20260602_03", "V20260910_01", "V20260919_01", "V20260919_02",
+REPO_ROOT = CONNECTION_PY.parents[4]
+LEGACY_DDL = (
+    REPO_ROOT / "database/postgres_smartbi_ddl.sql",
+    REPO_ROOT / "database/create_smart_bi_finance_data_pg.sql",
+    REPO_ROOT / "database/create_smart_bi_query_templates_pg.sql",
+    REPO_ROOT / "backend/java/cretas-api/src/main/resources/db/flyway/V20260418_02__smart_bi_llm_usage.sql",
+    *(MIGRATIONS / name for name in (
+        "20260408_restaurant_reviews.sql",
+        "20260408_smartbi_restaurant_dynamic.sql",
+        "20260408_smartbi_restaurant_bom_layer23.sql",
+        "create_dashboard_layouts.sql",
+        "2026_04_28_silver_dimensions.sql",
+        "2026_04_24_silver_restaurant_ops.sql",
+        "2026_04_24_gold_restaurant_ops.sql",
+        "2026_04_24_recipe_product_source_pk.sql",
+        "2026_04_29_silver_facts.sql",
+        "2026_05_05_gold_aggregations.sql",
+        "2026_05_20_silver_cost.sql",
+        "2026_05_25_agg_discount.sql",
+        "2026_05_27_agent_layer.sql",
+        # July's weather seed predates the versioned import of the benchmark
+        # schema it used. Bootstrap that historical prerequisite as well.
+        "V20261004_05__external_benchmarks.sql",
+    )),
+    Path(__file__).parent / "fixtures/smartbi_rls_legacy_bootstrap.sql",
 )
 AFFECTED_TABLES = (
     "smart_bi_pg_excel_uploads",
@@ -406,57 +425,105 @@ AFFECTED_TABLES = (
     "scene_change_history",
     "recording_analysis_tasks",
     "smart_bi_llm_egress_audit",
-    "smart_bi_field_mapping_candidates",
+    "smart_bi_learning_candidates",
     "dim_store_review_alias",
     "dim_canonical_dish",
     "gold_read_cache",
     "restaurant_value_snapshots",
     "restaurant_value_notifications_log",
+    "ai_promoted_routes",
+    "restaurant_plan_alert_rules",
+    "external_benchmark_observation",
+    "platform_sync_cursor",
+    "platform_store_map",
+    "platform_ingest_dead_letter",
+    "smart_bi_chat_session",
+    "smart_bi_llm_answer_cache",
 )
+
+# Valid INSERTs against the real table shapes, so a rejected write has to be
+# rejected by RLS rather than by a missing column, unique key or NOT NULL.
+FACTORY_INSERTS = {
+    "smart_bi_pg_excel_uploads": "INSERT INTO smart_bi_pg_excel_uploads (factory_id) VALUES (:target)",
+    "smart_bi_learning_candidates": """
+        INSERT INTO smart_bi_learning_candidates (factory_id, source_key, target_value, method, confidence)
+        VALUES (:target, :key, 'sku', 'test', 0.8)
+    """,
+    "dim_canonical_dish": """
+        INSERT INTO dim_canonical_dish (factory_id, canonical_name, normalized_key)
+        VALUES (:target, :key, :key)
+    """,
+    "smart_bi_llm_egress_audit": """
+        INSERT INTO smart_bi_llm_egress_audit (factory_id, call_site, provider, model)
+        VALUES (:target, :key, 'test', 'test')
+    """,
+}
+
 
 
 @pytest.fixture(scope="module")
 def migrated_rls():
     if os.environ.get("SMARTBI_RLS_PG_TEST") != "1":
         pytest.skip("real-PG RLS contract: set SMARTBI_RLS_PG_TEST=1 and POSTGRES_* for a local database")
-    if os.environ.get("POSTGRES_HOST", "localhost") not in ("localhost", "127.0.0.1", "::1"):
-        pytest.fail("refusing to run the RLS contract against a non-local PostgreSQL host")
-    import psycopg2
-
     url = _pg_url()
-    schema = "b655_rls_hook_" + uuid.uuid4().hex[:8]
-    admin = psycopg2.connect(host=url.host, port=url.port, dbname=url.database,
-                             user=url.username, password=url.password)
-    admin.autocommit = True
-    cur = admin.cursor()
-    cur.execute("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
-    rolsuper, bypass = cur.fetchone()
-    if rolsuper or bypass:
-        admin.close()
-        pytest.fail("RLS contract needs a non-superuser, non-BYPASSRLS role (FORCE RLS is ignored otherwise)")
-    cur.execute(f"CREATE SCHEMA {schema}")
-    try:
-        cur.execute(f"SET search_path TO {schema}")
-        for table in AFFECTED_TABLES:
-            cur.execute(f"CREATE TABLE {table} (factory_id text, v int, expires_at timestamptz)")
-            cur.execute(f"INSERT INTO {table} VALUES (%s, 1), (%s, 2), (%s, 3)", (FA, FA, FB))
-            cur.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
-            cur.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
-        for version in POLICY_MIGRATIONS:
-            sql = next(MIGRATIONS.glob(f"{version}__*.sql")).read_text(encoding="utf-8")
-            if version == "V20260502_05":
-                cur.execute(sql)
-            else:
-                # The fixture creates minimal business tables, then runs the
-                # original policy DDL against them in migration order.
-                sql = re.sub(r"--[^\n]*", "", sql)
-                for statement in re.findall(r"(?:CREATE|DROP) POLICY [^;]+;", sql):
-                    cur.execute(statement)
-        cur.execute(next(MIGRATIONS.glob("V20261211_01__*.sql")).read_text(encoding="utf-8"))
-        yield url, schema
-    finally:
-        cur.execute(f"DROP SCHEMA {schema} CASCADE")
-        admin.close()
+    if url.host not in ("localhost", "127.0.0.1", "::1"):
+        pytest.fail("refusing to run the RLS contract against a non-local PostgreSQL host")
+    if not url.database.endswith(("_test", "_verify")):
+        pytest.fail("the bootstrap database name must end in _test or _verify")
+    import psycopg2
+    from psycopg2 import sql
+    from sqlalchemy import create_engine, text
+
+    database = f"b655_rls_{uuid.uuid4().hex[:12]}"
+    settings = dict(host=url.host, port=url.port, user=os.environ["POSTGRES_ADMIN_USER"],
+                    password=os.environ.get("POSTGRES_ADMIN_PASSWORD", ""))
+    with closing(psycopg2.connect(dbname=url.database, **settings)) as cluster:
+        cluster.autocommit = True
+        with cluster.cursor() as bootstrap:
+            bootstrap.execute("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = %s", (url.username,))
+            assert bootstrap.fetchone() == (False, False), "RLS contract requires an unprivileged login"
+            bootstrap.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+            try:
+                with closing(psycopg2.connect(dbname=database, **settings)) as admin:
+                    admin.autocommit = True
+                    with admin.cursor() as cur:
+                        cur.execute("CREATE EXTENSION vector; CREATE EXTENSION pg_trgm; CREATE EXTENSION pgcrypto")
+                        for migration in (*LEGACY_DDL, *sorted(MIGRATIONS.glob("V*.sql"))):
+                            try:
+                                cur.execute(migration.read_text(encoding="utf-8"))
+                                cur.execute("DISCARD ALL")
+                            except psycopg2.Error as err:
+                                raise AssertionError(f"SmartBI migration failed: {migration.name}") from err
+                            if migration.name.startswith("V20260601_03__"):
+                                cur.execute("SELECT to_regclass('smart_bi_field_mapping_candidates') IS NULL,"
+                                            " to_regclass('smart_bi_learning_candidates') IS NOT NULL")
+                                assert cur.fetchone() == (True, True)
+                        # Verify the guards and idempotency using a missing optional table
+                        # inside a transaction, then restore the full schema for runtime checks.
+                        cur.execute("BEGIN; DROP TABLE gold_read_cache")
+                        cur.execute(next(MIGRATIONS.glob("V20261211_01__*.sql")).read_text(encoding="utf-8"))
+                        cur.execute("ROLLBACK")
+                        # Historical migrations include data seeds. Use controlled
+                        # rows for the visibility assertions in this scratch DB.
+                        cur.execute(sql.SQL("TRUNCATE {} CASCADE").format(
+                            sql.SQL(", ").join(map(sql.Identifier, FACTORY_INSERTS))))
+                        cur.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {}")
+                                    .format(sql.Identifier(url.username)))
+                        cur.execute(sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {}")
+                                    .format(sql.Identifier(url.username)))
+                test_url = url.set(database=database)
+                engine = create_engine(test_url)
+                try:
+                    with engine.begin() as conn:
+                        for factory, key in ((FA, "a-1"), (FA, "a-2"), (FB, "b-1")):
+                            conn.execute(text("SELECT set_config('app.factory_id', :fid, true)"), {"fid": factory})
+                            for statement in FACTORY_INSERTS.values():
+                                conn.execute(text(statement), {"target": factory, "key": key})
+                finally:
+                    engine.dispose()
+                yield test_url, "public"
+            finally:
+                bootstrap.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))
 
 
 @pytest.fixture(scope="module")
@@ -672,8 +739,24 @@ def test_pg_migrated_table_visibility(migrated_rls, setting, expected):
                 conn.execute(text("SELECT set_config('app.factory_id', :scope, false)"), {"scope": setting})
             if expected and setting == "__platform__":
                 conn.execute(text("SELECT set_config('app.smartbi_platform_scope', 'on', false)"))
-            for table in AFFECTED_TABLES:
+            for table in FACTORY_INSERTS:
                 rows = conn.execute(text(f"SELECT factory_id FROM {schema}.{table} ORDER BY factory_id"))
+                assert rows.scalars().all() == expected, table
+            for table in AFFECTED_TABLES:
+                # Evaluate the actual migrated SELECT/ALL predicates for
+                # representative rows, including expired cache entries.
+                predicates = conn.execute(text("""
+                    SELECT qual FROM pg_policies WHERE schemaname = :schema
+                      AND tablename = :table AND cmd IN ('SELECT', 'ALL')
+                """), {"schema": schema, "table": table}).scalars().all()
+                assert predicates, table
+                visible = " OR ".join(f"({predicate})" for predicate in predicates)
+                rows = conn.execute(text(f"""
+                    SELECT factory_id FROM (
+                        SELECT factory_id, factory_id AS scope, now() - interval '1 day' AS expires_at
+                        FROM (VALUES (:fa), (:fa), (:fb)) AS tenants(factory_id)
+                    ) AS sample WHERE {visible} ORDER BY factory_id
+                """), {"fa": FA, "fb": FB})
                 assert rows.scalars().all() == expected, table
     finally:
         engine.dispose()
@@ -688,18 +771,51 @@ def test_pg_migrated_policies_reject_foreign_writes(migrated_rls, setting):
     url, schema = migrated_rls
     engine = create_engine(url)
     try:
-        for table in ("smart_bi_pg_excel_uploads", "smart_bi_field_mapping_candidates",
-                      "dim_canonical_dish", "smart_bi_llm_egress_audit"):
+        for table, insert in FACTORY_INSERTS.items():
             qualified = f"{schema}.{table}"
             with engine.begin() as conn:
                 if setting is not None:
                     conn.execute(text("SELECT set_config('app.factory_id', :scope, true)"), {"scope": setting})
-                assert conn.execute(text(f"UPDATE {qualified} SET v = 99 WHERE factory_id = :target"),
+                assert conn.execute(text(f"UPDATE {qualified} SET factory_id = :target WHERE factory_id = :target"),
                                     {"target": FB}).rowcount == 0
                 with conn.begin_nested() as savepoint:
                     with pytest.raises(DBAPIError) as rejected:
-                        conn.execute(text(f"INSERT INTO {qualified} VALUES (:target, 99)"), {"target": FB})
+                        conn.execute(text(insert), {"target": FB, "key": "foreign-write"})
                     assert rejected.value.orig.pgcode == "42501"
                     savepoint.rollback()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("table", "insert"), [
+    ("smart_bi_chat_session", """
+        INSERT INTO smart_bi_chat_session (session_id, factory_id, user_id, expires_at)
+        VALUES (:key, :fid, 100, now() + :age * interval '1 day')
+    """),
+    ("smart_bi_llm_answer_cache", """
+        INSERT INTO smart_bi_llm_answer_cache (cache_key, factory_id, normalized_q, answer_text, expires_at)
+        VALUES (:key, :fid, 'question', 'answer', now() + :age * interval '1 day')
+    """),
+])
+def test_pg_expiry_cleanup_requires_explicit_platform_scope(migrated_rls, table, insert):
+    from sqlalchemy import create_engine, text
+
+    url, schema = migrated_rls
+    qualified = f"{schema}.{table}"
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT set_config('app.factory_id', :fid, true)"), {"fid": FA})
+            conn.execute(text(insert), {"key": "b655-expired", "fid": FA, "age": -1})
+            conn.execute(text(insert), {"key": "b655-live", "fid": FA, "age": 1})
+            conn.execute(text("SELECT set_config('app.factory_id', '__internal__', true)"))
+            assert conn.execute(text(f"DELETE FROM {qualified} WHERE expires_at < now()")).rowcount == 0
+            conn.execute(text("SELECT set_config('app.factory_id', '__platform__', true),"
+                              " set_config('app.smartbi_platform_scope', 'on', true)"))
+            assert conn.execute(text(f"DELETE FROM {qualified}")).rowcount == 1
+            conn.execute(text("SELECT set_config('app.factory_id', :fid, true)"), {"fid": FA})
+            assert conn.execute(text(f"SELECT expires_at > now() FROM {qualified}")).scalars().all() == [True]
+            conn.rollback()
     finally:
         engine.dispose()

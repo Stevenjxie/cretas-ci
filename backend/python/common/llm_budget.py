@@ -111,13 +111,17 @@ async def _refresh_monthly_cost() -> float:
     global _cached_cost_usd, _cached_at
     try:
         from smartbi.config import get_pg_pool
+        from smartbi.tenant_ctx import cross_tenant_scope, reset_factory_id, set_factory_id
 
         pool = await get_pg_pool()
         if pool is None:
             return _cached_cost_usd
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(
-                """SELECT model,
+        token = set_factory_id(None)
+        try:
+            with cross_tenant_scope("monthly DeepSeek budget aggregate"):
+                async with pool.acquire() as conn:
+                    rows = await conn.fetch(
+                        """SELECT model,
                           COALESCE(SUM(input_tokens), 0)  AS in_t,
                           COALESCE(SUM(output_tokens), 0) AS out_t
                      FROM smart_bi_llm_usage
@@ -125,7 +129,9 @@ async def _refresh_monthly_cost() -> float:
                       AND status_code BETWEEN 200 AND 299
                       AND ts >= date_trunc('month', NOW())
                     GROUP BY model"""
-            )
+                    )
+        finally:
+            reset_factory_id(token)
         total = 0.0
         for r in rows:
             total += estimate_cost_usd(

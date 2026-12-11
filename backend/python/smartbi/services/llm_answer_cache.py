@@ -220,10 +220,13 @@ class LlmAnswerCache:
     async def prune_expired(self) -> int:
         """Delete expired rows. Caller schedules (cron)."""
         try:
-            async with self._pool.acquire() as conn:
-                result = await conn.execute(
-                    "DELETE FROM smart_bi_llm_answer_cache WHERE expires_at < NOW()"
-                )
+            from smartbi.tenant_ctx import cross_tenant_scope
+
+            with cross_tenant_scope("LLM answer cache expiry cleanup"):
+                async with self._pool.acquire() as conn:
+                    result = await conn.execute(
+                        "DELETE FROM smart_bi_llm_answer_cache WHERE expires_at < NOW()"
+                    )
                 if isinstance(result, str) and result.startswith("DELETE "):
                     return int(result.split()[1])
                 return 0
