@@ -303,12 +303,7 @@ class VoucherSalesApprovalGatePostgresContractTest {
         setSwitch(f.factory(), true);
         long before = voucherRows(f.factory());
 
-        assertThatThrownBy(() -> controller().post(f.factory(), draft.getId(), f.user()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> {
-                    assertThat(e.getCode()).isEqualTo(409);
-                    assertThat(e.getErrorCode()).isEqualTo(SalesOrderVoucherApprovalGate.CODE);
-                    assertThat(e.getMessage()).isEqualTo(SalesOrderVoucherApprovalGate.POST_MESSAGE);
-                });
+        assertPostRejected(() -> controller().post(f.factory(), draft.getId(), f.user()));
         List<VoucherBatchPostResultDTO> batch = voucherService.batchPost(f.factory(), List.of(draft.getId()), f.user());
         assertThat(batch).singleElement().satisfies(r -> {
             assertThat(r.isSuccess()).isFalse();
@@ -321,8 +316,10 @@ class VoucherSalesApprovalGatePostgresContractTest {
         running.setStatus(InstanceStatus.APPROVED);
         instances.saveAndFlush(running);
         // OA 通过时订单同一事务进入 FINANCE_APPROVED (approveFinanceForOrder); 只改实例不改订单仍然拦
-        assertThatThrownBy(() -> controller().post(f.factory(), draft.getId(), f.user()))
-                .isInstanceOf(BusinessException.class);
+        // B622 L3: 这里必须是审批闸拒的 (409 + CODE + 过账文案); 只断言 BusinessException 的话,
+        // 「凭证已失效」「没有分录」等别的 409 也能让它绿。
+        assertPostRejected(() -> controller().post(f.factory(), draft.getId(), f.user()));
+        assertThat(status(draft.getId())).isEqualTo("DRAFT");
         markStatus(order, SalesOrderStatus.FINANCE_APPROVED);
         controller().post(f.factory(), draft.getId(), f.user());
         assertThat(status(draft.getId())).isEqualTo("POSTED");
@@ -364,9 +361,7 @@ class VoucherSalesApprovalGatePostgresContractTest {
         setSwitch(f.factory(), false);
         Voucher legacy = voucherService.createFromBusiness(f.factory(), "SALES_ORDER", draft);
         setSwitch(f.factory(), true);
-        assertThatThrownBy(() -> controller().post(f.factory(), legacy.getId(), f.user()))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getMessage()).isEqualTo(SalesOrderVoucherApprovalGate.POST_MESSAGE));
+        assertPostRejected(() -> controller().post(f.factory(), legacy.getId(), f.user()));
         assertThat(status(legacy.getId())).isEqualTo("DRAFT");
     }
 
@@ -448,6 +443,15 @@ class VoucherSalesApprovalGatePostgresContractTest {
             assertThat(e.getCode()).isEqualTo(409);
             assertThat(e.getErrorCode()).isEqualTo(SalesOrderVoucherApprovalGate.CODE);
             assertThat(e.getMessage()).isEqualTo(SalesOrderVoucherApprovalGate.GENERATE_MESSAGE);
+        });
+    }
+
+    /** B622 L3: 过账被审批闸拒 = 409 + 稳定错误码 + 过账文案, 三样一起钉。 */
+    private void assertPostRejected(Supplier<?> call) {
+        assertThatThrownBy(call::get).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(409);
+            assertThat(e.getErrorCode()).isEqualTo(SalesOrderVoucherApprovalGate.CODE);
+            assertThat(e.getMessage()).isEqualTo(SalesOrderVoucherApprovalGate.POST_MESSAGE);
         });
     }
 

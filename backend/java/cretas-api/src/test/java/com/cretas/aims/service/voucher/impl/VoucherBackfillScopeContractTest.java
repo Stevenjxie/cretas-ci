@@ -76,16 +76,41 @@ class VoucherBackfillScopeContractTest {
     void perItemIndependentTransaction() throws IOException {
         Path p = Path.of("src/main/java/com/cretas/aims/service/voucher/impl/VoucherServiceImpl.java");
         String src = Files.readString(p, StandardCharsets.UTF_8);
-        int m = src.indexOf("public int batchCreateForFactory(");
-        assertTrue(m > 0, "找不到 batchCreateForFactory");
+        // B622 L2 (2026-12-11): 逐单循环在 VOUCHER-OA-GATE-1207 后搬进了 batchCreateWithSkips,
+        // batchCreateForFactory 只剩一行委派。锚点跟着循环走: 旧锚点只看 batchCreateForFactory
+        // 上方有没有 @Transactional, 给真正跑循环的 batchCreateWithSkips 挂整批事务它照样绿。
+        int wrapper = src.indexOf("public int batchCreateForFactory(");
+        assertTrue(wrapper > 0, "找不到 batchCreateForFactory");
+        int m = src.indexOf("public BatchCreateResult batchCreateWithSkips(", wrapper);
+        assertTrue(m > wrapper, "找不到 batchCreateWithSkips, 断言锚点失效");
         int end = src.indexOf("public Voucher post(", m);
         assertTrue(end > m, "定位不到方法结尾");
         String body = src.substring(m, end);
         // 缺陷版本靠整批一个 @Transactional + 逐单 catch —— catch 挡不住 PG 的 aborted transaction
         assertTrue(body.contains("PROPAGATION_REQUIRES_NEW"),
                 "每单必须独立事务, 否则一单违约会把整批 DB 会话打成 aborted");
-        assertFalse(src.substring(Math.max(0, m - 200), m).contains("@Transactional"),
+        assertTrue(src.substring(wrapper, m).contains("batchCreateWithSkips(factoryId, businessType)"),
+                "batchCreateForFactory 必须委派给 batchCreateWithSkips, 不许另写一份循环");
+        // 两个入口各自的方法头 (上一个方法结束到本方法签名之间) 都不许挂整批事务。
+        assertFalse(methodHeader(src, wrapper).contains("@Transactional"),
                 "batchCreateForFactory 不该再挂整批 @Transactional");
+        assertFalse(methodHeader(src, m).contains("@Transactional"),
+                "batchCreateWithSkips 不该挂整批 @Transactional");
+    }
+
+    /**
+     * 本方法头上的注解行: 从上一个方法的收尾 `}` 到本方法签名之间, 只留以 `@` 开头的行。
+     * Javadoc 行以 `*` 开头会被滤掉 —— batchCreateForFactory 的 Javadoc 正文里就写着
+     * `{@code @Transactional}` (讲旧缺陷), 不滤会误报。
+     */
+    private static String methodHeader(String src, int signature) {
+        int previousEnd = src.lastIndexOf("\n    }", signature);
+        assertTrue(previousEnd > 0, "定位不到上一个方法的结尾");
+        String annotations = src.substring(previousEnd, signature).lines()
+                .map(String::strip).filter(line -> line.startsWith("@"))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        assertTrue(annotations.contains("@Override"), "方法头没读到 @Override, 注解行提取失效");
+        return annotations;
     }
 
     // ==================== 其余 4 支: 范围必须与各自 listener 的生成条件一致 ====================
