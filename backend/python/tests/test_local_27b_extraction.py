@@ -1,11 +1,9 @@
 import asyncio
+from contextlib import asynccontextmanager
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
-import subprocess
-import sys
 from unittest import mock
 import httpx
 import pytest
@@ -16,16 +14,41 @@ pytestmark = pytest.mark.usefixtures('egress_as_factory_request')
 P27 = ('local_canada', 'qwen3.8:27b-cretas16k')
 P8 = ('local_canada', 'qwen3:8b')
 
-def test_enabled_model_only_extraction_and_before_8b():
-    code = '''from common import llm_router as r
-p=("local_canada", "qwen3.8:27b-cretas16k")
-assert r.local_tier_status()[0]["pair"] == p
-assert r._refuse_reason(*p) is None
-assert r.SLOT_MODELS[r.SLOT.EXTRACTION].index(p) < r.SLOT_MODELS[r.SLOT.EXTRACTION].index(r._LOCAL_PAIR)
-for slot in (r.SLOT.CHAT,r.SLOT.SIMPLE_TEXT,r.SLOT.CHART,r.SLOT.MAPPER): assert p not in r.SLOT_MODELS[slot], slot
-'''
-    proc = subprocess.run([sys.executable, '-c', code], env=dict(os.environ, LLM_LOCAL_27B_MODEL=P27[1]), capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
+def test_enabled_model_is_scoped_to_chat_and_extraction(configured_router):
+    router = configured_router
+    assert router.local_tier_status()[0]['pair'] == P27
+    assert router._refuse_reason(*P27) is None
+    for slot in (router.SLOT.SIMPLE_TEXT, router.SLOT.CHART, router.SLOT.MAPPER, router.SLOT.REVIEW,
+                 router.SLOT.REASONING, router.SLOT.DECISION, router.SLOT.VL, router.SLOT.WAREHOUSE_VL):
+        assert P27 not in router.SLOT_MODELS[slot], slot
+    for slot in (router.SLOT.CHAT, router.SLOT.EXTRACTION, router.SLOT.INSIGHTS):
+        assert router.SLOT_MODELS[slot][-2:] == [P27, P8], slot
+
+
+@pytest.mark.parametrize('outcome', ['success', 'timeout'])
+def test_insights_uses_c_b_35b_then_27b_then_8b(configured_router, monkeypatch, outcome):
+    """PHASE 1b: INSIGHTS 云端全败后先 27B(与 8B 同一 8 秒上限, 该槽单跳 30-60 秒), 再 8B。"""
+    router = configured_router
+    attempts = []
+
+    async def post(url, json, timeout, **kwargs):
+        account = url.split('/')[3]
+        model = json['model']
+        attempts.append(((account, model), timeout.read))
+        if account != P27[0]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        if model == P27[1] and outcome == 'timeout':
+            raise asyncio.TimeoutError()
+        return httpx.Response(200, json={'model': model, 'choices': [{'message': {'content': 'a long enough answer'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    body = asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    pairs = [pair for pair, _ in attempts]
+    assert pairs[-(3 if outcome == 'success' else 4):] == (
+        [('aliyun_c_vl', 'qwen4-35b-a3b'), ('aliyun_b_vl', 'qwen4-35b-a3b'), P27] + ([] if outcome == 'success' else [P8]))
+    assert ('aliyun_a_vl', 'qwen4-35b-a3b') not in pairs
+    assert dict(attempts)[P27] == router._LOCAL_ATTEMPT_TIMEOUT_S == 8
+    assert body['model'] == (P27[1] if outcome == 'success' else P8[1])
 
 @pytest.fixture
 def wire(monkeypatch):
@@ -91,7 +114,7 @@ def load_proxy(monkeypatch, extra=''):
     with mock.patch('builtins.open', mock.mock_open(read_data='test-token')): spec.loader.exec_module(mod)
     return mod
 
-def request_proxy(mod, model, **extra):
+def request_proxy(mod, model, *, resident=None, **extra):
     handler = object.__new__(mod.H)
     body = json.dumps({'model': model, 'enable_thinking': True, **extra}).encode()
     handler.headers = {'Authorization': 'Bearer test-token', 'Content-Length': str(len(body))}
@@ -99,7 +122,11 @@ def request_proxy(mod, model, **extra):
     handler.send_response = mock.Mock(); handler.send_header = mock.Mock(); handler.end_headers = mock.Mock()
     upstream = mock.Mock(); upstream.getresponse.return_value.status = 200
     upstream.getresponse.return_value.getheader.return_value = 'application/json'; upstream.getresponse.return_value.read.return_value = b'{}'
-    with mock.patch.object(mod.http.client, 'HTTPConnection', return_value=upstream): handler.do_POST()
+    if resident is None:
+        resident = {mod.MODEL, P27[1]}
+    with mock.patch.object(mod.http.client, 'HTTPConnection', return_value=upstream), \
+            mock.patch.object(mod, '_resident_models', return_value=resident):
+        handler.do_POST()
     return handler, upstream
 
 def test_proxy_default_and_extra(monkeypatch):
@@ -109,14 +136,197 @@ def test_proxy_default_and_extra(monkeypatch):
     h, up = request_proxy(mod, P27[1]); assert h.send_response.call_args.args[0] == 400 and not up.request.called
     mod = load_proxy(monkeypatch, P27[1])
     h, up = request_proxy(mod, P27[1]); sent = json.loads(up.request.call_args.args[2])
-    assert sent['keep_alive'] == '30m' and sent['reasoning_effort'] == 'none' and 'enable_thinking' not in sent
-    _, up = request_proxy(mod, P27[1], keep_alive='5m'); assert json.loads(up.request.call_args.args[2])['keep_alive'] == '5m'
+    assert sent['keep_alive'] == -1 and sent['reasoning_effort'] == 'none' and 'enable_thinking' not in sent
+    _, up = request_proxy(mod, P27[1], keep_alive=0)
+    assert json.loads(up.request.call_args.args[2])['keep_alive'] == -1
+    h, up = request_proxy(mod, P27[1], resident={mod.MODEL})
+    assert h.send_response.call_args.args[0] == 503
+    assert json.loads(h.wfile.getvalue()) == {'error': 'model_warming'}
+    assert not up.request.called
     h, up = request_proxy(mod, 'unknown'); assert h.send_response.call_args.args[0] == 400 and not up.request.called
     h.path = '/v1/models'; h._send = mock.Mock(); h.do_GET()
     assert [x['id'] for x in h._send.call_args.args[1]['data']] == [mod.MODEL, P27[1]]
 
-def test_warm_only_primary(monkeypatch):
-    mod = load_proxy(monkeypatch, P27[1]); conn = mock.Mock()
-    with mock.patch.object(mod.http.client, 'HTTPConnection', return_value=conn), mock.patch.object(mod.time, 'sleep', side_effect=KeyboardInterrupt):
-        with pytest.raises(KeyboardInterrupt): mod._warm()
-    assert json.loads(conn.request.call_args.args[2]) == {'model': mod.MODEL, 'prompt': '', 'keep_alive': -1}
+@pytest.mark.parametrize('enabled, resident, expected', [
+    (False, set(), [P8[1]]),
+    (True, {P8[1]}, [P8[1], P27[1]]),
+    (True, {P8[1], 'qwen3:14b'}, [P8[1]]),
+])
+def test_warm_respects_two_model_capacity(monkeypatch, enabled, resident, expected):
+    mod = load_proxy(monkeypatch, P27[1] if enabled else '')
+    conn = mock.Mock()
+    conn.getresponse.return_value.status = 200
+    monkeypatch.setattr(mod, '_resident_models', lambda: resident)
+    monkeypatch.setattr(mod.time, 'sleep', mock.Mock(side_effect=KeyboardInterrupt))
+    with mock.patch.object(mod.http.client, 'HTTPConnection', return_value=conn):
+        with pytest.raises(KeyboardInterrupt):
+            mod._warm()
+    assert [json.loads(call.args[2]) for call in conn.request.call_args_list] == [
+        {'model': model, 'prompt': '', 'keep_alive': -1} for model in expected
+    ]
+
+
+@pytest.fixture
+def configured_router(monkeypatch):
+    monkeypatch.setenv('LLM_LOCAL_27B_MODEL', P27[1])
+    spec = importlib.util.spec_from_file_location('local_27b_router_test', r.__file__)
+    router = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(router)
+    monkeypatch.setattr(router, '_provider_config', lambda account: ('http://probe/' + account, 'key'))
+    monkeypatch.setattr(router, '_log_cache_and_record_budget', lambda *args: None)
+    monkeypatch.setattr(router, '_quota_should_skip', lambda key: False)
+    monkeypatch.setattr(router, '_quota_record_exhausted', lambda key: None)
+    monkeypatch.setattr(router, '_quota_record_success', lambda key: None)
+    return router
+
+
+@pytest.mark.parametrize('slot_name', ['CHAT', 'EXTRACTION'])
+@pytest.mark.parametrize('outcome', ['success', 'cold', 'timeout'])
+def test_configured_27b_uses_real_chain_and_falls_back(configured_router, monkeypatch, slot_name, outcome):
+    router = configured_router
+    slot = getattr(router.SLOT, slot_name)
+    attempts = []
+
+    async def post(url, json, timeout, **kwargs):
+        account = url.split('/')[3]
+        model = json['model']
+        attempts.append(((account, model), timeout.read))
+        if account != P27[0] or (model == P27[1] and outcome == 'cold'):
+            return httpx.Response(503, json={'error': 'model_warming'})
+        if model == P27[1] and outcome == 'timeout':
+            raise asyncio.TimeoutError()
+        return httpx.Response(200, json={'model': model, 'choices': [{'message': {'content': '{"ok": true}'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    body = asyncio.run(router.call_chain(slot, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    pairs = [pair for pair, _ in attempts]
+    cloud_fallbacks = [('aliyun_c_vl', 'qwen4-35b-a3b'), ('aliyun_b_vl', 'qwen4-35b-a3b')]
+    assert [p for p in pairs if p[1] == 'qwen4-35b-a3b'] == cloud_fallbacks
+    expected_local = [P27] if outcome == 'success' else [P27, P8]
+    assert [p for p in pairs if p[0] == P27[0]] == expected_local
+    assert router._build_chain(slot)[-4:] == cloud_fallbacks + [P27, P8]
+    assert dict(attempts)[P27] == 4
+    if outcome != 'success':
+        assert dict(attempts)[P8] == 8
+    assert body['model'] == expected_local[-1][1]
+
+
+@pytest.mark.parametrize('slot_name, elapsed, cap', [
+    ('CHAT', 2.0, 3.0), ('CHAT', 5.0, None),
+    ('EXTRACTION', 5.0, 4.0), ('EXTRACTION', 12.1, None),
+])
+def test_27b_budget_accounts_for_time_already_spent_on_cloud(configured_router, monkeypatch, slot_name, elapsed, cap):
+    router = configured_router
+    clock = mock.Mock(wraps=router.time)
+    clock.monotonic.return_value = 0.0
+    monkeypatch.setattr(router, 'time', clock)
+    attempts = []
+
+    async def post(url, json, timeout, **kwargs):
+        if url.split('/')[3] != P27[0]:
+            clock.monotonic.return_value = elapsed
+            return httpx.Response(503)
+        model = json['model']
+        attempts.append((model, timeout.read))
+        if model == P27[1]:
+            raise asyncio.TimeoutError()
+        return httpx.Response(200, json={'model': model, 'choices': [{'message': {'content': '{"ok": true}'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    slot = getattr(router.SLOT, slot_name)
+    body = asyncio.run(router.call_chain(slot, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    assert body['model'] == P8[1]
+    assert attempts == ([(P27[1], cap)] if cap is not None else []) + [(P8[1], 8.0)]
+
+
+@pytest.mark.parametrize('warm', [False, True])
+def test_chat_stream_bounds_first_content_and_can_continue_after_it(configured_router, monkeypatch, warm):
+    router = configured_router
+    monkeypatch.setattr(router, '_LOCAL_27B_ATTEMPT_TIMEOUT_S', 0.05)
+    attempts = []
+
+    async def lines(model):
+        yield 'data: {"choices":[{"delta":{"role":"assistant"}}]}'
+        if model == P27[1] and not warm:
+            await asyncio.sleep(1)
+        yield 'data: {"choices":[{"delta":{"content":"first"}}]}'
+        if model == P27[1]:
+            await asyncio.sleep(0.075)
+        yield 'data: {"choices":[{"delta":{"content":" second"},"finish_reason":"stop"}]}'
+        yield 'data: [DONE]'
+
+    @asynccontextmanager
+    async def stream(method, url, json, **kwargs):
+        model = json['model']
+        attempts.append(model)
+        yield mock.Mock(status_code=200, aiter_lines=lambda: lines(model))
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(stream=stream))
+
+    async def collect():
+        return [event async for event in router.call_chain_stream(
+            router.SLOT.CHAT, {'messages': [{'role': 'user', 'content': 'hi'}]},
+            chain=[P27[0]], include_completion=True,
+        )]
+
+    events = asyncio.run(collect())
+    assert attempts == ([P27[1]] if warm else [P27[1], P8[1]])
+    assert ''.join(e['text'] for e in events if e['type'] == 'delta') == 'first second'
+    assert events[-1] == {'type': 'complete', 'finish_reason': 'stop'}
+
+
+@pytest.mark.parametrize('release_at, expect_27b', [(2.0, True), (5.5, False), (None, False)])
+def test_chat_busy_wait_and_27b_window_share_one_local_budget(configured_router, monkeypatch, release_at, expect_27b):
+    """FREE-CHAIN-1211-r2: busy-wait (6s) and the CHAT 27B window (5s) overlap; they never add up.
+
+    Local tier wall time stays <= LLM_LOCAL_BUSY_WAIT_S + one 8B attempt, with or without 27B.
+    """
+    router = configured_router
+    monkeypatch.setenv('LLM_LOCAL_BUSY_WAIT_S', '6')
+    monkeypatch.setattr(router, '_local_inflight', {})
+    now = [0.0]
+    clock = mock.Mock(wraps=router.time)
+    clock.monotonic.side_effect = lambda: now[0]
+    monkeypatch.setattr(router, 'time', clock)
+    assert router._local_try_acquire(P27) and router._local_try_acquire(P8)
+    held = [True]
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay, *args, **kwargs):
+        now[0] += delay
+        if held[0] and release_at is not None and now[0] >= release_at:
+            held[0] = False
+            router._local_release(P27)
+            router._local_release(P8)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, 'sleep', fake_sleep)
+    attempts = []
+
+    async def post(url, json, timeout, **kwargs):
+        model = json['model']
+        attempts.append((model, timeout.read, now[0]))
+        if model == P27[1]:
+            now[0] += timeout.read
+            raise asyncio.TimeoutError()
+        return httpx.Response(200, json={'model': model, 'choices': [{'message': {'content': 'working response'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    payload = {'messages': [{'role': 'user', 'content': 'hi'}]}
+    wait_budget, hop_8b = 6.0, router._LOCAL_ATTEMPT_TIMEOUT_S
+    if release_at is None:
+        with pytest.raises(router.LLMChainExhausted, match='local_busy'):
+            asyncio.run(router.call_chain(router.SLOT.CHAT, payload, chain=[P27[0]]))
+        assert attempts == [] and now[0] <= wait_budget + 0.3
+        return
+    body = asyncio.run(router.call_chain(router.SLOT.CHAT, payload, chain=[P27[0]]))
+    assert body['model'] == P8[1]
+    assert [a[0] for a in attempts] == ([P27[1]] if expect_27b else []) + [P8[1]]
+    if expect_27b:
+        _, cap, started = attempts[0]
+        # 27B only gets what is left of the 5s window after the wait: no second full 4s.
+        assert cap == pytest.approx(router._CHAT_27B_WINDOW_S - started) and cap < router._LOCAL_27B_ATTEMPT_TIMEOUT_S
+        assert started + cap <= router._CHAT_27B_WINDOW_S + 1e-6
+    model, cap, started = attempts[-1]
+    assert cap == hop_8b
+    assert started + cap <= wait_budget + hop_8b + 1e-6

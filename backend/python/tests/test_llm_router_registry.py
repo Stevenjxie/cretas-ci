@@ -413,7 +413,7 @@ def test_registry_audit_has_a_probe_reading_for_every_entry():
     assert llm_router._REGISTRY_AUDIT_PROBE_DATE == llm_router._REGISTRY_AUDIT_DATE, (
         "审计日期推了, 逐条探针读数没换 —— 这正是「只推日期过闸」")
     probe = llm_router._REGISTRY_AUDIT_PROBE
-    registered = set(llm_router._SAFE_MODELS) | set(llm_router._ACTION_ONLY_PAIRS)
+    registered = set(llm_router._SAFE_MODELS) | set(llm_router._QWEN4_35B_PAIRS)
     missing = sorted(registered - set(probe))
     stale = sorted(set(probe) - registered)
     assert not missing, f"注册表里这些条目没有本轮探针读数: {missing}"
@@ -453,10 +453,21 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
     assert set(_b(llm_router._MINIMAL_SAFE_SET)) == set(_b(llm_router._SAFE_MODELS))
     assert {"aliyun_a_vl", "aliyun_c_vl"} <= set(llm_router.DEFAULT_CHAIN)
     for slot, chain in llm_router.SLOT_MODELS.items():
-        assert all(p in llm_router._ALIYUN_FREE_QUOTA for p in _b(chain)), slot
-        expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review"}
+        assert all(
+            p in llm_router._ALIYUN_FREE_QUOTA
+            or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
+                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER)
+                and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
+            for p in _b(chain)
+        ), slot
+        # 12-11 (CHART-SLOT-FREE-1211): chart / mapper 在 8B 之后接 C、B 35B ⇒ 也有 C
+        expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review",
+                                   "chart", "mapper"}
         assert any(a == "aliyun_c_vl" for a, _m in chain) is expects_c, slot
-        if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):
+        if slot is llm_router.SLOT.VL:
+            # 12-11 (VL-FREE-1211): A、C kimi 额度用完后识图只剩带图实测过的 35B; B 只有这一个型号
+            assert _b(chain) == [("aliyun_b_vl", "qwen4-35b-a3b")], slot
+        if slot is llm_router.SLOT.WAREHOUSE_VL:
             assert _b(chain) == [], slot
     assert _b(llm_router.SLOT_MODELS[llm_router.SLOT.CHAT]), "聊天槽没有 B —— A/C 额度用完时报告会整链 403"
     for name in ("LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_A_API_KEY", "LLM_ALIYUN_C_API_KEY"):
@@ -533,13 +544,16 @@ def test_aliyun_and_local_only_by_default_and_local_first_where_measured_compete
         assert chain, f"{slot.value} 是空链"
         assert not [p for p in chain if p[0] in llm_router._PAID_ACCOUNTS], f"{slot.value}: {chain}"
         day = llm_router._REGISTRY_AUDIT_DATE
-        assert all(llm_router._refuse_reason(*p, day) is None for p in chain), chain
+        assert all(llm_router._slot_refuse_reason(slot, *p, day) is None for p in chain), chain
         if slot.value in _MEASURED_LOCAL_COMPETENT:
             # 2026-12-01 Steve 定: 三槽保持本地优先; 8B 打头, B 白名单按配置顺序在其后降级; 14B 因 Aurora 隔离不在链上
             # 字面期望(不引用实现常量, 否则打乱顺序自己跟自己比也不红); 14B 因 Aurora 隔离不进链
             literal_b = [("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
                          ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash")]
-            assert chain == [local] + literal_b, f"{slot.value}: {chain}"
+            # 12-11 (CHART-SLOT-FREE-1211): 严格 JSON 两槽在 B 白名单之后再接实测过的 C、B 35B; simple_text 不接
+            literal_35b = ([("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")]
+                           if slot.value in ("chart", "mapper") else [])
+            assert chain == [local] + literal_b + literal_35b, f"{slot.value}: {chain}"
         elif slot is llm_router.SLOT.EXTRACTION:
             assert chain[-1] == local and chain[0] in llm_router._EXTRACTION_ALIYUN_ORDER
         elif slot not in llm_router._NO_TEXT_TAIL_SLOTS:
