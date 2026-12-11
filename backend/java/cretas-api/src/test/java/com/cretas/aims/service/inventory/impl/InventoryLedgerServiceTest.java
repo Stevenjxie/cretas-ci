@@ -159,7 +159,7 @@ class InventoryLedgerServiceTest {
     private void stubQueriesWithoutFreeGifts(Query movementQuery) {
         when(em.createQuery(anyString())).thenAnswer(invocation -> {
             String jpql = invocation.getArgument(0);
-            return jpql.contains("b.sourceDocType = 'FREE_GIFT'")
+            return jpql.contains("b.sourceDocType = 'FREE_GIFT'") || jpql.contains("b.ownership = :customerOwned")
                     || (jpql.stripLeading().startsWith("SELECT COUNT(i) FROM InternalTransferItem i JOIN i.transfer t") || jpql.stripLeading().startsWith("SELECT COALESCE(SUM(i.quantity), 0) FROM InternalTransferItem i JOIN i.transfer t"))
                     || jpql.stripLeading().startsWith("SELECT COALESCE(SUM(m.quantity), 0) FROM WarehouseTransferMovement m, InternalTransferItem i, InternalTransfer t")
                     || jpql.contains("SELECT COUNT(m) FROM WarehouseTransferMovement m")
@@ -340,7 +340,7 @@ class InventoryLedgerServiceTest {
             if (jpql.contains("FROM MaterialConsumption")) {
                 throw new IllegalArgumentException("invalid MaterialConsumption query");
             }
-            return jpql.contains("b.sourceDocType = 'FREE_GIFT'") ? emptyFreeGiftQuery() : q;
+            return jpql.contains("b.sourceDocType = 'FREE_GIFT'") || jpql.contains("b.ownership = :customerOwned") ? emptyFreeGiftQuery() : q;
         });
 
         assertThrows(IllegalStateException.class,

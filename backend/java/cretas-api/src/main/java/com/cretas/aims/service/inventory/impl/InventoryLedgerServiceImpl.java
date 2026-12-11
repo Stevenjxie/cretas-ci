@@ -429,6 +429,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     // #730 SP12: 金蝶凭证摘要参考列 (入库/领用/出货/调拨入/调拨出/盘盈/盘损)
                     ledgerLabel("kingdeeReference")));
         }
+        // B669-AMT: 末列「其中客户来料数量」— 入库数量里不计本厂成本的部分 (追加在末尾, 不移动既有列)
+        header.add(ledgerLabel("customerSuppliedInboundQty"));
         return header;
     }
 
@@ -490,6 +492,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     // #730 SP12: 金蝶凭证摘要参考 (buildKingdeeMovementSummary 汇总)
                     buildKingdeeReferenceSummary(line)));
         }
+        row.add(qtyCell(line.getCustomerSuppliedInboundQty()));
         return row;
     }
 
@@ -557,7 +560,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
         // === 入库 (PurchaseReceiveItem) ===
         BigDecimal inboundQty = aggregateInboundQty(factoryId, mt.getId(), start, end, warehouseId);
-        BigDecimal inboundAmount = aggregateInboundAmount(factoryId, mt.getId(), start, end, warehouseId);
+        InboundValuation inboundValuation = aggregateInboundAmount(factoryId, mt.getId(), start, end, warehouseId);
+        BigDecimal inboundAmount = inboundValuation.amount();
+        // 移动均价分母只含本厂计价的入库量: 客户来料不计本厂成本, 计入分母会摊薄均价 (B669-AMT)
+        BigDecimal valuedInboundQty = nvl(inboundQty).subtract(inboundValuation.customerQty());
 
         // === 出库-生产领用 (MaterialBatch usedQuantity 变化) ===
         InternalMovement internal = internalMovement(factoryId, mt.getId(), start, end.plusDays(1), warehouseId);
@@ -603,16 +609,17 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal closingAmount = null;
         BigDecimal movingAvgUnitPrice = null;
 
-        if (inboundAmount != null || openingAmount != null) {
+        boolean amountKnown = !inboundValuation.unknown();
+        if (amountKnown && (inboundAmount != null || openingAmount != null)) {
             // 若任一金额有值, 估算期末金额 = 期初金额 + 入库金额 +/- 调整金额
             BigDecimal inAmount = nvl(inboundAmount);
             BigDecimal adjAmount = nvl(adjustAmount);
             BigDecimal openAmt = nvl(openingAmount);
             // 出库金额: 按移动均价 (期初均价 * 出库量) 估算
             BigDecimal avgPrice = (openAmt.add(inAmount).compareTo(ZERO) > 0
-                    && nvl(openingQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
+                    && nvl(openingQty).add(valuedInboundQty).compareTo(ZERO) > 0)
                     ? openAmt.add(inAmount)
-                    .divide(nvl(openingQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
+                    .divide(nvl(openingQty).add(valuedInboundQty), PRICE_SCALE, RoundingMode.HALF_UP)
                     : null;
 
             if (avgPrice != null) {
@@ -628,7 +635,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             }
         }
 
-        BigDecimal outboundAmount = (inboundAmount != null || openingAmount != null)
+        BigDecimal outboundAmount = amountKnown && (inboundAmount != null || openingAmount != null)
                 ? totalOut.multiply(movingAvgUnitPrice != null ? movingAvgUnitPrice : ZERO)
                 .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP)
                 : null;
@@ -642,6 +649,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .openingAmount(openingAmount)
                 .inboundQty(inboundQty)
                 .inboundAmount(inboundAmount)
+                .customerSuppliedInboundQty(inboundValuation.customerQty().signum() == 0 ? null : inboundValuation.customerQty())
                 .outboundProductionQty(outboundProductionQty)
                 .outboundSalesQty(outboundSalesQty)
                 .transferInQty(transferInQty)
@@ -749,7 +757,9 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                                                LocalDate gapStart, LocalDate gapEnd,
                                                InventoryLedgerService.LedgerReadMode readMode) {
         BigDecimal inboundQty = aggregateInboundQty(factoryId, materialTypeId, gapStart, gapEnd, null);
-        BigDecimal inboundAmount = aggregateInboundAmount(factoryId, materialTypeId, gapStart, gapEnd, null);
+        InboundValuation inboundValuation = aggregateInboundAmount(factoryId, materialTypeId, gapStart, gapEnd, null);
+        BigDecimal inboundAmount = inboundValuation.amount();
+        BigDecimal valuedInboundQty = nvl(inboundQty).subtract(inboundValuation.customerQty());
         BigDecimal outProdQty = aggregateProductionOutQty(factoryId, materialTypeId, gapStart, gapEnd, readMode, null)
                 .add(internalMovement(factoryId, materialTypeId, gapStart, gapEnd.plusDays(1), null).wastage());
         BigDecimal outSalesQty = aggregateSalesOutQty(factoryId, materialTypeId, gapStart, gapEnd);
@@ -769,17 +779,18 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .setScale(QTY_SCALE, RoundingMode.HALF_UP);
 
         BigDecimal newAmount = null;
-        if (inboundAmount != null || baseAmount != null) {
+        // 滚算区间有本厂入库批缺单价: 期初金额未知, 诚实 null (B669-AMT)
+        if (!inboundValuation.unknown() && (inboundAmount != null || baseAmount != null)) {
             BigDecimal inAmt = nvl(inboundAmount);
             BigDecimal baseAmt = nvl(baseAmount);
             BigDecimal adjAmt = (profitAmount != null || lossAmount != null)
                     ? nvl(profitAmount).subtract(nvl(lossAmount))
                     : ZERO;
-            // 移动均价估算 (同 buildLine 出库金额估算口径): (期初金额+入库金额) / (期初数量+入库数量)
+            // 移动均价估算 (同 buildLine 出库金额估算口径): (期初金额+本厂计价入库金额) / (期初数量+本厂计价入库数量)
             BigDecimal avgPrice = (baseAmt.add(inAmt).compareTo(ZERO) > 0
-                    && nvl(baseQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
+                    && nvl(baseQty).add(valuedInboundQty).compareTo(ZERO) > 0)
                     ? baseAmt.add(inAmt)
-                    .divide(nvl(baseQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
+                    .divide(nvl(baseQty).add(valuedInboundQty), PRICE_SCALE, RoundingMode.HALF_UP)
                     : null;
             if (avgPrice != null) {
                 BigDecimal outAmt = nonTransferOut.multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
@@ -915,7 +926,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     }
 
     @SuppressWarnings("unchecked")
-    private BigDecimal aggregateInboundAmount(String factoryId, String materialTypeId,
+    private InboundValuation aggregateInboundAmount(String factoryId, String materialTypeId,
                                                LocalDate start, LocalDate end, String warehouseId) {
         List<Object> result = scopedQuery(
                 "SELECT SUM(i.receivedQuantity * i.unitPrice) " +
@@ -943,6 +954,31 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("start", start).setParameter("end", end).getResultList();
         Object giftVal = gifts.isEmpty() ? null : gifts.get(0);
+        // B669-AMT: 期内 OPENING 建批与客户来料已计入入库数量 (B669), 金额同口径:
+        //   本厂 OPENING 批 = 批次入库单价 × 原始入库量 (与入库数量同一表达式);
+        //   客户来料 (客户来料登记 / 销售订单客户供料 / 归属客户自有) 不计本厂采购成本, 只报数量
+        //   (沿用 OrderCostBreakdownDTO.customerSuppliedItems 客供口径: 已知不计成本, 不是「不知道」);
+        //   本厂 OPENING 批缺单价 = 金额未知 → 整行入库金额 null (「—」), 不当 0.
+        List<Object[]> openingRows = scopedQuery("""
+                SELECT COALESCE(SUM(CASE WHEN %1$s THEN %2$s ELSE 0 END), 0),
+                       SUM(CASE WHEN NOT (%1$s) AND b.unitPrice IS NOT NULL THEN %2$s * b.unitPrice ELSE 0 END),
+                       COALESCE(SUM(CASE WHEN NOT (%1$s) AND b.unitPrice IS NULL THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN NOT (%1$s) THEN 1 ELSE 0 END), 0)
+                FROM MaterialBatch b WHERE b.factoryId = :fid AND b.materialTypeId = :mid
+                  AND b.receiptDate BETWEEN :start AND :end AND b.deletedAt IS NULL
+                  AND (b.sourceDocType = 'OPENING' OR b.sourceDocType IN :customerSources)
+                  AND b.productTypeId IS NULL AND b.byproductSourceReportId IS NULL
+                """.formatted(CUSTOMER_SUPPLIED_BATCH, OPENING_RECEIPT_QTY), warehouseId,
+                        "b.warehouseId = :warehouseId")
+                .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
+                .setParameter("customerSources", InventoryInboundSummaryService.CUSTOMER_MATERIAL_SOURCES)
+                .setParameter("customerOwned", com.cretas.aims.entity.enums.InventoryOwnership.CUSTOMER_OWNED)
+                .setParameter("start", start).setParameter("end", end).getResultList();
+        Object[] opening = openingRows.isEmpty() ? new Object[]{ZERO, null, ZERO, ZERO} : openingRows.get(0);
+        BigDecimal customerQty = opening[0] == null ? ZERO : toBD(opening[0]).setScale(QTY_SCALE, RoundingMode.HALF_UP);
+        boolean openingPriceUnknown = opening[2] != null && toBD(opening[2]).signum() > 0;
+        boolean hasCompanyOpening = opening[3] != null && toBD(opening[3]).signum() > 0;
+        BigDecimal openingAmount = opening[1] == null ? ZERO : toBD(opening[1]);
         List<Object> giftCounts = scopedQuery(
                 "SELECT COUNT(b) FROM MaterialBatch b "
                         + "WHERE b.factoryId = :fid AND b.materialTypeId = :mid "
@@ -953,10 +989,32 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .setParameter("start", start).setParameter("end", end).getResultList();
         boolean hasGift = !giftCounts.isEmpty() && toBD(giftCounts.get(0)).signum() > 0;
         BigDecimal giftAmount = giftVal == null ? ZERO : toBD(giftVal);
-        if (purchaseAmount == null && !hasGift) return null;
-        return (purchaseAmount == null ? ZERO : purchaseAmount).add(giftAmount)
-                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        if (openingPriceUnknown) return new InboundValuation(null, true, customerQty);
+        if (purchaseAmount == null && !hasGift && !hasCompanyOpening) {
+            return new InboundValuation(null, false, customerQty);
+        }
+        return new InboundValuation((purchaseAmount == null ? ZERO : purchaseAmount).add(giftAmount)
+                .add(openingAmount).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP), false, customerQty);
     }
+
+    /**
+     * 入库计价结果. amount null = 无价或未知; unknown = 有本厂入库批缺单价 (金额不可信, 期末/出库/均价一并 null);
+     * customerQty = 入库数量里的客户来料部分 (不计本厂成本, 不进移动均价分母).
+     */
+    private record InboundValuation(BigDecimal amount, boolean unknown, BigDecimal customerQty) {
+    }
+
+    /** 客户来料批: 来源是客户来料登记/销售订单客户供料, 或归属标为客户自有. 参数 :customerSources / :customerOwned. */
+    private static final String CUSTOMER_SUPPLIED_BATCH =
+            "b.sourceDocType IN :customerSources OR b.ownership = :customerOwned";
+
+    /** OPENING/客户来料批的原始入库量 — 与 aggregateInboundQty 的数量表达式一致. */
+    private static final String OPENING_RECEIPT_QTY = """
+            COALESCE(b.originalReceiptQuantity, b.receiptQuantity - COALESCE((
+                SELECT SUM(a.quantityAfter - a.quantityBefore) FROM MaterialBatchAdjustment a
+                WHERE a.materialBatchId = b.id AND a.deletedAt IS NULL
+                  AND LOWER(a.adjustmentType) IN ('increase', 'decrease', 'stocktake')
+            ), 0))""";
 
     @SuppressWarnings("unchecked")
     private BigDecimal aggregateProductionOutQty(String factoryId, String materialTypeId,
