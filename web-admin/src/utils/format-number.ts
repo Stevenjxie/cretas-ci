@@ -25,6 +25,38 @@ export function formatNumber(value: number | null | undefined, decimals = 2): st
   return trimmed ? `${sign}${formatted}.${trimmed}` : `${sign}${formatted}`
 }
 
+const COMPACT_UNITS = {
+  en: ['', 'K', 'M', 'B', 'T'],
+  it: ['', ' mila', ' Mln', ' Mld', ' Bln'],
+} as const
+
+/**
+ * Deterministic compact formatting for non-Chinese locales. Intl compact output differs
+ * between ICU versions (Node 20 vs 22), so units, rounding and separators are fixed here.
+ * en: K/M/B/T with "." decimal. it: mila/Mln/Mld/Bln with "," decimal. Other locales use en.
+ */
+export function formatLocalizedNumber(
+  value: number | null | undefined, decimals: number, locale: string,
+): string {
+  if (locale.startsWith('zh') || value == null || !Number.isFinite(value)) return formatNumber(value, decimals)
+  const isItalian = locale.toLowerCase().startsWith('it')
+  const units = isItalian ? COMPACT_UNITS.it : COMPACT_UNITS.en
+  const abs = Math.abs(value)
+  let tier = 0
+  while (tier < units.length - 1 && abs >= 1000 ** (tier + 1)) tier++
+  let scaled = Number((abs / 1000 ** tier).toFixed(decimals))
+  // Rounding can carry into the next unit (999,950 -> 1000K -> 1M).
+  if (scaled >= 1000 && tier < units.length - 1) {
+    tier++
+    scaled = Number((abs / 1000 ** tier).toFixed(decimals))
+  }
+  if (scaled === 0) return '0'
+  let text = scaled.toFixed(decimals)
+  if (text.includes('.')) text = text.replace(/\.?0+$/, '')
+  if (isItalian) text = text.replace('.', ',')
+  return `${value < 0 ? '-' : ''}${text}${units[tier]}`
+}
+
 /** Strip trailing zeros from a fixed-decimal string: "1.90" → "1.9", "8170.0" → "8170" */
 function trimTrailingZeros(s: string): string {
   if (!s.includes('.')) return s
