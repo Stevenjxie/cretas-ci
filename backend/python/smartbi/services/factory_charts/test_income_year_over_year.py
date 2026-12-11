@@ -23,25 +23,30 @@ from .test_native_relative_period import harness  # noqa: F401  (autouse: native
 
 QUESTION = "本月营业收入同比怎么样"
 # This month so far is 2026-11-01..2026-11-23; same span last year 2025-11-01..2025-11-23.
+# 2025-10 rows sit before the prior span: they show data was already kept (B064-R2 P2-e).
+HISTORY = [("2025-10-10", 300), ("2025-10-20", 300)]
 SALES = {
     "F006": [("2026-11-05", 1000), ("2026-11-20", 500), ("2025-11-03", 800), ("2025-11-10", 400),
-             ("2025-11-28", 9999)],  # after the 23rd: outside the comparable span
-    "F007": [("2026-11-06", 7311), ("2026-11-21", 7322), ("2025-11-04", 6311), ("2025-11-11", 6322)],
+             ("2025-11-28", 9999), *HISTORY],  # 11-28: after the 23rd, outside the comparable span
+    "F007": [("2026-11-06", 7311), ("2026-11-21", 7322), ("2025-11-04", 6311), ("2025-11-11", 6322), *HISTORY],
 }
+PRODUCTION = [("2026-11-05", 10), ("2026-11-06", 12), ("2025-11-02", 8), ("2025-11-09", 8),
+              ("2025-10-02", 5), ("2025-10-09", 5)]
 
 
 @pytest.fixture
 def world(monkeypatch):
-    state = {"loads": [], "catalogs": [], "comparison": "year_over_year"}
+    state = {"loads": [], "catalogs": [], "comparison": "year_over_year", "history": True,
+             "planner_fails": False}
 
     async def load(factory, request, _can_price, auth_request=None):
         state["loads"].append((factory, request.start_date, request.end_date))
+        keep = (lambda d: True) if state["history"] else (lambda d: not d.startswith("2025-10"))
         sales = pd.DataFrame([{"日期": d, "客户ID": "C1", "客户": "客户甲", "销售金额": amount}
-                              for d, amount in SALES.get(factory, [])])
-        production = pd.DataFrame([{"日期": "2026-11-05", "来源主键": "p1", "批次": "B1", "产品ID": "A",
-                                    "产品": "演示产品A", "单位": "袋", "产量": 10},
-                                   {"日期": "2026-11-06", "来源主键": "p2", "批次": "B2", "产品ID": "A",
-                                    "产品": "演示产品A", "单位": "袋", "产量": 12}])
+                              for d, amount in SALES.get(factory, []) if keep(d)])
+        production = pd.DataFrame([{"日期": d, "来源主键": f"p{i}", "批次": f"B{i}", "产品ID": "A",
+                                    "产品": "演示产品A", "单位": "袋", "产量": q}
+                                   for i, (d, q) in enumerate(PRODUCTION) if keep(d)])
         # Amounts are returned regardless of permission on purpose: the engine's own
         # price gate (no '元' chart without permission) is what the no-price test checks.
         return [Dataset(production, "production · 已完成生产批次"),
@@ -54,8 +59,13 @@ def world(monkeypatch):
                                               for item in body]})
             return {"choices": [{"message": {"content": content}}]}
         state["catalogs"].append(body["catalog"])
-        # Stub decision model: picks the catalogue entry whose metric names 营业收入.
+        if state["planner_fails"]:
+            raise RuntimeError("chart slot exhausted")  # shape of the 12-11 local_busy failure
+        # Stub decision model: the entry whose metric names 营业收入; without one (no price
+        # permission) the production quantity trend, so the year-on-year branch still runs.
         income = [item for item in body["catalog"] if "营业收入" in item["metric"]]
+        income = income or [item for item in body["catalog"] if item["familyId"] == "production.output"]
+        income = income or body["catalog"][:1] if state["comparison"] else income
         if not income:
             content = {"selected_ids": [], "unsupported": "metric"}
         else:
@@ -99,15 +109,18 @@ async def test_income_year_over_year_picks_income_and_computes_against_same_span
             (native_period.date(2025, 11, 1), native_period.date(2025, 11, 23))} <= spans
 
 
-async def test_without_price_permission_no_income_metric_and_no_amounts(world):
+async def test_without_price_permission_year_over_year_runs_on_quantity_without_amounts(world):
     data, text = await ask(QUESTION, role="viewer")
-    assert data["status"] == "unavailable", data
-    assert data["facts"] == []
-    for amount in ("1,500", "1500", "1,200", "1200", "800", "400"):
+    # The year-on-year branch really ran for this caller (on the quantity it may see) ...
+    assert data["status"] == "answered", data
+    assert data["plannerMode"]["comparison"] == "year_over_year"
+    assert "同比 +37.50%" in data["answer"]  # 产量 22 vs 16
+    # ... and no amount, nor an income metric, reached the model or the response.
+    for amount in ("1,500", "1500.0", "1,200", "1200.0", "销售金额", " 元"):
         assert amount not in text, amount
-    # The no-price catalogue never offered an income (or any 元) metric to the model.
     assert world["catalogs"] and not any("营业收入" in item["metric"] or item["unit"] == "元"
                                          for item in world["catalogs"][0])
+    assert "营业收入" not in data["answer"]
 
 
 async def test_other_factorys_sales_never_reach_the_answer(world):
@@ -137,9 +150,36 @@ async def test_planner_comparison_other_than_year_over_year_is_rejected(world):
 
 async def test_year_over_year_without_a_period_is_not_guessed(world):
     assert native_period.year_over_year_windows({"period_type": "all"}) is None
-    data, _ = await ask("营业收入同比怎么样")
+    data, _ = await ask("产量同比怎么样")
+    assert data["plannerMode"]["comparison"] == "year_over_year"  # the branch was reached
     assert data["status"] == "unavailable", data
+    assert "同比需要指定一个工厂业务数据期间" in data["answer"]
     assert data["facts"] == [] and "同比 +" not in data["answer"]
+
+
+async def test_month_range_not_over_is_cut_at_today_on_both_sides(world):
+    data, _ = await ask("2026年11月营业收入同比")
+    assert data["status"] == "answered", data
+    assert "2026-11-01 至 2026-11-23" in data["answer"] and "2025-11-01 至 2025-11-23" in data["answer"]
+    assert "同比 +25.00%" in data["answer"] and "9,999" not in data["answer"]
+
+
+async def test_prior_year_before_the_factorys_first_records_gives_no_rate(world):
+    world["history"] = False  # nothing recorded before 2025-11-03
+    data, _ = await ask(QUESTION)
+    assert data["status"] == "answered", data
+    assert "去年同期数据不完整" in data["answer"] and "2025-11-03" in data["answer"]
+    assert "同比 +" not in data["answer"] and not any(f["id"].startswith("yoy-change") for f in data["facts"])
+    assert "1,500" in data["answer"] and "1,200" in data["answer"]  # both readings still shown
+    # Y must happen: the year before the prior span was really read.
+    assert any(start == native_period.date(2024, 10, 31) for _, start, _ in world["loads"])
+
+
+async def test_keyword_fallback_says_no_comparison_was_computed(world):
+    world["planner_fails"] = True
+    data, _ = await ask(QUESTION)
+    assert data["plannerMode"]["mode"] == "rule", data
+    assert "未计算同比、环比等跨期比较" in data["answer"]
 
 
 def test_missing_prior_year_is_reported_not_zero():
@@ -150,9 +190,36 @@ def test_missing_prior_year_is_reported_not_zero():
 
 
 def test_leap_day_window_maps_to_28_february():
-    _, prior = native_period.year_over_year_windows({"dayWindow": ["2028-02-29", "2028-02-29"]})
+    _, prior = native_period.year_over_year_windows({"dayWindow": ["2028-02-29", "2028-02-29"]},
+                                                    native_period.date(2028, 3, 1))
     assert prior == (native_period.date(2027, 2, 28), native_period.date(2027, 2, 28))
 
 
 def test_planner_prompt_version_bumped():
     assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v8"
+
+
+def test_explicit_range_ending_after_today_is_cut_at_today():
+    today = native_period.date(2026, 11, 23)
+    current, prior = native_period.year_over_year_windows({"dayWindow": ["2026-11-01", "2026-11-30"]}, today)
+    assert current == (native_period.date(2026, 11, 1), today)
+    assert prior == (native_period.date(2025, 11, 1), native_period.date(2025, 11, 23))
+    assert native_period.year_over_year_windows({"dayWindow": ["2026-12-01", "2026-12-31"]}, today) is None
+
+
+def _windows():
+    return native_period.year_over_year_windows({"dayWindow": ["2026-11-01", "2026-11-23"]},
+                                                native_period.date(2026, 11, 23))
+
+
+def test_ratio_metric_cannot_be_compared():
+    ratio = {"x": {"metric": "生产良品率", "unit": "%", "kpis": [{"label": "累计口径", "value": "95"}]}}
+    answer, facts, _ = native_period.year_over_year_answer(["x"], ratio, ratio, *_windows(), "zh-CN")
+    assert facts == [] and "不是可加总的合计口径" in answer
+
+
+def test_prior_total_not_above_zero_gives_no_rate():
+    now = {"x": {"metric": "产量", "unit": "袋", "kpis": [{"label": "合计", "value": "10"}]}}
+    before = {"x": {"metric": "产量", "unit": "袋", "kpis": [{"label": "合计", "value": "0"}]}}
+    answer, facts, _ = native_period.year_over_year_answer(["x"], now, before, *_windows(), "zh-CN")
+    assert "不给出同比增长率" in answer and not any(f["id"].startswith("yoy-change") for f in facts)

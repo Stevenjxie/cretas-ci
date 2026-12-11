@@ -43,6 +43,18 @@ PLANNER_PROMPT_VERSION = "factory-chart-planner-v8"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
+RULE_FALLBACK_REASON = "按问题关键词从授权图表目录选择"
+
+
+def rule_fallback_note(locale: str) -> str:
+    """B064-R2 (review P2-b): a keyword-fallback answer cannot know whether a
+    comparison was asked (no sentence rules), so it always says none was computed."""
+    return localized_text(
+        locale, "AI 规划暂不可用，本回答按关键词选图，只给所选期间的数据，未计算同比、环比等跨期比较。",
+        "AI planning is unavailable; charts were chosen by keyword and show the selected period only. "
+        "No year-on-year or other cross-period comparison was computed.",
+        "La pianificazione AI non è disponibile; i grafici sono scelti per parola chiave e mostrano solo "
+        "il periodo selezionato. Nessun confronto anno su anno o tra periodi è stato calcolato.")
 _planner_monotonic = time.monotonic
 
 
@@ -635,7 +647,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             )
             reason = "AI 规划超时，关键词规则未命中" if timed_out else unavailable_reason
             return [], {"mode": "unavailable", "reason": reason}
-        mode = {"mode": "rule", "reason": "按问题关键词从授权图表目录选择"}
+        mode = {"mode": "rule", "reason": RULE_FALLBACK_REASON}
     return selected, mode
 
 

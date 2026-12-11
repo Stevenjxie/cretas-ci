@@ -906,8 +906,16 @@ async def answer(
                     authorized_subjects=products, authorized_recommendations=catalog, allow_cache=False,
                 )
                 # B064: year-on-year is computed only on the native route; this
-                # catalogue answers one period, so it must not pass a plain total off as one.
-                if mode.get('mode') == 'ai' and ids and not mode.get('comparison'):
+                # catalogue answers one period, so it must not pass a plain total off as one,
+                # and must not claim "no records" either (B064-R2, review P2-b).
+                if mode.get('comparison'):
+                    return respond(scope, period, tr(
+                        "黑湖目录暂不支持同比，本问题未计算同比；可分别查询本期和去年同期。",
+                        "Year-on-year is not supported for the Blacklake catalogue; ask for each period separately.",
+                        "Il confronto anno su anno non è supportato per il catalogo Blacklake; "
+                        "chiedi i due periodi separatamente."), 'unavailable', products,
+                        selected['label'] if selected else None, planner_mode=mode)
+                if mode.get('mode') == 'ai' and ids:
                     by_id = conversation._catalog_by_id(catalog)
                     # One analysis exists once per unit; answer with every unit, not the one the planner named.
                     ids, omitted_units = conversation.unit_partitions(ids, catalog)
