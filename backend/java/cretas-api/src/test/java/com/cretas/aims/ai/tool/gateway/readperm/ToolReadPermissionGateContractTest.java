@@ -16,7 +16,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -41,7 +43,7 @@ import static org.mockito.Mockito.when;
  * B365 复现: viewer 有 finance:read + analytics:read (能调 report_finance), 但按 AR/AP 页面判定看不到应收,
  * 影子日志/记录必须出现 WOULD_STRIP 应收 487004.35 那一项; shadow 不改返回, enforce 剔除。
  */
-class ToolReadPermissionGateTest {
+class ToolReadPermissionGateContractTest {
 
     private static final String FACTORY = "F006";
     private static final String B365 = "{\"success\":true,\"data\":{\"totalRevenue\":100.0,"
@@ -55,9 +57,11 @@ class ToolReadPermissionGateTest {
     private final StatementAmountAccess statements = mock(StatementAmountAccess.class);
     private User viewer;
     private ToolReadPermissionGate gate;
+    private ToolInvocationEntry.ReadPermissionHook previousHook;
 
     @BeforeEach
     void setUp() {
+        previousHook = installedHook();
         ReadPermShadowLedger.reset();
         viewer = new User();
         viewer.setId(7L);
@@ -76,8 +80,34 @@ class ToolReadPermissionGateTest {
 
     @AfterEach
     void tearDown() {
-        ToolInvocationEntry.installReadPermissionHook(null);
+        ToolInvocationEntry.installReadPermissionHook(previousHook);
         ReadPermShadowLedger.reset();
+    }
+
+    private static ToolInvocationEntry.ReadPermissionHook installedHook() {
+        return (ToolInvocationEntry.ReadPermissionHook)
+                ReflectionTestUtils.getField(ToolInvocationEntry.class, "readPermissionHook");
+    }
+
+    @Test
+    void closingSpringContextUninstallsItsGate() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(ToolReadPermissionGate.class, () -> gate);
+            context.refresh();
+            assertThat(installedHook()).isSameAs(gate);
+        }
+        assertThat(installedHook()).isNull();
+    }
+
+    @Test
+    void closingOlderSpringContextPreservesNewerGate() {
+        var newer = mock(ToolInvocationEntry.ReadPermissionHook.class);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(ToolReadPermissionGate.class, () -> gate);
+            context.refresh();
+            ToolInvocationEntry.installReadPermissionHook(newer);
+        }
+        assertThat(installedHook()).isSameAs(newer);
     }
 
     private static ToolExecutor readTool(String name, Set<String> perms, String result) throws Exception {

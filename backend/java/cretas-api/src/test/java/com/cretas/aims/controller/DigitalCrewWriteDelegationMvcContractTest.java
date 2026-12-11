@@ -3,6 +3,7 @@ package com.cretas.aims.controller;
 import com.cretas.aims.ai.capability.FactoryBusinessTypeResolver;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackSelector;
 import com.cretas.aims.ai.catalog.WriteIntentPermissionSources;
+import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.config.PermissionInterceptor;
@@ -33,6 +34,8 @@ import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -142,6 +145,10 @@ class DigitalCrewWriteDelegationMvcContractTest {
         Map<String, com.cretas.aims.ai.tool.ToolExecutor> tools = WriteIntentPermissionSources.tools();
         com.cretas.aims.ai.tool.ToolRegistry registry = mock(com.cretas.aims.ai.tool.ToolRegistry.class);
         when(registry.getExecutor(anyString())).thenAnswer(inv -> Optional.ofNullable(tools.get(inv.<String>getArgument(0))));
+        ToolExecutor unsupportedWrite = mock(ToolExecutor.class);
+        when(unsupportedWrite.getToolName()).thenReturn("write_without_safe_preview");
+        when(unsupportedWrite.getAccessMode()).thenReturn(ToolExecutor.AccessMode.WRITE);
+        when(registry.getExecutor("write_without_safe_preview")).thenReturn(Optional.of(unsupportedWrite));
         com.cretas.aims.service.crew.DigitalCrewExecutionGate executionGate =
                 new com.cretas.aims.service.crew.DigitalCrewExecutionGate(intentConfigs, registry, chain);
 
@@ -192,6 +199,64 @@ class DigitalCrewWriteDelegationMvcContractTest {
         verify(intents, never()).confirm(any(), any(), anyLong(), anyString());
         verify(intents, atLeastOnce()).execute(eq(F), argThat(r -> "READ".equals(r.getMode())), anyLong(), anyString());
         verify(intents, never()).execute(eq(F), argThat(r -> !"READ".equals(r.getMode())), anyLong(), anyString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "keeper, RECEIVE_CONFIRM_CREATE, warehouse:read_write, 数字仓管, 仓管员工作台",
+            "planner, PRODUCTION_PLAN_CREATE, production:read_write, 数字计划员, 生产经理工作台",
+            "inspector, QUALITY_CHECK_CREATE, quality:read_write, 数字质检员, 质检主管工作台",
+            "clerk, FINANCE_PAYMENT_RECORD, sales:read_write, 数字文员, 收款管理",
+            "clerk, RETURN_ORDER_APPROVE, sales:read_write, 数字文员, 采购退货"
+    })
+    void unsupportedWriteIsRefusedBeforeCreatingAnyDelegation(
+            String member, String code, String permission, String label, String destination) throws Exception {
+        user(45L, "factory_super_admin");
+        AIIntentConfig cfg = AIIntentConfig.builder().intentCode(code).intentName("待办理事项")
+                .toolName("write_without_safe_preview").requiredPermission(permission).build();
+        when(intentConfigs.getIntentByCode(F, code)).thenReturn(Optional.of(cfg));
+        doReturn(IntentExecuteResponse.builder().intentCode(code).intentName(cfg.getIntentName())
+                .status("READ_MODE_WRITE_BLOCKED").build())
+                .when(intents).execute(eq(F), any(IntentExecuteRequest.class), eq(45L), anyString());
+
+        ResultActions response = ask(45L, "factory_super_admin", member, "请处理这张业务单");
+        assertThat(saved).as("无法安全预览的写工具不能新增待办").isEmpty();
+        response
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kind").value("REFUSED"))
+                .andExpect(jsonPath("$.data.status").value("PREVIEW_UNSUPPORTED"))
+                .andExpect(jsonPath("$.data.text", containsString(label)))
+                .andExpect(jsonPath("$.data.text", containsString(destination)))
+                .andExpect(jsonPath("$.data.item").doesNotExist());
+        verifyNoInteractions(items, locks);
+        noBusinessWrite();
+    }
+
+    @Test
+    void creatorCanMarkLegacyUnsupportedDelegationNotDone() throws Exception {
+        DigitalCrewWorkItem legacy = new DigitalCrewWorkItem();
+        legacy.setId(77L);
+        legacy.setFactoryId(F);
+        legacy.setMemberKey("keeper");
+        legacy.setModule("warehouse");
+        legacy.setIntentCode("LEGACY_UNSUPPORTED_WRITE");
+        legacy.setRequiredPermission("warehouse:read_write");
+        legacy.setCreatedByUserId(41L);
+        legacy.setStatus(DigitalCrewWorkItem.Status.DELEGATED);
+        doReturn(Optional.of(legacy)).when(items).findByIdAndFactoryId(77L, F);
+        doReturn(legacy).when(items).saveAndFlush(legacy);
+
+        mvc.perform(post("/api/mobile/" + F + "/digital-crew/items/77/reject")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(new ObjectMapper().writeValueAsString(Map.of("reason", "改在业务页办理")))
+                        .requestAttr("userId", 41L)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 41L, F, "warehouse_manager")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("NOT_DONE"))
+                .andExpect(jsonPath("$.data.quotaCost").value(0));
+        verify(items).saveAndFlush(legacy);
+        verifyNoInteractions(intents, locks);
     }
 
     @Test

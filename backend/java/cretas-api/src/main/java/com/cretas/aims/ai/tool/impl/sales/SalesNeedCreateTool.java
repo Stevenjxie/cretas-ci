@@ -62,16 +62,25 @@ public class SalesNeedCreateTool extends AbstractBusinessTool implements Preview
     @Override
     public String getDescription() {
         return "创建客户需求 (DRAFT 状态). 客户提的购买意向, 销售员后续可确认并转销售订单. "
-                + "需要: 客户名称或ID, 产品名称或ID, 数量, 单位. 可选: 期望交货日, 优先级, 备注.";
+                + "需要: 客户ID, 产品ID, 数量, 单位. 可选: 期望交货日, 优先级, 备注.";
     }
 
     @Override
     public Map<String, Object> getParametersSchema() {
+        return parametersSchema(false);
+    }
+
+    @Override
+    public Map<String, Object> crewPreviewParametersSchema() {
+        return parametersSchema(true);
+    }
+
+    private Map<String, Object> parametersSchema(boolean crewPreview) {
         Map<String, Object> properties = new HashMap<>();
-        properties.put("customerId", Map.of("type", "string", "description", "仅用户明确给出时填写客户ID"));
-        properties.put("customerName", Map.of("type", "string", "description", "用户说出的客户名称"));
-        properties.put("productId", Map.of("type", "string", "description", "仅用户明确给出时填写产品ID"));
-        properties.put("productName", Map.of("type", "string", "description", "用户说出的产品名称"));
+        properties.put("customerId", Map.of("type", "string", "description", crewPreview ? "仅用户明确给出时填写客户ID" : "客户ID"));
+        properties.put("customerName", Map.of("type", "string", "description", crewPreview ? "用户说出的客户名称" : "客户名称 (可选, 冗余显示)"));
+        properties.put("productId", Map.of("type", "string", "description", crewPreview ? "仅用户明确给出时填写产品ID" : "产品ID (ProductType.id)"));
+        properties.put("productName", Map.of("type", "string", "description", crewPreview ? "用户说出的产品名称" : "产品名称 (可选, 冗余显示)"));
         properties.put("qtyDemand", Map.of("type", "number", "description", "需求数量, 正数"));
         properties.put("unit", Map.of("type", "string", "description", "单位 (如 kg / 箱 / 件)"));
         properties.put("expectedDeliveryDate",
@@ -83,22 +92,24 @@ public class SalesNeedCreateTool extends AbstractBusinessTool implements Preview
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
         schema.put("properties", properties);
-        schema.put("required", getRequiredParameters());
-        schema.put(ToolParameterGroups.ANY_OF_KEY,
-                List.of(List.of("customerId", "customerName"), List.of("productId", "productName")));
+        schema.put("required", crewPreview ? List.of("qtyDemand", "unit") : getRequiredParameters());
+        if (crewPreview) {
+            schema.put(ToolParameterGroups.ANY_OF_KEY,
+                    List.of(List.of("customerId", "customerName"), List.of("productId", "productName")));
+        }
         return schema;
     }
 
     @Override
     protected List<String> getRequiredParameters() {
-        return List.of("qtyDemand", "unit");
+        return List.of("customerId", "productId", "qtyDemand", "unit");
     }
 
     @Override
-    protected List<String> validateRequiredParams(Map<String, Object> params) {
+    protected List<String> previewMissingParameters(Map<String, Object> params) {
         List<String> missing = new ArrayList<>(super.validateRequiredParams(params));
-        if (blank(getString(params, "customerId")) && blank(getString(params, "customerName"))) missing.add("customerId");
-        if (blank(getString(params, "productId")) && blank(getString(params, "productName"))) missing.add("productId");
+        if (!blank(getString(params, "customerName"))) missing.remove("customerId");
+        if (!blank(getString(params, "productName"))) missing.remove("productId");
         return missing;
     }
 

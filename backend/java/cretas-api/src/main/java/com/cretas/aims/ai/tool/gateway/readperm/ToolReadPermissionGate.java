@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -70,6 +71,11 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     @PostConstruct
     void install() {
         ToolInvocationEntry.installReadPermissionHook(this);
+    }
+
+    @PreDestroy
+    void uninstall() {
+        ToolInvocationEntry.uninstallReadPermissionHook(this);
     }
 
     private record Actor(String factoryId, Long userId, String role, User user) {

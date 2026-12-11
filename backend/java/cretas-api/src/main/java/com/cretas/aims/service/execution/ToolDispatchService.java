@@ -1663,7 +1663,11 @@ public class ToolDispatchService {
             // 与主执行路径 (executeWithTool 的 LLM 抽参) 一致: 只填缺失的必填项, 不覆盖 context 已有值.
             try {
                 Map<String, Object> llmExtractedParams =
-                        extractParametersWithLLM(factoryId, request.getUserInput(), tool, params);
+                        request.isDigitalCrewDelegationPreview() && tool.getAccessMode() == ToolExecutor.AccessMode.WRITE
+                                && tool instanceof com.cretas.aims.ai.tool.PreviewParameterBinder binder
+                                ? extractParametersWithLLM(factoryId, request.getUserInput(), tool, params,
+                                        binder::crewPreviewParametersSchema)
+                                : extractParametersWithLLM(factoryId, request.getUserInput(), tool, params);
                 Object unsupportedValue = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
                 if (unsupportedConditionsEnabled && tool.getAccessMode() == ToolExecutor.AccessMode.READ
                         && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) {
@@ -2920,6 +2924,12 @@ public class ToolDispatchService {
      */
     Map<String, Object> extractParametersWithLLM(String factoryId, String userInput, ToolExecutor tool,
                                                  Map<String, Object> existingParams) {
+        return extractParametersWithLLM(factoryId, userInput, tool, existingParams, tool::getParametersSchema);
+    }
+
+    private Map<String, Object> extractParametersWithLLM(String factoryId, String userInput, ToolExecutor tool,
+                                                         Map<String, Object> existingParams,
+                                                         java.util.function.Supplier<Map<String, Object>> schemaSource) {
         Map<String, Object> extractedParams = new HashMap<>();
         boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
         boolean blankCustomerSearch = "customer_search".equals(tool.getToolName())
@@ -2931,7 +2941,7 @@ public class ToolDispatchService {
         boolean strictCustomer = blankCustomerSearch;
         boolean extractedSuccessfully = false;
         try {
-            Map<String, Object> parametersSchema = tool.getParametersSchema();
+            Map<String, Object> parametersSchema = schemaSource.get();
             if (parametersSchema == null || parametersSchema.isEmpty()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();

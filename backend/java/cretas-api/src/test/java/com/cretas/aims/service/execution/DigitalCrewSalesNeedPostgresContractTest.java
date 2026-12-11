@@ -263,6 +263,24 @@ class DigitalCrewSalesNeedPostgresContractTest {
     }
 
     @Test
+    void ordinarySalesNeedToolRequiresIdsWhileCrewExtractionAcceptsNames() throws Exception {
+        assertThat(createTool.getParametersSchema().get("required"))
+                .isEqualTo(List.of("customerId", "productId", "qtyDemand", "unit"));
+        var crewSchema = createTool.crewPreviewParametersSchema();
+        assertThat(com.cretas.aims.ai.tool.ToolParameterGroups.groups(crewSchema))
+                .containsExactly(List.of("customerId", "customerName"), List.of("productId", "productName"));
+
+        int before = jdbc.queryForObject("SELECT COUNT(*) FROM sales_needs", Integer.class);
+        String namesOnly = mapper.writeValueAsString(Map.of("customerName", "杭州团餐中心",
+                "productName", "香辣鸡丁", "qtyDemand", 150, "unit", "箱"));
+        var result = mapper.readTree(createTool.execute(ToolCall.of("names-only", createTool.getToolName(), namesOnly),
+                Map.of("factoryId", FACTORY, "userId", 11L, "userRole", WRITER)));
+        assertThat(result.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales_needs", Integer.class)).isEqualTo(before);
+        verifyNoInteractions(entities);
+    }
+
+    @Test
     void askPreviewAndConfirmCreatesOneDraftAndChargesOne() throws Exception {
         long before = needs();
         long quota = quota();

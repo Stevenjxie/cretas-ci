@@ -140,8 +140,14 @@ public final class ToolInvocationEntry {
 
     private static volatile ReadPermissionHook readPermissionHook;
 
-    public static void installReadPermissionHook(ReadPermissionHook hook) {
+    public static synchronized void installReadPermissionHook(ReadPermissionHook hook) {
         readPermissionHook = hook;
+    }
+
+    public static synchronized void uninstallReadPermissionHook(ReadPermissionHook hook) {
+        if (readPermissionHook == hook) {
+            readPermissionHook = null;
+        }
     }
 
     /** 一次调用的全部输入。用 {@link #of} 起头, 链式补齐闸门参数。 */

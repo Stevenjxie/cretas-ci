@@ -106,6 +106,23 @@ public final class DigitalCrewCatalog {
         return MEMBERS.stream().filter(m -> m.modules().contains(module)).findFirst();
     }
 
+    static String manualDestination(String module, String intentCode) {
+        return switch (intentCode) {
+            case "SALES_NEED_CONVERT" -> "「销售管理 › 客户需求」";
+            case "FINANCE_PAYMENT_RECORD" -> "「财务管理 › 收款管理」";
+            case "RETURN_ORDER_CREATE", "RETURN_ORDER_APPROVE" -> "「采购管理 › 采购退货」或「销售管理 › 销售退货」";
+            default -> switch (module) {
+                case "sales" -> "「销售老板工作台」";
+                case "procurement" -> "「采购员工作台」";
+                case "warehouse", "inventory" -> "「仓管员工作台」";
+                case "production", "scheduling", "work_report" -> "「生产经理工作台」";
+                case "quality" -> "「质检主管工作台」";
+                case "finance", "analytics" -> "「财务主管工作台」";
+                default -> "对应的业务页面";
+            };
+        };
+    }
+
     /** 权限码 {@code module:action} 的模块段; 空 / 不合规返回 null。 */
     public static String moduleOf(String permission) {
         if (permission == null) return null;

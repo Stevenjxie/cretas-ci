@@ -355,14 +355,11 @@ public class DigitalCrewService {
                                 + "没法判断谁有权确认，所以不交办。没有执行任何写操作。请管理员检查这项意图的写权限登记。",
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
-            if ("clerk".equals(memberKey) && !executionGate.supportsWritePreview(intent)) {
-                String page = switch (resp.getIntentCode()) {
-                    case "SALES_NEED_CONVERT" -> "销售管理 › 客户需求";
-                    default -> "procurement".equals(module) ? "采购员工作台" : "销售老板工作台";
-                };
+            if (!executionGate.supportsWritePreview(intent)) {
                 return new AskView("REFUSED", memberKey, "PREVIEW_UNSUPPORTED",
-                        "这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）数字文员目前不能代办，"
-                                + "请到「" + page + "」操作。",
+                        "这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）" + member.name()
+                                + "目前不能代办，请到" + DigitalCrewCatalog.manualDestination(module, intent.getIntentCode())
+                                + "操作。这次没有交办，也没有执行任何写操作。",
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);
