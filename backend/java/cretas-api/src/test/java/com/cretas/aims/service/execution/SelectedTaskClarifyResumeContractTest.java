@@ -22,7 +22,7 @@ class SelectedTaskClarifyResumeContractTest {
     @CsvSource({"EXECUTE,positive", "STREAM,positive", "EXECUTE,different", "STREAM,different",
         "EXECUTE,value", "STREAM,value", "EXECUTE,denied", "STREAM,denied",
         "EXECUTE,multi", "STREAM,multi", "EXECUTE,repick", "STREAM,repick",
-        "EXECUTE,multiread", "STREAM,multiread"})
+        "EXECUTE,multiread", "STREAM,multiread", "EXECUTE,multireadTaskFirst", "STREAM,multireadTaskFirst"})
     void clarifyWithSuspendedTask(StreamTurnCollectorEntryParityContractTest.Entry entry, String scenario) throws Exception {
         var h = new StreamTurnCollectorEntryParityContractTest.Harness(entry);
         h.role = "denied".equals(scenario) ? "viewer" : "operator";
@@ -51,16 +51,21 @@ class SelectedTaskClarifyResumeContractTest {
         var match = IntentMatchResult.builder().bestMatch(top).confidence(0.8)
                 .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(true)
                 .questionType(QuestionType.OPERATIONAL_COMMAND)
-                .isMultiIntent("multi".equals(scenario) || "multiread".equals(scenario))
+                .isMultiIntent("multi".equals(scenario) || scenario.startsWith("multiread"))
                 // WEIMEI-ASK-1212 × SUSPEND-RESUME: 多项只读请求没合并 ⇒ 回到改动前按钮, 候选首位恰是挂起任务也不恢复
-                .additionalIntents("multiread".equals(scenario)
+                .additionalIntents(scenario.startsWith("multiread")
                         ? List.of(IntentMatchResult.IntentMatch.builder().intentCode("REPORT_INVENTORY")
                             .intentName("REPORT_INVENTORY").confidence(0.8).executionOrder(2).build())
                         : null)
                 .timingMs("repick".equals(scenario) ? Map.of(RoleAwareIntentRepicker.REPICK_MARKER, 1L)
-                        : "multiread".equals(scenario) ? Map.of(MultiReadAnswerService.MARKER, 1L, "multiRead", 1L) : Map.of())
+                        : scenario.startsWith("multiread") ? Map.of(MultiReadAnswerService.MARKER, 1L, "multiRead", 1L) : Map.of())
                 // multiread: 候选首位是「继续上一件事」、紧跟挂起任务 —— 正是去掉 !multiReadDeclined 时恢复会接手的形状
-                .topCandidates("multiread".equals(scenario)
+                // multireadTaskFirst (B687): 挂起任务排第一、「继续」第二 —— B687 放宽后恢复也会接手的另一种先后
+                .topCandidates("multireadTaskFirst".equals(scenario)
+                        ? List.of(IntentMatchResult.CandidateIntent.builder().intentCode(candidate).confidence(0.8).build(),
+                            IntentMatchResult.CandidateIntent.builder().intentCode("CONTEXT_CONTINUE").confidence(0.25).build(),
+                            IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_INVENTORY").confidence(0.6).build())
+                        : scenario.startsWith("multiread")
                         ? List.of(IntentMatchResult.CandidateIntent.builder().intentCode("CONTEXT_CONTINUE").confidence(0.25).build(),
                             IntentMatchResult.CandidateIntent.builder().intentCode(candidate).confidence(0.8).build(),
                             IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_INVENTORY").confidence(0.6).build())
@@ -81,7 +86,7 @@ class SelectedTaskClarifyResumeContractTest {
             assertThat(session.getCollectedParameters()).containsEntry("actualQuantity", "100");
         } else {
             if ("denied".equals(scenario)) assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
-            if ("different".equals(scenario) || "value".equals(scenario) || "multiread".equals(scenario))
+            if ("different".equals(scenario) || "value".equals(scenario) || scenario.startsWith("multiread"))
                 assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
             assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
             assertThat(response.getMessage()).doesNotContain("回到刚才");
