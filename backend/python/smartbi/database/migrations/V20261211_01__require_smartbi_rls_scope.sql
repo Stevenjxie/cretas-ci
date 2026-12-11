@@ -3,15 +3,16 @@
 -- policy's command so tables without UPDATE or DELETE stay that way.
 DO $rls$
 DECLARE
-    scoped CONSTANT text := $$(
-        (current_setting('app.factory_id', true) = '__platform__'
-         AND current_setting('app.smartbi_platform_scope', true) = 'on')
-        OR (
-            current_setting('app.factory_id', true) NOT IN ('', '__internal__', 'PLATFORM')
-            AND factory_id = current_setting('app.factory_id', true)
-        )
-    )$$;
+    factory_only CONSTANT text := $$(lower(btrim(current_setting('app.factory_id', true)))
+        NOT IN ('', '__internal__', 'platform', '__platform__')
+        AND factory_id = current_setting('app.factory_id', true))$$;
+    platform CONSTANT text := $$(current_setting('app.factory_id', true) = '__platform__'
+        AND current_setting('app.smartbi_platform_scope', true) = 'on')$$;
+    scoped CONSTANT text := format('(%s OR %s)', platform, factory_only);
     target text;
+    relation regclass;
+    entry record;
+    rule text;
 BEGIN
     FOREACH target IN ARRAY ARRAY[
         'smart_bi_pg_excel_uploads',
@@ -36,36 +37,80 @@ BEGIN
         'camera_scene_understanding',
         'camera_topology',
         'scene_change_history',
-        'recording_analysis_tasks'
-    ] LOOP
-        EXECUTE format('ALTER POLICY tenant_select ON %I USING (%s)', target, scoped);
-        EXECUTE format('ALTER POLICY tenant_insert ON %I WITH CHECK (%s)', target, scoped);
-        EXECUTE format('ALTER POLICY tenant_update ON %I USING (%s) WITH CHECK (%s)', target, scoped, scoped);
-        -- DELETE on these tables has always required the owning factory.
-        EXECUTE format(
-            'ALTER POLICY tenant_delete ON %I USING (
-                current_setting(''app.factory_id'', true) NOT IN ('''', ''__internal__'', ''PLATFORM'', ''__platform__'')
-                AND factory_id = current_setting(''app.factory_id'', true)
-            )', target);
-    END LOOP;
-
-    EXECUTE format('ALTER POLICY tenant_select_egress ON smart_bi_llm_egress_audit USING (%s)', scoped);
-    EXECUTE format('ALTER POLICY tenant_insert_egress ON smart_bi_llm_egress_audit WITH CHECK (%s)', scoped);
-    EXECUTE format('ALTER POLICY tenant_select ON smart_bi_field_mapping_candidates USING (%s)', scoped);
-    EXECUTE format('ALTER POLICY tenant_insert ON smart_bi_field_mapping_candidates WITH CHECK (%s)', scoped);
-    EXECUTE format('ALTER POLICY tenant_update ON smart_bi_field_mapping_candidates USING (%s) WITH CHECK (%s)', scoped, scoped);
-
-    FOREACH target IN ARRAY ARRAY[
+        'recording_analysis_tasks',
+        'smart_bi_learning_candidates',
+        'smart_bi_llm_egress_audit',
         'dim_store_review_alias',
         'dim_canonical_dish',
-        'gold_read_cache'
+        'gold_read_cache',
+        'restaurant_value_snapshots',
+        'restaurant_value_notifications_log',
+        'ai_promoted_routes',
+        'restaurant_plan_alert_rules',
+        'external_benchmark_observation',
+        'platform_sync_cursor',
+        'platform_store_map',
+        'platform_ingest_dead_letter',
+        'smart_bi_chat_session',
+        'smart_bi_llm_answer_cache'
     ] LOOP
-        EXECUTE format('ALTER POLICY tenant_isolation ON %I USING (%s) WITH CHECK (%s)', target, scoped, scoped);
-    END LOOP;
-    EXECUTE format('ALTER POLICY rls_value_snapshot_tenant ON restaurant_value_snapshots USING (%s) WITH CHECK (%s)', scoped, scoped);
-    EXECUTE format('ALTER POLICY rls_value_notif_tenant ON restaurant_value_notifications_log USING (%s) WITH CHECK (%s)', scoped, scoped);
+        relation := to_regclass(format('%I.%I', current_schema(), target));
+        IF relation IS NULL THEN
+            CONTINUE;
+        END IF;
 
-    -- The dedicated pruner now binds its scope in its DELETE transaction.
-    DROP POLICY allow_prune_expired ON gold_read_cache;
+        -- Match the deployed policy names and keep their command and roles.
+        FOR entry IN
+            SELECT policyname, cmd FROM pg_policies
+            WHERE schemaname = current_schema() AND tablename = target
+              AND (policyname IN ('tenant_select', 'tenant_insert', 'tenant_update', 'tenant_delete',
+                                  'tenant_select_egress', 'tenant_insert_egress', 'tenant_isolation',
+                                  'rls_value_snapshot_tenant', 'rls_value_notif_tenant',
+                                  'external_benchmark_read_global_or_tenant')
+                   OR policyname IN (target || '_read', target || '_select', target || '_insert',
+                                     target || '_update', target || '_delete'))
+        LOOP
+            rule := scoped;
+            IF target = 'ai_promoted_routes' THEN
+                rule := format('(%s OR (scope <> ''global'' AND %s))', platform,
+                               replace(factory_only, 'AND factory_id =', 'AND scope ='));
+                IF entry.cmd = 'SELECT' THEN
+                    rule := format('(scope = ''global'' OR %s)', rule);
+                END IF;
+            ELSIF target = 'external_benchmark_observation' THEN
+                rule := format('(%s OR (factory_id <> ''GLOBAL'' AND %s))', platform, factory_only);
+            ELSIF entry.policyname = 'tenant_delete' THEN
+                -- These DELETE policies previously required the owning factory.
+                rule := factory_only;
+            ELSIF target IN ('smart_bi_chat_session', 'smart_bi_llm_answer_cache') THEN
+                -- The ordinary policy still allows owner access. The platform
+                -- pruner can only see and delete expired rows.
+                rule := format('(%s OR (%s AND expires_at < now()))', factory_only, platform);
+            END IF;
+
+            IF entry.cmd IN ('SELECT', 'DELETE') THEN
+                EXECUTE format('ALTER POLICY %I ON %s USING (%s)', entry.policyname, relation, rule);
+            ELSIF entry.cmd = 'INSERT' THEN
+                EXECUTE format('ALTER POLICY %I ON %s WITH CHECK (%s)', entry.policyname, relation, rule);
+            ELSIF target IN ('smart_bi_chat_session', 'smart_bi_llm_answer_cache') THEN
+                EXECUTE format('ALTER POLICY %I ON %s USING (%s) WITH CHECK (%s)',
+                               entry.policyname, relation, rule, factory_only);
+            ELSE
+                EXECUTE format('ALTER POLICY %I ON %s USING (%s) WITH CHECK (%s)',
+                               entry.policyname, relation, rule, rule);
+            END IF;
+        END LOOP;
+
+        IF target = 'external_benchmark_observation' THEN
+            -- Public benchmark rows stay visible. Only the scoped ALL policy
+            -- can authorize a write, including a DELETE of a public row.
+            EXECUTE format('DROP POLICY IF EXISTS external_benchmark_public_read ON %s', relation);
+            EXECUTE format('CREATE POLICY external_benchmark_public_read ON %s FOR SELECT USING (factory_id = ''GLOBAL'')',
+                           relation);
+        END IF;
+        IF target IN ('gold_read_cache', 'smart_bi_chat_session', 'smart_bi_llm_answer_cache') THEN
+            EXECUTE format('DROP POLICY IF EXISTS allow_prune_expired ON %s', relation);
+        END IF;
+    END LOOP;
 END
 $rls$;
