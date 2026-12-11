@@ -1739,6 +1739,22 @@ public class ToolDispatchService {
                                                      IntentExecuteRequest request,
                                                      AIIntentConfig intent,
                                                      Long userId, String userRole) {
+        if (tool.requiresPermissionForPreview()) {
+            ToolRbacEnforcer.Decision permission = toolRbacEnforcer.check(
+                    tool, TrustedExecutionContext.principal(factoryId, userId, userRole));
+            if (!permission.isAllowed()) {
+                return IntentExecuteResponse.builder()
+                        .intentRecognized(true)
+                        .intentCode(intent.getIntentCode())
+                        .intentName(intent.getIntentName())
+                        .intentCategory(intent.getIntentCategory())
+                        .status("PERMISSION_DENIED")
+                        .message(permission.getMessage())
+                        .formattedText(permission.getMessage())
+                        .executedAt(LocalDateTime.now())
+                        .build();
+            }
+        }
         IntentExecuteResponse scopeDenied = factoryWideWriteDeniedResponse(tool, factoryId, intent, userId, userRole);
         if (scopeDenied != null) {
             return scopeDenied;
@@ -1767,7 +1783,7 @@ public class ToolDispatchService {
                     }
                 }
                 if (!llmExtractedParams.isEmpty()) {
-                    params.putAll(llmExtractedParams);
+                    llmExtractedParams.forEach(params::putIfAbsent);
                     log.info("Preview 路径 LLM 抽取参数: {}", llmExtractedParams.keySet());
                 }
             } catch (Exception ex) {
@@ -3055,7 +3071,8 @@ public class ToolDispatchService {
                 properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
                 parametersSchema.put("properties", properties);
             }
-            Collection<String> candidates = optionalOnly
+            boolean groundRelativeDates = Boolean.TRUE.equals(parametersSchema.get("x-llm-relative-dates"));
+            Collection<String> candidates = (optionalOnly || (groundRelativeDates && extractOptional))
                     ? (extractOptional ? properties.keySet().stream()
                             .filter(name -> !QUERY_SUBJECT.equals(name)).collect(Collectors.toList()) : List.<String>of())
                     : requiredParams;
@@ -3086,6 +3103,10 @@ public class ToolDispatchService {
             );
 
             String systemPrompt = parameterExtractionPrompt(tool, addUnsupported);
+            if (groundRelativeDates) {
+                systemPrompt += com.cretas.aims.service.FormRelativeDateResolver.calendarForPrompt(
+                        LlmParameterGrounding.relativeDateToday());
+            }
 
             // 原话里的号码 / 人名 / 公司名 / 保密产品名换代号再发; 抽出的参数换回真值后再做落地校验; 脱敏不了就不抽
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userInput);

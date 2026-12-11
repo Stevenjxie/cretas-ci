@@ -18,6 +18,8 @@ import java.util.Set;
  * @since 2025-12-27
  */
 public interface PermissionService {
+    String LEAVE_SUBMIT_SELF_PERMISSION = "hr:leave_submit_self";
+
     /** Re-evaluate the effective permission inside the caller's write transaction. */
     boolean hasFreshPermission(User user, String permissionCode);
 
