@@ -59,8 +59,13 @@ class SelectedTaskClarifyResumeContractTest {
                         : null)
                 .timingMs("repick".equals(scenario) ? Map.of(RoleAwareIntentRepicker.REPICK_MARKER, 1L)
                         : "multiread".equals(scenario) ? Map.of(MultiReadAnswerService.MARKER, 1L, "multiRead", 1L) : Map.of())
-                .topCandidates(List.of(IntentMatchResult.CandidateIntent.builder().intentCode(candidate).confidence(0.8).build(),
-                        IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_INVENTORY").confidence(0.6).build()))
+                // multiread: 候选首位是「继续上一件事」、紧跟挂起任务 —— 正是去掉 !multiReadDeclined 时恢复会接手的形状
+                .topCandidates("multiread".equals(scenario)
+                        ? List.of(IntentMatchResult.CandidateIntent.builder().intentCode("CONTEXT_CONTINUE").confidence(0.25).build(),
+                            IntentMatchResult.CandidateIntent.builder().intentCode(candidate).confidence(0.8).build(),
+                            IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_INVENTORY").confidence(0.6).build())
+                        : List.of(IntentMatchResult.CandidateIntent.builder().intentCode(candidate).confidence(0.8).build(),
+                            IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_INVENTORY").confidence(0.6).build()))
                 .build();
         h.recognizerAnswers(match);
         h.build();
