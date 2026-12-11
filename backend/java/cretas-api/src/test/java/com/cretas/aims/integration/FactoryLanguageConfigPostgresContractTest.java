@@ -27,6 +27,7 @@ import com.cretas.aims.config.WebMvcConfig;
 import com.cretas.aims.controller.FactoryLanguageConfigController;
 import com.cretas.aims.controller.FactorySettingsController;
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.FactoryModuleConfig;
@@ -80,6 +81,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan.Filter;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPilot;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview;
+import com.cretas.aims.service.config.aiconfig.FactoryLanguageConfigActivation;
+import com.cretas.aims.entity.FactoryFeatureConfig;
+import com.cretas.aims.repository.FactoryFeatureConfigRepository;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.http.HttpHeaders;
@@ -102,6 +109,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -110,6 +123,7 @@ import static com.cretas.aims.service.config.aiconfig.FactoryLanguageConfigServi
 import static com.cretas.aims.service.config.aiconfig.FactoryLanguageConfigService.NAME;
 import static com.cretas.aims.service.config.aiconfig.FactoryLanguageConfigService.VERSION;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -136,7 +150,7 @@ class FactoryLanguageConfigPostgresContractTest {
     private static final String SCHEMA = "language_aiconfig_" + UUID.randomUUID().toString().replace("-", "");
     private static final String SIGNING_KEY = UUID.randomUUID().toString();
     private static final String AUDIT_ACTION = "AI_FACTORY_LANGUAGE_CHANGE";
-    private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings",
+    private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings", "factory_feature_config",
             "factory_tool_configs", "factory_module_configs", "platform_role_permissions",
             "intent_preview_tokens", "tool_execution_idempotency", "tool_execution_audit_events", "operation_logs");
 
@@ -146,10 +160,10 @@ class FactoryLanguageConfigPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
             type = FilterType.REGEX, pattern = ".*\\.(FactoryRepository|UserRepository|FactorySettingsRepository"
-            + "|FactoryToolConfigRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository"
+            + "|FactoryFeatureConfigRepository|FactoryToolConfigRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository"
             + "|IntentPreviewTokenRepository|ToolExecutionIdempotencyRepository"
             + "|ToolExecutionAuditEventRepository|OperationLogRepository)"))
-    @Import({FactoryLanguageConfigController.class, FactoryLanguageConfigService.class, FactoryLanguageConfigStore.class,
+    @Import({FactoryConfigAssistantPilot.class, FactoryConfigAssistantPreview.class, FactoryLanguageConfigController.class, FactoryLanguageConfigService.class, FactoryLanguageConfigStore.class,
             FactoryLanguageConfigTool.class, FactoryLanguageRecognizer.class, ToolRegistry.class, ToolRuntimeRegistry.class,
             LegacyToolMigrationRegistry.class, AuthenticatedToolPrincipalFactory.class, ToolPrincipalPolicy.class,
             PermissionServiceImpl.class, ToolConfirmationLease.class, PreviewTokenServiceImpl.class,
@@ -221,7 +235,11 @@ class FactoryLanguageConfigPostgresContractTest {
     @MockBean private DashScopeClient model;
     @MockBean private FactoryAIService factoryAIService;
 
+    @Autowired private ConfigurableEnvironment environment;
+    @Autowired private FactoryFeatureConfigRepository featureConfigs;
+    @Autowired private FactoryConfigAssistantPreview assistant;
     @Autowired private MockMvc mvc;
+    @Autowired private FactoryLanguageConfigService service;
     @Autowired private JwtUtil jwt;
     @Autowired private ObjectMapper json;
     @Autowired private FactoryRepository factories;
@@ -241,6 +259,62 @@ class FactoryLanguageConfigPostgresContractTest {
         when(dataScope.preHandle(any(), any(), any())).thenReturn(true);
         when(processSecrets.preHandle(any(), any(), any())).thenReturn(true);
         when(platformAudit.preHandle(any(), any(), any())).thenReturn(true);
+    }
+
+
+    @Test
+    void deployedPilotRechecksTenantPermissionAndFlagAndReadsTheConsumerAfterWriteAndUndo() throws Exception {
+        Fixture f = fixture("zh-CN");
+        var feature = featureConfigs.saveAndFlush(FactoryFeatureConfig.builder().factoryId(f.factory())
+                .moduleId(FactoryConfigAssistantPilot.FEATURE_ID).moduleName("AI 配置助手").enabled(true).build());
+        String[] profiles = environment.getActiveProfiles();
+        environment.setActiveProfiles("pg-prod");
+        try {
+            assertThat(FactoryLanguageConfigActivation.isEnabled(environment)).isTrue();
+            Account readOnlyAdmin = account(f.factory(), "permission_admin", null);
+            moduleConfigs.saveAndFlush(FactoryModuleConfig.builder().factoryId(f.factory()).moduleCode("system")
+                    .roleModuleOverride(Map.of("permission_admin", Map.of("system", "r"))).build());
+            assertThatThrownBy(() -> asFactoryAccount(f.factory(), readOnlyAdmin, "permission_admin", () -> {
+                assistant.requireAccess(f.factory());
+                return null;
+            })).isInstanceOfSatisfying(BusinessException.class, error -> {
+                assertThat(error.getCode()).isEqualTo(403);
+                assertThat(error.getMessage()).contains("仅限本厂");
+            });
+            var preview = asFactoryAccount(f.factory(), f.admin(), "factory_super_admin",
+                    () -> assistant.preview(f.factory(), "将本厂默认语言设为意大利语",
+                            Map.of("action", "language", "targetLanguage", "it-IT")));
+            String token = preview.getConfirmableAction().getConfirmToken();
+            Reply choices = request(get(route(f.factory()) + "/choices"), f.admin(), null, null, 200);
+            assertLanguage(choices, "zh-CN");
+            assertThatThrownBy(() -> asFactoryAccount(f.factory(), account(f.factory(), "viewer", null), "viewer",
+                    () -> service.confirm(f.factory(), token)))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+            assertThatThrownBy(() -> asFactoryAccount(f.factory(), f.admin(), "factory_super_admin",
+                    () -> service.confirm(f.other(), token)))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(403));
+            feature.setEnabled(false);
+            featureConfigs.saveAndFlush(feature);
+            assertThatThrownBy(() -> asFactoryAccount(f.factory(), f.admin(), "factory_super_admin",
+                    () -> service.confirm(f.factory(), token)))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+            assertState(f, "zh-CN", 0, 0);
+            feature.setEnabled(true);
+            featureConfigs.saveAndFlush(feature);
+            var result = asFactoryAccount(f.factory(), f.admin(), "factory_super_admin",
+                    () -> service.confirm(f.factory(), token));
+            assertThat(result.current().language()).isEqualTo("it-IT");
+            Reply display = request(get("/api/mobile/" + f.factory() + "/settings/display"), f.admin(), null, null, 200);
+            assertThat(display.data().path("language").asText()).isEqualTo("it-IT");
+            var undo = asFactoryAccount(f.factory(), f.admin(), "factory_super_admin",
+                    () -> service.previewUndo(f.factory(), UUID.fromString(result.operationId()), "撤销"));
+            assertThat(asFactoryAccount(f.factory(), f.admin(), "factory_super_admin",
+                    () -> service.confirm(f.factory(), undo.confirmationToken())).current().language()).isEqualTo("zh-CN");
+            Reply restored = request(get("/api/mobile/" + f.factory() + "/settings/display"), f.admin(), null, null, 200);
+            assertThat(restored.data().path("language").asText()).isEqualTo("zh-CN");
+        } finally {
+            environment.setActiveProfiles(profiles);
+        }
     }
 
     @Test
@@ -695,6 +769,20 @@ class FactoryLanguageConfigPostgresContractTest {
     private int tokenCount(String factory) {
         return jdbc.queryForObject("select count(*) from intent_preview_tokens where factory_id=?",
                 Integer.class, factory);
+    }
+
+    private static <T> T asFactoryAccount(String factory, Account account, String role, Supplier<T> task) {
+        var request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, account.id(), factory, role));
+        var attributes = new ServletRequestAttributes(request);
+        RequestContextHolder.setRequestAttributes(attributes);
+        try {
+            return task.get();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+            attributes.requestCompleted();
+        }
     }
 
     private record Account(long id, String token) {}

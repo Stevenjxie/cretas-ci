@@ -39,7 +39,6 @@ import java.util.UUID;
 
 import static com.cretas.aims.service.config.aiconfig.FactoryLanguageConfigText.*;
 
-/** Deliberately test-only until the configuration assistant has an approved caller. */
 @Service
 @Conditional(FactoryLanguageConfigActivation.class)
 @RequiredArgsConstructor
@@ -57,6 +56,7 @@ public class FactoryLanguageConfigService {
     private static final TypeReference<Map<String, Object>> PARAMETERS = new TypeReference<>() {};
     private static final ThreadLocal<Invocation> ACTIVE = new ThreadLocal<>();
 
+    private final FactoryConfigAssistantPilot pilot;
     private final ToolExecutionGateway gateway;
     private final AuthenticatedToolPrincipalFactory principals;
     private final ToolPrincipalPolicy principalPolicy;
@@ -72,6 +72,7 @@ public class FactoryLanguageConfigService {
 
     public Recognition recognize(String factoryId, String originalUtterance) {
         ExecutionPrincipal principal = authorize(factoryId);
+        pilot.requireIsolatedRecognition(ENABLED_PROPERTY);
         String utterance = requireUtterance(originalUtterance);
         return recognizer.recognize(factoryId, utterance)
                 .map(choice -> {
@@ -81,6 +82,10 @@ public class FactoryLanguageConfigService {
                 })
                 .orElseGet(() -> new Recognition("CLARIFY", null, CHOOSE.text(),
                         RequestLocaleContext.currentLanguage()));
+    }
+
+    public void requireIsolatedEntry() {
+        pilot.requireIsolatedRecognition(ENABLED_PROPERTY);
     }
 
     public Preview preview(String factoryId, String targetLanguage, String originalUtterance) {
@@ -208,12 +213,14 @@ public class FactoryLanguageConfigService {
         } catch (SecurityException error) {
             throw forbidden();
         }
-        return principalPolicy.rehydrate(asserted)
+        ExecutionPrincipal current = principalPolicy.rehydrate(asserted)
                 .map(ToolPrincipalPolicy.RehydratedPrincipal::principal)
-                .filter(current -> current.roles().equals(Set.of(actor.role())))
-                .filter(current -> current.permissions().contains(PERMISSION))
-                .filter(current -> FactoryType.valueOf(current.businessType()).hasProductionCapability())
+                .filter(candidate -> candidate.roles().equals(Set.of(actor.role())))
+                .filter(candidate -> candidate.permissions().contains(PERMISSION))
+                .filter(candidate -> FactoryType.valueOf(candidate.businessType()).hasProductionCapability())
                 .orElseThrow(FactoryLanguageConfigService::forbidden);
+        pilot.requireAccess(current, ENABLED_PROPERTY);
+        return current;
     }
 
     private ToolExecutionResult execute(ExecutionPrincipal principal, Request request, Binding binding,

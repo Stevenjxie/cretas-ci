@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.config;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPilot;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigActivation;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigStore;
@@ -21,6 +22,11 @@ public class FactoryShortageConfigTool extends AbstractBusinessTool {
     @Override
     public boolean isEnabled() {
         return FactoryShortageConfigActivation.isEnabled(environment);
+    }
+
+    @Override
+    public boolean isGatewayOnly() {
+        return FactoryConfigAssistantPilot.isDeployed(environment);
     }
 
     @Override

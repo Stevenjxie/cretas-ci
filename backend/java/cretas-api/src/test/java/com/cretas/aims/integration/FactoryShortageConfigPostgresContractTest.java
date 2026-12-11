@@ -48,6 +48,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan.Filter;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.FilterType;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPilot;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview;
+import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigActivation;
+import com.cretas.aims.entity.FactoryFeatureConfig;
+import com.cretas.aims.repository.FactoryFeatureConfigRepository;
+import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -93,7 +99,7 @@ class FactoryShortageConfigPostgresContractTest {
     private static final String SCHEMA = "aiconfig_" + UUID.randomUUID().toString().replace("-", "");
     private static final String AUDIT_FILTER =
             " where factory_id = ? and action = 'AI_SHORTAGE_CONFIG_CHANGE'";
-    private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings",
+    private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings", "factory_feature_config",
             "factory_tool_configs", "factory_module_configs", "platform_role_permissions",
             "intent_preview_tokens", "tool_execution_idempotency",
             "tool_execution_audit_events", "operation_logs", "shortage_cases", "shortage_case_lines",
@@ -104,11 +110,11 @@ class FactoryShortageConfigPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
             type = FilterType.REGEX, pattern = ".*\\.(FactoryRepository|UserRepository|FactorySettingsRepository"
-            + "|FactoryToolConfigRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository"
+            + "|FactoryFeatureConfigRepository|FactoryToolConfigRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository"
             + "|IntentPreviewTokenRepository|ToolExecutionIdempotencyRepository"
             + "|ToolExecutionAuditEventRepository|OperationLogRepository|ShortageCaseRepository"
             + "|ShortageCaseLineRepository|ShortageCaseEventRepository)"))
-    @Import({FactoryShortageConfigService.class, FactoryShortageConfigStore.class, FactoryShortageConfigTool.class,
+    @Import({FactoryConfigAssistantPilot.class, FactoryConfigAssistantPreview.class, FactoryShortageConfigService.class, FactoryShortageConfigStore.class, FactoryShortageConfigTool.class,
             ToolRegistry.class, ToolRuntimeRegistry.class, LegacyToolMigrationRegistry.class,
             AuthenticatedToolPrincipalFactory.class, ToolPrincipalPolicy.class, PermissionServiceImpl.class,
             ToolConfirmationLease.class, PreviewTokenServiceImpl.class, ToolExecutionLedgerService.class,
@@ -173,6 +179,9 @@ class FactoryShortageConfigPostgresContractTest {
         return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
     }
 
+    @Autowired private ConfigurableEnvironment environment;
+    @Autowired private FactoryFeatureConfigRepository featureConfigs;
+    @Autowired private FactoryConfigAssistantPreview assistant;
     @Autowired private FactoryShortageConfigService service;
     @Autowired private ToolRegistry registry;
     @Autowired private ToolRuntimeRegistry runtime;
@@ -184,6 +193,48 @@ class FactoryShortageConfigPostgresContractTest {
     @Autowired private ShortageStartGate gate;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactions;
+
+
+    @Test
+    void deployedPilotRechecksTenantPermissionAndFlagAndReadsTheConsumerAfterWriteAndUndo() {
+        Fixture f = fixture(true);
+        var feature = featureConfigs.saveAndFlush(FactoryFeatureConfig.builder().factoryId(f.factory())
+                .moduleId(FactoryConfigAssistantPilot.FEATURE_ID).moduleName("AI 配置助手").enabled(true).build());
+        String[] profiles = environment.getActiveProfiles();
+        environment.setActiveProfiles("pg-prod");
+        try {
+            assertThat(FactoryShortageConfigActivation.isEnabled(environment)).isTrue();
+            registry.clear();
+            registry.init();
+            assertThat(registry.getExecutor(NAME)).isEmpty();
+            assertThat(registry.getGatewayOnlyExecutor(NAME)).isPresent();
+            ProductionPlan plan = openShortage(f);
+            var preview = as(f.admin(), () -> assistant.preview(f.factory(), "缺料时拦住开工",
+                    java.util.Map.of("action", "shortage", "shortageEnabled", true)));
+            String token = preview.getConfirmableAction().getConfirmToken();
+            checkGate(f, plan);
+            reject(() -> as(user(f.factory(), "viewer"), () -> service.confirm(f.factory(), token)), 403);
+            reject(() -> as(f.admin(), () -> service.confirm(f.otherFactory(), token)), 403);
+            feature.setEnabled(false);
+            featureConfigs.saveAndFlush(feature);
+            reject(() -> as(f.admin(), () -> service.confirm(f.factory(), token)), 404);
+            assertUnchanged(f, false, 0, 0);
+            feature.setEnabled(true);
+            featureConfigs.saveAndFlush(feature);
+            var result = as(f.admin(), () -> service.confirm(f.factory(), token));
+            assertThat(result.current().enabled()).isTrue();
+            assertThatThrownBy(() -> checkGate(f, plan))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ShortageStartGate.CODE));
+            var undo = as(f.admin(), () -> service.previewUndo(f.factory(), UUID.fromString(result.operationId()), "撤销"));
+            assertThat(as(f.admin(), () -> service.confirm(f.factory(), undo.confirmationToken())).current().enabled())
+                    .isFalse();
+            checkGate(f, plan);
+        } finally {
+            environment.setActiveProfiles(profiles);
+            registry.clear();
+            registry.init();
+        }
+    }
 
     @Test
     void previewConfirmReplayAndUndoReadCommittedVersionsAndChangeTheRealStartGate() {

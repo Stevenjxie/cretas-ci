@@ -79,6 +79,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ToolDispatchService {
     @Autowired
+    private com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview configurationAssistant;
+    @Autowired
     private WriteConversationAdmission writeConversationAdmission;
     @Autowired
     private com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService controlledPurchase;
@@ -1652,6 +1654,10 @@ public class ToolDispatchService {
         if (scopeDenied != null) {
             return scopeDenied;
         }
+        if (com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview.SOURCE.equals(request.getSourceScope())
+                && com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.NAME.equals(tool.getToolName())) {
+            return previewFactoryConfiguration(tool, factoryId, request, intent);
+        }
         try {
             Map<String, Object> params = TrustedExecutionContext.merge(
                     request.getContext(), factoryId, userId, userRole);
@@ -2909,6 +2915,29 @@ public class ToolDispatchService {
         return key != null && key.codePointCount(0, key.length()) >= 2 && FactoryEntityResolver.fullKey(userInput).contains(key);
     }
 
+    private IntentExecuteResponse previewFactoryConfiguration(ToolExecutor tool, String factoryId,
+            IntentExecuteRequest request, AIIntentConfig intent) {
+        IntentExecuteResponse result;
+        try {
+            configurationAssistant.requireAccess(factoryId);
+            var arguments = extractParametersWithLLM(factoryId, request.getUserInput(), tool, Map.of(),
+                    configurationAssistant.parametersSchema());
+            result = configurationAssistant.preview(factoryId, request.getUserInput(), arguments);
+        } catch (com.cretas.aims.exception.BusinessException error) {
+            String status = switch (error.getCode()) {
+                case 403 -> "PERMISSION_DENIED";
+                case 400 -> "VALIDATION_FAILED";
+                default -> "FAILED";
+            };
+            result = IntentExecuteResponse.builder().status(status).message(error.getMessage()).build();
+        }
+        result.setIntentRecognized(true);
+        result.setIntentCode(intent.getIntentCode());
+        result.setIntentName(intent.getIntentName());
+        result.setIntentCategory(intent.getIntentCategory());
+        return result;
+    }
+
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
                                                           Map<String, Object> existingParams) {
         return extractParametersWithLLM(null, userInput, tool, existingParams);
@@ -2920,6 +2949,11 @@ public class ToolDispatchService {
      */
     Map<String, Object> extractParametersWithLLM(String factoryId, String userInput, ToolExecutor tool,
                                                  Map<String, Object> existingParams) {
+        return extractParametersWithLLM(factoryId, userInput, tool, existingParams, null);
+    }
+
+    private Map<String, Object> extractParametersWithLLM(String factoryId, String userInput, ToolExecutor tool,
+            Map<String, Object> existingParams, Map<String, Object> schemaOverride) {
         Map<String, Object> extractedParams = new HashMap<>();
         boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
         boolean blankCustomerSearch = "customer_search".equals(tool.getToolName())
@@ -2931,7 +2965,7 @@ public class ToolDispatchService {
         boolean strictCustomer = blankCustomerSearch;
         boolean extractedSuccessfully = false;
         try {
-            Map<String, Object> parametersSchema = tool.getParametersSchema();
+            Map<String, Object> parametersSchema = schemaOverride == null ? tool.getParametersSchema() : schemaOverride;
             if (parametersSchema == null || parametersSchema.isEmpty()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();

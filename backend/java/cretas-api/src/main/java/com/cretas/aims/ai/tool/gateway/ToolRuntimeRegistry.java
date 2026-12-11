@@ -76,7 +76,9 @@ public class ToolRuntimeRegistry {
                 return Optional.empty();
             }
             Optional<ToolExecutor> executorOptional = toolRegistry.getExecutor(command.toolName());
-            if (executorOptional.isEmpty() && command.source() == ToolExecutionSource.HTTP_CONTROLLER) {
+            boolean dedicatedShortage = command.source() == ToolExecutionSource.INTERNAL_SERVICE
+                    && com.cretas.aims.service.config.aiconfig.FactoryShortageConfigService.NAME.equals(command.toolName());
+            if (executorOptional.isEmpty() && (command.source() == ToolExecutionSource.HTTP_CONTROLLER || dedicatedShortage)) {
                 executorOptional = toolRegistry.getGatewayOnlyExecutor(command.toolName());
             }
             if (executorOptional.isEmpty()) {
