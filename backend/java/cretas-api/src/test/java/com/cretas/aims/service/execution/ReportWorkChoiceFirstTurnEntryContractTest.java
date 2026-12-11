@@ -633,6 +633,52 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             assertThat(recognitionCallsFor(RESUME_TURN)).as("模型被问过这句话 (阴性读数有效的前提)").isPositive();
         }
 
+        // B687-RESUME-1212: 线上同一句「继续报工」模型给 [WPTC 0.23, CONTEXT_CONTINUE 0.15] 与 [CONTEXT_CONTINUE 0.21, WPTC 0.16]
+        // 交替出现 (约 1/3 失败)。两种先后是同一个意思, 都要恢复; 别的事排在两者之前不恢复。
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("B687: 模型「请选择」里挂起的报工排第一、「继续上一件事」排第二 → 与反序同样恢复, 仍要写确认")
+        void modelClarificationLedBySuspendedTaskFollowedByContinuationResumes(String endpoint) throws Exception {
+            assertClarificationResumes(endpoint, modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+                    INTENT, "CONTEXT_CONTINUE", "PROCESS_TASK_QUERY", "PROCESS_TASK_SUMMARY", "WORK_PROCESS_TASK_START"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("B687 阴性: 别的事 (库存盘点) 排在挂起报工与「继续」之前 → 照旧出选项, 报工仍挂起")
+        void unrelatedIntentRankedAboveSuspendedAndContinuationDoesNotResume(String endpoint) throws Exception {
+            setupResumeHttp();
+            String sessionId = suspendReportThroughHttp(endpoint);
+            modelAnswersResumeTurnWith(modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+                    "REPORT_INVENTORY", INTENT, "CONTEXT_CONTINUE"));
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, sessionId, ROLE);
+
+            assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_CLARIFICATION");
+            assertStillSuspended(result, sessionId);
+            assertThat(recognitionCallsFor(RESUME_TURN)).as("模型被问过这句话 (阴性读数有效的前提)").isPositive();
+            verify(dispatch, never()).executeWithTool(eq(completeTool), anyString(), any(), any(), any(), any(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/execute", "/execute/stream"})
+        @DisplayName("B687 阴性: 没有挂起的报工时 [报工, 继续] 先后照旧出选项, 不被改成报工")
+        void suspendedFirstOrderWithoutSuspendedTaskStaysAClarification(String endpoint) throws Exception {
+            setupResumeHttp();
+            modelAnswersResumeTurnWith(modelClarification(RESUME_TURN, IntentMatchResult.MatchMethod.LLM,
+                    INTENT, "CONTEXT_CONTINUE", "PROCESS_TASK_QUERY"));
+
+            JsonNode result = httpTurn(endpoint, RESUME_TURN, null, ROLE);
+
+            assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("NEED_CLARIFICATION");
+            assertThat(result.path("metadata").path("taskResumed").asBoolean()).isFalse();
+            assertThat(result.path("message").asText()).doesNotContain("回到刚才");
+            assertThat(sessions.values().stream().filter(s -> INTENT.equals(s.getKnownIntentCode())
+                    && s.getStatus() == SessionStatus.ACTIVE)).as("没有凭空开出报工收集").isEmpty();
+            assertThat(recognitionCallsFor(RESUME_TURN)).as("模型被问过这句话 (阴性读数有效的前提)").isPositive();
+        }
+
         private void assertClarificationResumes(String endpoint, IntentMatchResult clarification) throws Exception {
             setupResumeHttp();
             String sessionId = suspendReportThroughHttp(endpoint);          // 第 1、2 轮: 报工问到一半 → 查报表挂起
