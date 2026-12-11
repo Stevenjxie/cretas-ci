@@ -195,12 +195,12 @@ class SopUploadAnalysisContractTest {
         verify(complexities).save(any());
     }
 
-    @Test
-    void manualForcedOcrRejectsAnUnapprovedStorageReferenceBeforeReading() throws Exception {
-        String stored = "https://unapproved.example/sop.pdf";
+    @ParameterizedTest
+    @CsvSource({"unmanaged.pdf, PDF", "unmanaged.xlsx, XLSX", "unmanaged.png, IMAGE"})
+    void manualAnalysisRequiresAnApprovedStorageReferenceForEveryFileType(String stored, String fileType) throws Exception {
         when(oss.signBusinessRead(FACTORY, stored, "files/sop", "images/sop"))
                 .thenThrow(new BusinessException(404, "SOP object not found"));
-        var args = Map.of("fileUrl", stored, "fileType", "PDF", "forceOcr", true);
+        var args = Map.of("fileUrl", stored, "fileType", fileType, "forceOcr", true);
         var call = ToolCall.builder().id("forced-ocr").function(ToolCall.FunctionCall.builder()
                 .name(parser.getToolName()).arguments(mapper.writeValueAsString(args)).build()).build();
 

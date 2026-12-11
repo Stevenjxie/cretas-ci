@@ -191,12 +191,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
         // 根据文件类型选择解析策略
         SopParseResult result;
-        String readUrl = fileUrl;
+        String readUrl;
         try (var scope = uploader == null ? null : AuthenticatedActor.trustedAsyncScope(uploader)) {
-            // PDFBox reads the bytes locally, so use only the factory's OSS SOP object.
-            if (matchingUpload || "PDF".equalsIgnoreCase(fileType)) {
-                readUrl = ossService.signBusinessRead(factoryId, storageUrl, "files/sop", "images/sop");
-            }
+            readUrl = ossService.signBusinessRead(factoryId, storageUrl, "files/sop", "images/sop");
             result = parseDocument(factoryId, readUrl, fileType, forceOcr);
         }
         if (hasReadQuery(readUrl) && result.failed) {
