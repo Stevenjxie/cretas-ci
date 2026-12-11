@@ -174,15 +174,60 @@ class IntentFlywheelTurnPostgresContractTest {
     }
 
     @Test
-    void sourceTurnUpdateRequiresOwnerAndAnUnjudgedTurn() {
+    void sourceTurnUpdateRequiresOwnerCardStatusAndMatchingIntent() {
         String factory = "QA-FW-" + UUID.randomUUID().toString().substring(0, 8);
-        IntentFlywheelTurn row = turns.saveAndFlush(turn(factory, "source-card", LocalDateTime.now(), null));
+        IntentFlywheelTurn row = turn(factory, "source-card", LocalDateTime.now(), null);
+        row.setResponseIntentCode("ORDER_CREATE");
+        row = turns.saveAndFlush(row);
+        IntentFlywheelTurn notACard = turn(factory, "source-card", LocalDateTime.now(), null);
+        notACard.setResponseIntentCode("ORDER_CREATE");
+        notACard.setFinalStatus("COMPLETED");
+        notACard = turns.saveAndFlush(notACard);
         LocalDateTime now = LocalDateTime.now();
-        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory, 8L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isZero();
-        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory + "X", 7L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isZero();
-        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory, 7L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isEqualTo(1);
-        assertThat(turns.confirmSourceTurn(row.getTurnId(), factory, 7L, IntentFlywheelTurn.Reaction.CONFIRMED, now)).isZero();
+        assertThat(confirmSource(row.getTurnId(), factory, 8L, "ORDER_CREATE", now)).isZero();
+        assertThat(confirmSource(row.getTurnId(), factory + "X", 7L, "ORDER_CREATE", now)).isZero();
+        // B600 N8: 本人的轮次也只认出了确认卡、且卡片意图与令牌意图一致的那一轮
+        assertThat(confirmSource(row.getTurnId(), factory, 7L, "ORDER_DELETE", now)).isZero();
+        assertThat(confirmSource(notACard.getTurnId(), factory, 7L, "ORDER_CREATE", now)).isZero();
+        assertThat(confirmSource(row.getTurnId(), factory, 7L, "ORDER_CREATE", now)).isEqualTo(1);
+        assertThat(confirmSource(row.getTurnId(), factory, 7L, "ORDER_CREATE", now)).isZero();
         assertThat(turns.findById(row.getId()).orElseThrow().getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRMED);
+        assertThat(turns.findById(notACard.getId()).orElseThrow().getReaction()).isNull();
+    }
+
+    @Test
+    void sourceTurnJudgedSkippedByAnInterveningSentenceCanStillBeConfirmed() {
+        String factory = "QA-FW-" + UUID.randomUUID().toString().substring(0, 8);
+        LocalDateTime now = LocalDateTime.now();
+        IntentFlywheelTurn skipped = turn(factory, "skipped-card", now, null);
+        skipped.setResponseIntentCode("ORDER_CREATE");
+        skipped.setReaction(IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED);
+        skipped.setReactionTurnId(UUID.randomUUID().toString());
+        skipped.setReactedAt(now);
+        skipped = turns.saveAndFlush(skipped);
+        IntentFlywheelTurn movedOn = turn(factory, "skipped-card", now, null);
+        movedOn.setResponseIntentCode("ORDER_CREATE");
+        movedOn.setReaction(IntentFlywheelTurn.Reaction.UNKNOWN);
+        movedOn.setReactedAt(now);
+        movedOn = turns.saveAndFlush(movedOn);
+
+        assertThat(confirmSource(skipped.getTurnId(), factory, 7L, "ORDER_CREATE", now)).isEqualTo(1);
+        assertThat(confirmSource(movedOn.getTurnId(), factory, 7L, "ORDER_CREATE", now)).isZero();
+        IntentFlywheelTurn after = turns.findById(skipped.getId()).orElseThrow();
+        assertThat(after.getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRMED);
+        assertThat(after.getReactionTurnId()).isNull();
+        assertThat(turns.findById(movedOn.getId()).orElseThrow().getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.UNKNOWN);
+    }
+
+    private int confirmSource(String turnId, String factory, Long userId, String intentCode, LocalDateTime at) {
+        return turns.confirmSourceTurn(turnId, factory, userId, intentCode,
+                List.of("WRITE_CONFIRM_REQUIRED", "NEED_CONFIRMATION"), IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
+                IntentFlywheelTurn.Reaction.CONFIRMED, at);
+    }
+
+    private List<IntentFlywheelTurn> confirmable(String factory, String digest) {
+        return turns.findConfirmableByDigest(factory, digest, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
+                org.springframework.data.domain.PageRequest.of(0, 1));
     }
 
     @Test
@@ -198,13 +243,22 @@ class IntentFlywheelTurnPostgresContractTest {
                 factory, 7L, "sess", now.minusMinutes(30));
         assertThat(recent).extracting(IntentFlywheelTurn::getTurnId).containsExactly(second.getTurnId(), first.getTurnId());
 
-        assertThat(turns.findFirstByFactoryIdAndConfirmDigestAndReactionIsNullOrderByIdDesc(factory, "dg-1"))
-                .get().extracting(IntentFlywheelTurn::getTurnId).isEqualTo(otherSession.getTurnId());
+        assertThat(confirmable(factory, "dg-1"))
+                .extracting(IntentFlywheelTurn::getTurnId).containsExactly(otherSession.getTurnId());
         otherSession.setReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
         otherSession.setReactedAt(now);
         turns.save(otherSession);
-        assertThat(turns.findFirstByFactoryIdAndConfirmDigestAndReactionIsNullOrderByIdDesc(factory, "dg-1"))
-                .get().extracting(IntentFlywheelTurn::getTurnId).isEqualTo(first.getTurnId());
+        assertThat(confirmable(factory, "dg-1"))
+                .extracting(IntentFlywheelTurn::getTurnId).containsExactly(first.getTurnId());
+        // B600 N7: 被中间插句判成「跳过」的卡片轮仍可确认; 已确认的不再出现
+        first.setReaction(IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED);
+        first.setReactedAt(now);
+        turns.save(first);
+        assertThat(confirmable(factory, "dg-1"))
+                .extracting(IntentFlywheelTurn::getTurnId).containsExactly(first.getTurnId());
+        first.setReaction(IntentFlywheelTurn.Reaction.CONFIRMED);
+        turns.save(first);
+        assertThat(confirmable(factory, "dg-1")).isEmpty();
         assertThat(turns.findById(first.getId()).orElseThrow().getConfidence()).isEqualByComparingTo("0.5500");
     }
 
