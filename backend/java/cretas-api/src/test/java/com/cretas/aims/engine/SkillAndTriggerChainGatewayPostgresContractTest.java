@@ -23,6 +23,8 @@ import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.config.FactoryToolConfigRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.repository.config.FactoryTriggerChainRepository;
 import com.cretas.aims.service.MaterialBatchService;
 import com.cretas.aims.service.entity.FactoryEntityResolver;
@@ -194,7 +196,7 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void skillGovernedToolRunsThroughTheRealGatewayAsTheSkillUserWithAReceipt() {
-        SkillResult result = skills.execute(skill(), context(warehouseUser, Map.of("limit", 5)));
+        SkillResult result = as(warehouseUser, "warehouse_manager", () -> skills.execute(skill(), context(warehouseUser, Map.of("limit", 5))));
 
         assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
         assertThat(seenAsUser).containsExactly(warehouseUser);
@@ -210,8 +212,20 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         verify(toolPermissionChain, never()).denyReason(any(), any(), any(), any(), any());
     }
 
+    @Test void skillRunWithoutAnAuthenticatedActorIsRefusedBeforeAnyToolRuns() {
+        // B578: the numeric user id in the Skill context is not an identity. No request actor and no captured
+        // actor on this thread: the principal type cannot be established, so the Skill is refused.
+        SkillResult result = skills.execute(skill(), context(warehouseUser, Map.of("limit", 5)));
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isPermissionDenied()).isTrue();
+        assertThat(seenAsUser).isEmpty();
+        verify(materialBatchService, never()).getExpiredBatches(any());
+        assertThat(count("tool_execution_audit_events WHERE outcome_status = 'SUCCEEDED'")).isZero();
+    }
+
     @Test void skillUserWithoutTheToolPermissionIsDeniedByTheGatewayAndTheToolNeverRuns() {
-        SkillResult result = skills.execute(skill(), context(salesUser, Map.of()));
+        SkillResult result = as(salesUser, "warehouse_manager", () -> skills.execute(skill(), context(salesUser, Map.of())));
 
         assertThat(result.isSuccess()).isFalse();
         // S6 (2026-10-29): refused by the preflight with the gateway's own admission check, before any tool
@@ -224,7 +238,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
     }
 
     @Test void savedSkillRerunsWithNewParametersAsANewReceiptAndRefusesOutOfContractParameters() throws Exception {
-        SkillResult source = skills.execute(skill(), context(warehouseUser, Map.of("limit", 5, "supplierId", "SUP-OWN")));
+        SkillResult source = as(warehouseUser, "warehouse_manager", () ->
+                skills.execute(skill(), context(warehouseUser, Map.of("limit", 5, "supplierId", "SUP-OWN"))));
         assertThat(source.isSuccess()).as(source.getMessage()).isTrue();
         var contract = new ObjectMapper().readTree("{\"params\":["
                 + "{\"name\":\"limit\",\"type\":\"INTEGER\",\"required\":true,\"min\":1,\"max\":100},"
@@ -245,8 +260,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         assertThat(saved.sourceRunId()).isEqualTo(source.getRunId());
         long auditsBefore = count("tool_execution_audit_events");
 
-        SavedSkillService.RunResult rerun = savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager",
-                saved.id(), Map.of("limit", 7), "s1");
+        SavedSkillService.RunResult rerun = as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser,
+                "warehouse_manager", saved.id(), Map.of("limit", 7), "s1"));
         assertThat(rerun.result().isSuccess()).as(rerun.result().getMessage()).isTrue();
         assertThat(rerun.result().getRunId()).isNotEqualTo(source.getRunId());
         assertThat(text("SELECT saved_skill_id FROM skill_run_records WHERE id = '" + rerun.result().getRunId() + "'"))
@@ -261,27 +276,27 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         // Refused before any tool runs: no audit event, no tool call, the reason names the parameter.
         int callsBefore = seenAsUser.size();
         long auditsAfterRerun = count("tool_execution_audit_events");
-        assertThat(savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
-                Map.of("limit", 500), "s2").result().getMessage()).contains("limit").contains("不能大于 100");
-        assertThat(savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
-                Map.of("limit", 5, "factoryId", "F-SK-OTHER"), "s3").result().getMessage()).contains("factoryId");
-        assertThat(savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
-                Map.of("limit", 5, "warehouseCode", "W9"), "s4").result().getMessage()).contains("warehouseCode");
-        assertThat(savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
-                Map.of("limit", 5, "supplierId", "SUP-FOREIGN"), "s5").result().getMessage())
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
+                Map.of("limit", 500), "s2")).result().getMessage()).contains("limit").contains("不能大于 100");
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
+                Map.of("limit", 5, "factoryId", "F-SK-OTHER"), "s3")).result().getMessage()).contains("factoryId");
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
+                Map.of("limit", 5, "warehouseCode", "W9"), "s4")).result().getMessage()).contains("warehouseCode");
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
+                Map.of("limit", 5, "supplierId", "SUP-FOREIGN"), "s5")).result().getMessage())
                 .contains("supplierId").contains("不属于本工厂");
-        assertThat(savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
-                Map.of(), "s6").result().getMessage()).contains("缺少必填参数：limit");
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
+                Map.of(), "s6")).result().getMessage()).contains("缺少必填参数：limit");
         assertThat(seenAsUser).hasSize(callsBefore);
         assertThat(count("tool_execution_audit_events")).isEqualTo(auditsAfterRerun);
 
         // Positive control for the scope check: this factory's own supplier is accepted.
-        assertThat(savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
-                Map.of("limit", 5, "supplierId", "SUP-OWN"), "s7").result().isSuccess()).isTrue();
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
+                Map.of("limit", 5, "supplierId", "SUP-OWN"), "s7")).result().isSuccess()).isTrue();
 
         // Reusing never widens authority: a user without the tool's permission is denied by the gateway.
-        SavedSkillService.RunResult foreign = savedSkills.runSaved("F-SK", salesUser, "sales_manager", saved.id(),
-                Map.of("limit", 5), "s8");
+        SavedSkillService.RunResult foreign = as(salesUser, "sales_manager", () -> savedSkills.runSaved("F-SK", salesUser,
+                "sales_manager", saved.id(), Map.of("limit", 5), "s8"));
         assertThat(foreign.result().isSuccess()).isFalse();
         assertThat(foreign.result().isPermissionDenied()).isTrue();
     }
@@ -291,8 +306,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         when(skillRouter.executeSkill(org.mockito.ArgumentMatchers.eq("expired-materials"), any()))
                 .thenAnswer(call -> skills.execute(skill(), call.getArgument(1)));
 
-        SkillResult result = savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
-                "expired-materials", Map.of("limit", 3), null, "entry-1");
+        SkillResult result = as(warehouseUser, "warehouse_manager", () -> savedSkills.runRegistered("F-SK", warehouseUser,
+                "warehouse_manager", "expired-materials", Map.of("limit", 3), null, "entry-1"));
 
         assertThat(result.isSuccess()).as(result.getMessage()).isTrue();
         assertThat(seenAsUser).containsExactly(warehouseUser);
@@ -303,8 +318,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
                 new SavedSkillService.SaveRequest(result.getRunId(), "from-entry", null, null, null));
         assertThat(saved.steps()).extracting(SkillRunStore.SavedStep::tool).containsExactly(TOOL);
         // Identity cannot be smuggled through the entry either.
-        assertThatThrownBy(() -> savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
-                "expired-materials", Map.of("factoryId", "F-SK-OTHER"), null, "entry-2"))
+        assertThatThrownBy(() -> as(warehouseUser, "warehouse_manager", () -> savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
+                "expired-materials", Map.of("factoryId", "F-SK-OTHER"), null, "entry-2")))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("factoryId");
     }
 
@@ -326,8 +341,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
                     return com.cretas.aims.dto.common.PageResponse.of(List.of(), 1, 10, 0L);
                 });
 
-        SkillResult first = savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
-                "material-batch-lookup", Map.of("status", "AVAILABLE", "size", 5), null, "lookup-1");
+        SkillResult first = as(warehouseUser, "warehouse_manager", () -> savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
+                "material-batch-lookup", Map.of("status", "AVAILABLE", "size", 5), null, "lookup-1"));
         assertThat(first.isSuccess()).as(first.getMessage()).isTrue();
         assertThat(first.getRunId()).isNotNull();
         assertThat(text("SELECT steps->0->>'auditEventId' FROM skill_run_records WHERE id = '" + first.getRunId() + "'"))
@@ -342,8 +357,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         SkillRunStore.SavedSkill saved = savedSkills.save("F-SK", warehouseUser,
                 new SavedSkillService.SaveRequest(first.getRunId(), "batch-by-status", "按状态查批次", contract, null));
 
-        SavedSkillService.RunResult rerun = savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager",
-                saved.id(), Map.of("status", "EXPIRED", "size", 3), "lookup-2");
+        SavedSkillService.RunResult rerun = as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser,
+                "warehouse_manager", saved.id(), Map.of("status", "EXPIRED", "size", 3), "lookup-2"));
         assertThat(rerun.result().isSuccess()).as(rerun.result().getMessage()).isTrue();
         assertThat(queries).hasSize(2);
         assertThat(queries.get(0).getStatus()).isEqualTo("AVAILABLE");
@@ -355,8 +370,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
                 .isEqualTo(saved.id());
 
         // Out of contract: refused before the tool runs.
-        assertThat(savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
-                Map.of("status", "ALL", "size", 3), "lookup-3").result().getMessage()).contains("status");
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runSaved("F-SK", warehouseUser, "warehouse_manager", saved.id(),
+                Map.of("status", "ALL", "size", 3), "lookup-3")).result().getMessage()).contains("status");
         assertThat(queries).hasSize(2);
     }
 
@@ -375,8 +390,8 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         // 给人看的话: 有 Skill 的中文名、按只读说「查看此数据」(编排的 Tool 只读, 有效访问模式 READ)、不露任何权限码。
         // 以库里真实的角色 (user() 建的都是 warehouse_manager) 调: 角色对得上, 才走到「Skill 自己登记的码」那道判定;
         // 报 sales_manager 会先在 ToolRbacGuard 的角色核对处 fail-closed, 根本问不到权限 (r2 加 verify 时发现)。
-        assertThatThrownBy(() -> savedSkills.runRegistered("F-SK", salesUser, "warehouse_manager",
-                "guarded-materials", Map.of(), null, "guard-1"))
+        assertThatThrownBy(() -> as(salesUser, "warehouse_manager", () -> savedSkills.runRegistered("F-SK", salesUser,
+                "warehouse_manager", "guarded-materials", Map.of(), null, "guard-1")))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(403))
                 .hasMessage("你没有查看此数据的权限（受限原料）。如需开通请联系管理员。")
@@ -391,11 +406,11 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         assertThat(count("tool_execution_audit_events")).isZero();
 
         // Positive control: the permitted user runs it.
-        assertThat(savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager", "guarded-materials",
-                Map.of(), null, "guard-2").isSuccess()).isTrue();
+        assertThat(as(warehouseUser, "warehouse_manager", () -> savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
+                "guarded-materials", Map.of(), null, "guard-2")).isSuccess()).isTrue();
         assertThat(seenAsUser).containsExactly(warehouseUser);
-        assertThatThrownBy(() -> savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
-                "no-such-skill", Map.of(), null, "guard-3"))
+        assertThatThrownBy(() -> as(warehouseUser, "warehouse_manager", () -> savedSkills.runRegistered("F-SK", warehouseUser, "warehouse_manager",
+                "no-such-skill", Map.of(), null, "guard-3")))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("没有找到");
     }
 
@@ -423,6 +438,18 @@ class SkillAndTriggerChainGatewayPostgresContractTest {
         assertThat(count("tool_execution_audit_events")).isEqualTo(1);
         assertThat(chainStatus(noRunAs)).isEqualTo("FAILED");
         verify(materialBatchService, never()).getExpiredBatches(any());
+    }
+
+    /**
+     * Runs {@code call} as the authenticated factory user, as the production entries do: SavedSkillController
+     * passes the id and role of the request's actor, async workers re-bind the captured actor. Scoped to one
+     * call so the event chain cases (run-as identity, no interactive actor) keep running without one.
+     */
+    private static <T> T as(Long userId, String role, java.util.function.Supplier<T> call) {
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F-SK", role))) {
+            return call.get();
+        }
     }
 
     private SkillDefinition skill() {

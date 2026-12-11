@@ -138,6 +138,25 @@ class ModuleEnabledInterceptorUserAccessContractTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test void actorOfAnotherFactoryNeverBorrowsTheSameNumberedUserOfThisFactory() throws Exception {
+        // B594: users are resolved from the authenticated factory identity (id + the actor's own factory),
+        // never by the bare number. A lookup by id alone would find this factory's 1309 and let the caller in.
+        User local = user(1309L, "F006", "f006_admin", "factory_super_admin");
+        when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(true);
+        org.mockito.Mockito.lenient().when(userRepository.findById(1309L)).thenReturn(Optional.of(local));
+        org.mockito.Mockito.lenient().when(userModuleAccessService.canAccessModule(local, "production_plan"))
+                .thenReturn(true);
+
+        mockMvc.perform(get("/api/mobile/F006/test-protected/production-plan").requestAttr("userId", 1309L)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(
+                                AuthenticatedActorType.FACTORY_USER, 1309L, "F-OTHER", "factory_super_admin")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false));
+
+        verify(userRepository, never()).findById(1309L);
+        verify(userModuleAccessService, never()).canAccessModule(org.mockito.Mockito.any(), org.mockito.Mockito.anyString());
+    }
+
     @Test void disabledFactoryModuleStillBlocksAuthorizedPlatform() throws Exception {
         mockMvc.perform(get("/api/mobile/F006/test-protected/production-plan")
                 .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(

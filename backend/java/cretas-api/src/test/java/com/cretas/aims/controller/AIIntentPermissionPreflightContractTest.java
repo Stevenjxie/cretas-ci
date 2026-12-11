@@ -53,6 +53,8 @@ class AIIntentPermissionPreflightContractTest {
         User operator = factoryUser(2L);
         when(permissions.hasAnyPermission(viewer, PERMISSION)).thenReturn(false);
         when(permissions.hasAnyPermission(operator, PERMISSION)).thenReturn(true);
+        // The old role-list answer would say yes to this viewer: the declared permission code must decide instead.
+        when(intents.hasPermission(FACTORY, INTENT, "viewer")).thenReturn(true);
 
         http.perform(get(PRECHECK, FACTORY, INTENT).param("userRole", "factory_super_admin")
                         .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor(1L, "viewer")))
