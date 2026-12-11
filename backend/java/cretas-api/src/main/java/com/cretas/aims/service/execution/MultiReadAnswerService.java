@@ -25,8 +25,10 @@ import java.util.Set;
  * (与用户点澄清按钮同一条路: 意图权限闸、读工具遮价 {@code ToolReadPriceGuard}、调用者价格视图全照旧), 再把各项回答
  * 按顺序合成一条。⛔ 不看原话、不放宽任何金额 / 价格可见范围。
  *
- * <p>只要有一项按 Java 自己的工具登记是写 (或认不出), 整组不执行, 返回 null 让流式管线按单项原流程走
- * (bestMatch 照常再过写确认); 任何一项回成要确认 / 要补参数 / 预览这类需要用户再动一步的状态, 也返回 null。
+ * <p>不合并 (返回 null) 时流式管线回到改动前的行为: 用识别给的候选出澄清按钮 ({@link #asClarification}),
+ * ⛔ 不单独执行 bestMatch (那会悄悄少答一项)。执行前先整组判定 (全有或全无): 任一项按 Java 自己的工具登记是写、
+ * 认不出、不是规范意图码或已退役 ⇒ 一项都不执行。只有执行后才知道的状态 (要补参数 / 要确认 / 预览 / 失败) 出现时,
+ * 已执行的只读回答丢弃、出按钮, 不再执行第二次。
  */
 @Slf4j
 @Component
@@ -46,12 +48,39 @@ public class MultiReadAnswerService {
         this.accessModeFilter = accessModeFilter;
     }
 
+    /** 识别结果带多项只读标记 (不看其余字段): 识别缓存据此不缓存它。 */
+    public static boolean marked(IntentMatchResult match) {
+        return match != null && match.getTimingMs() != null
+                && Long.valueOf(1L).equals(match.getTimingMs().get(MARKER));
+    }
+
     /** 识别结果是不是 Python 交来的「几项只读一起答」(只看结构化标记, 不看原话)。 */
     static boolean requested(IntentMatchResult match) {
-        return match != null && match.getBestMatch() != null
+        return marked(match) && match.getBestMatch() != null
                 && Boolean.TRUE.equals(match.getIsMultiIntent())
-                && match.getAdditionalIntents() != null && !match.getAdditionalIntents().isEmpty()
-                && match.getTimingMs() != null && Long.valueOf(1L).equals(match.getTimingMs().get(MARKER));
+                && match.getAdditionalIntents() != null && !match.getAdditionalIntents().isEmpty();
+    }
+
+    /**
+     * 不合并时的结果: 与改动前 Python 给的澄清同形 (没有 bestMatch、要确认、purposeConfirmationOnly), 候选按钮用识别给的
+     * topCandidates (Python 放的就是改动前那份澄清候选)。
+     */
+    static IntentMatchResult asClarification(IntentMatchResult match) {
+        Map<String, Long> timing = new java.util.LinkedHashMap<>(match.getTimingMs() == null ? Map.of() : match.getTimingMs());
+        for (String key : List.of(MARKER, "multiRead", "multiReadCount", "purposeReadOnly")) {
+            timing.remove(key);
+        }
+        timing.put("multiReadDeclinedInJava", 1L);
+        timing.put("purposeConfirmationOnly", 1L);
+        return match.toBuilder()
+                .bestMatch(null)
+                .confidence(0.0)
+                .requiresConfirmation(true)
+                .isMultiIntent(null)
+                .additionalIntents(null)
+                .executionStrategy(null)
+                .timingMs(timing)
+                .build();
     }
 
     /** 要执行的意图码 (bestMatch 在前, 去重); 不足 2 项或超过上限 ⇒ 空表。 */
@@ -59,16 +88,26 @@ public class MultiReadAnswerService {
         Set<String> codes = new LinkedHashSet<>();
         codes.add(match.getBestMatch().getIntentCode());
         for (IntentMatchResult.IntentMatch extra : match.getAdditionalIntents()) {
-            if (extra != null && extra.getIntentCode() != null && !extra.getIntentCode().isBlank()) {
-                codes.add(extra.getIntentCode());
+            if (extra == null || extra.getIntentCode() == null || extra.getIntentCode().isBlank()) {
+                return List.of();   // 有一项说不清是什么 ⇒ 整组不合并
+            }
+            codes.add(extra.getIntentCode());
+        }
+        if (codes.contains(null)) {
+            return List.of();
+        }
+        for (String code : codes) {
+            // 只认规范、未退役的意图码 (Python 已按同一份目录规范化); 别名 / 退役码 ⇒ 整组不合并
+            if (com.cretas.aims.ai.catalog.FactoryIntentCatalog.isRetiredIntent(code)
+                    || !code.equals(com.cretas.aims.ai.catalog.FactoryIntentCatalog.canonicalCode(code))) {
+                return List.of();
             }
         }
-        codes.remove(null);
         return codes.size() < 2 || codes.size() > MAX_READS ? List.of() : List.copyOf(codes);
     }
 
     /**
-     * @return 合成的一条回答; null = 不适用 (不是多项只读 / 有写 / 某项要用户再动一步), 调用方按单项原流程继续。
+     * @return 合成的一条回答; null = 不合并 (有写 / 认不出 / 某项要用户再动一步), 调用方用 {@link #asClarification} 出按钮。
      */
     public IntentExecuteResponse answer(String factoryId, IntentExecuteRequest request, IntentMatchResult match,
                                         Long userId, String userRole) {
@@ -81,7 +120,7 @@ public class MultiReadAnswerService {
         }
         for (String code : codes) {
             if (accessModeFilter.isWriteIntent(factoryId, code)) {
-                log.info("[multi-read] 组里有写意图, 不合并执行: factoryId={}, codes={}", factoryId, codes);
+                log.info("[multi-read] 组里有写 / 认不出的意图, 一项都不执行, 改出按钮: factoryId={}, codes={}", factoryId, codes);
                 return null;
             }
         }
@@ -96,7 +135,7 @@ public class MultiReadAnswerService {
             IntentExecuteResponse part = orchestrator.executeWithExplicitIntent(factoryId, sub, userId, userRole);
             if (part == null || part.getStatus() == null || !ANSWER_STATUSES.contains(part.getStatus())
                     || part.getMessage() == null || part.getMessage().isBlank()) {
-                log.info("[multi-read] 一项回答不是终态, 回到单项流程: factoryId={}, code={}, status={}",
+                log.info("[multi-read] 一项回答不是终态, 整组改出按钮 (已执行的只读不再执行): factoryId={}, code={}, status={}",
                         factoryId, code, part == null ? null : part.getStatus());
                 return null;
             }

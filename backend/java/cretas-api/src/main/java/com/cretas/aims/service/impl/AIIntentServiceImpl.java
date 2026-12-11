@@ -522,8 +522,10 @@ public class AIIntentServiceImpl implements AIIntentService {
                         .catalogVersion(com.cretas.aims.ai.catalog.IntentDomainTable.catalogVersion().orElse(null))
                         .uploadSource(verifiedUploadId == null ? null
                                 : PythonIntentMatchRequest.UploadSource.builder().uploadId(verifiedUploadId).build())
-                        // WEIMEI-ASK-1212: 流式管线 (两个入口共用) 能逐项执行多项只读 (MultiReadAnswerService); 上传表轮次不开
-                        .multiReadCapable(verifiedUploadId == null ? Boolean.TRUE : null)
+                        // WEIMEI-ASK-1212: 只有流式管线 (两个入口共用) 能逐项执行多项只读 (MultiReadAnswerService), 只在它的识别
+                        // 作用域里声明; 其它调用方只取 bestMatch, 声明了会悄悄少答一项。上传表轮次不开
+                        .multiReadCapable(verifiedUploadId == null
+                                && com.cretas.aims.service.execution.MultiReadRecognitionScope.active() ? Boolean.TRUE : null)
                         .options(PythonIntentMatchRequest.Options.builder()
                                 .enableLlmFallback(Boolean.TRUE)
                                 .timeoutMs(30000)
@@ -590,7 +592,9 @@ public class AIIntentServiceImpl implements AIIntentService {
                                 pyResult.getTimingMs() == null ? null : pyResult.getTimingMs().get("phraseDecisionRouting")))
                         && (!isExactShortcut(pyResult) || isVerifiedReadExact(pyResult, req))) {
                     try {
-                        if (!bypassLegacyCache && (pyResult.getDecisionTrace() == null
+                        // WEIMEI-ASK-1212 r2: 多项只读结果只属于流式管线这一轮, 不进按原话缓存 (其它调用方会命中它只取 bestMatch)
+                        if (!bypassLegacyCache && !com.cretas.aims.service.execution.MultiReadAnswerService.marked(pyResult)
+                                && (pyResult.getDecisionTrace() == null
                                 || !pyResult.getDecisionTrace().containsKey("aiLevel"))) {
                             intentResultCache.put(userInput, factoryId, role, businessType, pyResult);
                         }

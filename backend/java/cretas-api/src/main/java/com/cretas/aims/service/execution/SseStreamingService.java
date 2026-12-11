@@ -827,7 +827,9 @@ public class SseStreamingService {
 
             IntentMatchResult matchResult;
             try (UploadRecognitionScope uploadScope = verifiedUpload == null ? null
-                    : UploadRecognitionScope.open(verifiedUpload)) {
+                    : UploadRecognitionScope.open(verifiedUpload);
+                 // WEIMEI-ASK-1212 r2: 只有这里的识别声明能合成多项只读回答 (下面的挂钩); 其它识别调用方不声明
+                 MultiReadRecognitionScope multiReadScope = MultiReadRecognitionScope.open()) {
                 // spec §8.2 洞②: 流式路径同样把 tab 模式带进识别层, 否则咨询 tab 走 SSE 时
                 // 候选集里仍然留着写意图 (多意图执行/兜底重排会用到它们)。
                 Long recognizerUserId = trustedFactoryActor ? userId : null;
@@ -900,15 +902,19 @@ public class SseStreamingService {
             }
 
             // WEIMEI-ASK-1212: 决策层判这句话要几项只读数据 ⇒ 逐项走显式意图路径 (权限 / 遮价照旧) 再合成一条。
-            // 有写 / 某项要用户再动一步 ⇒ answer() 给 null, 按单项原流程继续。
-            if (multiReadAnswerService != null && !factoryPackConstrained && trustedFactoryActor && !negationVetoWrite
-                    && MultiReadAnswerService.requested(matchResult)) {
-                IntentExecuteResponse multi = multiReadAnswerService.answer(factoryId, request, matchResult, userId, userRole);
+            // r2: 不合并 (有写 / 认不出 / 某项要用户再动一步 / 本轮条件不允许) ⇒ 回到改动前的澄清按钮,
+            // ⛔ 不单独执行 bestMatch (悄悄少答一项, 第一项还会再执行一次)。
+            if (MultiReadAnswerService.requested(matchResult)) {
+                IntentExecuteResponse multi = multiReadAnswerService != null && !factoryPackConstrained
+                        && trustedFactoryActor && !negationVetoWrite
+                        ? multiReadAnswerService.answer(factoryId, request, matchResult, userId, userRole)
+                        : null;
                 if (multi != null) {
                     noteStreamedIntent(emitter, multi.getIntentCode());
                     streamTerminalResponse(emitter, multi, startTime);
                     return;
                 }
+                matchResult = MultiReadAnswerService.asClarification(matchResult);
             }
 
             // 5. 处理识别结果

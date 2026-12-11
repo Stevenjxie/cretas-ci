@@ -54,6 +54,12 @@ from common.locale import DEFAULT_LANGUAGE
 # 判「以上都不是」时给用户的话: 不执行, 并告诉他怎么继续 (说「帮助」走 SYSTEM_HELP)。
 # 话术按请求语言取 (ai/replies.py, 资源在 common/ai_output_<locale>.json); 这两个常量是默认语言那一份, 供比较与旧测试用。
 NONE_REPLY = reply_text("none", DEFAULT_LANGUAGE)
+# WEIMEI-ASK-1212 r2 (F3): Java MultiReadAnswerService.MAX_READS = 3; 配置再大也不超过它 (选项数按 2^n 涨)
+JAVA_MULTI_READ_MAX = 3
+
+
+def multi_read_limit(config) -> int:
+    return min(JAVA_MULTI_READ_MAX, max(2, int(getattr(config, "multi_read_max", JAVA_MULTI_READ_MAX))))
 # 合并理解判为取消 (CANCEL): 不执行, 也不追问。
 CANCEL_REPLY = reply_text("cancel", DEFAULT_LANGUAGE)
 
@@ -532,7 +538,7 @@ class Orchestrator:
         model_probs = {k: v for k, v in probabilities.items() if k not in NON_INTENT_KEYS}
         reads = [c for c in sorted((c for c in (codes or []) if c in by_code and model_probs.get(c, 0.0) > 0),
                                    key=lambda c: -model_probs.get(c, 0.0))
-                 if not _is_write_row(by_code[c])][:max(2, int(getattr(self.config, "multi_read_max", 3)))]
+                 if not _is_write_row(by_code[c])][:multi_read_limit(self.config)]
         if len(reads) < 2:
             return None
         started = time.time()
@@ -554,6 +560,13 @@ class Orchestrator:
         if len(winner) < 2 or p < threshold or any(v >= p for k, v in dist.items() if k != winner):
             timing["multiReadDeclined"] = 1
             return None
+        # r2 (F4): 与 bestMatch 同一份规范化 (_build_result 也这样做); 退役 / 规范化后重复 / 不在可见意图里 ⇒ 不合并
+        canonical = [canonical_code(c) for c in winner]
+        if (any(is_retired(c) for c in winner) or len(set(canonical)) != len(canonical)
+                or any(c not in by_code for c in canonical)):
+            timing["multiReadDeclined"] = 1
+            return None
+        winner = tuple(canonical)
         cands = [CandidateIntentDto(
             intentCode=c, intentName=by_code[c].get("intent_name") or c, intentCategory=by_code[c].get("intent_category"),
             confidence=round(float(p), 4), matchMethod=MatchMethod.LLM, description=by_code[c].get("description"),
@@ -570,6 +583,8 @@ class Orchestrator:
         if result.bestMatch is None or result.bestMatch.intentCode != winner[0]:
             timing["multiReadDeclined"] = 1
             return None
+        # r2 (F2): Java 不合并时回到改动前的澄清按钮 —— 按钮用的就是这份候选 (改动前那次澄清的 topCandidates)
+        result.topCandidates = list(resolved.topCandidates or [])
         result.questionType = QuestionType.OPERATIONAL_COMMAND
         result.isMultiIntent = True
         result.additionalIntents = [IntentMatchInner(

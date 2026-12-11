@@ -916,17 +916,30 @@ class DecisionMatcher:
         """
         from common.llm_metrics import llm_caller_context  # type: ignore
         from common.llm_redactor import utterance_egress  # type: ignore
-        from common.llm_router import aliyun_decision_enabled, call_aliyun_decision_choice  # type: ignore
+        from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
+                                       call_decision_choice, decision_choice_available)
 
-        if len(rows) < 2 or not aliyun_decision_enabled():
+        native = decision_choice_available()
+        if len(rows) < 2 or not (native or aliyun_decision_enabled()):
             return None
         state, choices, sets = build_read_set_prompt(query, role, rows, history)
-        try:
-            with llm_caller_context("ai_decision"), utterance_egress():
-                dist = await call_aliyun_decision_choice(state, choices, name=READ_SET_NAME, timeout=timeout)
-        except Exception as ex:  # noqa: BLE001
-            logger.warning("decision read_set unavailable: %s", str(ex)[:300])
-            return None
+        dist = None
+        # r2 (F5): 与其它决策题同一顺序 —— 原生决策 (Luna) 此刻能用就先问它, 拿不到再问工作空间决策模型
+        if native:
+            try:
+                with llm_caller_context("ai_decision"), utterance_egress():
+                    dist = await call_decision_choice([{"role": "user", "content": state}], choices,
+                                                      name=READ_SET_NAME, timeout=timeout)
+            except Exception as ex:  # noqa: BLE001
+                logger.warning("decision read_set native unavailable: %s", str(ex)[:300])
+                dist = None
+        if dist is None and aliyun_decision_enabled():
+            try:
+                with llm_caller_context("ai_decision"), utterance_egress():
+                    dist = await call_aliyun_decision_choice(state, choices, name=READ_SET_NAME, timeout=timeout)
+            except Exception as ex:  # noqa: BLE001
+                logger.warning("decision read_set unavailable: %s", str(ex)[:300])
+                return None
         if not isinstance(dist, Mapping) or set(dist) != set(sets):
             return None
         return {sets[v]: float(p) for v, p in dist.items()}

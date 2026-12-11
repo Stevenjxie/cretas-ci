@@ -54,7 +54,7 @@ BOTH = f"{REPORT}+{COUNT}"
 
 class Matcher(ScriptedMatcher):
     async def shortlist(self, query, role, visible, history=None):
-        return list(CODES)
+        return [str(r["intent_code"]) for r in visible]
 
 
 def _models(monkeypatch, state, *, intent=PROD_DIST, read_set=None, read_set_raises=None):
@@ -275,3 +275,74 @@ def test_every_decision_reply_exists_in_every_language():
                     "discussOrDo", "purposeUnavailable"}
     for code, profile in PROFILES.items():
         assert set(profile.get("decisionReplies", {})) == keys, code
+
+
+# ── r2 (独立审查 F2-F5) ─────────────────────────────────────────────────────────────────────────────
+THIRD = "PRODUCTION_DAILY_OUTPUT_QUERY"
+ROWS3 = [*ROWS[:2], _row(4, THIRD, "日产量", "每日产出数量"), ROWS[2]]
+DIST3 = {NONE_KEY: 0.40, CLARIFY_KEY: 0.10, REPORT: 0.25, COUNT: 0.15, THIRD: 0.08, WRITE: 0.02}
+ALL3 = f"{REPORT}+{COUNT}+{THIRD}"
+
+
+def test_three_reads_are_handed_over_together(monkeypatch, _isolate):
+    _models(monkeypatch, _isolate, intent=DIST3, read_set={ALL3: 0.8, BOTH: 0.1, READ_SET_NONE: 0.1})
+    res = _do_match(Matcher(act=PROD_ACT, qwen_intent={}), ZH, rows=ROWS3, monkeypatch=monkeypatch)
+    assert res.bestMatch.intentCode == REPORT
+    assert [a.intentCode for a in res.additionalIntents] == [COUNT, THIRD]
+    (call,) = _isolate["read_set_calls"]
+    assert len(call["values"]) == 2 ** 3   # 7 个单项 / 组合 + 都不对
+
+
+def test_configured_max_is_clamped_to_the_java_cap(monkeypatch, _isolate):
+    """F3: AI_DECISION_MULTI_READ_MAX 配到 9 也只列前 3 个只读 (Java MAX_READS=3), 选项不按 2^n 涨。"""
+    extra = [_row(20 + i, f"EXTRA_READ_{i}", f"读{i}", "只读") for i in range(3)]
+    dist = {**DIST3, **{r["intent_code"]: 0.01 for r in extra}}
+    _models(monkeypatch, _isolate, intent=dist, read_set={ALL3: 0.8, READ_SET_NONE: 0.2})
+    res = _do_match(Matcher(act=PROD_ACT, qwen_intent={}), ZH, rows=[*ROWS3, *extra],
+                    cfg=replace(CFG, multi_read_max=9), monkeypatch=monkeypatch)
+    (call,) = _isolate["read_set_calls"]
+    assert len(call["values"]) == 2 ** 3
+    assert len([res.bestMatch, *res.additionalIntents]) == 3
+
+
+def test_multi_result_carries_the_pre_change_clarification_candidates(monkeypatch, _isolate):
+    """F2: Java 不合并时按钮要与改动前一样 —— 多项结果的 topCandidates 就是改动前那次澄清的候选。"""
+    _models(monkeypatch, _isolate, read_set={})
+    before = _do_match(Matcher(act=PROD_ACT, qwen_intent={}), ZH, capable=False, monkeypatch=monkeypatch)
+    _models(monkeypatch, _isolate, read_set={BOTH: 0.86, READ_SET_NONE: 0.14})
+    after = _do_match(Matcher(act=PROD_ACT, qwen_intent={}), ZH, monkeypatch=monkeypatch)
+    assert after.isMultiIntent
+    assert [c.intentCode for c in after.topCandidates] == [c.intentCode for c in before.topCandidates]
+
+
+@pytest.mark.parametrize("patch", ["retired", "collapses"])
+def test_non_canonical_or_retired_codes_are_declined(monkeypatch, _isolate, patch):
+    """F4: 与 bestMatch 同一份规范化; 退役或规范化后重复 ⇒ 不合并, 保留原来的澄清。"""
+    import ai.orchestrator as orch_module
+    if patch == "retired":
+        monkeypatch.setattr(orch_module, "is_retired", lambda c: c == COUNT)
+    else:
+        real = orch_module.canonical_code
+        monkeypatch.setattr(orch_module, "canonical_code", lambda c: REPORT if c == COUNT else real(c))
+    _models(monkeypatch, _isolate, read_set={BOTH: 0.9, READ_SET_NONE: 0.1})
+    res = _do_match(Matcher(act=PROD_ACT, qwen_intent={}), ZH, monkeypatch=monkeypatch)
+    assert not res.isMultiIntent and not res.additionalIntents
+    assert res.bestMatch is None and res.requiresConfirmation
+
+
+def test_read_set_asks_the_native_decision_model_first_when_available(monkeypatch, _isolate):
+    """F5: 与交际目的同一顺序 —— 原生决策能用就先问它, 工作空间决策模型不被调用。"""
+    _models(monkeypatch, _isolate, read_set={READ_SET_NONE: 1.0})
+    native_calls = []
+
+    async def native(messages, choices, *, name="intent", timeout=6.0):
+        assert name == READ_SET_NAME
+        native_calls.append([v for v, _d in choices])
+        return {v: (0.9 if v == BOTH else 0.1 / (len(choices) - 1)) for v, _d in choices}
+    monkeypatch.setattr(llm_router, "decision_choice_available", lambda: True)
+    monkeypatch.setattr(llm_router, "call_decision_choice", native)
+    from ai.matcher.decision import DecisionMatcher
+    rows = ROWS[:2]
+    dist = asyncio.run(DecisionMatcher().read_set(ZH, "factory_super_admin", rows))
+    assert len(native_calls) == 1 and _isolate["read_set_calls"] == []
+    assert max(dist, key=dist.get) == (REPORT, COUNT)
