@@ -107,10 +107,10 @@ const factoryId = computed(() => authStore.factoryId || '');
 type CardKey = 'finance' | 'sales' | 'trend' | 'kpi';
 const CARD_ORDER: CardKey[] = ['finance', 'sales', 'trend', 'kpi'];
 const CARD_TITLES: Record<CardKey, string> = {
-  finance: '往来余额',
-  sales: '销售订单',
-  trend: '近一年生产',
-  kpi: 'KPI',
+  get finance() { return t('common.bizHub.titleFinance'); },
+  get sales() { return t('common.bizHub.titleSales'); },
+  get trend() { return t('common.bizHub.titleTrend'); },
+  get kpi() { return t('common.bizHub.titleKpi'); },
 };
 
 interface CardState { loading: boolean; error: string; block: OverviewBlock | null }
@@ -134,7 +134,7 @@ async function loadCard(key: CardKey, load: () => Promise<OverviewBlock>) {
     card.block = await load();
   } catch (e) {
     card.block = null;
-    card.error = errorText(e, `${CARD_TITLES[key]}加载失败`);
+    card.error = errorText(e, t('common.bizHub.cardLoadFailed', { title: CARD_TITLES[key] }));
   } finally {
     card.loading = false;
   }
@@ -143,7 +143,7 @@ async function loadCard(key: CardKey, load: () => Promise<OverviewBlock>) {
 onMounted(() => {
   const fid = factoryId.value;
   if (!fid) {
-    for (const key of CARD_ORDER) cards[key].error = '当前账号没有所属工厂，请用工厂账号查看';
+    for (const key of CARD_ORDER) cards[key].error = t('common.bizHub.noFactory');
     return;
   }
   void loadCard('finance', async () => factoryFinanceOverview(await getFactoryFinance(fid)));
@@ -160,7 +160,7 @@ const analysisContexts = computed<AnalysisChartContext[]>(() => CARD_ORDER.map((
   return {
     key,
     title: CARD_TITLES[key],
-    dataSummary: block?.summary ?? (cards[key].error || '尚未加载'),
+    dataSummary: block?.summary ?? (cards[key].error || t('common.bizHub.notLoaded')),
     dataScope: block?.dataScope ?? '',
     unavailableMetrics: block?.unavailableMetrics ?? [],
   };
@@ -188,7 +188,7 @@ async function focusChart(key: string) {
              可自定义时间范围的图表相互独立 — 见 <script> 顶部说明) -->
         <div class="bah-topbar">
           <div class="bah-overview-note">
-            以下是本厂业务系统里的数据（往来余额、销售订单、近一年生产、KPI），和下方看板上传的报表互不影响。
+            {{ t('common.bizHub.overviewNote') }}
           </div>
           <el-button
             :type="aiPanelOpen ? 'primary' : 'default'"
@@ -198,7 +198,7 @@ async function focusChart(key: string) {
             data-testid="bah-ai-toggle"
             @click="aiPanelOpen = !aiPanelOpen"
           >
-            AI 分析
+            {{ t('common.bizHub.aiAnalysis') }}
           </el-button>
         </div>
         <div class="bah-overview-grid">
@@ -226,26 +226,26 @@ async function focusChart(key: string) {
         </div>
 
         <el-tabs data-tour="business.tabs" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-          <el-tab-pane label="财务" name="finance" lazy>
+          <el-tab-pane :label="t('common.bizHub.tabFinance')" name="finance" lazy>
             <FinancialDashboardPBI />
           </el-tab-pane>
-          <el-tab-pane label="销售" name="sales" lazy>
+          <el-tab-pane :label="t('common.bizHub.tabSales')" name="sales" lazy>
             <SalesAnalysis />
           </el-tab-pane>
           <el-tab-pane name="trend" lazy>
-            <template #label><span data-tour="business.trend">趋势</span></template>
+            <template #label><span data-tour="business.trend">{{ t('common.bizHub.tabTrend') }}</span></template>
             <TrendsView />
           </el-tab-pane>
           <el-tab-pane name="kpi" lazy>
             <template #label><span data-tour="business.kpi">{{ t('common.smartBiNav.kpiBoard') }}</span></template>
             <el-tabs v-model="kpiSubTab" type="card" class="kpi-sub-tabs" @tab-change="syncKpiSubQuery">
-              <el-tab-pane label="KPI看板" name="kpi" lazy>
+              <el-tab-pane :label="t('common.smartBiNav.kpiBoard')" name="kpi" lazy>
                 <FactoryKpiPanel :key="authStore.factoryId" v-model:period="productionPeriod" />
               </el-tab-pane>
-              <el-tab-pane label="指标中心" name="indicator" lazy>
+              <el-tab-pane :label="t('common.bizHub.tabIndicator')" name="indicator" lazy>
                 <IndicatorCenterDashboard />
               </el-tab-pane>
-              <el-tab-pane label="工厂图表" name="factory" lazy>
+              <el-tab-pane :label="t('common.bizHub.tabFactoryCharts')" name="factory" lazy>
                 <FactoryChartRecommendations v-model:period="productionPeriod" />
               </el-tab-pane>
             </el-tabs>
@@ -272,7 +272,7 @@ async function focusChart(key: string) {
         class="bah-ai-close"
         :icon="Close"
         link
-        aria-label="关闭 AI 分析"
+        :aria-label="t('common.bizHub.closeAi')"
         data-testid="bah-ai-close"
         @click="aiPanelOpen = false"
       />
@@ -280,7 +280,7 @@ async function focusChart(key: string) {
         ref="analysisChatPanelRef"
         :factory-id="factoryId"
         :contexts="analysisContexts"
-        page-title="经营分析"
+        :page-title="t('common.bizHub.pageTitle')"
       />
     </el-drawer>
   </div>

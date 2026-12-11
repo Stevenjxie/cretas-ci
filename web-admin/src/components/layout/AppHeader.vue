@@ -8,6 +8,7 @@ import LanguageSelect from './LanguageSelect.vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAppStore } from '@/store/modules/app';
 import { useAuthStore } from '@/store/modules/auth';
+import { roleDisplayName } from '@/utils/roleDisplay';
 import { usePlatformFactoryContextStore } from '@/store/modules/platformFactoryContext';
 import { useNavigationVisibilityStore } from '@/store/modules/navigationVisibility';
 import { factoryMenuForType, groupedMenuConfig, menuTrail, projectSmartBiMenu } from './menuConfig';
@@ -98,7 +99,7 @@ const breadcrumbs = computed(() => {
 // 用户信息
 const userInfo = computed(() => ({
   name: authStore.user?.fullName || authStore.user?.username || t('common.header.user'),
-  role: authStore.roleMetadata?.displayName || t('common.header.role'),
+  role: roleDisplayName(authStore.currentRole, authStore.roleMetadata?.displayName) || t('common.header.role'),
   factoryId: authStore.factoryId
 }));
 const showF006Demo = computed(() => canStartDemo(authStore.factoryId, authStore.user?.id, authStore.currentRole));
