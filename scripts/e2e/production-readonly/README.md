@@ -169,7 +169,13 @@ node --env-file=.env.test scripts/e2e/production-readonly/cli-runner.mjs --heade
 图表按含可见 canvas 的容器计数。空态、旧版口径限制或只有 KPI 而无图时，保留页面证据并返回 `UNVERIFIED`。
 这三个场景只为同源网关的 `POST /smartbi-api/api/smartbi/chart-insight`（Python 路由 `/api/smartbi/chart-insight`）增加放行。请求体 `factory_id` 必须与实时登录响应一致，且拒绝 LSMDEMO。此请求允许写入本厂派生洞察缓存或语料，并可消耗本厂 LLM 额度。
 通过须有实时登录响应证明租户，并满足 `actualBusinessWrites == 0` 且无被阻断的写入尝试。
-工厂问数只允许 `F006` 和 `LIUSHANMEN`。
+工厂问数只允许 `F006`、`LIUSHANMEN` 和 `FOOD_0000_001`（味美）。
+
+CLI 按 `E2E_FACTORY_ID` 取各厂自己的登录变量：`LIUSHANMEN` 用 `TEST_LIUSHANMEN_ADMIN_USER` / `TEST_LIUSHANMEN_ADMIN_PASS`，
+`FOOD_0000_001` 用 `TEST_WEIMEI_ADMIN_USER` / `TEST_WEIMEI_ADMIN_PASS`，其余用 `E2E_USERNAME` / `E2E_PASSWORD`。
+专用变量缺失时直接报错，不回退到通用的 F006 账号。实时登录响应仍须证明租户与账号一致。
+味美题面在 `docs/smartbi/weimei/readonly-questions.json`，走同一个 `factory-analysis-question-set-readonly` 场景（业务数据页）。
+「全部数据（按问题自动选表）」的上传表问数使用另一条流式接口，本入口未放行，仍会被记为拦截。
 
 #### 逐题验证工厂问数
 

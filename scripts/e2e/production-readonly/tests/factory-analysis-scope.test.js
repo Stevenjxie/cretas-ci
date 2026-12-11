@@ -19,9 +19,9 @@ const request = factory => ({
   failure: () => ({ errorText: 'net::ERR_INTERNET_DISCONNECTED' }),
 });
 
-test('factory analysis allows F006 and LIUSHANMEN and refuses demo, unknown and missing tenants', async () => {
-  assert.deepEqual(FACTORY_ANALYSIS_FACTORY_IDS, ['F006', 'LIUSHANMEN']);
-  for (const factoryId of ['F006', 'LIUSHANMEN']) {
+test('factory analysis allows F006, LIUSHANMEN and FOOD_0000_001 and refuses demo, unknown and missing tenants', async () => {
+  assert.deepEqual(FACTORY_ANALYSIS_FACTORY_IDS, ['F006', 'LIUSHANMEN', 'FOOD_0000_001']);
+  for (const factoryId of ['F006', 'LIUSHANMEN', 'FOOD_0000_001']) {
     assert.doesNotThrow(() => scenario.validateFactory(factoryId));
     const response = { request: () => request(factoryId), url: () => analysisUrl(factoryId) };
     assert.equal(scenario.isAnalysisResponse(response, factoryId), true);
@@ -30,13 +30,20 @@ test('factory analysis allows F006 and LIUSHANMEN and refuses demo, unknown and 
     assert.equal(scenario.summaryFromResponse(200, { data: { factoryId: 'LSMDEMO' } }, {}, factoryId).factoryScope, false);
     assert.equal(classifyMutation('POST', analysisUrl(factoryId), undefined, { contextId: 'ctx-fixture', question: '再看质量' }).kind, 'readonly-post');
   }
-  for (const factoryId of ['LSMDEMO', 'UNKNOWN', undefined]) {
+  for (const factoryId of ['LSMDEMO', 'UNKNOWN', 'FOOD_0000_0011', 'XFOOD_0000_001', 'food_0000_001', undefined]) {
     assert.throws(() => assertFactoryAnalysisFactory(factoryId), /not allowed/);
     await assert.rejects(scenario.run({ expectedFactoryId: factoryId }), /not allowed/);
     assert.equal(scenario.isAnalysisResponse({ request: () => request(factoryId), url: () => analysisUrl(factoryId) }), false);
     assert.equal(classifyMutation('POST', analysisUrl(factoryId), undefined, { contextId: 'ctx-fixture', question: '再看质量' }).kind, 'business-mutation');
   }
   await assert.rejects(scenario.run({ expectedFactoryId: 'LIUSHANMEN', loginEvidence: { factoryId: 'F006' } }), /matching authenticated factory/);
+  // An admitted tenant still needs its own live login: neither direction may borrow the other's session.
+  await assert.rejects(scenario.run({ expectedFactoryId: 'FOOD_0000_001', loginEvidence: { factoryId: 'F006' } }), /matching authenticated factory/);
+  await assert.rejects(scenario.run({ expectedFactoryId: 'F006', loginEvidence: { factoryId: 'FOOD_0000_001' } }), /matching authenticated factory/);
+  const weimei = { request: () => request('FOOD_0000_001'), url: () => analysisUrl('FOOD_0000_001') };
+  assert.equal(scenario.isAnalysisResponse(weimei, 'F006'), false);
+  assert.equal(scenario.isAnalysisResponse(weimei, 'LIUSHANMEN'), false);
+  assert.equal(scenario.summaryFromResponse(200, { data: { factoryId: 'F006' } }, {}, 'FOOD_0000_001').factoryScope, false);
 });
 
 test('console and network recorders accept the verified LIUSHANMEN offline request and retain demo failures', () => {
@@ -80,6 +87,8 @@ test('parallel recorder counts allowed analysis intervals only for the reported 
   assert.equal((await record('LIUSHANMEN', 'LIUSHANMEN')).concurrentRequestsObserved, true);
   assert.equal((await record('F006', 'LIUSHANMEN')).concurrentRequestsObserved, false);
   assert.equal((await record('LSMDEMO', 'LSMDEMO')).concurrentRequestsObserved, false);
+  assert.equal((await record('FOOD_0000_001', 'FOOD_0000_001')).concurrentRequestsObserved, true);
+  assert.equal((await record('F006', 'FOOD_0000_001')).concurrentRequestsObserved, false);
 });
 
 test('analysis scenario and all three recorders use the shared factory-scope module', () => {
