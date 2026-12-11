@@ -17,11 +17,45 @@ from typing import Optional, List
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from .knowledge import _write_owner
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+class FoodKBPolicyRejection(HTTPException):
+    """A deliberate refusal of a feedback write, as opposed to an outage.
+
+    The Java client keeps these out of the Python circuit breaker, so the wire
+    shape is a contract: ``detail.reason`` must survive every app the router is
+    mounted in. main.py flattens a plain HTTPException into the unified
+    envelope and drops ``detail``; ``food_kb_policy_rejection_handler`` is
+    registered there for this class so the reason still reaches the caller.
+    """
+
+    MESSAGES = {
+        'FOOD_KB_WRITES_PAUSED': '知识库写入已暂停',
+        'FOOD_KB_IDENTITY_DENIED': '当前身份不能写入知识库反馈',
+    }
+
+    def __init__(self, status_code: int, reason: str):
+        if (status_code, reason) not in ((503, 'FOOD_KB_WRITES_PAUSED'), (403, 'FOOD_KB_IDENTITY_DENIED')):
+            raise ValueError('unsupported Food KB policy rejection')
+        super().__init__(status_code=status_code, detail={'reason': reason})
+        self.reason = reason
+
+
+async def food_kb_policy_rejection_handler(request: Request, exc: FoodKBPolicyRejection) -> JSONResponse:
+    """Unified error envelope plus the machine-readable ``detail.reason``."""
+    return JSONResponse(status_code=exc.status_code, content={
+        'success': False,
+        'data': None,
+        'message': FoodKBPolicyRejection.MESSAGES[exc.reason],
+        'code': exc.reason,
+        'detail': {'reason': exc.reason},
+    })
 
 
 def _feedback_owner(request: Request) -> str:
@@ -30,10 +64,10 @@ def _feedback_owner(request: Request) -> str:
     except HTTPException as exc:
         if exc.status_code in (403, 503):
             reason = 'FOOD_KB_WRITES_PAUSED' if exc.status_code == 503 else 'FOOD_KB_IDENTITY_DENIED'
-            raise HTTPException(status_code=exc.status_code, detail={'reason': reason}) from exc
+            raise FoodKBPolicyRejection(exc.status_code, reason) from exc
         raise
     if owner is None:
-        raise HTTPException(status_code=403, detail={'reason': 'FOOD_KB_IDENTITY_DENIED'})
+        raise FoodKBPolicyRejection(403, 'FOOD_KB_IDENTITY_DENIED')
     return owner
 
 

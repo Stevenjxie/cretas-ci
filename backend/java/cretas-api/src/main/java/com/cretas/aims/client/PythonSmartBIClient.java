@@ -1087,8 +1087,9 @@ public class PythonSmartBIClient {
         try (Response response = httpClient.newCall(request).execute()) {
             AiLevelRequest.publishResponseTicket(response.header("X-AI-Turn-Id"));
             if (!response.isSuccessful()) {
-                if (isFoodKBPolicyRejection(request, response)) {
-                    throw new FoodKBPolicyException(response.code(), objectMapper.readTree(response.peekBody(8192).string()).path("detail").path("reason").asText());
+                String policyReason = foodKBPolicyReason(request, response);
+                if (policyReason != null) {
+                    throw new FoodKBPolicyException(response.code(), policyReason);
                 }
                 inspectErrorBodyBounded(response.body());
                 throw sanitizedUpstreamFailure(response.code());
@@ -1120,16 +1121,55 @@ public class PythonSmartBIClient {
         }
     }
 
-    private boolean isFoodKBPolicyRejection(Request request, Response response) {
-        if (!"POST".equals(request.method()) ||
-                !(request.url().toString().equals(config.getFoodKbFeedbackSubmitUrl()) ||
-                  request.url().toString().equals(config.getFoodKbFeedbackLogQueryUrl()))) return false;
+    private static final int FOOD_KB_POLICY_MAX_BYTES = 8192;
+    private static final Set<String> FOOD_KB_POLICY_ENVELOPE_FIELDS = Set.of("success", "data", "message", "code", "detail");
+    /** Own strict reader: duplicate keys and anything after the document are malformed, not policy. */
+    private static final ObjectMapper FOOD_KB_POLICY_JSON = new ObjectMapper()
+            .configure(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION, true)
+            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS, true);
+
+    /**
+     * The policy reason of a deliberate Food KB feedback refusal, or null for anything else.
+     *
+     * <p>Only a complete response that matches the whole contract is kept out of the circuit breaker:
+     * feedback POST, 403 or 503, {@code application/json}, a bounded and well-formed document,
+     * {@code detail} = {@code {"reason": <the reason for that status>}} and, around it, at most the unified
+     * error envelope ({@code success:false}, {@code data:null}, textual {@code message}/{@code code}).
+     * Python emits exactly this from {@code food_kb_policy_rejection_handler}. A response that merely
+     * contains the reason text (wrong media type, extra or duplicated fields, trailing bytes, wrong
+     * status/reason pair, oversized) is an upstream failure and is counted as one.
+     */
+    private String foodKBPolicyReason(Request request, Response response) {
+        if (!"POST".equals(request.method())) return null;
+        String url = request.url().toString();
+        if (!(url.equals(config.getFoodKbFeedbackSubmitUrl()) || url.equals(config.getFoodKbFeedbackLogQueryUrl()))) return null;
+        String expectedReason = response.code() == 403 ? "FOOD_KB_IDENTITY_DENIED"
+                : response.code() == 503 ? "FOOD_KB_WRITES_PAUSED" : null;
+        ResponseBody body = response.body();
+        if (expectedReason == null || body == null) return null;
+        MediaType contentType = body.contentType();
+        if (contentType == null || !"application".equalsIgnoreCase(contentType.type())
+                || !"json".equalsIgnoreCase(contentType.subtype())) return null;
         try {
-            String reason = objectMapper.readTree(response.peekBody(8192).string()).path("detail").path("reason").asText();
-            return (response.code() == 403 && "FOOD_KB_IDENTITY_DENIED".equals(reason)) ||
-                   (response.code() == 503 && "FOOD_KB_WRITES_PAUSED".equals(reason));
+            byte[] bytes = response.peekBody(FOOD_KB_POLICY_MAX_BYTES + 1L).bytes();
+            if (bytes.length == 0 || bytes.length > FOOD_KB_POLICY_MAX_BYTES) return null;
+            JsonNode root = FOOD_KB_POLICY_JSON.readTree(bytes);
+            if (root == null || !root.isObject()) return null;
+            java.util.Iterator<String> names = root.fieldNames();
+            while (names.hasNext()) {
+                if (!FOOD_KB_POLICY_ENVELOPE_FIELDS.contains(names.next())) return null;
+            }
+            if (root.has("success") && !(root.get("success").isBoolean() && !root.get("success").booleanValue())) return null;
+            if (root.has("data") && !root.get("data").isNull()) return null;
+            if (root.has("message") && !root.get("message").isTextual()) return null;
+            if (root.has("code") && !root.get("code").isTextual()) return null;
+            JsonNode detail = root.get("detail");
+            if (detail == null || !detail.isObject() || detail.size() != 1) return null;
+            JsonNode reason = detail.get("reason");
+            if (reason == null || !reason.isTextual() || !expectedReason.equals(reason.textValue())) return null;
+            return expectedReason;
         } catch (IOException | RuntimeException e) {
-            return false;
+            return null;
         }
     }
 
