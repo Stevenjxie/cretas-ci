@@ -119,7 +119,11 @@ def sales_product_month(frame: pd.DataFrame, request: Any, source: str, can_pric
                 continue
             candidate.setdefault('engine', {})['sourceQuantityUnit'] = unit
             candidates.append(_analysis_metadata(candidate))
-    if not can_price or '订单行小计' not in frame or frame.empty:
+    if not can_price:
+        # The amount chart is withheld by the price permission, not because it cannot be drawn.
+        gaps.append({**gap(SALES_AMOUNT, amount_title, '当前身份没有金额查看权限，未生成金额图表'), 'permission': 'amount'})
+        return candidates, gaps
+    if '订单行小计' not in frame or frame.empty:
         return candidates, gaps
     priced = _attributed(frame, request)
     values = frame['订单行小计'].map(number)

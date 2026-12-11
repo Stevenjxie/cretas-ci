@@ -238,3 +238,53 @@ async def test_day_window_with_only_unreconciled_orders_shows_no_whole_month_qua
     shown = json.dumps([result['recommendations'], result['facts']], ensure_ascii=False)
     assert '酱牛肉' not in shown and '100' not in shown
     assert [series_of(chart) for chart in result['recommendations']] == [(['2026-11'], {'卤鸡爪': [6]})]
+
+
+# XDIM-R5-1212: 「各产品/每个产品」 is the grouping axis, never a product name.
+@pytest.mark.parametrize('question', ['2026年各产品每月销量趋势', '2026年每个产品每月销量趋势'])
+async def test_full_year_each_product_monthly_quantity_is_grouping_not_a_product_name(sales_lines, monkeypatch, question):
+    planner(monkeypatch, QUANTITY)
+    result = await ask(question)
+    assert result['status'] == 'answered', result['answer']
+    assert '不在当前工厂授权数据目录' not in json.dumps(result, ensure_ascii=False)
+    quantity_charts(result)
+
+
+async def test_full_year_each_product_monthly_amount_picks_the_amount_trend(sales_lines, monkeypatch):
+    planner(monkeypatch, AMOUNT)
+    result = await ask('2026年各产品每月销售金额趋势')
+    assert result['status'] == 'answered', result['answer']
+    (chart,) = result['recommendations']
+    assert chart['analysis']['familyId'].endswith(AMOUNT)
+
+
+async def test_full_year_amount_for_viewer_states_permission_not_missing_product(sales_lines, monkeypatch):
+    planner(monkeypatch, AMOUNT)
+    result = await ask('2026年各产品每月销售金额趋势', role='viewer')
+    assert result['status'] == 'unavailable' and not result['recommendations']
+    assert '不在当前工厂授权数据目录' not in json.dumps(result, ensure_ascii=False)
+    assert '权限' in result['answer'], result['answer']
+
+
+async def test_unsupported_metric_names_the_permission_only_when_amount_charts_were_withheld(sales_lines, monkeypatch):
+    # Planner refuses; the viewer still has withheld amount charts, so only the data-based gap decides the wording.
+    planner(monkeypatch, 'no-such-family')
+    result = await ask('2026年各产品每月销量趋势', role='viewer')
+    assert result['status'] == 'unavailable' and '权限' in result['answer']
+    # A priced role has nothing withheld, so the same refusal keeps the generic wording.
+    result = await ask('2026年各产品每月销量趋势')
+    assert result['status'] == 'unavailable' and '权限' not in result['answer'], result['answer']
+
+
+async def test_unknown_named_product_still_gets_the_honest_not_in_catalogue(sales_lines, monkeypatch):
+    planner(monkeypatch, QUANTITY)
+    result = await ask('2026年产品蓝莓果酱每月销量趋势')
+    assert result['status'] == 'clarification' and '不在当前工厂授权数据目录' in result['answer']
+
+
+async def test_existing_named_product_still_narrows_to_that_product(sales_lines, monkeypatch):
+    planner(monkeypatch, QUANTITY)
+    result = await ask('2026年酱牛肉每月销量趋势')
+    # The cross-product trend is built only without a subject, so a narrowed question is unavailable, not a clarification.
+    assert result['status'] != 'clarification', result['answer']
+    assert result['analysisSubject'] is not None

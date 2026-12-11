@@ -812,8 +812,13 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
             return bound
     subjects = list(recommendation_data.get('subjects') or [])
     configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
+    from smartbi.services.factory_charts import cross_dimension
+    by_product_charts = any(
+        str((item.get('analysis') or {}).get('familyId') or '').endswith((cross_dimension.SALES_QUANTITY, cross_dimension.SALES_AMOUNT))
+        for item in recommendation_data.get('recommendations') or [])
     resolved_subject, subject_error = conversation.resolve_subject(
-        request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake)
+        request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake,
+        grouping_ok=by_product_charts)
     # Natural-language scope applies on the first turn as well as follow-ups.
     # Resolve it against the fresh authorized catalogue before returning or
     # invoking the planner; otherwise "去年/上个月" silently stayed current/all.
@@ -1446,6 +1451,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             planner_mode = {**planner_mode, 'unsupported': unsupported}
     if unsupported:
         answer = conversation.unsupported_scope_message(unsupported, locale, planner_mode.get('unsupportedFilter', ''))
+        # Data-based: the catalogue build recorded amount charts withheld by the price permission.
+        if unsupported == 'metric' and any(
+                gap.get('permission') == 'amount' for gap in recommendation_data.get('unavailable') or []):
+            answer = conversation.amount_permission_message(locale)
         conversation.touch_context(context, request.question, [], scope=effective_scope)
         return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
                                   question=request.question, status='unavailable', answer=answer,
