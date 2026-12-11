@@ -11,7 +11,7 @@ describe('embedded role workdesks', () => {
     ['finance', '财务数字专员工作台', 'accountant', '/finance/ar-ap'],
     ['quality-manager', '质量追溯数字专员工作台', 'inspector', '/quality/recalls'],
     ['production', '生产数字专员工作台', 'planner', '/production/batches'],
-    ['quality-chief', '质检数字专员工作台', 'inspector', '/quality/inspections'],
+    ['quality-chief', '质检数字专员工作台', 'inspector', '/quality/inspections?view=records'],
     ['ai-value', 'AI价值数字专员工作台', 'clerk', '/dashboard'],
     ['logistics', '排线数字专员工作台', 'planner', '/scheduling/logistics/records'],
   ] as const)('renders %s using the updated Nuxt UI employee frame and a real business route', async (role, title, avatar, path) => {
@@ -25,7 +25,7 @@ describe('embedded role workdesks', () => {
     expect(wrapper.text()).toContain('WHOLESALE_TEST');
     await wrapper.get('nav a').trigger('click');
     await router.isReady();
-    expect(router.resolve(wrapper.get('nav a').attributes('href')).path).toBe(path);
+    expect(router.resolve(wrapper.get('nav a').attributes('href')).path).toBe(router.resolve(path).path);
     expect(wrapper.findAll('nav a').every((link) => link.attributes('href').startsWith(path))).toBe(true);
     await wrapper.setProps({ busy: true });
     expect(wrapper.get('[role="status"]').text()).toContain('正在核对');

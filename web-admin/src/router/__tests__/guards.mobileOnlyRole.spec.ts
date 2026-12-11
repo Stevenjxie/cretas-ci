@@ -120,7 +120,7 @@ describe('网页后台准入按权限判, 不按岗位名', () => {
   }
 
   it('阳性: 质检员能进网页「质量管理」页 (验收实测被挡的那条)', async () => {
-    const { path } = await land('quality_inspector', { ...ALL_DASH, quality: 'w' }, '/quality/inspections');
+    const { path } = await land('quality_inspector', { ...ALL_DASH, quality: 'w' }, '/quality/inspections?view=records');
     expect(path).toBe('/quality/inspections');
   });
 

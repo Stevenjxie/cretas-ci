@@ -453,7 +453,7 @@ function openBatchEvidence() {
 function openBatchQuality() {
   const p = trace.value?.production;
   if (p?.batchId == null) return;
-  void router.push({ path: '/quality/inspections', query: { batchId: String(p.batchId), batchNumber: p.batchNumber } });
+  void router.push({ path: '/quality/inspections', query: { view: 'records', batchId: String(p.batchId), batchNumber: p.batchNumber } });
 }
 function openBatchRecall() {
   const p = trace.value?.production;

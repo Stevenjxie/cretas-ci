@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import ClayIllustration from '@/components/common/ClayIllustration.vue';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
 /**
  * SmartBI 查询模板管理
  * 支持查询模板的增删改查，帮助用户快速复用常用的分析查询
@@ -9,9 +12,10 @@ import ClayIllustration from '@/components/common/ClayIllustration.vue';
  * - 1B: One-Click Execute with Inline Results (chatAnalysis integration)
  * - 1C: Parameterized Variable Form (dynamic el-dialog with type-mapped fields)
  */
-import { ref, reactive, computed, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
+import { isSmartBiTrial } from '@/router/smartBiNavigation';
 import { get, post, put, del } from '@/api/request';
 import { chatAnalysis } from '@/api/smartbi';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -33,8 +37,11 @@ import {
 } from '@element-plus/icons-vue';
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
+const trial = computed(() => isSmartBiTrial(factoryId.value, authStore.user?.username));
+const customReports = computed(() => route.query.view === 'custom-reports');
 
 // ==================== 类型定义 ====================
 
@@ -71,6 +78,7 @@ interface ExecutionResult {
 const loading = ref(false);
 const templates = ref<QueryTemplate[]>([]);
 const selectedCategory = ref<string>('');
+watch(customReports, active => { selectedCategory.value = active ? '自定义' : ''; }, { immediate: true });
 const searchKeyword = ref('');
 
 // 对话框状态
@@ -535,11 +543,11 @@ function formatDate(dateStr?: string): string {
         </el-breadcrumb>
         <h1>
           <el-icon><Tickets /></el-icon>
-          查询模板管理
+          {{ customReports ? t('common.smartBiNav.customReports') : '查询模板管理' }}
         </h1>
       </div>
       <div class="header-right">
-        <el-button type="primary" :icon="Plus" @click="handleCreate">新增模板</el-button>
+        <el-button v-if="!trial" type="primary" :icon="Plus" @click="handleCreate">新增模板</el-button>
       </div>
     </div>
 
@@ -635,7 +643,7 @@ function formatDate(dateStr?: string): string {
 
                 <div class="card-actions">
                   <el-button
-                    v-if="tpl.category === '自定义'"
+                    v-if="!trial && tpl.category === '自定义'"
                     type="primary"
                     text
                     :icon="Edit"
@@ -644,7 +652,7 @@ function formatDate(dateStr?: string): string {
                     编辑
                   </el-button>
                   <el-button
-                    v-if="tpl.category === '自定义'"
+                    v-if="!trial && tpl.category === '自定义'"
                     type="danger"
                     text
                     :icon="Delete"

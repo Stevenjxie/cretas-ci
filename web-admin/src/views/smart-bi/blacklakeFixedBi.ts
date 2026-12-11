@@ -20,6 +20,7 @@ interface Module {
 }
 
 export const BLACKLAKE_MODULES = {
+  summary: { titleKey: 'common.blacklakeFixed.module.overview', metrics: ['finished', 'products', 'cost', 'quality', 'materials'] },
   dashboard: { titleKey: 'common.blacklakeFixed.module.dashboard', metrics: ['finished', 'products', 'cost', 'quality'] },
   overview: { titleKey: 'common.blacklakeFixed.module.overview', metrics: ['finished', 'quality', 'cost', 'materials'] },
   report: { titleKey: 'common.blacklakeFixed.module.report', metrics: ['finished', 'products', 'quality', 'cost', 'materials'] },

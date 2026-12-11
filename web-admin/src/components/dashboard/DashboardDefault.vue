@@ -31,7 +31,7 @@ const moduleConfig = [
   { key: 'dashboard', title: '首页', icon: House, route: '/dashboard', color: CS_TOKENS.primary },
   { key: 'production', title: '生产管理', icon: TrendCharts, route: '/production/batches', color: '#67c23a' },
   { key: 'warehouse', title: '仓储管理', icon: Box, route: '/warehouse/materials', color: '#e6a23c' },
-  { key: 'quality', title: '质量管理', icon: Checked, route: '/quality/inspections', color: '#f56c6c' },
+  { key: 'quality', title: '质量管理', icon: Checked, route: '/quality/inspections?view=records', color: '#f56c6c' },
   { key: 'procurement', title: '采购管理', icon: ShoppingCart, route: '/procurement/suppliers', color: '#909399' },
   { key: 'sales', title: '销售管理', icon: Goods, route: '/sales/customers', color: '#b88230' },
   { key: 'hr', title: '人事管理', icon: User, route: '/hr/employees', color: '#7b5ba6' },

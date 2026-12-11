@@ -20,7 +20,8 @@ import {
   TrendCharts, Sell, Upload, ChatDotRound, Aim, Odometer, Tickets,
   Histogram, StarFilled
 } from '@element-plus/icons-vue';
-import { factoryMenuForType, wholesaleWorkdeskTitles, platformMenuConfig, financeManagerMenu, MENU_SECTION_TITLES, type MenuItem, type MenuSection } from './menuConfig';
+import { factoryMenuForType, wholesaleWorkdeskTitles, platformMenuConfig, financeManagerMenu, projectSmartBiMenu, MENU_SECTION_TITLES, type MenuItem, type MenuSection } from './menuConfig';
+import { isSmartBiTrial, smartBiPaths } from '@/router/smartBiNavigation';
 import { resolveWorkspaceFactoryType, resolveWorkspaceFactoryTypeFromUser } from '@/config/workspaces';
 import SidebarMenuNode from './SidebarMenuNode.vue';
 import MenuSearch from './MenuSearch.vue';
@@ -330,14 +331,17 @@ function filterMenuItem(item: MenuItem): MenuItem | null {
 
 // 过滤有权限的菜单。财务主管虽使用简化菜单，也必须经过同一套业态、模块和角色过滤；
 // 否则 hideForFactoryTypes 只写在配置里却从未执行，会产生「菜单可见、点击 403」。
+const smartBiTrial = computed(() => !authStore.isPlatform && isSmartBiTrial(authStore.factoryId, authStore.user?.username));
 const filteredMenu = computed(() => {
   const sourceMenu = authStore.isPlatform && !factoryView.isViewingFactory
     ? platformMenuConfig
     : roleCode.value === 'finance_manager' ? financeManagerMenu : factoryMenuForType(effectiveFactoryType.value, menuProfile.value);
   const demoMenu = factoryView.isViewingFactory ? [] : getF006DemoMenu(effectiveFactoryId.value, authStore.user?.id, roleCode.value);
-  return [...demoMenu, ...sourceMenu]
+  const visible = [...demoMenu, ...sourceMenu]
     .map(item => filterMenuItem(item))
     .filter((item): item is MenuItem => item !== null);
+  return authStore.isPlatform && !factoryView.isViewingFactory
+    ? visible : projectSmartBiMenu(visible, smartBiTrial.value, !factoryAnalyticsTurnedOff.value);
 });
 
 function collectVisiblePaths(items: readonly MenuItem[]): string[] {
@@ -499,7 +503,8 @@ onBeforeUnmount(() => {
 });
 
 // 当前激活的菜单
-const activeMenu = computed(() => route.path);
+const activeMenu = computed(() => route.path === '/quality/inspections'
+  ? '/quality/inspections?view=records' : route.path);
 
 function findOpenParents(path: string, items: MenuItem[], parents: string[] = []): string[] | null {
   for (const item of items) {
@@ -549,12 +554,12 @@ const defaultOpeneds = computed(() => {
     // 全铺开：所有层级的分组都列进去（「概览 › 工作台」这种嵌套的也开）。
     return allGroupPaths(filteredMenu.value);
   }
-  return findOpenParents(route.path, filteredMenu.value) ?? [];
+  return findOpenParents(activeMenu.value, filteredMenu.value) ?? [];
 });
 
 function handleSelect(index: string) {
   const path = index.startsWith(PINNED_INDEX_PREFIX) ? index.slice(PINNED_INDEX_PREFIX.length) : index;
-  const target = router.resolve(path);
+  const target = router.resolve(path === smartBiPaths.ask ? { path, query: { tab: 'query' } } : path);
   void router.push(workspace.menuRoute({
     path: target.path,
     fullPath: target.fullPath,
@@ -623,7 +628,7 @@ function handleSelect(index: string) {
         active-text-color="var(--cs-primary)"
         @select="handleSelect"
       >
-        <template v-if="pinnedItems.length">
+        <template v-if="!smartBiTrial && pinnedItems.length">
           <div
             class="menu-section-title"
             :class="{ 'is-collapsed': isCollapsedSidebar }"

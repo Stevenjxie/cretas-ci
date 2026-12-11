@@ -1,4 +1,9 @@
 {
+  "nav.menu.smartbi_overview": "总览",
+  "nav.menu.smartbi_production_cost": "生产与成本",
+  "nav.menu.smartbi_inventory_material": "进销存与物料",
+  "nav.menu.smartbi_ask": "数据问答",
+  "nav.menu.smartbi_file_import": "文件导入",
   "nav.menu.cost_by_product": "按产品成本",
   "nav.tabs.open": "已打开任务",
   "nav.tabs.reference": "{title} · 可拖到右侧作为只读参考",

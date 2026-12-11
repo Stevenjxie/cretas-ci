@@ -16,7 +16,7 @@ const props = withDefaults(defineProps<{
 }>(), { enabled: false, paths: () => [], wholesaleMode: false, showAside: true });
 
 const employee = computed(() => digitalSpecialistRoles[props.role]);
-const links = computed(() => employee.value.links.filter(([, to]) => props.paths.includes(to.split('?')[0])
+const links = computed(() => employee.value.links.filter(([, to]) => (props.paths.includes(to) || props.paths.includes(to.split('?')[0]))
   && (!to.includes('assistant=order-entry') || props.canWrite)));
 const state = computed(() => props.busy ? 'working' : props.error ? 'alert' : 'idle');
 const stateLabel = computed(() => props.busy ? '正在核对' : props.error ? '需要核实' : '等待交办');

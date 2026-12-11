@@ -1,4 +1,9 @@
 {
+  "nav.menu.smartbi_overview": "Panoramica",
+  "nav.menu.smartbi_production_cost": "Produzione e costi",
+  "nav.menu.smartbi_inventory_material": "Magazzino e materiali",
+  "nav.menu.smartbi_ask": "Domande sui dati",
+  "nav.menu.smartbi_file_import": "Importazione file",
   "nav.menu.cost_by_product": "Costi per prodotto",
   "nav.tabs.open": "Attività aperte",
   "nav.tabs.reference": "{title} · Trascina a destra per una vista in sola lettura",
