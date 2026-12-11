@@ -682,24 +682,28 @@ public class PythonSmartBIClient {
             builder.header("X-SmartBI-Progressive-Charts", "1");
         }
 
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new IOException("Python SmartBI general analysis stream is unavailable");
         }
         try {
             executeGeneralAnalysisStream(builder.build(), consumer);
-            circuitBreaker.recordSuccess();
+            circuitBreaker.recordSuccess(permit);
         } catch (GeneralAnalysisConsumerException disconnectedConsumer) {
             // The Python transport may be healthy while the browser/client has
             // disconnected from Java's SseEmitter. Do not poison the Python
             // service circuit breaker with a downstream delivery failure. A
             // successful Python event also resolves the probe acquired by
-            // isCallPermitted(), which is essential in HALF_OPEN.
-            circuitBreaker.recordSuccess();
+            // acquireCallPermit(), which is essential in HALF_OPEN.
+            circuitBreaker.recordSuccess(permit);
             throw new IOException("General analysis stream delivery was interrupted");
         } catch (IOException | RuntimeException failure) {
-            circuitBreaker.recordFailure();
+            circuitBreaker.recordFailure(permit);
             serviceAvailable.set(false);
             throw new IOException("Python SmartBI general analysis stream is unavailable");
+        } finally {
+            // B674: any exit not settled above (an Error) frees the probe slot.
+            circuitBreaker.releaseNeutral(permit);
         }
     }
 
@@ -988,38 +992,44 @@ public class PythonSmartBIClient {
                     circuitBreaker.getRemainingOpenTimeMs());
         }
 
-        int retries = 0;
-        int maxRetries = isSafelyRetryable(request) ? config.getMaxRetries() : 0;
-        IOException lastException = null;
+        try {
+            int retries = 0;
+            int maxRetries = isSafelyRetryable(request) ? config.getMaxRetries() : 0;
+            IOException lastException = null;
 
-        while (retries <= maxRetries) {
-            try {
-                T result = execute(request, responseType);
-                circuitBreaker.recordSuccess();
-                return result;
-            } catch (IOException e) {
-                if (e instanceof FoodKBPolicyException) {
-                    circuitBreaker.releaseNeutral(permit);
-                    throw e;
-                }
-                lastException = e;
-                retries++;
-                if (retries <= maxRetries) {
-                    log.warn("Python SmartBI 安全读取失败，重试 {}/{}", retries, maxRetries);
-                    try {
-                        Thread.sleep(1000 * retries); // 指数退避
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new IOException("请求被中断", ie);
+            while (retries <= maxRetries) {
+                try {
+                    T result = execute(request, responseType);
+                    circuitBreaker.recordSuccess(permit);
+                    return result;
+                } catch (IOException e) {
+                    if (e instanceof FoodKBPolicyException) {
+                        circuitBreaker.releaseNeutral(permit);
+                        throw e;
+                    }
+                    lastException = e;
+                    retries++;
+                    if (retries <= maxRetries) {
+                        log.warn("Python SmartBI 安全读取失败，重试 {}/{}", retries, maxRetries);
+                        try {
+                            Thread.sleep(1000 * retries); // 指数退避
+                        } catch (InterruptedException ie) {
+                            // 中断不是 Python 宕机的证据: 保留中断标记, 许可由 finally 中性释放
+                            Thread.currentThread().interrupt();
+                            throw new IOException("请求被中断", ie);
+                        }
                     }
                 }
             }
-        }
 
-        // 所有重试耗尽，记录失败（可能触发熔断）
-        circuitBreaker.recordFailure();
-        serviceAvailable.set(false);
-        throw lastException;
+            // 所有重试耗尽，记录失败（可能触发熔断）
+            circuitBreaker.recordFailure(permit);
+            serviceAvailable.set(false);
+            throw lastException;
+        } finally {
+            // B674: 中断 / 逃逸的 RuntimeException / Error 都没有结算许可; 已结算的许可这里是空操作。
+            circuitBreaker.releaseNeutral(permit);
+        }
     }
 
     /**
@@ -1027,40 +1037,47 @@ public class PythonSmartBIClient {
      */
     private <T> T executeWithRetry(Request request, TypeReference<T> typeReference) throws IOException {
         // 熔断器检查：如果熔断中，立即快速失败
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(
                     circuitBreaker.getState().name(),
                     circuitBreaker.getRemainingOpenTimeMs());
         }
 
-        int retries = 0;
-        int maxRetries = isSafelyRetryable(request) ? config.getMaxRetries() : 0;
-        IOException lastException = null;
+        try {
+            int retries = 0;
+            int maxRetries = isSafelyRetryable(request) ? config.getMaxRetries() : 0;
+            IOException lastException = null;
 
-        while (retries <= maxRetries) {
-            try {
-                T result = execute(request, typeReference);
-                circuitBreaker.recordSuccess();
-                return result;
-            } catch (IOException e) {
-                lastException = e;
-                retries++;
-                if (retries <= maxRetries) {
-                    log.warn("Python SmartBI 安全读取失败，重试 {}/{}", retries, maxRetries);
-                    try {
-                        Thread.sleep(1000 * retries);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new IOException("请求被中断", ie);
+            while (retries <= maxRetries) {
+                try {
+                    T result = execute(request, typeReference);
+                    circuitBreaker.recordSuccess(permit);
+                    return result;
+                } catch (IOException e) {
+                    lastException = e;
+                    retries++;
+                    if (retries <= maxRetries) {
+                        log.warn("Python SmartBI 安全读取失败，重试 {}/{}", retries, maxRetries);
+                        try {
+                            Thread.sleep(1000 * retries);
+                        } catch (InterruptedException ie) {
+                            // 中断不是 Python 宕机的证据: 保留中断标记, 许可由 finally 中性释放
+                            Thread.currentThread().interrupt();
+                            throw new IOException("请求被中断", ie);
+                        }
                     }
                 }
             }
-        }
 
-        // 所有重试耗尽，记录失败（可能触发熔断）
-        circuitBreaker.recordFailure();
-        serviceAvailable.set(false);
-        throw lastException;
+            // 所有重试耗尽，记录失败（可能触发熔断）
+            circuitBreaker.recordFailure(permit);
+            serviceAvailable.set(false);
+            throw lastException;
+        } finally {
+            // B674: 中断 / 逃逸的 RuntimeException / Error 都没有结算许可; 已结算的许可这里是空操作。
+            circuitBreaker.releaseNeutral(permit);
+        }
     }
 
     /**
@@ -2662,16 +2679,27 @@ public class PythonSmartBIClient {
     }
 
     private Map<String, Object> executeFactoryChartAnalysisOnce(Request request) throws IOException {
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(
                     circuitBreaker.getState().name(), circuitBreaker.getRemainingOpenTimeMs());
         }
+        try {
+            return executeFactoryChartAnalysisWithPermit(request, permit);
+        } finally {
+            // B674: RuntimeException / Error 逃逸时许可没有结算; 已结算的许可这里是空操作。
+            circuitBreaker.releaseNeutral(permit);
+        }
+    }
+
+    private Map<String, Object> executeFactoryChartAnalysisWithPermit(
+            Request request, PythonServiceCircuitBreaker.CallPermit permit) throws IOException {
         try (Response response = httpClient.newCall(request).execute()) {
             AiLevelRequest.publishResponseTicket(response.header("X-AI-Turn-Id"));
             int status = response.code();
             if (Set.of(403, 409, 410, 422).contains(status)) {
                 inspectErrorBodyBounded(response.body());
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 throw new FactoryAnalysisUpstreamException(status, factoryAnalysisMessage(status));
             }
             if (!response.isSuccessful()) {
@@ -2691,7 +2719,7 @@ public class PythonSmartBIClient {
                         || !(result.get("data") instanceof Map<?, ?>)) {
                     throw new IOException("Factory analysis returned an invalid response");
                 }
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 return result;
             } finally {
                 input.closeDelegate();
@@ -2699,7 +2727,7 @@ public class PythonSmartBIClient {
         } catch (FactoryAnalysisUpstreamException businessFailure) {
             throw businessFailure;
         } catch (IOException transportFailure) {
-            circuitBreaker.recordFailure();
+            circuitBreaker.recordFailure(permit);
             serviceAvailable.set(false);
             throw transportFailure;
         }
@@ -3086,13 +3114,24 @@ public class PythonSmartBIClient {
 
     /** Validation is a business response, not an outage of the shared AI service. */
     private JsonNode executeVisionPreparation(Request request) throws IOException {
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(circuitBreaker.getState().name(), circuitBreaker.getRemainingOpenTimeMs());
         }
+        try {
+            return executeVisionPreparationWithPermit(request, permit);
+        } finally {
+            // B674: RuntimeException / Error 逃逸时许可没有结算; 已结算的许可这里是空操作。
+            circuitBreaker.releaseNeutral(permit);
+        }
+    }
+
+    private JsonNode executeVisionPreparationWithPermit(
+            Request request, PythonServiceCircuitBreaker.CallPermit permit) throws IOException {
         try (Response response = httpClient.newCall(request).execute()) {
             if (Set.of(400, 403, 404, 409, 413, 422).contains(response.code())) {
                 inspectErrorBodyBounded(response.body());
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 String message = switch (response.code()) {
                     case 403 -> "只能访问本厂检查资料，请核对当前工厂和检查项目";
                     case 404 -> "没有找到本厂检查资料，请刷新后重新选择";
@@ -3113,13 +3152,13 @@ public class PythonSmartBIClient {
             try {
                 JsonNode value = objectMapper.readTree(input);
                 input.drainToEnd();
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 return value;
             } finally {
                 input.closeDelegate();
             }
         } catch (IOException error) {
-            circuitBreaker.recordFailure();
+            circuitBreaker.recordFailure(permit);
             serviceAvailable.set(false);
             throw error;
         }
