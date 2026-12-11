@@ -604,7 +604,7 @@ public class ProductionBatch extends BaseEntity {
      * 服务侧比这里宽的地方 (只/个 折成 pcs、工厂目录别名) 只会让实体判「不可比」⇒ 效率留 null, 不会多算出数。
      * 已知缺口: 工厂目录若把某个内置别名改成冲突 / 另一单位, 这里仍按内置码认 (实体看不到目录)。
      */
-    private static boolean sameUnitCode(String left, String right) {
+    public static boolean sameUnitCode(String left, String right) {
         if (left == null || right == null || left.isBlank() || right.isBlank()) {
             return false;
         }
