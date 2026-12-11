@@ -47,11 +47,13 @@ final class ExecutionChainHarness {
         ReflectionTestUtils.setField(guard, "permissionService", matrix);
         ToolRbacEnforcer enforcer = new ToolRbacEnforcer();
         ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
-        this.chain = new ToolPermissionChain(enforcer, new FrontlineAiWriteGrantService(
+        FrontlineAiWriteGrantService frontline = new FrontlineAiWriteGrantService(
                 mock(com.cretas.aims.repository.config.AiFrontlineIntentGrantRepository.class),
                 new WriteGuardService(),
                 mock(com.cretas.aims.service.intent.IntentConfigManagementService.class),
-                mock(ToolRegistry.class)));
+                mock(ToolRegistry.class));
+        ReflectionTestUtils.setField(enforcer, "frontlineWriteGrants", frontline);
+        this.chain = new ToolPermissionChain(enforcer, frontline);
     }
 
     static ExecutionChainHarness build(Map<String, ToolExecutor> tools) {

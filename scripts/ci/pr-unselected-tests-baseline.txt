@@ -70,8 +70,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/Su
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierQualificationQueryExpiringToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/hr/ClockToolsPreviewTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/hr/LeaveRequestApproveToolTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/hr/LeaveRequestSubmitPreviewEntryTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/hr/LeaveRequestSubmitToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorBreachEvaluatorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorComparisonToolTest.java
@@ -645,7 +643,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/SlotAnsw
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/SseStreamingNoMatchMessageTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/SseStreamingServiceFactoryPackRouteTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/SseStreamingServiceRecentTurnsTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchDailyWritePreviewTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceBuildNoToolResponseTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceDishReferenceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceGatewayMigrationTest.java

@@ -9559,8 +9559,8 @@ descriptors:
     riskLevel: MEDIUM
     supportsPreview: true
     requiresPermission: false
-    requiredPermissions: ["hr:read", "hr:read_write"]
-    version: "1.0.0"
+    requiredPermissions: ["hr:leave_submit_self", "hr:read_write"]
+    version: "2.0.0"
     domainTags: ["hr"]
     overrideFlags:
       actionType: true
@@ -9569,7 +9569,7 @@ descriptors:
       requiresPermission: false
       hasPermission: false
       requiredPermissions: true
-      version: false
+      version: true
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
   - toolName: "abaca_weight_summary"

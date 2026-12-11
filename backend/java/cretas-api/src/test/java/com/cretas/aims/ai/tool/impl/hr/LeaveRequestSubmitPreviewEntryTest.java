@@ -163,17 +163,20 @@ class LeaveRequestSubmitPreviewEntryTest {
     }
 
     @Test
-    @DisplayName("缺假别 / 缺起始 / 缺结束 → 各自 NEED_MORE_INFO, 追问是人话 (中文假别名, 没有枚举码) 且互不相同")
+    @DisplayName("缺起始 / 缺结束各自追问，缺假别时预览清楚展示事假")
     void missingParamsAreAskedInPlainChinese() throws Exception {
         Set<String> seen = new LinkedHashSet<>();
-        for (String missing : new String[]{"leaveType", "startDate", "endDate"}) {
+        for (String missing : new String[]{"startDate", "endDate"}) {
             Map<String, Object> a = args("ANNUAL");
             a.remove(missing);
             String q = needMoreInfoQuestions(tool.preview(call("hr_leave_submit", a), ctx(FACTORY, USER))).get(0);
             assertThat(seen.add(q)).as(missing).isTrue();
         }
-        assertThat(seen.iterator().next()).contains("年假").contains("陪产假");
         verify(repository, never()).findOverlappingActive(anyString(), anyLong(), any(), any());
+        Map<String, Object> withoutType = args("ANNUAL");
+        withoutType.remove("leaveType");
+        Map<String, Object> preview = data(tool.preview(call("hr_leave_submit", withoutType), ctx(FACTORY, USER)));
+        assertThat(rows(preview, "newValues")).containsEntry("请假类型", "事假");
         verify(repository, never()).save(any(LeaveRequest.class));
     }
 

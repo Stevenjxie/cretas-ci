@@ -86,3 +86,7 @@ PythonSmartBIClientTest
 PythonSmartBIClientFoodKBTenantHeaderTest
 # B660-R2: 批次完工、缺换算原单位入库与计划进度回归。
 SupplyChainOrchestratorP4UnitConversionTest
+# B452: 预览权限与令牌签发回归走 PR 快速门禁。
+ToolDispatchDailyWritePreviewTest
+LeaveRequestSubmitPreviewEntryTest
+LeaveRequestSubmitToolTest

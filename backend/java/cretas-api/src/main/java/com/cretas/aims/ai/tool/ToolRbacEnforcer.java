@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool;
 
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -49,6 +50,10 @@ public class ToolRbacEnforcer {
 
     @Autowired
     private ToolRbacGuard rbacGuard;
+
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private FrontlineAiWriteGrantService frontlineWriteGrants;
 
     /** 缺失时全厂写工具一律拒绝 (fail-closed), 其余工具不受影响。 */
     @Autowired(required = false)
@@ -318,6 +323,17 @@ public class ToolRbacEnforcer {
     }
 
     private Decision checkPermissions(ToolExecutor tool, Map<String, Object> context) {
+        boolean leaveSubmit = "hr_leave_submit".equals(tool.getToolName());
+        if (leaveSubmit) {
+            String role = rbacGuard.roleOf(context);
+            if (role == null || frontlineWriteGrants == null) {
+                return Decision.deny("无法核对当前登录人和工厂，未办理请假。", Set.of());
+            }
+            var denial = frontlineWriteGrants.leaveSubmitDenial((String) context.get("factoryId"), role);
+            if (denial.isPresent()) {
+                return Decision.deny(denial.get(), Set.of());
+            }
+        }
         Set<String> roles = tool.getRequiredRoles();
         if (roles != null && !roles.isEmpty()) {
             String role = rbacGuard.roleOf(context);
@@ -333,7 +349,8 @@ public class ToolRbacEnforcer {
             return Decision.allow();
         }
         String[] codes = required.toArray(new String[0]);
-        boolean ok = rbacGuard.hasAnyPermission(context, codes);
+        boolean ok = leaveSubmit ? required.stream().anyMatch(code -> rbacGuard.hasFreshPermission(context, code))
+                : rbacGuard.hasAnyPermission(context, codes);
         if (ok) {
             // 另一组「且」要求 (任一即可): 例如报表数据在 App 里只出现在某个模块的页面上, 对话也要那个模块
             Set<String> also = tool.getAlsoRequiredPermissions();

@@ -28,6 +28,11 @@ public class AiFrontlineIntentGrant {
     @Column(name = "intent_code", length = 50, nullable = false)
     private String intentCode;
 
+    /** False records a factory override that closes a default-open action. */
+    @Builder.Default
+    @Column(name = "enabled", nullable = false)
+    private boolean enabled = true;
+
     @Column(name = "granted_by")
     private Long grantedBy;
 

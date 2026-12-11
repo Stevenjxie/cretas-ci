@@ -78,8 +78,7 @@ class LeaveRequestSubmitToolTest {
         assertEquals(ToolExecutor.RiskLevel.MEDIUM, submitTool.getRiskLevel());
         assertTrue(submitTool.supportsPreview());
         assertTrue(submitTool.getDescription().contains("请假"));
-        assertEquals(3, submitTool.getRequiredParameters().size());
-        assertTrue(submitTool.getRequiredParameters().contains("leaveType"));
+        assertEquals(2, submitTool.getRequiredParameters().size());
         assertTrue(submitTool.getRequiredParameters().contains("startDate"));
         assertTrue(submitTool.getRequiredParameters().contains("endDate"));
     }
@@ -129,8 +128,7 @@ class LeaveRequestSubmitToolTest {
         assertEquals("年假", result.get("leaveTypeName"));
 
         // R1: preview does NOT call create/submit
-        verify(leaveRequestService, never()).create(any(), any(), any(), any(), any(), any(), any());
-        verify(leaveRequestService, never()).submit(any(), any(), any());
+        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -213,13 +211,6 @@ class LeaveRequestSubmitToolTest {
         LocalDate start = LocalDate.of(2026, 6, 1);
         LocalDate end = LocalDate.of(2026, 6, 2);  // 2 days = 16h
 
-        LeaveRequest draft = LeaveRequest.builder()
-                .id("LR-001").factoryId(FACTORY_ID).userId(USER_ID)
-                .leaveType(LeaveType.ANNUAL)
-                .startDate(start).endDate(end)
-                .durationHours(new BigDecimal("16"))
-                .status(HrRequestStatus.DRAFT)
-                .build();
         LeaveRequest submitted = LeaveRequest.builder()
                 .id("LR-001").factoryId(FACTORY_ID).userId(USER_ID)
                 .leaveType(LeaveType.ANNUAL)
@@ -229,10 +220,9 @@ class LeaveRequestSubmitToolTest {
                 .submittedAt(LocalDateTime.now())
                 .build();
 
-        when(leaveRequestService.create(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
+        when(leaveRequestService.createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
                 eq(start), eq(end), any(BigDecimal.class), any()))
-                .thenReturn(draft);
-        when(leaveRequestService.submit(FACTORY_ID, USER_ID, "LR-001")).thenReturn(submitted);
+                .thenReturn(submitted);
 
         Map<String, Object> params = new HashMap<>();
         params.put("leaveType", "ANNUAL");
@@ -242,10 +232,8 @@ class LeaveRequestSubmitToolTest {
 
         Map<String, Object> result = invokeDoExecute(submitTool, FACTORY_ID, params, ctx());
 
-        // Both calls invoked
-        verify(leaveRequestService).create(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
+        verify(leaveRequestService).createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
                 eq(start), eq(end), any(BigDecimal.class), eq("私事"));
-        verify(leaveRequestService).submit(FACTORY_ID, USER_ID, "LR-001");
 
         String msg = result.get("message").toString();
         // R2 context: id + user + type + date range + duration + status
@@ -270,11 +258,6 @@ class LeaveRequestSubmitToolTest {
         LocalDate start = LocalDate.of(2026, 6, 1);
         LocalDate end = LocalDate.of(2026, 6, 1);  // 1 day
 
-        LeaveRequest draft = LeaveRequest.builder().id("LR-002").factoryId(FACTORY_ID)
-                .userId(USER_ID).leaveType(LeaveType.SICK)
-                .startDate(start).endDate(end)
-                .durationHours(new BigDecimal("8"))
-                .status(HrRequestStatus.DRAFT).build();
         LeaveRequest approved = LeaveRequest.builder().id("LR-002").factoryId(FACTORY_ID)
                 .userId(USER_ID).leaveType(LeaveType.SICK)
                 .startDate(start).endDate(end)
@@ -282,9 +265,8 @@ class LeaveRequestSubmitToolTest {
                 .status(HrRequestStatus.APPROVED)
                 .submittedAt(LocalDateTime.now()).build();
 
-        when(leaveRequestService.create(any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(draft);
-        when(leaveRequestService.submit(any(), any(), eq("LR-002"))).thenReturn(approved);
+        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(approved);
 
         Map<String, Object> params = new HashMap<>();
         params.put("leaveType", "SICK");
@@ -304,7 +286,7 @@ class LeaveRequestSubmitToolTest {
         LocalDate start = LocalDate.of(2026, 6, 1);
         LocalDate end = LocalDate.of(2026, 6, 3);
 
-        when(leaveRequestService.create(any(), any(), any(), any(), any(), any(), any()))
+        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new BusinessException(409,
                         "您在 2026-06-01 ~ 2026-06-05 期间已有请假申请 (LR-EXIST, 状态=SUBMITTED), 请先撤回或修改原申请"));
 
@@ -324,8 +306,7 @@ class LeaveRequestSubmitToolTest {
         assertNotNull(result.get("actionHint"));
         assertTrue(result.get("actionHint").toString().contains("查看现有申请"));
 
-        // submit NOT called because create threw
-        verify(leaveRequestService, never()).submit(any(), any(), any());
+        verify(leaveRequestService).createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
