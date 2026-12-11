@@ -41,6 +41,28 @@ async function show(module: FixedBiModule, period: [string, string] = ['2026-11-
   return wrapper;
 }
 describe('Blacklake board module rendering', () => {
+  it('opens the existing Blacklake conversation from the production board header without sending a question', async () => {
+    const post = vi.mocked(postFactoryAnalysis);
+    post.mockClear();
+    const wrapper = mount(Board, {
+      props: { factoryId: 'LIUSHANMEN', module: 'production', defaultPeriod: null, overview: null },
+      global: { stubs: {
+        ...stubs, ElDrawer: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
+      } },
+    });
+    try {
+      expect(wrapper.findComponent(FactoryAnalysisChat).exists()).toBe(false);
+      const entry = 'header [data-testid="blacklake-board-ask"]';
+      await wrapper.get(entry).trigger('click');
+      await vi.waitFor(() => expect(wrapper.getComponent(FactoryAnalysisChat).props()).toMatchObject({
+        blacklake: true, autoSend: false,
+      }));
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('renders synthesis findings as visible page content', async () => {
     const w = await show('factory');
     const synthesis = w.get('[data-testid="blacklake-synthesis"]');

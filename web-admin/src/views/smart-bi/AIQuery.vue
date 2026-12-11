@@ -197,6 +197,7 @@ interface ChatMessage {
   autoSourceLabel?: string | null;
   autoSourceUploadId?: number;
   incompleteReason?: AnalysisResult['incompleteReason'] | 'connection_interrupted' | 'unknown';
+  uploadChoices?: AnalysisResult['uploadChoices'];
   userMessageId?: string;
   analysisRequest?: Parameters<typeof chatAnalysisStream>[0];
   // B355-S1B: 这一轮走了 Java 统一入口 (开关开 + 显式选表)。重试必须沿用同一入口, 不得掉回直连上传问答。
@@ -1073,7 +1074,7 @@ const incompleteMessages = {
   unknown: 'common.ask.incomplete.unknown',
 } as const;
 
-function incompleteMessage(reason: NonNullable<ChatMessage['incompleteReason']>) {
+function incompleteMessage(reason: keyof typeof incompleteMessages) {
   const key = Object.hasOwn(incompleteMessages, reason) ? incompleteMessages[reason] : incompleteMessages.unknown;
   return withNoWriteNote(t(key));
 }
@@ -1941,6 +1942,21 @@ function sendBlockFollowUp(item: FollowUp, message: ChatMessage) {
   void sendMessage(item.label);
 }
 
+function availableUploadChoices(message: ChatMessage): UploadHistoryItem[] {
+  if (selectedUploadId.value !== ALL_DATA_SOURCE_ID || message !== lastAssistantAnswer()) return [];
+  return (message.uploadChoices ?? []).flatMap(id => {
+    const source = dataSources.value.find(item => item.id === id);
+    return source ? [source] : [];
+  });
+}
+
+function chooseUploadAndAsk(message: ChatMessage, uploadId: number) {
+  if (isTyping.value || !message.origQuery || !availableUploadChoices(message).some(item => item.id === uploadId)) return;
+  sourcePickerValue.value = uploadId;
+  inputQuery.value = message.origQuery;
+  void sendMessage();
+}
+
 function handleSendMessage() {
   return sendMessage();
 }
@@ -2235,6 +2251,9 @@ function startAnalysisStream(
         msg.cacheToken = result.cacheToken;
         msg.warning = (result as { warning?: string | null }).warning ?? null;
         msg.incompleteReason = result.incompleteReason ?? (result.incomplete === true ? 'unknown' : undefined);
+        if (requestParams.autoSelectUpload && result.incompleteReason === 'choose_upload') {
+          msg.uploadChoices = result.uploadChoices;
+        }
         msg.incompleteAnswer = !result.success || !!msg.incompleteReason;
         msg.origQuery = query;
         msg.loading = false;
@@ -3271,7 +3290,17 @@ function handleKeydown(event: KeyboardEvent) {
                   >{{ t('common.ask.downloadExcel') }}</el-button>
                 </div>
 
-                <div v-if="message.role === 'assistant' && !message.streaming && message.incompleteReason" class="truncated-retry-bar">
+                <div v-if="availableUploadChoices(message).length" class="truncated-retry-bar">
+                  <el-button
+                    v-for="source in availableUploadChoices(message)"
+                    :key="source.id"
+                    :size="uiBtnSize"
+                    :disabled="isTyping"
+                    class="upload-choice"
+                    @click="chooseUploadAndAsk(message, source.id)"
+                  >{{ formatDataSourceLabel(source) }}</el-button>
+                </div>
+                <div v-else-if="message.role === 'assistant' && !message.streaming && message.incompleteReason && message.incompleteReason !== 'choose_upload'" class="truncated-retry-bar">
                   <p role="status">{{ incompleteMessage(message.incompleteReason) }}</p>
                   <el-button
                     type="primary"
@@ -3689,6 +3718,14 @@ function handleKeydown(event: KeyboardEvent) {
   margin-top: 8px;
 
   p { margin: 0; }
+
+  .upload-choice {
+    height: auto;
+    max-width: 100%;
+    margin-inline-start: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 
 .ai-query-page :deep(:is(.el-button, .el-switch, .el-select__wrapper, .el-segmented__item)),
