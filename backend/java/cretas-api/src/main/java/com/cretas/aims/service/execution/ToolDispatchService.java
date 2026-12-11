@@ -3196,7 +3196,8 @@ public class ToolDispatchService {
                 区分「查什么」和「限定哪一部分」:
                 - querySubject 填用户要查的对象、指标或报表名称（查什么数据）。它是查询主题，不是筛选条件
                 - unsupportedConditions 只填把结果限定到其中一部分的条件（某个具体的取值范围），
-                  并且本工具其他字段表达不了；查询主题里的词不要再填进 unsupportedConditions
+                  并且本工具其他字段表达不了；只说明查什么的词（如报表名里的词）不算限定条件；
+                  限定条件即使也写进了 querySubject，仍要列在 unsupportedConditions 里
                 - 用户没有提限定条件时，unsupportedConditions 返回空数组
                 """;
     }
@@ -3282,6 +3283,8 @@ public class ToolDispatchService {
      * 和抽参那次靠回答字段 {@link #CONDITION_ROLE_FIELD} 区分。
      */
     static final String CONDITION_ROLE_TOOL = "extract_parameters";
+    /** 用量/审计里和第一次抽参 (无 caller) 区分; Python 仍按工具名路由到抽参槽, caller 只作归属。 */
+    static final String CONDITION_ROLE_CALLER = "llm.parameter_extraction.role_check";
     static final String CONDITION_ROLE_FIELD = "decisions";
     static final String CONDITION_ROLE_TOPIC = "topic";
     static final String CONDITION_ROLE_FILTER = "filter";
@@ -3302,9 +3305,10 @@ public class ToolDispatchService {
      */
     Object rowNarrowingConditions(String factoryId, String userInput, ToolExecutor tool,
                                   Object conditions, Object subject) {
-        java.util.Set<String> overlap = subjectOverlap(conditions, subject, userInput);
-        if (overlap.isEmpty()) return conditions;
         String toolName = tool == null ? null : tool.getToolName();
+        java.util.Set<String> overlap = subjectOverlap(conditions, subject, userInput);
+        logSubjectConditionShape(toolName, factoryId, conditions, subject, userInput, overlap.size());
+        if (overlap.isEmpty()) return conditions;
         java.util.Set<String> topics = conditionRoles(factoryId, userInput, tool, overlap);
         boolean subjectIsWholeInput = LlmParameterGrounding.normalizeText((String) subject)
                 .equals(LlmParameterGrounding.normalizeText(userInput));
@@ -3320,6 +3324,28 @@ public class ToolDispatchService {
             narrowing.add(item);
         }
         return narrowing;
+    }
+
+    static final String SUBJECT_SHAPE_LOG = "read_subject_condition_shape";
+
+    /**
+     * 每次抽参结果一行计数日志 (不记原话), 用来看模型有没有把真筛选条件挪进 querySubject 而不报:
+     * 数「主题整句等于用户原话且条件为空」「主题有、条件空」「有重叠」各占多少。只记录, 不改判。
+     */
+    private void logSubjectConditionShape(String toolName, String factoryId, Object conditions, Object subject,
+                                          String userInput, int overlaps) {
+        try {
+            String topic = subject instanceof String said ? LlmParameterGrounding.normalizeText(said) : "";
+            boolean subjectSet = !topic.isEmpty();
+            int conditionCount = conditions instanceof Collection<?> items ? items.size() : -1;
+            boolean wholeInput = subjectSet && userInput != null
+                    && topic.equals(LlmParameterGrounding.normalizeText(userInput));
+            log.info(SUBJECT_SHAPE_LOG + " tool={} factoryId={} subjectSet={} subjectIsWholeInput={} conditions={} "
+                            + "conditionsEmpty={} overlaps={}",
+                    toolName, factoryId, subjectSet, wholeInput, conditionCount, conditionCount == 0, overlaps);
+        } catch (RuntimeException ignored) {
+            // 观测日志不能影响判定
+        }
     }
 
     /**
@@ -3351,6 +3377,7 @@ public class ToolDispatchService {
                                          java.util.Set<String> overlap) {
         String toolName = tool == null ? null : tool.getToolName();
         String outcome = "invalid_response";
+        String servedModel = "unknown";
         java.util.Set<String> topics = new java.util.LinkedHashSet<>();
         java.util.Set<String> filters = new java.util.LinkedHashSet<>();
         try {
@@ -3376,8 +3403,15 @@ public class ToolDispatchService {
                 return java.util.Set.of();
             }
             ChatCompletionResponse response = dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1),
-                    List.of(roleTool), Map.of("type", "function", "function", Map.of("name", CONDITION_ROLE_TOOL)));
-            if (response == null || response.hasError() || response.getChoices() == null
+                    List.of(roleTool), Map.of("type", "function", "function", Map.of("name", CONDITION_ROLE_TOOL)),
+                    CONDITION_ROLE_CALLER);
+            if (response != null && response.getModel() != null) servedModel = response.getModel();
+            if (response != null && response.hasError()) {
+                // 超时 / 链路耗尽 / Python 非 2xx 都落成错误响应: 单独计数, 不混进 invalid_response
+                outcome = "provider_error";
+                return java.util.Set.of();
+            }
+            if (response == null || response.getChoices() == null
                     || response.getChoices().isEmpty() || response.getChoices().get(0) == null
                     || response.getChoices().get(0).getMessage() == null) return java.util.Set.of();
             List<ToolCall> calls = response.getChoices().get(0).getMessage().getToolCalls();
@@ -3402,9 +3436,9 @@ public class ToolDispatchService {
             return java.util.Set.of();
         } finally {
             if (!"answered".equals(outcome)) topics.clear();
-            log.info(SUBJECT_OVERLAP_LOG + " tool={} factoryId={} overlaps={} topic={} filter={} unanswered={} outcome={}",
+            log.info(SUBJECT_OVERLAP_LOG + " tool={} factoryId={} overlaps={} topic={} filter={} unanswered={} outcome={} model={}",
                     toolName, factoryId, overlap.size(), topics.size(), filters.size(),
-                    overlap.size() - topics.size() - filters.size(), outcome);
+                    overlap.size() - topics.size() - filters.size(), outcome, servedModel);
         }
     }
 
