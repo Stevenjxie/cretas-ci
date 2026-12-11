@@ -3209,8 +3209,14 @@ public class ToolDispatchService {
         }
     }
 
-    /** 矛盾核对那一次调用的工具名和判定值 (RW-STATS-EXTRACT-1211 r3)。 */
-    static final String CONDITION_ROLE_TOOL = "classify_conditions";
+    /**
+     * 矛盾核对那一次调用的函数名、回答字段和判定值 (RW-STATS-EXTRACT-1211 r3)。
+     * 函数名必须仍是 extract_parameters 且只给这一个工具: Python /api/llm/tool-call 只放行这一种具名强制调用
+     * (其余具名 tool_choice 一律 400), 也只按这个函数名把调用路由到抽参槽 —— 换名字就既调不通、也不是同一个模型。
+     * 和抽参那次靠回答字段 {@link #CONDITION_ROLE_FIELD} 区分。
+     */
+    static final String CONDITION_ROLE_TOOL = "extract_parameters";
+    static final String CONDITION_ROLE_FIELD = "decisions";
     static final String CONDITION_ROLE_TOPIC = "topic";
     static final String CONDITION_ROLE_FILTER = "filter";
     static final String SUBJECT_DROP_LOG = "read_unsupported_condition_subject_dropped";
@@ -3291,10 +3297,10 @@ public class ToolDispatchService {
             decision.put("required", List.of("condition", "role"));
             Map<String, Object> schema = new java.util.LinkedHashMap<>();
             schema.put("type", "object");
-            schema.put("properties", Map.of("decisions", Map.of("type", "array", "items", decision,
+            schema.put("properties", Map.of(CONDITION_ROLE_FIELD, Map.of("type", "array", "items", decision,
                     "description", "每个给出的词回答一次")));
-            schema.put("required", List.of("decisions"));
-            Tool roleTool = Tool.of(CONDITION_ROLE_TOOL, "逐条判断给出的词在用户这句查询里的作用", schema);
+            schema.put("required", List.of(CONDITION_ROLE_FIELD));
+            Tool roleTool = Tool.of(CONDITION_ROLE_TOOL, "核对条件作用: 逐条判断给出的词在用户这句查询里是筛选条件还是查询主题", schema);
             String systemPrompt = conditionRolePrompt(tool);
             String userMessage = "用户原话：" + userInput + "\n需要判断的词（JSON 数组）："
                     + objectMapper.writeValueAsString(new ArrayList<>(overlap));
@@ -3314,7 +3320,7 @@ public class ToolDispatchService {
             String argumentsJson = redacted.restoreJsonText(calls.get(0).getFunction().getArguments());
             if (argumentsJson == null || argumentsJson.isBlank()) return java.util.Set.of();
             Map<String, Object> args = objectMapper.readValue(argumentsJson, Map.class);
-            if (args == null || !(args.get("decisions") instanceof Collection<?> decisions)) return java.util.Set.of();
+            if (args == null || !(args.get(CONDITION_ROLE_FIELD) instanceof Collection<?> decisions)) return java.util.Set.of();
             for (Object entry : decisions) {
                 if (!(entry instanceof Map<?, ?> answer) || !(answer.get("condition") instanceof String condition)
                         || !overlap.contains(condition) || !(answer.get("role") instanceof String role)) continue;
@@ -3349,7 +3355,7 @@ public class ToolDispatchService {
                 - 拿不准时回答 filter
                 - 每个给出的词回答一次，condition 照抄给出的词，不要改写
 
-                请使用 classify_conditions 工具返回。
+                请使用 extract_parameters 工具，在 decisions 里逐条返回。
                 """, tool == null ? "" : tool.getToolName(),
                 tool == null || tool.getDescription() == null ? "查询业务数据" : tool.getDescription());
     }

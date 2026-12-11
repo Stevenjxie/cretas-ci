@@ -218,14 +218,17 @@ class SubjectOverlapContradictionEntryContractTest {
         }
     }
 
+    /** 矛盾核对和抽参同名 (extract_parameters, Python 只放行这一种强制调用), 按回答字段 decisions 区分。 */
     static boolean isRoleCall(List<Tool> tools) {
         return tools != null && !tools.isEmpty() && tools.get(0) != null && tools.get(0).getFunction() != null
-                && ToolDispatchService.CONDITION_ROLE_TOOL.equals(tools.get(0).getFunction().getName());
+                && tools.get(0).getFunction().getParameters() != null
+                && tools.get(0).getFunction().getParameters().get("properties") instanceof Map<?, ?> properties
+                && properties.containsKey(ToolDispatchService.CONDITION_ROLE_FIELD);
     }
 
     /**
-     * 带 tool_choice 的那个调用的替身: 矛盾核对 (classify_conditions) 按 {@code second} 回, 读工具新路径的抽参
-     * (extract_parameters) 回 {@code extractionJson}。
+     * 带 tool_choice 的那个调用的替身: 矛盾核对 (schema 带 decisions) 按 {@code second} 回, 读工具新路径的抽参
+     * 回 {@code extractionJson}。
      */
     static Answer<ChatCompletionResponse> forcedModel(String extractionJson, Second second,
                                                        List<String> conditions, String topicWord) {
@@ -245,7 +248,7 @@ class SubjectOverlapContradictionEntryContractTest {
                     for (String c : conditions) rows.add(Map.of("condition", c + " ", "role", "topic"));
                     yield forced(ToolDispatchService.CONDITION_ROLE_TOOL, MAPPER.writeValueAsString(Map.of("decisions", rows)));
                 }
-                case WRONG_FUNCTION -> forced("extract_parameters", decisions(conditions, c -> "topic"));
+                case WRONG_FUNCTION -> forced("some_other_function", decisions(conditions, c -> "topic"));
                 case CONFLICTING -> {
                     List<Map<String, Object>> rows = new ArrayList<>();
                     for (String c : conditions) {
@@ -462,7 +465,7 @@ class SubjectOverlapContradictionEntryContractTest {
         }
     }
 
-    /** 核对调用本身: 强制工具调用、结构化 enum 回答、querySubject 不进执行参数。 */
+    /** 核对调用本身: 与抽参同一强制调用形状 (Python 放行且路由到抽参槽)、结构化 enum 回答、querySubject 不进执行参数。 */
     @ParameterizedTest(name = "{0}")
     @MethodSource("guardedTools")
     @SuppressWarnings("unchecked")
@@ -485,9 +488,13 @@ class SubjectOverlapContradictionEntryContractTest {
             }
             assertThat(at).as("矛盾核对调用").isGreaterThanOrEqualTo(0);
             Tool roleTool = (Tool) ((List<Tool>) tools.getAllValues().get(at)).get(0);
-            assertThat(String.valueOf(choice.getAllValues().get(at))).contains(ToolDispatchService.CONDITION_ROLE_TOOL);
+            // Python /api/llm/tool-call 只放行「单个工具 + 恰好这个强制选择」, 且按函数名路由到抽参槽 (同一个模型)
+            assertThat(((List<Tool>) tools.getAllValues().get(at))).hasSize(1);
+            assertThat(roleTool.getFunction().getName()).isEqualTo("extract_parameters");
+            assertThat(choice.getAllValues().get(at))
+                    .isEqualTo(Map.of("type", "function", "function", Map.of("name", "extract_parameters")));
             Map<String, Object> decisions = (Map<String, Object>) ((Map<String, Object>) roleTool.getFunction()
-                    .getParameters().get("properties")).get("decisions");
+                    .getParameters().get("properties")).get(ToolDispatchService.CONDITION_ROLE_FIELD);
             Map<String, Object> item = (Map<String, Object>) decisions.get("items");
             Map<String, Object> role = (Map<String, Object>) ((Map<String, Object>) item.get("properties")).get("role");
             assertThat((List<String>) role.get("enum")).containsExactlyInAnyOrder("filter", "topic");
