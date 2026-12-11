@@ -404,7 +404,8 @@ def test_vl_35b_entries_are_backed_by_vision_evidence_and_env_cannot_add_them(mo
         llm_router._vl_pool()
 
 
-@pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.SIMPLE_TEXT, SLOT.REASONING],
+# 12-11 (DECISION-JSON-FREE-1211): DECISION 已加入文本回落(短 JSON 免费尾巴), 不再属于「别的槽」。
+@pytest.mark.parametrize("slot", [SLOT.SIMPLE_TEXT, SLOT.REASONING],
                          ids=lambda s: s.value)
 def test_qwen4_35b_text_fallback_is_refused_in_another_slot(wire, slot, monkeypatch):
     pair = ("aliyun_c_vl", "qwen4-35b-a3b")
@@ -498,7 +499,7 @@ def test_no_slot_chain_contains_a_paid_model_or_flash():
             where = f"{slot.value}: {account}/{model}"
             assert not llm_router.is_paid_denied(model), where
             assert "qwen3.8-flash" not in model, where
-            if slot in QWEN4_TEXT_SLOTS + (SLOT.VL,) and model == "qwen4-35b-a3b":
+            if slot in QWEN4_TEXT_SLOTS + (SLOT.VL, SLOT.DECISION) and model == "qwen4-35b-a3b":
                 assert account in ("aliyun_c_vl", "aliyun_b_vl"), where
                 continue
             if account == "aliyun_a_vl":
@@ -531,7 +532,7 @@ def test_every_default_chain_entry_is_allowlisted_aliyun_or_local_canada():
     qwen4_text_fallback = {(f"aliyun_{team}_vl", "qwen4-35b-a3b") for team in ("c", "b")}
     seen = 0
     for slot in SLOT:
-        allowed = literal_allowed | qwen4_text_fallback if slot in QWEN4_TEXT_SLOTS + (SLOT.VL,) else literal_allowed
+        allowed = literal_allowed | qwen4_text_fallback if slot in QWEN4_TEXT_SLOTS + (SLOT.VL, SLOT.DECISION) else literal_allowed
         for pair in llm_router.SLOT_MODELS[slot]:
             seen += 1
             assert pair in allowed, f"{slot.value}: {pair}"

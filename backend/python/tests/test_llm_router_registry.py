@@ -456,7 +456,8 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
         assert all(
             p in llm_router._ALIYUN_FREE_QUOTA
             or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
-                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER)
+                         llm_router.SLOT.VL, llm_router.SLOT.CHART, llm_router.SLOT.MAPPER,
+                         llm_router.SLOT.DECISION)
                 and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
             for p in _b(chain)
         ), slot
