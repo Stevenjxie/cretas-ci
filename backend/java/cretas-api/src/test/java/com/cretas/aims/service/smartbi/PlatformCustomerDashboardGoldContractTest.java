@@ -52,8 +52,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -66,12 +68,14 @@ class PlatformCustomerDashboardGoldContractTest {
     private static final String TEST_SECRET = "synthetic-gold-test";
     private static final String YEAR = "/dashboard?period=year";
     private static final String PERIOD_EXECUTIVE = "/dashboard/executive?period=year";
+    private static final String PERIOD_INSIGHTS = "/dashboard/executive/insights?period=month";
     private static final String CUSTOM = "/dashboard/executive/custom?startDate=2026-08-08&endDate=2026-11-05";
     private static final long USER_ID = 24L;
 
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules()
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     private final Map<String, SmartBiAnalysisCache> cacheRows = new HashMap<>();
+    private final List<JsonNode> goldFinanceSummaries = new CopyOnWriteArrayList<>();
     private final UserRepository users = mock(UserRepository.class);
     private final PermissionService permissions = mock(PermissionService.class);
     private final DepartmentAnalysisService departments = mock(DepartmentAnalysisService.class);
@@ -149,7 +153,7 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {YEAR, CUSTOM})
+    @ValueSource(strings = {YEAR, CUSTOM, "/dashboard/executive?period=month"})
     void signedPlatformActorGetsExactGoldRevenue(String path) throws Exception {
         var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
         JsonNode data = readDashboard(path, token);
@@ -159,7 +163,7 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {YEAR, CUSTOM})
+    @ValueSource(strings = {YEAR, CUSTOM, PERIOD_EXECUTIVE})
     void factoryActorWithoutPriceGrantStillGetsMasked(String path) throws Exception {
         // Dispatcher may receive priced Gold facts. Java must still apply the factory permission.
         JsonNode data = readDashboard(path, factoryToken("dispatcher", false));
@@ -178,36 +182,52 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     @Test
-    void compositeDoesNotReuseTheMaskedCacheOrExposeAmountsOnThePeriodExecutiveRoute() throws Exception {
+    void platformExecutiveAndCompositeShareGoldAmountsWithoutReusingTheMaskedFactoryCache() throws Exception {
         var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
         var unpricedFactory = factoryToken("dispatcher", false);
-        assertThat(card(readDashboard(PERIOD_EXECUTIVE, token), "total_revenue").path("rawValue").isNull()).isTrue();
-        assertThat(cacheRows).containsKey("dashboard:year:platform:super_admin:gold-primary");
+        assertAmounts(readDashboard(PERIOD_EXECUTIVE, unpricedFactory), false);
+        assertThat(cacheRows).containsOnlyKeys("dashboard:year:price-hidden:gold-primary");
+        assertAmounts(readDashboard(PERIOD_EXECUTIVE, token), true);
+        assertThat(cacheRows).containsOnlyKeys(
+                "dashboard:year:platform:super_admin:gold-amounts:gold-primary",
+                "dashboard:year:price-hidden:gold-primary");
+        var cached = cacheRows.get("dashboard:year:platform:super_admin:gold-amounts:gold-primary");
+        JsonNode beforeMask = mapper.readTree(cached.getKpiData());
+        assertChartAmounts(beforeMask, "sales_trend", "16.25", "27.50");
+        assertChartAmounts(beforeMask, "category_distribution", "12.75", "9.50");
         JsonNode platform = readDashboard(YEAR, token);
         assertAmounts(platform, true);
         assertChartAmounts(platform, "sales_trend", "16.25", "27.50");
         assertThat(readDashboard(YEAR, unpricedFactory).at("/charts/sales_trend").isMissingNode()).isTrue();
         assertThat(readDashboard(YEAR, token).path("charts")).isEqualTo(platform.path("charts"));
-        assertThat(card(readDashboard(PERIOD_EXECUTIVE, token), "total_revenue").path("rawValue").isNull()).isTrue();
+        assertAmounts(readDashboard(PERIOD_EXECUTIVE, token), true);
     }
 
     @Test
-    void periodExecutiveMasksBothChartAmountsEvenWhenGoldSuppliesRevenue() throws Exception {
+    void periodExecutiveReturnsExactGoldKpisRankingsAndBothSalesCharts() throws Exception {
+        // Supply chart amounts even without the Gold marker to exercise Java's field approval independently.
         pricedGoldChartsWithoutDashboardMarker = true;
         var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
         JsonNode response = readDashboard(PERIOD_EXECUTIVE, token);
 
-        var cached = cacheRows.get("dashboard:year:platform:super_admin:gold-primary");
-        assertThat(cached).as("period executive dashboard before Java response masking").isNotNull();
-        JsonNode beforeMask = mapper.readTree(cached.getKpiData());
-        assertChartAmounts(beforeMask, "sales_trend", "16.25", "27.50");
-        assertChartAmounts(beforeMask, "category_distribution", "12.75", "9.50");
-        for (String chart : List.of("sales_trend", "category_distribution")) {
-            JsonNode rows = response.at("/charts/" + chart + "/data");
-            assertThat(rows.size()).as(chart + " row count").isEqualTo(2);
-            for (int i = 0; i < rows.size(); i++) {
-                assertMaskedAmount(rows.get(i).path("amount"), chart + "[" + i + "].amount");
-            }
+        assertAll(
+                () -> assertAmounts(response, true),
+                () -> assertChartAmounts(response, "sales_trend", "16.25", "27.50"),
+                () -> assertChartAmounts(response, "category_distribution", "12.75", "9.50"));
+    }
+
+    @Test
+    void platformInsightsKeepsGoldFinanceSummaryMasked() throws Exception {
+        var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
+        JsonNode insights = readDashboardData(PERIOD_INSIGHTS, token);
+
+        assertThat(insights.isArray()).isTrue();
+        assertThat(goldFinanceSummaries).as("Gold finance-summary responses for insights").isNotEmpty();
+        for (JsonNode summary : goldFinanceSummaries) {
+            assertThat(summary.path("bill_count").asInt()).isEqualTo(810);
+            assertMaskedAmount(summary.path("total_revenue"), "insights Gold total_revenue");
+            assertMaskedAmount(summary.path("avg_bill_value"), "insights Gold avg_bill_value");
+            assertMaskedAmount(summary.at("/top_stores/0/revenue"), "insights Gold top_stores[0].revenue");
         }
     }
 
@@ -319,7 +339,8 @@ class PlatformCustomerDashboardGoldContractTest {
                 && FACTORY.equals(headers.getFirst("X-Factory-Id"))
                 && "true".equals(headers.getFirst("X-SmartBI-Platform-Dashboard")));
         boolean pricedCharts = priced || pricedGoldChartsWithoutDashboardMarker;
-        String body = switch (exchange.getRequestURI().getPath()) {
+        String path = exchange.getRequestURI().getPath();
+        String body = switch (path) {
             case "/api/smartbi/gold/finance-summary" -> """
                   {"total_revenue":%s,"avg_bill_value":%s,"bill_count":810,"store_count":3,
                    "top_stores":[{"store_name":"门店一","revenue":%s}]}
@@ -330,8 +351,11 @@ class PlatformCustomerDashboardGoldContractTest {
             case "/api/smartbi/gold/top-products" -> """
                   {"top_products":[{"product_name":"Fixture A","revenue":%s},{"product_name":"Fixture B","revenue":%s}]}
                   """.formatted(pricedCharts ? "12.75" : "null", pricedCharts ? "9.50" : "null");
-            default -> throw new IllegalArgumentException(exchange.getRequestURI().getPath());
+            default -> throw new IllegalArgumentException(path);
         };
+        if ("/api/smartbi/gold/finance-summary".equals(path)) {
+            goldFinanceSummaries.add(mapper.readTree(body));
+        }
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(200, bytes.length);
         try (var out = exchange.getResponseBody()) {
