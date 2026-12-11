@@ -105,7 +105,18 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
     @Override
     @Transactional
     public LeaveRequest submit(String factoryId, Long userId, String id) {
-        LeaveRequest req = loadOwn(factoryId, userId, id);
+        return submitDraft(loadOwn(factoryId, userId, id), userId);
+    }
+
+    @Override
+    @Transactional
+    public LeaveRequest createAndSubmit(String factoryId, Long applicantId, Long actorId, LeaveType leaveType,
+                                        LocalDate startDate, LocalDate endDate, BigDecimal durationHours, String reason) {
+        LeaveRequest draft = create(factoryId, applicantId, leaveType, startDate, endDate, durationHours, reason);
+        return submitDraft(draft, actorId);
+    }
+
+    private LeaveRequest submitDraft(LeaveRequest req, Long actorId) {
         if (req.getStatus() != HrRequestStatus.DRAFT) {
             throw new BusinessException("仅 DRAFT 可提交, 当前=" + req.getStatus());
         }
@@ -113,7 +124,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         ctx.put("leaveType", req.getLeaveType().name());
         ctx.put("durationHours", req.getDurationHours());
         boolean needsApproval = approvalChainService.requiresApproval(
-                factoryId, DecisionType.LEAVE_APPROVAL, ctx);
+                req.getFactoryId(), DecisionType.LEAVE_APPROVAL, ctx);
 
         req.setStatus(HrRequestStatus.SUBMITTED);
         req.setSubmittedAt(LocalDateTime.now());
@@ -121,8 +132,8 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
         if (!needsApproval) {
             // 无需审批 -> 自动 APPROVED + 余额扣减
-            log.info("LeaveRequest {} auto-approved (no approval config)", id);
-            return doApprove(saved, userId);
+            log.info("LeaveRequest {} auto-approved (no approval config)", req.getId());
+            return doApprove(saved, actorId);
         }
         return saved;
     }

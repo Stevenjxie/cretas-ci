@@ -1,6 +1,7 @@
 package com.cretas.aims.service.intent;
 
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -29,12 +30,12 @@ import java.util.stream.Collectors;
  * <p>一线角色在 AI 里<b>查询不受限</b>; <b>会改数据的操作</b> (与 W0 写确认同一判据:
  * {@link WriteGuardService#isWriteTool} 或 {@link WriteGuardService#isWriteIntent}) 只能办理:
  * <ol>
- *   <li>{@link #DEFAULT_OPEN} 里的日常工作 (写在代码里, 管理端关不掉), 或</li>
+ *   <li>{@link #DEFAULT_OPEN} 里的日常工作 (本人请假可按工厂、岗位关闭), 或</li>
  *   <li>本工厂管理员在 web-admin「一线角色 AI 操作权限」开放过的 (表 ai_frontline_intent_grants)。</li>
  * </ol>
  * 其它角色不受本类影响。本类只<b>收窄</b>: 放行仍要过原有的意图权限、工具权限、写确认。
  *
- * <p>读开放记录失败时按「只有默认清单开放」处理 (fail-closed), 不会因为库抖一下就放行。
+ * <p>读配置失败时只允许固定默认项。
  */
 @Slf4j
 @Service
@@ -51,7 +52,8 @@ public class FrontlineAiWriteGrantService {
         FRONTLINE_ROLES = java.util.Collections.unmodifiableMap(m);
     }
 
-    private static final Set<String> SELF_SERVICE = Set.of("CLOCK_IN", "CLOCK_OUT", "HR_LEAVE_SUBMIT");
+    public static final String LEAVE_SUBMIT_INTENT = "HR_LEAVE_SUBMIT";
+    private static final Set<String> SELF_SERVICE = Set.of("CLOCK_IN", "CLOCK_OUT", LEAVE_SUBMIT_INTENT);
     private static final Set<String> PRODUCTION_LINE = union(SELF_SERVICE,
             Set.of("WORK_PROCESS_TASK_START", "WORK_PROCESS_TASK_COMPLETE"));
 
@@ -77,9 +79,12 @@ public class FrontlineAiWriteGrantService {
     private final IntentConfigManagementService configService;
     private final ToolRegistry toolRegistry;
 
+    @Autowired
+    private ToolRbacGuard rbacGuard;
+
     private final Map<String, CachedGrants> cache = new ConcurrentHashMap<>();
 
-    private record CachedGrants(Set<String> keys, long loadedAt) {}
+    private record CachedGrants(Map<String, Boolean> overrides, long loadedAt) {}
 
     @Autowired
     public FrontlineAiWriteGrantService(AiFrontlineIntentGrantRepository repository,
@@ -126,6 +131,9 @@ public class FrontlineAiWriteGrantService {
             return Optional.empty();
         }
         String intentCode = intent != null ? intent.getIntentCode() : null;
+        if (LEAVE_SUBMIT_INTENT.equals(intentCode)) {
+            return leaveSubmitDenial(factoryId, userRole);
+        }
         if (isDefaultOpen(userRole, intentCode) || isGranted(factoryId, userRole, intentCode)) {
             return Optional.empty();
         }
@@ -143,24 +151,44 @@ public class FrontlineAiWriteGrantService {
         if (factoryId == null || role == null || intentCode == null) {
             return false;
         }
-        return grantKeys(factoryId).contains(key(role, intentCode));
+        Map<String, Boolean> overrides = loadOverrides(factoryId);
+        return overrides != null && Boolean.TRUE.equals(overrides.get(key(role, intentCode)));
     }
 
-    private Set<String> grantKeys(String factoryId) {
+    public Optional<String> leaveSubmitDenial(String factoryId, String role) {
+        if (!isFrontline(role)) {
+            return Optional.empty();
+        }
+        if (factoryId == null || factoryId.isBlank()) {
+            return Optional.of("无法识别当前工厂，请重新登录后再试。");
+        }
+        try {
+            // Re-read at confirmation even when another instance changed the setting after preview.
+            return repository.findByFactoryIdAndRoleCodeAndIntentCodeAndRevokedAtIsNull(
+                            factoryId, role, LEAVE_SUBMIT_INTENT)
+                    .filter(override -> !override.isEnabled())
+                    .map(override -> "工厂已关闭该岗位的 AI 请假提交，请联系工厂管理员检查「一线角色 AI 操作权限」。");
+        } catch (Exception e) {
+            log.warn("AI 请假权限读取失败: factoryId={}, role={}", factoryId, role, e);
+            return Optional.of("暂时无法核对该岗位的 AI 请假权限，请稍后重试。");
+        }
+    }
+
+    private Map<String, Boolean> loadOverrides(String factoryId) {
         long now = System.currentTimeMillis();
         CachedGrants cached = cache.get(factoryId);
         if (cached != null && now - cached.loadedAt() < CACHE_TTL_MILLIS) {
-            return cached.keys();
+            return cached.overrides();
         }
         try {
-            Set<String> keys = repository.findByFactoryIdAndRevokedAtIsNull(factoryId).stream()
-                    .map(g -> key(g.getRoleCode(), g.getIntentCode()))
-                    .collect(Collectors.toUnmodifiableSet());
-            cache.put(factoryId, new CachedGrants(keys, now));
-            return keys;
+            Map<String, Boolean> overrides = repository.findByFactoryIdAndRevokedAtIsNull(factoryId).stream()
+                    .collect(Collectors.toUnmodifiableMap(g -> key(g.getRoleCode(), g.getIntentCode()),
+                            AiFrontlineIntentGrant::isEnabled));
+            cache.put(factoryId, new CachedGrants(overrides, now));
+            return overrides;
         } catch (Exception e) {
             log.warn("一线 AI 开放记录读取失败, 本次只按默认清单放行: factoryId={}, err={}", factoryId, e.getMessage());
-            return Set.of();
+            return null;
         }
     }
 
@@ -180,10 +208,10 @@ public class FrontlineAiWriteGrantService {
 
     /** 本工厂可见、绑定了已注册工具、且判为写操作的意图, 按名称排序。 */
     public GrantView list(String factoryId) {
-        Set<String> keys = loadFresh(factoryId);
+        Map<String, Boolean> overrides = loadFresh(factoryId);
         List<GrantItem> items = new ArrayList<>();
         for (AIIntentConfig intent : writeIntents(factoryId)) {
-            items.add(item(intent, keys));
+            items.add(item(intent, overrides));
         }
         items.sort(Comparator.comparing(GrantItem::intentName, Comparator.nullsLast(Comparator.naturalOrder())));
         List<RoleItem> roles = FRONTLINE_ROLES.entrySet().stream()
@@ -193,7 +221,10 @@ public class FrontlineAiWriteGrantService {
 
     public GrantItem grant(String factoryId, String role, String intentCode, Long operatorUserId) {
         AIIntentConfig intent = requireListable(factoryId, role, intentCode);
-        if (!isDefaultOpen(role, intentCode)
+        if (LEAVE_SUBMIT_INTENT.equals(intentCode)) {
+            requireLeaveConfigAdmin(factoryId, operatorUserId);
+            revokeOverride(factoryId, role, intentCode, operatorUserId);
+        } else if (!isDefaultOpen(role, intentCode)
                 && repository.findByFactoryIdAndRoleCodeAndIntentCodeAndRevokedAtIsNull(factoryId, role, intentCode).isEmpty()) {
             repository.save(AiFrontlineIntentGrant.builder()
                     .factoryId(factoryId).roleCode(role).intentCode(intentCode)
@@ -206,9 +237,33 @@ public class FrontlineAiWriteGrantService {
 
     public GrantItem revoke(String factoryId, String role, String intentCode, Long operatorUserId) {
         AIIntentConfig intent = requireListable(factoryId, role, intentCode);
-        if (isDefaultOpen(role, intentCode)) {
+        if (LEAVE_SUBMIT_INTENT.equals(intentCode)) {
+            requireLeaveConfigAdmin(factoryId, operatorUserId);
+            AiFrontlineIntentGrant override = repository.findByFactoryIdAndRoleCodeAndIntentCodeAndRevokedAtIsNull(
+                            factoryId, role, intentCode)
+                    .orElseGet(() -> AiFrontlineIntentGrant.builder()
+                            .factoryId(factoryId).roleCode(role).intentCode(intentCode)
+                            .grantedBy(operatorUserId).grantedAt(LocalDateTime.now()).build());
+            if (override.isEnabled()) {
+                override.setEnabled(false);
+                repository.save(override);
+            }
+        } else if (isDefaultOpen(role, intentCode)) {
             throw new BusinessException(400, "这是" + FRONTLINE_ROLES.get(role) + "的日常工作，默认开放，不能在这里关闭。");
+        } else {
+            revokeOverride(factoryId, role, intentCode, operatorUserId);
         }
+        return item(intent, loadFresh(factoryId));
+    }
+
+    private void requireLeaveConfigAdmin(String factoryId, Long userId) {
+        String role = userId == null ? null : rbacGuard.roleOf(Map.of("factoryId", factoryId, "userId", userId));
+        if (!"factory_super_admin".equals(role) && !"permission_admin".equals(role)) {
+            throw new BusinessException(403, "只有本工厂的超级管理员或权限管理员可以修改 AI 请假设置。");
+        }
+    }
+
+    private void revokeOverride(String factoryId, String role, String intentCode, Long operatorUserId) {
         repository.findByFactoryIdAndRoleCodeAndIntentCodeAndRevokedAtIsNull(factoryId, role, intentCode)
                 .ifPresent(g -> {
                     g.setRevokedAt(LocalDateTime.now());
@@ -216,8 +271,6 @@ public class FrontlineAiWriteGrantService {
                     repository.save(g);
                     log.info("一线 AI 写操作关闭: factoryId={}, role={}, intent={}, by={}", factoryId, role, intentCode, operatorUserId);
                 });
-        evict(factoryId);
-        return item(intent, loadFresh(factoryId));
     }
 
     private AIIntentConfig requireListable(String factoryId, String role, String intentCode) {
@@ -230,9 +283,13 @@ public class FrontlineAiWriteGrantService {
                 .orElseThrow(() -> new BusinessException(404, "找不到这个 AI 写操作: " + intentCode));
     }
 
-    private Set<String> loadFresh(String factoryId) {
+    private Map<String, Boolean> loadFresh(String factoryId) {
         evict(factoryId);
-        return grantKeys(factoryId);
+        Map<String, Boolean> overrides = loadOverrides(factoryId);
+        if (overrides == null) {
+            throw new BusinessException(503, "暂时无法读取一线角色 AI 操作权限，请稍后重试。");
+        }
+        return overrides;
     }
 
     private List<AIIntentConfig> writeIntents(String factoryId) {
@@ -252,13 +309,17 @@ public class FrontlineAiWriteGrantService {
         return out;
     }
 
-    private static GrantItem item(AIIntentConfig intent, Set<String> grantKeys) {
+    private static GrantItem item(AIIntentConfig intent, Map<String, Boolean> overrides) {
         List<String> defaults = new ArrayList<>();
         List<String> granted = new ArrayList<>();
         for (String role : FRONTLINE_ROLES.keySet()) {
-            if (isDefaultOpen(role, intent.getIntentCode())) {
+            if (LEAVE_SUBMIT_INTENT.equals(intent.getIntentCode())) {
+                if (overrides.getOrDefault(key(role, LEAVE_SUBMIT_INTENT), true)) {
+                    granted.add(role);
+                }
+            } else if (isDefaultOpen(role, intent.getIntentCode())) {
                 defaults.add(role);
-            } else if (grantKeys.contains(key(role, intent.getIntentCode()))) {
+            } else if (Boolean.TRUE.equals(overrides.get(key(role, intent.getIntentCode())))) {
                 granted.add(role);
             }
         }

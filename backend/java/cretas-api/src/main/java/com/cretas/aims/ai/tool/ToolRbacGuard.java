@@ -76,6 +76,17 @@ public class ToolRbacGuard {
         }
     }
 
+    public boolean hasFreshPermission(Map<String, Object> context, String permissionCode) {
+        try {
+            Subject subject = resolveSubject(context);
+            User user = subject == null ? null : loadUser(subject);
+            return user != null && permissionService.hasFreshPermission(user, permissionCode);
+        } catch (Exception e) {
+            log.warn("AI tool fresh permission check failed: {}", e.getMessage());
+            return false;
+        }
+    }
+
     /**
      * 在给定的权限码里, 挑出调用者真正拥有的那些 (spec §8.2 识别层候选过滤用)。
      *

@@ -1,8 +1,10 @@
 package com.cretas.aims.ai.catalog;
 
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.Resource;
 
@@ -110,7 +112,11 @@ class WriteIntentRequiredPermissionContractTest {
             Set<String> toolCodes = tool == null ? Set.of() : tool.getRequiredPermissions();
             if (toolCodes == null) toolCodes = Set.of();
             for (String c : codes) {
-                // 读级别码只在「工具自己就这么声明」时允许 (如请假提交 hr:read), 否则必须是写级别
+                // 本人请假是已登记的专用写码。工具声明的权限上限仍在下面完整校验。
+                if ("HR_LEAVE_SUBMIT".equals(code) && PermissionService.LEAVE_SUBMIT_SELF_PERMISSION.equals(c)) {
+                    if (!toolCodes.contains(c)) bad.add(code + ": 工具未声明 " + c);
+                    continue;
+                }
                 if (!ANY_CODE.matcher(c).matches()) bad.add(code + ": " + c + " 不是 模块:read|write|read_write");
                 else if (!WRITE_CODE.matcher(c).matches() && !toolCodes.contains(c)) bad.add(code + ": " + c + " 不是写级别码, 工具也没这么声明");
                 else if (!modules.contains(c.substring(0, c.indexOf(':')))) bad.add(code + ": " + c + " 的模块不在权限矩阵里 (不许新造)");
@@ -167,14 +173,70 @@ class WriteIntentRequiredPermissionContractTest {
     }
 
     @Test
-    void theMigrationsOnlyFillBlanksOnLiveRows() {
-        // 迁移层的语义 = 「补空」: 已经登记过的值 (含 prod 上手工回填的) 不被覆盖, 已软删的行不动
+    void theMigrationsPreserveCustomPermissionsAndDeletedRows() {
         int marked = 0;
+        int standardLeaveReplacements = 0;
         for (Resource r : WriteIntentPermissionSources.markedMigrations()) {
             marked++;
-            assertThat(overwriteReason(WriteIntentPermissionSources.read(r))).as(r.getFilename()).isNull();
+            String sql = WriteIntentPermissionSources.read(r);
+            if (sql.contains(WriteIntentPermissionSources.REPLACE_STANDARD_HR_LEAVE)) {
+                standardLeaveReplacements++;
+                assertThat(isScopedLeaveReplacement(sql)).as(r.getFilename()).isTrue();
+            } else {
+                assertThat(overwriteReason(sql)).as(r.getFilename()).isNull();
+            }
         }
         assertThat(marked).as("阳性对照: 至少扫到本 PR 的补空迁移").isPositive();
+        assertThat(standardLeaveReplacements).isOne();
+    }
+
+    @Test
+    void frontlineSelfLeavePassesTheExecutionGateWithTheMigratedPermission() {
+        String permission = WriteIntentPermissionSources.migratedPermissions().get("HR_LEAVE_SUBMIT");
+        assertThat(IntentPermissionGate.splitCodes(permission)).containsExactly(
+                PermissionService.LEAVE_SUBMIT_SELF_PERMISSION, "hr:read_write");
+        ExecutionChainHarness chain = ExecutionChainHarness.build(WriteIntentPermissionSources.tools());
+        for (String role : FrontlineAiWriteGrantService.FRONTLINE_ROLES.keySet()) {
+            assertThat(chain.holds(role, PermissionService.LEAVE_SUBMIT_SELF_PERMISSION)).as(role).isTrue();
+            assertThat(chain.passes(role, "HR_LEAVE_SUBMIT", "hr_leave_submit", permission)).as(role).isTrue();
+        }
+    }
+
+    private static final String SCOPED_LEAVE_UPDATE = """
+            UPDATE ai_intent_configs c
+            SET required_permission = p.new_required_permission, updated_at = NOW()
+            FROM ai_leave_submit_permission_bak_20261211 b
+            CROSS JOIN (VALUES ('HR_LEAVE_SUBMIT', 'hr:leave_submit_self,hr:read_write'))
+            AS p(intent_code, new_required_permission)
+            WHERE c.id = b.id
+            AND c.intent_code = p.intent_code
+            AND c.tool_name = 'hr_leave_submit'
+            AND c.deleted_at IS NULL
+            AND c.required_permission IS NOT DISTINCT FROM b.old_required_permission
+            AND COALESCE(btrim(c.required_permission), '') IN ('', 'hr:read,hr:read_write')
+            """;
+
+    private static boolean isScopedLeaveReplacement(String sql) {
+        String scopedUpdate = SCOPED_LEAVE_UPDATE.replaceAll("\\s+", " ").trim();
+        List<String> statements = java.util.Arrays.stream(sql.replaceAll("--[^\n]*", " ").split(";"))
+                .map(s -> s.replaceAll("\\s+", " ").trim())
+                .toList();
+        if (java.util.Collections.frequency(statements, scopedUpdate) != 1) return false;
+        return statements.stream().filter(s -> !s.equals(scopedUpdate)).allMatch(s -> overwriteReason(s) == null);
+    }
+
+    @Test
+    void theLeaveReplacementGateRejectsBroaderUpdates() {
+        assertThat(isScopedLeaveReplacement(SCOPED_LEAVE_UPDATE)).isTrue();
+        assertThat(isScopedLeaveReplacement(SCOPED_LEAVE_UPDATE.replace("AND c.deleted_at IS NULL", ""))).isFalse();
+        assertThat(isScopedLeaveReplacement(SCOPED_LEAVE_UPDATE.replace(
+                "AND COALESCE(btrim(c.required_permission), '') IN ('', 'hr:read,hr:read_write')", ""))).isFalse();
+        assertThat(isScopedLeaveReplacement(SCOPED_LEAVE_UPDATE + "; UPDATE ai_intent_configs SET required_permission = NULL"))
+                .isFalse();
+        assertThat(isScopedLeaveReplacement(SCOPED_LEAVE_UPDATE
+                + "; INSERT INTO ai_intent_configs (intent_code, required_permission) VALUES ('OTHER', 'hr:read_write')"
+                + " ON CONFLICT (intent_code) DO UPDATE SET required_permission = EXCLUDED.required_permission"))
+                .isFalse();
     }
 
     @Test
