@@ -187,7 +187,11 @@ class UploadSelection:
     candidate: UploadCandidate | None = None
     reason: str = "no_matching_upload"
     candidate_count: int = 0
-    tables: tuple = ()
+    choices: tuple[UploadCandidate, ...] = ()
+
+    @property
+    def tables(self) -> tuple[str, ...]:
+        return tuple(choice.label for choice in self.choices)
 
 
 _NUMBER_TEXT = r"^-?[0-9]+(\.[0-9]+)?$"
@@ -450,7 +454,7 @@ async def decide_upload(question: str, candidates: Sequence[UploadCandidate], *,
                   if scores[k] >= _LIST_MIN_PROB][:_LIST_MAX_TABLES]
         if likely:
             return UploadSelection(reason="choose_upload", candidate_count=len(likely),
-                                   tables=tuple(by_key[k].label for k in likely))
+                                   choices=tuple(by_key[k] for k in likely))
     return UploadSelection()
 
 
