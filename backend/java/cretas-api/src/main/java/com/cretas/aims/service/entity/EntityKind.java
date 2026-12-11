@@ -41,6 +41,29 @@ public enum EntityKind {
     }
 
     /**
+     * 学习的参数规则 (ai_parameter_extraction_rules) 存 / 用之前要核对「值是本厂真实对象」的参数名 → 实体种类:
+     * {@link #NAME_PARAMETERS} 里的名字参数 (fullName 除外: 那是新建账号的新名字) + 直接填 ID 的参数。
+     * B679: F006 学到 customerId=「这个客户」(不是任何客户), 之后每句带这四个字的话都被它填上。
+     * 判据是值能否落到本厂主数据上, 不看句子里的词。
+     */
+    static final Map<String, EntityKind> LEARNED_VALUE_PARAMETERS;
+
+    static {
+        Map<String, EntityKind> learned = new java.util.HashMap<>(NAME_PARAMETERS);
+        learned.remove("fullName");
+        learned.put("customerId", CUSTOMER);
+        learned.put("supplierId", SUPPLIER);
+        learned.put("productTypeId", PRODUCT);
+        learned.put("materialTypeId", MATERIAL);
+        learned.put("rawMaterialTypeId", MATERIAL);
+        LEARNED_VALUE_PARAMETERS = Map.copyOf(learned);
+    }
+
+    public static Optional<EntityKind> forLearnedValue(String parameterName) {
+        return Optional.ofNullable(parameterName == null ? null : LEARNED_VALUE_PARAMETERS.get(parameterName));
+    }
+
+    /**
      * 新建这一种实体的工具 (只登记真实存在的工具: customer_create / supplier_create / product_create / user_create)。
      * 这类工具的名字参数就是一个本来不在主数据里的新名字: 填参数时 ⛔ 不因「主数据里没有」丢掉, 也不换成已有对象的名字。
      * 只认「建实体本身」的工具 —— purchase_order_create 之类引用已有供应商 / 物料的工具不在此列。
