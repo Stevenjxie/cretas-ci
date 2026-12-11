@@ -231,10 +231,7 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
         propagateToProductionBatch(saved);
 
         // QI FAIL → 自动创建告警 + 发送通知
-        if ("FAIL".equalsIgnoreCase(saved.getResult())
-                && (saved.getProductionBatchId() != null || saved.getInspectionStage() == null)) {
-            createQualityFailAlert(saved);
-        }
+        publishProductionFailureAlert(saved);
 
         return saved;
     }
@@ -409,9 +406,7 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
             propagateToProductionBatch(updated);
         }
 
-        if ("FAIL".equalsIgnoreCase(updated.getResult())) {
-            createQualityFailAlert(updated);
-        }
+        publishProductionFailureAlert(updated);
 
         return updated;
     }
@@ -450,7 +445,11 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
     /**
      * 质检不合格时创建 QUALITY_FAIL 告警并发布事件通知相关人员
      */
-    private void createQualityFailAlert(QualityInspection inspection) {
+    private void publishProductionFailureAlert(QualityInspection inspection) {
+        if (!"FAIL".equalsIgnoreCase(inspection.getResult())
+                || (inspection.getProductionBatchId() == null && inspection.getInspectionStage() != null)) {
+            return;
+        }
         try {
             String level = "CRITICAL";
             double passRate = inspection.getPassRate() != null ? inspection.getPassRate().doubleValue() : 0;

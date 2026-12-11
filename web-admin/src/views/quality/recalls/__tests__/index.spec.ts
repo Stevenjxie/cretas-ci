@@ -156,6 +156,35 @@ describe('quality recalls page', () => {
     }
   });
 
+  it('reloads the blocked preview in the selected language without enabling recall', async () => {
+    vi.mocked(listFactoryRecalls).mockResolvedValue([]);
+    const reasons = {
+      'zh-CN': '没有可召回的出货记录',
+      'en-US': 'There are no shipments eligible for recall',
+      'it-IT': 'Non ci sono spedizioni richiamabili',
+    };
+    vi.mocked(previewFactoryRecall).mockImplementation(async () => ({
+      ...preview,
+      shipments: [],
+      operationBlockedReasonCode: 'block.noShipment',
+      operationBlockedReason: reasons[i18n.global.locale.value as keyof typeof reasons],
+    }));
+    const wrapper = await openPage();
+    try {
+      for (const [language, reason] of Object.entries(reasons)) {
+        setExplicitLocale(language as keyof typeof reasons);
+        await flushPromises();
+        expect(wrapper.get('.blocker-alert').attributes('title')).toBe(reason);
+        expect(wrapper.get('.start-card button[type="button"], .start-card button').attributes()).toHaveProperty('disabled');
+      }
+      expect(previewFactoryRecall).toHaveBeenCalledTimes(3);
+      expect(createFactoryRecall).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale('zh-CN');
+    }
+  });
+
   it('shows warehouse transfer scope, lot stock and shipments with distinct transfer statuses', async () => {
     vi.mocked(listFactoryRecalls).mockResolvedValue([]);
     vi.mocked(previewFactoryRecall).mockResolvedValue({

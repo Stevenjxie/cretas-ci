@@ -128,6 +128,7 @@ public class FactoryRecallService {
         var traces = traceReader.readPreview(factoryId, batch, existing == null);
         FactoryRecallDTO.TraceMatch trace = traces.display();
         String blockedReason = null;
+        String blockedReasonCode = null;
         List<ShipmentEvidence> evidence = List.of();
         RecallScope scope = null;
         try {
@@ -135,18 +136,21 @@ public class FactoryRecallService {
             evidence = scope.shipments();
             if (existing == null && evidence.isEmpty()) {
                 blockedReason = RecallMessages.text("block.noShipment");
+                blockedReasonCode = "block.noShipment";
             }
             validateHistoricalReturns(factoryId, existing == null ? null : existing.getId(), scope);
         } catch (BusinessException ex) {
             if (!isWorkflowEvidenceConflict(ex)) throw ex;
             blockedReason = ex.getMessage();
+            blockedReasonCode = ex.getErrorCode();
         }
         FactoryRecallDTO.RecallView view = previewView(factoryId, batch, evidence, scope);
         view.setTrace(trace);
         view.setOperationBlockedReason(blockedReason);
-        view.setTraceWarning(scope == null || scope.legacy() || trace.transfer() != null && trace.transfer().affectsCoverage()
+        view.setOperationBlockedReasonCode(blockedReasonCode);
+        setTraceWarning(view, scope == null || scope.legacy() || trace.transfer() != null && trace.transfer().affectsCoverage()
                 ? traceWarning(factoryId, batch, trace, view.getShipments())
-                : Boolean.TRUE.equals(view.getScopeIncomplete()) ? RecallMessages.text("scope.incomplete") : null);
+                : Boolean.TRUE.equals(view.getScopeIncomplete()) ? RecallMessages.notice("scope.incomplete") : null);
         return view;
     }
 
@@ -193,6 +197,7 @@ public class FactoryRecallService {
             if (!COMPLETED.equals(event.getStatus()) && !view.getBlockers().isEmpty()) {
                 view.setOperationBlockedReason(view.getBlockers().stream()
                         .map(FactoryRecallDTO.Blocker::getMessage).collect(Collectors.joining("；")));
+                view.setOperationBlockedReasonCode("RECALL_WORKFLOW_BLOCKED");
             }
         } catch (BusinessException ex) {
             if (!isWorkflowEvidenceConflict(ex)) throw ex;
@@ -203,10 +208,13 @@ public class FactoryRecallService {
             view.setReason(event.getTriggerReason());
             view.setCompletedAt(event.getCompletedAt());
             view.setBlockers(List.of(blocker(ex.getErrorCode(), ex.getMessage(), null, null)));
-            if (!COMPLETED.equals(event.getStatus())) view.setOperationBlockedReason(ex.getMessage());
+            if (!COMPLETED.equals(event.getStatus())) {
+                view.setOperationBlockedReason(ex.getMessage());
+                view.setOperationBlockedReasonCode(ex.getErrorCode());
+            }
         }
         view.setTrace(trace);
-        view.setTraceWarning(Boolean.TRUE.equals(view.getScopeIncomplete()) ? RecallMessages.text("scope.incomplete")
+        setTraceWarning(view, Boolean.TRUE.equals(view.getScopeIncomplete()) ? RecallMessages.notice("scope.incomplete")
                 : view.getScopedBatches() == null || view.getScopedBatches().isEmpty()
                     ? traceWarning(factoryId, batch, trace, view.getShipments()) : null);
         return view;
@@ -217,26 +225,31 @@ public class FactoryRecallService {
                 || "RECALL_RETURN_SHIPMENT_AMBIGUOUS".equals(ex.getErrorCode());
     }
 
-    private String traceWarning(String factoryId, ProductionBatch batch, FactoryRecallDTO.TraceMatch trace,
+    private static void setTraceWarning(FactoryRecallDTO.RecallView view, RecallMessages.Notice notice) {
+        view.setTraceWarning(notice == null ? null : notice.message());
+        view.setTraceWarningCode(notice == null ? null : notice.code());
+    }
+
+    private RecallMessages.Notice traceWarning(String factoryId, ProductionBatch batch, FactoryRecallDTO.TraceMatch trace,
                                 List<FactoryRecallDTO.ShipmentView> workflowShipments) {
         if (trace.transfer() != null && trace.transfer().affectsCoverage()) {
             var transfer = trace.transfer();
             if (transfer.reversedDocuments() > 0) {
                 if (transfer.linkedDocuments() > 0 || transfer.possibleDocuments() > 0) {
-                    return RecallMessages.text("warning.reversedAndLinked", transfer.reversedDocuments(),
+                    return RecallMessages.notice("warning.reversedAndLinked", transfer.reversedDocuments(),
                             transfer.linkedDocuments(), transfer.possibleDocuments());
                 }
-                return RecallMessages.text("warning.reversed", transfer.reversedDocuments());
+                return RecallMessages.notice("warning.reversed", transfer.reversedDocuments());
             }
-            return RecallMessages.text("warning.transfers", transfer.linkedDocuments(),
+            return RecallMessages.notice("warning.transfers", transfer.linkedDocuments(),
                     transfer.possibleDocuments());
         }
         if (trace.status() != FactoryRecallDTO.MatchStatus.MATCHED) {
-            return RecallMessages.text("warning.unverified");
+            return RecallMessages.notice("warning.unverified");
         }
         if (trace.finishedBatches().size() != 1
                 || !batch.getBatchNumber().equals(trace.finishedBatches().get(0).batchNumber())) {
-            return RecallMessages.text("warning.scopeMismatch");
+            return RecallMessages.notice("warning.scopeMismatch");
         }
         Map<String, FactoryRecallDTO.ShipmentView> workflowById = workflowShipments.stream().collect(
                 Collectors.toMap(FactoryRecallDTO.ShipmentView::getShipmentId, shipment -> shipment));
@@ -244,20 +257,20 @@ public class FactoryRecallService {
         for (FactoryRecallDTO.TraceShipment shipment : trace.finishedBatches().get(0).shipments()) {
             FactoryRecallDTO.ShipmentView supported = workflowById.get(shipment.shipmentId());
             if (supported == null || !sameUnit(factoryId, supported.getUnit(), shipment.unit())) {
-                return RecallMessages.text("warning.units");
+                return RecallMessages.notice("warning.units");
             }
             observedById.merge(shipment.shipmentId(), shipment.quantity(), BigDecimal::add);
         }
         for (Map.Entry<String, BigDecimal> shipment : observedById.entrySet()) {
             if (shipment.getValue().compareTo(workflowById.get(shipment.getKey()).getQuantity()) != 0) {
-                return RecallMessages.text("warning.quantity");
+                return RecallMessages.notice("warning.quantity");
             }
         }
         if (observedById.size() != workflowById.size()) {
-            return RecallMessages.text("warning.evidence");
+            return RecallMessages.notice("warning.evidence");
         }
         if (trace.finishedBatches().get(0).shipmentCoverage() == FactoryRecallDTO.ShipmentCoverage.INCOMPLETE) {
-            return RecallMessages.text("warning.coverage");
+            return RecallMessages.notice("warning.coverage");
         }
         return null;
     }
@@ -619,6 +632,7 @@ public class FactoryRecallService {
                 .scopedBatches(scopedBatches(scope))
                 .transferredBatches(transferredBatches(factoryId, scope))
                 .traceWarning(scope.incomplete() ? RecallMessages.text("scope.incomplete") : null)
+                .traceWarningCode(scope.incomplete() ? "scope.incomplete" : null)
                 .shipments(scope.shipments().stream()
                         .map(shipment -> detailedShipmentView(factoryId, event, scope, shipment))
                         .toList())

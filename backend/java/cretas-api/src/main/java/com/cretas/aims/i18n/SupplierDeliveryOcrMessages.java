@@ -19,6 +19,7 @@ public final class SupplierDeliveryOcrMessages {
             Map.entry("No delivery note lines were found. Please enter them manually.", EMPTY),
             Map.entry("Non sono state trovate righe. Inseriscile a mano.", EMPTY),
             Map.entry(UNREADABLE, UNREADABLE),
+            Map.entry("无法从识别结果中提取 JSON, 请手动填写行项", UNREADABLE),
             Map.entry("识别结果无法读取，请手动校对行项。", UNREADABLE),
             Map.entry("The recognition result could not be read. Please review the lines manually.", UNREADABLE),
             Map.entry("Impossibile leggere il risultato. Controlla le righe manualmente.", UNREADABLE)
@@ -32,6 +33,12 @@ public final class SupplierDeliveryOcrMessages {
             return null;
         }
         String key = STORED_KEYS.get(stored);
+        if (key == null && stored.startsWith("OCR 识别失败: ")) {
+            key = FAILED;
+        }
+        if (key == null && stored.startsWith("解析失败: ") && stored.endsWith(" — 请手动校对行项")) {
+            key = UNREADABLE;
+        }
         return key == null ? stored : ErrorMessages.text(key);
     }
 }

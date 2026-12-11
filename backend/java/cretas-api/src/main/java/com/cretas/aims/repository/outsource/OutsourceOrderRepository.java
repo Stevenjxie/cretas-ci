@@ -16,6 +16,8 @@ public interface OutsourceOrderRepository extends JpaRepository<OutsourceOrder, 
 
     Optional<OutsourceOrder> findByIdAndFactoryId(String id, String factoryId);
 
+    Optional<OutsourceOrder> findByFactoryIdAndOrderNo(String factoryId, String orderNo);
+
     /** 所有收发动作先锁委外单: 同一张单的动作串行, 结单与收发不会交错。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM OutsourceOrder o WHERE o.id = :id AND o.factoryId = :factoryId")
