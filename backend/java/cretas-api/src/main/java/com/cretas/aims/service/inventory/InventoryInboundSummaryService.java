@@ -47,9 +47,12 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class InventoryInboundSummaryService {
 
+    public static final Set<String> CUSTOMER_MATERIAL_SOURCES = Set.of(
+            "CUSTOMER_MATERIAL_ARRIVAL", "SALES_ORDER_CUSTOMER_SUPPLIED");
     /** 外部来料: 计入原料入库合计。null = 手工新建批次。 */
-    static final Set<String> RAW_EXTERNAL = Set.of(
-            "PURCHASE_RECEIVE", "CUSTOMER_MATERIAL_ARRIVAL", "SALES_ORDER_CUSTOMER_SUPPLIED", "FREE_GIFT");
+    static final Set<String> RAW_EXTERNAL = java.util.stream.Stream.concat(
+            CUSTOMER_MATERIAL_SOURCES.stream(), java.util.stream.Stream.of("PURCHASE_RECEIVE", "FREE_GIFT"))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     /** 厂内流转: 不是入库流水, 只报批次数。 */
     static final Set<String> RAW_INTERNAL = Set.of(
             "MATERIAL_REQUISITION", "PRODUCTION_BATCH", "BYPRODUCT", "OUTSOURCE_ISSUE", "OUTSOURCE_RECEIVE",
