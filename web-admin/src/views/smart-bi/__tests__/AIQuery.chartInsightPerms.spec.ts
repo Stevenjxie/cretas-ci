@@ -335,7 +335,7 @@ it('reasks the same question for the clicked upload ID even when sheets share a 
     { id: 5555, sheetName: '日汇总', fileName: '11月.xlsx', status: 'COMPLETED' },
   ] as UploadHistoryItem[] });
   vi.mocked(executeIntent).mockResolvedValueOnce({
-    status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null,
+    status: 'NO_MATCH', intentRecognized: false, intentCode: null,
     intentName: null, message: '', formattedText: '',
   });
   replySuccess = false;
