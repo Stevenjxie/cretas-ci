@@ -266,6 +266,16 @@ async def test_full_year_amount_for_viewer_states_permission_not_missing_product
     assert '权限' in result['answer'], result['answer']
 
 
+async def test_unsupported_metric_names_the_permission_only_when_amount_charts_were_withheld(sales_lines, monkeypatch):
+    # Planner refuses; the viewer still has withheld amount charts, so only the data-based gap decides the wording.
+    planner(monkeypatch, 'no-such-family')
+    result = await ask('2026年各产品每月销量趋势', role='viewer')
+    assert result['status'] == 'unavailable' and '权限' in result['answer']
+    # A priced role has nothing withheld, so the same refusal keeps the generic wording.
+    result = await ask('2026年各产品每月销量趋势')
+    assert result['status'] == 'unavailable' and '权限' not in result['answer'], result['answer']
+
+
 async def test_unknown_named_product_still_gets_the_honest_not_in_catalogue(sales_lines, monkeypatch):
     planner(monkeypatch, QUANTITY)
     result = await ask('2026年产品蓝莓果酱每月销量趋势')

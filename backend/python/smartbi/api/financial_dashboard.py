@@ -1451,12 +1451,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             planner_mode = {**planner_mode, 'unsupported': unsupported}
     if unsupported:
         answer = conversation.unsupported_scope_message(unsupported, locale, planner_mode.get('unsupportedFilter', ''))
-        if unsupported == 'metric' and conversation.asks_for_amount(request.question):
-            from smartbi.api.factory_production_gold import _can_view_cost
-
-            # The amount chart is withheld from the catalogue for this role; say so instead of "no such metric".
-            if not _can_view_cost(getattr(http_request.state, 'role', None)):
-                answer = conversation.amount_permission_message(locale)
+        # Data-based: the catalogue build recorded amount charts withheld by the price permission.
+        if unsupported == 'metric' and any(
+                gap.get('permission') == 'amount' for gap in recommendation_data.get('unavailable') or []):
+            answer = conversation.amount_permission_message(locale)
         conversation.touch_context(context, request.question, [], scope=effective_scope)
         return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
                                   question=request.question, status='unavailable', answer=answer,

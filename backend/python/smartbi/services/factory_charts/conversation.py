@@ -333,16 +333,11 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         return selected, {**mode, "cache": "miss", **fields}
 
 
-def asks_for_amount(question: str) -> bool:
-    """Wording only selects the refusal text after the model already said unsupported."""
-    return bool(re.search(r"金额|销售额|\b(?:amounts?|revenue)\b|importo|fatturato", question, re.I))
-
-
 def amount_permission_message(locale: str) -> str:
     return localized_text(
-        locale, "当前账号没有金额查看权限，金额图表不可用；可改看数量类图表。",
-        "Your account does not have permission to view amounts, so the amount chart is unavailable. You can view quantity charts instead.",
-        "Il tuo account non ha l’autorizzazione a vedere gli importi, quindi il grafico degli importi non è disponibile. Puoi consultare i grafici delle quantità.",
+        locale, "当前账号没有金额查看权限，部分金额图表不可用；可改看数量类图表。",
+        "Your account does not have permission to view amounts, so some amount charts are unavailable. You can view quantity charts instead.",
+        "Il tuo account non ha l’autorizzazione a vedere gli importi, quindi alcuni grafici degli importi non sono disponibili. Puoi consultare i grafici delle quantità.",
     )
 
 
