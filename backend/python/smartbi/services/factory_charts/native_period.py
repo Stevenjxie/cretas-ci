@@ -233,16 +233,6 @@ def business_objects(question: str) -> set[str]:
     return objects
 
 
-def purchase_order_data_needed(question: str) -> bool:
-    """Whether to read the purchase-order source for this turn.
-
-    Only bounds the data read (same signal as ``purchaseBasisRequired``); the
-    planner still decides the basis and the chart.
-    """
-    objects = business_objects(question)
-    return "purchase" in objects and "inbound" not in objects
-
-
 def has_object_evidence(objects: set[str], items: Iterable[Mapping[str, Any]]) -> bool:
     sources = set().union(*(_OBJECT_SOURCES[obj] for obj in objects))
     families = tuple(prefix for obj in objects for prefix in _OBJECT_FAMILIES.get(obj, ()))

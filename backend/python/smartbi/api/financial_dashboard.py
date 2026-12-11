@@ -325,9 +325,11 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
                 datasets.extend(more_data)
                 errors.extend(more_errors)
                 extra_gaps.extend(source_gaps)
-            if getattr(http_request.state, 'purchase_order_question', False):
-                # Ask-data only: Java procurement permission and PURCHASE price
-                # policy decide whether order lines and their amounts are read.
+            if getattr(http_request.state, 'factory_ask_turn', False):
+                # Every business ask turn offers the order source to the planner;
+                # no sentence rule decides whether the capability exists.  Java
+                # procurement permission and the PURCHASE price policy decide
+                # whether order lines and their amounts are read.
                 from smartbi.services.factory_charts import purchase_order_sources
                 more_data, more_errors, source_gaps = await purchase_order_sources.load(
                     factory_id, request, http_request)
@@ -739,8 +741,9 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         http_request.state.native_inbound_question = request.question
     if native_period.stock_topic(request.question):
         http_request.state.native_stock_question = request
-    if native_period.purchase_order_data_needed(request.question):
-        http_request.state.purchase_order_question = True
+    # Ask-data turn marker: the order-basis source is loaded for the planner on
+    # every non-blacklake business turn (B673 R2, no sentence gate).
+    http_request.state.factory_ask_turn = True
     owner = conversation._owner(http_request)
     try:
         context = await conversation.claim_shared_context(request.context_id, owner) if request.context_id else None
@@ -1454,10 +1457,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                 can_read_orders = await _java_user_has_any_permission(
                     factory_id, context.user_id, list(purchase_order_sources.PERMISSION_CODES))
             except HTTPException:
-                # Without a confirmed denial, report the missing analysis capability.
                 can_read_orders = None
-        if can_read_orders is False:
-            unsupported = 'purchase_order_denied'
+        if can_read_orders is False or can_read_orders is None:
+            # A confirmed denial and "Java could not answer" stay distinct.
+            unsupported = 'purchase_order_denied' if can_read_orders is False else 'purchase_order_unverified'
             planner_mode = {**planner_mode, 'unsupported': unsupported}
     if unsupported:
         answer = conversation.unsupported_scope_message(unsupported, locale, planner_mode.get('unsupportedFilter', ''))

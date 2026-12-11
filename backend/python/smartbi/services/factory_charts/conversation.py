@@ -343,6 +343,12 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
             "Your account does not have permission to query on a purchase-order basis.",
             "Il tuo account non è autorizzato a eseguire analisi basate sugli ordini di acquisto.",
         )
+    if unsupported == "purchase_order_unverified":
+        return localized_text(
+            locale, "暂时无法核实采购订单查询权限，未读取采购订单，请稍后重试。",
+            "Purchase-order access could not be verified right now, so no purchase orders were read. Please try again later.",
+            "Al momento non è possibile verificare l’accesso agli ordini di acquisto; nessun ordine è stato letto. Riprova più tardi.",
+        )
     if unsupported == "purchase_order":
         return localized_text(
             locale, "当前问数暂不支持按采购订单口径查询此指标。",
