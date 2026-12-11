@@ -18,8 +18,7 @@ await context.route('**/*', async route => {
   if (!url.pathname.startsWith('/api/')) return route.continue();
   requests.push({ path: url.pathname, query: url.search, method: request.method(), body: request.postDataJSON() });
   let data = [], success = true, message = 'fixture';
-  if (url.pathname.includes('/api/admin/role-permissions')) data = ['inventory','warehouse'].map(moduleCode => ({ roleCode: 'factory_super_admin', moduleCode, permissionLevel: 'rw' }));
-  if (url.pathname.includes('role-module-override')) data = {};
+  if (url.pathname.endsWith('/permissions/current')) data = { inventory: 'rw', warehouse: 'rw' };
   if (url.pathname.endsWith('/factories/network')) data = [{ factoryId: url.pathname.split('/')[3], factoryName: '本地工厂' }, { factoryId: 'LOCAL_OTHER', factoryName: '另一工厂' }];
   if (/\/(factory|inventory)\/warehouses$/.test(url.pathname)) data = [{ id: 'S', name: '原料仓' }, { id: 'T', name: '生产仓' }];
   if (url.pathname.endsWith('/inventory/by-warehouse')) data = { materials: [{ materialTypeId: 'M', materialName: 'B07原料', materialMainCategory: '原料', materialCategory: '原料', unit: 'kg', currentQuantity: 100, status: 'AVAILABLE', ownership: 'COMPANY_OWNED' }], products: [] };

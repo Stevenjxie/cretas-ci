@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CompatTabPane, CompatTabs } from '@/components/compat';
+import { CompatEmpty, CompatTabPane, CompatTabs } from '@/components/compat';
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 
@@ -29,7 +29,7 @@ import InventoryByWarehouse from '@/views/inventory/by-warehouse/index.vue';
 import WarehouseInventoryTotal from '@/views/warehouse/inventory-total/index.vue';
 import WarehouseInventoryBatch from '@/views/warehouse/inventory/index.vue';
 import WarehouseSemiFinished from '@/views/warehouse/semi-finished/list.vue';
-import { resolveInventoryQueryTab, type InventoryQueryTab } from '../inventoryQueryTab';
+import { INVENTORY_QUERY_TABS, resolveInventoryQueryTab, type InventoryQueryTab } from '../inventoryQueryTab';
 
 // A lazy tab must also defer the child module and its chart dependencies.
 const FinishedGoodsInventory = defineAsyncComponent(() => import('@/views/sales/finished-goods/list.vue'));
@@ -38,19 +38,33 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
-// Preserve both guards on the existing sales/finished-goods route.
-const showFinishedGoods = computed(() =>
-  authStore.factoryType !== 'RESTAURANT' && permissionStore.canAccess('sales'));
-function resolveVisibleTab(): InventoryQueryTab {
+const warehouseRead = computed(() => permissionStore.canRead('warehouse'));
+const inventoryRead = computed(() => permissionStore.canRead('inventory'));
+const showMaterialStock = computed(() => warehouseRead.value || inventoryRead.value);
+const showSemiFinished = computed(() => warehouseRead.value || permissionStore.canRead('production'));
+const showFinishedGoods = computed(() => authStore.factoryType !== 'RESTAURANT'
+  && permissionStore.canAccess('sales')
+  && (permissionStore.canRead('sales') || inventoryRead.value || permissionStore.canRead('quality')));
+const tabOrder: InventoryQueryTab[] = [...INVENTORY_QUERY_TABS, 'finished-goods', 'documents'];
+const visible = computed<Record<InventoryQueryTab, boolean>>(() => ({
+  'by-warehouse': inventoryRead.value,
+  total: showMaterialStock.value,
+  batch: showMaterialStock.value,
+  'semi-finished': showSemiFinished.value,
+  'finished-goods': showFinishedGoods.value,
+  documents: inventoryRead.value,
+}));
+
+function resolveVisibleTab(): InventoryQueryTab | undefined {
   const tab = resolveInventoryQueryTab(route.query);
-  return tab === 'finished-goods' && !showFinishedGoods.value ? 'by-warehouse' : tab;
+  return visible.value[tab] ? tab : tabOrder.find(name => visible.value[name]);
 }
 
-const activeTab = ref<InventoryQueryTab>(resolveVisibleTab());
+const activeTab = ref(resolveVisibleTab());
 
 // 外部 query 变化 (e.g. 旧路径 redirect 带入 ?tab=) → 同步激活 tab。
 watch(
-  () => [route.query.tab, showFinishedGoods.value],
+  () => [route.query.tab, visible.value],
   () => { activeTab.value = resolveVisibleTab(); },
 );
 
@@ -62,28 +76,29 @@ function syncQuery(name: string | number) {
 
 <template>
   <div class="inventory-query-hub">
-    <CompatTabs data-tour="inventory.tabs" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
-      <CompatTabPane name="by-warehouse" lazy>
+    <CompatTabs v-if="activeTab" data-tour="inventory.tabs" v-model="activeTab" class="hub-tabs" @tab-change="syncQuery">
+      <CompatTabPane v-if="visible['by-warehouse']" name="by-warehouse" lazy>
         <template #label><span data-tour="inventory.by-warehouse">{{ t('warehouse.inventory_query_index.label_fdb1ec4c51a0') }}</span></template>
         <InventoryByWarehouse />
       </CompatTabPane>
-      <CompatTabPane :label="t('warehouse.inventory_query_index.label_1670cdbff090')" name="total" lazy>
+      <CompatTabPane v-if="visible.total" :label="t('warehouse.inventory_query_index.label_1670cdbff090')" name="total" lazy>
         <WarehouseInventoryTotal />
       </CompatTabPane>
-      <CompatTabPane name="batch" lazy>
+      <CompatTabPane v-if="visible.batch" name="batch" lazy>
         <template #label><span data-tour="inventory.by-batch">{{ t('warehouse.inventory_query_index.label_d2fb7cf4a763') }}</span></template>
         <WarehouseInventoryBatch />
       </CompatTabPane>
-      <CompatTabPane :label="t('warehouse.inventory_query_index.label_11a92203a71e')" name="semi-finished" lazy>
+      <CompatTabPane v-if="visible['semi-finished']" :label="t('warehouse.inventory_query_index.label_11a92203a71e')" name="semi-finished" lazy>
         <WarehouseSemiFinished />
       </CompatTabPane>
-      <CompatTabPane v-if="showFinishedGoods" :label="t('warehouse.inventory_query_index.label_ddd5c23f7b9e')" name="finished-goods" lazy>
+      <CompatTabPane v-if="visible['finished-goods']" :label="t('warehouse.inventory_query_index.label_ddd5c23f7b9e')" name="finished-goods" lazy>
         <FinishedGoodsInventory />
       </CompatTabPane>
-      <CompatTabPane :label="t('warehouse.documents.title')" name="documents" lazy>
+      <CompatTabPane v-if="visible.documents" :label="t('warehouse.documents.title')" name="documents" lazy>
         <WarehouseDocuments />
       </CompatTabPane>
     </CompatTabs>
+    <CompatEmpty v-else :description="t('errors.forbidden')" />
   </div>
 </template>
 

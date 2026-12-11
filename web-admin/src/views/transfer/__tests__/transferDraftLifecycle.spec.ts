@@ -7,9 +7,10 @@ import type { TransferCreateRow } from '../transferCreate';
 
 const mocks = vi.hoisted(() => ({
   auth: { factoryId: 'LOCAL_A' }, get: vi.fn(), post: vi.fn(),
+  canRead: vi.fn(),
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => mocks.auth }));
-vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true, canViewPrice: true }) }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true, canRead: mocks.canRead, canViewPrice: true }) }));
 vi.mock('@/composables/useBusinessMode', () => ({ useBusinessMode: () => ({ label: (key: string) => key }) }));
 vi.mock('@/composables/useCreateAndReturn', () => ({ useCreateAndReturn: () => ({ goCreate: vi.fn() }) }));
 vi.mock('@/composables/useListSummary', () => ({ useListSummary: () => ({ summary: null, loading: false }) }));
@@ -31,6 +32,7 @@ const Form = defineComponent({ setup(_, { expose, slots }) { expose({ validate: 
 const stubs = Object.fromEntries(['ElRow','ElCol','ElFormItem','ElSelect','ElOption','ElDatePicker','ElInput','ElDivider','ElAlert','ElTable','ElTableColumn','ElInputNumber','ElButton','ElTag','ElPagination','ElSteps','ElStep','ElTooltip','ConceptDisambiguationAlert','UpstreamMissingHint','TableFooter'].map(key => [key, true]));
 beforeEach(() => {
   mocks.auth = reactive({ factoryId: 'LOCAL_A' });
+  mocks.canRead.mockReset().mockReturnValue(true);
   mocks.get.mockReset().mockImplementation(async (url: string) => ({ success: true, data: url.endsWith('/transfers') ? { content: [], totalElements: 0 } : [] }));
   mocks.post.mockReset();
 });
@@ -45,15 +47,27 @@ async function app() {
   await router.push('/transfer/new'); await router.isReady();
   const host = mount(defineComponent({ render: () => h(RouterView, null, {
     default: ({ Component, route }: { Component: ReturnType<typeof h>; route: { fullPath: string } }) => h(KeepAlive, null, [h(Component, { key: route.fullPath })]),
-  }) }), { global: { plugins: [router], directives: { loading: () => {} }, stubs: { ...stubs, ElCard: true, ElForm: Form, ElTable: defineComponent({ render: () => h('div') }) }, renderStubDefaultSlot: true } });
+  }) }), { global: { plugins: [router], directives: { loading: () => {} }, stubs: { ...stubs, ElCard: true, ElEmpty: { props: ['description'], template: '<div>{{ description }}</div>' }, ElForm: Form, ElTable: defineComponent({ render: () => h('div') }) }, renderStubDefaultSlot: true } });
   await flushPromises();
   const state = () => host.findComponent(Transfer).vm.$.setupState as unknown as State;
-  return { router, state };
+  return { router, state, host };
 }
 function fill(s: State) {
   Object.assign(s.form, { transferType: 'WAREHOUSE_TO_WAREHOUSE', targetFactoryId: 'LOCAL_A', sourceWarehouseId: 'S', targetWarehouseId: 'T', transferDate: '2026-09-11', expectedArrivalDate: '2026-09-12', remark: 'retain me', items: [{ itemType: 'RAW_MATERIAL', selectionCategory: 'MATERIAL:原料', selectedItemId: 'M', materialTypeId: 'M', itemName: '原料', quantity: 3, unit: 'kg' }] });
 }
 describe('cached transfer draft lifecycle', () => {
+  it('keeps the list available and blocks the draft route for an inventory writer without stock read', async () => {
+    mocks.canRead.mockReturnValue(false);
+    const { router, host } = await app();
+    expect(host.text()).toContain('权限不足');
+    expect(host.find('.create-workspace').exists()).toBe(false);
+    expect(mocks.get).not.toHaveBeenCalled();
+    await router.push('/transfer/list');
+    await flushPromises();
+    expect(mocks.get).toHaveBeenCalledWith('/LOCAL_A/transfers', expect.anything());
+    expect(host.find('[data-activity-action="transfer.create.open"]').exists()).toBe(false);
+  });
+
   it('retries failed warehouses on return without resetting input or duplicating pending requests', async () => {
     let attempts=0; let finish!: (value: unknown) => void;
     mocks.get.mockImplementation((url: string) => {

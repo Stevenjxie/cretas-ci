@@ -21,8 +21,7 @@ try {
       requests.push({path:u.pathname,method:route.request().method(),mode});
       let data=[];
       if(u.pathname.endsWith('/transfers'))data={content:[],totalElements:0};
-      if(u.pathname.includes('/api/admin/role-permissions'))data=['inventory','warehouse'].map(moduleCode=>({roleCode:'factory_super_admin',moduleCode,permissionLevel:'rw'}));
-      if(u.pathname.includes('role-module-override'))data={};
+      if(u.pathname.endsWith('/permissions/current'))data={inventory:'rw',warehouse:'rw'};
       if(u.pathname.endsWith('/factories/network'))data=[{factoryId:'LOCAL_A',factoryName:'本地A'},{factoryId:'LOCAL_B',factoryName:'本地B'}];
       if(u.pathname.endsWith('/factory/warehouses')){
         if(u.pathname.includes('/LOCAL_B/'))data=[{id:'B',name:'新租户仓库'}];

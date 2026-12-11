@@ -2,10 +2,12 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.config.FactoryModuleConfig;
 import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.mapper.MaterialBatchMapper;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.factory.FactoryWarehouseRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -18,13 +20,17 @@ import com.cretas.aims.testutil.PermissionRepositoryFixtures;
 import com.cretas.aims.utils.FactoryAccessValidator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.hamcrest.Matchers.containsString;
@@ -47,12 +53,15 @@ class WarehouseInventoryReadPermissionContractTest {
     private final MaterialBatchRepository materials = mock(MaterialBatchRepository.class);
     private final FinishedGoodsBatchRepository finishedGoods = mock(FinishedGoodsBatchRepository.class);
     private final WarehouseDocumentQuery documents = mock(WarehouseDocumentQuery.class);
+    private final FactoryModuleConfigRepository factoryConfig = mock(FactoryModuleConfigRepository.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         var permissions = new PermissionServiceImpl();
         PermissionRepositoryFixtures.installSuccessfulEmpty(permissions);
+        ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryConfig);
+        when(factoryConfig.findByFactoryIdAndConfigVersion(FACTORY, 1)).thenReturn(List.of());
         var controller = new WarehouseInventoryController(new FactoryAccessValidator(users),
                 mock(FactoryService.class), materials, finishedGoods, warehouses,
                 mock(MaterialBatchMapper.class), mock(MaterialBatchService.class), documents);
@@ -69,9 +78,34 @@ class WarehouseInventoryReadPermissionContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/by-warehouse", "/warehouses"})
-    void deniesHrAdminBeforeReadingWarehouseData(String path) throws Exception {
+    @CsvSource({"/by-warehouse, 读取", "/warehouses, 读取 / 写入"})
+    void deniesHrAdminBeforeReadingWarehouseData(String path, String actions) throws Exception {
         mvc.perform(asFactoryUser(path, "hr_admin"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.message").value("您的角色 [HR管理员] 在 [库存管理] 模块无 [" + actions + "] 权限"))
+                .andExpect(jsonPath("$.actionHint", containsString("请联系工厂管理员")))
+                .andExpect(jsonPath("$.meta.module").value("inventory"))
+                .andExpect(jsonPath("$.meta.action").value("read"));
+        verifyNoInteractions(warehouses, materials, finishedGoods, documents);
+    }
+
+    @Test
+    void permitsInventoryWriterToListWarehouses() throws Exception {
+        configureInventoryWriteOnly();
+        mvc.perform(asFactoryUser("/warehouses", "hr_admin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data[0].id").value(WAREHOUSE));
+        verify(warehouses).findByFactoryIdAndDeletedAtIsNullOrderByCodeAsc(FACTORY);
+        verifyNoInteractions(materials, finishedGoods, documents);
+    }
+
+    @Test
+    void deniesInventoryWriterBeforeQueryingStock() throws Exception {
+        configureInventoryWriteOnly();
+        mvc.perform(asFactoryUser("/by-warehouse", "hr_admin"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"))
@@ -95,6 +129,13 @@ class WarehouseInventoryReadPermissionContractTest {
                 .andExpect(jsonPath("$.data[0].id").value(WAREHOUSE));
         verify(materials).findByFactoryIdAndWarehouseId(FACTORY, WAREHOUSE);
         verify(finishedGoods).findByFactoryIdAndWarehouseId(FACTORY, WAREHOUSE);
+    }
+
+    private void configureInventoryWriteOnly() {
+        var config = FactoryModuleConfig.builder()
+                .roleModuleOverride(Map.of("hr_admin", Map.of("inventory", "w")))
+                .build();
+        when(factoryConfig.findByFactoryIdAndConfigVersion(FACTORY, 1)).thenReturn(List.of(config));
     }
 
     private MockHttpServletRequestBuilder asFactoryUser(String path, String role) {

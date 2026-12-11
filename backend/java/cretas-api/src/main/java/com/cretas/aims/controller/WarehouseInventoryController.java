@@ -228,6 +228,7 @@ public class WarehouseInventoryController {
      * <p>未来 cleanup: 让 FactoryWarehouseController 也支持 targetFactoryId, 删此端点。
      */
     @GetMapping("/warehouses")
+    @RequirePermission({"inventory:read", "inventory:write"})
     @Operation(summary = "获取工厂仓库列表 (支持跨可见工厂)",
                description = "默认列出 path factoryId 的仓库; 若指定 targetFactoryId 且在可见网络中, 列目标工厂的仓库")
     public ApiResponse<List<FactoryWarehouse>> listWarehouses(
