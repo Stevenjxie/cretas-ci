@@ -183,7 +183,7 @@ try {
         '--python-classifier.url=http://127.0.0.1:18083', '--python-error-analysis.url=http://127.0.0.1:18083',
         '--spring.data.redis.host=127.0.0.1', '--spring.data.redis.port=6379', '--spring.data.redis.database=15')
     Start-StageProcess java $javaExe $javaArguments $javaPath $run $state $javaEnvironment
-    Wait-StageComponent java $commit $state 300
+    Wait-StageComponent java $commit $state 1200
     $manifest.health.java = $true
     $manifest.flywayMaxVersion = Invoke-StageSql cretas_stage_db @('-tAc',
         "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY string_to_array(version,'.')::int[] DESC LIMIT 1")
@@ -269,10 +269,10 @@ try {
     $pythonEnvironment.STAGE_ASK_OBSERVATIONS = Join-Path $run 'ask-models.jsonl'
     [IO.File]::WriteAllText($pythonEnvironment.STAGE_ASK_OBSERVATIONS, '', $StageUtf8)
     Start-StageProcess python $pythonExe @((Join-Path $PSScriptRoot 'run-python.py')) $pythonSource $run $state $pythonEnvironment
-    Wait-StageComponent python $commit $state 120
+    Wait-StageComponent python $commit $state 600
     $manifest.health.python = $true
     Start-StageProcess web $nodeExe @((Join-Path $PSScriptRoot 'web.mjs'), (Join-Path $web 'dist'), $commit) $web $run $state
-    Wait-StageComponent web $commit $state 25
+    Wait-StageComponent web $commit $state 180
     $manifest.health.web = $true
     $result = 0
 } catch {
