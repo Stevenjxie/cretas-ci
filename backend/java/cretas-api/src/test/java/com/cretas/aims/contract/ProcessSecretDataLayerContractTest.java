@@ -204,6 +204,10 @@ class ProcessSecretDataLayerContractTest {
                     "导入对账: 按工厂读已完工正式批次的完工日 / 产品编码 / 批号 / 单批良品量 / 单位 (单批总量, 本单档允许), "
                             + "不读配方表与工艺参数"),
             Map.entry("service/production/ProductionProgressDashboardService.java", "按产品 / 工序的当日产量 (总量)"),
+            Map.entry("service/inventory/impl/InventoryLedgerServiceImpl.java",
+                    "库存台账按厂和物料汇总实物移动: id / requisition_id 关联明细和需求单, material_type_id 限定物料, "
+                            + "deleted_at 过滤软删, batch_numbers 只提取源批和生产仓批标识及实拨数量, wastage_qty 计关单实物损耗。"
+                            + "库存台账读取权限为 inventory:read 或 finance:read, 仅返回台账汇总, 不读取配方、配比或工艺参数"),
             Map.entry("service/smartbi/impl/ProductionDataExportServiceImpl.java", "导出 (另一个会话负责)"));
 
     /** 配方表 + 打标实体的表 (报工 / 批次的直连 SQL 汇总同样绕过打标, 独立审查第二轮 #1 #11)。 */

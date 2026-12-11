@@ -5,6 +5,7 @@ import com.cretas.aims.entity.MaterialConsumption;
 import com.cretas.aims.entity.ProductionInterimSettlement;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
+import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.MaterialBatchRepository;
@@ -15,6 +16,8 @@ import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.service.inventory.FinishedGoodsFeedService;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.service.yield.InterimSettleReversalService;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -45,6 +48,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class InterimSettleReversalServiceImpl implements InterimSettleReversalService {
+
+    @PersistenceContext
+    private EntityManager em;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
@@ -231,6 +237,7 @@ public class InterimSettleReversalServiceImpl implements InterimSettleReversalSe
                 .map(MaterialConsumption::getBatchId).filter(java.util.Objects::nonNull).toList())) {
             materialBatchRepository.findByIdAndFactoryIdForUpdate(lockId, factoryId);
         }
+        LocalDateTime reversedAt = LocalDateTime.now();
         for (MaterialConsumption mc : consumptions) {
             MaterialBatch src = materialBatchRepository
                     .findByIdAndFactoryIdForUpdate(mc.getBatchId(), factoryId)
@@ -241,6 +248,12 @@ public class InterimSettleReversalServiceImpl implements InterimSettleReversalSe
                 newUsed = BigDecimal.ZERO; // 防御: 已用量不为负 (数据异常保护, 不静默放大)
             }
             BigDecimal restored = nz(src.getUsedQuantity()).subtract(newUsed);
+            if (mc.getSourceType() != null && MaterialConsumption.DEFERRED_REPORT_SOURCES.contains(mc.getSourceType())
+                    && src.getMaterialTypeId() != null && src.getProductTypeId() == null
+                    && src.getByproductSourceReportId() == null) {
+                em.persist(new MaterialSettlementReversal(factoryId, src.getMaterialTypeId(), src.getId(),
+                        postedAt, reversedAt, nz(mc.getQuantity()), restored));
+            }
             if (restored.signum() > 0) {
                 restoredByBatch.merge(src.getId(), restored, BigDecimal::add);
             }
