@@ -10,12 +10,13 @@ import type { VueWrapper } from '@vue/test-utils';
 
 const HEADERS = ['产品名称', '数量', '销售额'];
 const status = vi.fn();
+const confirmSave = vi.fn();
 
 vi.mock('@/api/smartbi', () => ({
   uploadAndAnalyze: vi.fn(),
   uploadFileAsync: vi.fn(async () => ({ success: true, uploadId: 91 })),
   pollUploadStatus: (...a: unknown[]) => status(...a),
-  confirmUploadAndPersist: vi.fn(),
+  confirmUploadAndPersist: (...args: unknown[]) => confirmSave(...args),
   detectTableRegions: vi.fn(async () => ({ success: false, totalRegions: 0, regions: [] })),
 }));
 vi.mock('@/store/modules/permission', () => ({
@@ -121,7 +122,10 @@ function cells(wrapper: VueWrapper, header: string): string[] {
   return col!.findAll('.col-cell').map((c) => c.text());
 }
 
-beforeEach(() => { status.mockReset(); });
+beforeEach(() => {
+  status.mockReset();
+  confirmSave.mockReset();
+});
 
 describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
   it('无价格权限: 遮盖列每格「按权限不显示」, 不是空白或 0; 数量与产品照常', async () => {
@@ -133,6 +137,8 @@ describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
     expect(cells(wrapper, '销售额')).toEqual([PRICE_MASKED_TEXT, PRICE_MASKED_TEXT]);
     expect(cells(wrapper, '数量')).toEqual(['120', '80']);
     expect(cells(wrapper, '产品名称')).toEqual(['鸡腿', '鸡翅']);
+    const fields = wrapper.findAllComponents(TableColumnStub).find(col => col.props('label') === '字段名');
+    expect(fields?.findAll('.col-cell').map(cell => cell.text())).toEqual(['产品名称', '数量']);
   });
 
   it('有价格权限: 金额原值显示, 没有「按权限不显示」', async () => {
@@ -141,5 +147,41 @@ describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
     });
     expect(cells(wrapper, '销售额')).toEqual(['3200.5', '1800']);
     expect(wrapper.html()).not.toContain(PRICE_MASKED_TEXT);
+  });
+
+  it('等待明确保存成功，重试沿用同一个已持久化上传', async () => {
+    const wrapper = await parseLarge({
+      previewData: [{ 产品名称: '鸡腿', 数量: 120, 销售额: null }],
+      maskedColumns: ['销售额'], priceRestricted: true,
+    });
+    const button = (name: string) => wrapper.findAll('button').find(item => item.text() === name)!;
+    await button('全部确认').trigger('click');
+    await button('查看分析结果').trigger('click');
+    const save = button('保存分析结果');
+    const complete = wrapper.get('.save-result');
+
+    let settle: (value: unknown) => void = () => undefined;
+    confirmSave.mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
+    await save.trigger('click');
+    await save.trigger('click');
+    expect(confirmSave).toHaveBeenCalledTimes(1);
+    settle(undefined);
+    await flushPromises();
+    expect(complete.isVisible()).toBe(false);
+    expect(save.isVisible()).toBe(true);
+
+    confirmSave.mockResolvedValueOnce({ success: false, message: '保存失败' });
+    await save.trigger('click');
+    await flushPromises();
+    expect(complete.isVisible()).toBe(false);
+
+    confirmSave.mockResolvedValueOnce({ success: true });
+    await save.trigger('click');
+    await flushPromises();
+    expect(complete.isVisible()).toBe(true);
+    expect(confirmSave.mock.calls).toHaveLength(3);
+    for (const [request] of confirmSave.mock.calls) {
+      expect(request).toMatchObject({ uploadId: 91 });
+    }
   });
 });
