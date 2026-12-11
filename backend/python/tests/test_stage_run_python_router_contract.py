@@ -8,12 +8,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HERE = Path(__file__).resolve().parent
-PYTHON_ROOT = HERE.parents[1] / "backend" / "python"
+# Python Gate runs backend/python/tests; scripts/stage has no CI of its own, so this is the only
+# place router drift can turn the local stage guard red.
+PYTHON_ROOT = Path(__file__).resolve().parents[1]
+HERE = PYTHON_ROOT.parents[1] / "scripts" / "stage"
 SETTINGS = json.loads((HERE / "ask-models.json").read_text(encoding="utf-8"))
 
 # Same import shape run-python.py uses on stage: backend/python on sys.path, `common.llm_router`.
-sys.path.insert(0, str(PYTHON_ROOT))
+if str(PYTHON_ROOT) not in sys.path:
+    sys.path.insert(0, str(PYTHON_ROOT))
 from common import llm_router as router  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("stage_run_python", HERE / "run-python.py")
