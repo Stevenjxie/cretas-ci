@@ -614,10 +614,12 @@ watch(
 );
 
 // Refresh translated server reasons without resetting forms or changing the selected event.
-let displayedReasonLanguage = locale.value;
+const localeGeneration = ref(0);
+watch(locale, () => { localeGeneration.value += 1; }, { flush: 'sync' });
+let displayedReasonGeneration = 0;
 let localeRefreshSequence = 0;
-watch([locale, loading, detailLoading, actionLoading], async ([language, batchBusy, detailBusy, actionBusy]) => {
-  if (language === displayedReasonLanguage || batchBusy || detailBusy || actionBusy || !factoryId.value) return;
+watch([localeGeneration, loading, detailLoading, actionLoading], async ([generation, batchBusy, detailBusy, actionBusy]) => {
+  if (generation === displayedReasonGeneration || batchBusy || detailBusy || actionBusy || !factoryId.value) return;
   const factory = factoryId.value;
   const batch = selectedBatchId.value;
   const event = String(detail.value?.id ?? '');
@@ -632,7 +634,7 @@ watch([locale, loading, detailLoading, actionLoading], async ([language, batchBu
       batch ? previewFactoryRecall(factory, Number(batch)) : Promise.resolve(null),
       event ? getFactoryRecall(factory, event) : Promise.resolve(null),
     ]);
-    if (refresh !== localeRefreshSequence || locale.value !== language || factoryId.value !== factory
+    if (refresh !== localeRefreshSequence || localeGeneration.value !== generation || factoryId.value !== factory
       || batchRequest !== requestSequence || eventRequest !== detailRequestSequence || actionLoading.value
       || preview.value !== originalPreview || detail.value !== originalDetail) return;
     const traces = new Map(list.map(item => [String(item.id), item.trace]));
@@ -642,21 +644,14 @@ watch([locale, loading, detailLoading, actionLoading], async ([language, batchBu
       startBlockedReason.value = batchView.operationBlockedReason ?? null;
     }
     if (eventView && originalDetail && String(eventView.id) === event && String(eventView.batchId) === batch) {
-      detail.value = {
-        ...originalDetail, trace: eventView.trace, traceWarning: eventView.traceWarning,
-        traceWarningCode: eventView.traceWarningCode, blockers: eventView.blockers,
-      };
+      detail.value = eventView;
+      preview.value = eventView;
+    } else if (!event && batchView && String(batchView.batchId) === batch) {
+      preview.value = batchView;
     }
-    const activeView = event ? eventView : batchView;
-    if (originalPreview && activeView && String(activeView.batchId) === batch) {
-      preview.value = {
-        ...originalPreview, trace: activeView.trace, traceWarning: activeView.traceWarning,
-        traceWarningCode: activeView.traceWarningCode,
-      };
-    }
-    displayedReasonLanguage = language;
+    displayedReasonGeneration = generation;
   } catch (error) {
-    if (refresh === localeRefreshSequence && locale.value === language && batchRequest === requestSequence) {
+    if (refresh === localeRefreshSequence && localeGeneration.value === generation && batchRequest === requestSequence) {
       errorMessage.value = error instanceof Error ? error.message : t('quality.recall.traceUnavailable');
     }
   }
