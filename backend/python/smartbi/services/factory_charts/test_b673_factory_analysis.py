@@ -194,3 +194,44 @@ async def test_explicit_receipt_quantity_keeps_receipt_basis(business_rows, monk
     assert len(result['recommendations']) == 1
     assert result['recommendations'][0]['source'].startswith('purchase ·')
     assert '采购入库数量' in result['answer']
+
+
+NATIVE_UNIT_NOTICE = {
+    'zh-CN': '本期没有按 袋 计量的数据，以下为其他单位',
+    'en-US': 'There is no data measured in 袋 for this period; showing the other units',
+    'it-IT': 'Per questo periodo non ci sono dati misurati in 袋; di seguito le altre unità',
+}
+
+
+def _share_planner(monkeypatch):
+    return provider(monkeypatch, lambda catalog: {'selected_ids': [
+        next(item['id'] for item in catalog if item['familyId'] == 'production.product-share')
+    ]})
+
+
+@pytest.mark.parametrize('locale', sorted(NATIVE_UNIT_NOTICE))
+async def test_native_unit_scope_without_data_in_unit_is_disclosed(business_rows, monkeypatch, locale):
+    # NATIVE-UNIT-1212: data exists in kg and 盒 only; the question scopes to 袋.
+    _share_planner(monkeypatch)
+    result = await ask('各产品的生产量占总生产量的比例，按 袋 计量', locale=locale,
+                       source='business', year=2026, periodType='all')
+    assert result['status'] == 'answered'
+    assert NATIVE_UNIT_NOTICE[locale] in result['limitations'], result['limitations']
+    assert {chart['analysis']['sourceQuantityUnit'] for chart in result['recommendations']} == {'kg', '盒'}
+    assert all(fact['unit'] != '袋' for fact in result['facts'])
+
+
+@pytest.mark.parametrize('unit', ['公斤', '千克', 'kg'])
+async def test_native_unit_scope_narrows_to_the_unit_with_data(business_rows, monkeypatch, unit):
+    _share_planner(monkeypatch)
+    result = await ask(f'各产品的生产量占总生产量的比例，按 {unit} 计量', source='business', year=2026, periodType='all')
+    assert result['status'] == 'answered'
+    assert {chart['analysis']['sourceQuantityUnit'] for chart in result['recommendations']} == {'kg'}
+    assert not [text for text in result['limitations'] if '没有按' in text or '另有' in text]
+
+
+async def test_native_question_without_unit_scope_is_unaffected(business_rows, monkeypatch):
+    _share_planner(monkeypatch)
+    result = await ask('各产品的生产量占总生产量的比例', source='business', year=2026, periodType='all')
+    assert {chart['analysis']['sourceQuantityUnit'] for chart in result['recommendations']} == {'kg', '盒'}
+    assert not [text for text in result['limitations'] if '没有按' in text]

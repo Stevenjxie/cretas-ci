@@ -1405,8 +1405,8 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         if not focus_stock:
             # One analysis exists once per unit; answer with every unit, not the one the planner named.
             selected_ids, omitted_units = conversation.unit_partitions(selected_ids, planning_candidates)
-            if configured_blacklake and selected_ids:
-                # The question's own unit scope ("按 KG 计量", same extraction as the rule selection) narrows the
+            if selected_ids:
+                # Native and configured-Blacklake paths alike (NATIVE-UNIT-1212). The question's own unit scope ("按 KG 计量", same extraction as the rule selection) narrows the
                 # per-unit partitions; it reaches the generic path the way it reached the keyword route.
                 scoped = planner_catalog._UNIT_SCOPE.search(request.question.casefold())
                 if scoped:
