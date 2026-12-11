@@ -37,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class PlatformActorBoundaryContractTest {
@@ -59,10 +60,13 @@ class PlatformActorBoundaryContractTest {
         when(jwt.validateToken(anyString())).thenReturn(true);
         when(jwt.getUserIdFromToken(anyString())).thenReturn(42L);
         when(jwt.getFactoryIdFromToken(anyString())).thenReturn("PLATFORM");
-        when(jwt.getRoleFromToken(anyString())).thenReturn("operator");
+        when(jwt.getRoleFromToken(anyString())).thenReturn("warehouse_manager");
         User user = new User(); user.setId(42L); user.setFactoryId("PLATFORM"); user.setIsActive(true); user.setFullName("Factory Person");
+        user.setRoleCode("warehouse_manager");
         when(users.findById(42L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(42L, "PLATFORM")).thenReturn(Optional.of(user));
         var permissionService = mock(PermissionService.class);
+        when(permissionService.hasAnyPermission(any(User.class), eq("inventory:read"))).thenReturn(true);
         var write = new PlatformRolePermissionWriteService(rows, audits, permissionService);
         when(rows.save(any(PlatformRolePermission.class))).thenAnswer(i -> i.getArgument(0));
         when(audits.save(any(PlatformRolePermissionAudit.class))).thenAnswer(i -> i.getArgument(0));
@@ -156,16 +160,17 @@ class PlatformActorBoundaryContractTest {
     }
 
     @Test
-    void typedPlatformAuditorPassesTenantCheckButNotFactoryValidator() throws Exception {
+    void typedPlatformAuditorPassesTenantCheckButCannotReadInventory() throws Exception {
         when(jwt.isExplicitPlatformToken("platform")).thenReturn(true);
         when(jwt.getRoleFromToken("platform")).thenReturn("auditor");
-        // JWT 租户检查：已验证的平台主体可进入 URL 工厂（下游再做遮蔽/拒绝）。
+        // JWT 识别平台身份，库存模块权限闸拒绝审计员读取工厂业务数据。
         mvc.perform(get("/api/mobile/F002/inventory/by-warehouse?warehouseId=wh")
-                .header("Authorization", "Bearer platform")).andExpect(status().isOk());
-        // FactoryAccessValidator：auditor 无跨厂旁路，直接拒绝且不拿平台 ID 查 users。
+                .header("Authorization", "Bearer platform")).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("该平台角色无权访问工厂业务权限"));
         mvc.perform(get("/api/mobile/PLATFORM/inventory/by-warehouse?warehouseId=wh&targetFactoryId=F002")
                 .header("Authorization", "Bearer platform")).andExpect(status().isForbidden());
         verify(users, never()).findById(anyLong());
+        verifyNoInteractions(warehouseRepo);
     }
 
     @Test
@@ -226,7 +231,9 @@ class PlatformActorBoundaryContractTest {
     @Test
     void ordinaryFactoryUserRetainsOwnFactoryAccess() throws Exception {
         User user = new User(); user.setId(42L); user.setFactoryId("F001"); user.setIsActive(true);
+        user.setRoleCode("warehouse_manager");
         when(users.findById(42L)).thenReturn(Optional.of(user));
+        when(users.findByIdAndFactoryId(42L, "F001")).thenReturn(Optional.of(user));
         when(jwt.getFactoryIdFromToken("factory")).thenReturn("F001");
         mvc.perform(get("/api/mobile/F001/inventory/by-warehouse?warehouseId=wh").header("Authorization", "Bearer factory"))
                 .andExpect(status().isOk());

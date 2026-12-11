@@ -680,6 +680,11 @@ export const usePermissionStore = defineStore('permission', () => {
     return permission === 'rw' || permission === 'w';
   }
 
+  function canRead(module: ModuleName): boolean {
+    const level = permissionLevelFor(String(module));
+    return canAccess(module) && (level === 'r' || level === 'rw');
+  }
+
   function hasFullAccess(module: ModuleName): boolean {
     const permission = permissionLevelFor(String(module));
     return permission === 'rw';
@@ -761,6 +766,7 @@ export const usePermissionStore = defineStore('permission', () => {
     applyUserModuleAccess,
     setRole,
     canAccess,
+    canRead,
     canWrite,
     hasFullAccess,
     getPermissionLevel,
