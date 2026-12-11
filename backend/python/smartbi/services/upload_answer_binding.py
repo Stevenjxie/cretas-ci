@@ -304,20 +304,20 @@ def _skipped_note(result, locale):
     )[lang] for col, cells in (getattr(result, "skipped_cells", None) or {}).items())
 
 
-def _cut_note(picked, result, locale):
+def _cut_note(result, locale, *, complete_group_scope):
     """Say how a grouped result or a row listing was cut for display, and total every group."""
     lang = _LOCALES[locale]
     lines = []
     total, shown = result.group_count, result.group_shown
-    if result.mode == "grouped" and total > shown > 0:
+    if result.mode == "grouped" and shown > 0 and (total > shown or (complete_group_scope and total == shown and result.group_ranked)):
         number = lambda value: format_fact_number(Decimal(value), 0, locale)  # noqa: E731
-        if result.group_order == "time":
+        if result.group_order == "time" and total > shown:
             lines.append((
                 f"共 {number(total)} 组，按时间顺序展示最近 {number(shown)} 组。",
                 f"{number(total)} groups in total; showing the most recent {number(shown)} in time order.",
                 f"{number(total)} gruppi in totale; mostrati gli ultimi {number(shown)} in ordine di tempo.",
             )[lang])
-        else:
+        elif result.group_order != "time":
             # Only server-side words: the operation and the column, never the planner's metric name.
             direction = (("降序", "descending", "decrescente") if result.group_descending
                          else ("升序", "ascending", "crescente"))[lang]
@@ -326,11 +326,18 @@ def _cut_note(picked, result, locale):
             operation = func[lang] if func else ""
             order = (f"按{operation}「{column}」{direction}", f"by {operation + ' ' if operation else ''}“{column}” {direction}",
                      f"per {operation + ' ' if operation else ''}«{column}» {direction}")[lang]
-            lines.append((
-                f"共 {number(total)} 组，{order}展示前 {number(shown)} 组。",
-                f"{number(total)} groups in total; showing the first {number(shown)} {order}.",
-                f"{number(total)} gruppi in totale; mostrati i primi {number(shown)} {order}.",
-            )[lang])
+            if total == shown:
+                lines.append((
+                    f"排序范围共 {number(total)} 组，{order}。",
+                    f"Ranking scope: {number(total)} groups, ordered {order}.",
+                    f"Ambito della classifica: {number(total)} gruppi, ordinati {order}.",
+                )[lang])
+            else:
+                lines.append((
+                    f"共 {number(total)} 组，{order}展示前 {number(shown)} 组。",
+                    f"{number(total)} groups in total; showing the first {number(shown)} {order}.",
+                    f"{number(total)} gruppi in totale; mostrati i primi {number(shown)} {order}.",
+                )[lang])
     elif result.mode == "rows" and result.matched_rows > len(result.rows) > 0 and not result.group_by:
         matched = format_fact_number(Decimal(result.matched_rows), 0, locale)
         count = format_fact_number(Decimal(len(result.rows)), 0, locale)
@@ -481,7 +488,8 @@ async def _bind_upload_answer(outcome, question, locale, select, *, timeout, pre
         for candidate in candidates for fact in candidate.facts
     )
     if outcome.exact_plan and not monetary_ratio:
-        return _render_picked(candidates, outcome.result, locale, source_id, restricted, defer_charts=defer_charts)
+        return _render_picked(candidates, outcome.result, locale, source_id, restricted,
+                              defer_charts=defer_charts, complete_group_scope=True)
     try:
         prompt = json.dumps({"question": question, "previous_question": previous_question, "candidates": [
             {"id": candidate.id, **candidate.scope} for candidate in candidates
@@ -507,13 +515,13 @@ async def _bind_upload_answer(outcome, question, locale, select, *, timeout, pre
     return _render_picked(picked, outcome.result, locale, source_id, restricted, defer_charts=defer_charts)
 
 
-def _render_picked(picked, result, locale, source_id, restricted, *, defer_charts=False):
+def _render_picked(picked, result, locale, source_id, restricted, *, defer_charts=False, complete_group_scope=False):
     for selection in picked:
         for fact in selection.facts:
             if (fact.value is None or fact.unavailable) and not _empty_group(fact):
                 return unavailable_upload_answer(locale, "no_usable_plan", issue=fact.unavailable)
     body = "\n".join(_render_selected(item, result, locale) for item in picked)
-    for note in (_cut_note(picked, result, locale), _skipped_note(result, locale)):
+    for note in (_cut_note(result, locale, complete_group_scope=complete_group_scope), _skipped_note(result, locale)):
         if note:
             body = f"{body}\n{note}"
     if restricted or source_id is None:

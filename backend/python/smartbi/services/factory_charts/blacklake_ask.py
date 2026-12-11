@@ -84,6 +84,8 @@ _UNIT_WORDS = {
     "箱": ("case", "cases", "cartone", "cartoni"),
     "瓶": ("bottle", "bottles", "bottiglia", "bottiglie"),
     "桶": ("barrel", "barrels", "fusto", "fusti"),
+    "吨": ("metric tonne", "metric tonnes", "tonnellata", "tonnellate"),
+    "kg/箱": ("kg/case", "kg/case", "kg/cartone", "kg/cartone"),
 }
 # Only generic stage names are translated; customer-defined stage names stay verbatim.
 _GENERIC_STAGES = frozenset({"包装", "切配"})

@@ -16,6 +16,14 @@ def test_legacy_ask_defects_cover_all_stages():
     assert "成品入库 0" not in answer
 
 
+def test_legacy_ask_states_zero_defects_for_all_reported_stages():
+    rows = [{**row, "defect_qty": 0} for row in _rows()]
+    question = "上周不良有哪些"
+    answer = _production_answer(rows, question, lambda zh, en, it: zh)
+    assert answer == "有报工记录的 3 道工序均未记录到不良。"
+    assert _production_answer([], question, lambda zh, en, it: zh) is None
+
+
 def test_explicit_finished_scope_is_retained():
     answer = _production_answer(_rows(), "成品入库不良", lambda zh, en, it: zh)
     assert "成品入库不良数量：0 KG" in answer
