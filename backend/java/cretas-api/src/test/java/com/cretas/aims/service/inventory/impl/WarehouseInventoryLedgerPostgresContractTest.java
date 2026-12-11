@@ -349,6 +349,84 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(line.getCustomerSuppliedInboundQty()).isNull();
     }
 
+    /** B669-AMT r2 (B1): 归属为空的历史 OPENING 批按本厂处理 — 有价计入库金额, 不被三值逻辑吃成 0. */
+    @Test
+    void nullOwnershipOpeningWithPriceIsValuedAsCompanyStock() {
+        LocalDate day = transferDay.plusDays(7);
+        Long owner = material.getCreatedBy();
+        var legacy = batch("AMT-NULL-PRICED", SOURCE, day, "10", "0", owner);
+        legacy.setSourceDocType("OPENING");
+        legacy.setOwnership(null);
+        legacy.setUnitPrice(new BigDecimal("4"));
+        em.flush();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM material_batches WHERE id = ? AND ownership IS NULL",
+                Integer.class, "AMT-NULL-PRICED")).isEqualTo(1);
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("10");
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("40.00");
+        assertThat(line.getCustomerSuppliedInboundQty()).isNull();
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("40.00");
+    }
+
+    /** B669-AMT r2 (B1): 归属为空的历史 OPENING 批缺单价 → 入库金额未知 (null), 不当 0. */
+    @Test
+    void nullOwnershipOpeningWithoutPriceMakesInboundAmountUnknown() {
+        LocalDate day = transferDay.plusDays(8);
+        Long owner = material.getCreatedBy();
+        var priced = batch("AMT-NULL-P2", SOURCE, day, "10", "0", owner);
+        priced.setSourceDocType("OPENING");
+        priced.setUnitPrice(new BigDecimal("4"));
+        var legacy = batch("AMT-NULL-NOPRICE", SOURCE, day, "5", "0", owner);
+        legacy.setSourceDocType("OPENING");
+        legacy.setOwnership(null);
+        em.flush();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM material_batches WHERE id = ? AND ownership IS NULL",
+                Integer.class, "AMT-NULL-NOPRICE")).isEqualTo(1);
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("15");
+        assertThat(line.getInboundAmount()).isNull();
+        assertThat(line.getClosingAmount()).isNull();
+        assertThat(line.getOutboundAmount()).isNull();
+        assertThat(line.getMovingAvgUnitPrice()).isNull();
+    }
+
+    /**
+     * B669-AMT r2 (B2): 期内有客户来料且有出库时金额守恒 — 期初金额 + 入库金额 − 出库金额 = 期末金额, 期末 ≥ 0,
+     * 显示的移动均价 × 期末数量 = 期末金额 (客户来料数量留在均价分母里, 出库按同一均价计价).
+     */
+    @Test
+    void customerSuppliedInboundWithOutboundKeepsAmountsConserved() {
+        LocalDate day = transferDay.plusDays(9);
+        Long owner = material.getCreatedBy();
+        var company = batch("AMT-CONS-OPEN", SOURCE, day, "30", "20", owner);
+        company.setSourceDocType("OPENING");
+        company.setUnitPrice(new BigDecimal("2.5"));
+        var customer = batch("AMT-CONS-CUST", SOURCE, day, "20", "20", owner);
+        customer.setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+        consumption(company, "20", "RAW_MATERIAL", day.atTime(9, 0), day.atTime(9, 0), owner);
+        consumption(customer, "20", "RAW_MATERIAL", day.atTime(9, 0), day.atTime(9, 0), owner);
+        em.flush();
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getInboundQty()).isEqualByComparingTo("50");
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("75.00");
+        assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("20");
+        assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("40");
+        assertThat(line.getClosingQty()).isEqualByComparingTo(line.getOpeningQty().add(BigDecimal.TEN));
+
+        BigDecimal openingAmount = line.getOpeningAmount() == null ? BigDecimal.ZERO : line.getOpeningAmount();
+        assertThat(line.getClosingAmount()).isNotNull();
+        assertThat(line.getOutboundAmount()).isNotNull();
+        assertThat(line.getClosingAmount().signum()).isGreaterThanOrEqualTo(0);
+        assertThat(line.getOutboundAmount().signum()).isGreaterThanOrEqualTo(0);
+        assertThat(openingAmount.add(line.getInboundAmount()).subtract(line.getOutboundAmount()))
+                .isCloseTo(line.getClosingAmount(), org.assertj.core.data.Offset.offset(new BigDecimal("0.05")));
+        assertThat(line.getMovingAvgUnitPrice().multiply(line.getClosingQty()))
+                .isCloseTo(line.getClosingAmount(), org.assertj.core.data.Offset.offset(new BigDecimal("0.05")));
+    }
+
     @ParameterizedTest
     @CsvSource({"23, 0", "20, 3"})
     void requisitionTransfersAndReturnsCancelForFactoryButReconcileBothWarehouses(String settled, String wastage) {

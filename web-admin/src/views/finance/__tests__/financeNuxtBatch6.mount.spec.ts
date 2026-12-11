@@ -272,6 +272,31 @@ describe('inventory-ledger 进销存台账', () => {
     expect(cells).toContain('5.00');      // 出库金额
     expect(w.findAll('[data-testid="ledger-masked"]').length).toBe(3); // 入库金额 / 调整金额 / 移动均价 为 null
     expect(cells).toContain('—');
+    // B669-AMT r2: 有价格权限且同行还有金额 → 是「未知」(缺单价), 不是「需要财务权限」
+    const unknown = w.findAll('[data-testid="ledger-masked"]');
+    expect(unknown.map((c) => c.attributes('data-amount-state'))).toEqual(['unknown', 'unknown', 'unknown']);
+    expect(unknown[0].attributes('title')).toContain('缺单价');
+    expect(w.html()).not.toContain('需要财务权限');
+  });
+  it.each([
+    [false, 'masked', '需要财务权限查看金额'],
+    [true, 'unresolved', '可能缺少单价'],
+  ])('all-null amount row: canViewPrice=%s → %s tooltip', async (canViewPrice, state, tip) => {
+    mocks.perm = reactive({ canWrite: () => true, canAccess: () => true, canViewPrice });
+    const allNull = [{ ...lines[0], openingAmount: null, outboundAmount: null, closingAmount: null }];
+    mocks.get.mockImplementation(async (url: string) => (url.endsWith('/inventory/ledger')
+      ? { success: true, data: { startDate: '2026-11-01', endDate: '2026-11-17', lines: allNull } }
+      : { success: true, data: [] }));
+    const w = mount(LedgerPage, { global: { stubs } });
+    await flushPromises();
+    await w.get('[data-testid="ledger-start"]').setValue('2026-11-01');
+    await w.get('[data-testid="ledger-end"]').setValue('2026-11-17');
+    await w.get('[data-testid="ledger-query"]').trigger('click');
+    await flushPromises();
+    const masked = w.findAll('[data-testid="ledger-masked"]');
+    expect(masked.length).toBe(6);
+    expect(new Set(masked.map((c) => c.attributes('data-amount-state')))).toEqual(new Set([state]));
+    expect(masked[0].attributes('title')).toContain(tip);
   });
   it('shows incomplete history and clears prior ledger rows', async () => {
     let calls = 0;

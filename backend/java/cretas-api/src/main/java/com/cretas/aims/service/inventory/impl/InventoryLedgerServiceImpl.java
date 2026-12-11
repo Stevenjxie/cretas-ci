@@ -562,8 +562,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal inboundQty = aggregateInboundQty(factoryId, mt.getId(), start, end, warehouseId);
         InboundValuation inboundValuation = aggregateInboundAmount(factoryId, mt.getId(), start, end, warehouseId);
         BigDecimal inboundAmount = inboundValuation.amount();
-        // 移动均价分母只含本厂计价的入库量: 客户来料不计本厂成本, 计入分母会摊薄均价 (B669-AMT)
-        BigDecimal valuedInboundQty = nvl(inboundQty).subtract(inboundValuation.customerQty());
+        // B669-AMT r2: 客户来料数量仍在移动均价分母里 (同 main 口径), 出库不分归属前保证金额守恒、期末不为负
 
         // === 出库-生产领用 (MaterialBatch usedQuantity 变化) ===
         InternalMovement internal = internalMovement(factoryId, mt.getId(), start, end.plusDays(1), warehouseId);
@@ -617,9 +616,9 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             BigDecimal openAmt = nvl(openingAmount);
             // 出库金额: 按移动均价 (期初均价 * 出库量) 估算
             BigDecimal avgPrice = (openAmt.add(inAmount).compareTo(ZERO) > 0
-                    && nvl(openingQty).add(valuedInboundQty).compareTo(ZERO) > 0)
+                    && nvl(openingQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
                     ? openAmt.add(inAmount)
-                    .divide(nvl(openingQty).add(valuedInboundQty), PRICE_SCALE, RoundingMode.HALF_UP)
+                    .divide(nvl(openingQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
                     : null;
 
             if (avgPrice != null) {
@@ -759,7 +758,6 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal inboundQty = aggregateInboundQty(factoryId, materialTypeId, gapStart, gapEnd, null);
         InboundValuation inboundValuation = aggregateInboundAmount(factoryId, materialTypeId, gapStart, gapEnd, null);
         BigDecimal inboundAmount = inboundValuation.amount();
-        BigDecimal valuedInboundQty = nvl(inboundQty).subtract(inboundValuation.customerQty());
         BigDecimal outProdQty = aggregateProductionOutQty(factoryId, materialTypeId, gapStart, gapEnd, readMode, null)
                 .add(internalMovement(factoryId, materialTypeId, gapStart, gapEnd.plusDays(1), null).wastage());
         BigDecimal outSalesQty = aggregateSalesOutQty(factoryId, materialTypeId, gapStart, gapEnd);
@@ -786,11 +784,11 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             BigDecimal adjAmt = (profitAmount != null || lossAmount != null)
                     ? nvl(profitAmount).subtract(nvl(lossAmount))
                     : ZERO;
-            // 移动均价估算 (同 buildLine 出库金额估算口径): (期初金额+本厂计价入库金额) / (期初数量+本厂计价入库数量)
+            // 移动均价估算 (同 buildLine 出库金额估算口径): (期初金额+入库金额) / (期初数量+入库数量)
             BigDecimal avgPrice = (baseAmt.add(inAmt).compareTo(ZERO) > 0
-                    && nvl(baseQty).add(valuedInboundQty).compareTo(ZERO) > 0)
+                    && nvl(baseQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
                     ? baseAmt.add(inAmt)
-                    .divide(nvl(baseQty).add(valuedInboundQty), PRICE_SCALE, RoundingMode.HALF_UP)
+                    .divide(nvl(baseQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
                     : null;
             if (avgPrice != null) {
                 BigDecimal outAmt = nonTransferOut.multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
@@ -999,14 +997,20 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     /**
      * 入库计价结果. amount null = 无价或未知; unknown = 有本厂入库批缺单价 (金额不可信, 期末/出库/均价一并 null);
-     * customerQty = 入库数量里的客户来料部分 (不计本厂成本, 不进移动均价分母).
+     * customerQty = 入库数量里的客户来料部分 (金额不计本厂成本; 数量仍留在移动均价分母, 保金额守恒, 见 B669-AMT r2).
      */
     private record InboundValuation(BigDecimal amount, boolean unknown, BigDecimal customerQty) {
     }
 
-    /** 客户来料批: 来源是客户来料登记/销售订单客户供料, 或归属标为客户自有. 参数 :customerSources / :customerOwned. */
+    /**
+     * 客户来料批: 来源是客户来料登记/销售订单客户供料, 或归属显式标为客户自有. 参数 :customerSources / :customerOwned.
+     * 必须二值: 历史批 ownership 可为 NULL (V20261028_103 未回填), 按本厂处理 (同入库数量口径);
+     * 裸 {@code b.ownership = :customerOwned} 在 NULL 时为 NULL, NOT(...) 仍为 NULL, 会让本厂 OPENING 的
+     * 金额与缺单价计数一起掉进 ELSE 0 (B669-AMT r2).
+     */
     private static final String CUSTOMER_SUPPLIED_BATCH =
-            "b.sourceDocType IN :customerSources OR b.ownership = :customerOwned";
+            "((b.sourceDocType IS NOT NULL AND b.sourceDocType IN :customerSources)"
+                    + " OR (b.ownership IS NOT NULL AND b.ownership = :customerOwned))";
 
     /** OPENING/客户来料批的原始入库量 — 与 aggregateInboundQty 的数量表达式一致. */
     private static final String OPENING_RECEIPT_QTY = """
