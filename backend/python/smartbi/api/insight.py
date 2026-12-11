@@ -13,9 +13,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from common.responses import ApiException, ErrorCode
+from common.tenant_identity import caller_factory
 from smartbi.services.insight_price_visibility import (
-    can_view_insight_prices, contains_amount, contains_amount_label, insight_tier_scope, is_price_label,
+    OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, insight_tier_scope,
+    is_price_label, parse_operating_quantity,
 )
+from smartbi.tenant_ctx import get_factory_id, is_real_factory
 
 from services.insight_generator import InsightGenerator
 
@@ -306,8 +309,30 @@ async def analyze_metrics(metrics: List[dict], http_request: Request):
         return InsightResponse(success=False, error="分析生成失败，请稍后重试", message="分析生成失败，请稍后重试")
 
 
-async def _load_upload_data(upload_id: int, limit: int = 50000) -> List[Dict[str, Any]]:
-    """Load upload data from PostgreSQL by upload_id."""
+async def _require_quick_summary_upload(upload_id: int, factory_id: str) -> None:
+    from smartbi.config import get_pg_pool
+
+    if not is_real_factory(factory_id):
+        raise HTTPException(status_code=403, detail="A factory identity is required for this upload")
+    pool = await get_pg_pool()
+    if not pool:
+        raise HTTPException(status_code=503, detail="Upload storage unavailable")
+    async with pool.acquire() as conn:
+        owned = await conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM smart_bi_pg_excel_uploads WHERE id = $1 AND factory_id = $2)",
+            upload_id, factory_id,
+        )
+    if not owned:
+        raise HTTPException(status_code=404, detail="Upload not found")
+
+
+async def _load_upload_data(
+    upload_id: int, limit: int = 50000, *, factory_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Load rows from an upload owned by the request or ingest factory."""
+    factory_id = factory_id or get_factory_id()
+    if not is_real_factory(factory_id):
+        return []
     try:
         from smartbi.config import get_pg_pool
         import json as _json
@@ -317,8 +342,10 @@ async def _load_upload_data(upload_id: int, limit: int = 50000) -> List[Dict[str
             return []
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT row_data FROM smart_bi_dynamic_data WHERE upload_id = $1 LIMIT $2",
-                upload_id, limit
+                """SELECT d.row_data FROM smart_bi_dynamic_data d
+                   JOIN smart_bi_pg_excel_uploads u ON u.id = d.upload_id
+                   WHERE u.id = $1 AND u.factory_id = $2 ORDER BY d.id LIMIT $3""",
+                upload_id, factory_id, limit,
             )
             if rows:
                 return [_json.loads(r['row_data']) if isinstance(r['row_data'], str) else r['row_data'] for r in rows]
@@ -327,13 +354,16 @@ async def _load_upload_data(upload_id: int, limit: int = 50000) -> List[Dict[str
     return []
 
 
-async def _load_agg_strategy_map(upload_id: int) -> Dict[str, str]:
+async def _load_agg_strategy_map(upload_id: int, *, factory_id: Optional[str] = None) -> Dict[str, str]:
     """Load persisted agg_strategy map for an upload's columns.
 
     Apr 25 2026 — replaces inline regex+stats heuristic. Falls back to {} on
     any error (caller defaults each numeric col to 'sum').
     """
     out: Dict[str, str] = {}
+    factory_id = factory_id or get_factory_id()
+    if not is_real_factory(factory_id):
+        return out
     try:
         from smartbi.config import get_pg_pool
         pool = await get_pg_pool()
@@ -341,10 +371,11 @@ async def _load_agg_strategy_map(upload_id: int) -> Dict[str, str]:
             return out
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT original_name, agg_strategy
-                   FROM smart_bi_pg_field_definitions
-                   WHERE upload_id = $1""",
-                int(upload_id),
+                """SELECT d.original_name, d.agg_strategy
+                   FROM smart_bi_pg_field_definitions d
+                   JOIN smart_bi_pg_excel_uploads u ON u.id = d.upload_id
+                   WHERE u.id = $1 AND u.factory_id = $2""",
+                int(upload_id), factory_id,
             )
             for r in rows:
                 out[r["original_name"]] = (r["agg_strategy"] or "sum")
@@ -423,7 +454,11 @@ def compute_quick_summary(
     import pandas as pd
     from smartbi.config import coerce_numeric_columns
 
-    df = coerce_numeric_columns(pd.DataFrame(data))
+    df = pd.DataFrame(data)
+    for name in df.columns:
+        if OPERATING_MEASURE.fullmatch(str(name).strip()):
+            df[name] = df[name].map(parse_operating_quantity)
+    df = coerce_numeric_columns(df)
     agg_by_name = agg_by_name or {}
 
     summary: Dict[str, Any] = {
@@ -513,6 +548,7 @@ async def quick_summary(request: Request):
         # Determine data source
         data: List[Dict[str, Any]] = []
         upload_id_for_agg: Optional[int] = None
+        factory_id: Optional[str] = None
         if isinstance(body, list):
             data = body
         elif isinstance(body, dict):
@@ -523,8 +559,10 @@ async def quick_summary(request: Request):
                     upload_id_for_agg = int(upload_id)
                 except (TypeError, ValueError):
                     raise ApiException(f"Invalid upload_id: {upload_id}", ErrorCode.VALIDATION_ERROR, 400)
+                factory_id = caller_factory(request)
+                await _require_quick_summary_upload(upload_id_for_agg, factory_id)
             if not data and upload_id_for_agg is not None:
-                data = await _load_upload_data(upload_id_for_agg)
+                data = await _load_upload_data(upload_id_for_agg, factory_id=factory_id)
         else:
             raise ApiException("Expected JSON array or object with upload_id", ErrorCode.VALIDATION_ERROR, 400)
 
@@ -545,7 +583,7 @@ async def quick_summary(request: Request):
 
         agg_by_name: Dict[str, str] = {}
         if upload_id_for_agg is not None:
-            agg_by_name = await _load_agg_strategy_map(upload_id_for_agg)
+            agg_by_name = await _load_agg_strategy_map(upload_id_for_agg, factory_id=factory_id)
 
         if can_view_prices:
             return compute_quick_summary(data, agg_by_name)

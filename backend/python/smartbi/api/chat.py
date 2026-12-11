@@ -57,7 +57,7 @@ from smartbi.services.question_chart import (
 )
 from smartbi.services.insight_price_visibility import (
     OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, redact_amounts,
-    restricted_chat_scope,
+    parse_operating_quantity, restricted_chat_scope,
 )
 from smartbi.services.insights.answer_language import (
     AnswerLanguageError, MESSAGES, business_names, collect_plain_answer, localize_answer, require_language,
@@ -1300,9 +1300,10 @@ def _restricted_operating_rows(rows, *, sample_only=True) -> list[dict]:
         projected = {}
         for key, value in row.items():
             field = key.strip()
-            if OPERATING_MEASURE.fullmatch(field) and isinstance(value, (int, float)):
-                if not isinstance(value, bool) and math.isfinite(value):
-                    projected[field] = value
+            if OPERATING_MEASURE.fullmatch(field):
+                number = parse_operating_quantity(value)
+                if number is not None:
+                    projected[field] = number
             elif (field.lower() in _OPERATING_DIMENSIONS and isinstance(value, str)
                   and not contains_amount_label(value)
                   and (sample_only or not contains_amount(value, include_unqualified=True))):

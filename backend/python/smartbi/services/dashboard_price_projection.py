@@ -373,7 +373,8 @@ def restrict_summary(summary: Any) -> Any:
             if not isinstance(column, dict):
                 continue
             name = column.get("name")
-            if names_operating(name) or not (names_money(name) or any(column.get(stat) is not None for stat in _STATS)):
+            operating = isinstance(name, str) and insight_price_visibility.OPERATING_MEASURE.fullmatch(name.strip())
+            if operating or not (names_money(name) or any(column.get(stat) is not None for stat in _STATS)):
                 columns.append(column)
             else:
                 # B150 选 A (review F6): a cache hit keeps the 按权限不显示 card the live reply had —
