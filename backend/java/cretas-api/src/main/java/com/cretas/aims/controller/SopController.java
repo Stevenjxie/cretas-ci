@@ -309,7 +309,7 @@ public class SopController {
      * 将分析结果 Map 转换为 SopAnalysisResult
      */
     @SuppressWarnings("unchecked")
-    private SopAnalysisResult convertToAnalysisResult(Map<String, Object> result, String fileUrl, String skuCode) {
+    static SopAnalysisResult convertToAnalysisResult(Map<String, Object> result, String fileUrl, String skuCode) {
         SopAnalysisResult.SopAnalysisResultBuilder builder = SopAnalysisResult.builder()
                 .success(Boolean.TRUE.equals(result.get("success")))
                 .fileUrl(fileUrl)
@@ -366,6 +366,62 @@ public class SopController {
             builder.summary((String) result.get("summary"));
         }
 
+        applyToolChainOutputs(builder, result);
+
         return builder.build();
+    }
+
+    /**
+     * 工具链真实回包形状: {success, outputs:{parseResult:{data:{steps,stepCount,...}},
+     * complexityResult:{data:{level,reason,stepCount,...}}}, warning?}。
+     * 解析结果的步骤数优先，其次复杂度结果的 stepCount；都取不到保持 null（不知道不是 0）。
+     * 带 warning（只解析了前缀页）时不从步骤数推 stepCount。
+     */
+    @SuppressWarnings("unchecked")
+    private static void applyToolChainOutputs(SopAnalysisResult.SopAnalysisResultBuilder builder,
+                                              Map<String, Object> result) {
+        if (!(result.get("outputs") instanceof Map<?, ?> outputs)) {
+            return;
+        }
+        Map<String, Object> parse = outputData(outputs.get("parseResult"));
+        Map<String, Object> complexity = outputData(outputs.get("complexityResult"));
+        boolean partial = result.get("warning") != null;
+
+        Integer stepCount = null;
+        if (!partial && parse.get("steps") instanceof List<?> steps && !steps.isEmpty()) {
+            stepCount = steps.size();
+            builder.processingSteps((List<Map<String, Object>>) steps);
+        }
+        if (stepCount == null && !partial && complexity.get("stepCount") instanceof Number n && n.intValue() > 0) {
+            stepCount = n.intValue();
+        }
+        builder.stepCount(stepCount);
+
+        if (complexity.get("level") instanceof Number n) {
+            builder.complexityLevel(n.intValue());
+        }
+        if (complexity.get("reason") instanceof String reason) {
+            builder.analysisReason(reason);
+        }
+        if (complexity.get("skillRequired") instanceof Number n) {
+            builder.minSkillRequired(n.intValue());
+        }
+        if (complexity.get("qualityCheckCount") instanceof Number n) {
+            builder.qualityCheckCount(n.intValue());
+        }
+        if (complexity.get("specialEquipment") instanceof Boolean b) {
+            builder.specialEquipmentRequired(b);
+        }
+        if (complexity.get("estimatedMinutes") instanceof Number n) {
+            builder.estimatedMinutes(n.intValue());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> outputData(Object output) {
+        if (output instanceof Map<?, ?> m && m.get("data") instanceof Map<?, ?> data) {
+            return (Map<String, Object>) data;
+        }
+        return Map.of();
     }
 }
