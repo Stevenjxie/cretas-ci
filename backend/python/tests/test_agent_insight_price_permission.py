@@ -259,6 +259,63 @@ async def test_executive_price_cache_tracks_grant_and_revocation_for_the_same_ro
     assert hidden["cacheToken"] != granted["cacheToken"] and len(state.prompts) == 2
 
 
+@pytest.mark.parametrize("visible_first", [True, False], ids=["priced-first", "restricted-first"])
+@pytest.mark.parametrize("locale,priced,safe,notice", [
+    ("zh-CN", PRICE_REPLY, SAFE_REPLY, "当前权限下不显示金额"),
+    ("en-US", "Revenue was CNY 98,765.43.", "Check the order records.",
+     "Amounts are not shown with your current permissions"),
+    ("it-IT", "Il fatturato è di 98.765,43 euro.", "Verifica gli ordini del periodo.",
+     "Gli importi non sono visibili con le autorizzazioni attuali"),
+])
+async def test_custom_sse_checks_cached_body_and_separates_price_tiers(
+    dashboard, monkeypatch, visible_first, locale, priced, safe, notice,
+):
+    from common import smartbi_analysis_cache as storage
+
+    client, state = dashboard
+    headers = {**HEADERS, "X-Factory-Id": "F006", "Accept-Language": locale}
+    original_key = api._cache_key
+    keys = {}
+
+    def capture_key(scope, price_visible, *args):
+        key = original_key(scope, price_visible, *args)
+        keys[price_visible] = key
+        return key
+
+    monkeypatch.setattr(api, "_cache_key", capture_key)
+    state.results[:] = [priced, safe] if visible_first else [safe, priced]
+    tokens = {}
+    for hit in (False, True):
+        for visible in (visible_first, not visible_first):
+            response, answer, finance, done = await ask(client, True, visible, headers=headers)
+            assert response.headers[api.PRICE_VIEW_HEADER] == str(visible).lower()
+            assert answer == (priced if visible else safe) and done["cacheHit"] is hit
+            assert finance == ({"bills": 37, "revenue": REVENUE} if visible else {"bills": 37})
+            if hit:
+                assert done["cacheToken"] == tokens[visible]
+            else:
+                tokens[visible] = done["cacheToken"]
+    assert tokens[True] != tokens[False] and len(state.prompts) == 2
+
+    # Replay a legacy/corrupted restricted cache entry at the real endpoint.
+    key = keys[False]
+    assert await storage.invalidate(key.scope, tokens[False])
+    async with storage.analysis_result(key) as cached:
+        await cached.store({"answer": priced, "chart": {"amount": REVENUE},
+                            "detail": {"cost": 75001.86, "margin": 23.16}})
+    response, answer, finance, done = await ask(client, True, False, headers=headers)
+    assert priced not in answer and notice in answer
+    assert finance == {"bills": 37} and done["degraded"]
+    assert not done["cacheHit"] and "cacheToken" not in done
+    assert all(value not in response.text for value in ("98765.43", "75001.86", "23.16", '"chart"', '"detail"'))
+
+    _, answer, _, hit = await ask(client, True, True, headers=headers)
+    assert answer == priced and hit["cacheToken"] == tokens[True]
+    state.results.append(safe)
+    _, answer, _, refreshed = await ask(client, True, False, headers=headers)
+    assert answer == safe and not refreshed["cacheHit"] and len(state.prompts) == 3
+
+
 @pytest.mark.parametrize("locale,first,changed", [
     ("zh-CN", "建议按商品复核订单。", "建议按日期复核订单。"),
     ("en-US", "Check order activity by product.", "Check order activity by date."),

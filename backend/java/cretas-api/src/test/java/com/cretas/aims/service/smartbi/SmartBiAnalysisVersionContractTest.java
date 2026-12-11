@@ -35,6 +35,8 @@ import com.cretas.aims.service.AIReportScheduler;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.ProcessingService;
 import com.cretas.aims.service.TokenBlacklistService;
+import com.cretas.aims.service.canvas.ThresholdKeys;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.reports.OperatingReportAssembler;
@@ -47,6 +49,7 @@ import com.cretas.aims.service.smartbi.impl.SmartBIServiceImpl;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -100,6 +103,7 @@ class SmartBiAnalysisVersionContractTest {
     private final FactoryRepository factories = mock(FactoryRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final FactoryModuleConfig roleConfig = new FactoryModuleConfig();
+    private final ThresholdResolverService thresholds = mock(ThresholdResolverService.class);
     private final Map<String, CacheEntry> store = new HashMap<>();
     private Instant cacheTime = Instant.parse("2026-11-10T12:00:00Z");
     private VersionedAiResultCache cache;
@@ -129,6 +133,7 @@ class SmartBiAnalysisVersionContractTest {
                 "finance_manager", Map.of("sales", "-", "finance", "r")));
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", factoryConfigs);
         ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         var agent = new AgentInsightsClient(config, INTERNAL, users, new PriceVisibility(permissions));
         smartBiClient = new PythonSmartBIClient(config, http, mapper, new PythonServiceCircuitBreaker(), INTERNAL);
         model = new PythonLLMClient(config.getUrl(), http, mapper);
@@ -229,6 +234,8 @@ class SmartBiAnalysisVersionContractTest {
 
     @Test
     void configuredPricePermissionChangesForTheSameSignedActorOnBothRoutes() throws Exception {
+        when(thresholds.getString(FACTORY, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
+                .thenReturn("viewer");
         for (var priceVisible : List.of(false, true, false)) {
             roleConfig.setRoleModuleOverride(Map.of(
                     "viewer", Map.of("sales", priceVisible ? "r" : "-", "finance", "-")));
@@ -261,6 +268,34 @@ class SmartBiAnalysisVersionContractTest {
             assertThat(streamRequest.getHeader(PRICE_VIEW)).isEqualTo(expected);
         }
         System.out.println("PASS configuredPricePermissionChangesForTheSameSignedActorOnBothRoutes");
+    }
+
+    @Test
+    void customInsightCannotPromoteSalesReadToPriceAccess() throws Exception {
+        roleConfig.setRoleModuleOverride(Map.of("viewer", Map.of("sales", "r", "finance", "-")));
+        String amount = "Il fatturato è di 4.321 euro.";
+        python.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                boolean visible = "true".equals(request.getHeader(PRICE_VIEW));
+                String answer = visible ? amount : "Verifica gli ordini del periodo.";
+                return new MockResponse().setHeader("Content-Type", "text/event-stream")
+                        .setHeader(PRICE_VIEW, Boolean.toString(visible))
+                        .setBody("data: {\"type\":\"delta\",\"text\":\"" + answer + "\"}\n\n"
+                                + "data: {\"type\":\"done\"}\n\n");
+            }
+        });
+        var stream = mvc.perform(signed(get(ROOT + "/custom/stream").param("startDate", "2026-11-01")
+                        .param("endDate", "2026-11-02"), FACTORY, 29, "viewer")
+                        .header(PRICE_VIEW, "true").header("Accept-Language", "it-IT"))
+                .andExpect(request().asyncStarted()).andReturn();
+        String response = mvc.perform(asyncDispatch(stream)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        var request = outgoing();
+        assertIdentity(request, FACTORY, "viewer", "29");
+        assertThat(request.getHeader(PRICE_VIEW)).isEqualTo("false");
+        assertThat(request.getHeader("Accept-Language")).isEqualTo("it-IT");
+        assertThat(response).contains("Verifica gli ordini", "\"type\":\"done\"").doesNotContain(amount);
     }
 
     @Test
