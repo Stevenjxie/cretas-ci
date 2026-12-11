@@ -251,6 +251,10 @@ public class SseStreamingService {
     @Autowired(required = false)
     private ReadToolPath readToolPath;
 
+    /** WEIMEI-ASK-1212: 一句话几项只读数据逐项执行并合成一条回答。缺席 (裸构造的单测) 时只走单项原流程。 */
+    @Autowired(required = false)
+    private MultiReadAnswerService multiReadAnswerService;
+
     @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-abstain:on}")
     private String kbAbstain = "on";
 
@@ -893,6 +897,18 @@ public class SseStreamingService {
                             matchResult.getBestMatch(), intentAccessModeFilter, writeGuardService)) {
                 streamTerminalResponse(emitter, IntentTurnSharedSteps.negationVetoClarification(), startTime);
                 return;
+            }
+
+            // WEIMEI-ASK-1212: 决策层判这句话要几项只读数据 ⇒ 逐项走显式意图路径 (权限 / 遮价照旧) 再合成一条。
+            // 有写 / 某项要用户再动一步 ⇒ answer() 给 null, 按单项原流程继续。
+            if (multiReadAnswerService != null && !factoryPackConstrained && trustedFactoryActor && !negationVetoWrite
+                    && MultiReadAnswerService.requested(matchResult)) {
+                IntentExecuteResponse multi = multiReadAnswerService.answer(factoryId, request, matchResult, userId, userRole);
+                if (multi != null) {
+                    noteStreamedIntent(emitter, multi.getIntentCode());
+                    streamTerminalResponse(emitter, multi, startTime);
+                    return;
+                }
             }
 
             // 5. 处理识别结果
@@ -3060,7 +3076,7 @@ public class SseStreamingService {
         if (matchResult.getClarificationQuestion() != null && !matchResult.getClarificationQuestion().isEmpty()) {
             return matchResult.getClarificationQuestion();
         }
-        return "我没有理解您的意图，请更详细地描述您的需求。";
+        return com.cretas.aims.i18n.ChatReadMessages.text("clarify.notUnderstood");
     }
 
     /**
@@ -3093,7 +3109,7 @@ public class SseStreamingService {
         IntentExecuteResponse clarification = buildClarificationResponseForStream(
                 matchResult, factoryId, userId, userRole, mode);
         if (kbClarificationNoticeEnabled && kbCannotConfirm) {
-            String message = "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：\n" + clarification.getMessage();
+            String message = com.cretas.aims.i18n.ChatReadMessages.text("clarify.kbCannotConfirm") + "\n" + clarification.getMessage();
             clarification.setMessage(message);
             clarification.setFormattedText(message);
             clarification.setKbOutcome("cannot_confirm");

@@ -906,6 +906,65 @@ class DecisionMatcher:
             exit_metrics.record_luna_outcome(luna_reason, "ok" if any(out.values()) else "no_probs")
         return out
 
+    async def read_set(self, query: str, role: Optional[str], rows: List[Dict[str, Any]],
+                       history: Optional[List[Dict[str, Any]]] = None,
+                       timeout: float = 2.0) -> Optional[Dict[tuple, float]]:
+        """WEIMEI-ASK-1212: 一句话要的数据需要哪一组只读功能 —— 工作空间决策模型给每个组合一个概率。
+
+        返回 {意图码元组: 概率} (单项是 1 元组, 都不对是空元组); 拿不到 / 形状不对 ⇒ None (调用方保持原来的澄清)。
+        ⛔ 句意全由模型判: 这里只把候选列成「单项 / 组合 / 都不对」几个选项, 不看原话里的任何词。
+        """
+        from common.llm_metrics import llm_caller_context  # type: ignore
+        from common.llm_redactor import utterance_egress  # type: ignore
+        from common.llm_router import aliyun_decision_enabled, call_aliyun_decision_choice  # type: ignore
+
+        if len(rows) < 2 or not aliyun_decision_enabled():
+            return None
+        state, choices, sets = build_read_set_prompt(query, role, rows, history)
+        try:
+            with llm_caller_context("ai_decision"), utterance_egress():
+                dist = await call_aliyun_decision_choice(state, choices, name=READ_SET_NAME, timeout=timeout)
+        except Exception as ex:  # noqa: BLE001
+            logger.warning("decision read_set unavailable: %s", str(ex)[:300])
+            return None
+        if not isinstance(dist, Mapping) or set(dist) != set(sets):
+            return None
+        return {sets[v]: float(p) for v, p in dist.items()}
+
+
+# ===== WEIMEI-ASK-1212: 一句话同时要几项只读数据 =====
+READ_SET_NAME = "read_set"
+READ_SET_NONE = "NONE"
+READ_SET_QUESTION = (
+    "问题：用户这句话要得到的数据，需要用下面哪一组只读查询功能来查？"
+    "一个功能就能给出全部要的数据，选那一个；一句话同时问了几项不同的数据、分别要用几个功能各查一项，选那个组合；"
+    "说不清要查什么、只是在几个功能里二选一、或者这些功能都给不出，选都不对。"
+)
+
+
+def build_read_set_prompt(query: str, role: Optional[str], rows: List[Dict[str, Any]],
+                          history: Optional[List[Dict[str, Any]]] = None):
+    """-> (正文, [(选项值, 说明)], {选项值: 意图码元组})。选项 = 每个单项 + 每个两项以上的组合 + 都不对。"""
+    from itertools import combinations
+
+    codes = [str(r["intent_code"]) for r in rows]
+    names = {str(r["intent_code"]): str(r.get("intent_name") or r["intent_code"]) for r in rows}
+    listed = "\n".join(f"{r['intent_code']}：{intent_text(r)[:80]}" for r in rows)
+    state = (f"{role_line(role)}\n{history_block(history)}用户说：{query}\n\n"
+             f"可用的只读查询功能：\n{listed}\n\n{READ_SET_QUESTION}")
+    choices, sets = [], {}
+    for size in range(1, len(codes) + 1):
+        for combo in combinations(codes, size):
+            value = "+".join(combo)
+            labels = "、".join(f"「{names[c]}」" for c in combo)
+            desc = (f"只用{labels}这一个功能就能给出这句话要的全部数据" if size == 1 else
+                    f"这句话同时要几项不同的数据，要用{labels}分别各查一项，再合在一起回答")
+            choices.append((value, desc))
+            sets[value] = combo
+    choices.append((READ_SET_NONE, "都不对：说不清要查什么，或只是在几个功能里选一个，或这些功能给不出要的数据"))
+    sets[READ_SET_NONE] = ()
+    return state, choices, sets
+
 
 __all__ = ["DecisionMatcher", "Decision", "letter_probs", "parse_shortlist", "build_choice_messages",
            "NONE_KEY", "CLARIFY_KEY", "ASK_KEY", "ASK_UNAVAILABLE_KEY", "NON_INTENT_KEYS", "SPECIAL_OPTIONS",
@@ -913,4 +972,4 @@ __all__ = ["DecisionMatcher", "Decision", "letter_probs", "parse_shortlist", "bu
            "ask_predicate_text",
            "build_shortlist_messages", "intent_text", "role_line", "ROLE_LABELS", "history_block",
            "sanitize_task_state", "task_state_text", "with_task_state", "TASK_STATE_TOP_KEYS",
-           "TASK_STATE_TASK_KEYS", "TASK_STATE_ROLE"]
+           "TASK_STATE_TASK_KEYS", "TASK_STATE_ROLE", "READ_SET_NAME", "READ_SET_NONE", "build_read_set_prompt"]

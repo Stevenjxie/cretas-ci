@@ -461,6 +461,9 @@ class IntentMatchRequest(_CamelBase):
     catalogVersion: Optional[str] = None
     # B355-S1A: 单一入口。Java 验过归属后才带; 有它决策层多一个 UPLOAD_ANALYSIS 候选, 没有就不出现 (老 Java 逐字不变)。
     uploadSource: Optional[UploadSourceDto] = None
+    # WEIMEI-ASK-1212: Java 能把「一句话几项只读数据」逐项执行并合成回答时才带 true。没带 (老 Java) ⇒ 决策层不出多项结果,
+    # 免得老 Java 只执行 bestMatch、悄悄少答一项。
+    multiReadCapable: bool = False
 
 
 T = TypeVar("T")

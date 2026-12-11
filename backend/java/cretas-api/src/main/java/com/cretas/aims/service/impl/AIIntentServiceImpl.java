@@ -522,6 +522,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                         .catalogVersion(com.cretas.aims.ai.catalog.IntentDomainTable.catalogVersion().orElse(null))
                         .uploadSource(verifiedUploadId == null ? null
                                 : PythonIntentMatchRequest.UploadSource.builder().uploadId(verifiedUploadId).build())
+                        // WEIMEI-ASK-1212: 流式管线 (两个入口共用) 能逐项执行多项只读 (MultiReadAnswerService); 上传表轮次不开
+                        .multiReadCapable(verifiedUploadId == null ? Boolean.TRUE : null)
                         .options(PythonIntentMatchRequest.Options.builder()
                                 .enableLlmFallback(Boolean.TRUE)
                                 .timeoutMs(30000)

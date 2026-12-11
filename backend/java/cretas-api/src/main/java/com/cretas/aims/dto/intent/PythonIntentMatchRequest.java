@@ -79,6 +79,12 @@ public class PythonIntentMatchRequest {
      */
     private UploadSource uploadSource;
 
+    /**
+     * WEIMEI-ASK-1212: 本 Java 能把「一句话几项只读数据」逐项执行并合成回答 ({@code MultiReadAnswerService})。
+     * 不带 (老 Java) ⇒ Python 决策层不出多项结果, 免得只执行 bestMatch、悄悄少答一项。
+     */
+    private Boolean multiReadCapable;
+
     @Data
     @Builder
     @NoArgsConstructor
