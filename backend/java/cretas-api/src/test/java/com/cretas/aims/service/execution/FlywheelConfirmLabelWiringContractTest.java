@@ -72,6 +72,36 @@ class FlywheelConfirmLabelWiringContractTest extends WriteOutcomeUnknownRealTool
     }
 
     @Test
+    void twoPendingSameIntentCardsWithoutReferenceLabelNeither() {
+        var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        ReflectionTestUtils.setField(recorder, "meterRegistry", meters);
+        // 同厂同人同意图、都在窗口内、都还没判: 服务端分不出是哪张卡 → 一张都不标 (错标会进训练 / 评测数据)
+        IntentFlywheelTurn older = card(IntentFlywheelTurn.Entry.STREAM, FACTORY, USER, null);
+        IntentFlywheelTurn newer = card(IntentFlywheelTurn.Entry.NORMAL, FACTORY, USER, null);
+
+        ConfirmationProof proof = preview(null);
+        assertThat(confirmEntry.confirm(FACTORY, proof, USER, ROLE).getStatus()).as("确认本身照常成功").isEqualTo("SUCCESS");
+
+        for (var row : List.of(older, newer)) {
+            IntentFlywheelTurn after = flywheelTurns.findById(row.getId()).orElseThrow();
+            assertThat(after.getReaction()).isNull();
+            assertThat(after.getConfirmDigest()).isNull();
+        }
+        assertThat(meters.counter("cretas.ai.flywheel.confirm_unreferenced", "outcome", "ambiguous").count()).isEqualTo(1.0);
+        assertThat(meters.counter("cretas.ai.flywheel.confirm_unreferenced", "outcome", "labelled").count()).isZero();
+
+        // 阳性对照: 同样的流程只有一张候选时会落标并计 labelled
+        flywheelTurns.deleteAll();
+        IntentFlywheelTurn only = card(IntentFlywheelTurn.Entry.STREAM, FACTORY, USER, null);
+        ConfirmationProof single = preview(null);
+        assertThat(confirmEntry.confirm(FACTORY, single, USER, ROLE).getStatus()).isEqualTo("SUCCESS");
+        IntentFlywheelTurn labelled = flywheelTurns.findById(only.getId()).orElseThrow();
+        assertThat(labelled.getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRMED);
+        assertThat(labelled.getConfirmDigest()).isEqualTo(single.commandDigest());
+        assertThat(meters.counter("cretas.ai.flywheel.confirm_unreferenced", "outcome", "labelled").count()).isEqualTo(1.0);
+    }
+
+    @Test
     void cancelledConfirmationDoesNotLabelTheCard() {
         IntentFlywheelTurn card = card(IntentFlywheelTurn.Entry.STREAM, FACTORY, USER, null);
         ConfirmationProof proof = preview(null);

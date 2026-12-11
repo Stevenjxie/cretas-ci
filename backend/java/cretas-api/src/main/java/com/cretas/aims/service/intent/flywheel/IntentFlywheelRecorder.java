@@ -155,6 +155,25 @@ public class IntentFlywheelRecorder {
     /** 流式卡片轮在流结束时才写, 客户端可能在那之前已拿到卡去铸预览票: 允许卡轮比票晚这么久。 */
     static final java.time.Duration UNREFERENCED_CARD_SKEW = java.time.Duration.ofMinutes(2);
 
+    static final String METRIC_CONFIRM_UNREFERENCED = "cretas.ai.flywheel.confirm_unreferenced";
+
+    /** 无引用令牌找卡的结果: 恰好一张才算 labelled; 0 张 none; ≥2 张 ambiguous (不猜)。 */
+    static String unreferencedOutcome(int eligibleCards) {
+        if (eligibleCards == 1) return "labelled";
+        return eligibleCards == 0 ? "none" : "ambiguous";
+    }
+
+    private void countUnreferenced(String outcome) {
+        log.info("[flywheel] unreferenced confirmation outcome={}", outcome);
+        if (meterRegistry != null) {
+            try {
+                meterRegistry.counter(METRIC_CONFIRM_UNREFERENCED, "outcome", outcome).increment();
+            } catch (RuntimeException ignored) {
+                // 计数失败不影响记录
+            }
+        }
+    }
+
     /** 确认入口: 用户点了确认卡 → 出这张卡的那一轮记 CONFIRMED。从不抛。 */
     public void recordConfirm(String factoryId, String commandDigest) {
         recordConfirm(factoryId, null, commandDigest, null);
@@ -187,16 +206,20 @@ public class IntentFlywheelRecorder {
                             String sourceTurnId = t.getSourceTurnId();
                             if (sourceTurnId == null) {
                                 // B684: 客户端没带引用 (web-admin 从不带; 生产 0/545 卡轮有引用), 由服务端按令牌自己
-                                // 持有的 工厂+本人+意图+铸票时间 找出这张票之前最近一张还没判的确认卡。只读令牌, 不改准入。
+                                // 持有的 工厂+本人+意图+铸票时间 找还没判的确认卡。CONFIRMED 会进训练/评测数据, 错标比缺标更糟:
+                                // 只有恰好一张候选才落标, 0 张或 ≥2 张一律不标 (卡片轮不存工具参数, 无法再按参数做身份核对)。
                                 LocalDateTime minted = t.getCreatedAt() == null ? LocalDateTime.now() : t.getCreatedAt();
                                 var cards = repository.findCardsForUnreferencedToken(factoryId, userId, t.getIntentCode(),
                                         FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
                                         minted.minus(FlywheelReactionRules.WINDOW), minted.plus(UNREFERENCED_CARD_SKEW),
-                                        PageRequest.of(0, 1));
-                                if (cards.isEmpty()) {
+                                        PageRequest.of(0, 2));
+                                String outcome = unreferencedOutcome(cards.size());
+                                if (!"labelled".equals(outcome)) {
+                                    countUnreferenced(outcome);
                                     return;
                                 }
                                 sourceTurnId = cards.get(0).getTurnId();
+                                countUnreferenced(outcome);
                             }
                             if (repository.confirmSourceTurn(sourceTurnId, factoryId, userId, t.getIntentCode(),
                                     FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
