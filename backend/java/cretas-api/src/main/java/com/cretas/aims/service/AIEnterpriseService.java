@@ -2,6 +2,7 @@ package com.cretas.aims.service;
 
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.security.BusinessRowScope;
 
 import com.cretas.aims.i18n.AiOutputLanguage;
@@ -71,10 +72,12 @@ public class AIEnterpriseService {
     private BusinessRowScope businessRowScope;
 
     private List<Long> costCreators(String factoryId, HttpServletRequest request) {
-        AuthenticatedActor subject = (request == null ? AuthenticatedActor.fromCurrentExecution()
-                : AuthenticatedActor.current(request))
+        return businessRowScope.creatorIdsForSubject(factoryId, requireCostActor(request));
+    }
+
+    private AuthenticatedActor requireCostActor(HttpServletRequest request) {
+        return (request == null ? AuthenticatedActor.fromCurrentExecution() : AuthenticatedActor.current(request))
                 .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
-        return businessRowScope.creatorIdsForSubject(factoryId, subject);
     }
 
     private void checkCostBatch(String factoryId, String batchId, List<Long> creators) {
@@ -248,7 +251,7 @@ public class AIEnterpriseService {
     }
 
     @Autowired
-    private com.cretas.aims.utils.JwtUtil jwtUtil;
+    private IntentPermissionGate intentPermissionGate;
 
     @Value("${cretas.ai.service.url:http://localhost:8083}")
     private String aiServiceUrl;
@@ -327,7 +330,7 @@ public class AIEnterpriseService {
                                                                   HttpServletRequest httpRequest, List<Long> creators) {
         long startTime = System.currentTimeMillis();
         checkCostBatch(factoryId, request.getBatchId(), creators);
-        String questionType = determineQuestionType(factoryId, userId, request, httpRequest);
+        String questionType = determineQuestionType(factoryId, request, httpRequest);
         if (creators != null && "historical".equals(questionType)) {
             throw new BusinessException(403, "旧历史成本报告需要全工厂数据范围，请使用区间成本分析");
         }
@@ -2128,17 +2131,17 @@ public class AIEnterpriseService {
      *
      * 增强版：使用AI意图识别服务进行智能路由
      * 1. 优先使用显式指定的reportType
-     * 2. 尝试通过关键词/正则匹配意图
-     * 3. 验证用户角色权限
+     * 2. 使用统一意图服务匹配
+     * 3. 验证当前工厂的意图权限
      * 4. 根据敏感度决定是否需要审批
      *
      * @param factoryId 工厂ID (用于多租户隔离)
-     * @param userId 用户ID (用于Tool Calling权限验证)
      * @param request 请求参数
      * @param httpRequest HTTP请求 (用于提取用户角色)
      * @return 问题类型/意图代码
      */
-    private String determineQuestionType(String factoryId, Long userId, MobileDTO.AICostAnalysisRequest request, HttpServletRequest httpRequest) {
+    private String determineQuestionType(String factoryId, MobileDTO.AICostAnalysisRequest request,
+                                         HttpServletRequest httpRequest) {
         // 1. 优先使用显式指定的reportType (向后兼容)
         if (request.getReportType() != null && !request.getReportType().isEmpty()) {
             return request.getReportType();
@@ -2150,28 +2153,32 @@ public class AIEnterpriseService {
             return "default";
         }
 
-        // 3. 使用AI意图识别服务匹配意图 (带操作类型检测，BUG-001/002 修复)
-        // 提取用户角色用于Tool Calling权限验证
-        String userRole = extractUserRoleFromRequest(httpRequest);
+        AuthenticatedActor actor = requireCostActor(httpRequest);
+        String userRole = actor.role();
         IntentMatchResult matchResult = aiIntentService.recognizeIntentWithConfidence(
-                question, factoryId, 1, userId, userRole);
+                question, factoryId, 1, actor.id(), userRole);
         if (!matchResult.hasMatch()) {
             log.debug("No intent matched for question: {}, falling back to 'followup'", question);
             return "followup";
         }
 
-        AIIntentConfig intent = matchResult.getBestMatch();
-        String intentCode = intent.getIntentCode();
+        String intentCode = matchResult.getBestMatch().getIntentCode();
+        AIIntentConfig intent = aiIntentService.getIntentByCode(factoryId, intentCode)
+                .orElseThrow(() -> new BusinessException(403, "当前工厂未开放此类 AI 分析"));
 
-        // 4. 验证用户角色权限 (userRole已在上面提取)
-        if (userRole != null && !aiIntentService.hasPermission(intentCode, userRole)) {
+        IntentPermissionGate.PermissionCheck access;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            access = intentPermissionGate.check(intent, actor.id(), userRole);
+        }
+        if (access.isDenied() || (access.isLegacy()
+                && !aiIntentService.hasPermission(factoryId, intentCode, userRole))) {
             log.warn("User role '{}' does not have permission for intent: {}", userRole, intentCode);
             throw new BusinessException(403, "您没有权限执行此类AI操作: " + intent.getIntentName())
                     .withHint("请联系管理员申请所需权限");
         }
 
         // 5. 检查是否需要审批 (CRITICAL敏感度)
-        if (aiIntentService.requiresApproval(intentCode)) {
+        if (aiIntentService.requiresApproval(factoryId, intentCode)) {
             log.info("Intent '{}' requires approval, sensitivity level: {}",
                     intentCode, intent.getSensitivityLevel());
             // 这里可以触发审批流程，暂时记录日志
@@ -2182,25 +2189,6 @@ public class AIEnterpriseService {
                 intentCode, intent.getIntentCategory(), intent.getSensitivityLevel(), question);
 
         return intentCode;
-    }
-
-    /**
-     * 从HTTP请求中提取用户角色
-     */
-    private String extractUserRoleFromRequest(HttpServletRequest httpRequest) {
-        if (httpRequest == null) {
-            return null;
-        }
-        try {
-            String authorization = httpRequest.getHeader("Authorization");
-            if (authorization != null && authorization.startsWith("Bearer ")) {
-                String token = authorization.substring(7);
-                return jwtUtil.getRoleFromToken(token);
-            }
-        } catch (Exception e) {
-            log.warn("Failed to extract user role from request: {}", e.getMessage());
-        }
-        return null;
     }
 
     /**
