@@ -28,6 +28,8 @@ import com.cretas.aims.service.intent.impl.IntentRecognitionPipelineServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
@@ -35,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyDouble;
@@ -44,6 +47,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -58,7 +62,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
  * <p>缺陷: 短语表 {@code 查库存 / 看下库存 / 查一下库存 / 库存情况 → REPORT_INVENTORY} (库存报表), 库存报表只开给
  * factory_super_admin / department_admin, 执行门回「没有权限」; 而同一句话仓库员本来能办 (原料批次查询)。
  */
-class IntentRecognitionRoleRepickPermissionTest {
+class IntentRecognitionRoleRepickPermissionContractTest {
 
     private static final String FACTORY = "F006";
     private static final long WAREHOUSE_USER = 1555L;
@@ -290,6 +294,50 @@ class IntentRecognitionRoleRepickPermissionTest {
 
     private static String code(IntentMatchResult r) {
         return r.getBestMatch() == null ? null : r.getBestMatch().getIntentCode();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {32, 256, 1024})
+    void authorizedReadRetryChecksTheFullCatalogAndRechecksTheSelectedTool(int additionalIntents) {
+        List<String> aliases = IntStream.range(0, additionalIntents)
+                .mapToObj(index -> "MATERIAL_BATCH_FIXTURE_" + index)
+                .toList();
+        aliases.forEach(code -> catalog.put(code,
+                intent(code, code, "material_batch_query", "[\"warehouse_worker\"]", null)));
+        catalog.get("REPORT_INVENTORY").setRequiredPermission("finance:read");
+
+        var rbac = mock(ToolRbacGuard.class);
+        var subject = Map.<String, Object>of("factoryId", FACTORY, "userId", WAREHOUSE_USER,
+                "userRole", "warehouse_worker");
+        String[] toolPermissions = new MaterialBatchQueryTool().getRequiredPermissions().toArray(String[]::new);
+        when(rbac.hasAnyPermission(subject, toolPermissions)).thenReturn(true);
+        var intentGate = new IntentPermissionGate();
+        ReflectionTestUtils.setField(intentGate, "rbacGuard", rbac);
+        ReflectionTestUtils.setField(repicker, "permissionGate", intentGate);
+        var toolGate = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(toolGate, "rbacGuard", rbac);
+        ReflectionTestUtils.setField(repicker, "toolRbacEnforcer", toolGate);
+
+        long started = System.nanoTime();
+        IntentMatchResult result = recognize("查库存", WAREHOUSE_USER, "warehouse_worker");
+        double elapsedMs = (System.nanoTime() - started) / 1_000_000.0;
+
+        var request = org.mockito.ArgumentCaptor.forClass(
+                com.cretas.aims.dto.intent.PythonIntentMatchRequest.class);
+        verify(python, times(2)).match(request.capture());
+        assertThat(request.getAllValues().getFirst().getAllowedReadIntentCodes()).isNull();
+        assertThat(request.getValue().getAllowedReadIntentCodes())
+                .containsAll(aliases)
+                .contains("MATERIAL_BATCH_QUERY")
+                .doesNotContain("REPORT_INVENTORY", "MATERIAL_BATCH_USE", "RESTAURANT_INGREDIENT_STOCK");
+        assertThat(code(result)).isEqualTo("MATERIAL_BATCH_QUERY");
+        assertThat(repicked(result)).isTrue();
+        // One check per alias, one for the selected candidate and one after the model returns.
+        verify(rbac, times(additionalIntents + 2)).hasAnyPermission(subject, toolPermissions);
+        System.out.printf(java.util.Locale.ROOT,
+                "B512 catalog=%d allowed=%d materialPermissionChecks=%d localRetryMs=%.2f%n",
+                catalog.size(), request.getValue().getAllowedReadIntentCodes().size(),
+                additionalIntents + 2, elapsedMs);
     }
 
     @Test
