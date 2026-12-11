@@ -1662,6 +1662,12 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         # Appended after rendering: the English/Italian renderer replaces free-text limitations.
         answer = f'{answer}\n{notice}'
         limitations = [*limitations, notice]
+    if planner_mode.get('unsupportedPart') and not stock_analysis:
+        # The decision model marked part of a mixed question as outside this read-only catalogue.
+        part_note = conversation.unsupported_part_note(
+            planner_mode['unsupportedPart'], locale, planner_mode.get('unsupportedPartText', ''))
+        answer = f'{answer}\n{part_note}'
+        limitations = [*limitations, part_note]
     if history_notice:
         answer = f'{answer}\n{history_notice}'
         limitations = [*limitations, history_notice]

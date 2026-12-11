@@ -349,6 +349,12 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
             "This analysis does not currently support the requested metric on a purchase-order basis.",
             "L’analisi non supporta ancora l’indicatore richiesto sulla base degli ordini di acquisto.",
         )
+    if unsupported == "write":
+        return localized_text(
+            locale, "这里只能查询，不能执行修改；需要修改请到对应页面或用 AI 助手。",
+            "This page can only run queries and cannot make changes; to change data, use the relevant page or the AI assistant.",
+            "Qui è possibile solo consultare i dati, non modificarli; per modificare usa la pagina dedicata o l’assistente AI.",
+        )
     if unsupported == "shipment":
         return localized_text(
             locale, "当前数据无法提供该期间的发货量。",
@@ -368,6 +374,31 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
         },
     }[unsupported]
     return messages.get(locale, messages["zh-CN"])
+
+
+def unsupported_part_note(part: str, locale: str, text: str = "") -> str:
+    """Honest note for the part of a mixed question the catalogue cannot answer."""
+    if part == "write":
+        return unsupported_scope_message("write", locale)
+    if part == "filter":
+        return localized_text(
+            locale,
+            f"以上结果未按「{text}」筛选，当前数据无法应用该条件。" if text
+            else "以上结果未应用你指定的部分筛选条件，当前数据无法应用该条件。",
+            f"The result above is not filtered by “{text}”; the available data cannot apply that condition." if text
+            else "The result above does not apply part of the requested filter; the available data cannot apply it.",
+            f"Il risultato sopra non è filtrato per «{text}»; i dati disponibili non possono applicare tale condizione." if text
+            else "Il risultato sopra non applica parte del filtro richiesto; i dati disponibili non possono applicarlo.",
+        )
+    return localized_text(
+        locale,
+        f"当前数据无法提供「{text}」，以上只回答了可提供的部分。" if text
+        else "当前数据无法提供你指定的部分指标，以上只回答了可提供的部分。",
+        f"The available data cannot provide “{text}”; the answer above covers only what is available." if text
+        else "The available data cannot provide part of the requested metrics; the answer above covers only what is available.",
+        f"I dati disponibili non possono fornire «{text}»; la risposta sopra copre solo ciò che è disponibile." if text
+        else "I dati disponibili non possono fornire parte degli indicatori richiesti; la risposta sopra copre solo ciò che è disponibile.",
+    )
 
 
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
@@ -435,6 +466,13 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "且只能选择符合所需维度的确认收货候选；缺维度返回 unsupported:metric。"
                         "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
                         "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
+                        "目录没有的筛选条件（如销售渠道、客户）或指标（如毛利、批次数）不得用相近图表代答："
+                        '整个问题都无法回答时返回上述 unsupported 拒答；只有部分无法回答时照常选择可回答的候选，'
+                        '并额外返回"unsupportedPart":"metric"或"filter"，"unsupportedPartText":"从原问逐字摘录无法落实的部分"。'
+                        "本页只读，问题要求新增、修改、标记、删除等写操作时，整个问题都是写操作返回"
+                        '{"selected_ids":[],"unsupported":"write"}；'
+                        '同时包含可查询部分时照常选择候选并额外返回"unsupportedPart":"write"。'
+                        "不得假装已执行写操作。"
                         "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
                         "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
                     ) if period_context is None else (
@@ -535,14 +573,14 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if period_context is not None:
                 fields.add("periods")
             else:
-                fields.update({"aggregation", "purchaseBasis"})
+                fields.update({"aggregation", "purchaseBasis", "unsupportedPart", "unsupportedPartText"})
             if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
             periods = parsed.get("periods", [])
             if "unsupported" in parsed or "unsupportedFilter" in parsed:
                 unsupported = parsed.get("unsupported", "filter")
-                if unsupported not in ("filter", "metric", "purchase_order"):
+                if unsupported not in ("filter", "metric", "purchase_order", "write"):
                     raise ValueError("planner unsupported result requires a valid reason")
                 # A refusal wins over stale selections returned in the same envelope.
                 decision = {"unsupported": unsupported}
@@ -550,6 +588,15 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 if unsupported == "filter" and isinstance(condition, str) and 0 < len(condition) <= 80 and condition in question:
                     decision["unsupportedFilter"] = condition
                 return [], 0, decision, periods
+            part = parsed.get("unsupportedPart")
+            if part is not None and part not in ("write", "metric", "filter"):
+                raise ValueError("planner unsupportedPart requires a valid reason")
+            part_text = parsed.get("unsupportedPartText")
+            part_decision: dict[str, str] = {}
+            if part is not None:
+                part_decision["unsupportedPart"] = part
+                if isinstance(part_text, str) and 0 < len(part_text) <= 80 and part_text in question:
+                    part_decision["unsupportedPartText"] = part_text
             basis = parsed.get("purchaseBasis")
             if basis is not None and basis != "confirmed_receipts":
                 raise ValueError("invalid purchase basis")
@@ -583,8 +630,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     for alias in selected_aliases
                 ):
                     return [], 0, {"unsupported": "metric"}, periods
-                return selected, len(selected_aliases) - len(selected), {"aggregation": "minimum"}, periods
-            return selected, len(selected_aliases) - len(selected), {}, periods
+                return (selected, len(selected_aliases) - len(selected),
+                        {"aggregation": "minimum", **part_decision}, periods)
+            return selected, len(selected_aliases) - len(selected), part_decision, periods
 
         def content_validator(content: str) -> Optional[str]:
             try:
