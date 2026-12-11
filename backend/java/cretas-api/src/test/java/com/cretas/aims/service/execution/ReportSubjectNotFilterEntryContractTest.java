@@ -188,7 +188,7 @@ class ReportSubjectNotFilterEntryContractTest {
             verify((ParameterExtractionLearningService) learning, Mockito.atMost(1))
                     .learnFromLLMExtraction(anyString(), anyString(), anyString(), learned.capture());
             for (Map<?, ?> params : learned.getAllValues()) {
-                assertThat(params.keySet()).doesNotContain("querySubject", "unsupportedConditions");
+                assertThat(params.containsKey("querySubject") || params.containsKey("unsupportedConditions")).isFalse();
             }
         } finally {
             f.close();
