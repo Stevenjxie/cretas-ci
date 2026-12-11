@@ -431,7 +431,7 @@ public class CcpMonitoringService {
     public record HistoryFilter(
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
-            String workProcessId, Long checkpointId, String batchOrPlan, HistoryResult result) {
+            String workProcessId, Long checkpointId, String batchOrPlan, String result) {
     }
 
     public record HistoryPage(List<RecordView> rows, long total, int exportLimit) {
@@ -462,6 +462,7 @@ public class CcpMonitoringService {
         }
         String process = trimToNull(filter.workProcessId());
         String batchOrPlan = trimToNull(filter.batchOrPlan());
+        HistoryResult result = parseHistoryResult(filter.result());
         return (row, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(row.get("factoryId"), factoryId));
@@ -473,8 +474,8 @@ public class CcpMonitoringService {
                 predicates.add(cb.or(cb.equal(row.get("batchNumber"), batchOrPlan),
                         cb.equal(row.get("productionPlanId"), batchOrPlan)));
             }
-            if (filter.result() != null) {
-                switch (filter.result()) {
+            if (result != null) {
+                switch (result) {
                     case OK -> predicates.add(cb.isFalse(row.get("isDeviation")));
                     case DEVIATION_OPEN -> predicates.add(cb.and(cb.isTrue(row.get("isDeviation")),
                             cb.isNull(row.get("deviationHandledAt"))));
@@ -484,6 +485,18 @@ public class CcpMonitoringService {
             }
             return cb.and(predicates.toArray(Predicate[]::new));
         };
+    }
+
+    private static HistoryResult parseHistoryResult(String value) {
+        String result = trimToNull(value);
+        if (result == null) {
+            return null;
+        }
+        try {
+            return HistoryResult.valueOf(result);
+        } catch (IllegalArgumentException invalidResult) {
+            throw historyError("ccp.history.result", "CCP_HISTORY_INVALID");
+        }
     }
 
     private static BusinessException historyError(String key, String code) {
@@ -515,9 +528,9 @@ public class CcpMonitoringService {
                     .append(csv(r.getProcessOrder() == null ? "" : String.valueOf(r.getProcessOrder()))).append(',')
                     .append(csv(cp == null ? String.valueOf(r.getCheckpointId()) : cp.getCheckpointCode())).append(',')
                     .append(csv(cp == null ? "" : cp.getName())).append(',')
-                    .append(csv(plain(r.getMeasuredValue()))).append(',')
-                    .append(csv(plain(min))).append(',')
-                    .append(csv(plain(max))).append(',')
+                    .append(plain(r.getMeasuredValue())).append(',')
+                    .append(plain(min)).append(',')
+                    .append(plain(max)).append(',')
                     .append(csv(unit)).append(',')
                     .append(csv(OutputMessages.render("export", language, resultKey))).append(',')
                     .append(csv(r.getOperatorName() != null ? r.getOperatorName() : String.valueOf(r.getOperatorUserId())))
@@ -554,13 +567,13 @@ public class CcpMonitoringService {
         return v == null ? "" : v.stripTrailingZeros().toPlainString();
     }
 
-    /** CSV 单元格转义; 以 = + - @ 开头的加单引号, 防 Excel 公式注入。 */
+    /** 文本单元格先防公式注入，再按 CSV 格式转义。 */
     static String csv(String v) {
         if (v == null) {
             return "";
         }
         String s = v;
-        if (!s.isEmpty() && "=+-@".indexOf(s.charAt(0)) >= 0 && !s.matches("-?\\d+(\\.\\d+)?")) {
+        if (!s.isEmpty() && "=+-@\t\r\n".indexOf(s.charAt(0)) >= 0) {
             s = "'" + s;
         }
         if (s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r")) {

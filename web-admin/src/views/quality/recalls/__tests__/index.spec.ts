@@ -156,6 +156,96 @@ describe('quality recalls page', () => {
     }
   });
 
+  it('reloads the blocked preview in the selected language without enabling recall', async () => {
+    vi.mocked(listFactoryRecalls).mockResolvedValue([]);
+    const reasons = {
+      'zh-CN': '没有可召回的出货记录',
+      'en-US': 'There are no shipments eligible for recall',
+      'it-IT': 'Non ci sono spedizioni richiamabili',
+    };
+    vi.mocked(previewFactoryRecall).mockImplementation(async () => ({
+      ...preview,
+      shipments: [],
+      operationBlockedReasonCode: 'block.noShipment',
+      operationBlockedReason: reasons[i18n.global.locale.value as keyof typeof reasons],
+    }));
+    const wrapper = await openPage();
+    try {
+      for (const [language, reason] of Object.entries(reasons)) {
+        setExplicitLocale(language as keyof typeof reasons);
+        await flushPromises();
+        expect(wrapper.get('.blocker-alert').attributes('title')).toBe(reason);
+        expect(wrapper.get('.start-card button[type="button"], .start-card button').attributes()).toHaveProperty('disabled');
+      }
+      expect(previewFactoryRecall).toHaveBeenCalledTimes(3);
+      expect(createFactoryRecall).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale('zh-CN');
+    }
+  });
+
+  it('preserves a selected non-default recall and its pending return when the language changes', async () => {
+    const selected = { ...detail, id: 'recall-2', canClose: true, blockers: [] };
+    const written = {
+      ...selected, canClose: false, blockers: detail.blockers, traceWarning: '范围待核实',
+      shipments: [{ ...selected.shipments[0]!, remainingReturnQuantity: 2 }],
+    };
+    const post = deferred<Awaited<ReturnType<typeof createFactoryRecallReturn>>>();
+    const readAfterPost = deferred<Awaited<ReturnType<typeof getFactoryRecall>>>();
+    vi.mocked(listFactoryRecalls).mockResolvedValue([detail, selected]);
+    vi.mocked(getFactoryRecallFollowUp).mockImplementation(async (_factory, id) => ({
+      ...followUp, recallId: String(id),
+    }));
+    vi.mocked(getFactoryRecall).mockImplementation(async (_factory, id) =>
+      String(id) === selected.id ? selected : detail);
+    vi.mocked(createFactoryRecallReturn).mockReturnValue(post.promise);
+    const wrapper = await openPage();
+    const vm = wrapper.vm as unknown as {
+      selectRecall: (row: typeof detail) => Promise<void>;
+      openReturn: (shipment: typeof detail.shipments[number]) => void;
+      submitReturn: () => Promise<void>;
+      returnDialogVisible: boolean;
+      returnQuantity: number;
+      closeNote: string;
+      selectedRecallId: string;
+      detail: typeof detail;
+    };
+    try {
+      await vm.selectRecall(selected);
+      vm.closeNote = 'keep this note';
+      vm.openReturn(selected.shipments[0]!);
+      vm.returnQuantity = 2;
+      const action = vm.submitReturn();
+      const readsBeforeSwitch = vi.mocked(getFactoryRecall).mock.calls.length;
+      setExplicitLocale('en-US');
+      await flushPromises();
+      expect(getFactoryRecall).toHaveBeenCalledTimes(readsBeforeSwitch);
+      expect(vm.returnDialogVisible).toBe(true);
+      expect(vm.returnQuantity).toBe(2);
+      expect(vm.closeNote).toBe('keep this note');
+
+      vi.mocked(getFactoryRecall).mockReturnValueOnce(readAfterPost.promise).mockResolvedValue(written);
+      post.resolve({ id: 'return-2', returnNumber: 'RT-002', status: 'DRAFT', quantity: 2 });
+      await flushPromises();
+      expect(getFactoryRecall).toHaveBeenCalledTimes(readsBeforeSwitch + 1);
+      setExplicitLocale('zh-CN');
+      await flushPromises();
+      readAfterPost.resolve({ ...written, traceWarning: 'Scope pending', blockers: [], canClose: true });
+      await action;
+      await flushPromises();
+      expect(vm.selectedRecallId).toBe(selected.id);
+      expect(vm.detail.shipments[0]?.remainingReturnQuantity).toBe(2);
+      expect(vm.detail).toMatchObject({ canClose: false, blockers: detail.blockers, traceWarning: written.traceWarning });
+      expect(vm.returnDialogVisible).toBe(false);
+      expect(vm.closeNote).toBe('keep this note');
+      expect(createFactoryRecallReturn).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale('zh-CN');
+    }
+  });
+
   it('shows warehouse transfer scope, lot stock and shipments with distinct transfer statuses', async () => {
     vi.mocked(listFactoryRecalls).mockResolvedValue([]);
     vi.mocked(previewFactoryRecall).mockResolvedValue({

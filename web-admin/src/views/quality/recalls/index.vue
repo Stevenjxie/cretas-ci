@@ -59,7 +59,7 @@ const recalls = ref<FactoryRecallSummary[]>([]);
 const selectedRecallId = ref('');
 const detail = ref<ScopedDetail | null>(null);
 const recallClosed = computed(() => detail.value?.status === 'COMPLETED' || detail.value?.status === 'CLOSED');
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const reportPreview = ref<InstanceType<typeof PrivateFilePreview>>();
 const canDownloadReport = computed(() =>
   ['factory_super_admin', 'permission_admin'].includes(authStore.currentRole)
@@ -612,6 +612,50 @@ watch(
   },
   { immediate: true },
 );
+
+// Refresh translated server reasons without resetting forms or changing the selected event.
+const localeGeneration = ref(0);
+watch(locale, () => { localeGeneration.value += 1; }, { flush: 'sync' });
+let displayedReasonGeneration = 0;
+let localeRefreshSequence = 0;
+watch([localeGeneration, loading, detailLoading, actionLoading], async ([generation, batchBusy, detailBusy, actionBusy]) => {
+  if (generation === displayedReasonGeneration || batchBusy || detailBusy || actionBusy || !factoryId.value) return;
+  const factory = factoryId.value;
+  const batch = selectedBatchId.value;
+  const event = String(detail.value?.id ?? '');
+  const batchRequest = requestSequence;
+  const eventRequest = detailRequestSequence;
+  const originalPreview = preview.value;
+  const originalDetail = detail.value;
+  const refresh = ++localeRefreshSequence;
+  try {
+    const [list, batchView, eventView] = await Promise.all([
+      listFactoryRecalls(factory, batch ? Number(batch) : undefined),
+      batch ? previewFactoryRecall(factory, Number(batch)) : Promise.resolve(null),
+      event ? getFactoryRecall(factory, event) : Promise.resolve(null),
+    ]);
+    if (refresh !== localeRefreshSequence || localeGeneration.value !== generation || factoryId.value !== factory
+      || batchRequest !== requestSequence || eventRequest !== detailRequestSequence || actionLoading.value
+      || preview.value !== originalPreview || detail.value !== originalDetail) return;
+    const traces = new Map(list.map(item => [String(item.id), item.trace]));
+    recalls.value = recalls.value.map(item => traces.has(String(item.id))
+      ? { ...item, trace: traces.get(String(item.id)) } : item);
+    if (batchView && String(batchView.batchId) === batch) {
+      startBlockedReason.value = batchView.operationBlockedReason ?? null;
+    }
+    if (eventView && originalDetail && String(eventView.id) === event && String(eventView.batchId) === batch) {
+      detail.value = eventView;
+      preview.value = eventView;
+    } else if (!event && batchView && String(batchView.batchId) === batch) {
+      preview.value = batchView;
+    }
+    displayedReasonGeneration = generation;
+  } catch (error) {
+    if (refresh === localeRefreshSequence && localeGeneration.value === generation && batchRequest === requestSequence) {
+      errorMessage.value = error instanceof Error ? error.message : t('quality.recall.traceUnavailable');
+    }
+  }
+});
 
 onMounted(() => {
   if (!route.query.batchId) void loadBatchOptions();

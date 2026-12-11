@@ -99,13 +99,48 @@ class CcpHistoryPostgresContractTest {
         row("F-OTHER", "WRONG-TENANT", "PLAN-TARGET", "W-1", 77L, TIME, true, true);
 
         for (String batchOrPlan : new String[]{"PLAN-TARGET", "MATCH"}) {
-            var filter = new HistoryFilter(TIME, TIME, "W-1", 77L, batchOrPlan, HistoryResult.DEVIATION_HANDLED);
+            var filter = new HistoryFilter(TIME, TIME, "W-1", 77L, batchOrPlan, HistoryResult.DEVIATION_HANDLED.name());
             var result = service.history(FACTORY, filter, 0, 25);
             assertThat(result.total()).isEqualTo(1);
             assertThat(result.rows()).extracting(RecordView::batchNumber).containsExactly("MATCH");
             String csv = new String(service.exportHistoryCsv(FACTORY, filter), StandardCharsets.UTF_8);
             assertThat(csv.lines().toList()).hasSize(2);
             assertThat(csv).contains(",MATCH,", ",W-1,PLAN-TARGET").doesNotContain("WRONG-", "TOO-");
+        }
+    }
+
+    @Test
+    void historyExportEscapesTextPrefixesAndPreservesNumericMeasurements() {
+        String[] values = {"=text", "+text", "-12", "@text", "\ttext", "\rtext"};
+        for (String value : values) {
+            records.saveAndFlush(HaccpMonitoringRecord.builder().factoryId(FACTORY).batchNumber(value)
+                    .checkpointId(77L).monitoringTime(TIME).measuredValue(new BigDecimal("-12.5"))
+                    .operatorUserId(5L).isDeviation(false).build());
+        }
+        String csv = new String(service.exportHistoryCsv(FACTORY, ALL), StandardCharsets.UTF_8);
+        assertThat(csv).contains(",'=text,", ",'+text,", ",'-12,", ",'@text,", ",'\ttext,", ",\"'\rtext\",")
+                .contains(",-12.5,").doesNotContain(",'-12.5,");
+    }
+
+    @Test
+    void invalidResultHasLocalizedHttpErrorForHistoryAndExport() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new CcpMonitoringController(service, records))
+                .setControllerAdvice(new com.cretas.aims.exception.GlobalExceptionHandler())
+                .build();
+        var translations = java.util.Map.of(
+                "zh-CN", "质检结果筛选值无效",
+                "en-US", "Invalid inspection result filter",
+                "it-IT", "Filtro dell’esito del controllo non valido");
+        String path = "/api/mobile/" + FACTORY + "/ccp/history";
+        for (var translation : translations.entrySet()) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(translation.getKey())) {
+                for (String endpoint : new String[]{path, path + "/export"}) {
+                    mvc.perform(get(endpoint).param("result", "invalid-result"))
+                            .andExpect(status().isBadRequest())
+                            .andExpect(jsonPath("$.message").value(translation.getValue()))
+                            .andExpect(jsonPath("$.actionHint").isNotEmpty());
+                }
+            }
         }
     }
 
@@ -152,6 +187,8 @@ class CcpHistoryPostgresContractTest {
         when(permissions.hasAnyPermission(any(User.class), any(String[].class))).thenReturn(true);
         mvc.perform(get(path).requestAttr("userId", 9L).param("from", "2026-11-26T10:30"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.rows[0].batchNumber").value("HTTP-POSITIVE"));
+        mvc.perform(get(path).requestAttr("userId", 9L).param("result", "OK"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1));
         mvc.perform(get(path).requestAttr("userId", 9L).param("from", "2026-11-26T12:30"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
         mvc.perform(get(path + "/export").requestAttr("userId", 9L)).andExpect(status().isOk());

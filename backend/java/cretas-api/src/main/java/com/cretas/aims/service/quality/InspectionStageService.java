@@ -129,8 +129,8 @@ public class InspectionStageService {
 
     public Map<String, Object> snapshot(String factoryId, Object rawItemId, Object rawVersion) {
         String id = value(rawItemId);
-        var item = checkItems.findById(id)
-                .filter(row -> factoryId.equals(row.getFactoryId()) && Boolean.TRUE.equals(row.getEnabled()))
+        var item = checkItems.lockFactoryItem(id, factoryId)
+                .filter(row -> Boolean.TRUE.equals(row.getEnabled()))
                 .orElseThrow(() -> invalid("standard"));
         if (item.getVersion() == null || !Objects.equals(item.getVersion().toString(), value(rawVersion))) {
             throw new BusinessException(409, ErrorMessages.text("inspectionStage.stale"))
