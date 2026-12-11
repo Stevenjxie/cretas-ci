@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.IntSupplier;
 
 /** 通知只用收件人的个人语言、收件工厂默认语言或 zh-CN。 */
 @Component
@@ -21,6 +22,19 @@ import java.util.Map;
 @Slf4j
 public class RecipientLocale {
     private static final Duration REUSE_WINDOW = Duration.ofSeconds(5);
+
+    private static final ThreadLocal<BatchReadState> BATCH_READ = new ThreadLocal<>();
+
+    /** A pool timeout suppresses further cache misses for the current synchronous notification batch. */
+    public static int inReadBatch(IntSupplier action) {
+        if (BATCH_READ.get() != null) return action.getAsInt();
+        BATCH_READ.set(new BatchReadState());
+        try {
+            return action.getAsInt();
+        } finally {
+            BATCH_READ.remove();
+        }
+    }
 
     private final NotificationLanguageReader reader;
     private final Cache<String, String> factoryLanguages = Caffeine.newBuilder()
@@ -32,11 +46,13 @@ public class RecipientLocale {
         if (factoryId == null) return SupportedLocale.DEFAULT;
         String cached = factoryLanguages.getIfPresent(factoryId);
         if (cached != null) return cached;
+        if (batchReadTimedOut()) return SupportedLocale.DEFAULT;
         try {
             String language = SupportedLocale.factoryDefault(reader.read(factoryId, null).factory());
             factoryLanguages.put(factoryId, language);
             return language;
         } catch (SQLException e) {
+            noteTimeout(e);
             log.warn("通知工厂语言读取失败: factoryId={}", factoryId, e);
             return SupportedLocale.DEFAULT;
         }
@@ -47,6 +63,7 @@ public class RecipientLocale {
         var recipient = new Recipient(factoryId, userId);
         String cached = userLanguages.getIfPresent(recipient);
         if (cached != null) return cached;
+        if (batchReadTimedOut()) return SupportedLocale.DEFAULT;
         try {
             var languages = reader.read(factoryId, userId);
             String personal = SupportedLocale.canonical(languages.personal());
@@ -57,7 +74,7 @@ public class RecipientLocale {
             return language;
         } catch (SQLException e) {
             log.warn("通知收件人语言读取失败: factoryId={}, userId={}", factoryId, userId, e);
-            return readTimedOut(e) ? SupportedLocale.DEFAULT : forFactory(factoryId);
+            return noteTimeout(e) ? SupportedLocale.DEFAULT : forFactory(factoryId);
         }
     }
 
@@ -81,10 +98,22 @@ public class RecipientLocale {
         return SupportedLocale.canonical(user.getPreferredLanguage());
     }
 
-    private static boolean readTimedOut(SQLException error) {
+    private static boolean batchReadTimedOut() {
+        BatchReadState batch = BATCH_READ.get();
+        return batch != null && batch.timedOut;
+    }
+
+    private static boolean noteTimeout(SQLException error) {
         String state = error.getSQLState();
-        return error instanceof SQLTimeoutException || error instanceof SQLTransientConnectionException
+        boolean timeout = error instanceof SQLTimeoutException || error instanceof SQLTransientConnectionException
                 || "57014".equals(state) || (state != null && state.startsWith("08"));
+        BatchReadState batch = BATCH_READ.get();
+        if (timeout && batch != null) batch.timedOut = true;
+        return timeout;
+    }
+
+    private static final class BatchReadState {
+        private boolean timedOut;
     }
 
     private record Recipient(String factoryId, Long userId) {}

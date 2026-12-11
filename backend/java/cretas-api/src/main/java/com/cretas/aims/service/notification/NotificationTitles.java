@@ -28,6 +28,12 @@ public final class NotificationTitles {
         if (length <= width) {
             return notification;
         }
+        int limit = title.offsetByCodePoints(0, width);
+        if (title.substring(limit).chars().allMatch(c -> c == ' ')) {
+            // PostgreSQL ignores ASCII padding beyond the VARCHAR width.
+            notification.setTitle(title.substring(0, limit));
+            return notification;
+        }
         // Catalogs put business identifiers such as the cold-chain equipment code before the free-text name.
         notification.setTitle(title.substring(0, title.offsetByCodePoints(0, width - 1)) + "…");
         String body = notification.getContent();

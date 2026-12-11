@@ -60,7 +60,7 @@ public final class OutputMessages {
             throw new IllegalStateException("缺少消息目录键: " + bundle + "/" + key);
         }
         String rendered = substitute(template, args, language);
-        if (rendered.isBlank()) {
+        if (rendered.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))) {
             throw new IllegalStateException("消息文案为空: " + bundle + "/" + key);
         }
         return rendered;

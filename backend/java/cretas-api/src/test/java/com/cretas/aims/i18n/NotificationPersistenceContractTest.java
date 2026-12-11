@@ -212,6 +212,66 @@ class NotificationPersistenceContractTest {
                 .isEqualTo("[Promemoria incasso] Ordine di vendita SO-RECOVERED");
     }
 
+    @Test
+    void exhaustedLanguagePoolStopsWaitingForFurtherRecipientsInTheSameScan() throws Exception {
+        createNotifications(255);
+        factoryLanguage("it-IT");
+        sql.execute("create table reminders (source_order varchar(80) primary key)");
+        var sales = mock(SalesOrderRepository.class);
+        var reminders = mock(ReminderRepository.class);
+        when(reminders.save(any(Reminder.class))).thenAnswer(call -> {
+            Reminder reminder = call.getArgument(0);
+            sql.update("insert into reminders values (?)", reminder.getSourceId());
+            return reminder;
+        });
+        LocalDate today = LocalDate.now();
+        List<SalesOrder> orders = java.util.stream.LongStream.rangeClosed(1, 8).mapToObj(id -> {
+            var order = new SalesOrder();
+            order.setId("SO-" + id);
+            order.setOrderNumber(order.getId());
+            order.setFactoryId(id <= 4 ? FACTORY : "F-OTHER");
+            order.setSalespersonId(id);
+            order.setRequiredDeliveryDate(today);
+            return order;
+        }).toList();
+        when(sales.findDistinctFactoryIds()).thenReturn(List.of(FACTORY, "F-OTHER"));
+        when(sales.findUnpaidForReminderScan(eq(FACTORY), any(), any())).thenReturn(orders.subList(0, 4));
+        when(sales.findUnpaidForReminderScan(eq("F-OTHER"), any(), any())).thenReturn(orders.subList(4, 8));
+        var observedReader = org.mockito.Mockito.spy(languageReader);
+        var observedDb = transactionalProxy(new DbNotificationServiceImpl(notifications, users,
+                new RecipientLocale(observedReader), new NotificationTitles(manager.getDataSource())),
+                DbNotificationServiceImpl.class);
+        var scanner = transactionalProxy(new ReminderScanService(sales, reminders, observedDb), ReminderScanService.class);
+        var pool = (HikariDataSource) ReflectionTestUtils.getField(languageReader, "dataSource");
+        try (var first = pool.getConnection(); var second = pool.getConnection()) {
+            long start = System.nanoTime();
+            scanner.scanPaymentDue();
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            System.out.printf("Language-pool saturation: 8 recipients, elapsedMs=%d%n", elapsed);
+            assertThat(elapsed).isLessThan(1_500);
+        }
+        org.mockito.Mockito.verify(observedReader).read(any(String.class), any(Long.class));
+        assertThat(sql.queryForList("select source_order from reminders order by source_order", String.class))
+                .containsExactlyElementsOf(orders.stream().map(SalesOrder::getId).toList());
+        assertThat(sql.queryForList("select recipient from notifications order by id", Long.class))
+                .containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L);
+        assertThat(sql.queryForList("select title from notifications order by id", String.class))
+                .containsExactlyElementsOf(orders.stream().map(order -> "[收款提醒] 销售订单 " + order.getId()).toList());
+
+        var nextOrder = new SalesOrder();
+        nextOrder.setId("SO-NEXT");
+        nextOrder.setOrderNumber("SO-NEXT");
+        nextOrder.setFactoryId(FACTORY);
+        nextOrder.setSalespersonId(9L);
+        nextOrder.setRequiredDeliveryDate(today);
+        when(sales.findUnpaidForReminderScan(eq(FACTORY), any(), any())).thenReturn(List.of(nextOrder));
+
+        assertThat(scanner.scanFactory(FACTORY, today)).isEqualTo(1);
+        assertThat(sql.queryForList("select title from notifications order by id", String.class)).last().asString()
+                .isEqualTo("[Promemoria incasso] Ordine di vendita SO-NEXT");
+        assertThat(sql.queryForObject("select count(*) from reminders", Long.class)).isEqualTo(9L);
+    }
+
     private int scanWithOccupiedPool(ReminderScanService scanner, HikariDataSource pool, CyclicBarrier barrier,
                                      String factory, LocalDate today) {
         return new TransactionTemplate(manager).execute(status -> {
@@ -299,6 +359,21 @@ class NotificationPersistenceContractTest {
                 .containsExactly(title, boundary, "冷".repeat(254) + "…");
         assertThat(sql.queryForList("select body from notifications order by id", String.class))
                 .containsExactly("旧正文", "正文", "正文\n\n" + overflow);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {200, 255})
+    void overWidthAsciiPaddingPreservesTheBusinessIdentifierAtTheColumnLimit(int width) {
+        createNotifications(width);
+        String title = "冷".repeat(width - 9) + "END-ID-73";
+
+        db.notifyUser(FACTORY, 37L, title + "   ", "正文");
+        db.notifyUser(FACTORY, 37L, title + " X ", "正文");
+
+        assertThat(sql.queryForList("select title from notifications order by id", String.class))
+                .containsExactly(title, title.substring(0, width - 1) + "…");
+        assertThat(sql.queryForList("select body from notifications order by id", String.class))
+                .containsExactly("正文", "正文\n\n" + title + " X ");
     }
 
     private void createNotifications(int width) {

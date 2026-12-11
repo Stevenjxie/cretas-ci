@@ -339,6 +339,7 @@ class NotificationLocalizationContractTest {
         assertThat(byUser.get(22L).getTitle()).isEqualTo("Schedule plan delay warning");
         assertThat(byUser.get(22L).getContent()).contains("Current efficiency: 50.0%");
         assertThat(byUser.get(23L).getTitle()).isEqualTo("Avviso di ritardo del piano di pianificazione");
+        assertThat(byUser.get(23L).getContent()).contains("50,0%");
         // 用户自由文本(原因)三种语言里都原样
         saved.forEach(n -> assertThat(n.getContent()).contains("Linea 3 ferma"));
     }
@@ -387,6 +388,14 @@ class NotificationLocalizationContractTest {
             logger.detachAppender(events);
             events.stop();
         }
+    }
+
+    @Test
+    void unicodeSpaceOnlyOutputUsesChineseOrIncludesBusinessDetails() {
+        assertThat(OutputMessages.render("output_fallback_test", "it-IT", "order.blank", "SO-17"))
+                .isEqualTo("订单 SO-17 待处理");
+        assertThat(OutputMessages.render("output_fallback_test", "it-IT", "order.empty", "SO-17"))
+                .contains("order.empty", "SO-17");
     }
 
     @Test
