@@ -154,9 +154,16 @@ def _assert_masked(body):
     assert body["costStructure"] and all(v is None for v in body["costStructure"].values())
     scenario = body["scenarios"][0]
     assert (scenario["name"], scenario["priceChangePct"]) == ("s1", 10)
-    for key in ("currentRevenue", "currentCost", "currentGrossProfit", "currentGrossMargin",
-                "projectedRevenue", "projectedGrossProfit", "revenueImpact", "breakevenPriceChangePct"):
-        assert scenario[key] is None, key
+    # Inputs = what the caller sent (name, the scenario knobs); everything else in the
+    # response is derived from the upload's money columns and must be null. The key set
+    # comes from the response, so a newly added figure is covered without editing this list.
+    inputs = {"name", "priceChangePct", "costChangePct", "trafficChangePct"}
+    derived = set(scenario) - inputs
+    # Guard against a vacuous loop: the four figures once missed here must be present.
+    assert {"grossProfitImpact", "projectedGrossMargin", "revenueImpactPct",
+            "grossProfitImpactPct"} <= derived
+    for key in sorted(derived):
+        assert scenario[key] is None, f"scenario[{key!r}] not masked: {scenario[key]!r}"
     assert body["sensitivityMatrix"] and all(
         c["grossProfit"] is None and c["grossMargin"] is None for c in body["sensitivityMatrix"])
     chart = body["comparisonChart"]
