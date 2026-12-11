@@ -34,6 +34,7 @@ MAX_DOC_CHARS = 1500
 TOTAL_TIMEOUT_S = 55
 ROUTER_TOTAL_TIMEOUT_S = 45
 ROUTER_PROVIDER_TIMEOUT_S = 25
+NUMERIC_REVISION_TIMEOUT_S = 5
 
 SYSTEM_PROMPT = (
     "你是食品工厂管理系统里的知识库问答助手。只能依据下面给出的【知识库条目】回答，"
@@ -43,7 +44,15 @@ SYSTEM_PROMPT = (
     "3. 条目不足以回答问题时，只输出 NO_BASIS 这一个词，不要解释；\n"
     "4. 法规存在不同版本时，严格按问题所指定的版本引用对应条款；不得把一个版本的期限、起算点或其他规定归给另一个版本。所问版本缺少依据时输出 NO_BASIS。\n"
     "5. 所问时限应同时说明原文规定的起算点；原文缺少起算点时不得自行补充。\n"
-    "6. 用中文，不超过300字。"
+    "6. 如果所引条目明确纠正了问题的前提，直接给出有依据的正确规定并附引用。"
+    "不要复述问题中没有原文依据的数字，也不要仅因前提有误就输出 NO_BASIS。\n"
+    "7. 用中文，不超过300字。"
+)
+
+NUMERIC_REVISION = (
+    "\n上一稿含有引用原文未支持的数字。请重新根据同一批条目作答。"
+    "如果原文明确纠正了问题的前提，只陈述原文支持的规定并附引用；"
+    "不复述前提中未被原文支持的数字。原文不足时输出 NO_BASIS。"
 )
 
 _CITE_VARIANT = re.compile(r"\[(?:条目(?:id\s*[=:]\s*)?|id\s*[=:]\s*)(\d+)\]|【(\d+)】", re.IGNORECASE)
@@ -138,8 +147,33 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
                          retrieval_ms=retrieval_ms, llm_ms=0, started=started)
 
     t1 = time.monotonic()
-    reply = await chat(SYSTEM_PROMPT, _build_user_prompt(question, docs))
-    llm_ms = int((time.monotonic() - t1) * 1000)
+    user_prompt = _build_user_prompt(question, docs)
+    reply = await chat(SYSTEM_PROMPT, user_prompt)
+    answer = _validate_reply(reply, docs, retrieval_ms, t1, started)
+    if answer.reason != "numbers_not_in_sources":
+        return answer
+
+    remaining = TOTAL_TIMEOUT_S - (time.monotonic() - started) - 0.25
+    if remaining <= 0:
+        return answer
+    try:
+        async with asyncio.timeout(min(NUMERIC_REVISION_TIMEOUT_S, remaining)):
+            revision = await chat(SYSTEM_PROMPT + NUMERIC_REVISION, user_prompt)
+    except TimeoutError:
+        answer.llm_ms = int((time.monotonic() - t1) * 1000)
+        answer.total_ms = int((time.monotonic() - started) * 1000)
+        return answer
+    revised = _validate_reply(revision, docs, retrieval_ms, t1, started)
+    if revised.grounded:
+        return revised
+    answer.llm_ms = revised.llm_ms
+    answer.total_ms = revised.total_ms
+    return answer
+
+
+def _validate_reply(reply: LlmReply, docs: Sequence[KbDoc], retrieval_ms: int,
+                    chat_started: float, started: float) -> KbAnswer:
+    llm_ms = int((time.monotonic() - chat_started) * 1000)
     text = (reply.text or "").strip()
     common = dict(hit=True, docs=docs, reply=reply, retrieval_ms=retrieval_ms, llm_ms=llm_ms, started=started)
     if not text or NO_BASIS_MARK in text:

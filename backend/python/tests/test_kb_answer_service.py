@@ -77,6 +77,23 @@ def test_number_not_in_cited_entry_is_rejected_even_if_it_is_in_another_retrieve
         assert result.answer == NO_BASIS_TEXT and result.reason == "numbers_not_in_sources", text
 
 
+def test_revision_timeout_preserves_the_numeric_refusal(monkeypatch):
+    monkeypatch.setattr(service, "NUMERIC_REVISION_TIMEOUT_S", 0.01)
+    calls = 0
+
+    async def chat(system, user):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await asyncio.Event().wait()
+        return LlmReply("召回须在48小时内启动[101]。", "mac-mini", "qwen3.8:27b")
+
+    result = run(answer_question("召回什么时候启动？", retrieve_returning(RECALL_DOC), chat))
+
+    assert calls == 2
+    assert result.answer == NO_BASIS_TEXT and result.reason == "numbers_not_in_sources"
+
+
 def test_model_gate_refuses_qwen38_flash_and_unlisted_aliyun_models():
     for provider, model in (("aliyun_b_vl", "qwen3.8-flash"), ("aliyun_a_vl", "qwen-max"),
                             ("aliyun_c_vl", "qwen3.7-flash"), ("openai", "gpt-5")):
@@ -149,6 +166,51 @@ def test_endpoint_uses_public_regulation_threshold_and_reports_no_hit(monkeypatc
     assert response.json()["reason"] == "no_hits"
     assert calls == [{"query": "普通问题", "top_k": 5, "similarity_threshold": 0.55,
                       "public_regulations_only": True, "include_expired": True}]
+
+
+@pytest.mark.parametrize("revision,grounded", [
+    ("食品召回实行三级召回制度[101]。", True),
+    ("食品召回实行五级召回制度[101]。", False),
+    ("食品召回实行三级召回制度[999]。", False),
+])
+def test_regulatory_endpoint_rechecks_revision_of_unsupported_premise(monkeypatch, revision, grounded):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from llm.api.kb_answer import router
+
+    calls = []
+    replies = iter(["食品召回实行三级召回制度，不存在四级召回[101]。", revision])
+
+    async def chat(system, user, shadow):
+        assert not shadow
+        calls.append((system, user))
+        return LlmReply(next(replies), "mac-mini", "qwen3.8:27b")
+
+    document = KbDoc(101, "食品召回管理办法", "食品召回实行三级召回制度。")
+    monkeypatch.setattr(service, "food_kb_retrieve", retrieve_returning(document))
+    monkeypatch.setattr(service, "configured_chat", chat)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def local_internal_auth(request: Request, call_next):
+        request.state.auth_method = "internal"
+        return await call_next(request)
+
+    app.include_router(router, prefix="/api/llm")
+    response = TestClient(app).post("/api/llm/kb-answer", json={"question": "四级召回有什么要求？"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["grounded"] is grounded
+    assert len(calls) == 2
+    assert calls[0][1] == calls[1][1]
+    assert "上一稿含有引用原文未支持的数字" in calls[1][0]
+    if grounded:
+        assert data["answer"].startswith("食品召回实行三级召回制度[1]。")
+        assert [citation["id"] for citation in data["citations"]] == [101]
+    else:
+        assert data["answer"] == NO_BASIS_TEXT
+        assert data["citations"] == []
 
 
 @pytest.mark.parametrize("question,doc,answer,source", [
