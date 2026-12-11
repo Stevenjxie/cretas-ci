@@ -75,6 +75,11 @@ class InventoryLedgerServiceTest {
 
     @BeforeEach
     void setUp() {
+        @SuppressWarnings("unchecked")
+        jakarta.persistence.TypedQuery<Long> internal = mock(jakarta.persistence.TypedQuery.class);
+        lenient().when(internal.setParameter(anyString(), any())).thenReturn(internal);
+        lenient().when(internal.getSingleResult()).thenReturn(0L);
+        lenient().when(em.createQuery(anyString(), eq(Long.class))).thenReturn(internal);
         service = new InventoryLedgerServiceImpl(snapshotRepo, materialTypeRepo,
                 accountingPeriodRepo, materialBatchRepo);
         // Inject EntityManager via reflection (Spring would normally inject it)

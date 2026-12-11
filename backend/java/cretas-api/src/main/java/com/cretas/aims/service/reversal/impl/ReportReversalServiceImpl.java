@@ -17,6 +17,7 @@ import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
@@ -2602,7 +2603,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 }
             } else {
                 if (restoreMaterialBatchConsumption(factoryId, line.getMaterialBatchId(), qty,
-                        givenBackByMaterialBatch)) {
+                        givenBackByMaterialBatch, settlement.getSettledAt(), now)) {
                     restoredMaterial++;
                 } else {
                     throw new BusinessException(409, ErrorMessages.text("reportReversal.restoreRawConsumptionFailed",
@@ -2891,7 +2892,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 continue;
             }
             if (!restoreMaterialBatchConsumption(factoryId, slice.materialBatchId(), slice.storageQuantity(),
-                    givenBackByMaterialBatch)) {
+                    givenBackByMaterialBatch, null, null)) {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementWipRestoreFailed",
                         "stock", String.valueOf(slice.materialBatchId()),
                         "quantity", String.valueOf(slice.storageQuantity())))
@@ -3307,7 +3308,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
      * @return true = 已回扣并保存; false = 批次不存在或入参不合法 (跳过)
      */
     private boolean restoreMaterialBatchConsumption(String factoryId, String materialBatchId, BigDecimal qty,
-                                                    Map<String, BigDecimal> givenBackByMaterialBatch) {
+                                                    Map<String, BigDecimal> givenBackByMaterialBatch,
+                                                    LocalDateTime postedAt, LocalDateTime reversedAt) {
         if (materialBatchId == null) {
             log.warn("[SP2] restoreMaterialBatchConsumption: 消耗行缺 materialBatchId, 跳过 (qty={})", qty);
             return false;
@@ -3330,6 +3332,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         }
         batch.setUsedQuantity(newUsed);
         BigDecimal restored = used.subtract(newUsed);
+        if (postedAt != null && batch.getMaterialTypeId() != null && batch.getProductTypeId() == null
+                && batch.getByproductSourceReportId() == null) {
+            entityManager.persist(new MaterialSettlementReversal(factoryId, batch.getMaterialTypeId(), materialBatchId,
+                    postedAt, reversedAt, qty, restored));
+        }
         if (givenBackByMaterialBatch != null && restored.signum() > 0) {
             givenBackByMaterialBatch.merge(materialBatchId, restored, BigDecimal::add);
         }

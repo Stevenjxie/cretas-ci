@@ -168,6 +168,8 @@ class ReportReversalMaterialRestoreTest {
         settlement.setId(SETTLEMENT_ID);
         settlement.setFactoryId(FACTORY_ID);
         settlement.setProductionPlanId(PLAN_ID);
+        var settledAt = java.time.LocalDateTime.now().minusDays(1);
+        settlement.setSettledAt(settledAt);
         when(productionSettlementRepository.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(
                 FACTORY_ID, PLAN_ID)).thenReturn(Optional.of(settlement));
 
@@ -185,6 +187,7 @@ class ReportReversalMaterialRestoreTest {
         MaterialBatch batch = new MaterialBatch();
         batch.setId("MB-1");
         batch.setFactoryId(FACTORY_ID);
+        batch.setMaterialTypeId("RAW-MATERIAL-1");
         batch.setReceiptQuantity(new BigDecimal("100.00"));
         batch.setUsedQuantity(new BigDecimal("30.00"));
         batch.setReservedQuantity(BigDecimal.ZERO);
@@ -200,6 +203,11 @@ class ReportReversalMaterialRestoreTest {
         // usedQuantity 归 0 → status 从 USED_UP 恢复可用
         assertThat(batch.getStatus()).isEqualTo(MaterialBatchStatus.AVAILABLE);
         verify(materialBatchRepository, atLeastOnce()).save(batch);
+        var reversal = org.mockito.ArgumentCaptor.forClass(com.cretas.aims.entity.inventory.MaterialSettlementReversal.class);
+        verify((EntityManager) ReflectionTestUtils.getField(service, "entityManager")).persist(reversal.capture());
+        assertThat(reversal.getValue()).extracting("factoryId", "materialTypeId", "batchId", "postedAt",
+                "postedQty", "restoredQty").containsExactly(FACTORY_ID, "RAW-MATERIAL-1", "MB-1", settledAt,
+                new BigDecimal("30.00"), new BigDecimal("30.00"));
     }
 
     @Test

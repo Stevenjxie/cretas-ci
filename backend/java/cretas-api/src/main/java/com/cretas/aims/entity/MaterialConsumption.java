@@ -6,6 +6,7 @@ import lombok.*;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.hibernate.annotations.Where;
 /**
  * 原材料消耗记录实体类
@@ -32,6 +33,8 @@ import org.hibernate.annotations.Where;
 )
 @Where(clause = "deleted_at IS NULL")
 public class MaterialConsumption extends BaseEntity {
+    public static final List<String> DEFERRED_REPORT_SOURCES =
+            List.of("RAW_MATERIAL", "PACKAGING", "SEASONING", "SEMI_FINISHED");
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id", nullable = false)
