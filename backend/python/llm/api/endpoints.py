@@ -361,3 +361,14 @@ async def vision(
                                     total_timeout=VL_TOTAL_TIMEOUT_S)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
+        except LLMChainExhausted as exc:
+            # 视觉候选全部不可用(额度用完/熔断): 明确 503 + 原因, 不再落成无信息的 500 INTERNAL_ERROR。
+            logger.error("[llm_api] vision providers exhausted: %s", exc)
+            return JSONResponse(
+                status_code=503,
+                content=error_response(
+                    "视觉识别模型暂时不可用",
+                    ErrorCode.SERVICE_UNAVAILABLE,
+                    data={"reason": "LLM_PROVIDERS_EXHAUSTED", "slot": exc.slot},
+                ),
+            )
