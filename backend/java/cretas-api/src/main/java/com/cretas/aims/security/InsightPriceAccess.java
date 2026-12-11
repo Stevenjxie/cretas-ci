@@ -24,7 +24,7 @@ public class InsightPriceAccess {
         return AuthenticatedActor.fromCurrentRequest().filter(AuthenticatedActor::hasFactoryBypass);
     }
 
-    /** The two admitted customer dashboard routes that can request full Gold sales aggregates. */
+    /** The admitted customer dashboard routes that can request full Gold sales aggregates. */
     public static boolean platformCustomerDashboardRead(String factoryId) {
         if (platformDashboardReader().isEmpty()
                 || !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
@@ -37,6 +37,7 @@ public class InsightPriceAccess {
                 && variables instanceof Map<?, ?> pathVariables
                 && factoryId.equals(pathVariables.get("factoryId"))
                 && ("/api/mobile/{factoryId}/smart-bi/dashboard".equals(mapping)
+                    || "/api/mobile/{factoryId}/smart-bi/dashboard/executive".equals(mapping)
                     || "/api/mobile/{factoryId}/smart-bi/dashboard/executive/custom".equals(mapping));
     }
 
