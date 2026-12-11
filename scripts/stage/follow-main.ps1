@@ -24,6 +24,9 @@ if ($Register) {
         if (!$acquired) { throw 'Stage is busy' }
         Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object Extension -in @('.ps1', '.mjs', '.py', '.sql', '.vbs', '.json') |
             Copy-Item -Destination $runner
+        foreach ($required in @('follow-main.ps1', 'follow-main.vbs', 'common.ps1')) {
+            if (!(Test-Path -LiteralPath (Join-Path $runner $required))) { throw "Runner is missing $required" }
+        }
         $hostExe = (Get-Process -Id $PID).Path
         $launcher = Join-Path $runner 'follow-main.vbs'
         $script = Join-Path $runner 'follow-main.ps1'
@@ -42,6 +45,44 @@ if ($Register) {
         $lock.Dispose()
     }
     exit 0
+}
+
+function Install-StageSource($Sha) {
+    # Stage scripts come from the exact SHA under test, never from the runner copy
+    # (that copy only refreshes on -Register and drifted two weeks on 2026-12-12).
+    # git archive -> zip file -> .NET extract: no pipeline, so no re-encoding of bytes.
+    $sourceRoot = Join-Path $StageControl 'runner-src'
+    $target = Join-Path $sourceRoot $Sha
+    $stage = Join-Path $target 'scripts/stage'
+    if (!(Test-Path -LiteralPath (Join-Path $stage 'up.ps1'))) {
+        New-Item -ItemType Directory -Force $sourceRoot | Out-Null
+        $work = Join-Path $sourceRoot "$Sha.tmp-$PID"
+        $zip = "$work.zip"
+        try {
+            & git -C $Repository archive --format=zip -o $zip $Sha scripts/stage
+            if ($LASTEXITCODE) { throw "git archive failed for scripts/stage at $Sha" }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, $work)
+            if (!(Test-Path -LiteralPath (Join-Path $work 'scripts/stage/up.ps1')) -or
+                !(Test-Path -LiteralPath (Join-Path $work 'scripts/stage/smoke.ps1'))) {
+                throw "scripts/stage at $Sha has no up.ps1/smoke.ps1"
+            }
+            if (Test-Path -LiteralPath $target) { Remove-Item -Recurse -Force -LiteralPath $target }
+            Move-Item -LiteralPath $work -Destination $target
+        } catch {
+            throw "Cannot materialize scripts/stage at ${Sha}: $($_.Exception.Message)"
+        } finally {
+            Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
+            Remove-Item -Force -LiteralPath $zip -ErrorAction SilentlyContinue
+        }
+    }
+    # Keep the newest 3 per-SHA dirs (the current one is always the newest after this touch).
+    (Get-Item -LiteralPath $target).LastWriteTime = Get-Date
+    Get-ChildItem -LiteralPath $sourceRoot -Directory | Sort-Object LastWriteTime -Descending |
+        Select-Object -Skip 3 | ForEach-Object {
+            try { Remove-Item -Recurse -Force -LiteralPath $_.FullName } catch { Write-Host "prune skipped: $($_.FullName)" }
+        }
+    return $stage
 }
 
 function Add-StageLedger($Phase) {
@@ -89,12 +130,14 @@ try {
         $smoke = $previous.smoke
         $phase = 'unchanged'
     } else {
+        # A failure here stays up=2 (not measured) with the reason in the alert; no fallback to runner copies.
+        $stageSource = Install-StageSource $sha
         # A power loss or Task Scheduler termination leaves this 2/2 as the last row.
         Add-StageLedger 'running'
-        & (Join-Path $PSScriptRoot 'up.ps1') -Sha $sha -Repository $Repository
+        & (Join-Path $stageSource 'up.ps1') -Sha $sha -Repository $Repository
         $up = $LASTEXITCODE
         if ($up -eq 0) {
-            & (Join-Path $PSScriptRoot 'smoke.ps1') -Sha $sha
+            & (Join-Path $stageSource 'smoke.ps1') -Sha $sha
             $smoke = $LASTEXITCODE
         }
         $phase = 'completed'
