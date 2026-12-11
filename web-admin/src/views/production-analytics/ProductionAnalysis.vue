@@ -440,14 +440,18 @@ function handleResize() {
 }
 
 let resizeObserver: ResizeObserver | null = null;
+let observeTimer: ReturnType<typeof setTimeout> | null = null;
 
 onMounted(() => {
   loadData();
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(handleResize);
-    // Re-observe after next tick so chart-body elements are rendered
-    setTimeout(() => {
-      document.querySelectorAll('.chart-body').forEach(el => resizeObserver!.observe(el));
+    // Observe chart-body elements once rendered; cleared on unmount so it never fires after teardown
+    observeTimer = setTimeout(() => {
+      observeTimer = null;
+      const observer = resizeObserver;
+      if (!observer) return;
+      document.querySelectorAll('.chart-body').forEach(el => observer.observe(el));
     }, 200);
   }
   window.addEventListener('resize', handleResize);
@@ -456,7 +460,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   loadRevision++;
   if (resizeRaf) cancelAnimationFrame(resizeRaf);
+  if (observeTimer) clearTimeout(observeTimer);
+  observeTimer = null;
   resizeObserver?.disconnect();
+  resizeObserver = null;
   if (renderTimer) clearTimeout(renderTimer);
   window.removeEventListener('resize', handleResize);
   trendChart?.dispose();
