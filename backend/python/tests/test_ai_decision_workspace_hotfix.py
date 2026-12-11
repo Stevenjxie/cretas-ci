@@ -225,7 +225,7 @@ def test_configured_action_pair_refused_outside_action(prod_1357, monkeypatch, a
     assert llm_router._refuse_reason(*pair) == 'not_allowlisted'
 
 
-@pytest.mark.parametrize('account', ['aliyun_a_vl', 'aliyun_b_vl'])
+@pytest.mark.parametrize('account', ['aliyun_c_vl', 'aliyun_b_vl'])
 @pytest.mark.parametrize('slot', [llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION])
 def test_configured_qwen4_text_fallback_is_allowed_with_b_action_switch_off(prod_1357, monkeypatch, account, slot):
     from common import ai_level_context
@@ -236,6 +236,19 @@ def test_configured_qwen4_text_fallback_is_allowed_with_b_action_switch_off(prod
     asyncio.run(llm_router.call_chain(slot, {'messages': [{'role': 'user', 'content': 'test'}]}))
     assert [(a, m) for a, m, _, _ in inner.sent] == [pair]
     assert llm_router._refuse_reason(*pair) == 'not_allowlisted'
+
+
+@pytest.mark.parametrize('slot', [llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION])
+def test_a_qwen4_cannot_be_reintroduced_by_a_configured_text_chain(prod_1357, monkeypatch, slot):
+    from common import ai_level_context
+    pair = ('aliyun_a_vl', 'qwen4-35b-a3b')
+    monkeypatch.setattr(ai_level_context, 'configured_chain', lambda _: [pair])
+    inner = prod_1357(FakeInner(up={pair}))
+    assert llm_router._slot_refuse_reason(slot, *pair) == 'not_allowlisted'
+    with pytest.raises(llm_router.LLMChainExhausted, match=f'{slot.value}_unverified'):
+        asyncio.run(llm_router.call_chain(slot, {'messages': [{'role': 'user', 'content': 'test'}]}))
+    assert not inner.sent
+    assert pair in llm_router._action_logprob_chain()
 
 
 def test_action_gate_switch_off_and_general_sets(monkeypatch):

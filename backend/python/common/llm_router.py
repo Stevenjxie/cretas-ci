@@ -60,6 +60,7 @@ import logging
 import os
 import tempfile
 import time
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
@@ -419,6 +420,8 @@ _QWEN4_35B_PAIRS = {
     ("aliyun_c_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
     ("aliyun_b_vl", "qwen4-35b-a3b"): _d(2027, 3, 5),
 }
+# A returned 403 on both 12-11 text probes. Its action-logprob grant is separate.
+_QWEN4_35B_TEXT_PAIRS = [pair for pair in _QWEN4_35B_PAIRS if pair[0] != "aliyun_a_vl"]
 
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
 #   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
@@ -502,7 +505,7 @@ def decision_choice_available() -> bool:
 #   REVIEW / REASONING 同属长篇解读档, 跟随 INSIGHTS; DECISION 粗选 top3 4/8、交际目的 6/8
 #   (阿里云 8/8、8/8), 且 mini 代理丢弃 logprobs ⇒ 不进 DECISION; VL / WAREHOUSE_VL 本地没有看图模型。
 _LOCAL_FIRST_SLOTS: frozenset = frozenset()  # 在 SLOT 定义之后填, 见下方 _LOCAL_FIRST_SLOT_NAMES
-# 2026-12-01 Steve 定: 三个槽保持本地优先; B 白名单与本地其余档作为 8B 之后的降级(见 _Q1_LOCAL_LADDER; 14B Aurora 隔离、27B 可选且仅抽参、4B 跳过)。
+# 2026-12-01 Steve 定: 三个槽保持本地优先；27B 可选进 CHAT/EXTRACTION，14B Aurora 隔离、4B 跳过。
 _LOCAL_FIRST_SLOT_NAMES: Tuple[str, ...] = ("simple_text", "chart", "mapper")
 _LOCAL_PAIR: Tuple[str, str] = ("local_canada", "qwen3:8b")
 _LOCAL_27B_MODEL = (os.getenv("LLM_LOCAL_27B_MODEL") or "").strip()
@@ -549,7 +552,7 @@ _ALIYUN_FREE_QUOTA = {
 
 
 def _is_qwen4_text_fallback(slot_name: Optional[str], pair: Tuple[str, str]) -> bool:
-    return slot_name in ("chat", "extraction") and pair in _QWEN4_35B_PAIRS
+    return slot_name in ("chat", "extraction") and pair in _QWEN4_35B_TEXT_PAIRS
 
 
 def _validate_free_quota_chain(source: str, pairs: List[Tuple[str, str]]) -> None:
@@ -1805,14 +1808,14 @@ _Q1_B_FALLBACK_ORDER = [
 ]
 
 # 本地四档(档位, 路由 pair, 位置/跳过原因)。都跑在两台 Mac mini 的 ollama 上(不是 GPU 机器), 2026-12-01 只读实测:
-#   27B  Canada mini 16K 变体按 LLM_LOCAL_27B_MODEL 可选启用，只进抽参链。
+#   27B  Canada mini 16K 变体按 LLM_LOCAL_27B_MODEL 可选启用，进对话和抽参链。
 #   14B  Aurora mini aurora_chart/qwen3:14b 网关(单次 1.8s)。⛔ 不进任何槽链(Steve 12-01 定: 本地降级链不用 Aurora; 守卫 test_llm_router_aurora_chart 同) ⇒ pair=None 跳过。
 #   8B   Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道, 常驻加载, 单次 0.27s。
 #   4B   两台 mini 的 ollama 里都没有 4B ⇒ 未部署, 跳过。
 # 「可用」不写死, 每次调用时按推理服务信号判: provider 配置缺失(服务地址/token 没配) → empty_api_key 跳过;
 # 网关 429 / 本地并发满 → local_busy 跳过(Aurora 白天还给 F006 用); 连不上 / 超时 / 空输出 → 记错换下一档。
 _Q1_LOCAL_LADDER: List[Tuple[str, Optional[Tuple[str, str]], str]] = [
-    ("27b", _LOCAL_27B_PAIR, "Canada mini 16K 变体，仅抽参；未设置 LLM_LOCAL_27B_MODEL 时跳过"),
+    ("27b", _LOCAL_27B_PAIR, "Canada mini 16K 变体，对话及抽参；未设置 LLM_LOCAL_27B_MODEL 时跳过"),
     ("14b", None, "Aurora 隔离(Steve 12-01 定: 本地降级链不用 Aurora; Aurora 白天给 F006 老板问题和黑湖复核用): 跳过"),
     ("8b", _LOCAL_PAIR, "Canada mini local_canada/qwen3:8b @47 回环 11437 反向隧道"),
     ("4b", None, "两台 mini 均无 4B: 未部署, 跳过"),
@@ -1820,7 +1823,7 @@ _Q1_LOCAL_LADDER: List[Tuple[str, Optional[Tuple[str, str]], str]] = [
 _Q1_LOCAL_LADDER_PAIRS: List[Tuple[str, str]] = [pair for _, pair, _ in _Q1_LOCAL_LADDER if pair is not None]
 # 8B 已在 `_TEXT_TAIL` 绝对置底; 14B 因 Aurora 隔离不进链, 故这里目前为空(保留机制, 将来 14B 放行时只改上表)。
 _Q1_LOCAL_EXTRA = [pair for pair in _Q1_LOCAL_LADDER_PAIRS if pair not in (_LOCAL_PAIR, _LOCAL_27B_PAIR)]
-_Q1_EXTRACTION_LOCAL = ([_LOCAL_27B_PAIR] if _LOCAL_27B_PAIR and _LOCAL_27B_PAIR != _LOCAL_PAIR else []) + _Q1_LOCAL_EXTRA
+_Q1_LOCAL_27B = [_LOCAL_27B_PAIR] if _LOCAL_27B_PAIR and _LOCAL_27B_PAIR != _LOCAL_PAIR else []
 
 
 def local_tier_status() -> List[Dict[str, object]]:
@@ -1839,9 +1842,10 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # AI-REPORT-MODEL-UNAVAIL-1202: 经营报告走这个槽。12-01 起 C qwen3.8-max-0902 到期(到期闸建链时剔掉)、
     # A/C 其余型号 403, 链里只剩 A/C kimi(temperature=0.4 又被 kimi 400) + 本地 8B(超时)
     # ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
-    SLOT.CHAT: _CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + list(_QWEN4_35B_PAIRS) + _FAST_TEXT_POOL,
-    SLOT.EXTRACTION: (_EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + list(_QWEN4_35B_PAIRS)
-                      + _Q1_EXTRACTION_LOCAL + _FAST_TEXT_POOL),
+    SLOT.CHAT: (_CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
+                + _Q1_LOCAL_27B + _FAST_TEXT_POOL),
+    SLOT.EXTRACTION: (_EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
+                      + _Q1_LOCAL_27B + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL),
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
     SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
@@ -2606,7 +2610,18 @@ _LOCAL_ACCOUNT = "local_canada"
 _LOCAL_MAX_INFLIGHT = max(1, int((os.getenv("LLM_LOCAL_MAX_INFLIGHT") or "1").strip() or 1))
 _LOCAL_ATTEMPT_TIMEOUT_S = float((os.getenv("LLM_LOCAL_ATTEMPT_TIMEOUT_S") or "8").strip() or 8)
 _LOCAL_27B_MAX_ELAPSED_S = float((os.getenv("LLM_LOCAL_27B_MAX_ELAPSED_S") or "12").strip() or 12)
+_LOCAL_27B_ATTEMPT_TIMEOUT_S = 4.0
+_CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
+
+
+def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
+    if chain_elapsed > _LOCAL_27B_MAX_ELAPSED_S:
+        return 0.0
+    if slot is SLOT.CHAT:
+        # Give 27B at most the portion of the first five seconds still available.
+        return max(0.0, min(_LOCAL_27B_ATTEMPT_TIMEOUT_S, _CHAT_27B_WINDOW_S - chain_elapsed))
+    return _LOCAL_27B_ATTEMPT_TIMEOUT_S
 
 
 def _local_try_acquire(pair: Tuple[str, str]) -> bool:
@@ -3193,16 +3208,20 @@ async def _call_chain_attempts(
     )
 
     for candidate_index, (account, model) in enumerate(slot_chain):
-        remaining = deadline - time.monotonic() if deadline is not None else None
+        now = time.monotonic()
+        remaining = deadline - now if deadline is not None else None
         if remaining is not None and remaining <= 0:
             errors.append("chain: total_timeout")
             break
         if not model:
             continue
-        if _LOCAL_27B_PAIR and (account, model) == _LOCAL_27B_PAIR and time.monotonic() - chain_started > _LOCAL_27B_MAX_ELAPSED_S:
-            logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
-            errors.append(f"{account}/{model}: skipped_27b_late")
-            continue
+        attempt_27b = None
+        if (account, model) == _LOCAL_27B_PAIR:
+            attempt_27b = _local_27b_attempt_budget(slot, now - chain_started)
+            if attempt_27b <= 0:
+                logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
+                errors.append(f"{account}/{model}: skipped_27b_late")
+                continue
         # ⛔ Unified billing-safety gate (allowlist ∧ ¬denylist ∧ ¬expired ∧ ¬stale).
         # SAME helper in call_chain_stream so the two paths cannot drift. The router
         # cannot detect a paid 200, so refusing non-ON / expired models here IS the
@@ -3272,6 +3291,8 @@ async def _call_chain_attempts(
             )
             if holds_local and not is_factory_chart_plan:
                 request_timeout = min(request_timeout, _LOCAL_ATTEMPT_TIMEOUT_S)
+            if attempt_27b is not None:
+                request_timeout = min(request_timeout, attempt_27b)
             is_aurora_chart = account == _AURORA_CHART_PAIR[0]
             # Apr 28 2026 (post-review P1, then reviewer round 2 correction):
             # API consistency only — bare `timeout=timeout` and
@@ -4017,6 +4038,7 @@ async def _call_chain_stream_attempts(
     # flags. AgentOrchestrator already sets this; chat path does not need it.
     payload.setdefault("stream_options", {"include_usage": True})
 
+    chain_started = time.monotonic()
     for account, model in slot_chain:
         # The dedicated chart gateway produces a complete JSON plan.
         if account == _AURORA_CHART_PAIR[0]:
@@ -4024,6 +4046,13 @@ async def _call_chain_stream_attempts(
             continue
         if not model:
             continue
+        attempt_27b = None
+        if (account, model) == _LOCAL_27B_PAIR:
+            attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started)
+            if attempt_27b <= 0:
+                logger.info("[llm_router_stream] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
+                errors.append(f"{account}/{model}: skipped_27b_late")
+                continue
         # ⛔ Unified billing-safety gate — SAME _refuse_reason as call_chain. This
         # path historically LACKED the expiry gate (billing-audit CRITICAL 3); now
         # unified via one helper so the two paths cannot drift.
@@ -4100,16 +4129,22 @@ async def _call_chain_stream_attempts(
         restorer: Optional[StreamRestorer] = None
         try:
             logger.debug(f"[llm_router_stream] slot={slot.value} try {account}/{model}")
-            async with client.stream(
-                "POST",
-                stream_url,
-                headers=headers,
-                json=stream_body,
-                timeout=httpx.Timeout(min(timeout, _LOCAL_ATTEMPT_TIMEOUT_S) if holds_local else timeout),
-            ) as resp:
+            request_timeout = min(timeout, _LOCAL_ATTEMPT_TIMEOUT_S) if holds_local else timeout
+            # Bound headers and first content together. After content begins, retain
+            # the existing per-read timeout and partial-result behavior.
+            first_content_deadline = None
+            if attempt_27b is not None:
+                first_content_deadline = asyncio.get_running_loop().time() + min(request_timeout, attempt_27b)
+            async with AsyncExitStack() as stream:
+                async with asyncio.timeout_at(first_content_deadline):
+                    resp = await stream.enter_async_context(client.stream(
+                        "POST", stream_url, headers=headers, json=stream_body,
+                        timeout=httpx.Timeout(request_timeout),
+                    ))
                 # Pre-stream error branch — fallback before content yielded
                 if resp.status_code >= 400:
-                    body_text = (await resp.aread()).decode("utf-8", errors="replace")
+                    async with asyncio.timeout_at(first_content_deadline):
+                        body_text = (await resp.aread()).decode("utf-8", errors="replace")
                     _cb_record_failure(cb_key)
                     fails = _CB_FAILURES.get(account, 0)
                     if _is_quota_exhausted(resp.status_code, body_text):
@@ -4136,7 +4171,15 @@ async def _call_chain_stream_attempts(
 
                 finish_reason = None
                 protocol_done = False
-                async for line in resp.aiter_lines():
+                lines = resp.aiter_lines()
+                while True:
+                    if first_content_deadline is None:
+                        line = await anext(lines, None)
+                    else:
+                        async with asyncio.timeout_at(first_content_deadline):
+                            line = await anext(lines, None)
+                    if line is None:
+                        break
                     line = line.strip()
                     if not line:
                         continue
@@ -4208,6 +4251,7 @@ async def _call_chain_stream_attempts(
                         delta = choices[0].get("delta") or {}
                         content = delta.get("content")
                         if content:
+                            first_content_deadline = None
                             if not first_delta_yielded:
                                 _note_served(account, model)
                             first_delta_yielded = True

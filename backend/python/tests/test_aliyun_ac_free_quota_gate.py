@@ -241,7 +241,9 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     assert _offenders(pairs) == []
     aliyun = {p for p in pairs if p[0].startswith("aliyun")}
     assert aliyun and {a for a, _m in aliyun} == set(llm_router.DECISION_ALIYUN_ALLOWLIST)
-    assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA) | set(llm_router._QWEN4_35B_PAIRS)
+    assert aliyun == set(llm_router._ALIYUN_FREE_QUOTA) | {
+        ("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"),
+    }
     # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 识图槽不用 B; 聊天槽(经营报告)有 B 白名单兜底 ——
     # A/C 其余型号 403 时不再整链用光。(到期型号由到期闸建链时剔掉, 见 test_ai_report_model_unavail_1202)
     for slot, chain in llm_router.SLOT_MODELS.items():

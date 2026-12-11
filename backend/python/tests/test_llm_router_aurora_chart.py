@@ -52,7 +52,7 @@ def test_shared_chart_chain_and_f006_stay_on_their_original_routes():
     assert all(AURORA not in chain for chain in llm_router.SLOT_MODELS.values())
     assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [
         *llm_router._CHAT_ALIYUN_ORDER, *llm_router._Q1_B_FALLBACK_ORDER,
-        *llm_router._QWEN4_35B_PAIRS, REX,
+        *llm_router._QWEN4_35B_TEXT_PAIRS, REX,
     ]
     assert f006_mini_provider.PROVIDER == "mac-mini"
     assert f006_mini_provider.MODEL == "qwen3.8:27b"

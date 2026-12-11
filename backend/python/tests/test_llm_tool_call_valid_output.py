@@ -249,7 +249,7 @@ def _tool_call_body() -> Dict[str, Any]:
 @pytest.mark.parametrize("uses_tool", [True, False], ids=["tool-call", "legacy-chat"])
 @pytest.mark.parametrize("day,expected", [
     (datetime.date(2026, 11, 30), ("Bearer synthetic-c", "qwen3.8-max-0902")),
-    (datetime.date(2026, 12, 1), ("Bearer synthetic-a", "qwen4-35b-a3b")),
+    (datetime.date(2026, 12, 1), ("Bearer synthetic-c", "qwen4-35b-a3b")),
     (datetime.date(2027, 3, 5), ("Bearer synthetic-local", "qwen3:8b")),
 ], ids=["original-grant", "qwen4-fallback", "local-after-expiry"])
 def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, day, expected):

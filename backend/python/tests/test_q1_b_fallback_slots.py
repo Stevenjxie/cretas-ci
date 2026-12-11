@@ -192,7 +192,7 @@ def test_cached_quota_exhaustion_prefers_qwen4_35b_before_local(wire, slot, olde
     wire["mode"][LOCAL8] = "ok"
 
     assert _call(slot)["choices"][0]["message"]["content"] == GOOD
-    assert wire["sent"] == [("aliyun_a_vl", "qwen4-35b-a3b")]
+    assert wire["sent"] == [("aliyun_c_vl", "qwen4-35b-a3b")]
 
 
 @pytest.mark.parametrize("slot", [SLOT.CHAT, SLOT.EXTRACTION], ids=lambda s: s.value)
@@ -207,7 +207,7 @@ def test_qwen4_35b_grant_expiry_goes_to_local(wire, slot, monkeypatch):
 
 @pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.INSIGHTS], ids=lambda s: s.value)
 def test_qwen4_35b_text_fallback_is_refused_in_another_slot(wire, slot, monkeypatch):
-    pair = ("aliyun_a_vl", "qwen4-35b-a3b")
+    pair = ("aliyun_c_vl", "qwen4-35b-a3b")
     monkeypatch.setitem(llm_router.SLOT_MODELS, slot, [pair])
     wire["mode"][pair] = "ok"
     with pytest.raises(llm_router.LLMChainExhausted, match="not_allowlisted"):
@@ -299,7 +299,8 @@ def test_no_slot_chain_contains_a_paid_model_or_flash():
             assert not llm_router.is_paid_denied(model), where
             assert "qwen3.8-flash" not in model, where
             if slot in (SLOT.CHAT, SLOT.EXTRACTION) and model == "qwen4-35b-a3b":
-                continue  # 本卡批准的三账号文本后备；精确账号及槽位由下方字面白名单校验。
+                assert account in ("aliyun_c_vl", "aliyun_b_vl"), where
+                continue
             if account == "aliyun_a_vl":
                 assert model == "kimi-k3.1-pro", where
             assert model in llm_router.DECISION_ALIYUN_ALLOWLIST[account], where
@@ -326,7 +327,7 @@ def test_every_default_chain_entry_is_allowlisted_aliyun_or_local_canada():
         ("aliyun_c_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "qwen3.8-max-0902"),
         ("local_canada", "qwen3:8b"),
     }
-    qwen4_text_fallback = {(f"aliyun_{team}_vl", "qwen4-35b-a3b") for team in ("a", "c", "b")}
+    qwen4_text_fallback = {(f"aliyun_{team}_vl", "qwen4-35b-a3b") for team in ("c", "b")}
     seen = 0
     for slot in SLOT:
         allowed = literal_allowed | qwen4_text_fallback if slot in (SLOT.CHAT, SLOT.EXTRACTION) else literal_allowed
