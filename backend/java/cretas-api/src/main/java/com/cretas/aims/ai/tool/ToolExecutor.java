@@ -174,6 +174,11 @@ public interface ToolExecutor {
         return false;
     }
 
+    /** A preview that reads protected data must apply the tool's permission gate. */
+    default boolean requiresPermissionForPreview() {
+        return false;
+    }
+
     /**
      * 确认前状态核对 (INTENT-DISTILL 写入确认, Fable 审阅 §8.2): 用户点确认时服务端重跑一次预览,
      * 把这次读到的改前值 ({@code currentValues}) 与铸凭据时记下的改前值逐字段比对, 不一致就拒绝执行。

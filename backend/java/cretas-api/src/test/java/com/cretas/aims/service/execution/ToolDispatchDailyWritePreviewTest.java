@@ -153,6 +153,9 @@ class ToolDispatchDailyWritePreviewTest {
         LeaveRequestService leaveService = mock(LeaveRequestService.class);
         LeaveBalanceService balanceService = mock(LeaveBalanceService.class);
         LeaveRequestSubmitTool tool = new LeaveRequestSubmitTool();
+        var rbac = mock(com.cretas.aims.ai.tool.ToolRbacEnforcer.class);
+        when(rbac.check(any(), any())).thenReturn(com.cretas.aims.ai.tool.ToolRbacEnforcer.Decision.allow());
+        ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
         ReflectionTestUtils.setField(tool, "leaveRequestService", leaveService);
         ReflectionTestUtils.setField(tool, "leaveBalanceService", balanceService);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
@@ -161,7 +164,8 @@ class ToolDispatchDailyWritePreviewTest {
                 .earnedHours(new BigDecimal("40")).usedHours(BigDecimal.ZERO).balanceHours(new BigDecimal("40")).build()));
         AIIntentConfig intent = intent("HR_LEAVE_SUBMIT", "提交请假申请", "hr_leave_submit");
 
-        Map<String, Object> reversed = new HashMap<>(Map.of("leaveType", "ANNUAL", "startDate", "2026-10-09", "endDate", "2026-10-08"));
+        Map<String, Object> reversed = new HashMap<>(Map.of("applicantScope", "SELF", "leaveType", "ANNUAL",
+                "startDate", "2026-10-09", "endDate", "2026-10-08"));
         IntentExecuteResponse blocked = dispatch.executeWithTool(tool, FACTORY, request("HR_LEAVE_SUBMIT", "请年假", reversed),
                 intent, USER, "operator", null);
         assertThat(blocked.getStatus()).isEqualTo(ToolDispatchService.PREVIEW_BLOCKED);
@@ -169,14 +173,15 @@ class ToolDispatchDailyWritePreviewTest {
         assertThat(blocked.getMessage()).contains("不能早于");
         verify(previewTokenService, never()).createBoundToken(any());
 
-        Map<String, Object> ok = new HashMap<>(Map.of("leaveType", "ANNUAL", "startDate", "2026-10-08", "endDate", "2026-10-09"));
+        Map<String, Object> ok = new HashMap<>(Map.of("applicantScope", "SELF", "leaveType", "ANNUAL",
+                "startDate", "2026-10-08", "endDate", "2026-10-09"));
         IntentExecuteResponse good = dispatch.executeWithTool(tool, FACTORY, request("HR_LEAVE_SUBMIT", "请年假", ok),
                 intent, USER, "operator", null);
         assertThat(good.getStatus()).isEqualTo("PREVIEW");
         assertThat(good.getConfirmableAction()).isNotNull();
         assertThat(good.getConfirmableAction().getNewValues()).containsEntry("请假类型", "年假");
         verify(previewTokenService, times(1)).createBoundToken(any());
-        verify(leaveService, never()).create(any(), any(), any(), any(), any(), any(), any());
+        verify(leaveService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
