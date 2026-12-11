@@ -15,7 +15,7 @@ import pandas as pd
 
 from common.tenant_identity import require_same_factory
 from smartbi.services.insight_price_visibility import can_view_insight_prices
-from smartbi.services.whatif_simulator import WhatIfSimulator, ScenarioInput
+from smartbi.services.whatif_simulator import MissingCostError, MissingRevenueError, WhatIfSimulator, ScenarioInput
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -57,6 +57,7 @@ class WhatIfResponse(BaseModel):
     sensitivityMatrix: Optional[List[Dict[str, Any]]] = None
     comparisonChart: Optional[Dict[str, Any]] = None
     amountsHidden: Optional[bool] = None
+    assumptions: Optional[List[Dict[str, Any]]] = None
     error: Optional[str] = None
 
 
@@ -180,8 +181,14 @@ async def simulate(request: WhatIfRequest, http_request: Request):
         if request.elasticity is not None:
             sim = WhatIfSimulator(elasticity=request.elasticity)
 
-        result = sim.simulate(df, scenario_inputs)
+        try:
+            result = sim.simulate(df, scenario_inputs)
+        except (MissingRevenueError, MissingCostError) as missing:
+            # B676: no revenue / no cost in the upload -> say so; never a made-up baseline.
+            return WhatIfResponse(success=False, error=str(missing))
         visible = await _amounts_visible(http_request)
+        # Assumptions are model inputs, not upload amounts: shown to every caller.
+        assumptions = result.get("assumptions")
         if not visible:
             result = _mask_result(result)
 
@@ -192,6 +199,7 @@ async def simulate(request: WhatIfRequest, http_request: Request):
             scenarios=result["scenarios"],
             sensitivityMatrix=result["sensitivityMatrix"],
             comparisonChart=result["comparisonChart"],
+            assumptions=assumptions,
         )
 
     except HTTPException:

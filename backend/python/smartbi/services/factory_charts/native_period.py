@@ -198,7 +198,7 @@ def has_stock_evidence(selected: Iterable[Mapping[str, Any]], facts: Iterable[Ma
 
 _OBJECT_SOURCES = {
     "inventory": STOCK_EVIDENCE_SOURCES,
-    "purchase": {"purchase", "purchase-batch-lineage"},
+    "purchase": {"purchase", "purchase-batch-lineage", "purchase-order"},
     "inbound": {"purchase", "purchase-batch-lineage", "finished-goods-inbound"},
     "outbound": {"finished-goods-shipment", "commerce-joint", "blacklake-material-issue"},
     "sales": {"sales", "customer-source-sales", "commerce-joint", "finished-goods-shipment"},
@@ -914,3 +914,230 @@ def empty_answer(start: date, end: date, locale: str, *, purchase: bool = False)
     if locale == "it-IT":
         return f"{opening(start, end, locale)} Nessuna registrazione per questo periodo."
     return f"{opening(start, end, locale)}该期间没有记录。"
+
+
+# ---------------------------------------------------------------------------
+# Year-on-year (B064, 2026-12-11)
+# ---------------------------------------------------------------------------
+# Whether a question asks for year-on-year is the planner's decision (envelope
+# ``"comparison": "year_over_year"``); nothing here reads the question text.  This
+# module only fixes the two calendar spans and does the arithmetic on totals the
+# engine already computed for each span.  A missing prior span is reported, never 0.
+YEAR_OVER_YEAR = "year_over_year"
+_YOY_PLACES = Decimal("0.01")
+
+
+def _year_earlier(day: date) -> date:
+    try:
+        return day.replace(year=day.year - 1)
+    except ValueError:  # 29 February -> 28 February
+        return day.replace(year=day.year - 1, day=28)
+
+
+def year_over_year_windows(scope: Mapping[str, Any], today: Optional[date] = None
+                           ) -> Optional[tuple[tuple[date, date], tuple[date, date]]]:
+    """(current, same span one year earlier), or None when no single period was named.
+
+    A month scope that is not over yet is cut at today, and the prior span is cut at
+    the same day, so a part month is never compared with a whole one.
+    """
+    today = today or snapshots.business_today()
+    window = window_of(scope)
+    if window:
+        # B064-R2 (review P2-a): an explicit range ending after today (12月1日至12月31日)
+        # is cut at today too, so part of this period never meets all of last year's.
+        if window[0] > today:
+            return None
+        current = (window[0], min(window[1], today))
+    elif scope.get("period_type", "all") == "all":
+        return None
+    else:
+        year = int(scope["year"])
+        start_month, end_month = int(scope.get("start_month", 1)), int(scope.get("end_month", 12))
+        start = date(year, start_month, 1)
+        end = (date(year + 1, 1, 1) if end_month == 12 else date(year, end_month + 1, 1)) - timedelta(days=1)
+        if start > today:
+            return None
+        current = (start, min(end, today))
+    return current, (_year_earlier(current[0]), _year_earlier(current[1]))
+
+
+def window_scope(scope: Mapping[str, Any], start: date, end: date) -> dict[str, Any]:
+    """``scope`` narrowed to an exact day window, in the same shape ``resolve`` builds."""
+    result = dict(scope)
+    result.pop(STOCK_KEY, None)
+    result[WINDOW_KEY] = [start.isoformat(), end.isoformat()]
+    if start.year == end.year:
+        result.update(year=start.year, period_type="month_range", start_month=start.month, end_month=end.month)
+    else:
+        result.update(period_type="all", start_month=1, end_month=12)
+    return result
+
+
+def sum_total(candidate: Mapping[str, Any] | None) -> Optional[Decimal]:
+    """The engine's ``合计`` KPI (sum aggregates only); ratios have no additive total."""
+    for kpi in (candidate or {}).get("kpis") or []:
+        if isinstance(kpi, Mapping) and kpi.get("label") == "合计":
+            try:
+                return Decimal(str(kpi.get("value")).replace(",", ""))
+            except (ArithmeticError, ValueError):
+                return None
+    return None
+
+
+def first_record_day(candidate: Mapping[str, Any] | None) -> Optional[date]:
+    """Earliest day in a date-grouped candidate; None when it is not grouped by day."""
+    days = []
+    for row in (candidate or {}).get("tableData") or []:
+        try:
+            days.append(date.fromisoformat(str((row or {}).get("label", ""))[:10]))
+        except ValueError:
+            return None
+    return min(days) if days else None
+
+
+def prior_may_be_partial(candidate: Mapping[str, Any] | None, prior_window: tuple[date, date]) -> bool:
+    """B064-R2 (review P2-e): the prior span's records may start because the factory's
+    data starts, not because nothing happened.  True unless the first record is on
+    the span's first day; the route then checks the year before the span."""
+    first = first_record_day(candidate)
+    return candidate is not None and (first is None or first > prior_window[0])
+
+
+HISTORY_PROBE_DAYS = 90
+
+
+def history_before(prior_window: tuple[date, date]) -> tuple[date, date]:
+    """The 90 days just before the prior span: any record there shows data was already kept.
+
+    B064-R3 (review P1-c): this was 366 days, but a daily chart over 100 points is
+    dropped as a gap, so a factory with a full year of records read as "no history".
+    90 days keeps the day axis under the chart limit.
+    """
+    return prior_window[0] - timedelta(days=HISTORY_PROBE_DAYS), prior_window[0] - timedelta(days=1)
+
+
+# Gap texts written by the engine.  Both prove the span has records even though no
+# chart (and so no 合计) was built: too many day points, or only one point.
+_TOO_LARGE_GAP = "超过100个分组"
+_ONE_POINT_GAP = "至少两个有效分组"
+
+
+def _head(item_id: Any) -> str:
+    return str(item_id).split("@", 1)[0].split(":", 1)[0]
+
+
+def gap_heads(unavailable: Iterable[Mapping[str, Any]] | None, marker: str) -> set[str]:
+    return {_head(gap.get("id")) for gap in unavailable or () if isinstance(gap, Mapping)
+            and any(marker in str(text) for text in gap.get("missing") or ())}
+
+
+def too_large_heads(unavailable: Iterable[Mapping[str, Any]] | None) -> set[str]:
+    return gap_heads(unavailable, _TOO_LARGE_GAP)
+
+
+def span_has_records(candidate_id: str, by_id: Mapping[str, Mapping[str, Any]],
+                     unavailable: Iterable[Mapping[str, Any]] | None) -> bool:
+    """Records exist for this metric in the span, whether or not a chart could be drawn."""
+    if sum_total(by_id.get(candidate_id)) is not None:
+        return True
+    gaps = list(unavailable or ())
+    head = _head(candidate_id)
+    return head in gap_heads(gaps, _TOO_LARGE_GAP) or head in gap_heads(gaps, _ONE_POINT_GAP)
+
+
+def _yoy_text(locale: str, zh: str, en: str, it: str) -> str:
+    return en if locale == "en-US" else it if locale == "it-IT" else zh
+
+
+def _number_text(value: Decimal) -> str:
+    text = format(value.quantize(_YOY_PLACES), ",f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def year_over_year_answer(selected_ids: Iterable[str], current: Mapping[str, Mapping[str, Any]],
+                          prior: Mapping[str, Mapping[str, Any]],
+                          current_window: tuple[date, date], prior_window: tuple[date, date],
+                          locale: str, labels: Mapping[str, str] | None = None,
+                          partial_prior: Iterable[str] = (),
+                          too_large: tuple[Iterable[str], Iterable[str]] = ((), ())
+                          ) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """Answer text, facts and limitations; no facts means nothing could be compared.
+
+    ``labels`` maps a candidate id head (``sales.sales.trend``) to its server-owned
+    metric name, so an income question is answered as income, not as the chart title.
+    """
+    now_label, before_label = label(*current_window), label(*prior_window)
+    lines: list[str] = []
+    facts: list[dict[str, Any]] = []
+    limitations: list[str] = []
+    for candidate_id in selected_ids:
+        now_item = current.get(candidate_id)
+        metric = (labels or {}).get(str(candidate_id).split("@", 1)[0]) or str(
+            (now_item or prior.get(candidate_id) or {}).get("metric") or candidate_id)
+        now_total, before_total = sum_total(now_item), sum_total(prior.get(candidate_id))
+        if now_item is not None and now_total is None:
+            limitations.append(_yoy_text(
+                locale, f"{metric}不是可加总的合计口径，无法计算同比。",
+                f"{metric} has no additive total, so year-on-year cannot be computed.",
+                f"{metric} non ha un totale sommabile: impossibile il confronto anno su anno."))
+            continue
+        if now_total is None or before_total is None:
+            missing = now_label if now_total is None else before_label
+            oversized = set(too_large[0] if now_total is None else too_large[1])
+            if _head(candidate_id) in oversized:
+                # B064-R3: records exist; the day chart is over the 100-point limit.
+                limitations.append(_yoy_text(
+                    locale, f"{metric}在 {missing} 的逐日数据超过 100 个点，超出图表计算上限，无法计算同比；"
+                            "这不是没有记录，请把期间缩小到 100 天以内再问。",
+                    f"{metric} has more than 100 daily points for {missing}, over the chart limit, so "
+                    "year-on-year cannot be computed; records do exist. Ask for 100 days or fewer.",
+                    f"{metric} ha più di 100 punti giornalieri per {missing}, oltre il limite del grafico: "
+                    "impossibile il confronto anno su anno, ma le registrazioni esistono. "
+                    "Chiedi un periodo di al massimo 100 giorni."))
+                continue
+            limitations.append(_yoy_text(
+                locale, f"{metric}在 {missing} 没有可核对的记录，无法计算同比；没有记录不按 0 计算。",
+                f"{metric} has no verifiable records for {missing}; year-on-year cannot be computed "
+                "and missing records are not treated as zero.",
+                f"{metric} non ha registrazioni verificabili per {missing}; impossibile il confronto anno su anno "
+                "e i dati mancanti non valgono zero."))
+            continue
+        unit = str(now_item.get("unit") or "")
+        base = {"candidateId": candidate_id, "unit": unit, "source": str(now_item.get("source") or "")}
+        now_text, before_text = _number_text(now_total), _number_text(before_total)
+        facts.append({**base, "id": f"yoy-current-{candidate_id}", "label": f"{metric}（{now_label}）",
+                      "value": now_text})
+        facts.append({**base, "id": f"yoy-prior-{candidate_id}", "label": f"{metric}（{before_label}）",
+                      "value": before_text})
+        reading = _yoy_text(
+            locale, f"{metric}：本期（{now_label}）{now_text} {unit}，去年同期（{before_label}）{before_text} {unit}",
+            f"{metric}: {now_label} {now_text} {unit}; same period last year ({before_label}) {before_text} {unit}",
+            f"{metric}: {now_label} {now_text} {unit}; stesso periodo dell'anno precedente ({before_label}) "
+            f"{before_text} {unit}")
+        if candidate_id in set(partial_prior):
+            first = first_record_day(prior.get(candidate_id))
+            since = first.isoformat() if first else before_label
+            note = _yoy_text(
+                locale, f"去年同期数据不完整：{metric}在 {since} 之前（含此前 90 天）没有记录，可能尚未开始记录，不给出同比增长率。",
+                f"Last year's data is incomplete: {metric} has no records before {since} (nor in the 90 days before), "
+                "so no growth rate is given.",
+                f"I dati dell'anno precedente sono incompleti: {metric} non ha registrazioni prima del {since} "
+                "(né nei 90 giorni precedenti), quindi nessun tasso di crescita.")
+            limitations.append(note)
+            lines.append(reading + _yoy_text(locale, "。", ".", "."))
+            continue
+        if before_total > 0:
+            change = ((now_total - before_total) / before_total * 100).quantize(_YOY_PLACES)
+            sign = "+" if change > 0 else ""
+            facts.append({**base, "id": f"yoy-change-{candidate_id}", "unit": "%", "value": f"{sign}{change}",
+                          "label": _yoy_text(locale, f"{metric}同比", f"{metric} year-on-year",
+                                             f"{metric} anno su anno")})
+            reading += _yoy_text(locale, f"，同比 {sign}{change}%。", f"; year-on-year {sign}{change}%.",
+                                 f"; anno su anno {sign}{change}%.")
+        else:
+            reading += _yoy_text(locale, "；去年同期合计不大于 0，不给出同比增长率。",
+                                 "; last year's total is not above zero, so no growth rate is given.",
+                                 "; il totale dell'anno precedente non è positivo: nessun tasso di crescita.")
+        lines.append(reading)
+    return "\n".join([*lines, *limitations]), facts, limitations
