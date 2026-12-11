@@ -106,6 +106,52 @@ public final class DigitalCrewCatalog {
         return MEMBERS.stream().filter(m -> m.modules().contains(module)).findFirst();
     }
 
+    /** 模块 → 去处 (错误文案目录 crew.destination.* 的键尾; 页面名三语在 i18n/errors)。 */
+    private static final Map<String, String> MODULE_DESTINATION = Map.ofEntries(
+            Map.entry("sales", "salesOwner"),
+            Map.entry("procurement", "purchaser"),
+            Map.entry("warehouse", "warehouseKeeper"),
+            Map.entry("inventory", "warehouseKeeper"),
+            Map.entry("production", "productionManager"),
+            Map.entry("scheduling", "productionManager"),
+            Map.entry("work_report", "productionManager"),
+            Map.entry("quality", "qualityChief"),
+            Map.entry("finance", "financeManager"),
+            Map.entry("analytics", "financeManager"));
+
+    /** 成员 → 去处 (模块认不出时按成员自己的工作台)。 */
+    private static final Map<String, String> MEMBER_DESTINATION = Map.of(
+            "clerk", "salesOwner",
+            "keeper", "warehouseKeeper",
+            "planner", "productionManager",
+            "inspector", "qualityChief",
+            "accountant", "financeManager");
+
+    /**
+     * 数字班组代办不了的写操作, 指给用户去哪儿自己办 (B668): 返回错误文案目录里的键 {@code crew.destination.*}。
+     * 顺序: 有专门页面的意图 → 工具所属模块 (登记权限码的第一个模块, 不是这位成员挑中的模块) → 成员自己的工作台 → 通用说法。
+     *
+     * @param memberModule 这位成员管得着的那个模块 ({@link #moduleOf(String, Member)}), 退货单按它分销售 / 采购
+     */
+    public static String destinationKey(String intentCode, String requiredPermission, String memberModule,
+                                        String memberKey) {
+        String code = intentCode == null ? "" : intentCode;
+        if ("SALES_NEED_CONVERT".equals(code)) return "crew.destination.salesNeeds";
+        if (code.startsWith("RETURN_ORDER_")) {
+            return "procurement".equals(memberModule) ? "crew.destination.procurementReturns"
+                    : "crew.destination.salesReturns";
+        }
+        String toolModule = moduleOf(requiredPermission, null);
+        String d = toolModule == null ? null : MODULE_DESTINATION.get(toolModule);
+        if (d == null && memberKey != null) d = MEMBER_DESTINATION.get(memberKey);
+        return "crew.destination." + (d == null ? "default" : d);
+    }
+
+    /** 成员名的错误文案目录键 (三语); 不认识的成员返回 null。 */
+    public static String memberNameKey(String memberKey) {
+        return memberKey != null && MEMBER_DESTINATION.containsKey(memberKey) ? "crew.member." + memberKey : null;
+    }
+
     /** 权限码 {@code module:action} 的模块段; 空 / 不合规返回 null。 */
     public static String moduleOf(String permission) {
         if (permission == null) return null;

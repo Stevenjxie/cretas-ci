@@ -18,6 +18,7 @@ import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.intent.IntentPreviewToken.TokenStatus;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.entity.crew.DigitalCrewDelegationLock;
 import com.cretas.aims.repository.crew.DigitalCrewDelegationLockRepository;
@@ -355,14 +356,14 @@ public class DigitalCrewService {
                                 + "没法判断谁有权确认，所以不交办。没有执行任何写操作。请管理员检查这项意图的写权限登记。",
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
-            if ("clerk".equals(memberKey) && !executionGate.supportsWritePreview(intent)) {
-                String page = switch (resp.getIntentCode()) {
-                    case "SALES_NEED_CONVERT" -> "销售管理 › 客户需求";
-                    default -> "procurement".equals(module) ? "采购员工作台" : "销售老板工作台";
-                };
+            // 所有成员一致 (B668): 写工具没有安全预览 ⇒ 交办了也永远确认不了, 当场拒收并指给该去的工作台
+            if (!executionGate.supportsWritePreview(intent)) {
                 return new AskView("REFUSED", memberKey, "PREVIEW_UNSUPPORTED",
-                        "这件事（" + nz(resp.getIntentName(), resp.getIntentCode()) + "）数字文员目前不能代办，"
-                                + "请到「" + page + "」操作。",
+                        ErrorMessages.text("crew.refuse.previewUnsupported",
+                                "intent", nz(resp.getIntentName(), resp.getIntentCode()),
+                                "member", localizedMemberName(member.key(), member.name()),
+                                "destination", ErrorMessages.text(DigitalCrewCatalog.destinationKey(
+                                        resp.getIntentCode(), requiredPermission, module, member.key()))),
                         resp.getIntentCode(), resp.getIntentName(), pack, null, null, List.of(), resp.getSessionId());
             }
             ItemView item = delegate(factoryId, actor, member, input, intent, requiredPermission, module);
@@ -716,6 +717,84 @@ public class DigitalCrewService {
                     trigger == null ? null : trigger.type(), trigger == null ? null : trigger.id());
             safely(w.getId(), () -> reconcileDelegated(factoryId, w.getId()));
         }
+        retirePreviewUnsupported(factoryId, trigger);
+    }
+
+    /** 对账收口的旧事项: 结果状态记这个, 原因按查看人的语言重新生成 ({@link #view})。 */
+    static final String RETIRED_PREVIEW_UNSUPPORTED = "RETIRED_PREVIEW_UNSUPPORTED";
+    /** 一次读最多收口这么多件, 剩下的下次读再收 (不挡读)。 */
+    static final int RETIRE_BATCH = 200;
+
+    /**
+     * B668: 拒收只对文员生效的那段时间里交办的事项, 工具没有安全预览 ⇒ 永远预览不出凭据、确认不了, 会一直挂在「已交办」。
+     * 读的时候顺手收口: 仍是已交办、没有登记凭据、意图的写工具没有安全预览 (与交办时拒收同一个判定
+     * {@link DigitalCrewExecutionGate#supportsWritePreview}) ⇒ 记为「没办成」(不办), 不扣额度, 原因写清去哪儿自己办。
+     * 幂等: 只动仍是已交办的; 意图读不到 / 判定出错的不动 (宁可留着, 不误收)。不执行任何业务写操作。
+     */
+    void retirePreviewUnsupported(String factoryId, Actor trigger) {
+        List<String> keys;
+        try {
+            keys = items.findDistinctPermissionIntentKeys(factoryId, Status.DELEGATED);
+        } catch (RuntimeException e) {
+            log.warn("[DigitalCrew] retire preview-unsupported skipped: factory={}, error={}", factoryId, e.toString());
+            return;
+        }
+        if (keys == null || keys.isEmpty()) return;
+        Map<String, Boolean> unsupported = new HashMap<>();
+        List<String> stuckKeys = keys.stream().filter(k -> {
+            String code = intentOfKey(k);
+            return code != null && unsupported.computeIfAbsent(code, c -> previewUnsupported(factoryId, c));
+        }).toList();
+        if (stuckKeys.isEmpty()) return;
+        for (DigitalCrewWorkItem w : items.findInboxPage(factoryId, Status.DELEGATED, stuckKeys,
+                PageRequest.of(0, RETIRE_BATCH)).getContent()) {
+            log.info("[DigitalCrew] retire preview-unsupported item: item={}, intent={}, triggeredBy={}:{}", w.getId(),
+                    w.getIntentCode(), trigger == null ? null : trigger.type(), trigger == null ? null : trigger.id());
+            safely(w.getId(), () -> retireOne(factoryId, w.getId()));
+        }
+    }
+
+    /** 意图在、且它的写工具没有安全预览; 读不到意图或判定出错一律当「不确定」= false。 */
+    private boolean previewUnsupported(String factoryId, String intentCode) {
+        try {
+            AIIntentConfig intent = intentConfigs.getIntentByCode(factoryId, intentCode).orElse(null);
+            return intent != null && !executionGate.supportsWritePreview(intent);
+        } catch (RuntimeException e) {
+            log.warn("[DigitalCrew] preview support unknown, not retiring: intent={}, error={}", intentCode, e.toString());
+            return false;
+        }
+    }
+
+    private void retireOne(String factoryId, Long id) {
+        tx.executeWithoutResult(s -> {
+            DigitalCrewWorkItem w = requireItem(factoryId, id);
+            if (w.getStatus() != Status.DELEGATED || w.getPreviewTokenId() != null) return;
+            resolve(w, Status.NOT_DONE, RETIRED_PREVIEW_UNSUPPORTED,
+                    retiredNote((k, p) -> ErrorMessages.textIn(com.cretas.aims.i18n.SupportedLocale.DEFAULT, k, p), w),
+                    null);
+            items.saveAndFlush(w);
+        });
+    }
+
+    private interface Texts {
+        String text(String key, String... params);
+    }
+
+    /** 库里存的是中文原因 (与其它结果说明一致); 界面按查看人语言重新生成 ({@link #view})。 */
+    private static String retiredNote(Texts texts, DigitalCrewWorkItem w) {
+        String member = DigitalCrewCatalog.member(w.getMemberKey()).map(Member::name).orElse(w.getMemberKey());
+        String memberKey = DigitalCrewCatalog.memberNameKey(w.getMemberKey());
+        String memberModule = w.getModule();
+        return texts.text("crew.retire.previewUnsupported",
+                "intent", nz(w.getIntentName(), w.getIntentCode()),
+                "member", memberKey == null ? nz(member, "") : texts.text(memberKey),
+                "destination", texts.text(DigitalCrewCatalog.destinationKey(w.getIntentCode(), w.getRequiredPermission(),
+                        memberModule, w.getMemberKey())));
+    }
+
+    private static String localizedMemberName(String memberKey, String fallback) {
+        String key = DigitalCrewCatalog.memberNameKey(memberKey);
+        return key == null ? fallback : ErrorMessages.text(key);
     }
 
     /** 「办理中」超时窗口: 凭据在途窗口 + 5 分钟, 不少于 15 分钟。 */
@@ -955,7 +1034,9 @@ public class DigitalCrewService {
         return new ItemView(w.getId(), w.getMemberKey(), memberName, w.getIntentCode(), w.getIntentName(), w.getTitle(),
                 w.getUserInput(), w.getModule(), w.getRequiredPermission(), w.getStatus().name(), w.getStatus().label(),
                 w.getQuotaCost(), w.getPreviewSummary(), w.getCreatedByName(), w.getCreatedAt(), w.getConfirmedByName(),
-                w.getConfirmedAt(), w.getResolvedAt(), w.getResolvedDate(), w.getResultStatus(), w.getResultNote(),
+                w.getConfirmedAt(), w.getResolvedAt(), w.getResolvedDate(), w.getResultStatus(),
+                RETIRED_PREVIEW_UNSUPPORTED.equals(w.getResultStatus()) ? retiredNote(ErrorMessages::text, w)
+                        : w.getResultNote(),
                 w.getEvidence(), previewedByMe, canConfirm);
     }
 

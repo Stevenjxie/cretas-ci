@@ -55,9 +55,12 @@ class ToolReadPermissionGateTest {
     private final StatementAmountAccess statements = mock(StatementAmountAccess.class);
     private User viewer;
     private ToolReadPermissionGate gate;
+    /** 进入本测试前 JVM 里挂着的挂点 (可能是缓存的 Spring 上下文装的): 结束时复原它, 不置 null (B668)。 */
+    private ToolInvocationEntry.ReadPermissionHook hookBefore;
 
     @BeforeEach
     void setUp() {
+        hookBefore = ToolInvocationEntry.readPermissionHook();
         ReadPermShadowLedger.reset();
         viewer = new User();
         viewer.setId(7L);
@@ -76,8 +79,22 @@ class ToolReadPermissionGateTest {
 
     @AfterEach
     void tearDown() {
-        ToolInvocationEntry.installReadPermissionHook(null);
+        ToolInvocationEntry.installReadPermissionHook(hookBefore);
         ReadPermShadowLedger.reset();
+    }
+
+    @Test
+    @DisplayName("B668 关闭时只卸下自己: 挂点是自己就卸, 已被别的闸替换就不动")
+    void preDestroyUninstallsOnlyItsOwnHook() {
+        assertThat(ToolInvocationEntry.readPermissionHook()).isSameAs(gate);
+        gate.uninstall();
+        assertThat(ToolInvocationEntry.readPermissionHook()).as("挂点仍是自己 -> 卸下").isNull();
+
+        ToolReadPermissionGate other = new ToolReadPermissionGate(new ReadPermModeResolver(env, features),
+                new WriteGuardService(), users, permissions, prices, statements, new ObjectMapper());
+        other.install();
+        gate.uninstall();
+        assertThat(ToolInvocationEntry.readPermissionHook()).as("别的闸装上了 -> 旧闸关闭不清掉它").isSameAs(other);
     }
 
     private static ToolExecutor readTool(String name, Set<String> perms, String result) throws Exception {
