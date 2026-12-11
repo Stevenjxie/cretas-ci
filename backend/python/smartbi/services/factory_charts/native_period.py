@@ -997,9 +997,46 @@ def prior_may_be_partial(candidate: Mapping[str, Any] | None, prior_window: tupl
     return candidate is not None and (first is None or first > prior_window[0])
 
 
+HISTORY_PROBE_DAYS = 90
+
+
 def history_before(prior_window: tuple[date, date]) -> tuple[date, date]:
-    """The year just before the prior span: any record there shows data was already kept."""
-    return prior_window[0] - timedelta(days=366), prior_window[0] - timedelta(days=1)
+    """The 90 days just before the prior span: any record there shows data was already kept.
+
+    B064-R3 (review P1-c): this was 366 days, but a daily chart over 100 points is
+    dropped as a gap, so a factory with a full year of records read as "no history".
+    90 days keeps the day axis under the chart limit.
+    """
+    return prior_window[0] - timedelta(days=HISTORY_PROBE_DAYS), prior_window[0] - timedelta(days=1)
+
+
+# Gap texts written by the engine.  Both prove the span has records even though no
+# chart (and so no 合计) was built: too many day points, or only one point.
+_TOO_LARGE_GAP = "超过100个分组"
+_ONE_POINT_GAP = "至少两个有效分组"
+
+
+def _head(item_id: Any) -> str:
+    return str(item_id).split("@", 1)[0].split(":", 1)[0]
+
+
+def gap_heads(unavailable: Iterable[Mapping[str, Any]] | None, marker: str) -> set[str]:
+    return {_head(gap.get("id")) for gap in unavailable or () if isinstance(gap, Mapping)
+            and any(marker in str(text) for text in gap.get("missing") or ())}
+
+
+def too_large_heads(unavailable: Iterable[Mapping[str, Any]] | None) -> set[str]:
+    return gap_heads(unavailable, _TOO_LARGE_GAP)
+
+
+def span_has_records(candidate_id: str, by_id: Mapping[str, Mapping[str, Any]],
+                     unavailable: Iterable[Mapping[str, Any]] | None) -> bool:
+    """Records exist for this metric in the span, whether or not a chart could be drawn."""
+    if sum_total(by_id.get(candidate_id)) is not None:
+        return True
+    gaps = list(unavailable or ())
+    head = _head(candidate_id)
+    return head in gap_heads(gaps, _TOO_LARGE_GAP) or head in gap_heads(gaps, _ONE_POINT_GAP)
 
 
 def _yoy_text(locale: str, zh: str, en: str, it: str) -> str:
@@ -1015,7 +1052,8 @@ def year_over_year_answer(selected_ids: Iterable[str], current: Mapping[str, Map
                           prior: Mapping[str, Mapping[str, Any]],
                           current_window: tuple[date, date], prior_window: tuple[date, date],
                           locale: str, labels: Mapping[str, str] | None = None,
-                          partial_prior: Iterable[str] = ()
+                          partial_prior: Iterable[str] = (),
+                          too_large: tuple[Iterable[str], Iterable[str]] = ((), ())
                           ) -> tuple[str, list[dict[str, Any]], list[str]]:
     """Answer text, facts and limitations; no facts means nothing could be compared.
 
@@ -1039,6 +1077,18 @@ def year_over_year_answer(selected_ids: Iterable[str], current: Mapping[str, Map
             continue
         if now_total is None or before_total is None:
             missing = now_label if now_total is None else before_label
+            oversized = set(too_large[0] if now_total is None else too_large[1])
+            if _head(candidate_id) in oversized:
+                # B064-R3: records exist; the day chart is over the 100-point limit.
+                limitations.append(_yoy_text(
+                    locale, f"{metric}在 {missing} 的逐日数据超过 100 个点，超出图表计算上限，无法计算同比；"
+                            "这不是没有记录，请把期间缩小到 100 天以内再问。",
+                    f"{metric} has more than 100 daily points for {missing}, over the chart limit, so "
+                    "year-on-year cannot be computed; records do exist. Ask for 100 days or fewer.",
+                    f"{metric} ha più di 100 punti giornalieri per {missing}, oltre il limite del grafico: "
+                    "impossibile il confronto anno su anno, ma le registrazioni esistono. "
+                    "Chiedi un periodo di al massimo 100 giorni."))
+                continue
             limitations.append(_yoy_text(
                 locale, f"{metric}在 {missing} 没有可核对的记录，无法计算同比；没有记录不按 0 计算。",
                 f"{metric} has no verifiable records for {missing}; year-on-year cannot be computed "
@@ -1062,11 +1112,11 @@ def year_over_year_answer(selected_ids: Iterable[str], current: Mapping[str, Map
             first = first_record_day(prior.get(candidate_id))
             since = first.isoformat() if first else before_label
             note = _yoy_text(
-                locale, f"去年同期数据不完整：{metric}在 {since} 之前（含此前一年）没有记录，可能尚未开始记录，不给出同比增长率。",
-                f"Last year's data is incomplete: {metric} has no records before {since} (nor in the year before), "
+                locale, f"去年同期数据不完整：{metric}在 {since} 之前（含此前 90 天）没有记录，可能尚未开始记录，不给出同比增长率。",
+                f"Last year's data is incomplete: {metric} has no records before {since} (nor in the 90 days before), "
                 "so no growth rate is given.",
                 f"I dati dell'anno precedente sono incompleti: {metric} non ha registrazioni prima del {since} "
-                "(né nell'anno precedente), quindi nessun tasso di crescita.")
+                "(né nei 90 giorni precedenti), quindi nessun tasso di crescita.")
             limitations.append(note)
             lines.append(reading + _yoy_text(locale, "。", ".", "."))
             continue

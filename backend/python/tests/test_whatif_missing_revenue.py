@@ -157,3 +157,56 @@ async def test_column_names_are_masked_without_price_permission(client):
     body = response.json()
     assert body["amountsHidden"] is True and all(v is None for v in body["costStructure"].values())
     assert "1000" not in response.text and "300" not in response.text
+
+
+# ---------------------------------------------------------------------------
+# B676-R3 (review P2-f / P2-h)
+# ---------------------------------------------------------------------------
+
+ROWS = [{"产品": "甲", "销售额": 1000, "成本": 400}]
+
+
+async def test_default_elasticity_is_returned_as_an_assumption(client):
+    body = (await client.post(PATH, json=_body(ROWS), headers=_headers())).json()
+    assert body["success"] is True
+    assumption, = body["assumptions"]
+    assert assumption["field"] == "elasticity" and assumption["value"] == -1.2
+    assert assumption["assumed"] is True and assumption["source"] == "default"
+    assert "系统默认假设" in assumption["text"] and "不是从上传数据算出的" in assumption["text"]
+
+
+async def test_requested_elasticity_is_labelled_as_from_the_request(client):
+    body = (await client.post(PATH, json={**_body(ROWS), "elasticity": -0.8}, headers=_headers())).json()
+    assumption, = body["assumptions"]
+    assert assumption["value"] == -0.8 and assumption["source"] == "request" and assumption["assumed"] is True
+
+
+async def test_assumption_is_shown_without_price_permission_and_carries_no_amount(client):
+    response = await client.post(PATH, json=_body(ROWS), headers=_headers("warehouse_worker"))
+    body = response.json()
+    assert body["amountsHidden"] is True and body["assumptions"][0]["source"] == "default"
+    assert "1000" not in response.text and "400" not in response.text
+
+
+async def test_english_words_match_whole_words_only(client):
+    """'rent' must not hit 'Current' / 'parent'; 'Current Sales' is revenue, not excluded."""
+    rows = [{"Current Sales": 1000, "Total Cost": 400, "current_flag": 7, "parent_id": 3}]
+    body = (await client.post(PATH, json=_body(rows), headers=_headers())).json()
+    assert body["success"] is True, body
+    structure = body["costStructure"]
+    assert structure["revenueColumn"] == "Current Sales" and structure["totalRevenue"] == 1000
+    assert structure["costColumns"] == ["Total Cost"] and structure["rentRatio"] is None
+
+
+async def test_english_rent_column_still_counts(client):
+    rows = [{"Revenue": 1000, "Rent": 100, "Labor Cost": 200}]
+    body = (await client.post(PATH, json=_body(rows), headers=_headers())).json()
+    structure = body["costStructure"]
+    assert structure["rentRatio"] == 0.1 and structure["laborRatio"] == 0.2 and structure["totalCost"] == 300
+
+
+def test_camel_case_header_is_split():
+    import pandas as pd
+
+    result = WhatIfSimulator().simulate(pd.DataFrame([{"currentSales": 500, "totalCost": 100}]), [ScenarioInput()])
+    assert result["costStructure"]["revenueColumn"] == "currentSales"

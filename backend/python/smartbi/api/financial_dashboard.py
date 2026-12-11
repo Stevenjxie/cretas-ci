@@ -1756,22 +1756,25 @@ async def _year_over_year_response(request, http_request, context, factory_id, e
                 native_period.window_scope(effective_scope, start, end), guided=True,
                 analysis_subject=effective_scope.get('analysis_subject'))
             span = _recommendation_body(await factory_recommendations(span_request, http_request))['data']
-            return conversation._catalog_by_id(span.get('recommendations') or [])
+            return conversation._catalog_by_id(span.get('recommendations') or []), span.get('unavailable') or []
 
-        current, prior = [await read_span(*window) for window in windows]
+        (current, current_gaps), (prior, prior_gaps) = [await read_span(*window) for window in windows]
         # B064-R2 (review P2-e): records in the prior span that start after its first
-        # day may only mean the factory's data starts there.  If the year before the
-        # span has no record of the metric either, last year is incomplete: no rate.
+        # day may only mean the factory's data starts there.  If the 90 days before the
+        # span hold no record of the metric either, last year is incomplete: no rate.
+        # B064-R3 (P1-c): "has records" is read from the span's gaps too, so a span whose
+        # day chart was too large (or had one point) is not mistaken for no history.
         maybe_partial = [item_id for item_id in selected_ids
                          if native_period.prior_may_be_partial(prior.get(item_id), windows[1])]
         partial_prior: list[str] = []
         if maybe_partial:
-            earlier = await read_span(*native_period.history_before(windows[1]))
+            earlier, earlier_gaps = await read_span(*native_period.history_before(windows[1]))
             partial_prior = [item_id for item_id in maybe_partial
-                             if native_period.sum_total(earlier.get(item_id)) is None]
+                             if not native_period.span_has_records(item_id, earlier, earlier_gaps)]
         answer, facts, limitations = native_period.year_over_year_answer(
             selected_ids, current, prior, *windows, locale, labels=NATIVE_METRIC_LABELS,
-            partial_prior=partial_prior)
+            partial_prior=partial_prior,
+            too_large=(native_period.too_large_heads(current_gaps), native_period.too_large_heads(prior_gaps)))
     status = 'answered' if facts else 'unavailable'
     conversation.touch_context(context, request.question, selected_ids if facts else [], unresolved_product=False,
                                unresolved_period=False, period_error=None, scope=scope)
