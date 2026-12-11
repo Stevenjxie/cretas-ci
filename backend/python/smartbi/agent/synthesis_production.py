@@ -362,7 +362,8 @@ def production_answer(snapshot, window, locale, now):
         "实际产量", "Actual production", "Produzione effettiva",
     )
     headings, headline_facts = [], []
-    for summary in [unit for unit in summaries if unit.totals[amount] is not None][:2]:
+    measured = [summary for summary in summaries if summary.totals[amount] is not None]
+    for summary in measured[:2]:
         shown_unit = label(blacklake_ask.unit_label(summary.unit, locale))
         qty = summary.totals[amount]
         heading = f"{number(qty)} {shown_unit}"
@@ -376,9 +377,18 @@ def production_answer(snapshot, window, locale, now):
             headline_facts.append(top)
         headings.append(heading)
     if headings:
-        add(f"{span} · {measure} " + " / ".join(headings) + ".", *headline_facts)
+        headline = f"{span} · {measure} " + " / ".join(headings)
+        if omitted := len(measured) - len(headings):
+            headline += tr(f"；另有 {omitted} 种计量单位",
+                           f"; other units of measure: {omitted}",
+                           f"; altre unità di misura: {omitted}")
+            headline_facts.append(omitted)
+        add(headline + ".", *headline_facts)
     else:
         add(f"{span} · " + tr("生产汇总。", "Production summary.", "Riepilogo di produzione."))
+
+    add(tr("本次仅汇总生产记录。", "This summary covers production records only.",
+           "Il riepilogo comprende solo le registrazioni di produzione."))
 
     if snapshot.blacklake and snapshot.collected_at:
         timestamp = external_production.collected_label(
@@ -432,9 +442,15 @@ def production_answer(snapshot, window, locale, now):
         add(tr("部分记录缺少计量单位，其数量未汇总。", "Some records lack a unit and their quantities are excluded.",
                "Le quantità prive di unità di misura sono escluse."))
 
+    unit_sections = []
+
+    def add_unit_line(text, *values):
+        unit_sections[-1].append((text, values))
+
     for summary in summaries:
+        unit_sections.append([])
         unit = label(blacklake_ask.unit_label(summary.unit, locale))
-        add(tr(f"计量单位 {unit}", f"Unit of measure {unit}", f"Unità di misura {unit}"))
+        add_unit_line(tr(f"计量单位 {unit}", f"Unit of measure {unit}", f"Unità di misura {unit}"))
         fields = {
             "actual": tr("实际产量", "Actual production", "Produzione effettiva"),
             "good": tr("良品量", "Good output", "Quantità conforme"),
@@ -444,34 +460,52 @@ def production_answer(snapshot, window, locale, now):
         for field, value in summary.totals.items():
             name = fields[field]
             if value is None:
-                add(f"- {name} · {tr('记录不完整', 'incomplete records', 'registrazioni incomplete')}")
+                add_unit_line(f"- {name} · {tr('记录不完整', 'incomplete records', 'registrazioni incomplete')}")
             else:
                 suffix = "" if field == "reports" else f" {unit}"
-                add(f"- {name} {number(value)}{suffix}", value)
+                add_unit_line(f"- {name} {number(value)}{suffix}", value)
         if summary.rate is not None:
             name = tr("批次出成率（良品÷实际产量）", "Batch yield (good output ÷ actual production)",
                       "Resa dei lotti (quantità conforme ÷ produzione effettiva)")
             rate_text = f"{summary.rate:.1f}"
             if locale == "it-IT":
                 rate_text = rate_text.replace(".", ",")
-            add(f"- {name} {rate_text}%", summary.rate)
+            add_unit_line(f"- {name} {rate_text}%", summary.rate)
+            if summary.totals["good"] > summary.totals["actual"]:
+                add_unit_line(tr("  良品量超过实际产量，请核对生产报工。",
+                                 "  Good output exceeds actual production. Check the production records.",
+                                 "  La quantità conforme supera la produzione effettiva. Verifica le registrazioni."))
         if summary.ranked:
-            add(tr("- 产品排名（前 5）", "- Product ranking (top 5)", "- Classifica prodotti (primi 5)"), 5)
+            add_unit_line(tr("- 产品排名（前 5）", "- Product ranking (top 5)", "- Classifica prodotti (primi 5)"), 5)
             for name, sku, qty in summary.ranked:
-                add(f"  - {product_label(name, sku)} · {number(qty)} {unit}", qty)
+                add_unit_line(f"  - {product_label(name, sku)} · {number(qty)} {unit}", qty)
         for index, (day, qty) in enumerate(summary.extremes):
             name = (tr("最高日", "Highest day", "Giorno con quantità massima") if index == 0
                     else tr("最低日", "Lowest day", "Giorno con quantità minima"))
-            add(f"- {name} {day} · {number(qty)} {unit}", qty)
+            add_unit_line(f"- {name} {day} · {number(qty)} {unit}", qty)
 
     detail = tr("可在工厂问数查看完整明细。", "See factory Q&A for the full details.", "Consulta la pagina delle domande per i dettagli.")
-    retained = []
-    length = len(detail) + 1
-    for text, values in lines:
-        length += len(output(text)) + 1
-        if length > 1500:
+
+    def display_length(section):
+        return sum(len(output(text)) + 1 for text, _ in section)
+
+    def omitted_details(count):
+        return tr(f"正文未列出另外 {count} 种单位的明细。",
+                  f"Units omitted from these details: {count}.",
+                  f"Unità omesse da questi dettagli: {count}.")
+
+    room = 1501 - display_length(lines) - (len(detail) + 1 if rows else 0)
+    section_lengths = [display_length(section) for section in unit_sections]
+    if sum(section_lengths) > room:
+        room -= len(omitted_details(len(unit_sections))) + 1
+    retained = lines
+    for index, (section, size) in enumerate(zip(unit_sections, section_lengths)):
+        if size > room:
+            omitted = len(unit_sections) - index
+            retained.append((omitted_details(omitted), (omitted,)))
             break
-        retained.append((text, values))
+        retained.extend(section)
+        room -= size
     if rows:
         retained.append((detail, ()))
     prose = "\n".join(text for text, _ in retained)
