@@ -2042,8 +2042,12 @@ async def list_templates():
 
 
 @router.post("/export-ppt")
-async def export_ppt(request: PPTExportRequest):
+async def export_ppt(request: PPTExportRequest, http_request: Request):
     """Export financial dashboard to PPTX file."""
+    from smartbi.services.financial.ppt_locale import PPT_TEXT
+
+    locale = request_ai_locale(http_request)
+    text = PPT_TEXT[locale]
     try:
         from smartbi.services.ppt_generator import FinancialPPTGenerator
         generator = FinancialPPTGenerator()
@@ -2062,9 +2066,10 @@ async def export_ppt(request: PPTExportRequest):
             chart_titles=request.chart_titles,
             period_label=request.period_label,
             report_title=request.report_title,
+            locale=locale,
         )
         from urllib.parse import quote
-        filename = f"财务分析报告_{request.year}年{request.start_month}-{request.end_month}月.pptx"
+        filename = text["filename"].format(year=request.year, start=request.start_month, end=request.end_month)
         filename_ascii = f"report_{request.year}_{request.start_month}-{request.end_month}.pptx"
         filename_encoded = quote(filename)
         return StreamingResponse(
@@ -2076,7 +2081,7 @@ async def export_ppt(request: PPTExportRequest):
         )
     except Exception as e:
         logger.error(f"PPT export failed: {e}", exc_info=True)
-        return {"success": False, "error": "PPT 导出失败，请稍后重试"}
+        return {"success": False, "error": text["error"]}
 
 
 class ExcelExportRequest(BaseModel):
