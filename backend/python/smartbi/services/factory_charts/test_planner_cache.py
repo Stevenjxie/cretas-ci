@@ -141,12 +141,12 @@ async def test_legacy_planner_record_remains_a_hit(provider, analysis_cache, cap
 
 
 @pytest.mark.asyncio
-async def test_planner_key_matches_v6_snapshot(provider, analysis_cache):
+async def test_planner_key_matches_v7_snapshot(provider, analysis_cache):
     await conversation.plan("看产量", CATALOG, _history("F001"), factory_id="F001")
     field = next(iter(await _records(analysis_cache)))
-    # The scope and aggregation contract invalidates plans produced by v5.
-    assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v6"
-    assert field.split(":")[-1] == "b81d27b5cbcd9ab2dd4c377b67c603ee43e16aea89bbb88f8a79fbf0aa2efd5d"
+    # B673 product grouping and procurement basis invalidates plans produced by v6.
+    assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v7"
+    assert field.split(":")[-1] == "50e060d7e0275b93ecdf2688bc06b754d26b21dc80edaf0fabe5f62c8b5f5e14"
 
 
 @pytest.mark.asyncio

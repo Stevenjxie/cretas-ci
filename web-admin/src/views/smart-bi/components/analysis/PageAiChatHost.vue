@@ -23,7 +23,10 @@ const active = providePageAiRegistry();
 const open = ref(false);
 const everOpened = ref(false);
 const showEntry = computed(() => Boolean(factoryId.value && active.value));
+const ownsAsk = computed(() => Boolean(active.value?.onAsk));
 function toggle() {
+  // 页面自带对话 (黑湖固定看板) 时，统一按钮只负责唤起它自己的问数抽屉，带着当前页的数据源和筛选
+  if (active.value?.onAsk) { active.value.onAsk(); return; }
   open.value = !open.value;
   if (open.value) everOpened.value = true;
 }
@@ -45,7 +48,7 @@ function toggle() {
       {{ t('common.pageAiChat.open') }}
     </el-button>
     <el-drawer
-      v-if="showEntry && everOpened"
+      v-if="showEntry && everOpened && !ownsAsk"
       v-model="open"
       direction="rtl"
       size="min(440px, 100vw)"
