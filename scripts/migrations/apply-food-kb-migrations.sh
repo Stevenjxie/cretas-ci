@@ -1,4 +1,14 @@
 #!/usr/bin/env bash
+# Food KB migration runner (cretas_db / cretas_prod_db). Tested end to end by
+# scripts/tests/test-food-kb-migration-runner.sh on a disposable PostgreSQL.
+#
+# Authoring rules for new V*.sql files:
+#   - Every pending file of one database runs in ONE transaction owned by this
+#     runner: no BEGIN/COMMIT in the file, and no CREATE INDEX CONCURRENTLY.
+#   - Files are fed to psql stdin, so psql variable syntax is live: the text
+#     `:pending` (or any `:name` matching a psql variable) is substituted.
+#   - `--env all` runs cretas_db first and stops at the first failing database;
+#     later databases are then NOT attempted (reported on stderr).
 set -euo pipefail
 export LC_ALL=C
 
@@ -65,6 +75,26 @@ SQL
     esac
 }
 
+# V20260825_01 skips itself when the two feedback tables do not exist (their
+# CREATE TABLE is not in this repo). The postcondition could then never hold,
+# so say which tables are missing instead of a bare "postcondition missing".
+historical_prerequisite() {
+    case "$1" in
+        V20260825_01_food_kb_feedback_tenant_isolation.sql)
+            cat <<'SQL'
+DO $$
+BEGIN
+    IF to_regclass('public.food_kb_feedback') IS NULL
+       OR to_regclass('public.food_kb_query_log') IS NULL THEN
+        RAISE EXCEPTION 'Food KB migration prerequisite missing in database %: tables food_kb_feedback and food_kb_query_log must both exist before V20260825_01_food_kb_feedback_tenant_isolation.sql can be recorded (their CREATE TABLE is not in this repo; create them first). Nothing was recorded.', current_database();
+    END IF;
+END
+$$;
+SQL
+            ;;
+    esac
+}
+
 plan="$(mktemp)"
 trap 'rm -f -- "$plan"' EXIT
 
@@ -116,6 +146,7 @@ SQL
             cat "$file" || return
         fi
         if [[ -n "$postcondition" ]]; then
+            historical_prerequisite "$name" || return
             cat <<SQL
 DO \$\$
 BEGIN
@@ -133,8 +164,19 @@ SQL
     printf 'COMMIT;\n'
 }
 
-for db in "${databases[@]}"; do
+for index in "${!databases[@]}"; do
+    db="${databases[$index]}"
     write_plan "$db" > "$plan"
     echo "[food-kb-migrations] database=$db"
-    sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d "$db" < "$plan"
+    status=0
+    sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d "$db" < "$plan" || status=$?
+    if [[ "$status" != 0 ]]; then
+        # Same order and exit code as before; only make the outcome explicit.
+        echo "[food-kb-migrations] FAILED database=$db rc=$status: transaction rolled back, nothing recorded for $db" >&2
+        remaining=("${databases[@]:$((index + 1))}")
+        if [[ ${#remaining[@]} != 0 ]]; then
+            echo "[food-kb-migrations] NOT attempted because $db failed first: ${remaining[*]}" >&2
+        fi
+        exit "$status"
+    fi
 done
