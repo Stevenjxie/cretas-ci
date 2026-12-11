@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.inventory.CreateWastageReportRequest;
 import com.cretas.aims.dto.inventory.WastageReportDTO;
@@ -65,6 +66,8 @@ public class WastageReportController {
     }
 
     @GetMapping
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "production:read",
+            "wastage:approve"})
     @Operation(summary = "分页查询报损单", description = "支持按 trackType/status 过滤")
     public ApiResponse<Page<WastageReportDTO>> list(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -78,6 +81,8 @@ public class WastageReportController {
     }
 
     @GetMapping("/{reportId}")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "production:read",
+            "wastage:approve"})
     @Operation(summary = "查询报损单详情")
     public ApiResponse<WastageReportDTO> getDetail(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -88,7 +93,7 @@ public class WastageReportController {
 
     @GetMapping("/{reportId}/photos/{index}/download-url")
     @com.cretas.aims.annotation.RequirePermission({"warehouse:read", "warehouse:read_write",
-            "inventory:read", "inventory:read_write", "finance:read", "finance:read_write", "production:read"})
+            "inventory:read", "inventory:read_write", "finance:read", "finance:read_write", "production:read", "wastage:approve"})
     public org.springframework.http.ResponseEntity<ApiResponse<java.util.Map<String, String>>> photoDownloadUrl(
             @PathVariable String factoryId, @PathVariable String reportId, @PathVariable int index) {
         String json = wastageReportService.getDetail(reportId, factoryId).getPhotoUrls();
@@ -110,6 +115,8 @@ public class WastageReportController {
     }
 
     @GetMapping("/pending")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "production:read",
+            "wastage:approve"})
     @Operation(summary = "按当前角色查询待审批报损单",
                description = "FINANCE → WAREHOUSE 轨 PENDING_APPROVAL；FACTORY_MANAGER → FACTORY 轨")
     public ApiResponse<Page<WastageReportDTO>> listPending(

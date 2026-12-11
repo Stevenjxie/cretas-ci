@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.utils.FactoryUserNames;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.factory.CreateSemiFinishedStocktakeRequest;
@@ -73,6 +74,7 @@ public class SemiFinishedStocktakeController {
     }
 
     @GetMapping
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "分页查询半成品盘点任务", description = "支持按状态过滤")
     public ApiResponse<Page<SemiFinishedStocktakeDTO>> list(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -86,6 +88,7 @@ public class SemiFinishedStocktakeController {
     }
 
     @GetMapping("/{stocktakeId}")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "查询半成品盘点任务详情 (含明细行)")
     public ApiResponse<SemiFinishedStocktakeDTO> getDetail(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -178,6 +181,7 @@ public class SemiFinishedStocktakeController {
     }
 
     @GetMapping("/{stocktakeId}/diff-preview")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "预览盘点差异", description = "只读, 不写库存, 用于生效前确认")
     public ApiResponse<SemiFinishedStocktakeDiffPreviewDTO> previewDiff(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
