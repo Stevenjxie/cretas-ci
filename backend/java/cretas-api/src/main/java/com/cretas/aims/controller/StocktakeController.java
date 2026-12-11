@@ -117,6 +117,7 @@ public class StocktakeController {
      * <p>⛔ 已清点确认零（{@code NONE_CONFIRMED}）<b>不在</b>待办里 —— 那是真实读数。</p>
      */
     @GetMapping("/pending-defect-counts")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "盘点补录待办: 结单时没回答不良品的计划",
                description = "区分「从没被问过」与「人答了没清点」; 已清点确认零不在待办里")
     public ApiResponse<List<Map<String, Object>>> pendingDefectCounts(
@@ -138,6 +139,7 @@ public class StocktakeController {
     }
 
     @GetMapping("/initiate-constraint")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "查询发起盘点的月底约束展示态",
                description = "fool-proof Rule 1: 边界必须在用户填表前展示, 供前端弹窗打开时立即展示" +
                        " (是否今天可发起 / 下次可发起日期), 不做任何校验, initiate() 仍是唯一 enforce 处")
@@ -147,6 +149,7 @@ public class StocktakeController {
     }
 
     @GetMapping
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "分页查询盘点任务", description = "支持按状态过滤")
     public ApiResponse<Page<StocktakeDTO>> list(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -159,6 +162,7 @@ public class StocktakeController {
     }
 
     @GetMapping("/{stocktakeId}")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "查询盘点任务详情（含明细行）")
     public ApiResponse<StocktakeDTO> getDetail(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -168,6 +172,7 @@ public class StocktakeController {
     }
 
     @GetMapping("/{stocktakeId}/byproduct-credits")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "查询本次盘点的副产批次与抵扣额",
             description = "只返回 byproduct_source_report_id 非空的批次；抵扣额由后端算好，前端只做格式化")
     public ApiResponse<List<ByproductCreditDTO>> listByproductCredits(
@@ -270,6 +275,7 @@ public class StocktakeController {
     }
 
     @GetMapping("/{stocktakeId}/diff-preview")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "预览盘点差异", description = "只读，不写库存，用于生效前确认")
     public ApiResponse<StocktakeDiffPreviewDTO> previewDiff(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,

@@ -52,6 +52,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -220,7 +221,7 @@ class WorkflowInstanceControllerTest {
 
         // initiator username hydration
         User initiator = buildUser(200L, "f006_procurement_mgr", "procurement_manager");
-        when(userRepository.findAllById(any())).thenReturn(List.of(initiator));
+        when(userRepository.findByFactoryIdAndIdIn(eq(FACTORY_ID), any())).thenReturn(List.of(initiator));
 
         // exec
         ApiResponse<PageResponse<WorkflowInstancePendingDTO>> resp =
@@ -302,7 +303,7 @@ class WorkflowInstanceControllerTest {
 
         // No PO hydration available — fallback summary used
         when(purchaseOrderRepository.findAllById(any())).thenReturn(List.of());
-        when(userRepository.findAllById(any())).thenReturn(List.of());
+        when(userRepository.findByFactoryIdAndIdIn(eq(FACTORY_ID), any())).thenReturn(List.of());
 
         ApiResponse<PageResponse<WorkflowInstancePendingDTO>> resp =
                 controller.getPendingForUser(FACTORY_ID, AUTH_HEADER, null, 1, 20);
@@ -455,7 +456,7 @@ class WorkflowInstanceControllerTest {
         order.setCustomerName("测试客户");
         order.setTotalAmount(new BigDecimal("1440.00"));
         when(salesOrderRepository.findAllById(any())).thenReturn(List.of(order));
-        when(userRepository.findAllById(any())).thenReturn(List.of());
+        when(userRepository.findByFactoryIdAndIdIn(eq(FACTORY_ID), any())).thenReturn(List.of());
 
         ApiResponse<PageResponse<WorkflowInstancePendingDTO>> response =
                 controller.getPendingForUser(
@@ -464,6 +465,32 @@ class WorkflowInstanceControllerTest {
         assertEquals("SO-20260722-0099 ¥1440.00 (测试客户)",
                 response.getData().getContent().get(0).getBusinessSummary());
         verify(salesOrderRepository).findAllById(any());
+    }
+
+    @Test
+    @DisplayName("B672 r2: /pending 发起人姓名只按本厂查 (与 AI 工具 approval_pending_query 同一查询), 别厂同号账号不显示名字")
+    void pending_initiator_name_only_from_this_factory() {
+        mockAuth(100L, "f006_finance_mgr", "finance_manager");
+        ApprovalWorkflowInstance inst = buildInstance(
+                "inst-xf", "wf-1", "PURCHASE_ORDER", "po-xf",
+                List.of("approval_finance"), 200L);
+        when(workflowEngine.findPendingForRole(eq(FACTORY_ID), eq("finance_manager"),
+                eq(null), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(inst), PageRequest.of(0, 20), 1L));
+        buildWorkflow("wf-1", "财务审批", "finance_manager");
+        // 编号 200 在本厂查不到 (是别厂账号); 不分厂的按编号查会拿到别厂的人
+        when(userRepository.findByFactoryIdAndIdIn(eq(FACTORY_ID), any())).thenReturn(List.of());
+        User otherFactory = buildUser(200L, "other_factory_user", "procurement_manager");
+        otherFactory.setFactoryId("F-OTHER");
+        lenient().when(userRepository.findAllById(any())).thenReturn(List.of(otherFactory));
+
+        WorkflowInstancePendingDTO dto = controller.getPendingForUser(FACTORY_ID, AUTH_HEADER, null, 1, 20)
+                .getData().getContent().get(0);
+
+        assertEquals("inst-xf", dto.getInstanceId(), "阳性对照: 实例本身照常返回");
+        assertNull(dto.getInitiatedByUsername(), "别厂同号账号的名字不得出现在本厂待审列表");
+        verify(userRepository).findByFactoryIdAndIdIn(eq(FACTORY_ID), any());
+        verify(userRepository, never()).findAllById(any());
     }
 
     @Test
@@ -690,9 +717,12 @@ class WorkflowInstanceControllerTest {
     private void stubUsersForG9() {
         buildWorkflow("wf-g9", "财务审批", "finance_manager");
         when(purchaseOrderRepository.findAllById(any())).thenReturn(List.of());
-        when(userRepository.findAllById(any())).thenReturn(List.of(
+        List<User> g9Users = List.of(
                 buildUser(301L, "zhang_san", "operator"),
-                buildUser(302L, "li_si", "operator")));
+                buildUser(302L, "li_si", "operator"));
+        // /pending 用本厂查询 (B672 r2), 其余列表 (我发起/已办/抄送) 仍走 findAllById: 各测试只用到其中一个
+        lenient().when(userRepository.findAllById(any())).thenReturn(g9Users);
+        lenient().when(userRepository.findByFactoryIdAndIdIn(eq(FACTORY_ID), any())).thenReturn(g9Users);
     }
 
     @Test

@@ -243,7 +243,9 @@ public class WorkflowInstanceController {
         if (!initiatorIds.isEmpty()) {
             try {
                 // SEC-APPROVAL-NODE-1201 R3: 仅取发起人显示名, 不参与权限判断; 编号来自本厂审批实例
-                userRepository.findAllById(initiatorIds).forEach(
+                // B672 r2: 与 AI 工具 approval_pending_query 同一查询, 只认本厂账号 (别厂同号不显示名字);
+                // 这也是该工具发起人姓名在 App 里的开放读面 (GatedDataToolAiPathPermissionTest 按方法比对)
+                userRepository.findByFactoryIdAndIdIn(factoryId, initiatorIds).forEach(
                         u -> usernameById.put(u.getId(), u.getUsername()));
             } catch (Exception e) {
                 log.warn("批量加载 initiator username 失败: {}", e.getMessage());
