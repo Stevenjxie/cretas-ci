@@ -97,7 +97,16 @@ public class ToolDispatchService {
     private static final String UNSUPPORTED_CONDITIONS = "unsupportedConditions";
     private static final Map<String, Object> UNSUPPORTED_CONDITIONS_PROPERTY = Map.of(
             "type", "array", "items", Map.of("type", "string"),
-            "description", "用户明确提出而本工具其他字段无法表达的筛选条件，例如产线、仓库、客户或产品；照抄用户原话。全部可表达时返回空数组。");
+            "description", "用户明确提出、把结果限定到其中一部分、而本工具其他字段无法表达的筛选条件，例如某条产线、某个仓库、某个客户或某个产品；照抄用户原话。"
+                    + "说明查什么数据的查询对象、指标或报表名称不是筛选条件，填到 querySubject，不要填在这里。没有这类条件或全部可表达时返回空数组。");
+    /**
+     * 抽参合同里和 unsupportedConditions 成对的字段: 用户这次「查什么」(查询对象 / 指标 / 报表名称)。
+     * 它只用来把查询主题和限定结果范围的条件分开 (RW-STATS-EXTRACT-1211), 不是工具参数: 不进执行参数, 也不进规则学习。
+     */
+    static final String QUERY_SUBJECT = "querySubject";
+    private static final Map<String, Object> QUERY_SUBJECT_PROPERTY = Map.of(
+            "type", "string",
+            "description", "用户这次要查的对象、指标或报表名称（查什么数据）：去掉全部筛选条件后照抄用户原话。它说明查的是什么，不限定结果范围。");
     /** 读工具新路径上没能判出「有没有本工具表达不了的条件」时的回答: 不执行查询 (失败即关)。 */
     static final String UNSUPPORTED_CHECK_UNAVAILABLE =
             "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
@@ -2960,11 +2969,13 @@ public class ToolDispatchService {
             if (addUnsupported) {
                 parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
                 properties = new java.util.LinkedHashMap<>(properties);
+                properties.put(QUERY_SUBJECT, QUERY_SUBJECT_PROPERTY);
                 properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
                 parametersSchema.put("properties", properties);
             }
             Collection<String> candidates = optionalOnly
-                    ? (extractOptional ? properties.keySet() : List.<String>of())
+                    ? (extractOptional ? properties.keySet().stream()
+                            .filter(name -> !QUERY_SUBJECT.equals(name)).collect(Collectors.toList()) : List.<String>of())
                     : requiredParams;
             java.util.function.Predicate<String> given = p -> existingParams.containsKey(p)
                     && existingParams.get(p) != null
@@ -2992,7 +3003,7 @@ public class ToolDispatchService {
                     parametersSchema
             );
 
-            String systemPrompt = parameterExtractionPrompt(tool);
+            String systemPrompt = parameterExtractionPrompt(tool, addUnsupported);
 
             // 原话里的号码 / 人名 / 公司名 / 保密产品名换代号再发; 抽出的参数换回真值后再做落地校验; 脱敏不了就不抽
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId, systemPrompt, userInput);
@@ -3033,6 +3044,13 @@ public class ToolDispatchService {
                             // LLM 给的数字 / 备注必须在用户原话或上下文里落得了地, 否则丢掉 (参数保持缺失,
                             // 必填的由工具走 NEED_MORE_INFO 追问)。规则只有一份, 见 LlmParameterGrounding。
                             if (addUnsupported) {
+                                // 查询主题不是筛选条件: 先按模型自己回的 querySubject 把主题从条件里分出去,
+                                // querySubject 本身不是工具参数, 不往下传 (不执行、不学习)。
+                                Object subject = raw.remove(QUERY_SUBJECT);
+                                if (raw.containsKey(UNSUPPORTED_CONDITIONS)) {
+                                    raw.put(UNSUPPORTED_CONDITIONS, rowNarrowingConditions(
+                                            raw.get(UNSUPPORTED_CONDITIONS), subject, userInput));
+                                }
                                 // Refusal must precede entity resolution, which can itself read repositories.
                                 LlmParameterGrounding.Result preliminary = LlmParameterGrounding.groundForRefusalOnly(
                                         raw, existingParams, userInput, parametersSchema);
@@ -3104,7 +3122,20 @@ public class ToolDispatchService {
         return extractedParams;
     }
 
-    private static String parameterExtractionPrompt(ToolExecutor tool) {
+    private static String parameterExtractionPrompt(ToolExecutor tool, boolean reportsUnsupportedConditions) {
+        String prompt = baseParameterExtractionPrompt(tool);
+        if (!reportsUnsupportedConditions) return prompt;
+        return prompt + """
+
+                区分「查什么」和「限定哪一部分」:
+                - querySubject 填用户要查的对象、指标或报表名称（查什么数据）。它是查询主题，不是筛选条件
+                - unsupportedConditions 只填把结果限定到其中一部分的条件（某个具体的取值范围），
+                  并且本工具其他字段表达不了；查询主题里的词不要再填进 unsupportedConditions
+                - 用户没有提限定条件时，unsupportedConditions 返回空数组
+                """;
+    }
+
+    private static String baseParameterExtractionPrompt(ToolExecutor tool) {
         return String.format("""
                 你是一个参数提取助手。你的任务是从用户的自然语言输入中提取操作所需的参数。
 
@@ -3138,6 +3169,7 @@ public class ToolDispatchService {
             Map<String, Object> schema = base == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>(base);
             Map<String, Object> properties = schema.get("properties") instanceof Map<?, ?> p
                     ? new java.util.LinkedHashMap<>((Map<String, Object>) p) : new java.util.LinkedHashMap<>();
+            properties.put(QUERY_SUBJECT, QUERY_SUBJECT_PROPERTY);
             properties.put(UNSUPPORTED_CONDITIONS, UNSUPPORTED_CONDITIONS_PROPERTY);
             schema.put("type", "object");
             schema.put("properties", properties);
@@ -3146,7 +3178,7 @@ public class ToolDispatchService {
             Tool extractionTool = Tool.of("extract_parameters",
                     "从用户输入中提取 " + tool.getToolName() + " 操作所需的参数", schema);
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(PARAM_EGRESS_SITE, factoryId,
-                    parameterExtractionPrompt(tool), userInput);
+                    parameterExtractionPrompt(tool, true), userInput);
             if (redacted.refused()) return null;
             // 强制调用: 不强制时「模型没调工具」分不清是没有条件还是失败
             ChatCompletionResponse response = dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1),
@@ -3167,12 +3199,37 @@ public class ToolDispatchService {
             if (!(reported instanceof Collection<?> items)
                     || items.stream().anyMatch(item -> !(item instanceof String))) return null;
             // 只认本次真正要执行的参数带不带得走这些条件; 这次抽出的其他参数不执行, 也不算「带走了」
-            return remainingUnsupportedConditions(reported, base, params == null ? Map.of() : params);
+            return remainingUnsupportedConditions(rowNarrowingConditions(reported, args.get(QUERY_SUBJECT), userInput),
+                    base, params == null ? Map.of() : params);
         } catch (Exception failure) {
             log.warn("read_unsupported_condition_check_failed tool={} error={}", tool.getToolName(),
                     failure.getClass().getSimpleName());
             return null;
         }
+    }
+
+    /**
+     * 把查询主题从模型报的「不支持的筛选条件」里分出去 (RW-STATS-EXTRACT-1211)。
+     *
+     * <p>判据只看模型回的结构化结果, 不看句子里有什么词: 模型在 {@code querySubject} 里声明了「查什么」,
+     * 这段话确实是用户原话, 而某条条件整段落在这个主题里 —— 那它是主题的一部分 (「报工产量统计」里的「报工」),
+     * 不是把结果限定到一部分的条件。其余条件原样保留, 仍由 {@link #remainingUnsupportedConditions} 决定拒绝。
+     * 没给 querySubject、给的不是用户原话、或条件不在主题里 → 一条都不放过 (拒绝行为不变)。
+     */
+    static Object rowNarrowingConditions(Object conditions, Object subject, String userInput) {
+        if (!(conditions instanceof Collection<?> items) || !(subject instanceof String said)) return conditions;
+        String topic = LlmParameterGrounding.normalizeText(said);
+        if (topic.isEmpty() || userInput == null
+                || !LlmParameterGrounding.normalizeText(userInput).contains(topic)) return conditions;
+        List<Object> narrowing = new ArrayList<>();
+        for (Object item : items) {
+            if (item instanceof String condition) {
+                String normalized = LlmParameterGrounding.normalizeText(condition);
+                if (!normalized.isEmpty() && topic.contains(normalized)) continue;
+            }
+            narrowing.add(item);
+        }
+        return narrowing;
     }
 
     private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,
