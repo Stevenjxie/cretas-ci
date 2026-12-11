@@ -131,8 +131,19 @@ async def test_orders_authorized_but_basis_unavailable(business_rows, monkeypatc
     async def permission(*_args):
         return True
 
+    reads = []
+
+    async def no_order_rows(*args):
+        # The order read succeeds (nothing in range); a failed read has its own
+        # answer (purchase_order_read_failed, R3 P2-a).
+        reads.append(args)
+        return []
+
+    from . import purchase_order_sources
+    monkeypatch.setattr(purchase_order_sources, '_read_rows', no_order_rows)
     monkeypatch.setattr(completeness_calculator, '_java_user_has_any_permission', permission)
     result = await ask('各采购订单的订购数量与实际到货数量', source='business')
+    assert len(reads) == 1
     assert result['status'] == 'unavailable'
     assert result['answer'] == '当前问数暂不支持按采购订单口径查询此指标。'
     assert not (result['selectedIds'] or result['recommendations'] or result['facts'])
