@@ -291,13 +291,15 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
     def log_plan(event, selected, mode, metadata):
         logger.info("Factory conversation planner %s factory_id=%s prompt_version=%s model_version=%s "
                     "catalog_size=%s shortlist_size=%s effective_limit=%s result_key=%s "
-                    "question_hash=%s selected_count=%s plannerMode=%s",
+                    "question_hash=%s selected_count=%s plannerMode=%s selected_ids=%s shortlist_ids=%s",
                     event, audit_factory or "unknown", metadata.get("promptVersion") or "unknown",
                     metadata.get("modelVersion") or "unknown", metadata.get("catalogSize", "unknown"),
                     metadata.get("shortlistSize") if metadata.get("shortlistSize") is not None else "unknown",
                     metadata.get("effectiveLimit") if metadata.get("effectiveLimit") is not None else "unknown",
                     key.digest[:8] if key else "unknown", metadata.get("questionHash") or "unknown",
-                    len(selected) if selected is not None else "unknown", mode or "unknown")
+                    len(selected) if selected is not None else "unknown", mode or "unknown",
+                    list(selected) if selected is not None else "unknown",
+                    metadata.get("shortlistIds") if metadata.get("shortlistIds") is not None else "unknown")
 
     async with analysis_result(key) as cached:
         if cached.entry.hit:
@@ -322,7 +324,8 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
                      mode.get("mode"), audit)
         log_plan("plan complete", selected, mode.get("mode"), audit)
         if mode.get("mode") == "ai" and (selection_cacheable is None or selection_cacheable(selected)):
-            await cached.store({"selected": selected, "mode": mode, **audit,
+            await cached.store({"selected": selected, "mode": mode,
+                                **{name: value for name, value in audit.items() if name != "shortlistIds"},
                                 "createdAt": datetime.now(timezone.utc).isoformat()})
         if mode.get("mode") == "unavailable":
             return selected, mode
@@ -401,7 +404,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
         and "inbound" not in objects and not required_families
     )
     semantic = shortlist(question, semantic, required_families, limit)
-    audit.update({"shortlistSize": len(semantic), "effectiveLimit": limit})
+    # Ids only (no values, no question text) so a later diagnosis can see what the cut kept.
+    audit.update({"shortlistSize": len(semantic), "effectiveLimit": limit,
+                  "shortlistIds": [str(item.get("id")) for item in semantic]})
     aliases = {str(item.get("id")): "chart_" + hashlib.sha256(str(item.get("id")).encode("utf-8")).hexdigest()[:16]
                for item in semantic if item.get("id")}
     provider_semantic = [{**item, "id": aliases[str(item["id"])]} for item in semantic]

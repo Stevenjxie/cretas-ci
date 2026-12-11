@@ -7,6 +7,7 @@ import pandas as pd
 from smartbi.services.external_production import load_external_cost
 
 from . import cost_scope
+from .blacklake_alias import with_alias
 from .engine import Dataset, series_candidate
 from .metrics import Series, number
 
@@ -65,6 +66,7 @@ def build_issues(dataset):
                                          '成本', '元', points, dataset.source), 'bar_horizontal')
     candidate['kpis'] = [{'label': label, 'value': f'{amount:,.2f}', 'unit': '元'}
                          for label, amount in points[:3]]
+    with_alias(candidate, 'material-issue.amount.ranking')
     candidate['engine'] = {'pointDrilldown': False}
     candidate['findings']['limitations'] = ['按领料日期、物料编码及单位汇总；不同单位不合并数量']
     missing = int(frame['领料金额'].isna().sum())
@@ -155,6 +157,7 @@ def point_candidate(series, kind, description, limitations):
     """Keep ordered point facts and the series summary available to the analysis route."""
     candidate = series_candidate(series, kind)
     candidate["aiMetric"] = description
+    with_alias(candidate, series.key)
     candidate["engine"] = {"pointDrilldown": False}
     candidate["findings"] = {"limitations": list(limitations)}
     if candidate["kpis"]:
