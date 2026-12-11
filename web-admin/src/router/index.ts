@@ -193,7 +193,7 @@ const businessRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/platform/customer-dashboard/index.vue'),
         meta: {
           requiresAuth: true,
-          title: '客户驾驶舱',
+          title: useT().zh('nav.menu.customer_dashboard'),
           icon: 'DataBoard',
           module: 'system',
           roles: platformAdminOnlyRoles,

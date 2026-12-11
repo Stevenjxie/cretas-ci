@@ -717,7 +717,7 @@ export const platformMenuConfig: MenuItem[] = [
     children: [
       { path: '/platform/factories', title: '工厂管理', icon: '', module: 'system', roles: ['platform_admin'] },
       // 2026-12-11 Steve: 平台用自己的身份只读查看某个工厂的经营驾驶舱 (不是「工厂只读查看」模式)。
-      { path: '/platform/customer-dashboard', title: '客户驾驶舱', icon: '', module: 'system', roles: ['platform_admin'] },
+      { path: '/platform/customer-dashboard', title: useT().zh('nav.menu.customer_dashboard'), icon: '', module: 'system', roles: ['platform_admin'] },
       { path: '/system/llm-usage', title: 'LLM 用量监控', icon: '', module: 'system', roles: ['platform_admin'] },
     ],
   },

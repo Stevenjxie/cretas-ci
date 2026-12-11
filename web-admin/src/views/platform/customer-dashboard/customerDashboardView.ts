@@ -5,6 +5,7 @@ import type {
   CustomerDashboardRanking,
   CustomerDashboardSection,
 } from '@/api/platformCustomerDashboard';
+import { localeNumber } from '@/i18n/format';
 
 /** 本页展示的分区。采购分区不在其中：平台看客户驾驶舱不显示采购金额。 */
 export const SECTION_KEYS = ['sales', 'finance', 'inventory', 'production', 'quality'] as const;
@@ -52,7 +53,7 @@ function numberOrNull(value: unknown): number | null {
 /** 完整数字加千分位，最多两位小数；不折成「万 / 亿」，页面要能逐位核对金额。 */
 export function formatExact(value: number | null | undefined): string | null {
   if (value == null || !Number.isFinite(value)) return null;
-  return value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return localeNumber(value, { maximumFractionDigits: 2 });
 }
 
 function chartKind(type: string | null | undefined): ChartView['kind'] {
