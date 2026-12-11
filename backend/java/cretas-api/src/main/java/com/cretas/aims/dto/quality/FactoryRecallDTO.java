@@ -164,7 +164,8 @@ public final class FactoryRecallDTO {
     }
 
     public record TraceShipment(String shipmentId, String shipmentNumber, String customerName,
-                                BigDecimal quantity, String unit, String status) { }
+                                BigDecimal quantity, String unit, String status,
+                                @com.fasterxml.jackson.annotation.JsonIgnore boolean packagingConverted) { }
 
     @Data
     @Builder

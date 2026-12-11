@@ -15,6 +15,7 @@ import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.ReturnOrder;
 import com.cretas.aims.entity.inventory.ReturnOrderItem;
 import com.cretas.aims.entity.inventory.SalesDeliveryItem;
+import com.cretas.aims.service.inventory.ShipmentStockUnitConversion;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
@@ -29,6 +30,7 @@ import com.cretas.aims.repository.inventory.ReturnOrderRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryRecordRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.sales.SalesDeliveryItemBatchAllocationRepository;
+import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.service.LinkArrayService;
@@ -55,6 +57,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -160,6 +163,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LinkArrayService linkArrayService;
 
+    @Autowired(required = false)
+    private BatchLineageEdgeRepository shipmentLineage;
+
     // Bug 4 fix (2026-07): 详情页名称解析 (fool-proof-design Rule 2 — 上下文必带身份信息).
     // ReturnOrder 只存 counterpartyId/sourceOrderId/approvedBy(userId), 详情页此前直接显示
     // 原始 UUID/user id。required=false 兼容既有单元测试 mock 场景 (无这些 repo 时优雅降级为
@@ -226,6 +232,17 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     @Override
     @Transactional
     public ReturnOrder createReturnOrder(String factoryId, CreateReturnOrderRequest request, Long userId) {
+        return createReturnOrder(factoryId, request, userId, false);
+    }
+
+    @Override
+    @Transactional
+    public ReturnOrder createPackagedRecallReturn(String factoryId, CreateReturnOrderRequest request, Long userId) {
+        return createReturnOrder(factoryId, request, userId, true);
+    }
+
+    private ReturnOrder createReturnOrder(String factoryId, CreateReturnOrderRequest request, Long userId,
+                                          boolean packagedRecallReturn) {
         ReturnType returnType = ReturnType.valueOf(request.getReturnType());
         PurchaseReturnCapacityService.Preparation purchasePreparation = null;
         if (returnType == ReturnType.PURCHASE_RETURN) {
@@ -250,12 +267,13 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             validateSalesReturnSource(factoryId, request);
         }
         Map<Integer, ShippedLinePrice> shippedPriceByLine = new HashMap<>();
+        Map<Integer, PackagedReturnAmounts> packagedAmountsByLine = new HashMap<>();
         if (physicalSalesReturn) {
             if (finishedGoodsReservationLock != null) {
                 finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
             }
             sourceBatchIdsByLine = deriveOrValidateSalesReturnBatchEvidence(
-                    factoryId, request, null, shippedPriceByLine);
+                    factoryId, request, null, shippedPriceByLine, packagedAmountsByLine, packagedRecallReturn);
         }
         // 缺价回填(Steve 2026-11-17 / 11-18 改 B): 销售退货行单价为 null(前端缺价/被遮时不再发 0, #1796)
         // → 先按批次定位到的本厂原发货行单价, 发货行无价再按来源订单行单价; 都没有直接拒绝创建, ⛔ 不落 0。
@@ -311,6 +329,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         }
 
         BigDecimal totalAmount = BigDecimal.ZERO;
+        BigDecimal packagedTax = BigDecimal.ZERO;
         List<ReturnOrderItem> items = new ArrayList<>();
 
         for (int itemIndex = 0; itemIndex < request.getItems().size(); itemIndex++) {
@@ -328,7 +347,11 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             item.setReason(withPriceSourceNote(itemDTO.getReason(), resolvedPrice));
 
             BigDecimal lineAmount = BigDecimal.ZERO;
-            if (unitPrice != null && itemDTO.getQuantity() != null) {
+            PackagedReturnAmounts packaged = packagedAmountsByLine.get(itemIndex);
+            if (packaged != null) {
+                lineAmount = packaged.net();
+                packagedTax = packagedTax.add(packaged.tax());
+            } else if (unitPrice != null && itemDTO.getQuantity() != null) {
                 lineAmount = itemDTO.getQuantity().multiply(unitPrice)
                         .setScale(2, BigDecimal.ROUND_HALF_UP);
             }
@@ -341,7 +364,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         returnOrderItemRepository.saveAll(items);
         order.setTotalAmount(totalAmount);
         order.setTaxAmount(returnType == ReturnType.SALES_RETURN
-                ? salesReturnTaxAmount(factoryId, order.getSourceOrderId(), items) : BigDecimal.ZERO);
+                ? (packagedAmountsByLine.isEmpty() ? salesReturnTaxAmount(factoryId, order.getSourceOrderId(), items)
+                        : packagedTax) : BigDecimal.ZERO);
         if (purchasePreparation != null && purchasePreparation.deterministicId() != null) {
             entityManager.flush();
         } else {
@@ -401,11 +425,6 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
      * allocation for one unique sales-order line may fill it. An explicitly supplied batch
      * still has to be present in a shipped/delivered allocation for this order and line.
      */
-    private Map<Integer, String> deriveOrValidateSalesReturnBatchEvidence(
-            String factoryId, CreateReturnOrderRequest request, String excludedReturnOrderId) {
-        return deriveOrValidateSalesReturnBatchEvidence(factoryId, request, excludedReturnOrderId, null);
-    }
-
     /**
      * @param shippedPriceOut 非 null 时, 按退货行序号写入该行定位到的本厂原发货行单价证据 (M2 / Steve 2026-11-18:
      *                        退货缺价先按发货价冲减, 应收是按发货行价挂的)。与批次定位同一条路径、同一组 allocation,
@@ -413,7 +432,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
      */
     private Map<Integer, String> deriveOrValidateSalesReturnBatchEvidence(
             String factoryId, CreateReturnOrderRequest request, String excludedReturnOrderId,
-            Map<Integer, ShippedLinePrice> shippedPriceOut) {
+            Map<Integer, ShippedLinePrice> shippedPriceOut, Map<Integer, PackagedReturnAmounts> packagedAmountsByLine,
+            boolean packagedRecallReturn) {
         if (salesOrderItemRepository == null || salesDeliveryRecordRepository == null
                 || salesDeliveryItemBatchAllocationRepository == null || finishedGoodsBatchRepository == null) {
             throw salesReturnEvidenceError("当前销售订单缺少可核验的实际发货批次记录",
@@ -520,7 +540,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                         selected, deliveryItemById, shipmentIdByDeliveryItemId, deliveryNumberById));
             }
             evidenceByLine.put(itemIndex, new SalesReturnBatchEvidence(
-                    itemIndex, item, orderLine, selected, batchId, requestedShipmentId, candidateShipmentIds));
+                    itemIndex, item, orderLine, selected, batchId, requestedShipmentId, candidateShipmentIds,
+                    deliveryItemById));
             sourceBatchIdsToLock.add(batchId);
         }
 
@@ -554,23 +575,71 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                 throw salesReturnEvidenceError("销售退货实际发货批次与当前工厂或 SKU 不一致",
                         "请按实际发货批次分别登记退货");
             }
+            BigDecimal shippedQuantity = BigDecimal.ZERO;
+            boolean convertedReturn = packagedRecallReturn && !isBlank(requestedShipmentIdForLine)
+                    && !unitsEquivalent(factoryId, orderUnit, sourceUnit);
+            var allocationsPerLine = selected.stream().collect(Collectors.groupingBy(
+                    SalesDeliveryItemBatchAllocation::getDeliveryItemId, Collectors.counting()));
             for (SalesDeliveryItemBatchAllocation allocation : selected) {
                 if (!Objects.equals(trimToNull(source.getBatchNumber()), trimToNull(allocation.getBatchNumber()))
-                        || !unitsEquivalent(factoryId, orderUnit, allocation.getUnit())
-                        || !unitsEquivalent(factoryId, orderUnit, sourceUnit)) {
+                        || !unitsEquivalent(factoryId, orderUnit, allocation.getUnit())) {
                     throw salesReturnEvidenceError("销售退货订单单位与实际发货/源批次单位不一致",
                             "请按实际发货批次分别登记退货；系统不会把盒直接当作 kg");
                 }
+                BigDecimal nativeQuantity = allocation.getAllocatedQty();
+                if (!unitsEquivalent(factoryId, orderUnit, sourceUnit)) {
+                    var shippedLine = evidence.deliveryItemById().get(trimToNull(allocation.getDeliveryItemId()));
+                    BigDecimal factor = convertedReturn && shippedLine != null
+                            ? ShipmentStockUnitConversion.factor(factoryId, unitContractService, shippedLine,
+                                    allocation.getUnit(), sourceUnit)
+                            : null;
+                    nativeQuantity = factor != null && allocationsPerLine.get(allocation.getDeliveryItemId()) == 1
+                            ? ShipmentStockUnitConversion.shippedStockQuantity(factoryId, unitContractService,
+                                    shipmentLineage, shippedLine, source.getId(), sourceUnit, allocation.getAllocatedQty(), factor)
+                            : null;
+                    if (nativeQuantity == null) {
+                        throw salesReturnEvidenceError("销售退货订单单位与实际发货/源批次单位不一致",
+                                "请按实际发货批次分别登记退货；系统不会把盒直接当作 kg");
+                    }
+                    BigDecimal quotedGross = orderLine.getQuotedGrossUnitPrice();
+                    BigDecimal price = quotedGross == null ? shippedLine.getUnitPrice() : orderLine.getUnitPrice();
+                    BigDecimal nativePrice = price == null ? null : price.multiply(ShipmentStockUnitConversion
+                            .salesQuantityPerStockUnit(allocation.getAllocatedQty(), nativeQuantity));
+                    if (nativePrice == null || quotedGross != null && price.compareTo(quotedGross) > 0
+                            || request.getItems().size() != 1 || selected.size() != 1
+                            || shippedLine.getDeliveredQuantity() == null
+                            || shippedLine.getDeliveredQuantity().compareTo(allocation.getAllocatedQty()) != 0
+                            || excludedReturnOrderId != null && (item.getUnitPrice() == null
+                            || nativePrice.setScale(4, RoundingMode.HALF_UP).compareTo(item.getUnitPrice()) != 0)) {
+                        throw salesReturnEvidenceError("销售退货缺少可核验的实际发货单据身份",
+                                "请使用真实 SHIPPED/DELIVERED 发货单后再登记退货");
+                    }
+                    item.setUnitPrice(nativePrice);
+                    if (packagedAmountsByLine != null) {
+                        // Compute the full credit from the billed sales quantity before converting the display unit price.
+                        BigDecimal salesQuantity = shippedLine.getDeliveredQuantity();
+                        BigDecimal net = salesQuantity.multiply(price).setScale(2, RoundingMode.HALF_UP);
+                        BigDecimal rate = orderLine.getTaxRate();
+                        BigDecimal gross = quotedGross != null
+                                ? salesQuantity.multiply(quotedGross).setScale(2, RoundingMode.HALF_UP)
+                                : rate == null ? net : net.multiply(BigDecimal.ONE.add(
+                                        rate.divide(new BigDecimal("100"), 6, RoundingMode.HALF_UP)))
+                                        .setScale(2, RoundingMode.HALF_UP);
+                        packagedAmountsByLine.put(itemIndex, new PackagedReturnAmounts(net, gross.subtract(net)));
+                    }
+                }
+                shippedQuantity = shippedQuantity.add(nativeQuantity);
             }
-            BigDecimal shippedQuantity = selected.stream()
-                    .map(SalesDeliveryItemBatchAllocation::getAllocatedQty)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
             BigDecimal alreadyReturned = existingSalesReturnQuantity(
                     factoryId, request.getSourceOrderId(), item.getProductTypeId(),
                     trimToNull(source.getBatchNumber()), excludedReturnOrderId,
                     requestedShipmentIdForLine, candidateShipmentIds);
             BigDecimal requestedQuantity = requestedQuantityForBatch(
                     request, item.getProductTypeId(), trimToNull(source.getBatchNumber()));
+            if (convertedReturn && (alreadyReturned.signum() != 0 || requestedQuantity.compareTo(shippedQuantity) != 0)) {
+                throw salesReturnEvidenceError("包装单位召回只支持整笔退货",
+                        "请按该出货单的全部实发库存数量登记一次退货");
+            }
             if (requestedQuantity.signum() <= 0
                     || requestedQuantity.add(alreadyReturned).compareTo(shippedQuantity) > 0) {
                 throw salesReturnEvidenceError("销售退货数量超过该实际发货批次可退上限",
@@ -582,6 +651,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         return sourceBatchIdsByLine;
     }
 
+    private record PackagedReturnAmounts(BigDecimal net, BigDecimal tax) { }
+
     private record SalesReturnBatchEvidence(
             int itemIndex,
             CreateReturnOrderRequest.ReturnOrderItemDTO item,
@@ -589,7 +660,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             List<SalesDeliveryItemBatchAllocation> selected,
             String batchId,
             String requestedShipmentId,
-            Set<String> candidateShipmentIds) {
+            Set<String> candidateShipmentIds,
+            Map<String, SalesDeliveryItem> deliveryItemById) {
     }
 
     private BigDecimal requestedQuantityForBatch(
@@ -632,11 +704,25 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                     new CreateReturnOrderRequest.ReturnOrderItemDTO();
             line.setProductTypeId(item.getProductTypeId());
             line.setQuantity(item.getQuantity());
+            line.setUnitPrice(item.getUnitPrice());
             line.setBatchNumber(item.getBatchNumber());
             lines.add(line);
         }
         request.setItems(lines);
-        deriveOrValidateSalesReturnBatchEvidence(factoryId, request, order.getId());
+        deriveOrValidateSalesReturnBatchEvidence(factoryId, request, order.getId(), null, null,
+                isLinkedRecallReturn(factoryId, order));
+    }
+
+    private boolean isLinkedRecallReturn(String factoryId, ReturnOrder order) {
+        String shipmentId = shipmentIdFromRemark(order.getRemark());
+        if (isBlank(shipmentId) || linkArrayService == null || !order.getRemark().startsWith("RECALL_EVENT_ID=")) {
+            return false;
+        }
+        boolean linkedEvent = linkArrayService.getInboundLinks(factoryId, "RETURN_ORDER", order.getId()).stream()
+                .anyMatch(link -> "RECALL_EVENT".equals(link.getOwnerType()) && order.getRemark().equals(
+                        "RECALL_EVENT_ID=" + link.getOwnerId() + ";SHIPMENT_ID=" + shipmentId + ";"));
+        return linkedEvent && linkArrayService.getOutboundLinks(factoryId, "RETURN_ORDER", order.getId()).stream()
+                .anyMatch(link -> "SALES_DELIVERY".equals(link.getTargetType()) && shipmentId.equals(link.getTargetId()));
     }
 
     private List<SalesDeliveryItem> shippedItemsForOrderLine(

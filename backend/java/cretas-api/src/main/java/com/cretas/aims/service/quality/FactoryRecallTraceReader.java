@@ -19,6 +19,7 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
 import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import com.cretas.aims.repository.sales.SalesDeliveryItemBatchAllocationRepository;
+import com.cretas.aims.service.inventory.ShipmentStockUnitConversion;
 import com.cretas.aims.service.unit.UnitContractService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -267,18 +268,29 @@ class FactoryRecallTraceReader {
     private ShipmentRead shipments(String factoryId, FinishedGoodsBatch fg, ShipmentEvidence evidence) {
         List<TraceShipment> result = new ArrayList<>();
         boolean missingEvidence = false;
-        for (SalesDeliveryItemBatchAllocation allocation : evidence.allocations().getOrDefault(fg.getId(), List.of())) {
+        var batchAllocations = evidence.allocations().getOrDefault(fg.getId(), List.of());
+        var allocationsPerLine = batchAllocations.stream().collect(Collectors.groupingBy(
+                SalesDeliveryItemBatchAllocation::getDeliveryItemId, Collectors.counting()));
+        for (SalesDeliveryItemBatchAllocation allocation : batchAllocations) {
             Long itemId = itemId(allocation.getDeliveryItemId());
             SalesDeliveryItem item = itemId == null ? null : evidence.lines().get(itemId);
             if (item == null || !factoryId.equals(allocation.getFactoryId())) {
                 missingEvidence = true;
             } else {
-                missingEvidence |= !addShipment(result, factoryId, fg, item, allocation.getAllocatedQty(),
-                        hasText(allocation.getUnit()) ? allocation.getUnit() : item.getUnit());
+                String unit = hasText(allocation.getUnit()) ? allocation.getUnit() : item.getUnit();
+                BigDecimal quantity = allocation.getAllocatedQty();
+                BigDecimal factor = ShipmentStockUnitConversion.factor(factoryId, units, item, unit, fg.getUnit());
+                BigDecimal convertedQuantity = factor != null && !sameStorageUnit(factoryId, unit, fg.getUnit())
+                        && allocationsPerLine.get(allocation.getDeliveryItemId()) == 1
+                        ? ShipmentStockUnitConversion.shippedStockQuantity(factoryId, units, lineage, item,
+                                fg.getId(), fg.getUnit(), quantity, factor) : null;
+                boolean converted = convertedQuantity != null;
+                missingEvidence |= !addShipment(result, factoryId, fg, item,
+                        converted ? convertedQuantity : quantity, converted ? fg.getUnit() : unit, converted);
             }
         }
         for (SalesDeliveryItem item : evidence.legacy().getOrDefault(fg.getId(), List.of())) {
-            missingEvidence |= !addShipment(result, factoryId, fg, item, item.getDeliveredQuantity(), item.getUnit());
+            missingEvidence |= !addShipment(result, factoryId, fg, item, item.getDeliveredQuantity(), item.getUnit(), false);
         }
         List<TraceShipment> rows = result.stream().sorted(Comparator.comparing(TraceShipment::shipmentNumber)
                 .thenComparing(TraceShipment::shipmentId)).toList();
@@ -295,7 +307,7 @@ class FactoryRecallTraceReader {
     }
 
     private boolean addShipment(List<TraceShipment> result, String factoryId, FinishedGoodsBatch fg,
-                                SalesDeliveryItem item, BigDecimal quantity, String unit) {
+                                SalesDeliveryItem item, BigDecimal quantity, String unit, boolean packagingConverted) {
         SalesDeliveryRecord delivery = item.getDeliveryRecord();
         if (delivery == null || !factoryId.equals(delivery.getFactoryId()) || delivery.getStatus() == null) return false;
         if (!HISTORICALLY_SHIPPED.contains(delivery.getStatus()) || "MASTER".equals(delivery.getRecordRole())) return true;
@@ -304,7 +316,7 @@ class FactoryRecallTraceReader {
             return false;
         }
         result.add(new TraceShipment(delivery.getId(), delivery.getDeliveryNumber(), delivery.getCustomerName(),
-                quantity, unit, delivery.getStatus().name()));
+                quantity, unit, delivery.getStatus().name(), packagingConverted));
         return true;
     }
 
