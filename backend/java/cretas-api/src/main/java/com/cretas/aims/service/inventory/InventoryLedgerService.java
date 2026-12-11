@@ -26,7 +26,20 @@ public interface InventoryLedgerService {
      */
     enum LedgerReadMode {
         NORMAL,
-        STRICT_REPAIR
+        STRICT_REPAIR,
+        /**
+         * Same fail-closed source reads as {@link #STRICT_REPAIR}, with one difference:
+         * a material that has no earlier period-close snapshot takes the ledger's own
+         * no-snapshot opening (batch balances rolled back to the start date) instead of
+         * being rejected. Reserved for regenerating the snapshots of a CLOSED period
+         * whose previous period never had snapshots.
+         */
+        STRICT_NO_SNAPSHOT_OPENING;
+
+        /** True for every mode that must not use presentation-only fallbacks. */
+        public boolean isStrict() {
+            return this != NORMAL;
+        }
     }
 
     /**
@@ -52,7 +65,7 @@ public interface InventoryLedgerService {
     default List<InventoryLedgerLineDTO> getLedger(String factoryId, LocalDate startDate,
                                                    LocalDate endDate, String materialTypeId,
                                                    LedgerReadMode mode) {
-        if (mode == LedgerReadMode.STRICT_REPAIR) {
+        if (mode != null && mode.isStrict()) {
             throw new IllegalStateException("Strict historical ledger reads require an explicit implementation");
         }
         return getLedger(factoryId, startDate, endDate, materialTypeId);

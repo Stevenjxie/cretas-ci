@@ -191,6 +191,11 @@ class PartialUniqueIndexBackingSoftDeleteContractTest {
         // prod 上原是 UNIQUE CONSTRAINT (factory_id, code)，把软删行也算进去：软删 WH-LOG 后再建 WH-LOG
         // 被 DB 拒。约束摘掉、建同名部分索引；实体的 @UniqueConstraint 一并摘掉（H2 建不出部分索引）。
         reg("uk_fw_factory_code", "factory_warehouses 工厂内仓库编码唯一（活行）");
+
+        // ── LSMDEMO-SNAPREGEN-CODE-1211（V20261211_70）───────────────────────────────────
+        // 期末快照重算 = 软删本期活行再插同键新行。建表时的全量 UNIQUE 把软删行也算进去，会挡住新行。
+        // 全量键摘掉、建部分索引；实体的 @UniqueConstraint 一并摘掉。
+        reg("uk_ils_live_factory_period_material_type", "inventory_ledger_snapshots 工厂+期间+物料+类型唯一（活行）");
     }
 
 

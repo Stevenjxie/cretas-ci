@@ -28,9 +28,11 @@ import java.util.UUID;
 @AllArgsConstructor
 @NoArgsConstructor
 @Entity
+// 唯一性只管活行: (factory_id, accounting_period_id, material_type_id, snapshot_type) WHERE deleted_at IS NULL,
+// 由迁移 V20261211_70 的部分唯一索引 uk_ils_live_factory_period_material_type 承担。
+// JPA 表达不了部分唯一, 这里声明 @UniqueConstraint 会建出把软删行也算进去的全量键,
+// 「软删旧快照再插入新快照」(regenerate) 会撞键, 所以不在实体上声明。
 @Table(name = "inventory_ledger_snapshots",
-        uniqueConstraints = @UniqueConstraint(
-                columnNames = {"factory_id", "accounting_period_id", "material_type_id", "snapshot_type"}),
         indexes = {
                 @Index(name = "idx_ils_factory_period", columnList = "factory_id, accounting_period_id"),
                 @Index(name = "idx_ils_material", columnList = "material_type_id")
