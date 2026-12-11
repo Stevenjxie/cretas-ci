@@ -12,6 +12,9 @@ public interface ReturnOrderService {
 
     ReturnOrder createReturnOrder(String factoryId, CreateReturnOrderRequest request, Long userId);
 
+    /** Internal recall entry. Its quantity is expressed in the frozen finished-goods batch's unit. */
+    ReturnOrder createPackagedRecallReturn(String factoryId, CreateReturnOrderRequest request, Long userId);
+
     ReturnOrder getReturnOrderById(String factoryId, String returnOrderId);
 
     /**

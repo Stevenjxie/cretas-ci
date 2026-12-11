@@ -1,7 +1,9 @@
 package com.cretas.aims.service.quality;
 
 import com.cretas.aims.dto.quality.FactoryRecallDTO;
+import com.cretas.aims.dto.inventory.CreateReturnOrderRequest;
 import com.cretas.aims.dto.traceability.TraceabilityDTO;
+import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.DisposalRecord;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.QualityInspection;
@@ -11,6 +13,8 @@ import com.cretas.aims.entity.foodsafety.RecallEvent;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.QualityStatus;
 import com.cretas.aims.entity.enums.SalesDeliveryStatus;
+import com.cretas.aims.entity.enums.SalesOrderStatus;
+import com.cretas.aims.entity.enums.ReturnOrderStatus;
 import com.cretas.aims.entity.enums.TransferItemType;
 import com.cretas.aims.entity.enums.TransferStatus;
 import com.cretas.aims.entity.enums.TransferType;
@@ -26,6 +30,7 @@ import com.cretas.aims.entity.lineage.BatchLineageEdge;
 import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.service.TraceabilityService;
 import com.cretas.aims.service.MaterialBatchService;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
@@ -35,11 +40,14 @@ import com.cretas.aims.service.DisposalRecordService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.finance.AccountingPeriodService;
 import com.cretas.aims.service.finance.ArApService;
+import com.cretas.aims.service.finance.FinancePaymentReferenceLock;
+import com.cretas.aims.service.finance.impl.ArApServiceImpl;
 import com.cretas.aims.service.finance.DisposalCostAccountingService;
 import com.cretas.aims.service.voucher.VoucherService;
 import com.cretas.aims.service.impl.LinkArrayServiceImpl;
 import com.cretas.aims.service.inventory.impl.ReturnOrderServiceImpl;
 import com.cretas.aims.service.inventory.impl.TransferServiceImpl;
+import com.cretas.aims.service.inventory.ReturnOrderService;
 import com.cretas.aims.service.inventory.impl.FinishedGoodsFeedServiceImpl;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
@@ -107,7 +115,7 @@ import static org.mockito.Mockito.when;
         com.cretas.aims.service.quality.release.QcReleaseService.class,
         FinishedGoodsFeedServiceImpl.class, IntermediateOwnershipGuard.class,
         DisposalRecordService.class, DisposalCostAccountingService.class, QualityDispositionDecisionGuard.class,
-        TransferServiceImpl.class})
+        ArApServiceImpl.class, FinancePaymentReferenceLock.class, TransferServiceImpl.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class FactoryRecallLineageWritePostgresContractTest {
     private static final String FACTORY = "QA-RECALL-WRITE";
@@ -118,7 +126,7 @@ class FactoryRecallLineageWritePostgresContractTest {
     @MockBean private TraceabilityService traceability;
     @MockBean private UnitContractService units;
     @MockBean private AccountingPeriodService periods;
-    @MockBean private ArApService arAp;
+    @Autowired private ArApService arAp;
     @MockBean private com.cretas.aims.service.foodsafety.RegulatoryReportAttachment reportAttachment;
     @MockBean private com.cretas.aims.security.PriceFieldResponseAdvice priceAccess;
     @MockBean private VoucherService vouchers;
@@ -129,6 +137,7 @@ class FactoryRecallLineageWritePostgresContractTest {
     @MockBean private WarehouseResolver warehouseResolver;
     @Autowired private TransferService transfers;
     @Autowired private FactoryRecallService recall;
+    @Autowired private ReturnOrderService returns;
     @Autowired private FactoryRecallFollowUpService followUp;
     @Autowired private QualityDispositionInventoryService disposition;
     @Autowired private QualityDispositionDecisionGuard decisionGuard;
@@ -447,6 +456,246 @@ class FactoryRecallLineageWritePostgresContractTest {
         assertThat(error.getErrorCode()).isEqualTo("RECALL_SHIPMENT_EVIDENCE_REQUIRED");
         assertThat(error.getMessage()).isEqualTo("该批次没有可量化的已发货记录，不能发起召回");
         assertThat(stockStatus("master-stock")).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    void caseShipmentCanOpenRecallAndReturnUsingStockQuantityAndPrice() {
+        var f = packagedShipment("QA-B344", new BigDecimal("5"));
+        var preview = recall.preview(FACTORY, f.batchId());
+        assertThat(preview.getOperationBlockedReason()).isNull();
+        assertThat(preview.getScopeIncomplete()).isFalse();
+        assertThat(preview.getTrace().finishedBatches()).singleElement().satisfies(lot -> {
+            assertThat(lot.shipmentCoverage()).isEqualTo(FactoryRecallDTO.ShipmentCoverage.COMPLETE);
+            assertThat(lot.shipments()).singleElement().satisfies(shipment ->
+                    assertThat(shipment.quantity()).isEqualByComparingTo("5"));
+        });
+
+        var created = recall.create(FACTORY, f.batchId(), "QA-B344", 7L);
+        assertThat(stockStatus(f.first())).isEqualTo("DEFECTIVE");
+        var shipment = recall.get(FACTORY, created.getId()).getShipments().getFirst();
+        assertThat(shipment.getQuantity()).isEqualByComparingTo("5");
+        assertThat(shipment.getUnit()).isEqualTo("盒");
+        assertThat(conflict(() -> recall.createReturn(FACTORY, created.getId(), shipment.getReturnShipmentId(),
+                new BigDecimal("5.0001"), "QA-B344-EXCESS", 7L))).isEqualTo("RECALL_RETURN_QUANTITY_EXCEEDED");
+        var generic = new CreateReturnOrderRequest();
+        generic.setReturnType("SALES_RETURN");
+        generic.setSourceOrderId("ORDER-QA-B344");
+        generic.setWithGoods(true);
+        generic.setRemark("RECALL_EVENT_ID=" + created.getId() + ";SHIPMENT_ID=" + f.delivery() + ";");
+        var genericLine = new CreateReturnOrderRequest.ReturnOrderItemDTO();
+        genericLine.setProductTypeId(f.sku());
+        genericLine.setBatchNumber("QA-B344");
+        genericLine.setQuantity(new BigDecimal("5"));
+        generic.setItems(List.of(genericLine));
+        assertThat(conflict(() -> returns.createReturnOrder(FACTORY, generic, 7L)))
+                .isEqualTo("SALES_RETURN_SHIPMENT_EVIDENCE_REQUIRED");
+
+        var returned = recall.createReturn(FACTORY, created.getId(), shipment.getReturnShipmentId(),
+                new BigDecimal("5"), "QA-B344-RETURN", 7L);
+        tx(() -> {
+            var order = em.find(ReturnOrder.class, returned.getId());
+            assertThat(order.getTotalAmount()).isEqualByComparingTo("25");
+            assertThat(order.getTaxAmount()).isEqualByComparingTo("5");
+            assertThat(order.getItems()).singleElement().satisfies(item -> {
+                assertThat(item.getQuantity()).isEqualByComparingTo("5");
+                assertThat(item.getUnitPrice()).isEqualByComparingTo("5");
+            });
+            return null;
+        });
+        completePackagedReturnAndAssertCredit(f, returned.getId(), new BigDecimal("5"));
+    }
+
+    private void completePackagedReturnAndAssertCredit(Fixture fixture, String returnId, BigDecimal stockQuantity) {
+        String sourceOrderId = jdbc.queryForObject("SELECT sales_order_id FROM sales_delivery_records WHERE id = ?",
+                String.class, fixture.delivery());
+        var original = arAp.recordReceivableIfAbsent(FACTORY, "QA-CUSTOMER", sourceOrderId,
+                "SALES_DELIVERY", fixture.delivery(), new BigDecimal("30.00"), LocalDate.now(), 7L, "出货挂账");
+        assertThat(original).isNotNull();
+        tx(() -> {
+            var order = em.find(ReturnOrder.class, returnId);
+            order.setStatus(ReturnOrderStatus.FINANCE_APPROVED);
+            order.setApprovedBy(7L);
+            return null;
+        });
+        when(warehouseResolver.resolveFinishedGoodsId(FACTORY)).thenReturn("QA-WH-1");
+        assertThat(returns.completeReturnOrder(FACTORY, returnId).getStatus())
+                .isEqualTo(ReturnOrderStatus.COMPLETED);
+        var adjustmentId = jdbc.queryForObject("""
+                SELECT id FROM ar_ap_transactions WHERE factory_id = ? AND source_type = 'RETURN_ORDER'
+                    AND source_id = ? AND transaction_type = 'AR_ADJUSTMENT'
+                """, String.class, FACTORY, returnId);
+        var adjustment = arAp.approveAdjustment(FACTORY, adjustmentId, 8L, null);
+        assertThat(adjustment.getAmount()).isEqualByComparingTo(original.getAmount().negate());
+        assertThat(adjustment.getBalanceAfter()).isEqualByComparingTo(original.getBalanceAfter().subtract(original.getAmount()));
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM finished_goods_batches f JOIN return_order_items i ON i.id = f.return_order_item_id
+                WHERE i.return_order_id = ? AND f.factory_id = ? AND f.unit = '盒'
+                    AND f.produced_quantity = ? AND f.status = 'DEFECTIVE'
+                """, Integer.class, returnId, FACTORY, stockQuantity)).isEqualTo(1);
+    }
+
+    @Test
+    void recallUsesTheActualNativeDeductionWhenItDiffersFromPackagingIntent() {
+        var f = packagedShipment("QA-B344-ACTUAL", new BigDecimal("5"));
+        var actualStockQuantity = new BigDecimal("4.975");
+        tx(() -> {
+            em.find(FinishedGoodsBatch.class, f.first()).setShippedQuantity(actualStockQuantity);
+            var line = em.createQuery("SELECT i FROM SalesDeliveryItem i WHERE i.deliveryRecordId = :id",
+                    SalesDeliveryItem.class).setParameter("id", f.delivery()).getSingleResult();
+            var delta = new BatchLineageEdge();
+            delta.setFactoryId(FACTORY);
+            delta.setEdgeType("FINISHED_TO_SHIPMENT");
+            delta.setSourceType("FINISHED_BATCH");
+            delta.setSourceId(f.first());
+            delta.setTargetType("SHIPMENT_RECORD");
+            delta.setTargetId(f.delivery());
+            delta.setQuantityUsed(actualStockQuantity);
+            delta.setUnit("盒");
+            delta.setMeta(Map.of("shipmentCarrier", "SALES_DELIVERY_RECORD",
+                    "origin", "SALES_DELIVERY_SHIPMENT", "deliveryItemId", line.getId()));
+            em.persist(delta);
+            return null;
+        });
+        var recallView = recall.create(FACTORY, f.batchId(), "QA-B344-ACTUAL", 7L);
+        assertThat(recallView.getScopeIncomplete()).isFalse();
+        assertThat(recallView.getShipments()).hasSize(1);
+        var shipment = recallView.getShipments().getFirst();
+        assertThat(shipment.getQuantity()).isEqualByComparingTo(actualStockQuantity);
+        var returned = recall.createReturn(FACTORY, recallView.getId(), shipment.getReturnShipmentId(),
+                actualStockQuantity, "QA-B344-ACTUAL-RETURN", 7L);
+        completePackagedReturnAndAssertCredit(f, returned.getId(), actualStockQuantity);
+    }
+
+    @Test
+    void casesWithoutShipmentSnapshotCannotOpenRecall() {
+        var f = packagedShipment("QA-B344-NO-FACTOR", null);
+        assertThat(recall.preview(FACTORY, f.batchId()).getOperationBlockedReason()).isNotBlank();
+        assertThat(conflict(() -> recall.create(FACTORY, f.batchId(), "QA-B344", 7L)))
+                .isEqualTo("RECALL_SHIPMENT_EVIDENCE_REQUIRED");
+        assertThat(stockStatus(f.first())).isEqualTo("AVAILABLE");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void discountedPackagedShipmentCannotOpenRecall(boolean orderLevel) {
+        String prefix = "QA-B344-DISCOUNT-" + orderLevel;
+        var f = packagedShipment(prefix, new BigDecimal("5"));
+        tx(() -> {
+            var order = em.find(SalesOrder.class, "ORDER-" + prefix);
+            if (orderLevel) order.setDiscountAmount(BigDecimal.ONE);
+            else order.getItems().getFirst().setDiscountRate(BigDecimal.TEN);
+            return null;
+        });
+        assertPackagingBlocked(f, "带折扣", "请核对销售单和来源订单行上的折扣");
+    }
+
+    @Test
+    void secondShippedLotOnSameOrderBlocksPackagedRecall() {
+        String prefix = "QA-B344-TWO-LOTS";
+        var f = packagedShipment(prefix, new BigDecimal("5"));
+        tx(() -> {
+            var orderLine = em.find(SalesOrder.class, "ORDER-" + prefix).getItems().getFirst();
+            orderLine.setQuantity(new BigDecimal("2"));
+            var second = stock(f.second(), f.secondNumber(), FACTORY, f.sku(), "盒", "5");
+            shipmentLine(delivery("second-" + f.delivery(), orderLine, "SHIPMENT"), orderLine,
+                    second.getId(), second.getBatchNumber(), "箱", "1");
+            return null;
+        });
+        assertPackagingBlocked(f, "实际发货批次", "请核对该销售单的所有实发批次和出货单");
+    }
+
+    @Test
+    void secondLineOnTheSameShipmentBlocksPackagedRecall() {
+        var f = packagedShipment("QA-B344-TWO-LINES", new BigDecimal("5"));
+        tx(() -> {
+            var shipment = em.find(SalesDeliveryRecord.class, f.delivery());
+            var orderLine = em.find(SalesOrder.class, shipment.getSalesOrderId()).getItems().getFirst();
+            shipmentLine(shipment, orderLine, f.first(), "QA-B344-TWO-LINES", "箱", "1");
+            return null;
+        });
+        assertPackagingBlocked(f, "单出货行", "请核对该出货单，确认只有一条出货行");
+    }
+
+    @Test
+    void partialPackagedReturnIsBlockedBeforeAnyReturnIsSaved() {
+        var f = packagedShipment("QA-B344-PARTIAL", new BigDecimal("5"));
+        var view = recall.create(FACTORY, f.batchId(), "QA-B344-PARTIAL", 7L);
+        var shipment = view.getShipments().getFirst();
+        assertPartialReturnBlocked(view.getId(), shipment.getReturnShipmentId(), "zh-CN", "整笔退货",
+                "请按该出货单的全部实发库存数量登记一次退货");
+        assertPartialReturnBlocked(view.getId(), shipment.getReturnShipmentId(), "en-US", "returned in full",
+                "Create one return for the entire quantity shipped in the stock unit");
+        assertPartialReturnBlocked(view.getId(), shipment.getReturnShipmentId(), "it-IT", "reso integrale",
+                "Registra un solo reso per l’intera quantità spedita nell’unità di magazzino");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM return_orders WHERE factory_id = ? AND source_order_id = ?",
+                Integer.class, FACTORY, "ORDER-QA-B344-PARTIAL")).isZero();
+    }
+
+    private void assertPartialReturnBlocked(Long eventId, String shipmentId, String locale, String message, String hint) {
+        try (var ignored = RequestLocaleContext.bind(locale)) {
+            var error = assertThrows(BusinessException.class, () -> recall.createReturn(FACTORY, eventId,
+                    shipmentId, BigDecimal.ONE, "attempt to split", 7L));
+            assertThat(error.getCode()).isEqualTo(409);
+            assertThat(error.getMessage()).contains(message);
+            assertThat(error.getActionHint()).isEqualTo(hint);
+        }
+    }
+
+    @Test
+    void legacyPackagedDeliveryWithoutAllocationCannotOpenRecall() {
+        var f = packagedShipment("QA-B344-LEGACY", new BigDecimal("5"));
+        tx(() -> {
+            var line = em.find(SalesDeliveryRecord.class, f.delivery()).getItems().getFirst();
+            line.setFinishedGoodsBatchId(f.first());
+            em.createQuery("DELETE FROM SalesDeliveryItemBatchAllocation a WHERE a.deliveryItemId = :line")
+                    .setParameter("line", line.getId().toString()).executeUpdate();
+            return null;
+        });
+        assertPackagingBlocked(f, "缺少可核验的实际发货批次分配", "请补齐出货行与成品批次的分配记录后重试");
+    }
+
+    private void assertPackagingBlocked(Fixture f, String message, String hint) {
+        try (var ignored = RequestLocaleContext.bind("zh-CN")) {
+            var error = assertThrows(BusinessException.class, () -> recall.create(FACTORY, f.batchId(), "B344", 7L));
+            assertThat(error.getCode()).isEqualTo(409);
+            assertThat(error.getErrorCode()).isEqualTo("RECALL_PACKAGED_SHIPMENT_UNSUPPORTED");
+            assertThat(error.getMessage()).contains(message);
+            assertThat(error.getActionHint()).isEqualTo(hint);
+            assertThat(recall.preview(FACTORY, f.batchId()).getOperationBlockedReason()).isEqualTo(error.getMessage());
+            assertThat(stockStatus(f.first())).isEqualTo("AVAILABLE");
+        }
+    }
+
+    private Fixture packagedShipment(String prefix, BigDecimal factor) {
+        return tx(() -> {
+            var f = fixture(prefix);
+            var batch = production(prefix, f.sku(), "盒");
+            stock(f.first(), prefix, FACTORY, f.sku(), "盒", "5");
+            edge(batch, f.first());
+            var sale = orderLine(prefix, f.sku(), "箱");
+            sale.setQuantity(BigDecimal.ONE);
+            var sourceOrder = em.find(SalesOrder.class, sale.getSalesOrderId());
+            sourceOrder.setStatus(SalesOrderStatus.COMPLETED);
+            if (em.find(Customer.class, "QA-CUSTOMER") == null) {
+                var customer = new Customer();
+                customer.setId("QA-CUSTOMER");
+                customer.setFactoryId(FACTORY);
+                customer.setName("QA-CUSTOMER");
+                customer.setCreatedBy(7L);
+                customer.setCode("QA-CUSTOMER");
+                customer.setCustomerCode("QA-CUSTOMER");
+                em.persist(customer);
+            }
+            sale.setUnitPrice(new BigDecimal("25"));
+            sale.setQuotedGrossUnitPrice(new BigDecimal("30"));
+            var line = em.find(SalesDeliveryItem.class, shipmentLine(delivery(f.delivery(), sale, "SHIPMENT"),
+                    sale, f.first(), prefix, "箱", "1"));
+            line.setUnitPrice(new BigDecimal("90")); // Quoted gross on the order remains the AR basis.
+            line.setPackagingUnit("箱");
+            line.setPackagingBaseUnit("盒");
+            line.setPackagingFactor(factor);
+            return f.withBatch(batch.getId());
+        });
     }
 
     @Test
