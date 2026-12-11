@@ -176,6 +176,9 @@ echo "PASS: SmartBI Python migration target CLI is validated and forwarded"
     [[ "$result" == 8 ]] || fail 'Food KB failure did not fail the migration phase'
 
     commands=()
+    # Reset the injected failure: this case must fail on its own assertion
+    # (with its FAIL message), not on a leftover exit code from the case above.
+    FOOD_KB_EXIT=0
     MIGRATION_TARGET=V20261028_04
     sync_migration_release_bundle
     run_release_migrations
