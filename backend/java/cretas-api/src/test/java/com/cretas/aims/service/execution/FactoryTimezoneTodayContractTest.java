@@ -137,32 +137,38 @@ class FactoryTimezoneTodayContractTest {
                 new String[]{"Asia/Shanghai", "2027-01-01", "2027-01-31"})) {
             var h = harnessIn(sample[0]);
             ToolExecutor tool = readTool("order_list", schemaWith(null, "startDate", "endDate"));
-            post(h, tool, "ORDER_LIST", "本月销售订单");
+            post(h, tool, "ORDER_LIST", "查询本月期间的订单");
             JsonNode args = executedArguments(tool);
             assertThat(args.path("startDate").asText()).as(sample[0] + " " + args).isEqualTo(sample[1]);
             assertThat(args.path("endDate").asText()).as(sample[0] + " " + args).isEqualTo(sample[2]);
         }
     }
 
-    /** 条件文字「今天」由日期参数带走 = 参数日期等于工厂当地的今天; 用服务器时间解析则对不上而被拒。 */
+    /**
+     * 条件文字「今天」由日期参数带走 = 参数日期等于工厂当地的今天。两地都测: 服务器 / UTC 日期 (12-31) 只等于洛杉矶,
+     * 上海 (2027-01-01) 只有按工厂时区解析才带得走, 否则被当作不支持的条件拒绝。
+     */
     @Test
     void conditionTimeIsParsedOnTheFactoryTodayWhenCheckingCarriedDates() throws Exception {
-        var h = harnessIn("America/Los_Angeles");
-        var mapper = new ObjectMapper().findAndRegisterModules();
-        var service = mock(com.cretas.aims.service.production.ProductionProgressDashboardService.class);
-        var tool = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
-        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
-        ReflectionTestUtils.setField(tool, "dashboardService", service);
-        when(service.getDashboard(anyString(), any())).thenReturn(Map.of("date", "2026-12-31", "summary", Map.of()));
-        var completion = mock(ChatCompletionResponse.class);
-        when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
-        when(h.llm.hasToolCalls(completion)).thenReturn(true);
-        when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters",
-                mapper.writeValueAsString(Map.of("date", "2026-12-31", "unsupportedConditions", List.of("今天")))));
+        for (var sample : List.of(new String[]{"America/Los_Angeles", "2026-12-31"},
+                new String[]{"Asia/Shanghai", "2027-01-01"})) {
+            var h = harnessIn(sample[0]);
+            var mapper = new ObjectMapper().findAndRegisterModules();
+            var service = mock(com.cretas.aims.service.production.ProductionProgressDashboardService.class);
+            var tool = new com.cretas.aims.ai.tool.impl.production.ProductionProgressDashboardTool();
+            ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+            ReflectionTestUtils.setField(tool, "dashboardService", service);
+            when(service.getDashboard(anyString(), any())).thenReturn(Map.of("date", sample[1], "summary", Map.of()));
+            var completion = mock(ChatCompletionResponse.class);
+            when(h.llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(completion);
+            when(h.llm.hasToolCalls(completion)).thenReturn(true);
+            when(h.llm.getFirstToolCall(completion)).thenReturn(ToolCall.of("1", "extract_parameters",
+                    mapper.writeValueAsString(Map.of("date", sample[1], "unsupportedConditions", List.of("今天")))));
 
-        String outcome = post(h, tool, "PRODUCTION_PROGRESS_DASHBOARD", "今天的生产进度");
+            String outcome = post(h, tool, "PRODUCTION_PROGRESS_DASHBOARD", "今天的生产进度");
 
-        assertThat(outcome).isEqualTo("SUCCESS");
-        verify(service).getDashboard(anyString(), eq(java.time.LocalDate.of(2026, 12, 31)));
+            assertThat(outcome).as(sample[0]).isEqualTo("SUCCESS");
+            verify(service).getDashboard(anyString(), eq(java.time.LocalDate.parse(sample[1])));
+        }
     }
 }
