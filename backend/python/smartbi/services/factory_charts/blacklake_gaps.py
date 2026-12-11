@@ -68,8 +68,12 @@ def notice(start, end, collected, counts, now, tr):
     if not parts:
         return ''
     return tr(' 数据缺口：', ' Data gaps: ', ' Dati mancanti: ') + '; '.join(parts) + tr(
-        '。源头缺少数据时不能视为产量为 0。', '. Missing source data is not zero production.',
-        '. I dati mancanti non indicano produzione zero.')
+        '。', '. ', '. ') + missing_is_not_zero(tr)
+
+
+def missing_is_not_zero(tr):
+    return tr('源头缺少数据时不能视为产量为 0。', 'Missing source data is not zero production.',
+              'I dati mancanti non indicano produzione zero.')
 
 
 async def coverage_notice(factory_id, start, end, tr):

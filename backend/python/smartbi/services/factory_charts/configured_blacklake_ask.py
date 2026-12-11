@@ -233,6 +233,16 @@ def _resolved_period(scope, window, periods, tr):
     return scope, period, start, end
 
 
+def _relative_window(question, scope, today):
+    # A complete single relative period can supersede the all-history scope.
+    remainder = native_period.strip(question)
+    if (native_period.calendar_spans(remainder) or blacklake_ask.has_written_date(remainder)
+            or _unconsumed_period(question, bounded=True)):
+        return None
+    resolved, error = native_period.resolve(question, native_period.clear(scope), today=today)
+    return resolved if not error and native_period.window_of(resolved) else None
+
+
 def _period(
     request, scope: dict, pending_period: str | None, question: str, tr, *,
     production: bool = False, today: date | None = None,
@@ -675,11 +685,12 @@ async def answer(
             metric == "report" and explicit_period and scope["period_type"] != "all"
             and not (pending_period or source_pending or _has_period_reference(period_question))
         )
+        today = snapshots.business_today()
         selected_ids, period_mode = [], {}
         if not use_chart_report:
             selected_ids, period_mode = await conversation.plan(
                 period_question, _PERIOD_CATALOG, history, factory_id=factory_id, allow_cache=False,
-                period_context={"today": snapshots.business_today().isoformat(), "referenceYear": scope["year"],
+                period_context={"today": today.isoformat(), "referenceYear": scope["year"],
                                 "currentPeriod": current_window,
                                 "currentChart": {key: scope[key] for key in ("year", "period_type", "start_month", "end_month")}},
             )
@@ -691,12 +702,18 @@ async def answer(
         if decided and period_mode["periods"] in ([], None) and blacklake_ask.CHINESE_EXACT_DAY.search(period_question):
             # An empty or unresolved plan cannot widen a written date to the chart's whole period.
             decided = False
-        if decided and period_mode["periods"] is None:
+        relative_scope = None
+        if decided and scope["period_type"] == "all" and _COMPARE_ID not in selected_ids:
+            relative_scope = _relative_window(period_question, scope, today)
+        if decided and period_mode["periods"] is None and relative_scope is None:
             return ask_for_period(scope)
         try:
-            periods = _validated_periods(period_mode["periods"]) if decided else []
+            periods = _validated_periods(period_mode["periods"]) if decided and relative_scope is None else []
         except ValueError:
             return ask_for_period(scope, invalid=True)
+        if relative_scope is not None:
+            scope = relative_scope
+            current_window = scope[native_period.WINDOW_KEY]
         if len(periods) > 1:
             if _COMPARE_ID not in selected_ids or metric in {"cost", "orders", "yield", "joint"}:
                 text = tr("当前跨期间比较仅支持成品入库良品产量。其他指标请选择一个日期范围。",
@@ -760,7 +777,7 @@ async def answer(
                            subject_pending=require_subject)
         try:
             if decided:
-                if pending_period and not periods and not explicit_period:
+                if pending_period and not periods and not explicit_period and relative_scope is None:
                     return ask_for_period(scope)
                 scope, period, start, end = _resolved_period(scope, current_window, periods, tr)
             else:
@@ -920,6 +937,10 @@ async def answer(
             missing = unanswered or blacklake_ask.no_data_answer(
                 blacklake_ask.period_name(period, locale, exact_dates=True), locale)
         coverage = await blacklake_gaps.coverage_notice(factory_id, start, end, tr) if start and end else ''
+        if not result and not rows and metric in {"production", "report"}:
+            warning = blacklake_gaps.missing_is_not_zero(tr)
+            if warning not in coverage:
+                missing += " " + warning
         return respond(scope, period, prefix + (result or missing) + _provenance(collected, stale, tr) + coverage,
                        "answered" if result else "unavailable", products, label, charts=charts, catalog_charts=catalog)
     except ValueError as exc:
