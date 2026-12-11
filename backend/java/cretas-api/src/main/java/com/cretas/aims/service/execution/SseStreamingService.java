@@ -3087,18 +3087,30 @@ public class SseStreamingService {
                 .build();
     }
 
+    static final String KB_NO_BASIS_MESSAGE =
+            "知识库中没有找到这个问题的确切依据，无法确认。请核对名称或编号后重新提问，或查阅官方原文。";
+
     private void streamClarification(
             SseEmitter emitter, IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
             String mode, String userInput, boolean trustedFactoryActor, boolean kbCannotConfirm, long startTime)
             throws IOException {
+        if (kbClarificationNoticeEnabled && kbCannotConfirm) {
+            // B643: 走到这里的前提是决策模型自己判了「以上都不是」(NONE 居首) 且知识库检索到相关条目
+            // 但给不出依据。排在 NONE 后面的业务候选按模型自己的结论就不是用户要的, 不再附上, 只说明
+            // 没有依据。kbOutcome 是结构化终态, Web 据此不再续接上传分析。
+            streamTerminalResponse(emitter, IntentExecuteResponse.builder()
+                    .intentRecognized(false)
+                    .status("NEED_CLARIFICATION")
+                    .message(KB_NO_BASIS_MESSAGE)
+                    .formattedText(KB_NO_BASIS_MESSAGE)
+                    .kbOutcome("cannot_confirm")
+                    .confidence(matchResult.getConfidence())
+                    .executedAt(LocalDateTime.now())
+                    .build(), startTime);
+            return;
+        }
         IntentExecuteResponse clarification = buildClarificationResponseForStream(
                 matchResult, factoryId, userId, userRole, mode);
-        if (kbClarificationNoticeEnabled && kbCannotConfirm) {
-            String message = "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：\n" + clarification.getMessage();
-            clarification.setMessage(message);
-            clarification.setFormattedText(message);
-            clarification.setKbOutcome("cannot_confirm");
-        }
         if (trustedFactoryActor) {
             clarification = ClarificationCandidateService.attachChoiceSession(
                     conversationService, clarification, factoryId, userId, userInput);

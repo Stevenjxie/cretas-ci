@@ -228,6 +228,9 @@ _DIRECTIONS = {"up": ("上升 {v}", "up {v}", "in aumento di {v}"),
                "flat": ("持平", "unchanged", "invariato")}
 
 
+_MAX_LISTED_TIES = 3
+
+
 def format_fact_number(value: Decimal, precision: int, locale: str) -> str:
     with localcontext() as context:
         context.prec = max(28, abs(value.adjusted()) + precision + 3)
@@ -251,6 +254,14 @@ def render_fact(fact: ChartFact, locale: str, *, prefix: bool = True) -> str:
             else "%" if display_unit == "%" else f" {display_unit}")
     names = fact.entities or fact.periods
     a = ("、" if lang == 0 else ", ").join(names) if fact.relation in {"tie", "below_average"} else names[0]
+    if fact.relation == "tie" and len(names) > _MAX_LISTED_TIES:
+        # B289: 并列太多时 (实测 18 天) 整串列出读不下去: 只点前 3 个, 其余给总数。
+        total = len(names)
+        is_date = all(re.fullmatch(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}", name) for name in names)
+        head = ("、" if lang == 0 else ", ").join(names[:_MAX_LISTED_TIES])
+        a = (f"{head}等 {total} {'天' if is_date else '个'}",
+             f"{head} and others ({total} {'days' if is_date else 'items'} in total)",
+             f"{head} e altri ({total} {'giorni' if is_date else 'elementi'} in totale)")[lang]
     b = names[1] if len(names) > 1 else ""
     relation = fact.relation.removesuffix("_difference").removesuffix("_percent")
     direction = _DIRECTIONS.get(fact.direction, ("", "", ""))[lang].format(v=number + unit)

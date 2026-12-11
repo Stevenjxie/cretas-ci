@@ -88,6 +88,48 @@
     "emptySlot": "空缺"
   },
   "planList": {
+    "listUi": {
+      "plan": "计划",
+      "create": "新建",
+      "shown": "已显示 {{total}} 条",
+      "total": "共 {{total}} 条",
+      "customer": "客户: {{name}}",
+      "createdBy": "创建人: {{name}}",
+      "draftCleanup": "草稿将在24小时后自动清理",
+      "batchCount": "{{total}} 批次",
+      "fromExcel": "Excel导入",
+      "fromAI": "AI创建",
+      "retryMore": "没读到后面的计划：{{error}}，点这里重试",
+      "loadMore": "加载更多（每次 {{size}} 条）",
+      "empty": "暂无计划",
+      "createFirst": "创建第一个计划",
+      "coverageOpen": "已加载 {{loaded}} 条计划，后面还有，汇总只算已加载的",
+      "coverage": "已加载 {{loaded}} / 共 {{total}} 条计划，汇总只算已加载的",
+      "loading": "加载中…",
+      "loadRemaining": "加载剩余",
+      "loadRemainingCount": "加载剩余 {{remaining}} 条",
+      "detailTitle": "生产计划 {{number}}",
+      "status": {
+        "all": "全部",
+        "planned": "待执行",
+        "inProgress": "进行中",
+        "completed": "已完成",
+        "cancelled": "已取消",
+        "draft": "草稿",
+        "confirmed": "已确认",
+        "unknown": "未知"
+      },
+      "tools": {
+        "title": "排产工具",
+        "timeline": "排程时间轴",
+        "timelineDescription": "看哪几个计划挤在同一天、谁跟谁撞了",
+        "urgentDescription": "临时插一单，先看它会挤掉谁",
+        "merge": "合并同类批次",
+        "mergeDescription": "同一产品的几个计划并成一批做",
+        "resources": "产线与设备",
+        "resourcesDescription": "现在哪条线空着、哪台设备停着"
+      }
+    },
     "title": "生产计划",
     "create": "+ 新建",
     "filters": {

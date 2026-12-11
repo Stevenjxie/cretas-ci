@@ -35,7 +35,7 @@ it('renders the default rejection note in Italian and emits the original Chinese
     props: { factoryId: 'F-1', detail: { ...detail, photos: [
       { ...detail.photos[0]!, imageUrl: 'https://example.invalid/photo-1?signed=yes' },
     ] }, canReview: true, submitting: false, retrying: false },
-    global: { stubs: { ElInput: { props: ['modelValue'], template: '<input :value="modelValue" />' } } },
+    global: { stubs: { CompatInput: { props: ['modelValue'], template: '<input :value="modelValue" />' } } },
   });
   expect(page.findAll('[aria-label]').map((node) => node.attributes('aria-label')))
     .toContain('Foto 1, In attesa di conferma');

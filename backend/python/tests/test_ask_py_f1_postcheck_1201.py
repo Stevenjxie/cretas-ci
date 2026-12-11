@@ -461,6 +461,28 @@ def test_numeric_measure_column_is_never_a_category():
     assert _named_categorical_values("产量 2.0 是多少", frame, meta) == {}
 
 
+@pytest.mark.parametrize("category", ["Media", "平均"])
+async def test_repeated_dated_average_label_is_a_real_category(category):
+    frame = pd.DataFrame([
+        {"日期": "2026-10-01", "渠道": "门店", "产量": 10.0},
+        {"日期": "2026-10-02", "渠道": category, "产量": 20.0},
+        {"日期": "2026-10-03", "渠道": category, "产量": 30.0},
+        {"日期": "2026-10-04", "渠道": "门店", "产量": 40.0},
+    ])
+    meta = _dim_meta(frame)
+    question = f"渠道为 {category} 的产量是多少"
+    refused, _ = await _ask(question, TOTAL_PRODUCTION, frame, meta)
+    assert refused.kind == "refuse" and category in refused.text and refused.result is None
+
+    plan = {**TOTAL_PRODUCTION, "filters": [{"col": "渠道", "op": "==", "value": category}]}
+    matched, _ = await _ask(question, plan, frame, meta)
+    assert matched.kind == "computed" and matched.result.rows == [[50.0]]
+
+    footer = frame.iloc[[0, 1, 3]].copy()
+    footer.loc[1, "日期"] = None
+    assert _named_categorical_values(question, footer, meta) == {}
+
+
 async def test_p1_5_swap_shape_refuses_by_name():
     # test_weimei_retest_r4b p1_5, third call as originally written: the question names 计划外生产, row 0 of the new
     # upload holds it, and the plan filters Outside. That is a silent value swap, so it is refused by name.

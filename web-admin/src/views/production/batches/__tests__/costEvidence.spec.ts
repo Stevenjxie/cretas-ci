@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils';
 import { reactive } from 'vue';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 const state = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn() }));
 const auth = reactive({ factoryId: 'NEW-FACTORY', user: { id: 2 }, currentRole: 'factory_super_admin' });
 const route = reactive({ params: { id: '17' }, query: {} });
@@ -39,10 +40,10 @@ beforeEach(() => {
 });
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); });
 async function openPage() {
-  const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: { AttachmentList: true, AttachmentUploadButton: true, SupplementalCostsDialog: true, RouterLink: RouterLinkStub } } });
+  const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs, AttachmentList: true, AttachmentUploadButton: true, SupplementalCostsDialog: true, RouterLink: RouterLinkStub } } });
   wrappers.push(wrapper); await flushPromises(); return wrapper;
 }
-function card(wrapper: VueWrapper) { return wrapper.findAll('.el-card').find(c => c.text().includes('成本明细'))!; }
+function card(wrapper: VueWrapper) { return wrapper.findAll('[data-testid="batch-cost-evidence"]').find(c => c.text().includes('成本明细'))!; }
 
 it('identifies an archived batch and skips the live cost and reversal controls', async () => {
   access.canWrite = true;

@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { CompatButton, CompatCollapse, CompatCollapseItem, CompatDatePicker, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * ECN 工程变更通知 — Sprint 6 W4-C paginated list + impact report.
  *
@@ -22,7 +28,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { Plus, Search, Check, Close, View, DataAnalysis } from '@element-plus/icons-vue';
 import {
   ecnApi,
@@ -102,17 +108,17 @@ const createLoading = ref(false);
 
 async function loadDetail() {
   if (!factoryId.value || !queryEcnId.value) {
-    ElMessage.warning('请输入 ECN ID');
+    ElMessage.warning(t('production.bom_ecnlist.message_912a8ba1f898'));
     return;
   }
   loading.value = true;
   try {
     const r = await ecnApi.getById(factoryId.value, queryEcnId.value);
     ecnDetail.value = r.success ? (r.data as EngineeringChangeNotice) : null;
-    if (!r.success) ElMessage.error(r.message || '未找到 ECN');
+    if (!r.success) ElMessage.error(r.message || t('production.bom_ecnlist.message_99c526fdbef6'));
   } catch (e) {
     const err = e as { actionHint?: string } | undefined;
-    if (!err?.actionHint) ElMessage.error('加载失败');
+    if (!err?.actionHint) ElMessage.error(t('production.bom_ecnlist.message_d1d044826a45'));
   } finally {
     loading.value = false;
   }
@@ -120,7 +126,7 @@ async function loadDetail() {
 
 function openCreate() {
   if (!canWrite.value) {
-    ElMessage.warning('权限不足: 需要 production/rd/finance 写权限');
+    ElMessage.warning(t('production.bom_ecnlist.message_580f50847a2a'));
     return;
   }
   createForm.value = {
@@ -135,12 +141,12 @@ function openCreate() {
 
 async function submitCreate() {
   if (!factoryId.value || !userId.value) {
-    ElMessage.warning('未登录');
+    ElMessage.warning(t('production.bom_ecnlist.message_c1f658373079'));
     return;
   }
   const f = createForm.value;
   if (!f.bomRecipeId || !f.title || !f.reason) {
-    ElMessage.warning('BOM Recipe / 标题 / 原因 必填');
+    ElMessage.warning(t('production.bom_ecnlist.message_64f15e5c9d97'));
     return;
   }
   createLoading.value = true;
@@ -161,7 +167,7 @@ async function submitCreate() {
     }
   } catch (e) {
     const err = e as { actionHint?: string } | undefined;
-    if (!err?.actionHint) ElMessage.error('创建失败');
+    if (!err?.actionHint) ElMessage.error(t('production.bom_ecnlist.message_7e6a71efbf63'));
   } finally {
     createLoading.value = false;
   }
@@ -171,18 +177,18 @@ async function submitForApproval() {
   if (!ecnDetail.value || !factoryId.value) return;
   await ElMessageBox.confirm(
     `提交 ECN ${ecnDetail.value.ecnNumber} 进入审批流?`,
-    '确认提交',
-    { confirmButtonText: '提交', cancelButtonText: '取消', type: 'info' },
+    t('production.bom_ecnlist.message_9ebe36f8cf23'),
+    { confirmButtonText: t('production.bom_ecnlist.confirmbuttontext_08a85f4ab4ba'), cancelButtonText: t('production.bom_ecnlist.cancelbuttontext_2cd0f3be8738'), type: 'info' },
   );
   try {
     const r = await ecnApi.submitForApproval(factoryId.value, ecnDetail.value.id);
     if (r.success) {
-      ElMessage.success('已提交审批');
+      ElMessage.success(t('production.bom_ecnlist.message_ff5df69ea554'));
       loadDetail();
     }
   } catch (e) {
     const err = e as { actionHint?: string } | undefined;
-    if (!err?.actionHint) ElMessage.error('提交失败');
+    if (!err?.actionHint) ElMessage.error(t('production.bom_ecnlist.message_1440c7e23865'));
   }
 }
 
@@ -190,18 +196,18 @@ async function approve() {
   if (!ecnDetail.value || !factoryId.value || !userId.value) return;
   await ElMessageBox.confirm(
     `审批通过 ECN ${ecnDetail.value.ecnNumber}? 将 cascade approve 关联的 BomVersion DRAFT.`,
-    '确认审批通过',
-    { confirmButtonText: '通过', cancelButtonText: '取消', type: 'success' },
+    t('production.bom_ecnlist.message_417c2afc004e'),
+    { confirmButtonText: t('production.bom_ecnlist.confirmbuttontext_1e9f2561b7cf'), cancelButtonText: t('production.bom_ecnlist.cancelbuttontext_2cd0f3be8738'), type: 'success' },
   );
   try {
     const r = await ecnApi.approve(factoryId.value, ecnDetail.value.id, userId.value);
     if (r.success) {
-      ElMessage.success('已审批通过');
+      ElMessage.success(t('production.bom_ecnlist.message_3dd87acd30b5'));
       loadDetail();
     }
   } catch (e) {
     const err = e as { actionHint?: string } | undefined;
-    if (!err?.actionHint) ElMessage.error('审批失败');
+    if (!err?.actionHint) ElMessage.error(t('production.bom_ecnlist.message_b3aff95e48b0'));
   }
 }
 
@@ -209,10 +215,10 @@ async function reject() {
   if (!ecnDetail.value || !factoryId.value || !userId.value) return;
   const reason = await ElMessageBox.prompt(
     `拒绝 ECN ${ecnDetail.value.ecnNumber}, 请输入原因:`,
-    '拒绝',
+    t('production.bom_ecnlist.message_136de7a8c46f'),
     {
-      confirmButtonText: '拒绝',
-      cancelButtonText: '取消',
+      confirmButtonText: t('production.bom_ecnlist.confirmbuttontext_136de7a8c46f'),
+      cancelButtonText: t('production.bom_ecnlist.cancelbuttontext_2cd0f3be8738'),
       inputValidator: (v: string): boolean | string => (v && v.trim().length > 0) || '原因不能为空',
     },
   ).catch((): null => null);
@@ -225,12 +231,12 @@ async function reject() {
       reason.value,
     );
     if (r.success) {
-      ElMessage.success('已拒绝');
+      ElMessage.success(t('production.bom_ecnlist.message_f098218a3032'));
       loadDetail();
     }
   } catch (e) {
     const err = e as { actionHint?: string } | undefined;
-    if (!err?.actionHint) ElMessage.error('操作失败');
+    if (!err?.actionHint) ElMessage.error(t('production.bom_ecnlist.message_0c3b4cf7aa25'));
   }
 }
 
@@ -243,7 +249,7 @@ function formatDate(d?: string | null): string {
 
 async function loadList() {
   if (!factoryId.value) {
-    ElMessage.warning('未识别 factoryId, 请重新登录');
+    ElMessage.warning(t('production.bom_ecnlist.message_73cf5a52db01'));
     return;
   }
   listLoading.value = true;
@@ -264,7 +270,7 @@ async function loadList() {
     }
   } catch (e) {
     const err = e as { actionHint?: string } | undefined;
-    if (!err?.actionHint) ElMessage.error('加载 ECN 列表失败');
+    if (!err?.actionHint) ElMessage.error(t('production.bom_ecnlist.message_1ce8686d6b97'));
   } finally {
     listLoading.value = false;
   }
@@ -309,7 +315,7 @@ async function openImpactReport(ecn: EngineeringChangeNotice) {
     }
   } catch (e) {
     const err = e as { actionHint?: string } | undefined;
-    if (!err?.actionHint) ElMessage.error('影响分析失败');
+    if (!err?.actionHint) ElMessage.error(t('production.bom_ecnlist.message_2681b0a25722'));
   } finally {
     impactLoading.value = false;
   }
@@ -318,11 +324,11 @@ async function openImpactReport(ecn: EngineeringChangeNotice) {
 /** 防呆 Rule 5 — 审批流未配置 → 跳审批链配置, 不让用户卡死. */
 function gotoWorkflowConfig() {
   ElMessageBox.confirm(
-    'ECN 审批工作流未配置, 是否前去审批链配置?',
-    '审批流未配置',
+    t('production.bom_ecnlist.message_34e57e5fb3a7'),
+    t('production.bom_ecnlist.message_3e4ddb3a4a6b'),
     {
-      confirmButtonText: '去配置',
-      cancelButtonText: '取消',
+      confirmButtonText: t('production.bom_ecnlist.confirmbuttontext_c4791f28d54f'),
+      cancelButtonText: t('production.bom_ecnlist.cancelbuttontext_2cd0f3be8738'),
       type: 'warning',
     },
   )
@@ -351,105 +357,105 @@ onMounted(() => {
 
 <template>
   <div class="ecn-list">
-    <el-card>
+    <UCard>
       <template #header>
         <div class="header">
-          <span>工程变更通知 (ECN)</span>
+          <span>{{ t('production.bom_ecnlist.text_df63da9206dd') }}</span>
           
         </div>
       </template>
 
       <!-- 分页 list 过滤栏 -->
-      <el-form inline @submit.prevent="loadList">
-        <el-form-item label="状态">
-          <el-select v-model="filterStatus" placeholder="全部" clearable style="width: 140px">
-            <el-option
+      <CompatForm inline @submit.prevent="loadList">
+        <CompatFormItem :label="t('production.bom_ecnlist.label_6320b4a8722a')">
+          <CompatSelect v-model="filterStatus" :placeholder="t('production.bom_ecnlist.placeholder_5c55a67935af')" clearable style="width: 140px">
+            <CompatOption
               v-for="(label, val) in ECN_STATUS_LABEL"
               :key="val"
               :label="label"
               :value="val"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="原因">
-          <el-select v-model="filterReason" placeholder="全部" clearable style="width: 140px">
-            <el-option
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="t('production.bom_ecnlist.label_f029d9cb4a76')">
+          <CompatSelect v-model="filterReason" :placeholder="t('production.bom_ecnlist.placeholder_5c55a67935af')" clearable style="width: 140px">
+            <CompatOption
               v-for="(label, val) in ECN_REASON_LABEL"
               :key="val"
               :label="label"
               :value="val"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="BOM Recipe">
-          <el-input
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem label="BOM Recipe">
+          <CompatInput
             v-model="filterBomRecipeId"
-            placeholder="可选过滤"
+            :placeholder="t('production.bom_ecnlist.placeholder_2fc5eeb5208d')"
             clearable
             style="width: 220px"
           />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :icon="Search" :loading="listLoading" @click="loadList">
-            查询
-          </el-button>
-          <el-button @click="resetFilters">重置</el-button>
-          <el-button v-if="canWrite" :icon="Plus" type="success" @click="openCreate">
-            新建 ECN
-          </el-button>
-        </el-form-item>
-      </el-form>
+        </CompatFormItem>
+        <CompatFormItem>
+          <CompatButton type="primary" :icon="Search" :loading="listLoading" @click="loadList">
+            {{ t('production.bom_ecnlist.action_bcd6771e08ec') }}
+          </CompatButton>
+          <UButton color="neutral" variant="outline" @click="resetFilters">{{ t('production.bom_ecnlist.action_cb5d682bac3d') }}</UButton>
+          <CompatButton v-if="canWrite" :icon="Plus" type="success" @click="openCreate">
+            {{ t('production.bom_ecnlist.action_5f362fc7f9e9') }}
+          </CompatButton>
+        </CompatFormItem>
+      </CompatForm>
 
       <!-- 分页 list table -->
-      <el-table v-loading="listLoading" :data="listData" stripe @row-click="viewDetailFromList">
-        <el-table-column prop="ecnNumber" label="ECN 编号" width="180" />
-        <el-table-column prop="bomRecipeId" label="BOM Recipe" min-width="180" show-overflow-tooltip />
-        <el-table-column label="原因" width="120">
+      <CompatTable v-loading="listLoading" :data="listData" stripe @row-click="viewDetailFromList">
+        <CompatTableColumn prop="ecnNumber" :label="t('production.bom_ecnlist.label_fb5868e0b29d')" width="180" />
+        <CompatTableColumn prop="bomRecipeId" label="BOM Recipe" min-width="180" show-overflow-tooltip />
+        <CompatTableColumn :label="t('production.bom_ecnlist.label_f029d9cb4a76')" width="120">
           <template #default="{ row }">
-            <el-tag :type="reasonTag[row.reason as EcnReason]" size="small">
+            <CompatTag :type="reasonTag[row.reason as EcnReason]" size="small">
               {{ ECN_REASON_LABEL[row.reason as EcnReason] }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.bom_ecnlist.label_6320b4a8722a')" width="100">
           <template #default="{ row }">
-            <el-tag :type="statusTag[row.status as EcnStatus]" size="small">
+            <CompatTag :type="statusTag[row.status as EcnStatus]" size="small">
               {{ ECN_STATUS_LABEL[row.status as EcnStatus] }}
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column prop="fromVersion" label="From" width="70" />
-        <el-table-column prop="toVersion" label="To" width="70" />
-        <el-table-column label="计划生效" width="120">
+        </CompatTableColumn>
+        <CompatTableColumn prop="fromVersion" label="From" width="70" />
+        <CompatTableColumn prop="toVersion" label="To" width="70" />
+        <CompatTableColumn :label="t('production.bom_ecnlist.label_b5bcd2c7c552')" width="120">
           <template #default="{ row }">{{ formatDate(row.effectiveDate) }}</template>
-        </el-table-column>
-        <el-table-column label="创建时间" width="160">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.bom_ecnlist.label_07ec86e0f1d4')" width="160">
           <template #default="{ row }">{{ formatDate(row.createdAt) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.bom_ecnlist.label_ed31fbb483ee')" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" link :icon="View" type="primary" @click.stop="viewDetailFromList(row)">
-              详情
-            </el-button>
-            <el-button
+            <CompatButton size="small" link :icon="View" type="primary" @click.stop="viewDetailFromList(row)">
+              {{ t('production.bom_ecnlist.action_979a332955c8') }}
+            </CompatButton>
+            <CompatButton
               size="small"
               link
               :icon="DataAnalysis"
               type="warning"
               @click.stop="openImpactReport(row)"
             >
-              影响报告
-            </el-button>
+              {{ t('production.bom_ecnlist.action_5bec115cae93') }}
+            </CompatButton>
           </template>
-        </el-table-column>
+        </CompatTableColumn>
         <template #empty>
-          <el-empty description="暂无 ECN 数据">
-            <el-button v-if="canWrite" type="primary" @click="openCreate">新建第一个 ECN</el-button>
-          </el-empty>
+          <UEmpty :description="t('production.bom_ecnlist.description_0641f7e71ef8')">
+            <UButton v-if="canWrite" color="primary" @click="openCreate">{{ t('production.bom_ecnlist.action_58ae3dcbd7c6') }}</UButton>
+          </UEmpty>
         </template>
-      </el-table>
+      </CompatTable>
 
-      <el-pagination
+      <CompatPagination
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
         :total="totalElements"
@@ -459,189 +465,189 @@ onMounted(() => {
         @size-change="onSizeChange"
         style="margin-top: 12px; justify-content: flex-end; display: flex"
       />
-    </el-card>
+    </UCard>
 
     <!-- 单条详情查询区 (兼容旧用法) -->
-    <el-card style="margin-top: 12px">
+    <UCard style="margin-top: 12px">
       <template #header>
-        <span>按 ECN ID 查询单条详情</span>
+        <span>{{ t('production.bom_ecnlist.text_2a164eb98c81') }}</span>
       </template>
-      <el-form inline @submit.prevent="loadDetail">
-        <el-form-item label="ECN ID">
-          <el-input v-model="queryEcnId" placeholder="UUID" clearable style="width: 320px" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :icon="Search" :loading="loading" @click="loadDetail">
-            查询
-          </el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+      <CompatForm inline @submit.prevent="loadDetail">
+        <CompatFormItem label="ECN ID">
+          <CompatInput v-model="queryEcnId" placeholder="UUID" clearable style="width: 320px" />
+        </CompatFormItem>
+        <CompatFormItem>
+          <CompatButton type="primary" :icon="Search" :loading="loading" @click="loadDetail">
+            {{ t('production.bom_ecnlist.action_bcd6771e08ec') }}
+          </CompatButton>
+        </CompatFormItem>
+      </CompatForm>
+    </UCard>
 
     <el-card v-if="ecnDetail" style="margin-top: 12px" v-loading="loading">
       <template #header>
         <div class="header">
           <span>{{ ecnDetail.ecnNumber }} — {{ ecnDetail.title }}</span>
-          <el-tag :type="statusTag[ecnDetail.status]" size="small">
+          <CompatTag :type="statusTag[ecnDetail.status]" size="small">
             {{ ECN_STATUS_LABEL[ecnDetail.status] }}
-          </el-tag>
-          <el-tag :type="reasonTag[ecnDetail.reason]" size="small">
+          </CompatTag>
+          <CompatTag :type="reasonTag[ecnDetail.reason]" size="small">
             {{ ECN_REASON_LABEL[ecnDetail.reason] }}
-          </el-tag>
+          </CompatTag>
         </div>
       </template>
 
-      <el-descriptions :column="2" border>
-        <el-descriptions-item label="BOM Recipe">{{ ecnDetail.bomRecipeId }}</el-descriptions-item>
-        <el-descriptions-item label="计划生效日">{{ formatDate(ecnDetail.effectiveDate) }}</el-descriptions-item>
-        <el-descriptions-item label="创建人">{{ ecnDetail.createdBy ?? '-' }}</el-descriptions-item>
-        <el-descriptions-item label="审批人">{{ ecnDetail.approvedBy ?? '-' }}</el-descriptions-item>
-        <el-descriptions-item label="审批时间">{{ formatDate(ecnDetail.approvedAt) }}</el-descriptions-item>
-        <el-descriptions-item label="创建时间">{{ formatDate(ecnDetail.createdAt) }}</el-descriptions-item>
-        <el-descriptions-item label="变更描述" :span="2">
+      <CompatDescriptions :column="2" border>
+        <CompatDescriptionsItem label="BOM Recipe">{{ ecnDetail.bomRecipeId }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_b2ddfd3860da')">{{ formatDate(ecnDetail.effectiveDate) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_bdc673c25100')">{{ ecnDetail.createdBy ?? '-' }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_13fec5c6bac2')">{{ ecnDetail.approvedBy ?? '-' }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_85e9184c863c')">{{ formatDate(ecnDetail.approvedAt) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_07ec86e0f1d4')">{{ formatDate(ecnDetail.createdAt) }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_a2ce58a57e4c')" :span="2">
           {{ ecnDetail.description || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item v-if="ecnDetail.status === 'REJECTED'" label="拒绝原因" :span="2">
+        </CompatDescriptionsItem>
+        <CompatDescriptionsItem v-if="ecnDetail.status === 'REJECTED'" :label="t('production.bom_ecnlist.label_570043ae3396')" :span="2">
           <span class="text-danger">{{ ecnDetail.rejectionReason || '-' }}</span>
-        </el-descriptions-item>
-      </el-descriptions>
+        </CompatDescriptionsItem>
+      </CompatDescriptions>
 
       <div v-if="canWrite" class="action-bar">
-        <el-button
+        <UButton
           v-if="ecnDetail.status === 'DRAFT'"
-          type="primary"
+          color="primary"
           @click="submitForApproval"
         >
-          提交审批
-        </el-button>
-        <el-button
+          {{ t('production.bom_ecnlist.action_5e8577c412e9') }}
+        </UButton>
+        <CompatButton
           v-if="ecnDetail.status === 'SUBMITTED'"
           type="success"
           :icon="Check"
           @click="approve"
         >
-          通过 (cascade)
-        </el-button>
-        <el-button
+          {{ t('production.bom_ecnlist.action_6147f3a719f3') }}
+        </CompatButton>
+        <CompatButton
           v-if="ecnDetail.status === 'SUBMITTED'"
           type="danger"
           :icon="Close"
           @click="reject"
         >
-          拒绝 (cascade)
-        </el-button>
+          {{ t('production.bom_ecnlist.action_cfe4caa9d50d') }}
+        </CompatButton>
       </div>
     </el-card>
 
     <!-- Sprint 6 W4-C — Impact report dialog -->
-    <el-dialog
+    <CompatDialog
       v-model="impactDialogVisible"
-      :title="impactSourceEcn ? `影响报告 — ${impactSourceEcn.ecnNumber}` : '影响报告'"
+      :title="impactSourceEcn ? `影响报告 — ${impactSourceEcn.ecnNumber}` : t('production.bom_ecnlist.title_5bec115cae93')"
       width="640px"
     >
       <div v-loading="impactLoading">
         <div v-if="impactSourceEcn" style="margin-bottom: 12px">
           <!-- 防呆 Rule 2: context (ECN 编号 + 标题 + BomRecipe + 影响 N 个) -->
-          <el-descriptions :column="1" border size="small">
-            <el-descriptions-item label="ECN">
-              <el-tag>{{ impactSourceEcn.ecnNumber }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="BOM Recipe">
+          <CompatDescriptions :column="1" border size="small">
+            <CompatDescriptionsItem label="ECN">
+              <UBadge variant="soft">{{ impactSourceEcn.ecnNumber }}</UBadge>
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem label="BOM Recipe">
               {{ impactSourceEcn.bomRecipeId }}
-            </el-descriptions-item>
-            <el-descriptions-item label="变更原因">
-              <el-tag :type="reasonTag[impactSourceEcn.reason]" size="small">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_0c5d6ff2e8cf')">
+              <CompatTag :type="reasonTag[impactSourceEcn.reason]" size="small">
                 {{ ECN_REASON_LABEL[impactSourceEcn.reason] }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="From / To 版本">
+              </CompatTag>
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_a0c76fb1b09b')">
               v{{ impactSourceEcn.fromVersion ?? '-' }} → v{{ impactSourceEcn.toVersion ?? '-' }}
-            </el-descriptions-item>
-          </el-descriptions>
+            </CompatDescriptionsItem>
+          </CompatDescriptions>
         </div>
 
-        <el-divider>影响范围分析</el-divider>
+        <USeparator>{{ t('production.bom_ecnlist.text_f5bd953688f4') }}</USeparator>
 
         <div v-if="impactReport">
-          <el-descriptions :column="2" border>
-            <el-descriptions-item label="影响物料数">
+          <CompatDescriptions :column="2" border>
+            <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_a4aa9db8382d')">
               {{ impactReport.impactedMaterialCount }}
-            </el-descriptions-item>
-            <el-descriptions-item label="影响成品 SKU 数">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.bom_ecnlist.label_f31883f14646')">
               {{ impactReport.impactedSkuCount }}
-            </el-descriptions-item>
-            <el-descriptions-item v-if="impactReport.impactedPurchaseOrderCount != null" label="影响未结 PO 数">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem v-if="impactReport.impactedPurchaseOrderCount != null" :label="t('production.bom_ecnlist.label_d8a5b3254dde')">
               {{ impactReport.impactedPurchaseOrderCount }}
-            </el-descriptions-item>
-            <el-descriptions-item v-if="impactReport.estimatedCostDelta != null" label="预估成本差异">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem v-if="impactReport.estimatedCostDelta != null" :label="t('production.bom_ecnlist.label_659ef697768e')">
               <span :class="{ 'text-danger': (impactReport.estimatedCostDelta || 0) > 0 }">
                 {{ (impactReport.estimatedCostDelta || 0) >= 0 ? '+' : '' }}¥{{ impactReport.estimatedCostDelta }}
               </span>
-            </el-descriptions-item>
-          </el-descriptions>
+            </CompatDescriptionsItem>
+          </CompatDescriptions>
 
           <div v-if="impactReport.details" style="margin-top: 12px">
-            <el-collapse>
-              <el-collapse-item title="完整 details JSON" name="details">
+            <CompatCollapse>
+              <CompatCollapseItem :title="t('production.bom_ecnlist.title_ec4055ee7635')" name="details">
                 <pre style="max-height: 200px; overflow: auto; font-size: 12px">{{ JSON.stringify(impactReport.details, null, 2) }}</pre>
-              </el-collapse-item>
-            </el-collapse>
+              </CompatCollapseItem>
+            </CompatCollapse>
           </div>
         </div>
 
-        <el-empty v-else-if="!impactLoading" description="无影响数据" />
+        <UEmpty v-else-if="!impactLoading" :description="t('production.bom_ecnlist.description_f87418e1c785')" />
       </div>
 
       <template #footer>
-        <el-button @click="impactDialogVisible = false">关闭</el-button>
-        <el-button v-if="canWrite" type="warning" @click="gotoWorkflowConfig">
-          工作流未配置? 去配置
-        </el-button>
+        <UButton color="neutral" variant="outline" @click="impactDialogVisible = false">{{ t('production.bom_ecnlist.action_3fd47edce45b') }}</UButton>
+        <UButton v-if="canWrite" color="warning" @click="gotoWorkflowConfig">
+          {{ t('production.bom_ecnlist.action_5e59a617ab7a') }}
+        </UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
-    <el-dialog v-model="createDialogVisible" title="新建 ECN" width="600px">
-      <el-form :model="createForm" label-width="120px">
-        <el-form-item label="BOM Recipe" required>
-          <el-input v-model="createForm.bomRecipeId" placeholder="BomRecipe UUID" />
-        </el-form-item>
-        <el-form-item label="变更原因" required>
-          <el-select v-model="createForm.reason" style="width: 100%">
-            <el-option
+    <CompatDialog v-model="createDialogVisible" :title="t('production.bom_ecnlist.title_5f362fc7f9e9')" width="600px">
+      <CompatForm :model="createForm" label-width="120px">
+        <CompatFormItem label="BOM Recipe" required>
+          <UInput v-model="createForm.bomRecipeId" placeholder="BomRecipe UUID" />
+        </CompatFormItem>
+        <CompatFormItem :label="t('production.bom_ecnlist.label_0c5d6ff2e8cf')" required>
+          <CompatSelect v-model="createForm.reason" style="width: 100%">
+            <CompatOption
               v-for="(label, val) in ECN_REASON_LABEL"
               :key="val"
               :label="label"
               :value="val"
             />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="标题" required>
-          <el-input v-model="createForm.title" placeholder="简短描述" />
-        </el-form-item>
-        <el-form-item label="详细描述">
-          <el-input
+          </CompatSelect>
+        </CompatFormItem>
+        <CompatFormItem :label="t('production.bom_ecnlist.label_c3405f8c7d9d')" required>
+          <UInput v-model="createForm.title" :placeholder="t('production.bom_ecnlist.placeholder_ed2a6455924a')" />
+        </CompatFormItem>
+        <CompatFormItem :label="t('production.bom_ecnlist.label_74524a52d5e1')">
+          <CompatInput
             v-model="createForm.description"
             type="textarea"
             :rows="3"
-            placeholder="为什么需要变更, 影响范围"
+            :placeholder="t('production.bom_ecnlist.placeholder_2dca183b4caa')"
           />
-        </el-form-item>
-        <el-form-item label="计划生效日">
-          <el-date-picker
+        </CompatFormItem>
+        <CompatFormItem :label="t('production.bom_ecnlist.label_b2ddfd3860da')">
+          <CompatDatePicker
             v-model="createForm.effectiveDate"
             type="date"
             value-format="YYYY-MM-DD"
             style="width: 100%"
           />
-        </el-form-item>
-      </el-form>
+        </CompatFormItem>
+      </CompatForm>
       <template #footer>
-        <el-button @click="createDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="createLoading" @click="submitCreate">
-          创建 DRAFT
-        </el-button>
+        <UButton color="neutral" variant="outline" @click="createDialogVisible = false">{{ t('production.bom_ecnlist.action_2cd0f3be8738') }}</UButton>
+        <UButton color="primary" :loading="createLoading" @click="submitCreate">
+          {{ t('production.bom_ecnlist.action_da46bcf5e373') }}
+        </UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>
 

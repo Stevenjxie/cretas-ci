@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, mount, shallowMount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import Dialog from '../SupplementalCostsDialog.vue';
 import { put } from '@/api/request';
 import { recalculateSettledPlanCosts } from '@/api/productionPlan';
@@ -9,7 +10,8 @@ vi.mock('@/api/request', () => ({ put: vi.fn() }));
 vi.mock('@/api/productionPlan', () => ({ recalculateSettledPlanCosts: vi.fn() }));
 
 function openDialog(overrides: Record<string, unknown> = {}) {
-  return shallowMount(Dialog, {
+  // 对话框已迁到 Compat 组件（Nuxt UI 之上）：用项目的 Nuxt UI 桩渲染真实 Compat 组件，只替身尚未迁移的 el-input。
+  return mount(Dialog, {
     props: {
       modelValue: true,
       factoryId: 'F-TEST',
@@ -20,12 +22,8 @@ function openDialog(overrides: Record<string, unknown> = {}) {
     },
     global: {
       stubs: {
-        'el-dialog': { template: '<div><slot /><slot name="footer" /></div>' },
-        'el-form': { template: '<form><slot /></form>' },
-        'el-form-item': { template: '<div><slot /></div>' },
+        ...nuxtPilotStubs,
         'el-input': { props: ['modelValue'], emits: ['update:modelValue'], template: '<input :value="modelValue" />' },
-        'el-button': { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot /></button>' },
-        'el-alert': { template: '<div><slot /></div>' },
       },
     },
   });
@@ -51,7 +49,7 @@ describe('SupplementalCostsDialog', () => {
     let finish!: (value: { success: boolean; data: object }) => void;
     vi.mocked(put).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const wrapper = mount(Dialog, { props: { modelValue: true, factoryId: 'F-TEST', productionPlanId: 'PLAN-1', batchNumber: '盒装体验批次', equipmentCost: 12, otherCost: 3 },
-      global: { plugins: [ElementPlus], stubs: { 'el-dialog': { template: '<div><slot /><slot name="footer" /></div>' } } } });
+      global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
     await flushPromises();
     expect(wrapper.text()).toContain('当前批次：盒装体验批次');
     expect(wrapper.findAll('input').map(input => input.element.value)).toEqual(['12', '3']);

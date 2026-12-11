@@ -72,6 +72,7 @@
   "smartbi.dashboard.filter.clear": "清除过滤",
   "smartbi.dashboard.chart.title": "图表区域",
   "smartbi.dashboard.chart.salesTrend": "销售趋势",
+  "smartbi.dashboard.chart.salesAmount": "销售额",
   "smartbi.dashboard.chart.categoryRanking": "按类别排行",
   "smartbi.dashboard.chart.categoryShare": "产品类别占比",
   "smartbi.dashboard.chart.data": "数据",

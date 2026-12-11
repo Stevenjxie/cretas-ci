@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readExpandedSource } from '@/__tests__/helpers/i18nSource';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -40,7 +40,7 @@ const SCREEN = resolve(__dirname, '../BomAchievementView.vue');
 
 describe('BOM达成率 KPI: 说清分母', () => {
   it('阳性对照: 真的读到了那个屏, 且它确实有四张 KPI 卡', () => {
-    const src = readFileSync(SCREEN, 'utf8');
+    const src = readExpandedSource(SCREEN);
     expect(src.length, '源码读成空 ⇒ 下面全是恒真式').toBeGreaterThan(2000);
     for (const label of ['总批次数', '平均用量比', '最低用量比', '用量偏差批次数']) {
       expect(src, `应有「${label}」卡`).toContain(label);
@@ -48,7 +48,7 @@ describe('BOM达成率 KPI: 说清分母', () => {
   });
 
   it('三张派生 KPI 各挂一行口径说明(总批次数那张不挂 —— 它的分母是自己)', () => {
-    const src = readFileSync(SCREEN, 'utf8');
+    const src = readExpandedSource(SCREEN);
     const occurrences = (src.match(/kpi-caliber"?>\{\{\s*kpiCaliber\s*\}\}/g) || []).length;
     expect(
       occurrences,
@@ -59,7 +59,7 @@ describe('BOM达成率 KPI: 说清分母', () => {
   });
 
   it('⛔ 口径由实际值算出来, 不是写死的一句话', () => {
-    const src = readFileSync(SCREEN, 'utf8');
+    const src = readExpandedSource(SCREEN);
     // 计算属性里必须真的引用 ratedCount 与 total —— 否则它就是个无条件标签
     const fn = src.match(/const kpiCaliber = computed\(\(\) => \{([\s\S]*?)\n\}\);/)?.[1] ?? '';
     expect(fn, '找不到 kpiCaliber 计算属性').not.toBe('');
@@ -71,7 +71,7 @@ describe('BOM达成率 KPI: 说清分母', () => {
   });
 
   it('阴性对照: kpi 对象真的算了 ratedCount(否则上面那条只是在检查一个恒为 undefined 的字段)', () => {
-    const src = readFileSync(SCREEN, 'utf8');
+    const src = readExpandedSource(SCREEN);
     expect(src, 'kpi computed 里应有 ratedCount').toMatch(/ratedCount:\s*rowsWithRate\.length/);
     expect(src, 'rowsWithRate 应是「有达成率的行」')
       .toMatch(/rowsWithRate\s*=\s*rows\.filter\(r => r\.achievementRate != null\)/);

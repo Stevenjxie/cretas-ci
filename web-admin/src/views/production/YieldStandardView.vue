@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * 标准出成率维护 — 「一个成品投多少料出多少货」的那条基准线。
  *
@@ -24,7 +29,7 @@
  * 每一行都要人自己敲数字再保存 —— 那正是本次改动要恢复的东西。
  */
 import { ref, computed, onMounted } from 'vue';
-import { ElMessage } from 'element-plus';
+
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { useAuthStore } from '@/store/modules/auth';
 import { PROCESS_SECRET_LABEL, isProcessSecretRow, processSecretMessage } from '@/utils/processSecretField';
@@ -207,16 +212,14 @@ onMounted(loadData);
 <template>
   <div class="page-wrapper">
     <div class="cs-page-head">
-      <h2>标准出成率维护</h2>
-      <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" @click="loadData">刷新</UButton>
+      <h2>{{ t('production.yieldstandardview.text_a90f5b687dc9') }}</h2>
+      <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" :loading="loading" @click="loadData">{{ t('production.yieldstandardview.action_aee887434131') }}</UButton>
     </div>
 
-    <UAlert color="info" variant="subtle" icon="i-lucide-info" class="intro" title="标准出成率只能人工填写，不会被生产结果自动改掉">
+    <UAlert color="info" variant="subtle" icon="i-lucide-info" class="intro" :title="t('production.yieldstandardview.title_c845f2f703c8')">
       <template #description>
         <div class="intro-body">
-          它是<b>报价、备料、成本对账共同的基准线</b>：填了之后，新建生产计划时才能按
-          「计划量 ÷ 出成率」算出要投多少主料 —— 哪怕这个成品<b>一次都还没生产过</b>。
-          实际生产的波动记在报工里，与这条线分开看，用来发现偏差。
+          {{ t('production.yieldstandardview.text_e0647d6e61b8') }}<b>{{ t('production.yieldstandardview.text_9d58c9db0fd6') }}</b>{{ t('production.yieldstandardview.text_ceca8607157e') }}<b>{{ t('production.yieldstandardview.text_6b8e1f3e5262') }}</b>{{ t('production.yieldstandardview.text_74db8dd1e02b') }}
         </div>
       </template>
     </UAlert>
@@ -227,10 +230,10 @@ onMounted(loadData);
       variant="subtle"
       icon="i-lucide-triangle-alert"
       class="intro"
-      title="你的账号只能查看"
+      :title="t('production.yieldstandardview.title_a5f3f9236321')"
     >
       <template #description>
-        <div class="intro-body">标准出成率的修改权限限工厂超管 / 平台管理员。需要修改请联系张权。</div>
+        <div class="intro-body">{{ t('production.yieldstandardview.text_bf37e5b0f3e4') }}</div>
       </template>
     </UAlert>
 
@@ -240,7 +243,7 @@ onMounted(loadData);
           <span v-if="isProcessSecretRow(row.original)" :title="processSecretMessage(row.original)">
             <UBadge color="neutral" variant="outline">{{ PROCESS_SECRET_LABEL }}</UBadge>
           </span>
-          <UBadge v-else-if="row.original.currentYieldRate == null" color="error" variant="outline">未填</UBadge>
+          <UBadge v-else-if="row.original.currentYieldRate == null" color="error" variant="outline">{{ t('production.yieldstandardview.text_64747fab2c8f') }}</UBadge>
           <span v-else class="current-value">{{ currentText(row.original) }}</span>
         </template>
         <template #suggestion-cell="{ row }">
@@ -250,7 +253,7 @@ onMounted(loadData);
         <template #actions-cell="{ row }">
           <!-- 工艺保密: 标准出成率对当前账号隐藏的行不给修改入口 (会把「已保密」当成「未填」去填) -->
           <span v-if="isProcessSecretRow(row.original)" :title="processSecretMessage(row.original)">
-            <UBadge color="neutral" variant="outline">需授权才能修改</UBadge>
+            <UBadge color="neutral" variant="outline">{{ t('production.yieldstandardview.text_716ee2611694') }}</UBadge>
           </span>
           <UButton
             v-else
@@ -260,13 +263,13 @@ onMounted(loadData);
             :loading="saving[row.original.recipeId]"
             @click="handleEdit(row.original)"
           >
-            {{ row.original.currentYieldRate == null ? '填写' : '修改' }}
+            {{ row.original.currentYieldRate == null ? t('production.yieldstandardview.text_369a85b919ff') : t('production.yieldstandardview.text_37090f456516') }}
           </UButton>
         </template>
         <template #empty>
           <div class="empty-hint">
-            没有可维护的配方。<br />
-            标准出成率挂在成品的 BOM 配方上 —— 若这里是空的，先确认该成品已经有 ACTIVE 配方且配了物料明细。
+            {{ t('production.yieldstandardview.text_f7999dc40755') }}<br />
+            {{ t('production.yieldstandardview.text_338140f334f5') }}
           </div>
         </template>
       </UTable>
@@ -275,19 +278,19 @@ onMounted(loadData);
     <UModal
       v-model:open="editVisible"
       :title="`设置标准出成率 — ${edit?.row.productName ?? ''}`"
-      description="标准出成率是备料计算的基准线"
+      :description="t('production.yieldstandardview.description_bdd8e85b5106')"
       :ui="{ content: 'max-w-[480px]', description: 'sr-only' }"
     >
       <template #body>
         <p class="edit-hint">{{ edit?.hint }}</p>
-        <p class="edit-hint">标准出成率是备料计算的基准线，改动会影响之后所有计划的用料估算。</p>
-        <UFormField label="标准出成率 (%)" :error="editError || undefined">
-          <UInput v-if="edit" v-model="edit.inputValue" placeholder="例如 60 表示 60%" class="w-full" data-testid="yield-input" @keydown.enter="confirmEdit" />
+        <p class="edit-hint">{{ t('production.yieldstandardview.text_fc8c3810ffa8') }}</p>
+        <UFormField :label="t('production.yieldstandardview.label_a98310fbccbe')" :error="editError || undefined">
+          <UInput v-if="edit" v-model="edit.inputValue" :placeholder="t('production.yieldstandardview.placeholder_c0bd028e6f2c')" class="w-full" data-testid="yield-input" @keydown.enter="confirmEdit" />
         </UFormField>
       </template>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="editVisible = false">取消</UButton>
-        <UButton :disabled="editInvalid" data-testid="yield-save" @click="confirmEdit">保存</UButton>
+        <UButton color="neutral" variant="outline" @click="editVisible = false">{{ t('production.yieldstandardview.action_2cd0f3be8738') }}</UButton>
+        <UButton :disabled="editInvalid" data-testid="yield-save" @click="confirmEdit">{{ t('production.yieldstandardview.action_a3030bf8f16d') }}</UButton>
       </template>
     </UModal>
   </div>

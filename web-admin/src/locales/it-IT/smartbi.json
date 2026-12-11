@@ -72,6 +72,7 @@
   "smartbi.dashboard.filter.clear": "Rimuovi filtro",
   "smartbi.dashboard.chart.title": "Grafici",
   "smartbi.dashboard.chart.salesTrend": "Andamento delle vendite",
+  "smartbi.dashboard.chart.salesAmount": "Vendite",
   "smartbi.dashboard.chart.categoryRanking": "Classifica per categoria",
   "smartbi.dashboard.chart.categoryShare": "Quota delle vendite per categoria di prodotto",
   "smartbi.dashboard.chart.data": "Dati",

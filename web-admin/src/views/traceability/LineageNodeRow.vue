@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatTag } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * 血缘链上的一行 —— 溯源页「来源链」与个体抽屉「去了哪」**共用这一份**。
  *
@@ -71,29 +75,29 @@ function open() {
     @keydown.enter.prevent="open"
     @keydown.space.prevent="open"
   >
-    <el-icon class="lineage-node__icon" :title="nodeTypeLabel(node.nodeType)">
+    <span class="lineage-node__icon" :title="nodeTypeLabel(node.nodeType)">
       <component :is="nodeTypeIcon(node.nodeType)" />
-    </el-icon>
+    </span>
 
     <div class="lineage-node__body">
       <div class="lineage-node__title">{{ title }}</div>
       <div v-if="unresolved" class="lineage-node__line is-error">
-        该批次记录已不可查（血缘保留，批次已归档）
+        {{ t('traceability.lineagenoderow.text_7c6898746728') }}
       </div>
       <template v-else>
         <div v-if="node.name" class="lineage-node__line">{{ node.name }}</div>
         <div v-if="showSupplier && node.supplierName" class="lineage-node__line">
-          供应商：{{ node.supplierName }}
+          {{ t('traceability.lineagenoderow.text_51b7df601832') }}{{ node.supplierName }}
         </div>
       </template>
-      <div v-if="showQuantity && quantityLine" class="lineage-node__line">投入量：{{ quantityLine }}</div>
+      <div v-if="showQuantity && quantityLine" class="lineage-node__line">{{ t('traceability.lineagenoderow.text_1798837acea4') }}{{ quantityLine }}</div>
       <!-- 调用方追加的一行 (抽屉「去了哪」里原料批次的入库日期), 与上面几行同一款式 -->
       <div v-if="$slots.default" class="lineage-node__line"><slot /></div>
 
       <div v-if="individual" class="lineage-node__individual" data-testid="lineage-individual">
         <span v-if="individualLine" class="lineage-node__individual-line">{{ individualLine }}</span>
-        <span v-if="individual.tagNumber" class="lineage-node__line">耳标：{{ individual.tagNumber }}</span>
-        <el-tag
+        <span v-if="individual.tagNumber" class="lineage-node__line">{{ t('traceability.lineagenoderow.text_043017f5c3e2') }}{{ individual.tagNumber }}</span>
+        <CompatTag
           v-if="dnaStatusLabel(individual.dnaVerificationStatus)"
           :type="dnaStatusTag(individual.dnaVerificationStatus)"
           size="small"
@@ -101,13 +105,13 @@ function open() {
           data-testid="lineage-dna"
         >
           {{ dnaStatusLabel(individual.dnaVerificationStatus) }}
-        </el-tag>
+        </CompatTag>
       </div>
     </div>
 
-    <el-icon v-if="detailId" class="lineage-node__chevron" data-testid="lineage-chevron">
+    <span v-if="detailId" class="lineage-node__chevron" data-testid="lineage-chevron">
       <ArrowRight />
-    </el-icon>
+    </span>
   </div>
 </template>
 

@@ -2,7 +2,7 @@ import { defineComponent, h, ref, type PropType, type VNodeChild } from 'vue';
 
 const pass = { template: '<div><slot name="header" /><slot /><slot name="footer" /></div>' };
 type Column = {
-  id?: string; accessorKey?: string; accessorFn?: (row: object) => unknown;
+  id?: string; header?: unknown; accessorKey?: string; accessorFn?: (row: object) => unknown;
   cell?: (scope: { row: { original: object; index: number; id: string; getIsExpanded: () => boolean; toggleExpanded: () => void }; getValue: () => unknown }) => VNodeChild;
 };
 
@@ -43,7 +43,7 @@ export const nuxtPilotStubs = {
   },
   UTooltip: { template: '<span><slot /></span>' },
   UPopover: { template: '<span><slot /></span>' },
-  UEmpty: { props: ['description'], template: '<div><slot name="description">{{ description }}</slot><slot name="actions" /></div>' },
+  UEmpty: { props: ['title', 'description'], template: '<div><slot name="title">{{ title }}</slot><slot name="description">{{ description }}</slot><slot name="actions" /></div>' },
   UIcon: true,
   URadioGroup: true,
   USeparator: pass,
@@ -102,7 +102,9 @@ export const nuxtPilotStubs = {
             ? [dataRow, h('tr', { key: id + '-details' }, [h('td', { colspan: props.columns.length }, slots.expanded({ row }))])]
             : [dataRow];
         });
-        return h('table', [h('tbody', rows)]);
+        const head = props.columns.map((column, columnIndex) =>
+          h('th', { key: column.id ?? column.accessorKey ?? String(columnIndex) }, typeof column.header === 'function' ? [(column.header as () => VNodeChild)()] : typeof column.header === 'string' ? column.header : ''));
+        return h('table', [h('thead', [h('tr', head)]), h('tbody', rows)]);
       };
     },
   }),

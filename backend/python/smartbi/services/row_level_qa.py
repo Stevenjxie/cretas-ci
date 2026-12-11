@@ -216,7 +216,10 @@ stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
 3. 问「哪些 ... 没/超标/未」: 先用 filters 筛选, 再按需 group_by / 直接列行。
 4. 同范围、同量纲的合计比用 func=ratio，num/den 填组成它的数量列，不对率列求 mean。份额或量纲率用下列 operation。
    要求扣除、差额或毛利额时用 func=difference，只填 left/right 两个同单位的数值列。筛选后在同一批明细上求 Σ(left) − Σ(right)，可用 group_by 按组执行。毛利额用 difference、毛利率用 ratio，两者不能相互替代。任一组成字段缺失时用 no_metric。
-5. 字段名必须原样取自上面的列表。数据里没有被问的指标 (如问产量但无产量列、问成本但无成本列): intent=no_metric。问题没有具体的运算对象、只要求概括或描述整张表本身 (表里有什么、整体情况): intent=overview，由服务端按整表事实生成概述，不要自己写数值。问题不需要查具体数据 (闲聊): intent=none。问题要求具体的比较、比值或图表但无法用上述运算表达时，不要用 overview，用 intent=none。问题问的是原因、建议、安排或两件事的关系（需要判断）时：设 judgement=true，并选 intent=overview（概述整表），或在上述运算能给出可核实的相关数据时选 intent=compute；服务端会先说明这需要判断，再给出可核实的数据，不要自己写结论。
+5. 字段名必须原样取自上面的列表。
+   问题与当前表无关，或请求依赖表外信息且无法用表内证据回答时，选 intent=none。不要沿用历史话题，也不要改为介绍这张表或给无关建议。
+   相关业务指标在表里没有相应字段时，选 intent=no_metric。用户明确要求概括当前整表时，选 intent=overview，由服务端按整表事实生成概述，不要自己写数值。具体的比较、比值或图表无法用上述运算表达时，选 intent=none。
+   对当前表所涉业务的原因、建议、安排或关系，设 judgement=true，并选 intent=overview（概述整表），或在上述运算能给出可核实的相关数据时选 intent=compute；服务端会说明判断边界并给出可核实的数据，不要自己写结论。
 6. 全部筛选/聚合都针对整张表, 不要自己估算数值。
 7. 问「一共/总共/合计/总计」: 要的是求和 (sum), 不是最大值; 不要只取排名第一的一项。
 8. is_null 匹配空白、空串和 null；present 匹配有值（零也有值）。两者都不带 value。明细可以选择源表的文字列。
@@ -310,7 +313,7 @@ def asks_week_on_non_week_table(question: str, df: pd.DataFrame) -> bool:
     return not any(("周" in str(c) or "week" in str(c).lower()) for c in df.columns)
 
 
-def _plan_count_columns(columns: Sequence[str]) -> Optional[tuple]:
+def _plan_count_columns(columns: Sequence[str]) -> Optional[tuple[str, str]]:
     """(计划数列, 已产出数列): 两个都唯一才返回, 认不准不猜。"""
     def ok_plan(c: str) -> bool:
         return ("计划" in c and "数" in c and not any(w in c for w in ("已", "外", "率", "达成", "缺口")))
@@ -322,6 +325,12 @@ def _plan_count_columns(columns: Sequence[str]) -> Optional[tuple]:
     if len(plans) == 1 and len(dones) == 1:
         return plans[0], dones[0]
     return None
+
+
+def plan_item_count_columns(columns: Sequence[str]) -> tuple[str, str] | None:
+    """Return the source columns for comparing planned and produced item counts."""
+    pair = _plan_count_columns(columns)
+    return pair if pair and all("品项" in column for column in pair) else None
 
 
 def with_gap_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -728,8 +737,8 @@ def rule_based_plan(question: str, df: pd.DataFrame) -> Optional[tuple]:
                         "不得拿实产良品顶替计划产量",
             })
     if match["comparison"]:
-        pair = _plan_count_columns(cols)
-        if pair and all("品项" in c for c in pair):
+        pair = plan_item_count_columns(cols)
+        if pair:
             gap = gap_column_name(pair)
             metrics = [
                 {"name": "计划品项数合计", "func": "sum", "col": pair[0]},
@@ -2732,7 +2741,7 @@ _VALUE_COLUMN_MAX_UNIQUE = 500
 _VALUE_MAX_LEN = 24
 
 
-def _is_summary_label(value: str) -> bool:
+def _is_summary_label(value: str, *, observed_detail: bool) -> bool:
     """合计 / Total / 平均 ... rows of an upload are summary rows, not categories a question can name.
 
     Only the existing shared recognisers: upload_summary_rows (合计/总计/小计/Total, 平均 ...) and the chart
@@ -2741,7 +2750,7 @@ def _is_summary_label(value: str) -> bool:
     from smartbi.services import upload_summary_rows as summary
     from smartbi.services.insights.chart_facts import is_summary_label
 
-    return (summary.total_label(value) or summary._label(value) in summary._AVERAGES
+    return (summary.total_label(value) or (not observed_detail and summary._label(value) in summary._AVERAGES)
             or is_summary_label(value))
 
 
@@ -2855,7 +2864,10 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
     text_cols = _category_columns(df, field_meta)
     if not text_cols:
         return {}
+    from smartbi.services.upload_summary_rows import _AVERAGES, _label
+
     summary_mask = _summary_row_mask(df, field_meta, text_cols)
+    dated_details = None
     candidates: Dict[str, set] = {}
     summary_values: set = set()  # labels of summary rows: never named, but still mask a shorter value inside them
     for col in text_cols:
@@ -2864,13 +2876,20 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
         uniques = {str(v).strip() for v in labels if v is not None}
         if len(uniques) > _VALUE_COLUMN_MAX_UNIQUE:
             continue  # free text / identifiers, not a category
+        # Only check dates when an average label could be a detail category.
+        dated_counts = {}
+        if any(_label(value) in _AVERAGES for value in detail):
+            if dated_details is None:
+                _, dates = _date_column(df, field_meta, allow_missing=True)
+                dated_details = dates.notna().to_numpy() & ~summary_mask if dates is not None else summary_mask & False
+            dated_counts = labels[dated_details].dropna().astype(str).str.strip().value_counts().to_dict()
         for value in uniques:
             if not value or len(value) > _VALUE_MAX_LEN or _NUMBER_OR_DATE.fullmatch(value):
                 continue
             cjk = re.search(r"[㐀-鿿]", value) is not None
             if len(value) < (2 if cjk else 3):
                 continue
-            if _is_summary_label(value) or value not in detail:
+            if value not in detail or _is_summary_label(value, observed_detail=dated_counts.get(value, 0) >= 2):
                 summary_values.add(value)
                 continue
             candidates.setdefault(value, set()).add(str(col))

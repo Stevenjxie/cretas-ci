@@ -18,6 +18,7 @@ from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
 from common.llm_redactor import sensitive_type_for_column
 from common.process_secret_harness import with_process_secret_harness
+from smartbi.services.row_level_qa import plan_item_count_columns
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +188,11 @@ class UploadSelection:
     candidate: UploadCandidate | None = None
     reason: str = "no_matching_upload"
     candidate_count: int = 0
-    tables: tuple = ()
+    choices: tuple[UploadCandidate, ...] = ()
+
+    @property
+    def tables(self) -> tuple[str, ...]:
+        return tuple(choice.label for choice in self.choices)
 
 
 _NUMBER_TEXT = r"^-?[0-9]+(\.[0-9]+)?$"
@@ -335,6 +340,9 @@ def _column_profile(table, col: str, item: dict, *, allow_numeric: bool):
 
 def _table_state(table, *, with_profile: bool, allow_numeric: bool) -> dict:
     state = {"table": table.label, "columns": list(table.field_names)}
+    pair = plan_item_count_columns(table.field_names)
+    if pair:
+        state["plan_item_count_pair"] = {"planned": pair[0], "produced_within_plan": pair[1]}
     if not with_profile:
         return state
     rows = getattr(table, "row_count", 0)
@@ -431,6 +439,9 @@ async def decide_upload(question: str, candidates: Sequence[UploadCandidate], *,
         "选择有字段可以回答完整问题的上传表。必须能支持所问的指标、计数对象和分组粒度。"
         "上传表是历史快照，并不代表系统当前的订单、库存、采购或生产记录。"
         "每张表给出表名、列名、行数，以及各列的数值范围、日期范围或枚举取值，用来判断该表是否含有所问的内容。"
+        "plan_item_count_pair 表示同表具备计划品项数、计划内已产出品项数两列。"
+        "比较计划与实际时优先查找同表、同单位、可直接比较的两项度量；只有计划标记或实际重量不等于具备可比的计划量。"
+        "查具体品项明细时，仍须按可列出所问对象和条件的字段与取值选择。"
         "没有任何表的字段或取值支持该口径、或问的是系统当前数据时选 none。"
         "几张表都可能支持时，按可能性分配概率，不要因为难以取舍就选 none。"
         "上一轮问题只用于理解本轮的指代。"
@@ -450,7 +461,7 @@ async def decide_upload(question: str, candidates: Sequence[UploadCandidate], *,
                   if scores[k] >= _LIST_MIN_PROB][:_LIST_MAX_TABLES]
         if likely:
             return UploadSelection(reason="choose_upload", candidate_count=len(likely),
-                                   tables=tuple(by_key[k].label for k in likely))
+                                   choices=tuple(by_key[k] for k in likely))
     return UploadSelection()
 
 

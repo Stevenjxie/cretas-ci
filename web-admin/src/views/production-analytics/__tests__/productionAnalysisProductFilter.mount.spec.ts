@@ -134,6 +134,38 @@ describe('生产数据分析：产品筛选 (B526) + 问 AI 上下文 (B525)', (
 });
 
 describe('纯函数', () => {
+  it('挂载后 200ms 内卸载：延迟的 chart-body 观察不再触发 (避免拆环境后访问 document)', async () => {
+    const RO = globalThis.ResizeObserver;
+    const observe = vi.fn();
+    globalThis.ResizeObserver = class { observe = observe; unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    const spy = vi.spyOn(document, 'querySelectorAll');
+    try {
+      const Wrapped = defineComponent({ setup: () => () => h(PageAiChatHost, null, { default: () => h(ProductionAnalysis) }) });
+      w = mount(Wrapped, { global: { plugins: [ElementPlus], stubs: { ChartInsight: true, BlacklakeProductionAnalysis: true } }, attachTo: document.body });
+      w.unmount();
+      w = null;
+      await new Promise((r) => setTimeout(r, 260));
+      expect(spy.mock.calls.filter(([sel]) => sel === '.chart-body')).toHaveLength(0);
+      expect(observe).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      globalThis.ResizeObserver = RO;
+    }
+  });
+
+  it('阳性对照：不卸载时 200ms 后会观察 chart-body', async () => {
+    const RO = globalThis.ResizeObserver;
+    const observe = vi.fn();
+    globalThis.ResizeObserver = class { observe = observe; unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    try {
+      await mountPage();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(observe).toHaveBeenCalled();
+    } finally {
+      globalThis.ResizeObserver = RO;
+    }
+  });
+
   it('filterProducts：空选择 = 全部；不在本期的 id 不出现', () => {
     expect(filterProducts(PRODUCTS, []).map((p) => p.productTypeId)).toEqual(['PT-A', 'PT-B', 'PT-C']);
     expect(filterProducts(PRODUCTS, ['PT-B', 'GONE']).map((p) => p.productTypeId)).toEqual(['PT-B']);

@@ -5,6 +5,7 @@ import com.cretas.aims.entity.ProductEquipmentRequirement;
 import com.cretas.aims.entity.ProductionLine;
 import com.cretas.aims.entity.ProductionLineCapacityConfig;
 import com.cretas.aims.entity.ProductionLineCapacityConfig.CapacityUnit;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.EquipmentRepository;
 import com.cretas.aims.repository.ProductEquipmentRequirementRepository;
 import com.cretas.aims.repository.ProductionLineCapacityConfigRepository;
@@ -26,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -102,6 +104,19 @@ public class LineCapacityEquipmentCheck {
         return check(factoryId, productTypeId, quantity, preferredLineId, start, end,
                 c -> productTypeId.equals(c.getProductTypeId()) && c.getCapacityUnit() == CapacityUnit.PIECE,
                 productUnit);
+    }
+
+    /** Diagnostic for a slot that lacks effective product-specific PIECE capacity. */
+    @Transactional(readOnly = true)
+    public Optional<String> futureProductSpecificPieceCapacityMessage(
+            String factoryId, String productTypeId, String lineId, LocalDateTime start) {
+        boolean lineExists = productionLines.findByFactoryIdAndDeletedAtIsNull(factoryId).stream()
+                .anyMatch(line -> lineId.equals(line.getId()));
+        if (!lineExists) {
+            return Optional.empty();
+        }
+        return futureCapacityMessage(factoryId, start, c -> lineId.equals(c.getProductionLineId())
+                && productTypeId.equals(c.getProductTypeId()) && c.getCapacityUnit() == CapacityUnit.PIECE);
     }
 
     /**
@@ -182,20 +197,16 @@ public class LineCapacityEquipmentCheck {
                         "产能不足: 配了" + orderUnitLabel + "产能的产线都不在运行: " + String.join("、", lineDown),
                         BigDecimal.ZERO, quantity);
             }
+            var futureMessage = futureCapacityMessage(factoryId, start, c ->
+                    lines.containsKey(c.getProductionLineId())
+                            && (preferredLineId == null || preferredLineId.equals(c.getProductionLineId()))
+                            && (c.getProductTypeId() == null || c.getProductTypeId().equals(productTypeId))
+                            && unitMatches.test(c));
+            if (futureMessage.isPresent()) {
+                return ResourceCheckResult.unverified("CAPACITY", futureMessage.get(), quantity);
+            }
             String scope = preferredLineId == null ? "本厂没有产线" : "指定产线";
             String detail = otherUnits.isEmpty() ? "" : " (" + String.join("; ", otherUnits) + ")";
-            var future = capacityConfigs.findByFactoryId(factoryId).stream()
-                    .filter(c -> lines.containsKey(c.getProductionLineId()))
-                    .filter(c -> preferredLineId == null || preferredLineId.equals(c.getProductionLineId()))
-                    .filter(c -> c.getProductTypeId() == null || c.getProductTypeId().equals(productTypeId))
-                    .filter(unitMatches)
-                    .map(ProductionLineCapacityConfig::getEffectiveFrom)
-                    .filter(at -> at != null && at.isAfter(start))
-                    .min(Comparator.naturalOrder());
-            if (future.isPresent()) {
-                detail += " (已配置的产能要到 " + future.get().format(CAPACITY_TIME)
-                        + " 才生效, 晚于本时段开始 " + start.format(CAPACITY_TIME) + ")";
-            }
             return ResourceCheckResult.unverified("CAPACITY",
                     "产能未验证: " + scope + "配置该产品按" + orderUnitLabel + "计的每小时产能" + detail
                             + ", 请在工厂配置或对话建厂里补上", quantity);
@@ -212,6 +223,17 @@ public class LineCapacityEquipmentCheck {
                 "产能不足: 需要 " + plain(quantity) + " " + orderUnitLabel + ", 本时段单线最多 "
                         + plain(canDo) + " " + orderUnitLabel + " (" + lineName + ")",
                 canDo, quantity);
+    }
+
+    private Optional<String> futureCapacityMessage(
+            String factoryId, LocalDateTime start, Predicate<ProductionLineCapacityConfig> matches) {
+        return capacityConfigs.findByFactoryId(factoryId).stream()
+                .filter(matches)
+                .map(ProductionLineCapacityConfig::getEffectiveFrom)
+                .filter(at -> at != null && at.isAfter(start))
+                .min(Comparator.naturalOrder())
+                .map(at -> ErrorMessages.text("scheduling.capacity.future_effective",
+                        "effectiveAt", at.format(CAPACITY_TIME), "slotStart", start.format(CAPACITY_TIME)));
     }
 
     /** 做这个产品要用到的设备是否都配置了、属于本厂、且不在检修/报废。 */

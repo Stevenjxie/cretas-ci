@@ -2317,7 +2317,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             async def no_upload_events():
                 answer = unavailable_upload_answer(
                     locale, selection.reason, candidate_count=selection.candidate_count, tables=selection.tables)
-                yield _sse_event("done", {"success": False, "answer": answer.text, "incompleteReason": answer.reason})
+                result = {"success": False, "answer": answer.text, "incompleteReason": answer.reason}
+                if selection.choices:
+                    result["uploadChoices"] = [choice.upload_id for choice in selection.choices]
+                yield _sse_event("done", result)
 
             return _analysis_stream_response(http_request, no_upload_events(), prelocalized=True)
         validated_upload_id = await _require_owned_upload_id(str(automatic_upload.upload_id), trusted_factory_id)

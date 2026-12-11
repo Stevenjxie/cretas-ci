@@ -177,6 +177,9 @@ async def test_auto_upload_sse_obeys_source_decision(route, monkeypatch, decisio
         assert events["done"]["success"] is False and events["done"]["incompleteReason"] == expected
         if decision == "tie":   # 拿不准: 把两张候选表列给用户选, 不是只说「无法确定」
             assert "产品经营" in events["done"]["answer"] and "工时" in events["done"]["answer"]
+            assert events["done"]["uploadChoices"] == [UPLOAD, 5555]
+        else:
+            assert "uploadChoices" not in events["done"]
         assert "data_source" not in events and not state.reads
 
 

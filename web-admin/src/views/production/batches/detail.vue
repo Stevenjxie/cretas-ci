@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatCheckbox, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatDrawer, CompatEmpty, CompatInput, CompatOption, CompatSelect, CompatSkeleton, CompatTable, CompatTableColumn, CompatTag, CompatText, CompatTooltip } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage, ElMessageBox } = useCompatMessages();
+
 import { ref, onMounted, computed, nextTick, watch, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
 import { sameUnit } from '@/utils/unitPricing';
 import { useRoute, useRouter } from 'vue-router';
@@ -7,7 +11,7 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
 import { getBatchWip, getOrderYieldSummary, getBatchWorkProcessTasks, updateWorkProcessTaskPlan, type WipRowItem, type OrderYieldSummary, type WorkProcessTaskItem } from '@/api/processProduction';
 import { getOperatorUsers } from '@/api/factory';
-import { ElMessage, ElMessageBox } from 'element-plus';
+
 import { handleCatchError } from '@/utils/errorToast';
 import { ArrowLeft, Refresh, User } from '@element-plus/icons-vue';
 import { formatDateTime } from '@/utils/dateFormat';
@@ -16,6 +20,7 @@ import AttachmentList from '@/components/attachment/AttachmentList.vue';
 import AttachmentUploadButton from '@/components/attachment/AttachmentUploadButton.vue';
 import { businessMediaLink } from '@/api/attachment';
 import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type { TableRow } from '@/types/api';
 import SupplementalCostsDialog from './SupplementalCostsDialog.vue';
 import { useNativeDemoAdapters } from '@/demo/f006NativeBridge';
@@ -140,7 +145,7 @@ function openAssignmentDialog(task?: WorkProcessTaskItem) {
       : null;
   }
   if (selectedTasks.value.length === 0) {
-    ElMessage.warning('请先勾选要分配的工序');
+    ElMessage.warning(t('production.batches_detail.message_0c4355b85852'));
     return;
   }
   assignmentResult.value = null;
@@ -150,7 +155,7 @@ function openAssignmentDialog(task?: WorkProcessTaskItem) {
 async function saveAssignments() {
   if (!factoryId.value || assignmentSaving.value) return;
   if (assignmentTarget.value == null) {
-    ElMessage.warning('请选择报工员，或选择“取消负责人”');
+    ElMessage.warning(t('production.batches_detail.message_547e0e55e1df'));
     return;
   }
 
@@ -164,8 +169,8 @@ async function saveAssignments() {
   try {
     await ElMessageBox.confirm(
       `将 ${selectedTasks.value.length} 道工序分给“${assigneeName}”${startedNote}。只会更新已勾选的工序，是否继续？`,
-      '确认分配操作员',
-      { confirmButtonText: '确认保存', cancelButtonText: '再检查一下', type: 'warning' },
+      t('production.batches_detail.message_6c9a06c0c97d'),
+      { confirmButtonText: t('production.batches_detail.confirmbuttontext_4a1edb18155e'), cancelButtonText: t('production.batches_detail.cancelbuttontext_f2431b58ce17'), type: 'warning' },
     );
   } catch {
     return;
@@ -308,7 +313,7 @@ async function loadData() {
         consumptions.value = [];
       }
     } else {
-      ElMessage.error('加载批次详情失败');
+      ElMessage.error(t('production.batches_detail.message_a5f5b350e633'));
     }
 
     if (timelineRes.status === 'fulfilled' && timelineRes.value.success) {
@@ -410,7 +415,7 @@ function goToProcessEntry() {
   if (planId) {
     router.push({ path: '/production/plans', query: { openProcessEntryPlan: String(planId) } });
   } else {
-    ElMessage.info('该批次未关联生产计划，请前往「生产计划」页面手动查找并点击"逐道录入"');
+    ElMessage.info(t('production.batches_detail.message_2217bdbc8668'));
     router.push('/production/plans');
   }
 }
@@ -970,9 +975,9 @@ async function submitReversal() {
     reversalDialogVisible.value = false;
 
     if (res.data && (res.data as { status?: string }).status === 'DONE') {
-      ElMessage.success('整单已直接撤回（无报工数据），批次已取消');
+      ElMessage.success(t('production.batches_detail.message_1c2ea2268861'));
     } else {
-      ElMessage.success('撤回申请已提交，请等待主管审批');
+      ElMessage.success(t('production.batches_detail.message_f897b33a9024'));
     }
     // 刷新详情页数据
     loadData();
@@ -1001,51 +1006,51 @@ function goToReversalList() {
 <template>
   <div class="page-wrapper" v-loading="loading">
     <!-- Empty state -->
-    <el-card v-if="!loading && !batch" shadow="never">
-      <el-empty description="批次数据不存在">
-        <el-button @click="goBack">返回列表</el-button>
-      </el-empty>
-    </el-card>
+    <UCard v-if="!loading && !batch" >
+      <UEmpty :description="t('production.batches_detail.description_d340b4b35eec')">
+        <UButton color="neutral" variant="outline" @click="goBack">{{ t('production.batches_detail.action_e9d5ca6c1406') }}</UButton>
+      </UEmpty>
+    </UCard>
 
     <template v-if="batch">
       <!-- Header -->
       <div class="detail-header">
         <div class="header-left">
-          <el-button :icon="ArrowLeft" @click="goBack">返回</el-button>
+          <CompatButton :icon="ArrowLeft" @click="goBack">{{ t('production.batches_detail.action_572cf45ba436') }}</CompatButton>
           <h2 class="batch-title">{{ batch.batchNumber }}</h2>
-          <el-tag v-if="isSettlementHistory" type="info" size="large">
+          <UBadge variant="soft" v-if="isSettlementHistory" color="info" size="lg">
             {{ evidenceText('production.batchHistory.archived') }}
-          </el-tag>
-          <el-tag v-else :type="getStatusType(batch.status)" size="large">
+          </UBadge>
+          <CompatTag v-else :type="getStatusType(batch.status)" size="large">
             {{ getStatusText(batch.status) }}
-          </el-tag>
+          </CompatTag>
           <!-- Issue #760: 显式标记当前模式 -->
-          <el-tag :type="isEditMode ? 'warning' : 'info'" size="large" effect="plain">
-            {{ isEditMode ? '编辑模式' : '查看模式' }}
-          </el-tag>
+          <CompatTag :type="isEditMode ? 'warning' : 'info'" size="large" effect="plain">
+            {{ isEditMode ? t('production.batches_detail.text_20fe85fc53f8') : t('production.batches_detail.text_1058a0bf8739') }}
+          </CompatTag>
         </div>
         <div style="display:flex;gap:8px">
           <!-- Issue #760: edit mode 提供回 list 触发 edit dialog 的入口 -->
-          <el-button
+          <UButton
             v-if="isEditMode"
-            type="primary"
-            plain
+            color="primary"
+            variant="outline"
             @click="goBackToListWithEdit"
-          >在列表编辑</el-button>
+          >{{ t('production.batches_detail.action_eb54be92563a') }}</UButton>
           <!-- SP2: 整单撤回入口 — 仅对未取消批次显示 -->
-          <el-button
+          <UButton
             v-if="batch && batch.status !== 'CANCELLED' && canWrite"
-            type="danger"
-            plain
+            color="error"
+            variant="outline"
             @click="openReversalDialog"
-          >撤回整单</el-button>
+          >{{ t('production.batches_detail.action_05963ba6f90b') }}</UButton>
           <!-- Bug2 修复: 本页只读, 报工/工时录入入口在生产计划页, 头部加直达按钮 (次入口, 主提示见下方 banner) -->
-          <el-button v-if="!isSettlementHistory" type="success" plain @click="goToProcessEntry">前往逐道录入</el-button>
-          <el-button :icon="Refresh" @click="loadData">刷新</el-button>
+          <UButton v-if="!isSettlementHistory" color="success" variant="outline" @click="goToProcessEntry">{{ t('production.batches_detail.action_520fbde6f905') }}</UButton>
+          <CompatButton :icon="Refresh" @click="loadData">{{ t('production.batches_detail.action_aee887434131') }}</CompatButton>
         </div>
       </div>
 
-      <el-alert v-if="isSettlementHistory" type="info" :closable="false" show-icon>
+      <CompatAlert v-if="isSettlementHistory" type="info" :closable="false" show-icon>
         <template #title>
           {{ batch.replacementSettlementNumber == null
             ? evidenceText('production.batchHistory.awaitingReplacement')
@@ -1056,11 +1061,11 @@ function goToReversalList() {
             class="ml-2 text-primary underline"
           >{{ evidenceText('production.batchHistory.openReplacement') }}</RouterLink>
         </template>
-      </el-alert>
+      </CompatAlert>
 
       <!-- Bug2 修复 (fool-proof-design.md Rule 5): 本页全程只读, 明确告知报工/工时录入的真实入口,
            避免用户走"批次→详情"这条路径却找不到任何写入功能 (死胡同) -->
-      <el-alert
+      <CompatAlert
         v-if="!isSettlementHistory"
         type="info"
         :closable="false"
@@ -1068,10 +1073,10 @@ function goToReversalList() {
         style="margin-bottom: 16px"
       >
         <template #title>
-          本页仅供查看，录入报工 / 工时数据请前往「生产计划 → 逐道录入」
-          <el-button type="primary" link @click="goToProcessEntry">立即前往 →</el-button>
+          {{ t('production.batches_detail.text_19fccda72283') }}
+          <UButton color="primary" variant="link" @click="goToProcessEntry">{{ t('production.batches_detail.action_502ee7cce5b5') }}</UButton>
         </template>
-      </el-alert>
+      </CompatAlert>
 
       <!-- KPI Cards -->
       <div class="kpi-row">
@@ -1089,12 +1094,12 @@ function goToReversalList() {
         </div>
         <div v-if="hasYield" class="kpi-card">
           <div class="kpi-label">
-            {{ yieldInProgress ? '累计出成率 (进行中)' : '累计出成率' }}
+            {{ yieldInProgress ? t('production.batches_detail.text_8dfd37b4ae73') : t('production.batches_detail.text_a87227abddea') }}
           </div>
           <div class="kpi-value">{{ cumulativeDisplay }}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">良品率</div>
+          <div class="kpi-label">{{ t('production.batches_detail.text_2f7dfd0081c4') }}</div>
           <div class="kpi-value" :class="{
             'text-success': goodRateKnown && batch.yieldRate >= 95,
             'text-warning': goodRateKnown && batch.yieldRate >= 80 && batch.yieldRate < 95,
@@ -1116,39 +1121,39 @@ function goToReversalList() {
       <!-- Detail Sections -->
       <div class="detail-grid">
         <!-- Basic Info -->
-        <el-card shadow="never" class="detail-card">
+        <UCard  class="detail-card">
           <template #header>
-            <span class="section-title">基本信息</span>
+            <span class="section-title">{{ t('production.batches_detail.text_e8df05872569') }}</span>
           </template>
-          <el-descriptions :column="2" border>
-            <el-descriptions-item label="批次号">{{ batch.batchNumber }}</el-descriptions-item>
-            <el-descriptions-item label="产品类型">{{ batch.productName || batch.productType || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="生产状态">
-              <el-tag :type="getStatusType(batch.status)" size="small">
+          <CompatDescriptions :column="2" border>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_cb5386f1a98a')">{{ batch.batchNumber }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_0b3894ed2a38')">{{ batch.productName || batch.productType || '-' }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_47f008c2b74d')">
+              <CompatTag :type="getStatusType(batch.status)" size="small">
                 {{ getStatusText(batch.status) }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="质量状态">
+              </CompatTag>
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_a19057a3d4b3')">
               <div data-testid="batch-quality-evidence">
-                <el-tag v-if="batch.qualityStatus" :type="getQualityStatusType(batch.qualityStatus)" size="small">
+                <CompatTag v-if="batch.qualityStatus" :type="getQualityStatusType(batch.qualityStatus)" size="small">
                   {{ getQualityStatusText(batch.qualityStatus) }}
-                </el-tag>
-                <span v-else>尚未登记质检结论</span>
-                <el-button v-if="canViewBatchQuality" link type="primary" @click="openBatchQuality">查看本批次质检</el-button>
-                <p class="quality-evidence-note">生产清点的合格数量不等于质检放行，请核对质检记录及放行依据。</p>
+                </CompatTag>
+                <span v-else>{{ t('production.batches_detail.text_f1caa7c37163') }}</span>
+                <UButton v-if="canViewBatchQuality" variant="link" color="primary" @click="openBatchQuality">{{ t('production.batches_detail.action_2f624affae13') }}</UButton>
+                <p class="quality-evidence-note">{{ t('production.batches_detail.text_b0215a6b3ab9') }}</p>
               </div>
-            </el-descriptions-item>
-            <el-descriptions-item label="负责人">{{ batch.supervisorName || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="工人数">{{ batch.workerCount || '-' }} 人</el-descriptions-item>
-            <el-descriptions-item label="生产线">{{ batch.equipmentName || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="工作时长">{{ formatDuration(batch.workDurationMinutes) }}</el-descriptions-item>
-            <el-descriptions-item label="开始时间">{{ formatDateTime(batch.startTime) }}</el-descriptions-item>
-            <el-descriptions-item label="结束时间">{{ formatDateTime(batch.endTime) }}</el-descriptions-item>
-            <el-descriptions-item label="创建时间">{{ formatDateTime(batch.createdAt) }}</el-descriptions-item>
-            <el-descriptions-item label="更新时间">{{ formatDateTime(batch.updatedAt) }}</el-descriptions-item>
-            <el-descriptions-item v-if="batch.notes" label="备注" :span="2">{{ batch.notes }}</el-descriptions-item>
-          </el-descriptions>
-        </el-card>
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_a525346277ed')">{{ batch.supervisorName || '-' }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_700ccdd38166')">{{ batch.workerCount || '-' }} {{ t('production.batches_detail.text_50f5d65d5729') }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_c6d4c9d05284')">{{ batch.equipmentName || '-' }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_1a0937e52b77')">{{ formatDuration(batch.workDurationMinutes) }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_6a9906c79f26')">{{ formatDateTime(batch.startTime) }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_f50276449943')">{{ formatDateTime(batch.endTime) }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_07ec86e0f1d4')">{{ formatDateTime(batch.createdAt) }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_0a5f9a892960')">{{ formatDateTime(batch.updatedAt) }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem v-if="batch.notes" :label="t('production.batches_detail.label_daede9881787')" :span="2">{{ batch.notes }}</CompatDescriptionsItem>
+          </CompatDescriptions>
+        </UCard>
 
         <!-- S3-16 锅次 -->
         <ProductionPotsPanel
@@ -1160,23 +1165,23 @@ function goToReversalList() {
         />
 
         <!-- Quantity & Quality -->
-        <el-card shadow="never" class="detail-card">
+        <UCard  class="detail-card">
           <template #header>
-            <span class="section-title">产量与质量</span>
+            <span class="section-title">{{ t('production.batches_detail.text_3ae4af6cecf2') }}</span>
           </template>
-          <el-descriptions :column="2" border>
-            <el-descriptions-item :label="plannedQuantityLabel">
+          <CompatDescriptions :column="2" border>
+            <CompatDescriptionsItem :label="plannedQuantityLabel">
               <template v-if="plannedQuantityDisplay !== '—'">{{ plannedQuantityDisplay }} {{ displayProcessUnit(batch.unit) }}</template>
               <span v-else>—</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="总产量（含不良）">{{ formatNum(batch.actualQuantity) }} {{ displayProcessUnit(batch.unit) }}</el-descriptions-item>
-            <el-descriptions-item label="良品数量">{{ formatNum(batch.goodQuantity) }} {{ displayProcessUnit(batch.unit) }}</el-descriptions-item>
-            <el-descriptions-item label="不良品数量">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_a066e03cd3ac')">{{ formatNum(batch.actualQuantity) }} {{ displayProcessUnit(batch.unit) }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_58ecf71f4aec')">{{ formatNum(batch.goodQuantity) }} {{ displayProcessUnit(batch.unit) }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_f216e34e8c99')">
               <span :class="{ 'text-danger': batch.defectQuantity > 0 }">
                 {{ formatNum(batch.defectQuantity) }} {{ displayProcessUnit(batch.unit) }}
               </span>
-            </el-descriptions-item>
-            <el-descriptions-item label="良品率">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.batches_detail.label_2f7dfd0081c4')">
               <span :class="{
                 'text-success': goodRateKnown && batch.yieldRate >= 95,
                 'text-warning': goodRateKnown && batch.yieldRate >= 80 && batch.yieldRate < 95,
@@ -1184,100 +1189,100 @@ function goToReversalList() {
               }">
                 {{ goodRateDisplay }}
               </span>
-            </el-descriptions-item>
-            <el-descriptions-item :label="completionRatioLabel(plannedBasis)">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="completionRatioLabel(plannedBasis)">
               {{ efficiencyDisplay }}（{{ completionRatioHint(plannedBasis) }}）
-            </el-descriptions-item>
-          </el-descriptions>
-        </el-card>
+            </CompatDescriptionsItem>
+          </CompatDescriptions>
+        </UCard>
 
         <!-- Cost Breakdown: only the current authoritative batch response can supply money. -->
-        <el-card v-if="canViewPrice && !isSettlementHistory" shadow="never" class="detail-card" data-testid="batch-cost-evidence">
+        <UCard v-if="canViewPrice && !isSettlementHistory"  class="detail-card" data-testid="batch-cost-evidence">
           <template #header>
             <div class="cost-card-header">
               <div class="cost-card-title">
-                <span class="section-title">成本明细</span>
-                <el-tag v-if="costIsPartial" type="warning" size="small" effect="plain">成本未完整</el-tag>
+                <span class="section-title">{{ t('production.batches_detail.text_39ad2cb2ea85') }}</span>
+                <UBadge v-if="costIsPartial" color="warning" size="sm" variant="outline">{{ t('production.batches_detail.text_bce44106d851') }}</UBadge>
               </div>
-              <el-button
+              <UButton
                 v-if="canWrite && batch.productionPlanId && batch.status === 'COMPLETED'"
                 :disabled="!costSupplementalEditable"
-                data-testid="supplemental-costs-open" type="primary" plain size="small" @click="supplementalCostsVisible = true"
-              >补录设备和其他成本</el-button>
+                data-testid="supplemental-costs-open" color="primary" variant="outline" size="sm" @click="supplementalCostsVisible = true"
+              >{{ t('production.batches_detail.action_8c2f2ea449e1') }}</UButton>
             </div>
           </template>
-          <el-skeleton v-if="batchCostLoading" :rows="3" animated />
-          <el-alert v-else-if="batchCostError" :title="`成本读取失败：${batchCostError}`" type="error" :closable="false">
-            <el-button size="small" @click="loadBatchCost">重试读取成本</el-button>
-          </el-alert>
-          <el-alert v-else-if="costEvidenceState === 'MASKED'" title="当前账号无权查看成本金额" type="warning" :closable="false" />
-          <el-alert v-else-if="costEvidenceState === 'SECRET'" title="该产品工艺已设为保密，成本合计已隐藏；需要保密负责人授权才能查看" type="info" :closable="false" />
-          <el-empty v-else-if="costEvidenceState === 'NO_DATA'" description="暂无可核对的成本数据，不以旧批次汇总代替">
-            <el-button size="small" @click="loadBatchCost">重试读取成本</el-button>
-          </el-empty>
-          <el-alert v-else-if="costEvidenceState === 'UNVERIFIED'" title="成本口径待核对，暂不展示合计；请检查本批次报工与成本归集" type="warning" :closable="false" />
+          <CompatSkeleton v-if="batchCostLoading" :rows="3" animated />
+          <CompatAlert v-else-if="batchCostError" :title="`成本读取失败：${batchCostError}`" type="error" :closable="false">
+            <UButton color="neutral" variant="outline" size="sm" @click="loadBatchCost">{{ t('production.batches_detail.action_757fcddb5ede') }}</UButton>
+          </CompatAlert>
+          <CompatAlert v-else-if="costEvidenceState === 'MASKED'" :title="t('production.batches_detail.title_76cfe59e28e3')" type="warning" :closable="false" />
+          <CompatAlert v-else-if="costEvidenceState === 'SECRET'" :title="t('production.batches_detail.title_bc1b98861621')" type="info" :closable="false" />
+          <UEmpty v-else-if="costEvidenceState === 'NO_DATA'" :description="t('production.batches_detail.description_369e8f5a919f')">
+            <UButton color="neutral" variant="outline" size="sm" @click="loadBatchCost">{{ t('production.batches_detail.action_757fcddb5ede') }}</UButton>
+          </UEmpty>
+          <CompatAlert v-else-if="costEvidenceState === 'UNVERIFIED'" :title="t('production.batches_detail.title_1e305da6808a')" type="warning" :closable="false" />
           <template v-else>
-            <el-descriptions :column="2" border>
-              <el-descriptions-item label="原料成本">{{ formatCost(displayMaterialCost) }}</el-descriptions-item>
-              <el-descriptions-item label="人工成本">{{ formatCost(displayLaborCost) }}</el-descriptions-item>
-              <el-descriptions-item label="辅料/调料">{{ formatCost(closedLoopCost?.seasoningCost) }}</el-descriptions-item>
-              <el-descriptions-item label="包材成本">{{ formatCost(closedLoopCost?.packagingCost) }}</el-descriptions-item>
-              <el-descriptions-item label="设备成本">{{ formatCost(displayEquipmentCost) }}</el-descriptions-item>
-              <el-descriptions-item label="其他成本">{{ formatCost(displayOtherCost) }}</el-descriptions-item>
-              <el-descriptions-item v-if="closedLoopCost?.semiFeedCost != null" label="半成品/成品投料成本">{{ formatCost(closedLoopCost.semiFeedCost) }}</el-descriptions-item>
-              <el-descriptions-item :label="totalCostLabel"><span class="cost-total">{{ formatCost(displayTotalCost) }}</span></el-descriptions-item>
-              <el-descriptions-item :label="unitCostLabel">{{ formatCost(displayUnitCost) }}/{{ displayCostUnit }}</el-descriptions-item>
-              <el-descriptions-item label="副产物抵扣">{{ formatCost(closedLoopCost?.byproductCredit) }}</el-descriptions-item>
-              <el-descriptions-item :label="sellableUnitCostLabel">{{ formatCost(closedLoopCost?.sellablePerBoxCost) }}/{{ displayCostUnit }}</el-descriptions-item>
-            </el-descriptions>
-            <div v-if="costIsPartial" class="cost-partial-note">待补成本：{{ missingCostLabels.length ? missingCostLabels.join('、') : '部分成本未归集' }}。已归集合计不作为完整成本。</div>
-            <el-text type="info" size="small">来源：本批次实际投料、逐道报工及成本归集；未记录的项目显示横线，不借用旧批次汇总。</el-text>
+            <CompatDescriptions :column="2" border>
+              <CompatDescriptionsItem :label="t('production.batches_detail.label_211562aeb608')">{{ formatCost(displayMaterialCost) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('production.batches_detail.label_a85b1194423e')">{{ formatCost(displayLaborCost) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('production.batches_detail.label_85b020b48df4')">{{ formatCost(closedLoopCost?.seasoningCost) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('production.batches_detail.label_a6ab3fa839ce')">{{ formatCost(closedLoopCost?.packagingCost) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('production.batches_detail.label_8334d00ff0c7')">{{ formatCost(displayEquipmentCost) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('production.batches_detail.label_d91321cafd0f')">{{ formatCost(displayOtherCost) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem v-if="closedLoopCost?.semiFeedCost != null" :label="t('production.batches_detail.label_753c885972a7')">{{ formatCost(closedLoopCost.semiFeedCost) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="totalCostLabel"><span class="cost-total">{{ formatCost(displayTotalCost) }}</span></CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="unitCostLabel">{{ formatCost(displayUnitCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('production.batches_detail.label_619011e8557a')">{{ formatCost(closedLoopCost?.byproductCredit) }}</CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="sellableUnitCostLabel">{{ formatCost(closedLoopCost?.sellablePerBoxCost) }}/{{ displayCostUnit }}</CompatDescriptionsItem>
+            </CompatDescriptions>
+            <div v-if="costIsPartial" class="cost-partial-note">{{ t('production.batches_detail.text_4b38cae8e24b') }}{{ missingCostLabels.length ? missingCostLabels.join('、') : t('production.batches_detail.text_b56a19f52d36') }}{{ t('production.batches_detail.text_d5b9af53bec0') }}</div>
+            <CompatText type="info" size="small">{{ t('production.batches_detail.text_a4afab89f187') }}</CompatText>
           </template>
-        </el-card>
+        </UCard>
 
         <!-- 单元3: 出成率·逐道报工 (audit YIELD-1/5/6, FE-VUE-6) -->
-        <el-card v-if="hasYield" shadow="never" class="detail-card">
+        <UCard v-if="hasYield"  class="detail-card">
           <template #header>
-            <span class="section-title">出成率 · 逐道报工</span>
+            <span class="section-title">{{ t('production.batches_detail.text_9ad696377e65') }}</span>
             <!-- G8 Wave 4 (C): 进行中标注 (展示层防呆) -->
-            <el-tag v-if="yieldInProgress" type="warning" size="small" effect="plain" style="margin-left: 12px">
-              进行中
-            </el-tag>
+            <UBadge v-if="yieldInProgress" color="warning" size="sm" variant="outline" style="margin-left: 12px">
+              {{ t('production.batches_detail.text_dc9591e56d50') }}
+            </UBadge>
             <!-- T161: 证据照片总数徽章 — 提示审核员有多少证据可查 (见下方「报工证据」相册卡) -->
-            <el-tag
+            <UBadge
               v-if="totalEvidenceCount > 0"
-              type="info"
-              size="small"
-              effect="plain"
+              color="info"
+              size="sm"
+              variant="outline"
               style="margin-left: 12px"
             >
-              · 共 {{ totalEvidenceCount }} 张证据照片
-            </el-tag>
+              {{ t('production.batches_detail.text_c8b281787653') }} {{ totalEvidenceCount }} {{ t('production.batches_detail.text_932bb4948416') }}
+            </UBadge>
             <!-- SP1 T6: 半成品库存流水入口 (有 WIP 行时才显示, 运营可从批次直接跳 SFI 明细) -->
-            <el-button
+            <UButton
               v-if="hasWip"
-              type="warning"
-              link
-              size="small"
+              color="warning"
+              variant="link"
+              size="sm"
               style="float: right; margin-right: 8px"
               @click="router.push({ path: '/warehouse/wip-batches', query: { batchId: String(batchId) } })"
             >
-              查看半成品库存流水
-            </el-button>
+              {{ t('production.batches_detail.action_ab0279af3a64') }}
+            </UButton>
             <!-- 单元 F (F006 REQ-21): 以订单的模式呈现 — 查看本订单下全部批次整体出成率 -->
-            <el-button
+            <UButton
               v-if="hasOrderContext"
-              type="primary"
-              link
-              size="small"
+              color="primary"
+              variant="link"
+              size="sm"
               style="float: right"
               @click="openOrderYield"
             >
-              查看本订单整体出成率
-            </el-button>
+              {{ t('production.batches_detail.action_9a9de8fde33e') }}
+            </UButton>
           </template>
           <!-- G8 Wave 4 (C): 在制半成品提示条 — 数字偏低且会变, 完工后锁定 -->
-          <el-alert
+          <CompatAlert
             v-if="yieldInProgress"
             :title="wipInProgressText"
             type="warning"
@@ -1296,7 +1301,7 @@ function goToReversalList() {
                          空组 → "—". legacy 行 (两组都空) 回退到合并 photos, 旧数据仍可见. -->
                     <!-- T161: 投入照片 (含逐张标注) -->
                     <div class="trad-item">
-                      <span class="trad-label">投入照片</span>
+                      <span class="trad-label">{{ t('production.batches_detail.text_dbeb27142959') }}</span>
                       <template v-if="stepInputPhotos(row).length > 0">
                         <div
                           v-for="(media, i) in evidenceMediaItems(stepInputPhotos(row))"
@@ -1323,12 +1328,12 @@ function goToReversalList() {
                           <!-- T161 annotation badge (label + note), only shown when present -->
                           <template v-if="stepInputPhotoAnnotations(row)[i]?.label || stepInputPhotoAnnotations(row)[i]?.note">
                             <div class="photo-annot-badge">
-                              <el-tag
+                              <UBadge variant="soft"
                                 v-if="stepInputPhotoAnnotations(row)[i]?.label"
-                                size="small"
-                                type="warning"
+                                size="sm"
+                                color="warning"
                                 class="annot-label-tag"
-                              >{{ stepInputPhotoAnnotations(row)[i]?.label }}</el-tag>
+                              >{{ stepInputPhotoAnnotations(row)[i]?.label }}</UBadge>
                               <span
                                 v-if="stepInputPhotoAnnotations(row)[i]?.note"
                                 class="annot-note-text"
@@ -1341,7 +1346,7 @@ function goToReversalList() {
                     </div>
                     <!-- T161: 产出照片 (含逐张标注) -->
                     <div class="trad-item">
-                      <span class="trad-label">产出照片</span>
+                      <span class="trad-label">{{ t('production.batches_detail.text_3bda8ae895d8') }}</span>
                       <template v-if="stepOutputPhotos(row).length > 0">
                         <div
                           v-for="(media, i) in evidenceMediaItems(stepOutputPhotos(row))"
@@ -1368,12 +1373,12 @@ function goToReversalList() {
                           <!-- T161 annotation badge (label + note), only shown when present -->
                           <template v-if="stepOutputPhotoAnnotations(row)[i]?.label || stepOutputPhotoAnnotations(row)[i]?.note">
                             <div class="photo-annot-badge">
-                              <el-tag
+                              <UBadge variant="soft"
                                 v-if="stepOutputPhotoAnnotations(row)[i]?.label"
-                                size="small"
-                                type="success"
+                                size="sm"
+                                color="success"
                                 class="annot-label-tag"
-                              >{{ stepOutputPhotoAnnotations(row)[i]?.label }}</el-tag>
+                              >{{ stepOutputPhotoAnnotations(row)[i]?.label }}</UBadge>
                               <span
                                 v-if="stepOutputPhotoAnnotations(row)[i]?.note"
                                 class="annot-note-text"
@@ -1386,7 +1391,7 @@ function goToReversalList() {
                     </div>
                     <!-- legacy 回退: 旧数据无 input/output 分组时, 用合并 photos 兜底 (新数据此组不显示) -->
                     <div v-if="stepLegacyFallbackPhotos(row).length > 0" class="trad-item">
-                      <span class="trad-label">证据照片</span>
+                      <span class="trad-label">{{ t('production.batches_detail.text_27c40ac7ca79') }}</span>
                       <template
                         v-for="(media, i) in evidenceMediaItems(stepLegacyFallbackPhotos(row))"
                         :key="'legacy-' + i"
@@ -1412,7 +1417,7 @@ function goToReversalList() {
                     </div>
                     <!-- 工时段: 每段 起-止 N人 备注 -->
                     <div class="trad-item">
-                      <span class="trad-label">工时段</span>
+                      <span class="trad-label">{{ t('production.batches_detail.text_1bbed7895e17') }}</span>
                       <template v-if="stepSegments(row).length > 0">
                         <span
                           v-for="(seg, i) in stepSegments(row)"
@@ -1424,7 +1429,7 @@ function goToReversalList() {
                     </div>
                     <!-- 副产物: 名称 数量单位 列表 -->
                     <div class="trad-item">
-                      <span class="trad-label">副产物</span>
+                      <span class="trad-label">{{ t('production.batches_detail.text_429a76426c21') }}</span>
                       <template v-if="stepByproducts(row).length > 0">
                         <span
                           v-for="(bp, i) in stepByproducts(row)"
@@ -1436,48 +1441,48 @@ function goToReversalList() {
                     </div>
                     <!-- 损耗 / 留样: 数量 null → "—" (非 0) -->
                     <div class="trad-item">
-                      <span class="trad-label">损耗</span>
+                      <span class="trad-label">{{ t('production.batches_detail.text_efb295278025') }}</span>
                       <span class="trad-value">{{ fmtDash(row.wasteQuantity, displayProcessUnit(row.outputUnit)) }}</span>
-                      <span class="trad-label" style="margin-left: 24px">留样</span>
+                      <span class="trad-label" style="margin-left: 24px">{{ t('production.batches_detail.text_0e09ee755f65') }}</span>
                       <span class="trad-value">{{ fmtDash(row.sampleRetainQuantity, displayProcessUnit(row.outputUnit)) }}</span>
                     </div>
                   </template>
-                  <span v-else class="trad-empty">本道无补充明细 (证据照片 / 工时段 / 副产物 / 损耗 / 留样)</span>
+                  <span v-else class="trad-empty">{{ t('production.batches_detail.text_05e5d236d8d7') }}</span>
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="道" width="60" align="center">
+            <el-table-column :label="t('production.batches_detail.label_00a9d5bd97c2')" width="60" align="center">
               <template #default="{ row }">{{ row.processOrder }}</template>
             </el-table-column>
-            <el-table-column label="工序" min-width="150" show-overflow-tooltip>
+            <el-table-column :label="t('production.batches_detail.label_648cd106a0b7')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
                 <span>{{ row.processName || ('第' + row.processOrder + '道') }}</span>
                 <!-- 单元3 (F006 三阶段): 道阶段徽标 — 待投料/生产中/已完工. null (legacy) → 无徽标. -->
-                <el-tag
+                <CompatTag
                   v-if="phaseTag(row.phase)"
                   :type="phaseTag(row.phase)!.type"
                   size="small"
                   effect="plain"
                   style="margin-left: 6px"
-                >{{ phaseTag(row.phase)!.text }}</el-tag>
+                >{{ phaseTag(row.phase)!.text }}</CompatTag>
               </template>
             </el-table-column>
-            <el-table-column label="投入" width="130" align="right">
+            <el-table-column :label="t('production.batches_detail.label_21477bfd41fb')" width="130" align="right">
               <template #default="{ row }">{{ formatNum(row.totalInput) }} {{ displayProcessUnit(row.inputUnit) }}</template>
             </el-table-column>
-            <el-table-column label="产出" width="130" align="right">
+            <el-table-column :label="t('production.batches_detail.label_4c97f9db086d')" width="130" align="right">
               <template #default="{ row }">{{ formatNum(row.totalOutput) }} {{ displayProcessUnit(row.outputUnit) }}</template>
             </el-table-column>
             <!-- SP1 双产出: outputKind=SEMI/BOTH 时展示半成品产出量 + semiCode; null/FINISHED → 隐藏 -->
-            <el-table-column label="产出类型" width="90" align="center">
+            <el-table-column :label="t('production.batches_detail.label_2e45484f0107')" width="90" align="center">
               <template #default="{ row }">
                 <span v-if="!row.outputKind || row.outputKind === 'FINISHED'">—</span>
-                <el-tag v-else-if="row.outputKind === 'SEMI'" type="warning" size="small">纯半成品</el-tag>
-                <el-tag v-else-if="row.outputKind === 'BOTH'" type="success" size="small">双产出</el-tag>
+                <UBadge variant="soft" v-else-if="row.outputKind === 'SEMI'" color="warning" size="sm">{{ t('production.batches_detail.text_5d83d7cad53e') }}</UBadge>
+                <UBadge variant="soft" v-else-if="row.outputKind === 'BOTH'" color="success" size="sm">{{ t('production.batches_detail.text_9b45ba877692') }}</UBadge>
                 <span v-else>{{ row.outputKind }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="半成品产出" width="160" align="right">
+            <el-table-column :label="t('production.batches_detail.label_b511e955b186')" width="160" align="right">
               <template #default="{ row }">
                 <template v-if="row.semiOutputQuantity != null">
                   <span>{{ formatNum(row.semiOutputQuantity) }} {{ row.semiOutputUnit || '' }}</span>
@@ -1493,7 +1498,7 @@ function goToReversalList() {
                 <span v-else>—</span>
               </template>
             </el-table-column>
-            <el-table-column label="出成率" width="110" align="center">
+            <el-table-column :label="t('production.batches_detail.label_14026dc5dd7f')" width="110" align="center">
               <template #default="{ row }">
                 <span v-if="!row.unitComparable">—</span>
                 <span v-else :class="{ 'text-danger': row.yieldAlert }" :title="row.yieldAlert || ''">
@@ -1501,28 +1506,28 @@ function goToReversalList() {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="结转" width="110" align="right">
+            <el-table-column :label="t('production.batches_detail.label_0c5b8086009b')" width="110" align="right">
               <template #default="{ row }">
                 <span v-if="row.carryover == null">—</span>
                 <span v-else :class="{ 'text-warning': Number(row.carryover) > 0 }">{{ formatNum(row.carryover) }}</span>
               </template>
             </el-table-column>
             <!-- P1-3 (G4): 逐道人数/工时 (张权 "用了多少人 / 一个人一个小时"); null 显 "—" -->
-            <el-table-column label="人数" width="80" align="center">
+            <el-table-column :label="t('production.batches_detail.label_389485a87c70')" width="80" align="center">
               <template #default="{ row }">
                 <span v-if="row.totalWorkers == null">—</span>
-                <span v-else>{{ row.totalWorkers }} 人</span>
+                <span v-else>{{ row.totalWorkers }} {{ t('production.batches_detail.text_50f5d65d5729') }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="工时" width="100" align="right">
+            <el-table-column :label="t('production.batches_detail.label_b24c8b905cb4')" width="100" align="right">
               <template #default="{ row }">
                 <span v-if="row.totalWorkMinutes == null">—</span>
-                <span v-else>{{ row.totalWorkMinutes }} 分钟</span>
+                <span v-else>{{ row.totalWorkMinutes }} {{ t('production.batches_detail.text_bd957bc497aa') }}</span>
               </template>
             </el-table-column>
             <!-- 适配单元5 (F006 传统报工): 证据列 — 首张缩略图 + 📷 张数; 点击展开行看全部细节.
                  无照片 → "—". 镜像 AttachmentList 的 el-image + preview-src-list. -->
-            <el-table-column label="证据" width="92" align="center">
+            <el-table-column :label="t('production.batches_detail.label_d883c636d3f8')" width="92" align="center">
               <template #default="{ row }">
                 <div v-if="stepPhotos(row).length > 0" class="evidence-cell">
                   <span v-if="firstEvidenceMedia(row)?.error" role="status">{{ firstEvidenceMedia(row)?.error }}</span>
@@ -1547,54 +1552,54 @@ function goToReversalList() {
                 <span v-else>—</span>
               </template>
             </el-table-column>
-            <el-table-column label="过程处理" width="120" align="right">
+            <el-table-column :label="t('production.batches_detail.label_bae48fa6adb3')" width="120" align="right">
               <template #default="{ row }">{{ fmtDash(row.processedQuantity, displayProcessUnit(row.processedUnit)) }}</template>
             </el-table-column>
-            <el-table-column label="阶段产出" width="120" align="right">
+            <el-table-column :label="t('production.batches_detail.label_0e746c399587')" width="120" align="right">
               <template #default="{ row }">{{ fmtDash(row.stageOutputQuantity, displayProcessUnit(row.stageOutputUnit)) }}</template>
             </el-table-column>
-            <el-table-column label="过程损耗" width="120" align="right">
+            <el-table-column :label="t('production.batches_detail.label_acd342114eb1')" width="120" align="right">
               <template #default="{ row }">{{ fmtDash(row.segmentWasteQuantity, displayProcessUnit(row.segmentWasteUnit)) }}</template>
             </el-table-column>
             <!-- A.6 逐道成本: 人工/材料/小计. null (未配工价 / 无原料单价) → "—" (非 ¥0). canViewPrice 门控. -->
-            <el-table-column v-if="canViewPrice" label="人工成本" width="120" align="right">
+            <el-table-column v-if="canViewPrice" :label="t('production.batches_detail.label_a85b1194423e')" width="120" align="right">
               <template #default="{ row }">{{ secretAwareCell(row, 'laborCost', formatCostDash) }}</template>
             </el-table-column>
-            <el-table-column v-if="canViewPrice" label="材料成本" width="120" align="right">
+            <el-table-column v-if="canViewPrice" :label="t('production.batches_detail.label_386e3ff6df8f')" width="120" align="right">
               <template #default="{ row }">{{ secretAwareCell(row, 'materialCost', formatCostDash) }}</template>
             </el-table-column>
-            <el-table-column v-if="canViewPrice" label="小计" width="120" align="right">
+            <el-table-column v-if="canViewPrice" :label="t('production.batches_detail.label_ab2656bdd01d')" width="120" align="right">
               <template #default="{ row }">{{ secretAwareCell(row, 'stepCost', formatCostDash) }}</template>
             </el-table-column>
           </el-table>
           <div class="yield-summary">
-            合计: {{ formatNum(yieldData.firstStepInput) }} {{ displayProcessUnit(yieldData.firstStepInputUnit) }}
+            {{ t('production.batches_detail.text_b4a950a68622') }} {{ formatNum(yieldData.firstStepInput) }} {{ displayProcessUnit(yieldData.firstStepInputUnit) }}
             → {{ formatNum(yieldData.lastStepOutput) }} {{ displayProcessUnit(yieldData.lastStepOutputUnit) }}
-            &nbsp;累计出成率 {{ cumulativeDisplay }}
+            {{ t('production.batches_detail.text_a87227abddea') }} {{ cumulativeDisplay }}
             <!-- P1-3 (G4): 整批工时/人次 — 跨道相加是"人次"(同一人多道重复计), 诚实标注 -->
-            <span v-if="yieldData.totalWorkMinutes != null">&nbsp;·&nbsp;总工时 {{ yieldData.totalWorkMinutes }} 分钟</span>
-            <span v-if="yieldData.totalWorkers != null">&nbsp;·&nbsp;总人次 {{ yieldData.totalWorkers }}</span>
+            <span v-if="yieldData.totalWorkMinutes != null">{{ t('production.batches_detail.text_9193009aa4ce') }} {{ yieldData.totalWorkMinutes }} {{ t('production.batches_detail.text_bd957bc497aa') }}</span>
+            <span v-if="yieldData.totalWorkers != null">{{ t('production.batches_detail.text_ec98abb4fa44') }} {{ yieldData.totalWorkers }}</span>
           </div>
           <!-- 适配单元5 (F006 传统报工): 批次级 总损耗 / 总留样 汇总. null (未记录) → "—" (非 0). -->
           <div v-if="hasBatchTraditionalSummary" class="yield-trad-summary">
-            <span class="trad-summary-item">总损耗 {{ fmtDash(yieldData.totalWaste, displayProcessUnit(yieldData.lastStepOutputUnit)) }}</span>
-            <span class="trad-summary-item">总留样 {{ fmtDash(yieldData.totalSampleRetain, displayProcessUnit(yieldData.lastStepOutputUnit)) }}</span>
+            <span class="trad-summary-item">{{ t('production.batches_detail.text_16730250f608') }} {{ fmtDash(yieldData.totalWaste, displayProcessUnit(yieldData.lastStepOutputUnit)) }}</span>
+            <span class="trad-summary-item">{{ t('production.batches_detail.text_28e569e83323') }} {{ fmtDash(yieldData.totalSampleRetain, displayProcessUnit(yieldData.lastStepOutputUnit)) }}</span>
           </div>
           <!-- A.6 整批逐道成本汇总: 总人工/总材料/总成本. null (无法计算) → "—" (非 ¥0). canViewPrice 门控. -->
           <div v-if="canViewPrice" class="yield-cost-summary">
-            <span class="cost-item">报工人工成本 {{ secretAwareCell(yieldData, 'totalLaborCost', formatCostDash) }}</span>
-            <span class="cost-item">报工材料成本 {{ secretAwareCell(yieldData, 'totalMaterialCost', formatCostDash) }}</span>
-            <span class="cost-item cost-item-total">报工记录小计 {{ secretAwareCell(yieldData, 'totalCost', formatCostDash) }}</span>
+            <span class="cost-item">{{ t('production.batches_detail.text_7eef60fee422') }} {{ secretAwareCell(yieldData, 'totalLaborCost', formatCostDash) }}</span>
+            <span class="cost-item">{{ t('production.batches_detail.text_e8e9fbc7cb37') }} {{ secretAwareCell(yieldData, 'totalMaterialCost', formatCostDash) }}</span>
+            <span class="cost-item cost-item-total">{{ t('production.batches_detail.text_e202e5058d53') }} {{ secretAwareCell(yieldData, 'totalCost', formatCostDash) }}</span>
           </div>
-        </el-card>
+        </UCard>
 
         <!-- T161: 报工证据相册卡 — 跨步骤平铺所有证据照片/视频, 无需逐行展开.
              只在有逐道报工数据 (hasYield) 且至少有 1 张证据 (hasEvidenceGallery) 时显示.
              总数 = 0 时整块隐藏, 诚实空态由各步骤展开行内承载. -->
-        <el-card v-if="hasEvidenceGallery" shadow="never" class="detail-card gallery-card">
+        <UCard v-if="hasEvidenceGallery"  class="detail-card gallery-card">
           <template #header>
-            <span class="section-title">报工证据</span>
-            <span class="section-meta">共 {{ totalEvidenceCount }} 张 · 按工序顺序排列</span>
+            <span class="section-title">{{ t('production.batches_detail.text_96a28233eee8') }}</span>
+            <span class="section-meta">{{ t('production.batches_detail.text_76e547a8fa54') }} {{ totalEvidenceCount }} {{ t('production.batches_detail.text_6888e9f43d39') }}</span>
           </template>
           <div class="gallery-grid">
             <div
@@ -1623,105 +1628,105 @@ function goToReversalList() {
               />
               <!-- label: 道序 · 工序名 · 阶段 -->
               <div class="gallery-label">
-                <span class="gallery-order">第{{ item.processOrder }}道</span>
+                <span class="gallery-order">{{ t('production.batches_detail.text_af50a0fe2a50') }}{{ item.processOrder }}{{ t('production.batches_detail.text_00a9d5bd97c2') }}</span>
                 <span class="gallery-process-name">{{ item.processName }}</span>
-                <el-tag
+                <CompatTag
                   :type="item.phase === 'input' ? 'primary' : item.phase === 'output' ? 'success' : 'info'"
                   size="small"
                   effect="plain"
                   class="gallery-phase-tag"
-                >{{ phaseLabel(item.phase) }}</el-tag>
+                >{{ phaseLabel(item.phase) }}</CompatTag>
               </div>
             </div>
           </div>
-        </el-card>
+        </UCard>
 
         <!-- G6/G7 Wave 4: 半成品库存 (WIP) — 每道工序中间品产出/已领/余额/状态.
              端点 YieldReportController GET /wip. 无 WIP → 整块隐藏 (诚实空态). -->
-        <el-card v-if="hasWip" shadow="never" class="detail-card">
+        <UCard v-if="hasWip"  class="detail-card">
           <template #header>
-            <span class="section-title">半成品库存 (WIP)</span>
-            <span class="section-meta">共 {{ wipRows.length }} 道</span>
+            <span class="section-title">{{ t('production.batches_detail.text_d4831e10f0b9') }}</span>
+            <span class="section-meta">{{ t('production.batches_detail.text_76e547a8fa54') }} {{ wipRows.length }} {{ t('production.batches_detail.text_00a9d5bd97c2') }}</span>
           </template>
-          <el-table :data="wipRows" border stripe size="small" style="width: 100%">
-            <el-table-column label="道" width="60" align="center">
+          <CompatTable :data="wipRows" border stripe size="small" style="width: 100%">
+            <CompatTableColumn :label="t('production.batches_detail.label_00a9d5bd97c2')" width="60" align="center">
               <template #default="{ row }">{{ row.processOrder ?? '-' }}</template>
-            </el-table-column>
-            <el-table-column label="工序" min-width="120" show-overflow-tooltip>
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_648cd106a0b7')" min-width="120" show-overflow-tooltip>
               <template #default="{ row }">{{ row.processName || ('第' + (row.processOrder ?? '?') + '道') }}</template>
-            </el-table-column>
-            <el-table-column label="工序批次号" min-width="180" show-overflow-tooltip>
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_ea38cfe6e319')" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">{{ row.intermediateBatchNo || '-' }}</template>
-            </el-table-column>
-            <el-table-column label="产出" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_4c97f9db086d')" width="120" align="right">
               <template #default="{ row }">{{ formatNum(row.producedQuantity) }} {{ displayProcessUnit(row.unit) }}</template>
-            </el-table-column>
-            <el-table-column label="已领" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_d49a8c207269')" width="120" align="right">
               <template #default="{ row }">{{ formatNum(row.consumedQuantity) }} {{ displayProcessUnit(row.unit) }}</template>
-            </el-table-column>
-            <el-table-column label="余额" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_dc569f3d8dfd')" width="120" align="right">
               <template #default="{ row }">
                 <span :class="{ 'text-warning': Number(row.availableQuantity) > 0 }">
                   {{ formatNum(row.availableQuantity) }} {{ displayProcessUnit(row.unit) }}
                 </span>
               </template>
-            </el-table-column>
+            </CompatTableColumn>
             <!-- 段1: 双出成率 — 对上工序 / 对原料 (单位不可比 → "—", 诚实留空) -->
-            <el-table-column label="对上工序" width="110" align="right">
+            <CompatTableColumn :label="t('production.batches_detail.label_5bd685c40908')" width="110" align="right">
               <template #default="{ row }">
                 {{ row.stepYieldRate != null ? (Number(row.stepYieldRate) * 100).toFixed(1) + '%' : '—' }}
               </template>
-            </el-table-column>
-            <el-table-column label="对原料" width="110" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_73e07a9df6bd')" width="110" align="right">
               <template #default="{ row }">
                 {{ row.cumulativeYieldRate != null ? (Number(row.cumulativeYieldRate) * 100).toFixed(1) + '%' : '—' }}
               </template>
-            </el-table-column>
-            <el-table-column label="状态" width="100" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_6320b4a8722a')" width="100" align="center">
               <template #default="{ row }">
-                <el-tag :type="getWipStatusType(row.status)" size="small">{{ getWipStatusText(row.status) }}</el-tag>
+                <CompatTag :type="getWipStatusType(row.status)" size="small">{{ getWipStatusText(row.status) }}</CompatTag>
               </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
+            </CompatTableColumn>
+          </CompatTable>
+        </UCard>
 
         <!-- T4-D4 (issue #533): F006 customer asked for raw_material consumption visibility on
              batch detail. Backend /processing/material-consumptions/batch/{id} (MaterialConsumption-
              Controller:151) returns enriched rows; this card renders them. Field names verified against
              enrichConsumptionWithMaps response Map (post-review fix for reviewer C1/I1/I2/I3/I4). -->
-        <el-card v-if="consumptions.length > 0" shadow="never" class="detail-card">
+        <UCard v-if="consumptions.length > 0"  class="detail-card">
           <template #header>
-            <span class="section-title">原料消耗记录</span>
-            <span class="section-meta">共 {{ consumptions.length }} 条</span>
+            <span class="section-title">{{ t('production.batches_detail.text_b7646210eedf') }}</span>
+            <span class="section-meta">{{ t('production.batches_detail.text_76e547a8fa54') }} {{ consumptions.length }} {{ t('production.batches_detail.text_f004f1d84cf9') }}</span>
           </template>
-          <el-table :data="consumptions" border stripe size="small" style="width: 100%">
-            <el-table-column prop="materialTypeName" label="原料" min-width="180" show-overflow-tooltip>
+          <CompatTable :data="consumptions" border stripe size="small" style="width: 100%">
+            <CompatTableColumn prop="materialTypeName" :label="t('production.batches_detail.label_e63280c7ebcc')" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">{{ row.materialTypeName || row.materialTypeId || '-' }}</template>
-            </el-table-column>
-            <el-table-column prop="batchNumber" label="批次号" min-width="160" show-overflow-tooltip>
+            </CompatTableColumn>
+            <CompatTableColumn prop="batchNumber" :label="t('production.batches_detail.label_cb5386f1a98a')" min-width="160" show-overflow-tooltip>
               <template #default="{ row }">{{ row.batchNumber || '-' }}</template>
-            </el-table-column>
-            <el-table-column prop="quantity" label="消耗数量" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn prop="quantity" :label="t('production.batches_detail.label_74fa8d2e5539')" width="120" align="right">
               <template #default="{ row }">{{ formatNum(row.quantity) }}</template>
-            </el-table-column>
-            <el-table-column prop="unit" label="单位" width="80" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn prop="unit" :label="t('production.batches_detail.label_80b19d68b149')" width="80" align="center">
               <template #default="{ row }">{{ displayProcessUnit(row.unit) || '-' }}</template>
-            </el-table-column>
-            <el-table-column v-if="canViewPrice" prop="unitPrice" label="单价" width="110" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn v-if="canViewPrice" prop="unitPrice" :label="t('production.batches_detail.label_af05b87cf68d')" width="110" align="right">
               <template #default="{ row }">{{ formatCost(row.unitPrice) }}</template>
-            </el-table-column>
-            <el-table-column v-if="canViewPrice" prop="totalCost" label="小计" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn v-if="canViewPrice" prop="totalCost" :label="t('production.batches_detail.label_ab2656bdd01d')" width="120" align="right">
               <template #default="{ row }">{{ secretAwareCell(row, 'totalCost', formatCost) }}</template>
-            </el-table-column>
-            <el-table-column prop="consumptionTime" label="消耗时间" width="160">
+            </CompatTableColumn>
+            <CompatTableColumn prop="consumptionTime" :label="t('production.batches_detail.label_7fe668cd3101')" width="160">
               <template #default="{ row }">{{ formatDateTime(row.consumedAt || row.consumptionTime || row.createdAt) }}</template>
-            </el-table-column>
-          </el-table>
-        </el-card>
+            </CompatTableColumn>
+          </CompatTable>
+        </UCard>
 
         <!-- T140: 工序明细 section (from WorkProcessTask list) -->
-        <el-card
-          shadow="never"
+        <UCard
+          
           class="detail-card process-tasks-card"
           :class="{ 'is-deep-link-highlight': isAssignmentDeepLinkHighlighted }"
           data-testid="process-tasks-card"
@@ -1729,64 +1734,64 @@ function goToReversalList() {
           <template #header>
             <div class="section-header-row">
               <div class="section-heading">
-                <span class="section-title">工序明细</span>
-                <span v-if="workProcessTasks.length > 0" class="section-meta">共 {{ workProcessTasks.length }} 道</span>
+                <span class="section-title">{{ t('production.batches_detail.text_12a22693ba99') }}</span>
+                <span v-if="workProcessTasks.length > 0" class="section-meta">{{ t('production.batches_detail.text_76e547a8fa54') }} {{ workProcessTasks.length }} {{ t('production.batches_detail.text_00a9d5bd97c2') }}</span>
               </div>
               <div v-if="canWrite && workProcessTasks.length > 0" class="task-assignment-actions">
-                <el-checkbox
+                <CompatCheckbox
                   :model-value="assignableTasks.length > 0 && selectedTaskIds.length === assignableTasks.length"
                   :indeterminate="selectedTaskIds.length > 0 && selectedTaskIds.length < assignableTasks.length"
                   :disabled="assignableTasks.length === 0 || assignmentSaving"
-                  @change="(checked: boolean) => toggleAllAssignable(checked)"
+                  @change="(checked: unknown) => toggleAllAssignable(checked === true)"
                 >
-                  全选可分配工序
-                </el-checkbox>
-                <el-button
-                  type="primary"
+                  {{ t('production.batches_detail.text_a2f406909971') }}
+                </CompatCheckbox>
+                <UButton
+                  color="primary"
                   :disabled="selectedTaskIds.length === 0 || assignmentSaving"
                   @click="openAssignmentDialog()"
                 >
-                  分配操作员<span v-if="selectedTaskIds.length > 0">（{{ selectedTaskIds.length }}）</span>
-                </el-button>
+                  {{ t('production.batches_detail.action_59a2a87b9fe7') }}<span v-if="selectedTaskIds.length > 0">（{{ selectedTaskIds.length }}）</span>
+                </UButton>
               </div>
             </div>
           </template>
           <!-- 诚实空态: 批次未 spawn 工序任务 (转为批次时还未点"生成工序任务") -->
           <div v-if="workProcessTasks.length === 0 && stageRecords.length > 0" data-testid="stage-records-fallback">
-            <el-alert
+            <CompatAlert
               type="info"
               :closable="false"
               show-icon
-              title="来源：加工环节记录（非 App 逐道报工）。本批次没有逐道报工任务，以下是已录入的工序记录。"
+              :title="t('production.batches_detail.title_4f52ed82d9eb')"
               style="margin-bottom:8px"
             />
-            <el-table :data="stageRecords" border stripe size="small" style="width: 100%">
-              <el-table-column label="道" width="60" align="center">
+            <CompatTable :data="stageRecords" border stripe size="small" style="width: 100%">
+              <CompatTableColumn :label="t('production.batches_detail.label_00a9d5bd97c2')" width="60" align="center">
                 <template #default="{ row }">{{ row.stageOrder ?? '-' }}</template>
-              </el-table-column>
-              <el-table-column label="工序" min-width="140" show-overflow-tooltip>
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_648cd106a0b7')" min-width="140" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.stageName || '-' }}</template>
-              </el-table-column>
-              <el-table-column label="投入" width="110" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_21477bfd41fb')" width="110" align="right">
                 <template #default="{ row }">{{ row.inputWeight != null ? formatNum(row.inputWeight) + ' kg' : '—' }}</template>
-              </el-table-column>
-              <el-table-column label="产出" width="110" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_4c97f9db086d')" width="110" align="right">
                 <template #default="{ row }">{{ row.outputWeight != null ? formatNum(row.outputWeight) + ' kg' : '—' }}</template>
-              </el-table-column>
-              <el-table-column label="时长(分)" width="90" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_89b6976337ea')" width="90" align="right">
                 <template #default="{ row }">{{ row.durationMinutes ?? '—' }}</template>
-              </el-table-column>
-              <el-table-column label="结束时间" width="160">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_f50276449943')" width="160">
                 <template #default="{ row }">{{ row.endTime ? formatDateTime(row.endTime) : '—' }}</template>
-              </el-table-column>
-              <el-table-column label="记录说明" min-width="260" show-overflow-tooltip>
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_d283b594177d')" min-width="260" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.notes || '—' }}</template>
-              </el-table-column>
-            </el-table>
+              </CompatTableColumn>
+            </CompatTable>
           </div>
-          <el-empty
+          <CompatEmpty
             v-else-if="workProcessTasks.length === 0"
-            description="暂无工序任务 (批次生产启动后可生成)"
+            :description="t('production.batches_detail.description_c15ed7bf33cc')"
             :image-size="60"
           />
           <div v-else class="process-task-list">
@@ -1796,20 +1801,20 @@ function goToReversalList() {
               class="process-task-row"
               @click="openTaskDrawer(task)"
             >
-              <el-tooltip
+              <CompatTooltip
                 v-if="canWrite"
-                :content="taskAssignmentDisabledReason(task.status) || '勾选这道工序进行分配'"
+                :content="taskAssignmentDisabledReason(task.status) || t('production.batches_detail.content_474ccac196ed')"
                 placement="top"
               >
                 <span class="task-select" @click.stop>
-                  <el-checkbox
-                    v-model="selectedTaskIds"
-                    :value="task.id"
+                  <CompatCheckbox
+                    :model-value="selectedTaskIds.includes(task.id)"
+                    @update:model-value="(on: unknown) => { selectedTaskIds = on === true ? [...selectedTaskIds.filter((id) => id !== task.id), task.id] : selectedTaskIds.filter((id) => id !== task.id); }"
                     :disabled="isTerminalTaskStatus(task.status) || assignmentSaving"
                     :aria-label="`选择第${task.processOrder}道工序`"
                   />
                 </span>
-              </el-tooltip>
+              </CompatTooltip>
               <!-- 道序号 -->
               <div class="task-order">
                 <span class="order-badge">{{ task.processOrder }}</span>
@@ -1817,58 +1822,58 @@ function goToReversalList() {
               <!-- 工序名 + 状态 -->
               <div class="task-main">
                 <span class="task-name">{{ task.processName || ('第' + task.processOrder + '道工序') }}</span>
-                <el-tag
+                <CompatTag
                   :type="getTaskStatusType(task.status)"
                   size="small"
                   class="task-status-tag"
                 >
                   {{ getTaskStatusText(task.status) }}
-                </el-tag>
+                </CompatTag>
               </div>
               <!-- 负责人始终只读展示；写入口统一走带确认与结果回读的对话框。 -->
               <div class="task-assignee" @click.stop>
                 <span v-if="task.assignedTo != null" class="task-assignee-text">
-                  <el-icon style="vertical-align: middle; margin-right: 2px"><User /></el-icon>
+                  <span style="vertical-align: middle; margin-right: 2px"><User /></span>
                   {{ task.assignedToName || '#' + task.assignedTo }}
                 </span>
-                <span v-else class="task-assignee-empty">未分配</span>
-                <el-tooltip
+                <span v-else class="task-assignee-empty">{{ t('production.batches_detail.text_52496e5aeff4') }}</span>
+                <CompatTooltip
                   v-if="canWrite"
-                  :content="taskAssignmentDisabledReason(task.status) || '选择本工厂在用的报工员；保存前会再次确认'"
+                  :content="taskAssignmentDisabledReason(task.status) || t('production.batches_detail.content_2882910bd0dd')"
                   placement="top"
                 >
-                  <el-button
-                    link
-                    type="primary"
-                    size="small"
+                  <UButton
+                    variant="link"
+                    color="primary"
+                    size="sm"
                     :disabled="isTerminalTaskStatus(task.status) || assignmentSaving"
                     @click="openAssignmentDialog(task)"
                   >
-                    {{ task.assignedTo == null ? '分配' : '改派' }}
-                  </el-button>
-                </el-tooltip>
+                    {{ task.assignedTo == null ? t('production.batches_detail.text_fc135337a267') : t('production.batches_detail.text_1ac7cfab4805') }}
+                  </UButton>
+                </CompatTooltip>
               </div>
               <!-- 实际产出 (已完工时显示) -->
               <div v-if="task.status === 'COMPLETED' && task.actualQuantity != null" class="task-output">
-                产出 {{ formatNum(task.actualQuantity) }} {{ displayProcessUnit(task.outputUnit || task.plannedUnit) }}
+                {{ t('production.batches_detail.text_4c97f9db086d') }} {{ formatNum(task.actualQuantity) }} {{ displayProcessUnit(task.outputUnit || task.plannedUnit) }}
               </div>
               <!-- 箭头 -->
               <div class="task-arrow">›</div>
             </div>
           </div>
-        </el-card>
+        </UCard>
 
-        <el-dialog
+        <CompatDialog
           v-model="assignmentDialogVisible"
-          title="分配工序操作员"
+          :title="t('production.batches_detail.title_7950b0f4cdef')"
           width="560px"
           :close-on-click-modal="!assignmentSaving"
           :close-on-press-escape="!assignmentSaving"
           :show-close="!assignmentSaving"
         >
           <div class="assignment-dialog-body">
-            <el-alert
-              title="只会更新已勾选的工序"
+            <CompatAlert
+              :title="t('production.batches_detail.title_783bac6d71fc')"
               :description="`当前选中 ${selectedTasks.length} 道；指派后只有该操作员本人和主管能报工。`"
               type="info"
               :closable="false"
@@ -1876,11 +1881,11 @@ function goToReversalList() {
             />
 
             <div class="assignment-field">
-              <label>报工员</label>
+              <label>{{ t('production.batches_detail.text_a6359cf3e756') }}</label>
               <el-select
                 v-model="assignmentTarget"
                 filterable
-                placeholder="搜索并选择本工厂报工员"
+                :placeholder="t('production.batches_detail.placeholder_35b84bfdff7f')"
                 style="width: 100%"
                 :loading="operatorsLoading"
                 :disabled="assignmentSaving"
@@ -1892,53 +1897,53 @@ function goToReversalList() {
                   :label="operatorLabel(op)"
                   :value="op.id"
                 />
-                <el-option label="取消负责人（恢复未分配）" value="__UNASSIGNED__" />
+                <el-option :label="t('production.batches_detail.label_053b7576b6b0')" value="__UNASSIGNED__" />
               </el-select>
-              <p class="field-help">名单仅来自当前工厂有效的操作员和报工员，不能手填用户编号。</p>
+              <p class="field-help">{{ t('production.batches_detail.text_7622c7d41da4') }}</p>
             </div>
 
-            <el-alert
+            <CompatAlert
               v-if="operatorsError"
               :title="operatorsError"
-              description="操作员名单没有加载成功，不能进行新的指派。"
+              :description="t('production.batches_detail.description_dc1ffea964e1')"
               type="error"
               :closable="false"
               show-icon
             />
 
             <div v-if="assignmentResult?.failed.length" class="assignment-failures">
-              <el-alert
+              <CompatAlert
                 :title="`${assignmentResult.succeeded.length} 道成功，${assignmentResult.failed.length} 道失败`"
-                description="已成功的不会回滚；下面这些工序没有确认生效，请处理后单独重试。"
+                :description="t('production.batches_detail.description_fc96ac1d4845')"
                 type="warning"
                 :closable="false"
                 show-icon
               />
               <ul>
                 <li v-for="failure in assignmentResult.failed" :key="failure.taskId">
-                  第 {{ failure.processOrder }} 道 {{ failure.processName }}：{{ failure.reason }}
+                  {{ t('production.batches_detail.text_af50a0fe2a50') }} {{ failure.processOrder }} {{ t('production.batches_detail.text_00a9d5bd97c2') }} {{ failure.processName }}：{{ failure.reason }}
                 </li>
               </ul>
             </div>
           </div>
 
           <template #footer>
-            <el-button :disabled="assignmentSaving" @click="assignmentDialogVisible = false">取消</el-button>
-            <el-button
-              type="primary"
+            <UButton color="neutral" variant="outline" :disabled="assignmentSaving" @click="assignmentDialogVisible = false">{{ t('production.batches_detail.action_2cd0f3be8738') }}</UButton>
+            <UButton
+              color="primary"
               :loading="assignmentSaving"
               :disabled="assignmentTarget == null || (assignmentTarget !== '__UNASSIGNED__' && !!operatorsError)"
               @click="saveAssignments"
             >
-              保存 {{ selectedTasks.length }} 道工序
-            </el-button>
+              {{ t('production.batches_detail.action_a3030bf8f16d') }} {{ selectedTasks.length }} {{ t('production.batches_detail.action_46b393e3d684') }}
+            </UButton>
           </template>
-        </el-dialog>
+        </CompatDialog>
 
         <!-- Timeline (T140 fixed: backend returns {time, event, status}; also handle {timestamp, title, action}) -->
-        <el-card v-if="timeline.length > 0" shadow="never" class="detail-card">
+        <UCard v-if="timeline.length > 0"  class="detail-card">
           <template #header>
-            <span class="section-title">生产时间线</span>
+            <span class="section-title">{{ t('production.batches_detail.text_aef9de85a8b0') }}</span>
           </template>
           <el-timeline>
             <el-timeline-item
@@ -1951,25 +1956,25 @@ function goToReversalList() {
               <div class="timeline-content">
                 <strong>{{ item.event || item.title || item.action || '-' }}</strong>
                 <p v-if="item.description || item.notes">{{ item.description || item.notes }}</p>
-                <p v-if="item.operatorName" class="timeline-operator">操作人: {{ item.operatorName }}</p>
+                <p v-if="item.operatorName" class="timeline-operator">{{ t('production.batches_detail.text_854a0bb8bb67') }} {{ item.operatorName }}</p>
               </div>
             </el-timeline-item>
           </el-timeline>
-        </el-card>
+        </UCard>
         <!-- Fallback: timeline empty (no events yet, batch just created without startTime/endTime) -->
-        <el-card v-else shadow="never" class="detail-card">
+        <UCard v-else  class="detail-card">
           <template #header>
-            <span class="section-title">生产时间线</span>
+            <span class="section-title">{{ t('production.batches_detail.text_aef9de85a8b0') }}</span>
           </template>
-          <el-empty description="暂无时间线记录" :image-size="60" />
-        </el-card>
+          <CompatEmpty :description="t('production.batches_detail.description_c1b1bafea73a')" :image-size="60" />
+        </UCard>
 
         <!-- T161: 附件卡澄清 — 此处是通用附件 (上传的单据/质检报告), 非逐道报工证据.
              报工证据照片见上方「报工证据」相册卡 (来自手机端逐道报工). -->
-        <el-card class="section-card" shadow="never" style="margin-top: 16px">
+        <UCard class="section-card"  style="margin-top: 16px">
           <template #header>
-            <span class="section-title">附件 <span class="attachment-card-note">(非报工证据)</span></span>
-            <div class="attachment-card-hint">报工证据照片见上方「报工证据」相册 / 逐道展开</div>
+            <span class="section-title">{{ t('production.batches_detail.text_c7225dbf105e') }} <span class="attachment-card-note">{{ t('production.batches_detail.text_f250e1cd4f75') }}</span></span>
+            <div class="attachment-card-hint">{{ t('production.batches_detail.text_a0d2f05db2b1') }}</div>
           </template>
           <AttachmentList
             entity-type="PRODUCTION_BATCH"
@@ -1986,80 +1991,80 @@ function goToReversalList() {
               @uploaded="attachmentRefreshKey++"
             />
           </div>
-        </el-card>
+        </UCard>
       </div>
     </template>
 
     <!-- T140: 工序任务详情抽屉 (点击工序行弹出) -->
-    <el-drawer
+    <CompatDrawer
       v-model="taskDrawerVisible"
-      :title="selectedTask ? (selectedTask.processName || ('第' + selectedTask.processOrder + '道工序')) + ' 详情' : '工序详情'"
+      :title="selectedTask ? (selectedTask.processName || ('第' + selectedTask.processOrder + '道工序')) + ' 详情' : t('production.batches_detail.title_40270dec525b')"
       direction="rtl"
       size="420px"
     >
       <template v-if="selectedTask">
-        <el-descriptions :column="1" border size="small">
-          <el-descriptions-item label="道序号">第 {{ selectedTask.processOrder }} 道</el-descriptions-item>
-          <el-descriptions-item label="工序名">{{ selectedTask.processName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="工序类别">{{ selectedTask.processCategory || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="getTaskStatusType(selectedTask.status)" size="small">
+        <CompatDescriptions :column="1" border size="small">
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_f08e3fdc5bcf')">{{ t('production.batches_detail.text_af50a0fe2a50') }} {{ selectedTask.processOrder }} {{ t('production.batches_detail.text_00a9d5bd97c2') }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_d3fb5c67321c')">{{ selectedTask.processName || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_219a24192c0d')">{{ selectedTask.processCategory || '-' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_6320b4a8722a')">
+            <CompatTag :type="getTaskStatusType(selectedTask.status)" size="small">
               {{ getTaskStatusText(selectedTask.status) }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="负责人">
+            </CompatTag>
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_a525346277ed')">
             <template v-if="selectedTask.assignedTo != null">
               {{ selectedTask.assignedToName || '#' + selectedTask.assignedTo }}
             </template>
-            <span v-else>未分配</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="计划数量">
+            <span v-else>{{ t('production.batches_detail.text_52496e5aeff4') }}</span>
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_19a908ffd1ae')">
             <template v-if="selectedTask.plannedQuantity != null">
               {{ formatNum(selectedTask.plannedQuantity) }} {{ selectedTask.plannedUnit || '' }}
             </template>
             <span v-else>—</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="实际产出">
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_60b6b37831c2')">
             <template v-if="selectedTask.status === 'COMPLETED' && selectedTask.actualQuantity != null">
               {{ formatNum(selectedTask.actualQuantity) }} {{ displayProcessUnit(selectedTask.outputUnit || selectedTask.plannedUnit) }}
             </template>
             <span v-else-if="selectedTask.status === 'COMPLETED'">—</span>
-            <span v-else class="text-warning">待报工</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="标准出成率">
+            <span v-else class="text-warning">{{ t('production.batches_detail.text_6d5f2a830343') }}</span>
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_ec72c7dc86e0')">
             <template v-if="selectedTask.standardYieldMin != null || selectedTask.standardYieldMax != null">
               {{ selectedTask.standardYieldMin != null ? formatPercent(selectedTask.standardYieldMin * 100) : '—' }}
               ~
               {{ selectedTask.standardYieldMax != null ? formatPercent(selectedTask.standardYieldMax * 100) : '—' }}
             </template>
             <span v-else>—</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="计划开始">{{ formatDateTime(selectedTask.plannedStartAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="计划结束">{{ formatDateTime(selectedTask.plannedEndAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="实际开始">{{ formatDateTime(selectedTask.actualStartAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="实际结束">{{ formatDateTime(selectedTask.actualEndAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="耗时">
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_75f703ba58e1')">{{ formatDateTime(selectedTask.plannedStartAt) || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_68204f8d1b09')">{{ formatDateTime(selectedTask.plannedEndAt) || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_4984df1f9bb7')">{{ formatDateTime(selectedTask.actualStartAt) || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_ba913b37715f')">{{ formatDateTime(selectedTask.actualEndAt) || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_e77e3d58b0dc')">
             <template v-if="selectedTask.actualMinutes != null">{{ formatDuration(selectedTask.actualMinutes) }}</template>
-            <template v-else-if="selectedTask.estimatedMinutes != null">预计 {{ formatDuration(selectedTask.estimatedMinutes) }}</template>
+            <template v-else-if="selectedTask.estimatedMinutes != null">{{ t('production.batches_detail.text_535c45e22096') }} {{ formatDuration(selectedTask.estimatedMinutes) }}</template>
             <span v-else>—</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="完成时间">{{ formatDateTime(selectedTask.completedAt) || '—' }}</el-descriptions-item>
-          <el-descriptions-item v-if="selectedTask.notes" label="备注" :span="1">
+          </CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('production.batches_detail.label_9a62e0a4ea3a')">{{ formatDateTime(selectedTask.completedAt) || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem v-if="selectedTask.notes" :label="t('production.batches_detail.label_daede9881787')" :span="1">
             {{ selectedTask.notes }}
-          </el-descriptions-item>
-        </el-descriptions>
+          </CompatDescriptionsItem>
+        </CompatDescriptions>
       </template>
-    </el-drawer>
+    </CompatDrawer>
 
     <!-- 单元 F (F006 REQ-21 "以订单的模式呈现…分订单分产品分工序"): 订单整体出成率弹窗 -->
-    <el-dialog
+    <CompatDialog
       v-model="orderYieldVisible"
-      title="本订单整体出成率"
+      :title="t('production.batches_detail.title_ebcef4570c30')"
       width="760px"
       append-to-body
     >
       <div v-loading="orderYieldLoading">
-        <el-alert
+        <CompatAlert
           v-if="orderYieldError"
           :title="orderYieldError"
           type="info"
@@ -2068,56 +2073,56 @@ function goToReversalList() {
         />
         <template v-else-if="orderYield">
           <div class="order-yield-meta">
-            订单号: {{ orderYield.orderId }} · 共 {{ orderYield.batchCount }} 个批次
+            {{ t('production.batches_detail.text_66d852d2b2b4') }} {{ orderYield.orderId }} {{ t('production.batches_detail.text_c8b281787653') }} {{ orderYield.batchCount }} {{ t('production.batches_detail.text_adc46b52038f') }}
           </div>
-          <el-empty
+          <UEmpty
             v-if="orderYield.batchCount === 0"
-            description="该订单下暂无生产批次"
+            :description="t('production.batches_detail.description_07e737cfc1b4')"
           />
           <template v-else>
-            <el-table :data="orderYield.batches" border stripe size="small" style="width: 100%">
-              <el-table-column label="批次号" min-width="180" show-overflow-tooltip>
+            <CompatTable :data="orderYield.batches" border stripe size="small" style="width: 100%">
+              <CompatTableColumn :label="t('production.batches_detail.label_cb5386f1a98a')" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.batchNumber || ('#' + (row.batchId ?? '-')) }}</template>
-              </el-table-column>
-              <el-table-column label="首道投入" width="130" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_221172bab690')" width="130" align="right">
                 <template #default="{ row }">{{ formatNum(row.firstStepInput) }} {{ row.firstStepInputUnit || '' }}</template>
-              </el-table-column>
-              <el-table-column label="末道产出" width="130" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_a9e7723c6631')" width="130" align="right">
                 <template #default="{ row }">{{ formatNum(row.lastStepOutput) }} {{ row.lastStepOutputUnit || '' }}</template>
-              </el-table-column>
-              <el-table-column label="累计出成率" width="120" align="center">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.batches_detail.label_a87227abddea')" width="120" align="center">
                 <template #default="{ row }">
                   <span>{{ formatRateDash(row.cumulativeYieldRate) }}</span>
-                  <el-tag v-if="row.inProgress" type="warning" size="small" effect="plain" style="margin-left: 6px">
-                    进行中
-                  </el-tag>
+                  <UBadge v-if="row.inProgress" color="warning" size="sm" variant="outline" style="margin-left: 6px">
+                    {{ t('production.batches_detail.text_dc9591e56d50') }}
+                  </UBadge>
                 </template>
-              </el-table-column>
-            </el-table>
+              </CompatTableColumn>
+            </CompatTable>
             <!-- 订单整体合计行: 单位不可比时 totalFirstInput/overallYieldRate 后端返 null → 显 "—" -->
             <div class="order-yield-summary">
               <span>
-                订单合计:
+                {{ t('production.batches_detail.text_3cbee1d45692') }}
                 {{ orderYield.totalFirstInput != null ? formatNum(orderYield.totalFirstInput) + ' ' + (orderYield.firstInputUnit || '') : '—' }}
                 →
                 {{ orderYield.totalLastOutput != null ? formatNum(orderYield.totalLastOutput) + ' ' + (orderYield.lastOutputUnit || '') : '—' }}
               </span>
               <span class="order-yield-rate">
-                整体出成率 {{ formatRateDash(orderYield.overallYieldRate) }}
+                {{ t('production.batches_detail.text_8fad2e516857') }} {{ formatRateDash(orderYield.overallYieldRate) }}
               </span>
             </div>
             <div v-if="orderYield.overallYieldRate == null" class="order-yield-note">
-              各批次单位不一致, 无法跨单位合计 (整体出成率不可比)
+              {{ t('production.batches_detail.text_af119046f9ea') }}
             </div>
             <div v-if="canViewPrice" class="order-yield-cost">
-              <span class="cost-item">报工人工成本 {{ secretAwareCell(orderYield, 'totalLaborCost', formatCostDash) }}</span>
-              <span class="cost-item">报工材料成本 {{ secretAwareCell(orderYield, 'totalMaterialCost', formatCostDash) }}</span>
-              <span class="cost-item cost-item-total">报工记录小计 {{ secretAwareCell(orderYield, 'totalCost', formatCostDash) }}</span>
+              <span class="cost-item">{{ t('production.batches_detail.text_7eef60fee422') }} {{ secretAwareCell(orderYield, 'totalLaborCost', formatCostDash) }}</span>
+              <span class="cost-item">{{ t('production.batches_detail.text_e8e9fbc7cb37') }} {{ secretAwareCell(orderYield, 'totalMaterialCost', formatCostDash) }}</span>
+              <span class="cost-item cost-item-total">{{ t('production.batches_detail.text_e202e5058d53') }} {{ secretAwareCell(orderYield, 'totalCost', formatCostDash) }}</span>
             </div>
           </template>
         </template>
       </div>
-    </el-dialog>
+    </CompatDialog>
 
     <SupplementalCostsDialog
       v-if="canWrite && canViewPrice && costBatchMatches && costSupplementalEditable && batch?.productionPlanId && batch.status === 'COMPLETED'"
@@ -2133,15 +2138,15 @@ function goToReversalList() {
     />
 
     <!-- ===== SP2: 整单撤回 Dialog ===== -->
-    <el-dialog
+    <CompatDialog
       v-model="reversalDialogVisible"
-      title="申请撤回整单"
+      :title="t('production.batches_detail.title_495bbe81f02f')"
       width="520px"
       :close-on-click-modal="false"
       destroy-on-close
     >
       <!-- 批次上下文（fool-proof Rule 2） -->
-      <el-alert
+      <CompatAlert
         :title="`撤回批次: ${batch?.batchNumber || '#' + batchId}`"
         type="warning"
         :closable="false"
@@ -2150,15 +2155,15 @@ function goToReversalList() {
       >
         <template #default>
           <div style="font-size:13px;color:var(--cs-muted);line-height:1.6;margin-top:4px">
-            产品: <strong>{{ batch?.productName || batch?.productType || '—' }}</strong><br>
+            {{ t('production.batches_detail.text_3d0b2fea16ed') }} <strong>{{ batch?.productName || batch?.productType || '—' }}</strong><br>
             {{ plannedQuantityLabel }}: <strong>{{ plannedQuantityOrNull(batch) != null ? plannedQuantityOrNull(batch) + ' ' + displayProcessUnit(batch?.unit) : '—' }}</strong><br>
-            当前状态: <strong>{{ batch ? getStatusText(batch.status) : '—' }}</strong>
+            {{ t('production.batches_detail.text_ae0373a145f3') }} <strong>{{ batch ? getStatusText(batch.status) : '—' }}</strong>
           </div>
         </template>
-      </el-alert>
+      </CompatAlert>
 
       <!-- 409 守卫拦截错误（fool-proof Rule 5: 显示后端 message + 跳转） -->
-      <el-alert
+      <CompatAlert
         v-if="reversalError"
         :title="reversalError.message"
         type="error"
@@ -2167,42 +2172,42 @@ function goToReversalList() {
         style="margin-bottom:16px"
       >
         <template v-if="reversalError.actionHint" #default>
-          <el-button
-            type="danger"
-            link
+          <UButton
+            color="error"
+            variant="link"
             style="margin-top:4px;font-size:12px"
             @click="goToReversalList"
-          >查看撤回申请列表</el-button>
+          >{{ t('production.batches_detail.action_e9b3e7ca8eac') }}</UButton>
         </template>
-      </el-alert>
+      </CompatAlert>
 
       <!-- 撤回原因（fool-proof Rule 3: dropdown + 其他才显 textarea） -->
       <div style="margin-bottom:8px">
-        <span style="font-size:13px;font-weight:500;color:var(--cs-text)">撤回原因</span>
+        <span style="font-size:13px;font-weight:500;color:var(--cs-text)">{{ t('production.batches_detail.text_24661bdbf95b') }}</span>
         <span style="color:var(--cs-danger);margin-left:2px">*</span>
       </div>
-      <el-select
+      <CompatSelect
         v-model="reversalReasonSelected"
-        placeholder="选择撤回原因"
+        :placeholder="t('production.batches_detail.placeholder_4db22d38b728')"
         style="width:100%;margin-bottom:10px"
       >
-        <el-option label="录入错误" value="录入错误" />
-        <el-option label="产品变更" value="产品变更" />
-        <el-option label="质量问题" value="质量问题" />
-        <el-option label="计划调整" value="计划调整" />
-        <el-option label="其他" value="其他" />
-      </el-select>
-      <el-input
+        <CompatOption :label="t('production.batches_detail.label_df8269972ba9')" value="录入错误" />
+        <CompatOption :label="t('production.batches_detail.label_41514121d5da')" value="产品变更" />
+        <CompatOption :label="t('production.batches_detail.label_0f22786cfc73')" value="质量问题" />
+        <CompatOption :label="t('production.batches_detail.label_a93962504ddd')" value="计划调整" />
+        <CompatOption :label="t('production.batches_detail.label_d2909f1647e7')" value="其他" />
+      </CompatSelect>
+      <CompatInput
         v-if="reversalReasonSelected === '其他'"
         v-model="reversalReasonOther"
         type="textarea"
         :rows="3"
-        placeholder="请补充说明撤回原因"
+        :placeholder="t('production.batches_detail.placeholder_a41581634609')"
         maxlength="300"
         show-word-limit
         style="margin-bottom:10px"
       />
-      <el-input
+      <CompatInput
         v-else
         v-model="reversalReasonOther"
         type="textarea"
@@ -2212,8 +2217,8 @@ function goToReversalList() {
         show-word-limit
       />
 
-      <el-alert
-        title="提交后将通知主管审批。若该批次无报工数据，将直接撤回。下游已领用或成品已出库时会被系统拦截。"
+      <CompatAlert
+        :title="t('production.batches_detail.title_5311cddfe4c4')"
         type="info"
         :closable="false"
         show-icon
@@ -2222,15 +2227,15 @@ function goToReversalList() {
 
       <template #footer>
         <div style="display:flex;justify-content:flex-end;gap:8px">
-          <el-button @click="reversalDialogVisible = false">取消</el-button>
-          <el-button
-            type="danger"
+          <UButton color="neutral" variant="outline" @click="reversalDialogVisible = false">{{ t('production.batches_detail.action_2cd0f3be8738') }}</UButton>
+          <UButton
+            color="error"
             :loading="reversalSubmitting"
             @click="submitReversal"
-          >确认提交撤回申请</el-button>
+          >{{ t('production.batches_detail.action_0d967347e999') }}</UButton>
         </div>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </div>
 </template>
 
