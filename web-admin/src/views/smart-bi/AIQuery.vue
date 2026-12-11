@@ -565,8 +565,10 @@ function renderRestoredCharts(messages: ChatMessage[]): void {
   void nextTick(() => {
     for (const message of messages) {
       if (message.role !== 'assistant' || answerTable(message.blocks)) continue;
-      if (message.chartConfig) renderChartFromConfig(message.id, message.chartConfig);
-      message.charts?.forEach((chart, index) => renderChartFromConfig(`${message.id}__${index}`, chart));
+      // 渲染会就地补 grid/label 等选项; 用副本渲染, 回读的消息保持与已存版本一致, 不触发回写。
+      const copy = (chart: ChartConfig): ChartConfig => JSON.parse(JSON.stringify(chart)) as ChartConfig;
+      if (message.chartConfig) renderChartFromConfig(message.id, copy(message.chartConfig));
+      message.charts?.forEach((chart, index) => renderChartFromConfig(`${message.id}__${index}`, copy(chart)));
     }
   });
 }

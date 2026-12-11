@@ -52,6 +52,11 @@ vi.mock('@/components/smartbi', () => ({ AIInsightPanel: { template: '<div />' }
 vi.mock('@/components/smartbi/SmartBIEmptyState.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/components/smart-bi/MaterializedAnalysisPanel.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/api/smartbi/materialized', () => ({ listFactoryTemplates: vi.fn(async () => []) }));
+// B335 答复回读/回写走自己的 fetch; 本文件按 fetch 调用数断言 SSE 入口, 隔离掉。
+vi.mock('@/api/smartbi/askHistory', () => ({
+  readAskHistory: vi.fn(async () => ({ status: 'empty' })),
+  saveAskHistoryMessage: vi.fn(async () => true),
+}));
 
 import AIQuery from '../AIQuery.vue';
 import { usePermissionStore } from '@/store/modules/permission';
