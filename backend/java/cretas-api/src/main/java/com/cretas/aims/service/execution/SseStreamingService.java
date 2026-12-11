@@ -251,6 +251,10 @@ public class SseStreamingService {
     @Autowired(required = false)
     private ReadToolPath readToolPath;
 
+    /** WEIMEI-ASK-1212: 一句话几项只读数据逐项执行并合成一条回答。缺席 (裸构造的单测) 时只走单项原流程。 */
+    @Autowired(required = false)
+    private MultiReadAnswerService multiReadAnswerService;
+
     @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-abstain:on}")
     private String kbAbstain = "on";
 
@@ -823,7 +827,9 @@ public class SseStreamingService {
 
             IntentMatchResult matchResult;
             try (UploadRecognitionScope uploadScope = verifiedUpload == null ? null
-                    : UploadRecognitionScope.open(verifiedUpload)) {
+                    : UploadRecognitionScope.open(verifiedUpload);
+                 // WEIMEI-ASK-1212 r2: 只有这里的识别声明能合成多项只读回答 (下面的挂钩); 其它识别调用方不声明
+                 MultiReadRecognitionScope multiReadScope = MultiReadRecognitionScope.open()) {
                 // spec §8.2 洞②: 流式路径同样把 tab 模式带进识别层, 否则咨询 tab 走 SSE 时
                 // 候选集里仍然留着写意图 (多意图执行/兜底重排会用到它们)。
                 Long recognizerUserId = trustedFactoryActor ? userId : null;
@@ -893,6 +899,22 @@ public class SseStreamingService {
                             matchResult.getBestMatch(), intentAccessModeFilter, writeGuardService)) {
                 streamTerminalResponse(emitter, IntentTurnSharedSteps.negationVetoClarification(), startTime);
                 return;
+            }
+
+            // WEIMEI-ASK-1212: 决策层判这句话要几项只读数据 ⇒ 逐项走显式意图路径 (权限 / 遮价照旧) 再合成一条。
+            // r2: 不合并 (有写 / 认不出 / 某项要用户再动一步 / 本轮条件不允许) ⇒ 回到改动前的澄清按钮,
+            // ⛔ 不单独执行 bestMatch (悄悄少答一项, 第一项还会再执行一次)。
+            if (MultiReadAnswerService.requested(matchResult)) {
+                IntentExecuteResponse multi = multiReadAnswerService != null && !factoryPackConstrained
+                        && trustedFactoryActor && !negationVetoWrite
+                        ? multiReadAnswerService.answer(factoryId, request, matchResult, userId, userRole)
+                        : null;
+                if (multi != null) {
+                    noteStreamedIntent(emitter, multi.getIntentCode());
+                    streamTerminalResponse(emitter, multi, startTime);
+                    return;
+                }
+                matchResult = MultiReadAnswerService.asClarification(matchResult);
             }
 
             // 5. 处理识别结果
@@ -3061,7 +3083,7 @@ public class SseStreamingService {
         if (matchResult.getClarificationQuestion() != null && !matchResult.getClarificationQuestion().isEmpty()) {
             return matchResult.getClarificationQuestion();
         }
-        return "我没有理解您的意图，请更详细地描述您的需求。";
+        return com.cretas.aims.i18n.ChatReadMessages.text("clarify.notUnderstood");
     }
 
     /**
@@ -3094,7 +3116,7 @@ public class SseStreamingService {
         IntentExecuteResponse clarification = buildClarificationResponseForStream(
                 matchResult, factoryId, userId, userRole, mode);
         if (kbClarificationNoticeEnabled && kbCannotConfirm) {
-            String message = "知识库中没有找到这个问题的确切依据，以下是可能相关的功能：\n" + clarification.getMessage();
+            String message = com.cretas.aims.i18n.ChatReadMessages.text("clarify.kbCannotConfirm") + "\n" + clarification.getMessage();
             clarification.setMessage(message);
             clarification.setFormattedText(message);
             clarification.setKbOutcome("cannot_confirm");
