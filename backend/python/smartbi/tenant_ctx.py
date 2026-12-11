@@ -1,32 +1,8 @@
 """Tenant isolation context — propagates factory_id into asyncpg sessions.
 
-Design (Apr 22 2026, Week 1 Day 1 of Unified Data Layer v1 spec):
-
-- `current_factory_id` ContextVar is set by JWTAuthMiddleware after token decode.
-- `pool_setup_tenant_scope` is registered as asyncpg's pool `setup` callback:
-  every connection borrowed from the pool runs `SET LOCAL app.factory_id = ...`.
-- Gold/Silver fact/dim tables have RLS policies USING
-  `factory_id = current_setting('app.factory_id')`. Without the setting,
-  queries return zero rows (RLS bites regardless of developer discipline).
-
-Why ContextVar (not Request.state)?
-- Request.state requires the `request` object passed into every DB helper.
-  That's 200+ call sites. ContextVar is ambient; set once, read everywhere
-  in the same async task tree. FastAPI propagates contextvars across
-  `await` boundaries correctly.
-
-Why `SET LOCAL` (not `SET`)?
-- `SET LOCAL` is scoped to the current transaction. asyncpg pool issues
-  implicit transactions; when the connection returns to the pool, the
-  setting is cleared. This avoids leaking one tenant's factory_id to the
-  next borrower.
-
-Internal / service calls (factory_id = None):
-- Set `app.factory_id` to the sentinel `__internal__` for platform-wide
-  background jobs. Those jobs' queries should be reviewed manually (few)
-  and can cast via `factory_id = ANY(array[...])` explicitly. RLS policies
-  will NOT match `__internal__` so these callers must be BYPASSRLS or
-  query through admin role.
+The request or a trusted job supplies a factory via ContextVar. Pool checkout
+sets the session GUC for each borrower. An explicit cross_tenant_scope can
+select platform scope, and a real factory always takes precedence.
 """
 from __future__ import annotations
 
@@ -66,19 +42,8 @@ def reset_factory_id(token):
     current_factory_id.reset(token)
 
 
-# ---------------------------------------------------------------------------
-# SQLAlchemy main engine (smartbi/database/connection.py) — B655 step 1.
-#
-# The asyncpg pool above maps "no factory" to INTERNAL_SENTINEL. The
-# SQLAlchemy engine is stricter: it only ever sets a *real* factory id. A
-# checkout with no real factory (None / '' / '__internal__' / 'PLATFORM')
-# raises TenantContextMissingError unless the caller is inside an explicit
-# cross_tenant_scope(reason), which sets app.factory_id = '' (the policies'
-# existing cross-tenant branch) and logs the reason. A real factory always
-# wins over an enclosing scope, so wrapping a route never widens what a
-# factory user can see.
-# ---------------------------------------------------------------------------
 PLATFORM_FACTORY = "PLATFORM"
+PLATFORM_SCOPE = "__platform__"
 
 _cross_tenant_reason: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "smartbi_cross_tenant_reason", default=None
@@ -94,14 +59,12 @@ def is_real_factory(factory_id: Optional[str]) -> bool:
     if not isinstance(factory_id, str):
         return False
     value = factory_id.strip()
-    if not value or value == INTERNAL_SENTINEL:
-        return False
-    return value.upper() != PLATFORM_FACTORY
+    return bool(value) and value.lower() not in (INTERNAL_SENTINEL, PLATFORM_SCOPE, PLATFORM_FACTORY.lower())
 
 
 @contextmanager
 def cross_tenant_scope(reason: str):
-    """Explicitly allow DB work without a factory context (app.factory_id = '').
+    """Explicitly allow DB work without a factory context (app.factory_id = '__platform__').
 
     Use only for work that is legitimately not tied to one factory (platform
     admin requests, health checks, DDL). ``reason`` is mandatory and logged.
@@ -128,8 +91,7 @@ def resolve_sqlalchemy_tenant() -> str:
         return fid  # same value the asyncpg pool applies
     reason = get_cross_tenant_reason()
     if reason:
-        logger.info("app.factory_id='' (context=%r) via cross_tenant_scope: %s", fid, reason)
-        return ""
+        return PLATFORM_SCOPE
     raise TenantContextMissingError(
         f"SmartBI DB connection requested without a factory context (context={fid!r}); "
         "run legitimate cross-factory work inside smartbi.tenant_ctx.cross_tenant_scope(reason)"
@@ -144,8 +106,13 @@ async def set_pg_connection_tenant(conn):
     sentinel is applied (queries will return 0 rows on RLS-protected tables,
     which is the safe default).
     """
-    fid = get_factory_id() or INTERNAL_SENTINEL
+    fid = get_factory_id()
+    if not is_real_factory(fid):
+        fid = PLATFORM_SCOPE if get_cross_tenant_reason() else INTERNAL_SENTINEL
     # SET LOCAL requires a transaction; pool.setup runs outside transaction,
     # so use session-scoped SET here. Connection returns to pool uses setup
     # again next time, overwriting this value — so no cross-tenant leak.
-    await conn.execute("SELECT set_config('app.factory_id', $1, false)", fid)
+    await conn.execute(
+        "SELECT set_config('app.factory_id', $1, false), set_config('app.smartbi_platform_scope', $2, false)",
+        fid, "on" if fid == PLATFORM_SCOPE else "off",
+    )

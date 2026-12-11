@@ -31,8 +31,8 @@ RLS
 ---
 Stateless over an asyncpg pool. get/put/invalidate set the `app.factory_id`
 GUC inside a transaction (mirrors NarrativeCacheService) so the
-tenant_isolation RLS policy admits the row. `prune_expired` relies on the
-allow_prune_expired DELETE policy and needs no tenant context.
+tenant_isolation RLS policy admits the row. `prune_expired` uses an explicit
+platform scope local to the cleanup transaction.
 """
 from __future__ import annotations
 
@@ -167,7 +167,13 @@ class GoldReadCache:
 
     async def prune_expired(self) -> int:
         """Delete all expired rows (any factory). For scheduled cleanup."""
-        async with self._pool.acquire() as conn:
+        from smartbi.tenant_ctx import PLATFORM_SCOPE
+
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "SELECT set_config('app.factory_id', $1, true), set_config('app.smartbi_platform_scope', 'on', true)",
+                PLATFORM_SCOPE,
+            )
             result = await conn.execute(
                 "DELETE FROM gold_read_cache WHERE expires_at <= NOW()"
             )

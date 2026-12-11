@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.config.datasource.SmartBIPostgresTenantScope;
 import com.cretas.aims.entity.ProductionReport;
 import com.cretas.aims.entity.smartbi.enums.UploadStatus;
 import com.cretas.aims.entity.smartbi.postgres.SmartBiDynamicData;
@@ -237,7 +238,8 @@ public class ProductionReportSyncServiceImpl {
 
             for (String factoryId : factoryIds) {
                 try {
-                    Map<String, Object> result = syncToSmartBI(factoryId);
+                    Map<String, Object> result = SmartBIPostgresTenantScope.forScheduledFactory(factoryId,
+                            () -> syncToSmartBI(factoryId));
                     Object synced = result.get("totalSynced");
                     if (synced instanceof Number) {
                         totalSynced += ((Number) synced).intValue();

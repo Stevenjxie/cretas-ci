@@ -1,5 +1,6 @@
 package com.cretas.aims.service.smartbi.impl;
 
+import com.cretas.aims.config.datasource.SmartBIPostgresTenantScope;
 import com.cretas.aims.dto.smartbi.BackfillResult;
 import com.cretas.aims.dto.smartbi.BatchBackfillResult;
 import com.cretas.aims.exception.BusinessException;
@@ -385,7 +386,7 @@ public class DynamicAnalysisServiceImpl implements DynamicAnalysisService {
         // query threads share a daemon pool of 8 workers (matches DB connection
         // pool headroom). Sequential baseline ~4-8s per measure; parallel ~2 waves.
         List<CompletableFuture<Map<String, Object>>> futures = capped.stream()
-                .map(measure -> CompletableFuture.supplyAsync(() -> {
+                .map(measure -> CompletableFuture.supplyAsync(SmartBIPostgresTenantScope.capture(() -> {
                     try {
                         String fieldName = measure.getOriginalName();
                         Double sum = dynamicDataRepository.sumField(factoryId, uploadId, fieldName);
@@ -414,7 +415,7 @@ public class DynamicAnalysisServiceImpl implements DynamicAnalysisService {
                         log.warn("KPI compute failed for {}: {}", measure.getOriginalName(), e.getMessage());
                         return null;
                     }
-                }, AGG_POOL))
+                }), AGG_POOL))
                 .collect(Collectors.toList());
 
         List<Map<String, Object>> kpis = futures.stream()
@@ -453,7 +454,7 @@ public class DynamicAnalysisServiceImpl implements DynamicAnalysisService {
         long tChart0 = System.currentTimeMillis();
 
         List<CompletableFuture<Map<String, Object>>> chartFutures = cappedDims.stream()
-                .map(dimension -> CompletableFuture.supplyAsync(() -> {
+                .map(dimension -> CompletableFuture.supplyAsync(SmartBIPostgresTenantScope.capture(() -> {
                     try {
                         String dimField = dimension.getOriginalName();
                         String dimName = dimension.getStandardName() != null ?
@@ -489,7 +490,7 @@ public class DynamicAnalysisServiceImpl implements DynamicAnalysisService {
                                 dimension.getOriginalName(), e.getMessage());
                         return null;
                     }
-                }, AGG_POOL))
+                }), AGG_POOL))
                 .collect(Collectors.toList());
 
         for (CompletableFuture<Map<String, Object>> f : chartFutures) {

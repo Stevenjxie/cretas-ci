@@ -114,6 +114,12 @@ INTERNAL_ONLY_PREFIXES = (
     "/api/efficiency",
 )
 REFRESH_TOKEN_TYPE = "refresh"
+_FACTORY_VIEW_MARKERS = ("platformFactoryView", "viewFactoryId", "viewReadOnly")
+_FACTORY_VIEW_KEY_LABEL = b"cretas-platform-factory-view-v1"
+_FACTORY_VIEW_READ_PREFIXES = (
+    "/api/client-requirement/gap-analysis/",
+    "/api/client-requirement/guide-config/",
+)
 _INTERNAL_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
@@ -216,6 +222,10 @@ class JWTAuthMiddleware:
             self.jwt_secret: Optional[bytes] = key_bytes
         else:
             self.jwt_secret = None
+        self.factory_view_key = (
+            hmac.digest(self.jwt_secret, _FACTORY_VIEW_KEY_LABEL, "sha256")
+            if self.jwt_secret is not None else None
+        )
         logger.info(f"JWTAuthMiddleware initialized, enabled={enabled}")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
@@ -406,7 +416,7 @@ class JWTAuthMiddleware:
         scope["state"]["role"] = claims.get("role")
         scope["state"]["auth_method"] = "jwt"
         scope["state"]["platform_view_marker"] = any(
-            key in claims for key in ("platformFactoryView", "viewFactoryId", "viewReadOnly")
+            key in claims for key in _FACTORY_VIEW_MARKERS
         )
         # Mirror Java's explicit platform actor namespace after verifying the signature.
         # Factory roles, the platform-view target, and internal headers cannot set this identity.
@@ -418,8 +428,18 @@ class JWTAuthMiddleware:
         )
         verified_platform = scope["state"]["verified_platform_actor"]
         platform_view = scope["state"]["platform_view_marker"]
-        if verified_platform and platform_view:
-            scope["state"]["verified_platform_view_target"] = _verified_platform_view_target(claims)
+        if platform_view:
+            target = _verified_platform_view_target(claims) if verified_platform else None
+            if not target or scope.get("method") != "GET" or not any(
+                path == prefix + target for prefix in _FACTORY_VIEW_READ_PREFIXES
+            ):
+                await self._send_json_response(send, 403, {
+                    "success": False,
+                    "message": "Platform view requires its signed factory and a read route",
+                    "code": "PLATFORM_VIEW_SCOPE_REQUIRED",
+                })
+                return
+            scope["state"]["verified_platform_view_target"] = target
 
         # ---- Demo-tenant containment (defense-in-depth chokepoint) ----------
         # See DEMO_FACTORY_IDS note. Only JWT-authenticated demo tokens reach
@@ -528,7 +548,7 @@ class JWTAuthMiddleware:
         auth_header = headers.get("authorization", "")
         if auth_header.startswith("Bearer "):
             claims = self._verify_token(auth_header[7:])
-            if claims:
+            if claims and not any(key in claims for key in _FACTORY_VIEW_MARKERS):
                 raw = claims.get("factoryId")
                 if isinstance(raw, str) and raw.strip() and raw.strip().upper() != "PLATFORM":
                     factory_id = raw
@@ -596,12 +616,15 @@ class JWTAuthMiddleware:
             logger.error("JWT verification rejected: JWT secret is not configured")
             return None
         try:
-            payload = pyjwt.decode(
-                token,
-                self.jwt_secret,
-                algorithms=["HS256"],
-                options={"verify_exp": True},
-            )
+            try:
+                payload = pyjwt.decode(token, self.jwt_secret, algorithms=["HS256"])
+            except pyjwt.InvalidSignatureError:
+                payload = pyjwt.decode(token, self.factory_view_key, algorithms=["HS256"])
+                if payload.get("platformFactoryView") is not True:
+                    return None
+            else:
+                if any(key in payload for key in _FACTORY_VIEW_MARKERS):
+                    return None
             # 续期令牌 (7 天, 没有 factoryId / role) 只能换新的访问令牌, 不能当访问令牌用 —— 与 Java 侧
             # JwtUtil.isRefreshToken 同一判据。
             if payload.get("type") == REFRESH_TOKEN_TYPE:

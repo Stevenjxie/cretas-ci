@@ -7,8 +7,7 @@ LLM 出境审计 (P0 — 数据主权可证明).
 
 - 只存脱敏后 prompt 的 sha256 (prompt_sha256), **不存明文** —— 审计库不当 PII 副本。
 - queue + 后台批量 flush, 请求路径非阻塞 (镜像 common/llm_metrics)。
-- bg flush 连接的 GUC app.factory_id 永远是 '__internal__' (asyncpg pool setup),
-  审计表 RLS 已含 __internal__ 三分支 (V20260531_01, 对齐 V20260515_01 防 Issue #590)。
+- bg flush 批量写入多个工厂的服务端事件，借连接时显式绑定平台 scope。
 
 写入点: common/llm_router.call_chain / call_chain_stream 每次实际 POST 后 record_egress。
 """
@@ -60,6 +59,7 @@ def record_egress(rec: EgressAuditRecord) -> None:
 async def _flush_loop() -> None:
     """后台批量写: 每 5s 或攒满 100 条写一次 smart_bi_llm_egress_audit。"""
     from smartbi.config import get_pg_pool
+    from smartbi.tenant_ctx import cross_tenant_scope
 
     while True:
         try:
@@ -80,20 +80,21 @@ async def _flush_loop() -> None:
                 logger.warning("[egress-audit] no pg_pool, dropping %d records", len(batch))
                 continue
 
-            async with pool.acquire() as conn:
-                await conn.executemany(
-                    """INSERT INTO smart_bi_llm_egress_audit
-                       (call_site, slot, provider, model, factory_id, sanitized,
-                        redacted_count, redacted_fields, sent_field_keys, data_window,
-                        prompt_chars, prompt_sha256, status_code)
-                       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
-                    [
-                        (r.call_site, r.slot, r.provider, r.model, r.factory_id, r.sanitized,
-                         r.redacted_count, r.redacted_fields, r.sent_field_keys, r.data_window,
-                         r.prompt_chars, r.prompt_sha256, r.status_code)
-                        for r in batch
-                    ],
-                )
+            with cross_tenant_scope("flush server-collected egress audit across factories"):
+                async with pool.acquire() as conn:
+                    await conn.executemany(
+                        """INSERT INTO smart_bi_llm_egress_audit
+                           (call_site, slot, provider, model, factory_id, sanitized,
+                            redacted_count, redacted_fields, sent_field_keys, data_window,
+                            prompt_chars, prompt_sha256, status_code)
+                           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)""",
+                        [
+                            (r.call_site, r.slot, r.provider, r.model, r.factory_id, r.sanitized,
+                             r.redacted_count, r.redacted_fields, r.sent_field_keys, r.data_window,
+                             r.prompt_chars, r.prompt_sha256, r.status_code)
+                            for r in batch
+                        ],
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as e:

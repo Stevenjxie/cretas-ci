@@ -341,7 +341,13 @@ async def _etl_llm_fallback_log(
         ORDER BY created_at DESC
         LIMIT $1
     """
-    async with smartbi_pool.acquire() as conn:
+    from smartbi.tenant_ctx import PLATFORM_SCOPE
+
+    async with smartbi_pool.acquire() as conn, conn.transaction(readonly=True):
+        await conn.execute(
+            "SELECT set_config('app.factory_id', $1, true), set_config('app.smartbi_platform_scope', 'on', true)",
+            PLATFORM_SCOPE,
+        )
         rows = await conn.fetch(sql, limit)
     logger.info("[smart_bi_llm_fallback_log] fetched %d rows (limit=%d)", len(rows), limit)
 
