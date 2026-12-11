@@ -162,6 +162,33 @@ def test_abstention_keeps_ranked_candidates_for_explicit_choice(monkeypatch, _is
     assert result.timingMs["purposeConfirmationOnly"] == 1
 
 
+def test_unselected_none_winner_offers_grounded_kb_before_alternatives(monkeypatch, _isolate):
+    """B643: 线上「GB 99999-2030 …限量」是 NONE 0.46 居首、无选中 (ACC-R2-1211 corr 294d4e68),
+    旧代码只给候选不让知识库先答。判据是模型分布里 NONE 唯一居首, 不看句子。"""
+    act = {"NEW_TASK": 0.99}
+    # 与线上同形: NONE 未过半但唯一居首, 业务候选都排在它后面
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.46, "ORDER_STATUS": 0.30,
+                                         "ORDER_LIST": 0.08, "RETURN_ORDER_CREATE": 0.02})
+    none_first = _run(ScriptedMatcher(act=act, qwen_intent={}))
+    assert none_first.bestMatch is None and none_first.requiresConfirmation
+    assert none_first.timingMs["purposeConfirmationOnly"] == 1
+    assert none_first.timingMs["kbClarificationNoneWinner"] == 1
+    assert [c.intentCode for c in none_first.topCandidates][:1] == ["ORDER_STATUS"]
+
+    # 阴性对照 1: 业务候选并列居首 (没人被选中, 也走同一个澄清出口), NONE 不是居首 ⇒ 不标
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.2, "ORDER_STATUS": 0.4, "ORDER_LIST": 0.4})
+    business_tie = _run(ScriptedMatcher(act=act, qwen_intent={}))
+    assert business_tie.bestMatch is None and business_tie.requiresConfirmation
+    assert business_tie.timingMs["purposeConfirmationOnly"] == 1
+    assert "kbClarificationNoneWinner" not in business_tie.timingMs
+
+    # 阴性对照 2: NONE 与业务候选并列 ⇒ 不是唯一居首 ⇒ 不标
+    _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.4, "ORDER_STATUS": 0.4, "ORDER_LIST": 0.2})
+    none_tie = _run(ScriptedMatcher(act=act, qwen_intent={}))
+    assert none_tie.bestMatch is None
+    assert "kbClarificationNoneWinner" not in (none_tie.timingMs or {})
+
+
 def test_decision_log_once_contains_distribution_without_sentence(monkeypatch, _isolate, caplog):
     import logging
     from types import SimpleNamespace

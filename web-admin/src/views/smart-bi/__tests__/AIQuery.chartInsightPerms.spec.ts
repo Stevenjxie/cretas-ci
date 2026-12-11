@@ -303,9 +303,10 @@ it.each([true, false])('keeps an unbound Java clarification on the page, includi
   const outcome = cannotConfirm ? { kbOutcome: 'cannot_confirm' } : {};
   vi.mocked(executeIntent).mockResolvedValueOnce({
     status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null, intentName: null,
-    message: cannotConfirm ? `${notice}，以下是可能相关的功能：\n您是要「查询当前库存」吗？` : '请补充要查询的内容。',
+    // B643: 服务端在知识库无依据时不再附业务候选 (桩跟着线上形状走); 没认出的普通澄清仍带候选并续接。
+    message: cannotConfirm ? `${notice}，无法确认。请核对名称或编号后重新提问，或查阅官方原文。` : '请补充要查询的内容。',
     formattedText: '',
-    suggestedActions: [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
+    suggestedActions: cannotConfirm ? [] : [{ actionCode: 'SELECT_INTENT', actionName: '查询当前库存' }],
     ...outcome,
   });
   const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
@@ -317,10 +318,16 @@ it.each([true, false])('keeps an unbound Java clarification on the page, includi
     await flushPromises();
 
     expect(executeIntent).toHaveBeenCalledOnce();
+    // 主线 473ded2e96: 没绑定的 Java 澄清 (含知识库无依据) 都不续接上传分析。
     expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
-    expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text())
-      .toContain(cannotConfirm ? notice : '请补充要查询的内容。');
-    expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('查询当前库存');
+    if (cannotConfirm) {
+      expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text()).toContain(notice);
+      // B643: 无依据是终态说明, 不出无关候选 (带候选时按钮照常渲染的对照在 AIQuery.unrecognizedKbStop.spec.ts)。
+      expect(wrapper.find('[data-testid="suggested-action-0"]').exists()).toBe(false);
+    } else {
+      expect(wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)?.text()).toContain('请补充要查询的内容。');
+      expect(wrapper.get('[data-testid="suggested-action-0"]').text()).toBe('查询当前库存');
+    }
   } finally {
     wrapper.unmount();
     vi.mocked(executeIntent).mockReset();
