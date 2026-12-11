@@ -409,7 +409,11 @@ public class PriceHistoryQueryTool extends AbstractBusinessTool {
         }
     }
 
-    private boolean callerMayViewPurchasePrices(String factoryId, Map<String, Object> context) {
+    /**
+     * 本工具唯一的采购价判定 (执行时用的就是它)。读工具新路径在追问原料之前也问这同一个方法 (不另抄一份):
+     * 看不到采购价的人不进追问, 直接由 {@link #doExecute} 按原出口拒绝。
+     */
+    public boolean callerMayViewPurchasePrices(String factoryId, Map<String, Object> context) {
         if (priceVisibility == null || userRepository == null || context == null) {
             return false;
         }

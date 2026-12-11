@@ -45,7 +45,7 @@ import java.util.concurrent.TimeoutException;
 /**
  * 读工具新路径 (ARCH-LLM-TOOLS-P2 首批): 「大模型 + 工具调用」选工具并经工具参数填筛选条件。
  *
- * <p>本类只做「选」: 给模型看调用者有权限的首批读工具 ({@link ReadToolPathCatalog}), 校验模型的选择。
+ * <p>本类只做「选」: 给模型看调用者有权限的清单内读工具 ({@link ReadToolPathCatalog}, 首批 + 第二批), 校验模型的选择。
  * 「执行」不在这里 —— 选中后由流式管线按绑定意图走原有的统一执行入口
  * ({@code executeAndStreamResult → ToolDispatchService.executeWithTool → ToolInvocationEntry}),
  * 意图权限、RBAC、读权限闸、价格 / 工艺保密、审计全部照旧。
@@ -75,7 +75,7 @@ public class ReadToolPath {
     public enum Reason {
         SWITCH_OFF, NO_ACTOR, NO_VISIBLE_TOOL, EGRESS_REDACTED, MODEL_ERROR, MODEL_TIMEOUT, NO_TOOL_CALL,
         MULTIPLE_TOOL_CALLS, HANDED_OFF, TOOL_NOT_OFFERED, BAD_ARGUMENTS, UNKNOWN_ARGUMENT, BAD_ENUM, BAD_DATE,
-        MISSING_REQUIRED, UNGROUNDED_ARGUMENT
+        MISSING_REQUIRED, UNGROUNDED_ARGUMENT, OUTSIDE_TOOL_SCOPE
     }
 
     /** 选择结果。selected=false 时 tool / intent / arguments 为空, 调用方走旧意图管线。 */
@@ -218,7 +218,7 @@ public class ReadToolPath {
     List<Offered> visibleTools(String factoryId, Long userId, String userRole) {
         Map<String, Object> principal = TrustedExecutionContext.principal(factoryId, userId, userRole);
         List<Offered> visible = new ArrayList<>();
-        for (Map.Entry<String, String> entry : ReadToolPathCatalog.FIRST_BATCH.entrySet()) {
+        for (Map.Entry<String, String> entry : ReadToolPathCatalog.OFFERED.entrySet()) {
             try {
                 ToolExecutor tool = toolRegistry.getExecutor(entry.getKey()).orElse(null);
                 if (tool == null || invisibleReason(tool, principal).isPresent()) {
@@ -273,7 +273,8 @@ public class ReadToolPath {
             Map<String, Object> schema = o.tool().getParametersSchema();
             // schema 顶层的说明 (例如「仅全厂汇总, 不支持指定原料」) 并进函数说明, 模型才看得到这条限制
             String limits = schema != null && schema.get("description") instanceof String text ? " " + text : "";
-            tools.add(Tool.of(o.tool().getToolName(), o.tool().getDescription() + limits, modelSchema(schema)));
+            tools.add(Tool.of(o.tool().getToolName(), o.tool().getDescription() + limits,
+                    offeredSchema(o.tool().getToolName(), schema)));
         }
         tools.add(Tool.of(HAND_OFF, "这句话不是上面任何一个查询函数能直接回答的: 要新增、修改、删除、审批、报工、入库、出库等"
                 + "任何会改动数据的操作; 闲聊或知识问答; 问的数据不在上面的查询函数里; 用户说的条件在该函数里没有对应参数; "
@@ -333,6 +334,23 @@ public class ReadToolPath {
         return out;
     }
 
+    /** {@link #modelSchema} 加上该工具的判别参数 (只在选工具时给模型看, 见 {@link ReadToolPathCatalog.Discriminator})。 */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> offeredSchema(String toolName, Map<String, Object> schema) {
+        Map<String, Object> out = modelSchema(schema);
+        ReadToolPathCatalog.Discriminator discriminator = ReadToolPathCatalog.DISCRIMINATORS.get(toolName);
+        if (discriminator == null) {
+            return out;
+        }
+        ((Map<String, Object>) out.get("properties")).put(discriminator.name(), discriminator.definition());
+        if (discriminator.required()) {
+            List<String> required = new ArrayList<>(required(out));
+            required.add(discriminator.name());
+            out.put("required", required);
+        }
+        return out;
+    }
+
     private static List<String> required(Map<String, Object> schema) {
         List<String> required = new ArrayList<>();
         if (schema != null && schema.get("required") instanceof List<?> list) {
@@ -379,12 +397,28 @@ public class ReadToolPath {
         Map<?, ?> properties = ReadTurnParameters.properties(schema);
         String said = (String.join("\n", previous) + "\n" + userInput).toLowerCase(Locale.ROOT);
         Map<String, Object> arguments = new LinkedHashMap<>();
+        ReadToolPathCatalog.Discriminator discriminator = ReadToolPathCatalog.DISCRIMINATORS.get(name);
+        boolean discriminated = false;
         Iterator<Map.Entry<String, JsonNode>> fields = raw.fields();
         while (fields.hasNext()) {
             Map.Entry<String, JsonNode> field = fields.next();
             String key = field.getKey();
             JsonNode value = field.getValue();
             if (value == null || value.isNull() || (value.isTextual() && value.asText().isBlank())) {
+                continue;
+            }
+            if (discriminator != null && discriminator.name().equals(key)) {
+                // 判别参数: 只按枚举值走。取值不在本工具能答的范围 = 这句话不归本工具, 回落 (不拿本工具的数冒充)。
+                if (!value.isTextual() || !discriminator.values().contains(value.asText())) {
+                    return Decision.fallback(Reason.BAD_ENUM);
+                }
+                if (!discriminator.executable().contains(value.asText())) {
+                    return Decision.fallback(Reason.OUTSIDE_TOOL_SCOPE);
+                }
+                if (discriminator.carried()) {
+                    arguments.put(key, value.asText());
+                }
+                discriminated = true;
                 continue;
             }
             if (!properties.containsKey(key) || isIdentityKey(key)) {
@@ -412,6 +446,9 @@ public class ReadToolPath {
             arguments.put(key, value.isTextual() ? value.asText().trim()
                     : value.isBoolean() ? (Object) value.asBoolean()
                     : value.isIntegralNumber() ? (Object) value.asLong() : (Object) value.asDouble());
+        }
+        if (discriminator != null && discriminator.required() && !discriminated) {
+            return Decision.fallback(Reason.MISSING_REQUIRED);
         }
         for (String name0 : required(schema)) {
             if (!arguments.containsKey(name0)) {
