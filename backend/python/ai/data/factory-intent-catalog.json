@@ -2440,7 +2440,7 @@
       "intent_code": "REPORT_INVENTORY",
       "intent_name": "库存汇总报表",
       "intent_category": "REPORT",
-      "description": "查看工厂当前时点的库存快照、查库存或查看今天的原料库存。按原料或产品汇总当前库存数量及金额，含库存结构和周转；某段期间入库了多少（入库重量、入库批次数）由期间入库流水汇总处理，特定批号、逐批入库记录及批次余量由原料批次查询处理。",
+      "description": "查看工厂当前时点的库存快照、查库存或查看今天的原料库存。按原料或产品汇总当前库存数量及金额，含库存结构和周转；不包含某段期间的入库重量或入库批次数，也不包含特定批号、逐批入库记录或批次余量。",
       "tool_name": "report_inventory",
       "required_entities": "[]",
       "is_active": true,

@@ -194,13 +194,9 @@ def _state_text(query: str, role: Optional[str], history, options: List[Dict[str
     return f"{role_line(role)}\n{history_block(history)}用户说：{query}\n\n可能相关的功能：\n{opts}{notes}"
 
 
-async def aliyun_intent(matcher, query: str, role: Optional[str], options: List[Dict[str, Any]], history,
-                        notes: str = '', timeout: float = 2.0) -> Dict[str, float]:
-    """阿里云 decision-model-preview 选意图: 候选 + 「以上都不是」「需要先问清楚」。失败抛异常。"""
-    from common.llm_metrics import llm_caller_context  # type: ignore
-    from common.llm_redactor import utterance_egress  # type: ignore
-    from common.llm_router import call_aliyun_decision_choice  # type: ignore
-
+def build_aliyun_intent_prompt(matcher, query: str, role: Optional[str],
+                              options: List[Dict[str, Any]], history, notes: str = '') -> tuple[str, list[tuple[str, str]]]:
+    """Build the workspace choice state and ordered criteria for serving and offline replay."""
     setup = matcher._choice_setup(query, options, True)
     if setup is None:
         raise ValueError('no options')
@@ -211,9 +207,19 @@ async def aliyun_intent(matcher, query: str, role: Optional[str], options: List[
                 (CLARIFY_KEY, SPECIAL_OPTIONS[1]['intent_name'] + '：' + SPECIAL_OPTIONS[1]['description'])]
     # 正文里的候选清单按原顺序 (与离线重放同形), 选项字典按固定打乱后的顺序
     listed = options[:len(real)]
+    return _state_text(query, role, history, listed, notes), choices
+
+
+async def aliyun_intent(matcher, query: str, role: Optional[str], options: List[Dict[str, Any]], history,
+                        notes: str = '', timeout: float = 2.0) -> Dict[str, float]:
+    """阿里云 decision-model-preview 选意图: 候选 + 「以上都不是」「需要先问清楚」。失败抛异常。"""
+    from common.llm_metrics import llm_caller_context  # type: ignore
+    from common.llm_redactor import utterance_egress  # type: ignore
+    from common.llm_router import call_aliyun_decision_choice  # type: ignore
+
+    state, choices = build_aliyun_intent_prompt(matcher, query, role, options, history, notes)
     with llm_caller_context("ai_decision"), utterance_egress():
-        return await call_aliyun_decision_choice(_state_text(query, role, history, listed, notes), choices,
-                                                 name='intent', timeout=timeout)
+        return await call_aliyun_decision_choice(state, choices, name='intent', timeout=timeout)
 
 
 async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str = '',
