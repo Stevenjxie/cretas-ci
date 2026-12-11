@@ -86,3 +86,5 @@ PythonSmartBIClientTest
 PythonSmartBIClientFoodKBTenantHeaderTest
 # B660-R2: 批次完工、缺换算原单位入库与计划进度回归。
 SupplyChainOrchestratorP4UnitConversionTest
+# LEGACY-583 运行工作台库存预警与补货建议的现有回归。
+StockAlertWorkdeskToolTest
