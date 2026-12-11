@@ -39,10 +39,22 @@ MAX_CONTEXTS = 128
 MAX_HISTORY = 8
 MAX_SELECTED_CHARTS = 4
 MAX_PLANNER_CATALOG = 512
-PLANNER_PROMPT_VERSION = "factory-chart-planner-v7"
+PLANNER_PROMPT_VERSION = "factory-chart-planner-v8"
 PLANNER_MODEL_VERSION = "factory-chart-routing-v1"
 PLANNER_DEADLINE_SECONDS = 20.0
 BACKGROUND_PLANNER_DEADLINE_SECONDS = 60.0
+RULE_FALLBACK_REASON = "按问题关键词从授权图表目录选择"
+
+
+def rule_fallback_note(locale: str) -> str:
+    """B064-R2 (review P2-b): a keyword-fallback answer cannot know whether a
+    comparison was asked (no sentence rules), so it always says none was computed."""
+    return localized_text(
+        locale, "AI 规划暂不可用，本回答按关键词选图，只给所选期间的数据，未计算同比、环比等跨期比较。",
+        "AI planning is unavailable; charts were chosen by keyword and show the selected period only. "
+        "No year-on-year or other cross-period comparison was computed.",
+        "La pianificazione AI non è disponibile; i grafici sono scelti per parola chiave e mostrano solo "
+        "il periodo selezionato. Nessun confronto anno su anno o tra periodi è stato calcolato.")
 _planner_monotonic = time.monotonic
 
 
@@ -346,11 +358,35 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
             "Your account does not have permission to query on a purchase-order basis.",
             "Il tuo account non è autorizzato a eseguire analisi basate sugli ordini di acquisto.",
         )
+    if unsupported == "purchase_order_unverified":
+        return localized_text(
+            locale, "暂时无法核实采购订单查询权限，未读取采购订单，请稍后重试。",
+            "Purchase-order access could not be verified right now, so no purchase orders were read. Please try again later.",
+            "Al momento non è possibile verificare l’accesso agli ordini di acquisto; nessun ordine è stato letto. Riprova più tardi.",
+        )
+    if unsupported == "purchase_order_read_failed":
+        return localized_text(
+            locale, "采购订单读取失败，请重试或联系管理员核对数据服务。",
+            "Purchase orders could not be read. Please try again or ask an administrator to check the data service.",
+            "Impossibile leggere gli ordini di acquisto. Riprova o chiedi a un amministratore di verificare il servizio dati.",
+        )
+    if unsupported == "purchase_order_too_many":
+        return localized_text(
+            locale, "采购订单明细超过安全上限，请缩小期间后重试。",
+            "There are too many purchase-order lines for this period. Please narrow the period and try again.",
+            "Le righe degli ordini di acquisto superano il limite di sicurezza. Restringi il periodo e riprova.",
+        )
     if unsupported == "purchase_order":
         return localized_text(
             locale, "当前问数暂不支持按采购订单口径查询此指标。",
             "This analysis does not currently support the requested metric on a purchase-order basis.",
             "L’analisi non supporta ancora l’indicatore richiesto sulla base degli ordini di acquisto.",
+        )
+    if unsupported == "write":
+        return localized_text(
+            locale, "这里只能查询，不能执行修改；需要修改请到对应页面或用 AI 助手。",
+            "This page can only run queries and cannot make changes; to change data, use the relevant page or the AI assistant.",
+            "Qui è possibile solo consultare i dati, non modificarli; per modificare usa la pagina dedicata o l’assistente AI.",
         )
     if unsupported == "shipment":
         return localized_text(
@@ -371,6 +407,31 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
         },
     }[unsupported]
     return messages.get(locale, messages["zh-CN"])
+
+
+def unsupported_part_note(part: str, locale: str, text: str = "") -> str:
+    """Honest note for the part of a mixed question the catalogue cannot answer."""
+    if part == "write":
+        return unsupported_scope_message("write", locale)
+    if part == "filter":
+        return localized_text(
+            locale,
+            f"以上结果未按「{text}」筛选，当前数据无法应用该条件。" if text
+            else "以上结果未应用你指定的部分筛选条件，当前数据无法应用该条件。",
+            f"The result above is not filtered by “{text}”; the available data cannot apply that condition." if text
+            else "The result above does not apply part of the requested filter; the available data cannot apply it.",
+            f"Il risultato sopra non è filtrato per «{text}»; i dati disponibili non possono applicare tale condizione." if text
+            else "Il risultato sopra non applica parte del filtro richiesto; i dati disponibili non possono applicarlo.",
+        )
+    return localized_text(
+        locale,
+        f"当前数据无法提供「{text}」，以上只回答了可提供的部分。" if text
+        else "当前数据无法提供你指定的部分指标，以上只回答了可提供的部分。",
+        f"The available data cannot provide “{text}”; the answer above covers only what is available." if text
+        else "The available data cannot provide part of the requested metrics; the answer above covers only what is available.",
+        f"I dati disponibili non possono fornire «{text}»; la risposta sopra copre solo ciò che è disponibile." if text
+        else "I dati disponibili non possono fornire parte degli indicatori richiesti; la risposta sopra copre solo ciò che è disponibile.",
+    )
 
 
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
@@ -428,18 +489,31 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "发货量只用成品发货事实（sourceKey 为 finished-goods-shipment）；销量、订单量和销售金额不能代替发货量。"
                         '问当前在库数量的最小值时，选择相应的库存快照候选并返回"aggregation":"minimum"；'
                         "该字段只表示实际余额的最小值，库存不足或最低库存阈值属于其他口径。"
+                        "问某指标与去年同期比较（同比）时，选择该指标按期间加总的候选，并返回"
+                        '"comparison":"year_over_year"；本期与去年同期由系统分别读取并计算，你不要计算数值。'
+                        "目录里没有该指标时仍按上面的规则返回unsupported metric，不要用相近指标代替。"
                         "区分合计、分项对比、按期趋势和降序排序。指定分组、占比或时间粒度时必须匹配，不用合计降级。"
                         "产品分组不是产品筛选。各产品占总产量用 production.product-share；"
                         "按产品看产量随时间变化用 production.product-trend（月×产品），而非全厂单线或产品合计。"
                         "本厂业务目录中的 purchase 及 purchase-batch-lineage 来源是确认收货或入库事实，"
                         "不代表采购订单。未明确要求实收/入库口径的采购量、采购金额或采购单价，"
                         "以及订购和到货的比较，都需要采购订单口径。"
-                        '缺少该口径时返回{"selected_ids":[],"unsupported":"purchase_order"}；'
+                        "sourceKey 为 purchase-order 的候选是有效采购订单明细（订购数量、不含税订单金额、"
+                        "加权订单单价、订单行订购与实收对比），即采购订单口径；选它们时返回 "
+                        '"purchaseBasis":"purchase_order"，且只选符合所需原料、供应商、月份或订单行维度的候选。'
+                        '没有符合所需维度的 purchase-order 候选时返回{"selected_ids":[],"unsupported":"purchase_order"}；'
                         "不得选入库、客户销售或发货图表代答。明确要求实收时仍须核对所需原料、供应商和月份维度。"
                         '当 purchaseBasisRequired 为 true，选图时明确返回 "purchaseBasis":"confirmed_receipts"，'
                         "且只能选择符合所需维度的确认收货候选；缺维度返回 unsupported:metric。"
                         "良品率是良品占比，与不良率、出成率不同；工单生产数量不同于工单数、工单成本。"
                         "如果提问限定了某个具体产品，而数据范围仍是全厂，不要用全厂统计代答。"
+                        "目录没有的筛选条件（如销售渠道、客户）或指标（如毛利、批次数）不得用相近图表代答："
+                        '整个问题都无法回答时返回上述 unsupported 拒答；只有部分无法回答时照常选择可回答的候选，'
+                        '并额外返回"unsupportedPart":"metric"或"filter"，"unsupportedPartText":"从原问逐字摘录无法落实的部分"。'
+                        "本页只读，问题要求新增、修改、标记、删除等写操作时，整个问题都是写操作返回"
+                        '{"selected_ids":[],"unsupported":"write"}；'
+                        '同时包含可查询部分时照常选择候选并额外返回"unsupportedPart":"write"。'
+                        "不得假装已执行写操作。"
                         "不良数量未指定工序时选择全部工序，不要混入仅成品入库的数量或不良率；"
                         "只有问题明确限定成品入库时才选择仅成品入库的不良数量。"
                     ) if period_context is None else (
@@ -540,14 +614,15 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if period_context is not None:
                 fields.add("periods")
             else:
-                fields.update({"aggregation", "purchaseBasis"})
+                fields.update({"aggregation", "comparison", "unsupportedPart", "unsupportedPartText"})
+            fields.add("purchaseBasis")
             if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
             periods = parsed.get("periods", [])
             if "unsupported" in parsed or "unsupportedFilter" in parsed:
                 unsupported = parsed.get("unsupported", "filter")
-                if unsupported not in ("filter", "metric", "purchase_order"):
+                if unsupported not in ("filter", "metric", "purchase_order", "write"):
                     raise ValueError("planner unsupported result requires a valid reason")
                 # A refusal wins over stale selections returned in the same envelope.
                 decision = {"unsupported": unsupported}
@@ -555,8 +630,17 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 if unsupported == "filter" and isinstance(condition, str) and 0 < len(condition) <= 80 and condition in question:
                     decision["unsupportedFilter"] = condition
                 return [], 0, decision, periods
+            part = parsed.get("unsupportedPart")
+            if part is not None and part not in ("write", "metric", "filter"):
+                raise ValueError("planner unsupportedPart requires a valid reason")
+            part_text = parsed.get("unsupportedPartText")
+            part_decision: dict[str, str] = {}
+            if part is not None:
+                part_decision["unsupportedPart"] = part
+                if isinstance(part_text, str) and 0 < len(part_text) <= 80 and part_text in question:
+                    part_decision["unsupportedPartText"] = part_text
             basis = parsed.get("purchaseBasis")
-            if basis is not None and basis != "confirmed_receipts":
+            if basis is not None and basis not in ("confirmed_receipts", "purchase_order"):
                 raise ValueError("invalid purchase basis")
             if require_purchase_basis and basis is None:
                 return [], 0, {"unsupported": "purchase_order"}, periods
@@ -571,6 +655,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 item = provider_lookup[alias]
                 if basis == "confirmed_receipts" and item.get("sourceKey") not in {"purchase", "purchase-batch-lineage"}:
                     return [], 0, {"unsupported": "metric"}, periods
+                # Order-basis answers come only from order lines, and order lines
+                # are used only under an explicit order basis.
+                if (basis == "purchase_order") != (item.get("sourceKey") == "purchase-order"):
+                    return [], 0, {"unsupported": "purchase_order"}, periods
                 family = str(item.get("familyId") or alias)
                 if family not in families:
                     families.add(family)
@@ -580,6 +668,15 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 raise ValueError("planner selection count invalid")
             if not required_families.issubset(families):
                 raise ValueError("planner omitted requested joint relationship")
+            if "comparison" in parsed:
+                # B064: the model decides that year-on-year was asked; the route
+                # re-reads both spans and computes it.  Nothing else is accepted.
+                if parsed["comparison"] != native_period.YEAR_OVER_YEAR or "aggregation" in parsed:
+                    raise ValueError("planner comparison invalid")
+                # BI-FA-ASK: an unsupported part asked alongside year-on-year is
+                # still reported, never silently dropped.
+                return selected, len(selected_aliases) - len(selected), {
+                    "comparison": native_period.YEAR_OVER_YEAR, **part_decision}, periods
             if "aggregation" in parsed:
                 if parsed["aggregation"] != "minimum" or any(
                     not provider_lookup[alias]["id"].startswith(native_period.QUANTITY_CHART_PREFIXES.get(
@@ -588,8 +685,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                     for alias in selected_aliases
                 ):
                     return [], 0, {"unsupported": "metric"}, periods
-                return selected, len(selected_aliases) - len(selected), {"aggregation": "minimum"}, periods
-            return selected, len(selected_aliases) - len(selected), {}, periods
+                return (selected, len(selected_aliases) - len(selected),
+                        {"aggregation": "minimum", **part_decision}, periods)
+            return selected, len(selected_aliases) - len(selected), part_decision, periods
 
         def content_validator(content: str) -> Optional[str]:
             try:
@@ -669,7 +767,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             )
             reason = "AI 规划超时，关键词规则未命中" if timed_out else unavailable_reason
             return [], {"mode": "unavailable", "reason": reason}
-        mode = {"mode": "rule", "reason": "按问题关键词从授权图表目录选择"}
+        mode = {"mode": "rule", "reason": RULE_FALLBACK_REASON}
     return selected, mode
 
 
