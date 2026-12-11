@@ -198,7 +198,7 @@ def has_stock_evidence(selected: Iterable[Mapping[str, Any]], facts: Iterable[Ma
 
 _OBJECT_SOURCES = {
     "inventory": STOCK_EVIDENCE_SOURCES,
-    "purchase": {"purchase", "purchase-batch-lineage"},
+    "purchase": {"purchase", "purchase-batch-lineage", "purchase-order"},
     "inbound": {"purchase", "purchase-batch-lineage", "finished-goods-inbound"},
     "outbound": {"finished-goods-shipment", "commerce-joint", "blacklake-material-issue"},
     "sales": {"sales", "customer-source-sales", "commerce-joint", "finished-goods-shipment"},
@@ -231,6 +231,16 @@ def business_objects(question: str) -> set[str]:
     if objects == {"inventory"} and production_question(question):
         objects.add("production")
     return objects
+
+
+def purchase_order_data_needed(question: str) -> bool:
+    """Whether to read the purchase-order source for this turn.
+
+    Only bounds the data read (same signal as ``purchaseBasisRequired``); the
+    planner still decides the basis and the chart.
+    """
+    objects = business_objects(question)
+    return "purchase" in objects and "inbound" not in objects
 
 
 def has_object_evidence(objects: set[str], items: Iterable[Mapping[str, Any]]) -> bool:

@@ -141,12 +141,12 @@ async def test_legacy_planner_record_remains_a_hit(provider, analysis_cache, cap
 
 
 @pytest.mark.asyncio
-async def test_planner_key_matches_v7_snapshot(provider, analysis_cache):
+async def test_planner_key_matches_v8_snapshot(provider, analysis_cache):
     await conversation.plan("看产量", CATALOG, _history("F001"), factory_id="F001")
     field = next(iter(await _records(analysis_cache)))
-    # B673 product grouping and procurement basis invalidates plans produced by v6.
-    assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v7"
-    assert field.split(":")[-1] == "50e060d7e0275b93ecdf2688bc06b754d26b21dc80edaf0fabe5f62c8b5f5e14"
+    # v8 adds the purchase-order basis (B673 procurement); older plans are invalid.
+    assert conversation.PLANNER_PROMPT_VERSION == "factory-chart-planner-v8"
+    assert field.split(":")[-1] == "77336b6fc2dba726cc522b8d1f78ffba9f3e6f460b0cb81f6065df94f3d3b351"
 
 
 @pytest.mark.asyncio
