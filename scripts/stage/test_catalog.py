@@ -1,8 +1,9 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
-from catalog import compare_catalog, migration_sources, row_sources
+from catalog import HERE, READBACK, ROW_KEY_QUERIES, SOURCES, compare_catalog, migration_sources
 
 
 class CatalogComparisonTest(unittest.TestCase):
@@ -25,27 +26,23 @@ class CatalogComparisonTest(unittest.TestCase):
         }
 
     def use_rows(self):
-        """Snapshot has 1 example/1 phrase/1 lexicon row; stage adds one example and one lexicon row via a migration."""
+        """Snapshot has 1 example/1 phrase/1 lexicon row; stage holds exactly those in scope."""
         self.data.update(
             examples=[dict(intent_code="EXISTING", example_text="old one")],
             phrases=[dict(factory_id="", business_type="FOOD", normalized_text="p")],
             lexicon=[dict(factory_id="", entity_type="unit", alias="kg")],
         )
         self.stage_keys = {
-            "examples": [("EXISTING", "old one"), ("ADDED", "new one")],
+            "examples": [("EXISTING", "old one")],
             "phrases": [("", "FOOD", "p")],
-            "lexicon": [("", "unit", "kg"), ("", "unit", "box")],
-        }
-        self.row_changes = {
-            ("examples", ("ADDED", "new one")): self.source,
-            ("lexicon", ("", "unit", "box")): self.source,
+            "lexicon": [("", "unit", "kg")],
         }
         self.summary["production"].update(examples=1, approvedPhrases=1, lexicon=1)
-        self.summary["stage"].update(examples=2, approvedPhrases=1, lexicon=2)
+        self.summary["stage"].update(examples=1, approvedPhrases=1, lexicon=1)
 
     def compare(self):
         return compare_catalog(self.data, self.summary, self.stage, self.canonical, self.sources,
-                               getattr(self, "stage_keys", None), getattr(self, "row_changes", None))
+                               getattr(self, "stage_keys", None))
 
     def test_accepts_newer_migration_additions(self):
         self.assertTrue(self.compare())
@@ -74,59 +71,43 @@ class CatalogComparisonTest(unittest.TestCase):
         self.assertFalse(self.compare())
         self.assertEqual(self.summary["countMismatches"], ["exampleVectors"])
 
-    def test_newer_migration_rows_are_not_drift_in_row_tables(self):
+    def test_out_of_scope_migration_examples_are_not_drift(self):
+        # Stage's scoped query/READBACK never returns source MIGRATION_1204 rows, so stage equals the snapshot.
         self.use_rows()
         self.assertTrue(self.compare())
-        self.assertEqual(self.summary["countMismatches"], [])
-        self.assertEqual(self.summary["unprovenStageOnlyExamples"], [])
-        self.assertEqual(self.summary["rowAdditionsFromMigrations"]["examples"],
-                         {"count": 1, "files": [self.source["file"]]})
-        self.assertEqual(self.summary["rowAdditionsFromMigrations"]["lexicon"]["count"], 1)
+        self.assertEqual(self.summary["missingSnapshotExamplesCount"], 0)
+        self.assertEqual(self.summary["unexpectedStageOnlyExamplesCount"], 0)
 
-    def test_rejects_snapshot_row_missing_on_stage(self):
+    def test_rejects_in_scope_snapshot_row_missing(self):
         self.use_rows()
-        self.stage_keys["examples"].remove(("EXISTING", "old one"))
-        self.summary["stage"]["examples"] -= 1
+        self.stage_keys["examples"] = []
+        self.summary["stage"]["examples"] = 0
         self.assertFalse(self.compare())
         self.assertEqual(self.summary["missingSnapshotExamples"], [["EXISTING", "old one"]])
 
-    def test_rejects_missing_snapshot_row_masked_by_extra_row(self):
-        # A snapshot row swapped for an unattributed row keeps every count equal; only key sets can see it.
+    def test_rejects_swapped_row_with_equal_counts(self):
         self.use_rows()
         self.stage_keys["lexicon"] = [("", "unit", "pcs")]
-        del self.row_changes["lexicon", ("", "unit", "box")]
-        self.summary["stage"]["lexicon"] = 1
         self.assertFalse(self.compare())
         self.assertEqual(self.summary["countMismatches"], [])
         self.assertEqual(self.summary["missingSnapshotLexicon"], [["", "unit", "kg"]])
-        self.assertEqual(self.summary["unprovenStageOnlyLexicon"], [["", "unit", "pcs"]])
+        self.assertEqual(self.summary["unexpectedStageOnlyLexicon"], [["", "unit", "pcs"]])
 
-    def test_rejects_unattributed_extra_row(self):
-        self.use_rows()
-        del self.row_changes["examples", ("ADDED", "new one")]
-        self.assertFalse(self.compare())
-        self.assertEqual(self.summary["unprovenStageOnlyExamples"], [["ADDED", "new one"]])
-        self.assertEqual(self.summary["countMismatches"], ["examples"])
-
-    def test_rejects_unattributed_phrase_extra(self):
+    def test_rejects_in_scope_extra_phrase(self):
         self.use_rows()
         self.stage_keys["phrases"].append(("", "FOOD", "stray"))
         self.summary["stage"]["approvedPhrases"] += 1
         self.assertFalse(self.compare())
-        self.assertEqual(self.summary["unprovenStageOnlyPhrases"], [["", "FOOD", "stray"]])
+        self.assertEqual(self.summary["unexpectedStageOnlyPhrases"], [["", "FOOD", "stray"]])
 
-    def test_row_sources_requires_newer_checked_in_file(self):
-        statement = "INSERT INTO ai_intent_examples (intent_code, example_text) VALUES ('A', 'x')"
-        applied = [dict(version="20261127.91", script=self.source["file"]),
-                   dict(version="20261127.81", script="V20261127_81__old.sql")]
-        changes = [dict(kind="examples", key=["A", "x"], statement=statement),
-                   dict(kind="examples", key=["B", "y"], statement="INSERT INTO other VALUES (1)")]
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)
-            (path / self.source["file"]).write_text(statement + ";\n", encoding="utf-8")
-            (path / "V20261127_81__old.sql").write_text("INSERT INTO other VALUES (1);\n", encoding="utf-8")
-            self.assertEqual(row_sources(changes, applied, "20261127.81", path),
-                             {("examples", ("A", "x")): self.source})
+    def test_capture_and_readback_use_the_same_example_sources(self):
+        export = (HERE / "catalog-export.sql").read_text(encoding="utf-8")
+        captured = set(re.search(r"e\.source IN \(([^)]*)\)", export)[1].replace("'", "").replace(" ", "").split(","))
+        self.assertEqual(captured, SOURCES)
+        for sql in (READBACK, ROW_KEY_QUERIES["examples"]):
+            self.assertEqual(set(re.search(r"source IN \(([^)]*)\)", sql)[1].replace("'", "").replace(" ", "").split(",")),
+                             captured)
+        self.assertEqual(READBACK.count("source IN"), 2)
 
     def test_only_newer_versioned_files_in_checkout_qualify(self):
         rows = [
