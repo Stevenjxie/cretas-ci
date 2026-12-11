@@ -229,6 +229,72 @@ def test_insights_review_quota_exhaustion_goes_c_then_b_35b_before_local8(
     assert wire["sent"] == expected_tail
 
 
+IMAGE_PAYLOAD = {"messages": [{"role": "user", "content": [
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+    {"type": "text", "text": "read the delivery note"},
+]}]}
+KIMI_A, KIMI_C = ("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro")
+C35, B35 = ("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")
+
+
+def _call_vl(slot=SLOT.VL):
+    return asyncio.run(llm_router.call_chain(slot, IMAGE_PAYLOAD))
+
+
+@pytest.mark.parametrize("kimi,c_35b,expected", [
+    ("cached", "ok", [C35]),                       # 12-11 14:05 现场: 两个 kimi 都在额度缓存里
+    ("quota403", "ok", [KIMI_A, KIMI_C, C35]),     # 缓存过期后重探仍 403
+    ("cached", "quota403", [C35, B35]),            # C 的 35B 也用完 → B
+])
+def test_vl_goes_to_c_then_b_qwen4_35b_when_kimi_quota_is_exhausted(wire, kimi, c_35b, expected, monkeypatch, tmp_path):
+    """VL-FREE-1211: 识图槽 A、C kimi 额度用完后不再整链失败; A 的 35B 与任何未带图实测的型号一次不发。"""
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 11))
+    monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
+    monkeypatch.setattr(llm_router, "_egress_factory", lambda: "F_TEST")
+    assert _chain(SLOT.VL) == [KIMI_A, KIMI_C, C35, B35]
+    for pair in (KIMI_A, KIMI_C):
+        if kimi == "cached":
+            llm_router._quota_record_exhausted("/".join(pair))
+        else:
+            wire["mode"][pair] = "quota403"
+    wire["mode"][("aliyun_a_vl", "qwen4-35b-a3b")] = "ok"
+    wire["mode"][C35] = c_35b
+    wire["mode"][B35] = "ok"
+
+    assert _call_vl()["choices"][0]["message"]["content"] == GOOD
+    assert wire["sent"] == expected
+
+
+def test_warehouse_vl_does_not_get_the_35b_and_fails_loudly(wire, monkeypatch, tmp_path):
+    """35B 只验过读字: 仓库识图槽不接, kimi 用完时明确失败; 有人把它注入该槽也被计费闸拒, 一次不发。"""
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 11))
+    monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
+    monkeypatch.setattr(llm_router, "_egress_factory", lambda: "F_TEST")
+    assert _chain(SLOT.WAREHOUSE_VL) == [KIMI_A, KIMI_C]
+    monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.WAREHOUSE_VL, [KIMI_A, KIMI_C, C35, B35])
+    for pair in (KIMI_A, KIMI_C):
+        llm_router._quota_record_exhausted("/".join(pair))
+    wire["default"] = "ok"
+    with pytest.raises(llm_router.LLMChainExhausted, match="not_allowlisted"):
+        _call_vl(SLOT.WAREHOUSE_VL)
+    assert wire["sent"] == []
+
+
+def test_vl_35b_entries_are_backed_by_vision_evidence_and_env_cannot_add_them(monkeypatch):
+    for pair in (C35, B35):
+        assert "2026-12-11" in llm_router._VISION_VERIFIED[pair] and "HTTP 200" in llm_router._VISION_VERIFIED[pair]
+    assert ("aliyun_a_vl", "qwen4-35b-a3b") not in llm_router._VISION_VERIFIED
+    # 没有带图实测登记 ⇒ 不进识图回落(登记表是唯一来源)
+    monkeypatch.delitem(llm_router._VISION_VERIFIED, B35)
+    monkeypatch.setattr(llm_router, "_QWEN4_35B_VISION_PAIRS",
+                        [p for p in llm_router._QWEN4_35B_TEXT_PAIRS if p in llm_router._VISION_VERIFIED])
+    assert llm_router._slot_refuse_reason(SLOT.VL, *B35) == "not_allowlisted"
+    assert llm_router._slot_refuse_reason(SLOT.VL, *C35) is None
+    monkeypatch.setattr(llm_router, "_VL_CHAIN", [KIMI_A, C35])
+    with pytest.raises(ValueError, match="LLM_VL_CHAIN.*outside the free-quota allowlist"):
+        llm_router._vl_pool()
+
+
 @pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.SIMPLE_TEXT, SLOT.CHART, SLOT.MAPPER, SLOT.REASONING],
                          ids=lambda s: s.value)
 def test_qwen4_35b_text_fallback_is_refused_in_another_slot(wire, slot, monkeypatch):
@@ -323,7 +389,7 @@ def test_no_slot_chain_contains_a_paid_model_or_flash():
             where = f"{slot.value}: {account}/{model}"
             assert not llm_router.is_paid_denied(model), where
             assert "qwen3.8-flash" not in model, where
-            if slot in QWEN4_TEXT_SLOTS and model == "qwen4-35b-a3b":
+            if slot in QWEN4_TEXT_SLOTS + (SLOT.VL,) and model == "qwen4-35b-a3b":
                 assert account in ("aliyun_c_vl", "aliyun_b_vl"), where
                 continue
             if account == "aliyun_a_vl":
@@ -356,7 +422,7 @@ def test_every_default_chain_entry_is_allowlisted_aliyun_or_local_canada():
     qwen4_text_fallback = {(f"aliyun_{team}_vl", "qwen4-35b-a3b") for team in ("c", "b")}
     seen = 0
     for slot in SLOT:
-        allowed = literal_allowed | qwen4_text_fallback if slot in QWEN4_TEXT_SLOTS else literal_allowed
+        allowed = literal_allowed | qwen4_text_fallback if slot in QWEN4_TEXT_SLOTS + (SLOT.VL,) else literal_allowed
         for pair in llm_router.SLOT_MODELS[slot]:
             seen += 1
             assert pair in allowed, f"{slot.value}: {pair}"

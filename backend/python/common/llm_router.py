@@ -331,6 +331,11 @@ _VISION_VERIFIED: Dict[Tuple[str, str], str] = {
         "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 前两张图 4/4 次 HTTP 200, 字段全对; 只登记, 不进缺省链(12-13 到期)。",
     ("aliyun_c_vl", "deepseek-v4.1-flash"):
         "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 8/8 次 HTTP 200, 40/40 字段全对, 0.7–1.6s; 只登记, 不进缺省链(12-13 到期)。",
+    # ── 2026-12-11 (VL-FREE-1211): A、C 的 kimi 额度用完, 识图槽整链失败。生产在用型号, 每个组合只探 1 次 ──
+    ("aliyun_c_vl", "qwen4-35b-a3b"):
+        "2026-12-11 47 直调合成送货单图(3 行英文数字, 420x150 PNG) 1/1 次 HTTP 200, 三行逐字全对, image_tokens=67, 0.95s。只验过读字。",
+    ("aliyun_b_vl", "qwen4-35b-a3b"):
+        "2026-12-11 47 直调合成送货单图(3 行英文数字, 420x150 PNG) 1/1 次 HTTP 200, 三行逐字全对, image_tokens=67, 0.80s。只验过读字。",
 }
 
 # ── 读概率能力登记表 (2026-10-02, SLOT.DECISION) ──────────────────────────
@@ -422,6 +427,8 @@ _QWEN4_35B_PAIRS = {
 }
 # A returned 403 on both 12-11 text probes. Its action-logprob grant is separate.
 _QWEN4_35B_TEXT_PAIRS = [pair for pair in _QWEN4_35B_PAIRS if pair[0] != "aliyun_a_vl"]
+# 12-11 (VL-FREE-1211): 识图槽的回落只收带图实测过的组合(见 `_VISION_VERIFIED`), 顺序同文本回落: C → B。
+_QWEN4_35B_VISION_PAIRS = [pair for pair in _QWEN4_35B_TEXT_PAIRS if pair in _VISION_VERIFIED]
 
 # 决策槽 chat 形状的阿里云回落顺序(工作空间决策模型 ①② 不走 chat 链, 见 `ALIYUN_DECISION_PAIRS`):
 #   ③ B qwen4-max → ④ B deepseek-v4.1-flash-1017 → ⑤ kimi-k3.1-pro B → C → A → ⑥ C qwen3.8-max-0902(到 12-01)。
@@ -558,6 +565,9 @@ _QWEN4_TEXT_FALLBACK_SLOTS: frozenset = frozenset({"chat", "extraction", "insigh
 
 
 def _is_qwen4_text_fallback(slot_name: Optional[str], pair: Tuple[str, str]) -> bool:
+    if slot_name == "vl":
+        # 只读过字(送货单 / 扫描件); 仓库识图要认货架和区域, 没测过, 不进 warehouse_vl。
+        return pair in _QWEN4_35B_VISION_PAIRS
     return slot_name in _QWEN4_TEXT_FALLBACK_SLOTS and pair in _QWEN4_35B_TEXT_PAIRS
 
 
@@ -1918,7 +1928,9 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # 2026-11-25 (B467): 换成 A、C 免费额度模型, 型号和顺序见 `_VL_DEFAULT_CHAIN`。免费额度按账号算, 换账号就是换一份额度。
     # 顺序与模型都由 env 决定(`LLM_VL_CHAIN`), 但只能在
     # `_VISION_VERIFIED` 登记过的组合里挑 —— 见 `_vl_pool()` 上方的说明。
-    SLOT.VL: _vl_pool(),
+    # 12-11 (VL-FREE-1211): kimi 之后接 C、B 的 qwen4-35b-a3b(免费额度到 2027-03-05)。它们不走 `LLM_VL_CHAIN`:
+    # 环境变量仍然点不进白名单以外的组合。
+    SLOT.VL: _vl_pool() + _QWEN4_35B_VISION_PAIRS,
     # 仓库识图: 保留已验过的视觉候选, 由 c2 免费额度白名单约束。
     SLOT.WAREHOUSE_VL: [
         # 2026-11-12: Sonnet 5.5 排头(仓库图要认货架 / 区域, 历史上弱模型在真实链路漏过货架),

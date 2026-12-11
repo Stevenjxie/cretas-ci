@@ -455,13 +455,17 @@ def test_aliyun_b_is_restored_with_the_shared_allowlist(monkeypatch):
     for slot, chain in llm_router.SLOT_MODELS.items():
         assert all(
             p in llm_router._ALIYUN_FREE_QUOTA
-            or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW)
+            or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
+                         llm_router.SLOT.VL)
                 and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
             for p in _b(chain)
         ), slot
         expects_c = slot.value in {"chat", "extraction", "decision", "insights", "reasoning", "vl", "warehouse_vl", "review"}
         assert any(a == "aliyun_c_vl" for a, _m in chain) is expects_c, slot
-        if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):
+        if slot is llm_router.SLOT.VL:
+            # 12-11 (VL-FREE-1211): A、C kimi 额度用完后识图只剩带图实测过的 35B; B 只有这一个型号
+            assert _b(chain) == [("aliyun_b_vl", "qwen4-35b-a3b")], slot
+        if slot is llm_router.SLOT.WAREHOUSE_VL:
             assert _b(chain) == [], slot
     assert _b(llm_router.SLOT_MODELS[llm_router.SLOT.CHAT]), "聊天槽没有 B —— A/C 额度用完时报告会整链 403"
     for name in ("LLM_ALIYUN_B_API_KEY", "LLM_ALIYUN_A_API_KEY", "LLM_ALIYUN_C_API_KEY"):

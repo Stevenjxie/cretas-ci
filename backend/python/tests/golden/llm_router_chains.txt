@@ -50,9 +50,11 @@
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
    2099-01-01  local_canada/qwen3:8b
-== vl (len=2)
+== vl (len=4)
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro
+   2027-03-05  aliyun_c_vl/qwen4-35b-a3b
+   2027-03-05  aliyun_b_vl/qwen4-35b-a3b
 == warehouse_vl (len=2)
    2027-02-02  aliyun_a_vl/kimi-k3.1-pro
    2027-02-02  aliyun_c_vl/kimi-k3.1-pro

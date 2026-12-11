@@ -43,6 +43,9 @@ ALLOWED = {
     # 2026-12-02 (AI-REPORT-MODEL-UNAVAIL-1202): 阿里云参数表(关思考、去 json_object、kimi 温度)要登记 B,
     # 否则 B 的请求从不下发 enable_thinking=false。型号仍只能来自 DECISION_ALIYUN_ALLOWLIST。
     ("common/llm_router.py", "_ALIYUN_ACCOUNTS"),
+    # 2026-12-11 (VL-FREE-1211): 识图能力登记表要写下 B qwen4-35b-a3b 的带图探针证据(与 _LOGPROB_VERIFIED 同类: 只是
+    # 能力登记)。登记不等于放行: 能不能发仍只看 `_refuse_reason`, 且 LLM_VL_CHAIN 点不进它(见 test_q1_b_fallback_slots)。
+    ("common/llm_router.py", "_VISION_VERIFIED"),
     ("llm/kb_answer/service.py", "cloud_chat"),  # KB uses the existing CHAT free-quota pool
 }
 
@@ -249,10 +252,13 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     for slot, chain in llm_router.SLOT_MODELS.items():
         b_pairs = [p for p in chain if p[0] == "aliyun_b_vl"]
         assert all(llm_router._in_decision_allowlist(p)
-                   or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW)
+                   or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW,
+                         llm_router.SLOT.VL)
                        and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
                    for p in b_pairs), (slot, b_pairs)
-        if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):
+        if slot is llm_router.SLOT.VL:
+            assert b_pairs == [("aliyun_b_vl", "qwen4-35b-a3b")], slot
+        if slot is llm_router.SLOT.WAREHOUSE_VL:
             assert b_pairs == [], slot
     assert [p for p in llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] if p[0] == "aliyun_b_vl"]
     assert not [a for a in llm_router.DEFAULT_CHAIN if a.startswith("aliyun_b")]
