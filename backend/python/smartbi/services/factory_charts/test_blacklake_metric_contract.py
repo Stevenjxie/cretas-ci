@@ -190,3 +190,9 @@ async def test_only_structured_parameters_are_accepted(metric_app, body):
     app, _ = metric_app
     resp = await _post(app, body)
     assert resp.status_code == 422, resp.text
+
+
+@pytest.mark.parametrize("payload", [None, {}, {"summary": None}])
+def test_yield_dataset_for_empty_period_is_no_candidate_not_an_error(payload):
+    # 12-12 live: 「上周产量」 on an empty week logged TypeError from dataset_for (summary None).
+    assert blacklake_yield.dataset_for(payload, None, date(2026, 12, 6)) is None
