@@ -183,3 +183,17 @@ def test_aggressive_tier_does_not_loosen_writes(_isolate):
     cfg = AIConfig()
     assert ask_policy.tier_of(cfg, ask_policy.AGGRESSIVE).write_threshold == \
         ask_policy.tier_of(cfg, ask_policy.CONSERVATIVE).write_threshold
+
+
+@pytest.mark.parametrize("top_score,second_score,near_tie", [(0.39, 0.36, True), (0.39, 0.05, False), (0.28, 0.0, False)])
+def test_weak_write_marks_only_close_candidates_as_unsafe_to_resume(_isolate, top_score, second_score, near_tie):
+    _isolate["p"] = 0.1
+    _isolate["dist"] = {"MATERIAL_UPDATE": top_score, "MATERIAL_BATCH_QUERY": second_score}
+
+    data = _post("把可可粉改一下", ask_policy_value="AGGRESSIVE")
+
+    assert _asked(data) and data["timingMs"]["lunaWriteWeak"] == 1
+    assert bool(data["timingMs"].get("lunaWriteNearTie")) is near_tie
+    assert data["topCandidates"][0]["intentCode"] == "MATERIAL_UPDATE"
+    if near_tie:
+        assert data["topCandidates"][1]["intentCode"] == "MATERIAL_BATCH_QUERY"

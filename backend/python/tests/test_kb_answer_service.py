@@ -77,6 +77,23 @@ def test_number_not_in_cited_entry_is_rejected_even_if_it_is_in_another_retrieve
         assert result.answer == NO_BASIS_TEXT and result.reason == "numbers_not_in_sources", text
 
 
+def test_revision_timeout_preserves_the_numeric_refusal(monkeypatch):
+    monkeypatch.setattr(service, "NUMERIC_REVISION_TIMEOUT_S", 0.01)
+    calls = 0
+
+    async def chat(system, user):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await asyncio.Event().wait()
+        return LlmReply("召回须在48小时内启动[101]。", "mac-mini", "qwen3.8:27b")
+
+    result = run(answer_question("召回什么时候启动？", retrieve_returning(RECALL_DOC), chat))
+
+    assert calls == 2
+    assert result.answer == NO_BASIS_TEXT and result.reason == "numbers_not_in_sources"
+
+
 def test_model_gate_refuses_qwen38_flash_and_unlisted_aliyun_models():
     for provider, model in (("aliyun_b_vl", "qwen3.8-flash"), ("aliyun_a_vl", "qwen-max"),
                             ("aliyun_c_vl", "qwen3.7-flash"), ("openai", "gpt-5")):
@@ -151,8 +168,125 @@ def test_endpoint_uses_public_regulation_threshold_and_reports_no_hit(monkeypatc
                       "public_regulations_only": True, "include_expired": True}]
 
 
+@pytest.mark.parametrize("revision,grounded", [
+    ("食品召回实行三级召回制度[101]。", True),
+    ("食品召回实行五级召回制度[101]。", False),
+    ("食品召回实行三级召回制度[999]。", False),
+])
+def test_regulatory_endpoint_rechecks_revision_of_unsupported_premise(monkeypatch, revision, grounded):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from llm.api.kb_answer import router
+
+    calls = []
+    replies = iter(["食品召回实行三级召回制度，不存在四级召回[101]。", revision])
+
+    async def chat(system, user, shadow):
+        assert not shadow
+        calls.append((system, user))
+        return LlmReply(next(replies), "mac-mini", "qwen3.8:27b")
+
+    document = KbDoc(101, "食品召回管理办法", "食品召回实行三级召回制度。")
+    monkeypatch.setattr(service, "food_kb_retrieve", retrieve_returning(document))
+    monkeypatch.setattr(service, "configured_chat", chat)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def local_internal_auth(request: Request, call_next):
+        request.state.auth_method = "internal"
+        return await call_next(request)
+
+    app.include_router(router, prefix="/api/llm")
+    response = TestClient(app).post("/api/llm/kb-answer", json={"question": "四级召回有什么要求？"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["grounded"] is grounded
+    assert len(calls) == 2
+    assert calls[0][1] == calls[1][1]
+    assert "上一稿含有引用原文未支持的数字" in calls[1][0]
+    if grounded:
+        assert data["answer"].startswith("食品召回实行三级召回制度[1]。")
+        assert [citation["id"] for citation in data["citations"]] == [101]
+    else:
+        assert data["answer"] == NO_BASIS_TEXT
+        assert data["citations"] == []
+
+
+def _post_with_failing_revision(monkeypatch, failure, shadow=False):
+    """HTTP 入口: 第一稿含无据数字 (48 小时), 第二次 (修订) 调用抛 failure。"""
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from llm.api.kb_answer import router
+
+    calls = []
+
+    async def chat(system, user, shadow):
+        calls.append(system)
+        if len(calls) == 2:
+            raise failure
+        return LlmReply("召回须在48小时内启动[101]。", "mac-mini", "qwen3.8:27b")
+
+    monkeypatch.setattr(service, "food_kb_retrieve", retrieve_returning(RECALL_DOC))
+    monkeypatch.setattr(service, "configured_chat", chat)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def local_internal_auth(request: Request, call_next):
+        request.state.auth_method = "internal"
+        return await call_next(request)
+
+    app.include_router(router, prefix="/api/llm")
+    body = {"question": "召回什么时候启动？", "shadow": shadow}
+    return TestClient(app).post("/api/llm/kb-answer", json=body), calls
+
+
+def _provider_5xx():
+    import httpx
+    request = httpx.Request("POST", "https://provider.invalid/v1/chat/completions")
+    return httpx.HTTPStatusError("503 Service Unavailable", request=request,
+                                 response=httpx.Response(503, request=request))
+
+
+def _chain_exhausted():
+    from common.llm_router import LLMChainExhausted
+    return LLMChainExhausted("kb_answer", ["aliyun_b_vl: HTTP 500"])
+
+
+@pytest.mark.parametrize("make_failure", [
+    lambda: ConnectionError("connection reset by peer"),
+    _provider_5xx,
+    _chain_exhausted,
+    lambda: RuntimeError("incomplete answer"),
+], ids=["connection_error", "provider_http_503", "chain_exhausted", "incomplete_answer"])
+def test_regulatory_endpoint_keeps_the_refusal_when_the_revision_call_fails(monkeypatch, caplog, make_failure):
+    failure = make_failure()
+    with caplog.at_level(logging.WARNING, logger="llm.kb_answer.service"):
+        response, calls = _post_with_failing_revision(monkeypatch, failure)
+
+    assert len(calls) == 2 and "上一稿含有引用原文未支持的数字" in calls[1]  # 阳性对照: 修订真的被调用并失败
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["answer"] == NO_BASIS_TEXT and data["reason"] == "numbers_not_in_sources"
+    assert data["grounded"] is False and data["citations"] == []
+    assert "48" not in data["answer"]
+    warnings = [r.getMessage() for r in caplog.records if r.getMessage().startswith("kb_answer_revision_failed ")]
+    assert len(warnings) == 1 and f"error_type={type(failure).__name__} " in warnings[0]
+
+
+@pytest.mark.parametrize("failure,outcome", [
+    (service.shadow_gate.ShadowSkipped(), "skipped_busy"),
+    (service.shadow_gate.ShadowPreempted(), "preempted"),
+])
+def test_shadow_control_signals_from_the_revision_call_still_answer_409(monkeypatch, failure, outcome):
+    response, calls = _post_with_failing_revision(monkeypatch, failure, shadow=True)
+
+    assert len(calls) == 2
+    assert response.status_code == 409 and response.headers["X-Kb-Outcome"] == outcome
+
+
 @pytest.mark.parametrize("question,doc,answer,source", [
-    ("现行令一级召回时限", KbDoc(42108, "新令", "发现风险起24小时内启动。", "总局令第122号"), "发现风险起24小时内启动[42108]。", "总局令第122号"),
+    ("现行令一级召回时限",KbDoc(42108, "新令", "发现风险起24小时内启动。", "总局令第122号"), "发现风险起24小时内启动[42108]。", "总局令第122号"),
     ("旧令一级召回时限", KbDoc(900000001, "旧令", "知悉风险后24小时内启动。", "2015年第12号令"), "知悉风险后24小时内启动[900000001]。", "2015年第12号令"),
 ])
 def test_version_citation_source_and_prompt(question, doc, answer, source):
