@@ -100,16 +100,18 @@ def blacklake_app(monkeypatch):
 ])
 async def test_blacklake_rule_plan_reaches_factory_analysis_response(blacklake_app, monkeypatch,
                                                                    question, opening):
+    """B130-R2: explicit report metrics ask the decision model first; with it unavailable the keyword route answers."""
     app, _, _, _ = blacklake_app
     conversation.clear_contexts()
-    provider = AsyncMock(side_effect=AssertionError("explicit report metrics must not call a model"))
+    provider = AsyncMock(side_effect=TimeoutError("decision model unavailable"))
     monkeypatch.setattr("common.llm_router.call_chain", provider)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(f"{PREFIX}/factory-analysis", json={**PERIOD, "question": question})
 
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    provider.assert_not_awaited()
+    # The legacy (non-configured) snapshot route has no period decision, so the model need not be awaited here;
+    # the configured route asks it first (tests/test_blacklake_route_language_contract.py).
     assert data["status"] == "answered" and data["plannerMode"]["mode"] == "rule"
     assert "授权图表目录" not in data["answer"]
     assert data["answer"].startswith(opening)

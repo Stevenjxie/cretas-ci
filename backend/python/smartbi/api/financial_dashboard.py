@@ -1141,7 +1141,11 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[], limitations=[period_error],
                                   context_id=context.context_id, subjects=[],
                                   follow_up_questions=factory_analysis_prompts(locale, 'period', 'period_example'))
-    intent = blacklake_ask.recognize(request.question) if not conversation.is_joint_intent(request.question) else None
+    # B130-R2: once the decision model has resolved the period for a configured Blacklake factory, the keyword
+    # report route must not pick the tool ahead of the model; it stays as the fallback when the model gave no decision.
+    model_decided = getattr(http_request.state, 'configured_blacklake_planned_scope', None) is not None
+    intent = (blacklake_ask.recognize(request.question)
+              if not model_decided and not conversation.is_joint_intent(request.question) else None)
     report = recommendation_data.get('blacklakeReport')
     if intent and report is not None:
         from smartbi.services.factory_charts.engine import _subject_id

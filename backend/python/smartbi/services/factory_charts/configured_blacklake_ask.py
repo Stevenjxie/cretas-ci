@@ -152,6 +152,12 @@ def _foreign_production_period(question: str) -> str | None:
 
 
 def _metric(question: str) -> str | None:
+    """Keyword route, the FALLBACK only (B130-R2): it never runs ahead of the decision model.
+
+    ``answer()`` consults it only when the decision model gave no usable decision. With the model
+    available, yield / cost / defects / by-process / daily-trend / ranking / work-order questions in
+    every language reach the same catalogue chart through the model's pick.
+    """
     if conversation.is_joint_intent(question):
         return "joint" if re.search(r"生产|产量|工单|出成率", question) else None
     if re.search(r"应收|应付|利润|营收|收入|毛利|销售|库存|采购", question):
@@ -165,13 +171,10 @@ def _metric(question: str) -> str | None:
         return "orders"
     if "出成率" in question:
         return "yield"
-    # Output / good-quantity questions are not routed here. The decision model picks the
-    # Blacklake production family from the catalogue, so zh/en/it reach the same tool.
-    return None
+    return _production_fallback(question)
 
 
 def _production_fallback(question: str) -> str | None:
-    """Keyword route used ONLY when the decision model is unavailable (B130: it never runs ahead of the model)."""
     if re.search(r"产量|产出|成品入库|良品量|不良数量", question) or _foreign_production_period(question) is not None:
         return "production"
     return None
@@ -605,12 +608,14 @@ async def answer(
         return None
     point = getattr(request, "point_focus", None)
     metric_question = request.question
-    metric = None if point else _metric(metric_question)
+    metric = None  # B130-R2: no keyword route before the decision model; see _metric()
     was_blacklake = scope.get("configuredExternalSource") == "blacklake"
     source_pending = scope.get("configuredExternalSource") == "unverified"
     retry = request.question.strip() in {"重试", "重新查询"}
     reuse_question = require_subject or pending_period or source_pending or (was_blacklake and retry)
     if not point and not metric and reuse_question and not conversation.is_cancel(request.question):
+        # A pending turn re-runs the question an earlier keyword-fallback answer left open; its route
+        # was already fixed then, so it is read back from that stored question, not from the new sentence.
         metric_question = scope.get("blacklakePendingQuestion", "")
         metric = _metric(metric_question)
     from fastapi import HTTPException
@@ -709,7 +714,7 @@ async def answer(
             decided = False
         if not decided and not metric and not use_chart_report:
             # The decision model gave no usable decision: only now may the keyword route answer.
-            metric = _production_fallback(metric_question)
+            metric = _metric(metric_question)
         relative_scope = None
         if decided and scope["period_type"] == "all" and _COMPARE_ID not in selected_ids:
             relative_scope = _relative_window(period_question, scope, today)
