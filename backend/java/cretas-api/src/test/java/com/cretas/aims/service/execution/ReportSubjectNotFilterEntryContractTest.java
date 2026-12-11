@@ -135,10 +135,11 @@ class ReportSubjectNotFilterEntryContractTest {
     private void stubContradictionCheck(StreamTurnCollectorEntryParityContractTest.Harness h,
                                         Map<String, Object> extraction) throws Exception {
         Object conditions = extraction.get("unsupportedConditions");
-        when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(
-                SubjectOverlapContradictionEntryContractTest.forcedModel(mapper.writeValueAsString(extraction),
-                        SubjectOverlapContradictionEntryContractTest.Second.TOPIC_FOR_TOPIC_WORD,
-                        conditions instanceof List<?> list ? (List<String>) list : List.of(), "报工"));
+        var answer = SubjectOverlapContradictionEntryContractTest.forcedModel(mapper.writeValueAsString(extraction),
+                SubjectOverlapContradictionEntryContractTest.Second.TOPIC_FOR_TOPIC_WORD,
+                conditions instanceof List<?> list ? (List<String>) list : List.of(), "报工");
+        when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(answer);
+        when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any(), anyString())).thenAnswer(answer);
     }
 
     private static Map<String, Object> extraction(String subject, List<String> conditions) {
