@@ -152,6 +152,12 @@ def _foreign_production_period(question: str) -> str | None:
 
 
 def _metric(question: str) -> str | None:
+    """Keyword route, the FALLBACK only (B130-R2): it never runs ahead of the decision model.
+
+    ``answer()`` consults it only when the decision model gave no usable decision. With the model
+    available, yield / cost / defects / by-process / daily-trend / ranking / work-order questions in
+    every language reach the same catalogue chart through the model's pick.
+    """
     if conversation.is_joint_intent(question):
         return "joint" if re.search(r"生产|产量|工单|出成率", question) else None
     if re.search(r"应收|应付|利润|营收|收入|毛利|销售|库存|采购", question):
@@ -165,9 +171,11 @@ def _metric(question: str) -> str | None:
         return "orders"
     if "出成率" in question:
         return "yield"
-    if re.search(r"产量|产出|成品入库|良品量|不良数量", question) or (
-        _foreign_production_period(question) is not None
-    ):
+    return _production_fallback(question)
+
+
+def _production_fallback(question: str) -> str | None:
+    if re.search(r"产量|产出|成品入库|良品量|不良数量", question) or _foreign_production_period(question) is not None:
         return "production"
     return None
 
@@ -596,6 +604,13 @@ async def _answer_point(factory_id, scope, period, point, tr, respond):
     return respond(scope, period, f"{day} · {point.process} · {point.unit}：{explanation}{comparison}{limits}{provenance}")
 
 
+def cost_denied_message(tr) -> str:
+    """The permission wording shared by the keyword fallback and the model-routed (generic) path."""
+    return tr("来源：黑湖。当前身份没有黑湖工单成本查看权限。",
+              "Source: Blacklake. Your role does not have access to work order costs.",
+              "Fonte: Blacklake. Il tuo ruolo non consente di consultare i costi degli ordini di produzione.")
+
+
 async def answer(
     request, http_request, factory_id: str, scope: dict, source: str, *, require_subject: bool = False,
     pending_period: str | None = None, scope_error: str | None = None, history=(),
@@ -604,12 +619,14 @@ async def answer(
         return None
     point = getattr(request, "point_focus", None)
     metric_question = request.question
-    metric = None if point else _metric(metric_question)
+    metric = None  # B130-R2: no keyword route before the decision model; see _metric()
     was_blacklake = scope.get("configuredExternalSource") == "blacklake"
     source_pending = scope.get("configuredExternalSource") == "unverified"
     retry = request.question.strip() in {"重试", "重新查询"}
     reuse_question = require_subject or pending_period or source_pending or (was_blacklake and retry)
     if not point and not metric and reuse_question and not conversation.is_cancel(request.question):
+        # A pending turn re-runs the question an earlier keyword-fallback answer left open; its route
+        # was already fixed then, so it is read back from that stored question, not from the new sentence.
         metric_question = scope.get("blacklakePendingQuestion", "")
         metric = _metric(metric_question)
     from fastapi import HTTPException
@@ -625,7 +642,11 @@ async def answer(
     try:
         configured = await configured_source.is_blacklake(http_request, factory_id)
     except Exception:
-        if not (point or metric or was_blacklake or source_pending or _has_period_reference(request.question)):
+        # The decision model has not run yet, so the keyword route is used here only to judge whether this is a
+        # Blacklake question at all (never to choose a tool); otherwise a probe failure would hand a Blacklake
+        # question to the generic source (B130-R3).
+        if not (point or metric or _metric(request.question) or was_blacklake or source_pending
+                or _has_period_reference(request.question)):
             return None
         logger.warning("Could not verify production source for %s", factory_id, exc_info=True)
         detail = tr("暂时无法核实本厂生产数据来源，请重试。", "Could not verify this factory's production source. Please try again.",
@@ -706,9 +727,19 @@ async def answer(
         if decided and period_mode["periods"] in ([], None) and blacklake_ask.CHINESE_EXACT_DAY.search(period_question):
             # An empty or unresolved plan cannot widen a written date to the chart's whole period.
             decided = False
+        if not decided and not metric and not use_chart_report:
+            # The decision model gave no usable decision: only now may the keyword route answer.
+            metric = _metric(metric_question)
         relative_scope = None
-        if decided and scope["period_type"] == "all" and _COMPARE_ID not in selected_ids:
+        # Gate on how many periods the model gave, not on which family it picked: a
+        # compare family with a single period is still a single relative window.
+        if decided and scope["period_type"] == "all" and len(period_mode["periods"] or []) <= 1:
             relative_scope = _relative_window(period_question, scope, today)
+        logger.info(
+            "blacklake period decision: selected_ids=%s period_type=%s model_periods=%s window=%s",
+            selected_ids, scope["period_type"], len(period_mode.get("periods") or []),
+            (relative_scope or {}).get(native_period.WINDOW_KEY) if relative_scope else None,
+        )
         if decided and period_mode["periods"] is None and relative_scope is None:
             return ask_for_period(scope)
         try:
@@ -807,10 +838,7 @@ async def answer(
         if metric in {"cost", "orders"}:
             from smartbi.api.factory_production_gold import _can_view_cost, process_secret
             if not _can_view_cost(getattr(http_request.state, "role", None)):
-                message = tr("来源：黑湖。当前身份没有黑湖工单成本查看权限。",
-                             "Source: Blacklake. Your role does not have access to work order costs.",
-                             "Fonte: Blacklake. Il tuo ruolo non consente di consultare i costi degli ordini di produzione.")
-                return respond(scope, period, message, "unavailable")
+                return respond(scope, period, cost_denied_message(tr), "unavailable")
             access = await process_secret.resolve_cost_scope(http_request, factory_id, [])
             if not access.is_full:
                 message = tr("来源：黑湖。当前成本授权未覆盖全部黑湖工单。",
