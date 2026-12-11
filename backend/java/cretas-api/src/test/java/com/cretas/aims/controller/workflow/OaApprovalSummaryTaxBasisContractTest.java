@@ -220,7 +220,7 @@ class OaApprovalSummaryTaxBasisContractTest {
         ReflectionTestUtils.setField(po, "supplierName", "操作手册演示供应商235005");
         when(purchaseOrderRepository.findAllById(any())).thenReturn(List.of(po));
 
-        lenient().when(userRepository.findAllById(any()))
+        lenient().when(userRepository.findByFactoryIdAndIdIn(eq(FACTORY_ID), any()))
                 .thenReturn(List.of(buildUser(200L, "lsm003", "procurement_manager")));
 
         ApiResponse<PageResponse<WorkflowInstancePendingDTO>> resp =
