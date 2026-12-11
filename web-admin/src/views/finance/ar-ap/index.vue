@@ -535,6 +535,7 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
         <UTabs v-if="canViewPrice" v-model="activeTab" :items="TAB_ITEMS" variant="link" :ui="{ trigger: 'px-[10px] py-[8px] text-[13px]', content: 'pt-3' }" data-testid="arap-tabs">
           <!-- 概览 -->
           <template #overview>
+            <div class="basis-note" data-testid="arap-overview-basis"><div>{{ t('common.arApBasis.overview') }}</div><div>{{ t('common.arApBasis.diff') }}</div></div>
             <UAlert v-if="overviewLoading" color="info" variant="soft" icon="i-lucide-info" title="正在读取财务概览…" />
             <UAlert v-else-if="overviewError" color="error" variant="soft" icon="i-lucide-circle-alert" :title="overviewError" />
             <UAlert v-else-if="typeof overview?.arApAmountNotice === 'string'" color="warning" variant="soft"
@@ -648,6 +649,7 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
               <UButton :variant="agingType === 'CUSTOMER' ? 'solid' : 'outline'" :color="agingType === 'CUSTOMER' ? 'primary' : 'neutral'" data-testid="aging-customer" @click="agingType = 'CUSTOMER'; handleAgingTypeChange()">应收账龄</UButton>
               <UButton :variant="agingType === 'SUPPLIER' ? 'solid' : 'outline'" :color="agingType === 'SUPPLIER' ? 'primary' : 'neutral'" data-testid="aging-supplier" @click="agingType = 'SUPPLIER'; handleAgingTypeChange()">应付账龄</UButton>
             </div>
+            <div class="basis-note" data-testid="arap-aging-basis"><div>{{ t('common.arApBasis.aging') }}</div><div>{{ t('common.arApBasis.diff') }}</div></div>
             <UAlert v-if="agingLoading" color="info" variant="soft" icon="i-lucide-info" class="mb-3" title="正在读取账龄分析…" />
             <UAlert v-else-if="agingError" color="error" variant="soft" icon="i-lucide-circle-alert" class="mb-3" :title="agingError" />
             <UAlert v-else-if="agingNotice" color="warning" variant="soft" icon="i-lucide-lock" class="mb-3" :title="agingNotice" data-testid="arap-aging-denied" />
@@ -737,6 +739,7 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
 .stat-label { font-size: 13px; color: var(--cs-muted); margin-bottom: 8px; }
 .stat-value { font-size: 24px; font-weight: 700; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
 .stat-sub { font-size: 12px; color: var(--cs-muted); }
+.basis-note { font-size: 12px; color: var(--cs-muted); margin-bottom: 12px; line-height: 1.6; }
 .stat-card.ar .stat-value { color: var(--cs-warning); }
 .stat-card.ap .stat-value { color: var(--cs-danger); }
 .stat-card.net .stat-value { color: var(--cs-primary); }
