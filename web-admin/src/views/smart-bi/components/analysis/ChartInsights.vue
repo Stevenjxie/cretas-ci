@@ -26,12 +26,14 @@
  * chart's "AI 解读" could disagree with the same question asked in chat.
  */
 import { ref } from 'vue';
+import { i18n } from '@/i18n';
 import { ElButton } from 'element-plus';
 import { executeIntent } from '@/api/smartbi/intent-chat';
 import { getFactoryId } from '@/api/smartbi/common';
 import { splitMarkdownBullets } from './analysisBullets';
 import AnalysisSummaryList from './AnalysisSummaryList.vue';
 
+const { t } = i18n.global;
 const props = defineProps<{
   /** Deterministic fact bullets — always shown, may be empty (renders nothing for this tier). */
   bullets: string[];
@@ -68,13 +70,13 @@ async function loadAiInsight() {
     if (res.status === 'FAILED' || res.status === 'ERROR') {
       // Honest: backend explicitly degraded (budget/service) — show that
       // plainly, never fabricate an interpretation.
-      aiError.value = res.message || 'AI 分析当前不可用（服务降级）';
+      aiError.value = res.message || t('common.chartInsightPane.aiUnavailable');
       aiBullets.value = null;
       return;
     }
     aiBullets.value = splitMarkdownBullets(res.formattedText || res.message || '').slice(0, 4);
   } catch (e) {
-    aiError.value = e instanceof Error ? e.message : 'AI 解读失败';
+    aiError.value = e instanceof Error ? e.message : t('common.chartInsightPane.aiFailed');
     aiBullets.value = null;
   } finally {
     aiLoading.value = false;
@@ -88,14 +90,14 @@ async function loadAiInsight() {
 
     <div class="ci-actions">
       <el-button size="small" text :loading="aiLoading" @click="loadAiInsight">
-        {{ aiBullets ? '🤖 重新解读' : '🤖 AI 解读' }}
+        {{ aiBullets ? t('common.chartInsightPane.reinterpret') : t('common.chartInsightPane.interpret') }}
       </el-button>
-      <el-button size="small" text @click="emit('focus', chartKey)">聚焦到 AI 分析面板</el-button>
+      <el-button size="small" text @click="emit('focus', chartKey)">{{ t('common.chartInsightPane.focus') }}</el-button>
     </div>
 
     <div v-if="aiError" class="ci-ai-error">{{ aiError }}</div>
     <AnalysisSummaryList v-else-if="aiBullets && aiBullets.length" class="ci-ai-bullets" :items="aiBullets" :title="chartTitle" />
-    <div v-else-if="hasAskedOnce && !aiLoading" class="ci-ai-empty">AI 未返回可解析的解读内容</div>
+    <div v-else-if="hasAskedOnce && !aiLoading" class="ci-ai-empty">{{ t('common.chartInsightPane.empty') }}</div>
   </div>
 </template>
 

@@ -85,6 +85,7 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { i18n } from '@/i18n';
 import { useT } from '@/i18n-pilot/useT';
 import { formatLocalizedNumber } from '@/utils/format-number';
+import { localizedUnit } from '@/utils/localizedUnit';
 import {
   getTemplateTitle,
   getRequiredFields,
@@ -179,7 +180,7 @@ function formatKpiValue(value: unknown, key: string, unit: string): { text: stri
     // Prepend ¥ for known currency keys (after 万/亿 unit is already appended
     // by formatTemplateNumber). Skip if value already includes a currency-looking prefix.
     if (unit === '元') text = '¥' + text;
-    else if (unit) text += unit === '%' ? '%' : ` ${unit}`;
+    else if (unit) text += unit === '%' ? '%' : ` ${locale.value.startsWith('zh') ? unit : localizedUnit(unit)}`;
     return { text, isLong: false };
   }
   const text = String(value);

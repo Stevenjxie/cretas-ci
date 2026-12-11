@@ -9,6 +9,11 @@
  */
 
 import { i18n } from '@/i18n';
+import { localizedUnit } from '@/utils/localizedUnit';
+
+const tx = (key: string, params?: Record<string, unknown>): string => i18n.global.t(key, params ?? {});
+const isZh = (): boolean => String(i18n.global.locale.value).startsWith('zh');
+const numLocale = (): string => String(i18n.global.locale.value);
 
 export interface OverviewBlock {
   bullets: string[];
@@ -29,11 +34,18 @@ const has = (v: Num): v is number => typeof v === 'number' && Number.isFinite(v)
 /** 金额: 1 万以上用「万元」, 以下用「元」, 两位小数; 没有读数显示「—」。 */
 export function fmtWan(v: Num): string {
   if (!has(v)) return '—';
+  if (!isZh()) {
+    // en / it 没有「万」: 写完整金额, 币种写法与图表解读一致 (en: CN¥1,234.00; it: 1.234,00 CN¥)。
+    const n = v.toLocaleString(numLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return numLocale().startsWith('en') ? `CN¥${n}` : `${n} CN¥`;
+  }
   if (Math.abs(v) >= 1e4) return `${(v / 1e4).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}万元`;
   return `${v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}元`;
 }
 
-const fmtQty = (v: number): string => v.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+const fmtQty = (v: number): string => v.toLocaleString(isZh() ? 'zh-CN' : numLocale(), { maximumFractionDigits: 2 });
+/** 数量单位 (卷 / 箱 / kg ...) 是界面文字: en / it 走已有的单位翻译表, 中文原样。 */
+const unitText = (unit: string | null | undefined): string => (unit == null ? '' : isZh() ? unit : localizedUnit(unit));
 
 function block(bullets: string[], empty: string, dataScope: string, unavailableMetrics: string[]): OverviewBlock {
   return {
@@ -65,37 +77,37 @@ export interface FactorySalesSummaryLike {
 }
 
 export function factorySalesOverview(s: FactorySalesSummaryLike | null | undefined): OverviewBlock {
-  const scope = '业务系统销售订单，全部历史；金额取订单金额，不计已取消、草稿、财务驳回';
-  const unavailable = ['回款', '毛利', '退货'];
-  if (!s || s.orderCount <= 0) return block([], '业务系统里还没有销售订单', scope, unavailable);
+  const scope = tx('common.bizOverview.salesScope');
+  const unavailable = [tx('common.bizOverview.unavCollection'), tx('common.bizOverview.unavGrossProfit'), tx('common.bizOverview.unavReturns')];
+  if (!s || s.orderCount <= 0) return block([], tx('common.bizOverview.salesEmpty'), scope, unavailable);
 
   const bullets: string[] = [];
-  const span = s.firstOrderDate && s.lastOrderDate ? `（${s.firstOrderDate} 至 ${s.lastOrderDate}）` : '';
+  const span = s.firstOrderDate && s.lastOrderDate ? tx('common.bizOverview.span', { from: s.firstOrderDate, to: s.lastOrderDate }) : '';
   if (s.effectiveOrderCount > 0) {
-    if (s.amountsHidden) bullets.push(`有效订单 ${s.effectiveOrderCount} 张${span}`, i18n.global.t('common.dashboard.amountsHidden'));
+    if (s.amountsHidden) bullets.push(tx('common.bizOverview.salesEffective', { count: s.effectiveOrderCount, span }), i18n.global.t('common.dashboard.amountsHidden'));
     else bullets.push(has(s.orderAmount)
-      ? `有效订单 ${s.effectiveOrderCount} 张，订单金额 ${fmtWan(s.orderAmount)}${span}`
-      : `有效订单 ${s.effectiveOrderCount} 张，都还没有填金额${span}`);
-    if (has(s.orderAmount) && s.ordersWithoutAmount > 0) bullets.push(`其中 ${s.ordersWithoutAmount} 张没有填金额，未计入`);
+      ? tx('common.bizOverview.salesEffectiveAmount', { count: s.effectiveOrderCount, amount: fmtWan(s.orderAmount), span })
+      : tx('common.bizOverview.salesEffectiveNoAmount', { count: s.effectiveOrderCount, span }));
+    if (has(s.orderAmount) && s.ordersWithoutAmount > 0) bullets.push(tx('common.bizOverview.salesWithoutAmount', { count: s.ordersWithoutAmount }));
   }
-  if (s.inFlightCount > 0) bullets.push(`在途 ${s.inFlightCount} 张（已确认 / 待财务审核 / 财务已批准 / 处理中）`);
+  if (s.inFlightCount > 0) bullets.push(tx('common.bizOverview.salesInFlight', { count: s.inFlightCount }));
 
   const customer = s.topCustomers.find(c => has(c.amount));
-  if (customer) bullets.push(`金额最大的客户：${customer.name}，${fmtWan(customer.amount)}（${customer.orders} 张）`);
+  if (customer) bullets.push(tx('common.bizOverview.salesTopCustomer', { name: customer.name, amount: fmtWan(customer.amount), orders: customer.orders }));
   const product = s.topProducts.find(p => has(p.amount));
   if (product) {
-    const qty = has(product.quantity) ? `${fmtQty(product.quantity)} ${product.unit ?? ''}`.trim() + '，' : '';
-    bullets.push(`金额最高的产品：${product.name}，${qty}${fmtWan(product.amount)}`);
+    const qty = has(product.quantity) ? tx('common.bizOverview.qtyPrefix', { qty: `${fmtQty(product.quantity)} ${unitText(product.unit)}`.trim() }) : '';
+    bullets.push(tx('common.bizOverview.salesTopProduct', { name: product.name, qty, amount: fmtWan(product.amount) }));
   }
 
   const excluded = [
-    s.cancelledCount > 0 ? `已取消 ${s.cancelledCount} 张` : '',
-    s.draftCount > 0 ? `草稿 ${s.draftCount} 张` : '',
-    s.rejectedCount > 0 ? `财务驳回 ${s.rejectedCount} 张` : '',
+    s.cancelledCount > 0 ? tx('common.bizOverview.cancelled', { count: s.cancelledCount }) : '',
+    s.draftCount > 0 ? tx('common.bizOverview.draft', { count: s.draftCount }) : '',
+    s.rejectedCount > 0 ? tx('common.bizOverview.rejected', { count: s.rejectedCount }) : '',
   ].filter(Boolean);
-  if (excluded.length) bullets.push(`另有${excluded.join('、')}，不计入金额`);
+  if (excluded.length) bullets.push(tx('common.bizOverview.salesExcluded', { items: excluded.join(tx('common.analyticsHome.listSeparator')) }));
 
-  return block(bullets, '业务系统里还没有有效的销售订单', scope, unavailable);
+  return block(bullets, tx('common.bizOverview.salesEmptyEffective'), scope, unavailable);
 }
 
 // ---------------------------------------------------------------- 往来余额
@@ -117,24 +129,27 @@ export interface FactoryFinanceLike {
   totalProfit?: Num;
 }
 
+/** 中文原文 (测试与对账用); 界面上走 noArapLedgerText() 跟随语言。 */
 export const NO_ARAP_LEDGER_TEXT = '本厂尚未生成挂账单据（应收按已发货/已确认未收款挂账，应付按已入库/已确认未付款挂账），应收、应付暂无余额可统计';
+
+const noArapLedgerText = (): string => tx('common.bizOverview.noArapLedger');
 
 export function factoryFinanceOverview(f: FactoryFinanceLike | null | undefined): OverviewBlock {
   const bullets: string[] = [];
-  const scope = '按挂账单据统计，与「财务管理 → 应收应付」同一口径，截至今天；收入、成本、利润以下方「财务」看板为准';
-  const unavailable = ['营业收入', '营业成本', '毛利', '毛利率', '净利润'];
+  const scope = tx('common.bizOverview.financeScope');
+  const unavailable = [tx('common.bizOverview.unavRevenue'), tx('common.bizOverview.unavOpCost'), tx('common.bizOverview.unavGrossProfit'), tx('common.bizOverview.unavGrossMargin'), tx('common.bizOverview.unavNetProfit')];
   if (f?.arApAmountNotice) return block(bullets, f.arApAmountNotice, '', unavailable);
   const noLedger = f?.hasArApLedgerEntries === false;
   if (f && !noLedger) {
-    if (has(f.accountsReceivable)) bullets.push(`应收账款余额 ${fmtWan(f.accountsReceivable)}`);
-    if (has(f.accountsPayable)) bullets.push(`应付账款余额 ${fmtWan(f.accountsPayable)}`);
+    if (has(f.accountsReceivable)) bullets.push(tx('common.bizOverview.receivable', { amount: fmtWan(f.accountsReceivable) }));
+    if (has(f.accountsPayable)) bullets.push(tx('common.bizOverview.payable', { amount: fmtWan(f.accountsPayable) }));
     if (has(f.customerPrepayments) && (f.customerPrepayments as number) > 0) {
-      bullets.push(`其中客户预收 ${fmtWan(f.customerPrepayments)}，已在应收余额中抵减`);
+      bullets.push(tx('common.bizOverview.prepayment', { amount: fmtWan(f.customerPrepayments) }));
     }
   }
   return block(
     bullets,
-    noLedger ? NO_ARAP_LEDGER_TEXT : '业务系统里还没有应收、应付或预收记录',
+    noLedger ? noArapLedgerText() : tx('common.bizOverview.financeEmpty'),
     scope,
     unavailable,
   );
@@ -161,22 +176,22 @@ export function factoryTrendOverview(
   const producing = (t?.productionTrend ?? []).filter(p => has(p.value) && (p.value as number) > 0);
   if (producing.length) {
     const last = producing.map(p => p.date).sort().at(-1);
-    bullets.push(`近一年有 ${producing.length} 天有产出，最近一次在 ${last}`);
+    bullets.push(tx('common.bizOverview.producingDays', { days: producing.length, last }));
   }
   const costDays = (t?.costTrend ?? []).filter(c => has(c.value) && (c.value as number) > 0);
   if (costDays.length) {
     const total = costDays.reduce((sum, c) => sum + (c.value as number), 0);
-    bullets.push(`近一年生产成本合计 ${fmtWan(total)}（${costDays.length} 天有成本记录）`);
+    bullets.push(tx('common.bizOverview.costTotal', { amount: fmtWan(total), days: costDays.length }));
   }
   const top = (products ?? []).filter(p => has(p.totalQuantity) && (p.totalQuantity as number) > 0)
     .sort((a, b) => (b.totalQuantity as number) - (a.totalQuantity as number))[0];
-  if (top) bullets.push(`产量最多的产品：${top.productName}，${fmtQty(top.totalQuantity as number)} ${top.unit ?? ''}`.trim());
+  if (top) bullets.push(tx('common.bizOverview.topProduct', { name: top.productName, qty: `${fmtQty(top.totalQuantity as number)} ${unitText(top.unit)}`.trim() }));
 
   return block(
     bullets,
-    '近一年没有生产记录',
-    '业务系统生产记录，近 365 天；产量各产品单位不同，不做合计',
-    ['产量合计（单位不统一）', '良品率趋势'],
+    tx('common.bizOverview.trendEmpty'),
+    tx('common.bizOverview.trendScope'),
+    [tx('common.bizOverview.unavOutputTotal'), tx('common.bizOverview.unavYieldTrend')],
   );
 }
 
@@ -196,26 +211,26 @@ export interface FactoryKpiLike {
  * 统一在这里换算: 不到 90 分钟写分钟, 否则写小时 (672.54 分钟 ≈ 11.2 小时)。
  */
 export function fmtCycleMinutes(minutes: number): string {
-  if (minutes < 90) return `${Math.round(minutes)} 分钟`;
-  return `${(minutes / 60).toFixed(1)} 小时`;
+  if (minutes < 90) return tx('common.bizOverview.minutes', { value: Math.round(minutes) });
+  return tx('common.bizOverview.hours', { value: (minutes / 60).toFixed(1) });
 }
 
 /** 概览只放读数可靠的四项; OEE、一次合格率、准时交付等在下方「KPI·指标」看板看 */
 export function factoryKpiOverview(k: FactoryKpiLike | null | undefined): OverviewBlock {
   const bullets: string[] = [];
   const hasUnitCost = !!k && has(k.unitCost);
-  if (hasUnitCost) bullets.push(`单位成本 ${(k!.unitCost as number).toFixed(2)} 元`);
+  if (hasUnitCost) bullets.push(tx('common.bizOverview.unitCost', { value: (k!.unitCost as number).toFixed(2) }));
   if (k && has(k.bomVarianceRate)) {
-    bullets.push(`BOM 用料偏差 ${k.bomVarianceRate.toFixed(2)}%（目标 ≤5%${k.bomVarianceRate > 5 ? '，超出' : ''}）`);
+    bullets.push(tx('common.bizOverview.bomVariance', { value: k.bomVarianceRate.toFixed(2), over: k.bomVarianceRate > 5 ? tx('common.bizOverview.bomOver') : '' }));
   }
-  if (k && has(k.avgCycleTime)) bullets.push(`平均生产周期 ${fmtCycleMinutes(k.avgCycleTime)}`);
-  if (k && has(k.outputCompletionRate)) bullets.push(`产量完成率 ${k.outputCompletionRate.toFixed(1)}%`);
+  if (k && has(k.avgCycleTime)) bullets.push(tx('common.bizOverview.cycle', { value: fmtCycleMinutes(k.avgCycleTime) }));
+  if (k && has(k.outputCompletionRate)) bullets.push(tx('common.bizOverview.completion', { value: k.outputCompletionRate.toFixed(1) }));
   // 没有成本数据时如实说没有 (后端无成本返 null), 不显示「0.00 元」
-  if (bullets.length && !hasUnitCost) bullets.unshift('单位成本：暂无成本数据');
+  if (bullets.length && !hasUnitCost) bullets.unshift(tx('common.bizOverview.unitCostNone'));
   return block(
     bullets,
-    'KPI 还没有可用的读数',
-    '业务系统 KPI，截至今天',
-    ['OEE', '一次合格率', '准时交付率'],
+    tx('common.bizOverview.kpiEmpty'),
+    tx('common.bizOverview.kpiScope'),
+    [tx('common.bizOverview.unavOee'), tx('common.bizOverview.unavFirstPass'), tx('common.bizOverview.unavOnTime')],
   );
 }

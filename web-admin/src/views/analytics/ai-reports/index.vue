@@ -72,7 +72,11 @@ const localDate = (value: Date) => `${value.getFullYear()}-${String(value.getMon
 // 列表预览：摘要里常带 Markdown 标记（# ## - **），先转纯文本再取前 80 字。
 // 说明列里的取数时间是纳秒 ISO，先格式化为 YYYY-MM-DD HH:mm 再截断（复用详情页的 formatReportTime）。
 const stripReportTimes = (text?: string | null) => (text ? formatReportTime(text) : '');
-const summaryPreview = (row: AIReportSummary) => markdownToPlainSummary(stripReportTimes(row.failureReason || row.financialSummaryText || row.summaryText), 80) || t('common.operatingReport.viewFull');
+const FAILURE_CODES = new Set(['SOURCE_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'MODEL_OUTPUT_INVALID', 'INVALID_SNAPSHOT', 'GENERATION_FAILED']);
+// 失败原因按稳定的 failureCode 取当前界面语言; 历史快照里存的原文是生成时的语言, 不跟随界面。
+const failureLabel = (row: AIReportSummary) => (row.failureCode && FAILURE_CODES.has(row.failureCode)
+  ? t(`common.operatingReport.failure.${row.failureCode}`) : row.failureReason);
+const summaryPreview = (row: AIReportSummary) => markdownToPlainSummary(stripReportTimes(failureLabel(row) || row.financialSummaryText || row.summaryText), 80) || t('common.operatingReport.viewFull');
 const failureText = (failure: unknown) => failure instanceof Error ? failure.message : t('common.operatingReport.loadFailed');
 async function load() {
   if (!factoryId.value) { error.value = t('common.operatingReport.chooseFactory'); reports.value = []; return; }

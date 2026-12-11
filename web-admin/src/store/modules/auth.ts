@@ -12,6 +12,7 @@
  * top level to avoid circular dependencies. Use dynamic imports inside functions.
  */
 import { defineStore } from 'pinia';
+import { i18n } from '@/i18n';
 import { ref, computed } from 'vue';
 import type { User } from '@/types/auth';
 import { isPlatformUser, isFactoryUser, ROLE_METADATA } from '@/types/auth';
@@ -21,7 +22,6 @@ import { factoryViewContext, resetFactoryViewContext } from './platformFactoryCo
 const USER_KEY = 'cretas_user';
 type DemoTenant = 'rest' | 'factory' | 'logistics';
 
-const FACTORY_BRAND_SUBTITLE = '白垩纪AI';
 const DEFAULT_BRAND_TITLE = '白垩纪AI Agent';
 const DEFAULT_BRAND_LOGO_URL = '/logo.svg';
 const FACTORY_BRAND_OVERRIDES: Record<string, { name: string; logoUrl: string }> = {
@@ -150,7 +150,7 @@ export const useAuthStore = defineStore('auth', () => {
   });
 
   const brandTitle = computed(() => factoryName.value || DEFAULT_BRAND_TITLE);
-  const brandSubtitle = computed(() => factoryName.value ? FACTORY_BRAND_SUBTITLE : '');
+  const brandSubtitle = computed(() => factoryName.value ? i18n.global.t('common.brand.factorySubtitle') : '');
   const isLiushanmenFactory = computed(() => factoryId.value === 'LIUSHANMEN' || factoryName.value === '六膳门');
 
   const roleMetadata = computed(() => {
