@@ -1,6 +1,7 @@
 package com.cretas.aims.service.impl;
 
 import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolParameterGroups;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -636,6 +637,18 @@ public class SlotFillingServiceImpl implements SlotFillingService {
     }
 
     private String generateQuestionForSlot(RequiredSlot slot, AIIntentConfig intent) {
+        String dateQuestion = dateBoundaryQuestion(slot.getName());
+        if (dateQuestion != null) {
+            String toolName = intent.getToolName();
+            if (toolName != null && !toolName.isBlank()) {
+                ToolExecutor tool = toolRegistry.getExecutor(toolName).orElse(null);
+                if (tool instanceof AbstractBusinessTool businessTool) {
+                    return businessTool.parameterQuestion(slot.getName()).orElse(dateQuestion);
+                }
+            }
+            return dateQuestion;
+        }
+
         // 如果有验证提示，优先使用
         if (slot.getValidationHint() != null && !slot.getValidationHint().isEmpty()) {
             return slot.getValidationHint();
@@ -730,12 +743,18 @@ public class SlotFillingServiceImpl implements SlotFillingService {
         return labels.getOrDefault(paramName, paramName);
     }
 
+    private static String dateBoundaryQuestion(String paramName) {
+        if ("startDate".equals(paramName)) return "请提供开始日期，格式：YYYY-MM-DD 或 今天/明天";
+        if ("endDate".equals(paramName)) return "请提供结束日期，格式：YYYY-MM-DD 或 今天/明天";
+        return null;
+    }
+
     private String getParameterValidationHint(String paramName) {
+        String dateQuestion = dateBoundaryQuestion(paramName);
+        if (dateQuestion != null) return dateQuestion;
         Map<String, String> hints = Map.ofEntries(
                 Map.entry("batchId", "请提供批次号，例如：MT-20240115-001"),
-                Map.entry("quantity", "请输入数量，可以带单位如 100kg"),
-                Map.entry("startDate", "请提供日期，格式：YYYY-MM-DD 或 今天/明天"),
-                Map.entry("endDate", "请提供日期，格式：YYYY-MM-DD 或 今天/明天")
+                Map.entry("quantity", "请输入数量，可以带单位如 100kg")
         );
         return hints.get(paramName);
     }
