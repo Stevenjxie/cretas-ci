@@ -128,7 +128,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/Rece
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/ReleaseDecisionToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/RequisitionCreateToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/SalesForecast7DayToolTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/SupplierDeliveryEtaToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/WageCostSummaryToolTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/impl/workdesk/WagePolicyQueryToolTest.java

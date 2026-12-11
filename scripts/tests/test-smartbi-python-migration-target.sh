@@ -58,6 +58,8 @@ grep -Fq '[migration-only] 完成；未同步应用代码、未安装依赖、�
     || fail "migration-only completion boundary is missing"
 grep -Fq 'set -eo pipefail' "$DEPLOY_SCRIPT" \
     || fail "rsync pipelines are not fail-closed"
+grep -Fq 'if ! run_release_migrations; then' "$DEPLOY_SCRIPT" \
+    || fail 'normal deployment does not guard restart on both migration series'
 
 # Execute a valid migration-only request with stubbed transport. The copied
 # script resolves a fake exact-main SHA, stages two --delete rsync inputs under
@@ -132,3 +134,55 @@ if grep -Fq 'apply-smartbi-migrations.sh --env' "$MOCK_LOG"; then
 fi
 
 echo "PASS: SmartBI Python migration target CLI is validated and forwarded"
+
+# Source the deployer's real release functions with a stubbed transport. The
+# normal deployment must sync the separate SQL bundle and propagate failure
+# from Food KB before the restart path. Targets retain the SmartBI-only path.
+(
+    PROJECT_ROOT="$FAKE_PROJECT"
+    SERVER=fake-host
+    REMOTE_MIGRATION_DIR=/bundle/sql
+    REMOTE_FOOD_KB_MIGRATION_DIR=/bundle/food-kb-sql
+    REMOTE_MIGRATION_SCRIPT_DIR=/bundle/scripts
+    DEPLOY_ENV=prod
+    MIGRATION_TARGET=''
+    prepare_remote_migration_bundle() { :; }
+    commands=()
+    run_rsync() { commands+=("$*"); }
+    ssh() {
+        commands+=("$*")
+        case "$*" in
+            *apply-smartbi-migrations.sh\ --env*) return "${SMARTBI_EXIT:-0}" ;;
+            *apply-food-kb-migrations.sh\ --env*) return "${FOOD_KB_EXIT:-0}" ;;
+        esac
+    }
+    source <(sed -n '/^sync_migration_release_bundle() {/,/^if \[\[ "\$MIGRATION_ONLY"/p' "$DEPLOY_SCRIPT" | sed '$d')
+
+    sync_migration_release_bundle
+    run_release_migrations
+    [[ "${commands[1]}" == *'/backend/python/food_kb/database/migrations/ fake-host:/bundle/food-kb-sql/' ]] \
+        || fail 'ordinary release did not sync separate Food KB SQL'
+    [[ "${commands[-1]}" == 'fake-host bash /bundle/scripts/apply-food-kb-migrations.sh --env prod /bundle/food-kb-sql' ]] \
+        || fail 'ordinary release did not run Food KB migrations from its synced bundle'
+
+    commands=()
+    SMARTBI_EXIT=7
+    result=0
+    run_release_migrations || result=$?
+    [[ "$result" == 7 && "${#commands[@]}" == 1 ]] || fail 'release continued after SmartBI failure'
+    SMARTBI_EXIT=0
+    FOOD_KB_EXIT=8
+    run_release_migrations || result=$?
+    [[ "$result" == 8 ]] || fail 'Food KB failure did not fail the migration phase'
+
+    commands=()
+    # Reset the injected failure: this case must fail on its own assertion
+    # (with its FAIL message), not on a leftover exit code from the case above.
+    FOOD_KB_EXIT=0
+    MIGRATION_TARGET=V20261028_04
+    sync_migration_release_bundle
+    run_release_migrations
+    [[ "${commands[*]}" != *food-kb* && "${commands[-1]}" == *'--target V20261028_04' ]] \
+        || fail 'a SmartBI-only target also selected Food KB'
+)
+echo 'PASS: ordinary Python releases run a separate Food KB migration bundle and propagate failures'
