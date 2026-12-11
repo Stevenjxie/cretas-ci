@@ -17,6 +17,7 @@ from smartbi.services.external_production import (
 
 from .engine import Dataset, series_candidate
 from .metrics import Series
+from .blacklake_alias import with_alias
 from .blacklake_cost import point_candidate
 
 STAGE_GOOD_SUFFIX = "良品数量"
@@ -137,6 +138,7 @@ def build(dataset):
         elif key.startswith("finished.defect_rate@"):
             candidate = point_candidate(series, kind, '成品入库每日不良率趋势，逐日展示',
                                         [scope, '缺报工或分母为零的日期无不良率'])
+        with_alias(candidate, key)
         candidate["engine"] = {"pointDrilldown": False}
         if source_unit:
             candidate["engine"]["sourceQuantityUnit"] = source_unit
