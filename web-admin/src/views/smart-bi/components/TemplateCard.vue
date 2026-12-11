@@ -16,6 +16,9 @@
 
     <!-- Loaded: real chart + KPI + insight -->
     <template v-else-if="status === 'loaded' && item">
+      <div v-if="factsOnly && !kpis.length && !chartOption && !insightText" class="tpl-empty">
+        {{ i18n.global.t('common.demoTour.noData') }}
+      </div>
       <div v-if="kpis.length > 0" class="tpl-kpis">
         <div v-for="kpi in kpis" :key="kpi.label" class="tpl-kpi" :title="kpi.value">
           <div class="tpl-kpi-label">{{ kpi.label }}</div>
@@ -185,7 +188,7 @@ const measureData = computed(() => {
 const measureUnit = computed(() => {
   const chart = props.item?.chartConfigs?.[0] as { yAxis?: { name?: string } } | undefined;
   const column = measureData.value?.measure || measureData.value?.measureColumn || chart?.yAxis?.name || '';
-  const declaredUnit = column.match(/[（(]\s*(kg|千克|公斤|卷|次|箱|元|%)\s*[）)]\s*$/i)?.[1];
+  const declaredUnit = column.match(/[（(]\s*(kg|g|千克|公斤|卷|次|箱|袋|元|%)\s*[）)]\s*$/i)?.[1];
   if (declaredUnit) return declaredUnit.toLowerCase();
   if (/金额|营收|销售额|营业额|成本|单价|客单价|revenue|amount|cost|price/i.test(column)) return '元';
   if (/率|占比|百分比/.test(column)) return '%';
@@ -289,12 +292,14 @@ function enhanceChartOption(option: unknown): unknown {
     }
   }
 
-  // xAxis: truncate category labels
+  // Keep dates and period names readable on the trend axis.
   const xAxes = Array.isArray(opt.xAxis) ? opt.xAxis : opt.xAxis ? [opt.xAxis] : [];
   for (const x of xAxes) {
     if (x && typeof x === 'object') {
       x.axisLabel = x.axisLabel || {};
-      if (x.axisLabel.formatter === undefined) {
+      if (props.code === 'monthly_trend') {
+        x.axisLabel.hideOverlap ??= true;
+      } else if (x.axisLabel.formatter === undefined) {
         x.axisLabel.formatter = (v: unknown) => truncateLabel(v, 8);
       }
     }
@@ -480,11 +485,11 @@ const insightText = computed(() => {
   }
   const insights = props.item?.insights;
   if (!Array.isArray(insights) || insights.length === 0) return '';
-  return insights
+  const lines = insights
     .map((i) => (typeof i === 'string' ? i : (i as { text?: string }).text || ''))
     .filter(Boolean)
-    .map(humanizeInsight)
-    .join('\n');
+    .map(humanizeInsight);
+  return [...new Set(lines)].join('\n');
 });
 
 // R6-1: clamp long insights to 3 lines with expand/collapse toggle

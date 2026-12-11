@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref, shallowRef } from 'vue';
+import { whenLocaleReady } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const sourceState = ref<'pending' | 'blacklake' | 'native' | 'failed'>('blacklake');
 vi.mock('@/composables/useFixedBiSource', () => ({
@@ -31,5 +33,27 @@ describe('AI 经营报告在黑湖厂的黑湖页签', () => {
     expect(w.find('.native-archive').exists()).toBe(true);
     expect(w.find('.test-board').exists()).toBe(false);
     w.unmount();
+  });
+  it('updates the archive notice and source tabs in the same mount', async () => {
+    sourceState.value = 'blacklake';
+    const w = mount(SourcePage, { props: { page: 'report' }, global: { stubs } });
+    try {
+      for (const [locale, tab, note] of [
+        ['en-US', 'This system', 'Archived AI reports'],
+        ['it-IT', 'Questo sistema', 'I report AI archiviati'],
+        ['zh-CN', '本系统', 'AI 存档报告'],
+      ] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(w.get('[data-testid="fixed-bi-source"]').text()).toContain(tab);
+        expect(w.get('[data-testid="report-archive-note"]').text()).toContain(note);
+        expect(w.text()).not.toContain('common.blacklakeFixed.');
+      }
+    } finally {
+      w.unmount();
+      setExplicitLocale();
+      await whenLocaleReady();
+    }
   });
 });

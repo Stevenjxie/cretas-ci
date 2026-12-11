@@ -2132,10 +2132,36 @@ function startAnalysisStream(
     }, 60000);
   };
   const clearSseWatchdog = clearSseDegradationTimers;
+  const streamedChartKeys = new Set<string>();
+
+  function appendAnalysisCharts(charts: ChartConfig[]) {
+    const message = chatHistory.value[getMessageIndex()];
+    if (!message || answerTable(message.blocks)) return;
+    const added: Array<{ id: string; chart: ChartConfig }> = [];
+    for (const chart of charts) {
+      if (!firstUsableAnalysisChart([chart])) continue;
+      const key = JSON.stringify(chart);
+      if (streamedChartKeys.has(key)) continue;
+      streamedChartKeys.add(key);
+      if (!message.chartConfig) {
+        message.chartConfig = chart;
+        added.push({ id: assistantId, chart });
+      } else {
+        message.charts ??= [];
+        const index = message.charts.push(chart) - 1;
+        added.push({ id: `${assistantId}__${index}`, chart });
+      }
+    }
+    void nextTick(() => {
+      if (chatHistory.value[getMessageIndex()] !== message || answerTable(message.blocks)) return;
+      for (const { id, chart } of added) renderChartFromConfig(id, chart);
+    });
+  }
 
   // Try streaming first, fall back to non-streaming
   const callbacks: Parameters<typeof chatAnalysisStream>[1] = {
     onStatus(status: string) {
+      if (firstChunkReceived) return;
       const idx = getMessageIndex();
       if (idx !== -1) {
         const msg = chatHistory.value[idx];
@@ -2155,6 +2181,14 @@ function startAnalysisStream(
         clearSseWatchdog();
         sseWarningVisible.value = false;
         sseRetryVisible.value = false;
+        const message = chatHistory.value[getMessageIndex()];
+        if (message) {
+          message.content = text;
+          message.loading = false;
+          message.streaming = true;
+          scrollToBottom();
+          return;
+        }
       }
       // Buffer chunks for 16ms before flushing to reduce Vue reactivity triggers
       chunkTargetId = assistantId;
@@ -2173,14 +2207,11 @@ function startAnalysisStream(
       }
     },
 
-    async onCharts(charts: ChartConfig[]) {
-      const idx = getMessageIndex();
-      const chart = firstUsableAnalysisChart(charts);
-      if (idx !== -1 && chart) {
-        chatHistory.value[idx].chartConfig = chart;
-        await nextTick();
-        if (!answerTable(chatHistory.value[idx]?.blocks)) renderChartFromConfig(assistantId, chart);
-      }
+    onCharts(charts: ChartConfig[]) {
+      if (chunkFlushTimer) { clearTimeout(chunkFlushTimer); chunkFlushTimer = null; }
+      flushChunkBuffer();
+      flushTypewriterImmediate();
+      appendAnalysisCharts(charts);
     },
 
     async onDone(result: AnalysisResult) {
@@ -2200,7 +2231,6 @@ function startAnalysisStream(
         const answerCorrected = (result as { answer_corrected?: boolean }).answer_corrected === true;
         const finalContent = result.answer || (!msg.loading && msg.content) || t('common.ask.analysisComplete');
 
-        const pendingChart = msg.chartConfig ? undefined : firstUsableAnalysisChart(result.charts);
         msg.blocks = result.success && !result.answer_replaced && !answerCorrected
           ? parseAnswerBlocks(result.blocks) : undefined;
         const structuredTable = answerTable(msg.blocks);
@@ -2222,7 +2252,15 @@ function startAnalysisStream(
           chartInstances.get(msg.id)?.dispose();
           chartInstances.delete(msg.id);
           msg.chartConfig = undefined;
-        } else msg.chartConfig ??= pendingChart;
+          msg.charts?.forEach((_, index) => {
+            const id = `${msg.id}__${index}`;
+            chartInstances.get(id)?.dispose();
+            chartInstances.delete(id);
+          });
+          msg.charts = undefined;
+        } else if (result.success) {
+          appendAnalysisCharts(result.charts ?? []);
+        }
         msg.insights = result.insights;
         msg.table = result.table as ChatMessage['table'];
         msg.source = result.source;
@@ -2240,9 +2278,6 @@ function startAnalysisStream(
         if (structuredTable) {
           await Promise.all(msg.blocks?.items.map((block, index) => block.type === 'table' && tableChartView(block, msg.blockCharts?.[index]) !== 'table'
             ? setBlockChart(msg, index, true) : undefined) ?? []);
-        } else if (pendingChart) {
-          await nextTick();
-          renderChartFromConfig(assistantId, pendingChart);
         }
       }
 
@@ -2271,6 +2306,10 @@ function startAnalysisStream(
     },
 
     async onError(error: string) {
+      if (partialAnswer) {
+        callbacks.onInterrupted?.();
+        return;
+      }
       clearSseWatchdog();
       // Clear chunk buffer + typewriter on error
       if (chunkFlushTimer) { clearTimeout(chunkFlushTimer); chunkFlushTimer = null; }
@@ -2372,6 +2411,10 @@ function startAnalysisStream(
     onDone: callbacks.onDone,
     onInterrupted: callbacks.onInterrupted,
     onError(text: string) {
+      if (partialAnswer) {
+        callbacks.onInterrupted?.();
+        return;
+      }
       settleTerminal();
       const msg = chatHistory.value[getMessageIndex()];
       if (msg) {
@@ -4018,6 +4061,10 @@ function handleKeydown(event: KeyboardEvent) {
 
     &.compact-series .chart-container {
       height: 190px;
+
+      @container (max-width: 420px) {
+        height: 280px;
+      }
     }
   }
 
