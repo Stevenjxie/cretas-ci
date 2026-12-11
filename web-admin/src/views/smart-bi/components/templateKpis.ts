@@ -1,3 +1,6 @@
+import { i18n } from '@/i18n';
+import { defaultLocale } from '@/i18n/preferences';
+
 /**
  * Which kpiValues entries a TemplateCard shows in its 4 KPI slots.
  *
@@ -134,5 +137,14 @@ function snakeToCamel(key: string): string {
 }
 
 export function localizeKpiKey(key: string): string {
-  return KPI_LABEL_MAP[key] || KPI_LABEL_MAP[snakeToCamel(key)] || key;
+  const camel = snakeToCamel(key);
+  // 其它语言取 common.templateKpi.*；zh-CN 与缺词仍走上面的中文表（有测试钉住）
+  const locale = String(i18n.global.locale.value);
+  if (locale !== defaultLocale) {
+    for (const k of [key, camel]) {
+      const msgKey = `common.templateKpi.${k}`;
+      if (i18n.global.te(msgKey, locale)) return i18n.global.t(msgKey);
+    }
+  }
+  return KPI_LABEL_MAP[key] || KPI_LABEL_MAP[camel] || key;
 }
