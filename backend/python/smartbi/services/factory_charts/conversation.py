@@ -349,6 +349,18 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
             "Purchase-order access could not be verified right now, so no purchase orders were read. Please try again later.",
             "Al momento non è possibile verificare l’accesso agli ordini di acquisto; nessun ordine è stato letto. Riprova più tardi.",
         )
+    if unsupported == "purchase_order_read_failed":
+        return localized_text(
+            locale, "采购订单读取失败，请重试或联系管理员核对数据服务。",
+            "Purchase orders could not be read. Please try again or ask an administrator to check the data service.",
+            "Impossibile leggere gli ordini di acquisto. Riprova o chiedi a un amministratore di verificare il servizio dati.",
+        )
+    if unsupported == "purchase_order_too_many":
+        return localized_text(
+            locale, "采购订单明细超过安全上限，请缩小期间后重试。",
+            "There are too many purchase-order lines for this period. Please narrow the period and try again.",
+            "Le righe degli ordini di acquisto superano il limite di sicurezza. Restringi il periodo e riprova.",
+        )
     if unsupported == "purchase_order":
         return localized_text(
             locale, "当前问数暂不支持按采购订单口径查询此指标。",

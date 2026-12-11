@@ -15,6 +15,8 @@ Every statement is bound to ``po.factory_id = $1`` and runs inside the tenant
 """
 from __future__ import annotations
 
+import logging
+
 import pandas as pd
 from fastapi import HTTPException
 
@@ -25,9 +27,14 @@ from . import sources
 from .engine import Dataset, Series, series_candidate
 from .metrics import number
 
+logger = logging.getLogger(__name__)
+
 SOURCE_KEY = 'purchase-order'
 PERMISSION_CODES = ['procurement:read', 'procurement:read_write']
 ACCESS_STATE = 'purchase_order_access'
+# Why an allowed turn has no order lines ('read_failed' / 'too_many'); read only by
+# the order-basis refusal path, never put into the turn's shared source errors.
+LOAD_FAILURE_STATE = 'purchase_order_load_failure'
 # Whitelist: approved, executing or closed orders. CLOSED is reached only from
 # an approved order whose receiving was closed (PurchaseServiceImpl
 # closeReceiving, "含部分到货后关闭"), so its lines were really ordered.  Drafts,
@@ -123,19 +130,25 @@ async def load(factory_id, request, auth_request):
 
     can_amount = await insight_price_visibility.can_view_insight_prices_for_spec(auth_request, 'PURCHASE')
     start, end = sources.dates(request)
+    # Loaded on every business ask turn: a failure here must not become a shared
+    # source error (it would change caching and empty-window answers of unrelated
+    # questions).  The order-basis refusal path reports it from the request state.
     try:
         rows = await _read_rows(factory_id, PRICED_SQL if can_amount else QUANTITY_SQL, (factory_id, start, end))
     except Exception:
-        return [], [{'source': SOURCE_KEY, 'message': '来源读取失败，请重试或联系管理员核对数据服务'}], []
+        logger.exception('purchase-order source read failed for factory %s', factory_id)
+        setattr(auth_request.state, LOAD_FAILURE_STATE, 'read_failed')
+        return [], [], []
     if len(rows) > 10000:
-        return [], [{'source': SOURCE_KEY, 'message': '明细超过安全上限，请缩小期间后重试'}], []
+        setattr(auth_request.state, LOAD_FAILURE_STATE, 'too_many')
+        return [], [], []
     frame = pd.DataFrame([dict(row) for row in rows])
     gaps = []
     if not can_amount:
         frame = frame.drop(columns=[c for c in frame if c in PRICE_COLUMNS_READ or '金额' in c or '单价' in c])
         gaps.append({'id': 'purchase-order.amount', 'title': '采购订单金额与单价',
                      'missing': ['采购价查看权限；仅提供订购数量与到货数量']})
-    title = '有效采购订单明细（已审批及执行中） · 订购数量与订单行确认收货数量'
+    title = '有效采购订单明细（已审批、执行中、已完成及已关闭） · 订购数量与订单行确认收货数量'
     if can_amount:
         title += ' · 不含税订单金额'
     dataset = Dataset(frame, f'{SOURCE_KEY} · {title}', currency='CNY') if can_amount else         Dataset(frame, f'{SOURCE_KEY} · {title}')
@@ -224,7 +237,7 @@ def _fulfillment(rows, unit, source, gaps):
     if (unlinked & ~unit_mismatch).any():
         missing.append(f'{int((unlinked & ~unit_mismatch).sum())}行有未关联订单行的确认收货，无法按订单行核实实收，未计入对比')
     if missing:
-        gaps.append({'id': f'order.line-fulfillment@{unit}', 'title': '订单行订购与到货对比', 'missing': missing})
+        gaps.append({'id': f'order.line-fulfillment@{unit}', 'title': '订单行订购与到货对比', 'missing': list(missing)})
     rows = rows[~(unit_mismatch | unlinked)]
     if rows.empty:
         return []
@@ -234,9 +247,11 @@ def _fulfillment(rows, unit, source, gaps):
     if len(rows) > MAX_FULFILLMENT_LINES:
         cap_note = (f'订单行共{len(rows)}行，图表只列订购数量最大的{MAX_FULFILLMENT_LINES}行；'
                     '合计与整体完成率按全部可核实行计算')
-        missing.append(cap_note)
+        # Own gap entry only (the excluded-lines entry holds a copy, not this list),
+        # so the note appears once among gaps and once among the limitations.
         gaps.append({'id': f'order.line-fulfillment-cap@{unit}', 'title': '订单行订购与到货对比',
                      'missing': [cap_note]})
+        missing.append(cap_note)
         shown = (rows['订购数量'].rank(method='first', ascending=False) <= MAX_FULFILLMENT_LINES).to_numpy()
         rows, labels = rows[shown], labels[shown]
     ordered, received = rows['订购数量'].tolist(), rows['实收数量'].tolist()

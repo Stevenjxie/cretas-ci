@@ -1462,6 +1462,13 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             # A confirmed denial and "Java could not answer" stay distinct.
             unsupported = 'purchase_order_denied' if can_read_orders is False else 'purchase_order_unverified'
             planner_mode = {**planner_mode, 'unsupported': unsupported}
+        else:
+            # Allowed, but the order read failed or exceeded the safety cap: the
+            # loader kept that out of the shared source errors; say it here.
+            failure = getattr(http_request.state, purchase_order_sources.LOAD_FAILURE_STATE, None)
+            if failure in ('read_failed', 'too_many'):
+                unsupported = f'purchase_order_{failure}'
+                planner_mode = {**planner_mode, 'unsupported': unsupported}
     if unsupported:
         answer = conversation.unsupported_scope_message(unsupported, locale, planner_mode.get('unsupportedFilter', ''))
         conversation.touch_context(context, request.question, [], scope=effective_scope)

@@ -17,6 +17,9 @@ from . import purchase_order_sources
 from .test_b673_factory_analysis import business_rows, provider  # noqa: F401
 from .test_detail_api import app_for
 from .test_native_relative_period import ask, clean_details, harness  # noqa: F401
+from common.smartbi_analysis_cache import AnalysisScope
+from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
+from . import native_period
 
 PRICE_COLUMNS = {'价格单位', '计价数量', '订单单价', '订单金额'}
 # Raw purchase_order_items money columns: none may appear in the no-price SQL text.
@@ -315,3 +318,69 @@ async def test_fulfillment_chart_is_capped(orders, monkeypatch):
     kpis = {k['label']: k['value'] for k in chart['kpis']}
     assert str(kpis['订购数量合计']).replace(',', '') in {str(sum(range(1, cap + 11))), f'{sum(range(1, cap + 11))}.0'}
     assert f'图表只列订购数量最大的{cap}行' in json.dumps(result, ensure_ascii=False)
+
+
+def _order_read_fails(orders, monkeypatch, failure):
+    async def read_rows(factory, sql, params):
+        orders['reads'].append((factory, sql, params))
+        if failure == 'read_failed':
+            raise RuntimeError('permission denied for table purchase_orders')
+        return [order_row(*ROWS[0][:7])] * 10001
+
+    monkeypatch.setattr(purchase_order_sources, '_read_rows', read_rows)
+
+
+@pytest.mark.parametrize('failure', ['read_failed', 'too_many'])
+async def test_order_read_failure_does_not_touch_unrelated_stock_answer(
+        orders, monkeypatch, analysis_cache, harness, failure):  # noqa: F811
+    """R3 P2-a: the order source loads on every business turn; its failure must not
+    become a shared source error (that would switch off stock-rank caching)."""
+    _order_read_fails(orders, monkeypatch, failure)
+    monkeypatch.setattr(native_period, 'read_at', lambda: '2026-11-23 17:06')
+    monkeypatch.setattr('common.smartbi_analysis_cache.request_scope', lambda _: AnalysisScope('F006', 'viewer', 'en-US'))
+    answers = []
+    async with AsyncClient(transport=ASGITransport(app=app_for(role='viewer')), base_url='http://test') as client:
+        for _ in range(2):
+            response = await client.post('/factory-analysis', json={'question': 'How much stock is available now?'},
+                                         headers={'Accept-Language': 'en-US'})
+            assert response.status_code == 200, response.text
+            answers.append(response.json()['data'])
+    # Positive control: the order read really ran (and failed) on these turns.
+    assert len(orders['reads']) == 2
+    first, second = answers
+    assert first['status'] == second['status'] == 'answered'
+    assert first['answer'] == second['answer']
+    assert first['cacheHit'] is False and second['cacheHit'] is True
+    assert 'purchase-order' not in json.dumps(answers, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(('failure', 'message'), [
+    ('read_failed', '采购订单读取失败，请重试或联系管理员核对数据服务。'),
+    ('too_many', '采购订单明细超过安全上限，请缩小期间后重试。'),
+])
+async def test_order_read_failure_is_reported_on_order_question(orders, monkeypatch, failure, message):
+    _order_read_fails(orders, monkeypatch, failure)
+    provider(monkeypatch, order_plan(['order.material-quantity']))
+    result = await ask('各类原料的采购量', source='business')
+    assert orders['reads']
+    assert result['status'] == 'unavailable'
+    assert result['answer'] == message
+    assert not (result['recommendations'] or result['facts'])
+
+
+def test_cap_note_appears_once_when_lines_are_also_excluded():
+    import pandas as pd
+
+    cap = purchase_order_sources.MAX_FULFILLMENT_LINES
+    rows = [order_row('2026-09-03', f'PO-{i}', i, '盐', '供应商甲', i, 1, None, 1 if i <= 2 else 0)
+            for i in range(1, cap + 13)]
+    frame = pd.DataFrame(rows)
+    gaps = []
+    (candidate,) = purchase_order_sources._fulfillment(frame, 'kg', 'purchase-order · t', gaps)
+    notes = [m for gap in gaps for m in gap['missing']]
+    cap_notes = [m for m in notes if '图表只列订购数量最大的' in m]
+    assert len(cap_notes) == 1 and '订单行共60行' in cap_notes[0]
+    assert sum('未关联订单行的确认收货' in m for m in notes) == 1
+    limits = candidate['findings']['limitations']
+    assert sum('图表只列订购数量最大的' in m for m in limits) == 1
+    assert len(candidate['tableData']) == cap
