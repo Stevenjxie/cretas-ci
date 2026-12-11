@@ -122,6 +122,10 @@ async def _serve(channel, redis_keys, signing_key):
             return await real_call_chain(_slot, payload, **kwargs)
         if kwargs.get("content_validator"):
             provider = json.loads(payload["messages"][1]["content"])
+            if state.generation == "review-r2-blacklake" and "每日良品量" not in provider["question"]:
+                # Only the daily good-quantity question reaches the decision model here; every other question in
+                # this fixture runs with the model unavailable so the keyword FALLBACK route stays covered.
+                raise TimeoutError("fixture: decision model unavailable")
             text()
             index = 0 if state.generation == "初次结论" or state.generation.startswith("review-") else -1
             content = json.dumps({"selected_ids": [provider["catalog"][index]["id"]]})
@@ -356,8 +360,20 @@ async def _serve(channel, redis_keys, signing_key):
             "chart": {"chartType": "bar"}, "kpis": [{"value": state.data}],
         }], []
 
+    real_recommendations = financial_dashboard.factory_recommendations
+
+    async def native_probe_source(*args, **kwargs):
+        # A native/upload candidate that a configured Blacklake catalogue must never contain (build_charts asserts it).
+        frame = pd.DataFrame({"日期": ["2025-01-01"], "良品数": [999]})
+        return [engine.Dataset(frame, "本厂业务系统 · native-probe")], [], []
+
     async def recommendations(body, request):
-        assert not state.generation.startswith("review-r2-blacklake"), "Configured Blacklake must not fall back"
+        if state.generation.startswith("review-r2-blacklake"):
+            # B130-R3: configured Blacklake must not fall back to native/upload data. The catalogue is the real
+            # configured_source path (Blacklake datasets); a request that is not in configured-Blacklake mode still fails.
+            assert getattr(request.state, "configured_blacklake_catalogue", False) is True,                 "Configured Blacklake must not fall back to a native request"
+            assert body.source == "business"
+            return await real_recommendations(body, request)
         data = {"factoryId": request.state.factory_id, "source": body.source,
                 "period": {"label": "2025年", "year": body.year, "periodType": body.period_type,
                            "startMonth": body.start_month, "endMonth": body.end_month}, "subjects": []}
@@ -444,6 +460,23 @@ async def _serve(channel, redis_keys, signing_key):
     conversation_store.set_store_for_tests(conversation_store.MemoryConversationStore())
     for source in (sources, finance_sources, operational_sources, captured_sources, trusted_business_sources):
         source.load = empty_source
+    async def native_or_empty(*args, **kwargs):
+        if state.generation.startswith("review-r2-blacklake"):
+            return await native_probe_source()
+        return [], [], []
+
+    sources.load = native_or_empty
+    from smartbi.services.factory_charts import detail_store
+
+    real_register_shared = detail_store.register_shared
+
+    async def register_shared(candidates, *args):
+        # The shared PG detail store is not part of this worker's property; every other generation keeps the real one.
+        if state.generation.startswith("review-r2-blacklake"):
+            return candidates
+        return await real_register_shared(candidates, *args)
+
+    detail_store.register_shared = register_shared
     finance_auth.factory_finance_access = no_finance
     engine.build = build_charts
     from services import llm_structure_analyzer

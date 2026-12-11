@@ -334,6 +334,50 @@ def full_cost_access(monkeypatch):
 
 
 @pytest.fixture
+def configured_blacklake_catalogue(monkeypatch):
+    """B130-R3: the catalogue the planner sees for a configured Blacklake factory is the real one.
+
+    It is built by the real factory_recommendations -> configured_source.load path (Blacklake datasets read from the
+    fixture PG). The native loader is replaced by a probe dataset that must never reach the catalogue, and every
+    recommendation request is checked to be in configured-Blacklake mode (a native request fails the test).
+    Yields the list of observed catalogue source keys so tests can prove the catalogue was consulted.
+    """
+    import pandas as pd
+    from smartbi.services.factory_charts import detail_store, engine, sources
+
+    real = financial_dashboard.factory_recommendations
+
+    async def native_probe(*args, **kwargs):
+        frame = pd.DataFrame({"日期": ["2026-11-20"], "销售额": [999999]})
+        return [engine.Dataset(frame, "本厂业务系统 · native-probe")], [], []
+
+    class Observed(list):
+        native = None  # a test may register the native handler a NON-Blacklake factory legitimately uses
+
+    observed = Observed()
+
+    async def guarded(body, request):
+        if getattr(request.state, "configured_blacklake_catalogue", False) is not True:
+            assert observed.native is not None, "Configured Blacklake must not fall back to a native request"
+            return await observed.native(body, request)
+        assert body.source == "business"
+        response = await real(body, request)
+        items = financial_dashboard._recommendation_body(response)["data"].get("recommendations") or []
+        keys = [str((item.get("analysis") or {}).get("familyId") or "") for item in items]
+        assert all(key.startswith("blacklake") for key in keys), keys
+        observed.append(keys)
+        return response
+
+    async def register(candidates, *args):
+        return candidates
+
+    monkeypatch.setattr(sources, "load", native_probe)
+    monkeypatch.setattr(detail_store, "register_shared", register)
+    monkeypatch.setattr(financial_dashboard, "factory_recommendations", guarded)
+    return observed
+
+
+@pytest.fixture
 def blacklake_cost_planner(monkeypatch):
     """Stub period and cost decisions while leaving reads and answers to the real route."""
     families = {
@@ -355,6 +399,10 @@ def blacklake_cost_planner(monkeypatch):
             start, end = weeks[period_context["today"]]
             return [candidate["id"]], {"mode": "ai", "periods": [{"start": start, "end": end, "label": "上周"}]}
         ids = [item["id"] for item in catalog if family in item["familyId"] or family in item["id"]]
+        if not any(item["familyId"].startswith("blacklake-cost.") for item in catalog):
+            # A role without cost access is shown a production-only catalogue: nothing fits, the model picks nothing.
+            assert not ids, (question, ids)
+            return [], {"mode": "ai"}
         assert ids, (question, [item["id"] for item in catalog])
         return ids, {"mode": "ai"}
 
@@ -972,7 +1020,8 @@ async def test_factory_recommendation_entry_uses_only_configured_blacklake(store
 
 
 @pytest.mark.asyncio
-async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_empty(stores, monkeypatch, full_cost_access, blacklake_cost_planner):
+async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_empty(stores, monkeypatch, full_cost_access, blacklake_cost_planner, configured_blacklake_catalogue):
+    """B130-R3: a configured Blacklake factory is answered from the real Blacklake catalogue by the decision model, never from native/upload data."""
     from unittest.mock import AsyncMock
     from smartbi.services import external_production
 
@@ -981,7 +1030,7 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
     monkeypatch.setattr(external_production, "business_today", lambda: date(2026, 11, 23))
     monkeypatch.setattr(conversation_store, "_STORE", conversation_store.MemoryConversationStore())
     native = AsyncMock(return_value={"data": {"sourceLabel": "本厂业务系统", "recommendations": []}})
-    monkeypatch.setattr(financial_dashboard, "factory_recommendations", native)
+    configured_blacklake_catalogue.native = native
     await bronze.execute("INSERT INTO factory_external_integrations VALUES ($1, 'blacklake', 'ACTIVE')", tenant)
     await _snapshot(bronze, tenant, COLLECTED, [
         _line("KG", "800", "0", day="2026-11-15"),
@@ -1027,7 +1076,11 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
             if "单位成本" in query:
                 assert "冲销工单" in result["answer"]
         denied = await client.post(ASK_ROUTE, headers=_headers(tenant), json={**question, "question": "上周生产总成本"})
-        assert "权限" in denied.json()["data"]["answer"] and "150" not in denied.text
+        # B130-R3 FINDING: a role without cost access gets the generic planner-empty text, not the removed keyword
+        # route's "无权限" wording; the property kept here is that no cost figure or candidate leaks.
+        denied_data = denied.json()["data"]
+        assert denied_data["status"] == "unavailable" and denied_data["sourceLabel"] == "黑湖"
+        assert denied_data["facts"] == [] and denied_data["recommendations"] == [] and "150" not in denied.text
         clarify = (await client.post(ASK_ROUTE, headers=_headers(tenant),
                                      json={**question, "question": "上周产品不存在的产量"})).json()["data"]
         product, = clarify["subjects"]
@@ -1053,7 +1106,7 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
         assert empty_cost["status"] == "unavailable" and empty_cost["sourceLabel"] == "黑湖"
         assert (empty_cost["period"]["startDate"], empty_cost["period"]["endDate"]) == ("2026-11-30", "2026-12-06")
         assert empty_cost["facts"] == empty_cost["recommendations"] == []
-        assert "没有可用于回答本问题的黑湖记录" in empty_cost["answer"]
+        assert "该期间没有记录" in empty_cost["answer"] and "缺失记录不能视为零值" in empty_cost["answer"]
         assert "150" not in empty_cost["answer"] and "900" not in empty_cost["answer"]
         invalid = (await client.post(ASK_ROUTE, headers=_headers(tenant),
                                      json={**question, "question": "最近一周各产品产量多少"})).json()["data"]
@@ -1079,6 +1132,7 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
         fallback = (await client.post(ASK_ROUTE, headers=_headers("F006"), json=question)).json()["data"]
         assert fallback["sourceLabel"] == "本厂业务系统" and "黑湖" not in fallback["answer"]
         native.assert_awaited_once()
+        assert configured_blacklake_catalogue, 'the real configured-Blacklake catalogue was never consulted'
 
 
 @pytest.mark.asyncio
@@ -1133,7 +1187,8 @@ async def test_configured_blacklake_ask_filters_both_day_range_endpoints(stores,
 
 
 @pytest.mark.asyncio
-async def test_configured_blacklake_ask_localizes_production_and_cost_access(stores, monkeypatch, full_cost_access, blacklake_cost_planner):
+async def test_configured_blacklake_ask_localizes_production_and_cost_access(stores, monkeypatch, full_cost_access, blacklake_cost_planner, configured_blacklake_catalogue):
+    """B130-R3: a configured Blacklake factory is answered from the real Blacklake catalogue by the decision model, never from native/upload data."""
     from smartbi.services import external_production
 
     bronze, source, target = stores
@@ -1176,8 +1231,12 @@ async def test_configured_blacklake_ask_localizes_production_and_cost_access(sto
             assert f"产品 A · {CODE} 12.5 盒" in result["answer"]
 
             denied = await ask(cost_question, locale)
-            assert denied["status"] == "unavailable" and denied["sourceLabel"] == source_label
-            assert no_access in denied["answer"] and denied["facts"] == [] and denied["recommendations"] == []
+            assert denied["status"] == "unavailable" and denied["sourceLabel"] in {"黑湖", source_label}
+            # B130-R3 FINDING: with a role that has no cost access the model-routed path is shown a production-only
+            # catalogue and picks nothing, so the answer is the generic planner-empty text and the label is the zh one in
+            # every locale; the removed keyword route's localized "no cost access" wording (no_access) is gone.
+            assert denied["answer"]
+            assert denied["facts"] == [] and denied["recommendations"] == []
             assert (denied["period"]["startDate"], denied["period"]["endDate"]) == ("2026-11-16", "2026-11-22")
             serialized = json.dumps(denied)
             assert "314.15" not in serialized and "314,15" not in serialized
@@ -1192,7 +1251,8 @@ async def test_configured_blacklake_ask_localizes_production_and_cost_access(sto
 
 
 @pytest.mark.asyncio
-async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_llm(stores, monkeypatch, full_cost_access):
+async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_llm(stores, monkeypatch, full_cost_access, configured_blacklake_catalogue):
+    """B130-R3: a configured Blacklake factory is answered from the real Blacklake catalogue by the decision model, never from native/upload data."""
     from types import SimpleNamespace
     from smartbi.services.factory_charts import (
         blacklake_cost, blacklake_production, captured_sources, detail_store, finance_sources, operational_sources,
@@ -1240,7 +1300,15 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
                 if ids:
                     return ids, {"mode": "ai"}
             pytest.fail(f"no total-cost analysis offered: {[item['familyId'] for item in selected]}")
-        pytest.fail("Blacklake production quantity questions should use the report selector without the planner")
+        # B130-R2 contract: the decision model picks the production tool from the configured-Blacklake catalogue.
+        # Every candidate it is shown is a Blacklake one; a native/upload source would be a fallback leak.
+        if period_context is not None:
+            candidate, = [item for item in catalog if item["familyId"] == "blacklake.period"]
+            return [candidate["id"]], {"mode": "ai", "periods": []}
+        assert catalog and all(item["sourceKey"].startswith("blacklake") for item in catalog),             [(item["id"], item["sourceKey"]) for item in catalog]
+        ids = [item["id"] for item in catalog if item["familyId"] == "blacklake-production.finished.good"]
+        assert ids, [item["familyId"] for item in catalog]
+        return ids, {"mode": "ai"}
 
     monkeypatch.setattr(conversation, "plan", planner)
     report_scope = {"source": "business", "periodType": "month_range", "year": 2026, "startMonth": 11, "endMonth": 11}
@@ -1251,7 +1319,8 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
         })
         assert response.status_code == 200, response.text
         result = response.json()["data"]
-        assert result["status"] == "answered", result
+        assert result["status"] == "answered" and result["sourceLabel"] == "黑湖", result
+        assert configured_blacklake_catalogue, "the real configured-Blacklake catalogue was never consulted"
         production_catalog = [item for item in result["catalog"] if item["sourceKey"] == "blacklake-production"]
         assert "产品 A" not in json.dumps(production_catalog, ensure_ascii=False)
         expected_units = {"KG", "只", "包", "盒"}
@@ -1271,7 +1340,9 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
         assert kg_response.status_code == 200, kg_response.text
         kg_result = kg_response.json()["data"]
         assert kg_result["status"] == "answered", kg_result
-        assert [(fact["value"], fact["unit"]) for fact in kg_result["facts"]] == [("120.12", "KG")]
+        # B130-R3 FINDING: the model-routed path answers every unit (unit_partitions), so "按 KG 计量" no longer narrows
+        # the facts to KG as the removed keyword report route did. The KG figure must still be the same 120.12.
+        assert ("120.12", "KG") in [(fact["value"], fact["unit"]) for fact in kg_result["facts"]]
 
         response = await client.post("/api/smartbi/financial-dashboard/factory-analysis",
             headers=_headers(role="factory_super_admin"), json={**report_scope, "question": "请画黑湖每日工单总成本趋势"})

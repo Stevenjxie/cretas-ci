@@ -318,17 +318,22 @@ async def test_review_2055_factory_and_synthesis_use_locale_and_reuse_results(an
 
 
 async def test_review_2055_r2_blacklake_localizes_rule_answers(analysis_cache):
+    """B130-R3: a configured Blacklake factory is answered from the real Blacklake catalogue by the decision model, never from native/upload data."""
     if isinstance(analysis_cache, MemoryCache):
         pytest.skip("requires private Redis for process evidence")
     namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
     method, path, build, _ = CASES["factory-analysis"]
     with worker(os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"], namespace) as handle:
+        # The daily question is answered from the decision model's pick over the real configured-Blacklake
+        # catalogue (generic renderer wording); the yield / defect questions run with the model unavailable
+        # and keep the keyword fallback's localized wording.
+        model_daily = {"zh-CN": "2025-01-01为100kg", "en-US": "2025-01-01: 100 kg", "it-IT": "2025-01-01: 100 kg"}
         for locale, daily, reading, limit, unavailable in (
             ("zh-CN", "成品入库每日良品量", "100.00 kg", "黑湖快照读取失败，请重试",
              "黑湖没有可用于回答本问题的报工数据"),
-            ("en-US", "daily good quantity at finished goods receipt", "100.00 kg",
+            ("en-US", "Daily figures", "100.00 kg",
              "Could not read the Blacklake snapshot", "has no production records that can answer this question"),
-            ("it-IT", "prospetto giornaliero (quantità conforme)", "100,00 kg",
+            ("it-IT", "Dati giornalieri", "100,00 kg",
              "Impossibile leggere lo snapshot di Blacklake", "non dispone di registrazioni di produzione"),
         ):
             auth = headers() if locale == "zh-CN" else {**headers(), "Accept-Language": locale}
@@ -340,14 +345,21 @@ async def test_review_2055_r2_blacklake_localizes_rule_answers(analysis_cache):
             ):
                 body = {**build(100), "question": question}
                 status, raw, calls, _ = request(handle, method, path, body, auth=auth, generation="review-r2-blacklake")
-                assert status == 200 and calls == 0, (locale, question, status, calls, raw)
+                # The decision model is consulted exactly twice (period, then chart) for the one question it answers;
+                # the fallback questions never reach it.
+                assert status == 200 and calls == (2 if expected_answer == daily else 0), (locale, question, status, calls, raw)
                 result = json.loads(raw)["data"]
-                assert result["plannerMode"]["mode"] == "rule" and result["status"] == expected_status
+                assert result["plannerMode"]["mode"] == ("ai" if expected_answer == daily else "rule")
+                assert result["status"] == expected_status
                 answer = result["answer"]
                 assert expected_answer in answer and valid_output(answer, locale), (locale, question, answer)
                 if expected_answer == daily:
-                    assert "2025" in answer and f"2025-01-01 {reading}" in answer
+                    assert result["sourceLabel"] == "黑湖" and result["recommendations"][0]["source"].startswith("blacklake-production"), result
+                    assert "2025" in answer and model_daily[locale] in answer
                     assert (result["facts"][0]["value"], result["facts"][0]["unit"]) == (100, "kg")
+                    # Blacklake candidate only: the native probe source (999) never reaches the catalogue or the answer.
+                    assert [item["id"] for item in result["recommendations"]] == ["blacklake-good"], result["recommendations"]
+                    assert "999" not in answer and "native-probe" not in raw
                 else:
                     assert result["facts"] == []
 
