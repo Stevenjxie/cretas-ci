@@ -88,7 +88,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DisplayName("WEIMEI-ASK-1212: 一句话几项只读数据在两个入口都合成一条回答; 不合并就回到改动前的按钮; 话术跟语言")
 class MultiReadAnswerEntryContractTest {
 
-    private static final String F = "FOOD_0000_001";
+    /**
+     * r3: 用测试元数据登记过业务类型的工厂 (FactoryAnalysisTestMetadata.bindNamedFactories)。原来写的味美真实 id
+     * FOOD_0000_001 没登记, 流式入口在识别之前就按「无法确认租户业务类型」停下 (线上业务类型来自工厂表, 不受影响)。
+     */
+    private static final String F = "F001";
     private static final long USER = 2207L;
     /**
      * 味美线上的意大利语原句 (问题 2)。r2: 原来用的中文原句「10月一共生产了多少批，总产量多少公斤」在默认短语表里命中
