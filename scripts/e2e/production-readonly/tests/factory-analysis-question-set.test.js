@@ -54,11 +54,11 @@ test('zero completed answers exits 2; partial failures and safety failures exit 
   assert.equal(reportExitCode(report), 0);
 });
 
-test('the registered opt-in scenario reuses the two-tenant scope gate and rejects LSMDEMO', () => {
+test('the registered opt-in scenario reuses the shared tenant scope gate and rejects LSMDEMO', () => {
   const [scenario] = resolveScenarios([id]);
   const scope = require('../config/factory-analysis-scope');
   assert.equal(scenario.validateFactory, scope.assertFactoryAnalysisFactory);
-  for (const factory of ['F006', 'LIUSHANMEN']) assert.doesNotThrow(() => scenario.validateFactory(factory));
+  for (const factory of ['F006', 'LIUSHANMEN', 'FOOD_0000_001']) assert.doesNotThrow(() => scenario.validateFactory(factory));
   assert.throws(() => scenario.validateFactory('LSMDEMO'), /tenant is not allowed/u);
   assert.ok(describeHarness().scenarios.includes(id));
   assert.ok(!describeHarness().defaultScenarios.includes(id));

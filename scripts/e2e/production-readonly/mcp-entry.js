@@ -5,7 +5,7 @@ async (page) => {
 
 const { pathnameOf } = require('../core/url-utils');
 
-const FACTORY_ANALYSIS_FACTORY_IDS = Object.freeze(['F006', 'LIUSHANMEN']);
+const FACTORY_ANALYSIS_FACTORY_IDS = Object.freeze(['F006', 'LIUSHANMEN', 'FOOD_0000_001']);
 const FACTORY_ANALYSIS_PATH = new RegExp(`^/api/mobile/(${FACTORY_ANALYSIS_FACTORY_IDS.join('|')})/smart-bi/factory-analysis/?$`, 'u');
 
 function assertFactoryAnalysisFactory(factoryId) {
