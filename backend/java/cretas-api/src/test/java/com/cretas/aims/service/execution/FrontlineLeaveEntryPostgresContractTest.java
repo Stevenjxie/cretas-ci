@@ -94,7 +94,7 @@ class FrontlineLeaveEntryPostgresContractTest {
     private static final String FACTORY = "F006";
     private static final String OTHER_FACTORY = "F007";
     private static final String SUBMIT = "HR_LEAVE_SUBMIT";
-    private static final String SUBMIT_PERMISSIONS = "hr:leave_submit_self,hr:read_write";
+    private static final String SUBMIT_PERMISSIONS = "hr:read,hr:leave_submit_self,hr:read_write";
     private static final String PATH = "/api/mobile/{factoryId}/ai-intents";
     private static final String GRANTS = "/api/mobile/{factoryId}/ai-frontline-grants/{role}/{intent}";
     private static final String REQUEST = "我要请假明天一天";
