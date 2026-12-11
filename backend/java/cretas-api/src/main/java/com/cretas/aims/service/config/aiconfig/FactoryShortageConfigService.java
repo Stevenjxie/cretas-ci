@@ -30,7 +30,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-/** Deliberately test-only until the configuration assistant has an approved caller. */
 @Service
 @Conditional(FactoryShortageConfigActivation.class)
 @RequiredArgsConstructor
@@ -47,6 +46,7 @@ public class FactoryShortageConfigService {
     private static final TypeReference<Map<String, Object>> PARAMETERS = new TypeReference<>() {};
     private static final ThreadLocal<Invocation> ACTIVE = new ThreadLocal<>();
 
+    private final FactoryConfigAssistantPilot pilot;
     private final ToolExecutionGateway gateway;
     private final AuthenticatedToolPrincipalFactory principals;
     private final ToolPrincipalPolicy principalPolicy;
@@ -163,7 +163,9 @@ public class FactoryShortageConfigService {
     }
 
     private ExecutionPrincipal authorize(String factoryId) {
-        return FactoryConfigAuthorization.require(factoryId, principals, principalPolicy);
+        var principal = FactoryConfigAuthorization.require(factoryId, principals, principalPolicy);
+        pilot.requireAccess(principal, ENABLED_PROPERTY);
+        return principal;
     }
 
     private ToolExecutionResult execute(ExecutionPrincipal principal, Request request, Binding binding,
