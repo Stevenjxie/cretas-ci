@@ -1146,6 +1146,9 @@ else:
 
 if _food_kb_feedback_available:
     app.include_router(food_kb_feedback_router, prefix="/api/food-kb", tags=["FoodKB-Feedback"])
+    # More specific than the generic HTTPException handler below, which would drop detail.reason.
+    from food_kb.api.feedback import FoodKBPolicyRejection, food_kb_policy_rejection_handler
+    app.add_exception_handler(FoodKBPolicyRejection, food_kb_policy_rejection_handler)
 else:
     logger.warning("Food KB Feedback routes not registered")
 
