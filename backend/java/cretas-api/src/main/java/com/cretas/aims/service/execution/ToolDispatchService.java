@@ -3146,6 +3146,7 @@ public class ToolDispatchService {
                                     return extractedParams;
                                 }
                             }
+                            dropUnofferedChoice(tool, factoryId, raw, existingParams);
                             LlmParameterGrounding.Result grounded = LlmParameterGrounding.ground(
                                     raw, existingParams, userInput, parametersSchema,
                                     entityScope(factoryId, tool));
@@ -3202,6 +3203,54 @@ public class ToolDispatchService {
         if (strictMaterial && !extractedSuccessfully) throw new MaterialParameterExtractionException();
         if (strictCustomer && !extractedSuccessfully) throw new CustomerParameterExtractionException();
         return extractedParams;
+    }
+
+    /**
+     * B690 (prod 2026-12-12 F006「我要报工，产量100」): 模型把唯一的数字 100 也填进了 taskId, 落地校验让 taskId
+     * 先认领了这个数, 产量反被丢掉; 随后 taskId 非空, 列可报工序被整段跳过, 第 1 轮直接出一张用户没选过的确认卡。
+     *
+     * <p>「要操作哪一个」参数 ({@link com.cretas.aims.ai.tool.ParameterChoiceResolver#choiceParameter()}) 的合法值
+     * 只来自工具查出的本人可选集合: 模型给的值不是其中一项 (同厂、同一可信 userId, 见
+     * {@link com.cretas.aims.ai.tool.ParameterChoiceResolver#isOfferedChoice}) 就在<b>落地校验之前</b>去掉 ——
+     * 它不认领原话里的数, 那个数照常给数量类参数作证; 参数保持缺失, 由列选项出口照常列出来选。
+     * 与已有值相同 (上一轮选中带来的) 不动。不知道是谁 / 查询出错 → 同样去掉 (不拿没核过的编号顶替)。
+     */
+    /**
+     * 抽参的已有参数里「服务端认定的操作人」键: 派发层各调用点经 {@link TrustedExecutionContext#merge} 绑定,
+     * 流式 7a.5 显式放入 (覆盖客户端给的)。不是任何工具的 schema 参数。
+     */
+    static final String TRUSTED_ACTOR_KEY = "actorUserId";
+
+    private void dropUnofferedChoice(ToolExecutor tool, String factoryId, Map<String, Object> raw,
+                                     Map<String, Object> existingParams) {
+        if (!(tool instanceof com.cretas.aims.ai.tool.ParameterChoiceResolver resolver)) {
+            return;
+        }
+        String key = resolver.choiceParameter();
+        Object value = raw.get(key);
+        if (key == null || value == null) {
+            return;
+        }
+        Object existing = existingParams.get(key);
+        if (!isBlankParam(existing) && com.cretas.aims.ai.tool.ParameterChoiceResolver.sameChoiceValue(
+                String.valueOf(existing), value)) {
+            return;
+        }
+        Long userId = existingParams.get(TRUSTED_ACTOR_KEY) instanceof Number n ? Long.valueOf(n.longValue()) : null;
+        boolean offered;
+        try {
+            Map<String, Object> scope = new HashMap<>(existingParams);
+            scope.remove(key);
+            offered = userId != null && resolver.isOfferedChoice(factoryId, userId, scope, value);
+        } catch (RuntimeException e) {
+            log.warn("核对模型给的 {} 是否本人可选失败, 按没给处理: tool={}, error={}",
+                    key, tool.getToolName(), e.getMessage());
+            offered = false;
+        }
+        if (!offered) {
+            raw.remove(key);
+            log.info("模型给的 {} 不是本人可选的一项, 落地校验前丢弃: tool={}", key, tool.getToolName());
+        }
     }
 
     private static String parameterExtractionPrompt(ToolExecutor tool, boolean reportsUnsupportedConditions) {

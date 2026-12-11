@@ -31,6 +31,41 @@ public interface ParameterChoiceResolver {
      */
     Resolution resolveChoices(String factoryId, Long userId, Map<String, Object> params, String userInput);
 
+    /**
+     * {@code value} 是不是这个人此刻真能选的一项 (与 {@link #resolveChoices} 同一口径: 同厂、同人、同一套可选判据)。
+     * 派发层用它判模型抽参给的 {@link #choiceParameter()} 值 —— 不是候选就当没给, 照常列选项 (B690)。
+     *
+     * <p>默认按 {@link #resolveChoices} (不带原话, 不缩小范围) 给出的候选判; 候选清单有条数上限的实现应覆盖本方法,
+     * 按完整的可选集合判, 否则超出上限的合法选择会被当成没给 (只会多列一次选项, 不会选错)。只读。
+     */
+    default boolean isOfferedChoice(String factoryId, Long userId, Map<String, Object> params, Object value) {
+        if (value == null || userId == null) {
+            return false;
+        }
+        Resolution resolution = resolveChoices(factoryId, userId, params, null);
+        if (resolution == null) {
+            return false;
+        }
+        return resolution.choices().stream().anyMatch(c -> sameChoiceValue(c.value(), value));
+    }
+
+    /** 选项值与给出的值是否同一个 (「100」与 100、100.0 算同一个; 其它按去空白后的文本比)。 */
+    static boolean sameChoiceValue(String choiceValue, Object value) {
+        if (choiceValue == null || value == null) {
+            return false;
+        }
+        String a = choiceValue.strip();
+        String b = String.valueOf(value).strip();
+        if (a.equals(b)) {
+            return true;
+        }
+        try {
+            return new java.math.BigDecimal(a).compareTo(new java.math.BigDecimal(b)) == 0;
+        } catch (NumberFormatException notNumbers) {
+            return false;
+        }
+    }
+
     /** 选项: {@code value} 是回填给参数的值, {@code label} 是给一线看的话, {@code keywords} 是「说它的名字也算选中」的词。 */
     record Choice(String value, String label, List<String> keywords) {
         public Choice {
