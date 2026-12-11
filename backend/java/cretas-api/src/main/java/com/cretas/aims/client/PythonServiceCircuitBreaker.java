@@ -45,6 +45,8 @@ public class PythonServiceCircuitBreaker {
     private final AtomicLong totalRequests = new AtomicLong(0);
     private final AtomicLong totalFailures = new AtomicLong(0);
     private final AtomicLong totalCircuitBroken = new AtomicLong(0);
+    /** 许可代次已过期、因而没有计入状态机的真实成功/失败回调数。 */
+    private final AtomicLong staleResultsIgnored = new AtomicLong(0);
 
     @Value("${python-smartbi.circuit-breaker.failure-threshold:5}")
     private int failureThreshold;
@@ -129,6 +131,33 @@ public class PythonServiceCircuitBreaker {
                 halfOpenCallCount.decrementAndGet();
             }
         }
+    }
+
+    /**
+     * 按许可记录真实成功。许可只能结算一次；许可取得之后熔断器已进入新一轮半开
+     * (代次不同) 时, 这是上一轮的迟到结果, 不计入新一轮探测。
+     */
+    public synchronized void recordSuccess(CallPermit permit) {
+        if (settle(permit)) recordSuccess();
+    }
+
+    /** 按许可记录真实失败, 规则同 {@link #recordSuccess(CallPermit)}。 */
+    public synchronized void recordFailure(CallPermit permit) {
+        if (settle(permit)) recordFailure();
+    }
+
+    /**
+     * 代次只在 OPEN → HALF_OPEN 时递增, 所以「代次相等」足以判定结果属于当前这一轮:
+     * 半开状态下代次相等的许可一定是本轮发出的探测许可。
+     */
+    private boolean settle(CallPermit permit) {
+        if (permit == null || permit.released) return false;
+        permit.released = true;
+        if (permit.generation != halfOpenGeneration) {
+            staleResultsIgnored.incrementAndGet();
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -229,6 +258,7 @@ public class PythonServiceCircuitBreaker {
         metrics.put("totalRequests", totalRequests.get());
         metrics.put("totalFailures", totalFailures.get());
         metrics.put("totalCircuitBroken", totalCircuitBroken.get());
+        metrics.put("staleResultsIgnored", staleResultsIgnored.get());
         metrics.put("remainingOpenTimeMs", getRemainingOpenTimeMs());
 
         Map<String, Object> config = new LinkedHashMap<>();

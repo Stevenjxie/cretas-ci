@@ -682,22 +682,23 @@ public class PythonSmartBIClient {
             builder.header("X-SmartBI-Progressive-Charts", "1");
         }
 
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new IOException("Python SmartBI general analysis stream is unavailable");
         }
         try {
             executeGeneralAnalysisStream(builder.build(), consumer);
-            circuitBreaker.recordSuccess();
+            circuitBreaker.recordSuccess(permit);
         } catch (GeneralAnalysisConsumerException disconnectedConsumer) {
             // The Python transport may be healthy while the browser/client has
             // disconnected from Java's SseEmitter. Do not poison the Python
             // service circuit breaker with a downstream delivery failure. A
             // successful Python event also resolves the probe acquired by
-            // isCallPermitted(), which is essential in HALF_OPEN.
-            circuitBreaker.recordSuccess();
+            // acquireCallPermit(), which is essential in HALF_OPEN.
+            circuitBreaker.recordSuccess(permit);
             throw new IOException("General analysis stream delivery was interrupted");
         } catch (IOException | RuntimeException failure) {
-            circuitBreaker.recordFailure();
+            circuitBreaker.recordFailure(permit);
             serviceAvailable.set(false);
             throw new IOException("Python SmartBI general analysis stream is unavailable");
         }
@@ -995,7 +996,7 @@ public class PythonSmartBIClient {
         while (retries <= maxRetries) {
             try {
                 T result = execute(request, responseType);
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 return result;
             } catch (IOException e) {
                 if (e instanceof FoodKBPolicyException) {
@@ -1017,7 +1018,7 @@ public class PythonSmartBIClient {
         }
 
         // 所有重试耗尽，记录失败（可能触发熔断）
-        circuitBreaker.recordFailure();
+        circuitBreaker.recordFailure(permit);
         serviceAvailable.set(false);
         throw lastException;
     }
@@ -1027,7 +1028,8 @@ public class PythonSmartBIClient {
      */
     private <T> T executeWithRetry(Request request, TypeReference<T> typeReference) throws IOException {
         // 熔断器检查：如果熔断中，立即快速失败
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(
                     circuitBreaker.getState().name(),
                     circuitBreaker.getRemainingOpenTimeMs());
@@ -1040,7 +1042,7 @@ public class PythonSmartBIClient {
         while (retries <= maxRetries) {
             try {
                 T result = execute(request, typeReference);
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 return result;
             } catch (IOException e) {
                 lastException = e;
@@ -1058,7 +1060,7 @@ public class PythonSmartBIClient {
         }
 
         // 所有重试耗尽，记录失败（可能触发熔断）
-        circuitBreaker.recordFailure();
+        circuitBreaker.recordFailure(permit);
         serviceAvailable.set(false);
         throw lastException;
     }
@@ -1070,8 +1072,9 @@ public class PythonSmartBIClient {
         try (Response response = httpClient.newCall(request).execute()) {
             AiLevelRequest.publishResponseTicket(response.header("X-AI-Turn-Id"));
             if (!response.isSuccessful()) {
-                if (isFoodKBPolicyRejection(request, response)) {
-                    throw new FoodKBPolicyException(response.code(), objectMapper.readTree(response.peekBody(8192).string()).path("detail").path("reason").asText());
+                String policyReason = foodKBPolicyReason(request, response);
+                if (policyReason != null) {
+                    throw new FoodKBPolicyException(response.code(), policyReason);
                 }
                 inspectErrorBodyBounded(response.body());
                 throw sanitizedUpstreamFailure(response.code());
@@ -1103,16 +1106,55 @@ public class PythonSmartBIClient {
         }
     }
 
-    private boolean isFoodKBPolicyRejection(Request request, Response response) {
-        if (!"POST".equals(request.method()) ||
-                !(request.url().toString().equals(config.getFoodKbFeedbackSubmitUrl()) ||
-                  request.url().toString().equals(config.getFoodKbFeedbackLogQueryUrl()))) return false;
+    private static final int FOOD_KB_POLICY_MAX_BYTES = 8192;
+    private static final Set<String> FOOD_KB_POLICY_ENVELOPE_FIELDS = Set.of("success", "data", "message", "code", "detail");
+    /** Own strict reader: duplicate keys and anything after the document are malformed, not policy. */
+    private static final ObjectMapper FOOD_KB_POLICY_JSON = new ObjectMapper()
+            .configure(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION, true)
+            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS, true);
+
+    /**
+     * The policy reason of a deliberate Food KB feedback refusal, or null for anything else.
+     *
+     * <p>Only a complete response that matches the whole contract is kept out of the circuit breaker:
+     * feedback POST, 403 or 503, {@code application/json}, a bounded and well-formed document,
+     * {@code detail} = {@code {"reason": <the reason for that status>}} and, around it, at most the unified
+     * error envelope ({@code success:false}, {@code data:null}, textual {@code message}/{@code code}).
+     * Python emits exactly this from {@code food_kb_policy_rejection_handler}. A response that merely
+     * contains the reason text (wrong media type, extra or duplicated fields, trailing bytes, wrong
+     * status/reason pair, oversized) is an upstream failure and is counted as one.
+     */
+    private String foodKBPolicyReason(Request request, Response response) {
+        if (!"POST".equals(request.method())) return null;
+        String url = request.url().toString();
+        if (!(url.equals(config.getFoodKbFeedbackSubmitUrl()) || url.equals(config.getFoodKbFeedbackLogQueryUrl()))) return null;
+        String expectedReason = response.code() == 403 ? "FOOD_KB_IDENTITY_DENIED"
+                : response.code() == 503 ? "FOOD_KB_WRITES_PAUSED" : null;
+        ResponseBody body = response.body();
+        if (expectedReason == null || body == null) return null;
+        MediaType contentType = body.contentType();
+        if (contentType == null || !"application".equalsIgnoreCase(contentType.type())
+                || !"json".equalsIgnoreCase(contentType.subtype())) return null;
         try {
-            String reason = objectMapper.readTree(response.peekBody(8192).string()).path("detail").path("reason").asText();
-            return (response.code() == 403 && "FOOD_KB_IDENTITY_DENIED".equals(reason)) ||
-                   (response.code() == 503 && "FOOD_KB_WRITES_PAUSED".equals(reason));
+            byte[] bytes = response.peekBody(FOOD_KB_POLICY_MAX_BYTES + 1L).bytes();
+            if (bytes.length == 0 || bytes.length > FOOD_KB_POLICY_MAX_BYTES) return null;
+            JsonNode root = FOOD_KB_POLICY_JSON.readTree(bytes);
+            if (root == null || !root.isObject()) return null;
+            java.util.Iterator<String> names = root.fieldNames();
+            while (names.hasNext()) {
+                if (!FOOD_KB_POLICY_ENVELOPE_FIELDS.contains(names.next())) return null;
+            }
+            if (root.has("success") && !(root.get("success").isBoolean() && !root.get("success").booleanValue())) return null;
+            if (root.has("data") && !root.get("data").isNull()) return null;
+            if (root.has("message") && !root.get("message").isTextual()) return null;
+            if (root.has("code") && !root.get("code").isTextual()) return null;
+            JsonNode detail = root.get("detail");
+            if (detail == null || !detail.isObject() || detail.size() != 1) return null;
+            JsonNode reason = detail.get("reason");
+            if (reason == null || !reason.isTextual() || !expectedReason.equals(reason.textValue())) return null;
+            return expectedReason;
         } catch (IOException | RuntimeException e) {
-            return false;
+            return null;
         }
     }
 
@@ -2662,7 +2704,8 @@ public class PythonSmartBIClient {
     }
 
     private Map<String, Object> executeFactoryChartAnalysisOnce(Request request) throws IOException {
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(
                     circuitBreaker.getState().name(), circuitBreaker.getRemainingOpenTimeMs());
         }
@@ -2671,7 +2714,7 @@ public class PythonSmartBIClient {
             int status = response.code();
             if (Set.of(403, 409, 410, 422).contains(status)) {
                 inspectErrorBodyBounded(response.body());
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 throw new FactoryAnalysisUpstreamException(status, factoryAnalysisMessage(status));
             }
             if (!response.isSuccessful()) {
@@ -2691,7 +2734,7 @@ public class PythonSmartBIClient {
                         || !(result.get("data") instanceof Map<?, ?>)) {
                     throw new IOException("Factory analysis returned an invalid response");
                 }
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 return result;
             } finally {
                 input.closeDelegate();
@@ -2699,7 +2742,7 @@ public class PythonSmartBIClient {
         } catch (FactoryAnalysisUpstreamException businessFailure) {
             throw businessFailure;
         } catch (IOException transportFailure) {
-            circuitBreaker.recordFailure();
+            circuitBreaker.recordFailure(permit);
             serviceAvailable.set(false);
             throw transportFailure;
         }
@@ -3086,13 +3129,14 @@ public class PythonSmartBIClient {
 
     /** Validation is a business response, not an outage of the shared AI service. */
     private JsonNode executeVisionPreparation(Request request) throws IOException {
-        if (!circuitBreaker.isCallPermitted()) {
+        PythonServiceCircuitBreaker.CallPermit permit = circuitBreaker.acquireCallPermit();
+        if (permit == null) {
             throw new PythonServiceUnavailableException(circuitBreaker.getState().name(), circuitBreaker.getRemainingOpenTimeMs());
         }
         try (Response response = httpClient.newCall(request).execute()) {
             if (Set.of(400, 403, 404, 409, 413, 422).contains(response.code())) {
                 inspectErrorBodyBounded(response.body());
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 String message = switch (response.code()) {
                     case 403 -> "只能访问本厂检查资料，请核对当前工厂和检查项目";
                     case 404 -> "没有找到本厂检查资料，请刷新后重新选择";
@@ -3113,13 +3157,13 @@ public class PythonSmartBIClient {
             try {
                 JsonNode value = objectMapper.readTree(input);
                 input.drainToEnd();
-                circuitBreaker.recordSuccess();
+                circuitBreaker.recordSuccess(permit);
                 return value;
             } finally {
                 input.closeDelegate();
             }
         } catch (IOException error) {
-            circuitBreaker.recordFailure();
+            circuitBreaker.recordFailure(permit);
             serviceAvailable.set(false);
             throw error;
         }
