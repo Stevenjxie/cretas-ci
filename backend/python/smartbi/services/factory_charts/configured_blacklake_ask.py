@@ -600,6 +600,13 @@ async def _answer_point(factory_id, scope, period, point, tr, respond):
     return respond(scope, period, f"{day} · {point.process} · {point.unit}：{explanation}{comparison}{limits}{provenance}")
 
 
+def cost_denied_message(tr) -> str:
+    """The permission wording shared by the keyword fallback and the model-routed (generic) path."""
+    return tr("来源：黑湖。当前身份没有黑湖工单成本查看权限。",
+              "Source: Blacklake. Your role does not have access to work order costs.",
+              "Fonte: Blacklake. Il tuo ruolo non consente di consultare i costi degli ordini di produzione.")
+
+
 async def answer(
     request, http_request, factory_id: str, scope: dict, source: str, *, require_subject: bool = False,
     pending_period: str | None = None, scope_error: str | None = None, history=(),
@@ -827,10 +834,7 @@ async def answer(
         if metric in {"cost", "orders"}:
             from smartbi.api.factory_production_gold import _can_view_cost, process_secret
             if not _can_view_cost(getattr(http_request.state, "role", None)):
-                message = tr("来源：黑湖。当前身份没有黑湖工单成本查看权限。",
-                             "Source: Blacklake. Your role does not have access to work order costs.",
-                             "Fonte: Blacklake. Il tuo ruolo non consente di consultare i costi degli ordini di produzione.")
-                return respond(scope, period, message, "unavailable")
+                return respond(scope, period, cost_denied_message(tr), "unavailable")
             access = await process_secret.resolve_cost_scope(http_request, factory_id, [])
             if not access.is_full:
                 message = tr("来源：黑湖。当前成本授权未覆盖全部黑湖工单。",

@@ -22,7 +22,7 @@ from smartbi.services.financial.base import _sanitize_for_json
 from smartbi.services.financial.export_conclusions import conclusion_rows as _conclusion_rows
 from smartbi.services.factory_charts.export_guard import ExportGuardRoute, validate_export
 from smartbi.services.factory_charts.details import canonical_period_label
-from smartbi.services.factory_charts import blacklake_ask, configured_blacklake_ask, conversation, native_period
+from smartbi.services.factory_charts import blacklake_ask, configured_blacklake_ask, conversation, native_period, planner_catalog
 from smartbi.services.insights.answer_language import factory_analysis_prompts
 from smartbi.services.factory_charts.cost_authorization import is_manufacturing_cost_column, row_product_ids
 
@@ -1331,6 +1331,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   context_id=context.context_id, subjects=subjects, follow_up_questions=[],
                                   planner_mode={'mode': 'rule'})
     omitted_units: list[str] = []
+    configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
     if stock_analysis:
         selected_ids, planner_mode = stock_chart_ids, stock_mode
     else:
@@ -1373,6 +1374,22 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         if not focus_stock:
             # One analysis exists once per unit; answer with every unit, not the one the planner named.
             selected_ids, omitted_units = conversation.unit_partitions(selected_ids, planning_candidates)
+            if configured_blacklake and selected_ids:
+                # The question's own unit scope ("按 KG 计量", same extraction as the rule selection) narrows the
+                # per-unit partitions; it reaches the generic path the way it reached the keyword route.
+                scoped = planner_catalog._UNIT_SCOPE.search(request.question.casefold())
+                if scoped:
+                    wanted = planner_catalog._unit(scoped[1])
+                    by_unit = conversation._catalog_by_id(planning_candidates)
+
+                    def unit_of(item_id):
+                        item = by_unit.get(item_id) or {}
+                        analysis = item.get('analysis') if isinstance(item.get('analysis'), dict) else {}
+                        return planner_catalog._unit(str(analysis.get('sourceQuantityUnit') or item.get('unit') or ''))
+
+                    in_unit = [item_id for item_id in selected_ids if unit_of(item_id) == wanted]
+                    if in_unit:
+                        selected_ids, omitted_units = in_unit, []
     if period_phrase:
         return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
     unsupported = planner_mode.get('unsupported')
@@ -1454,6 +1471,20 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       follow_up_questions=[], planner_mode={'mode': 'rule'})
         if not any(item_id in verified_ids for item_id in selected_ids):
             selected_ids, planner_mode = verified_ids[:conversation.MAX_SELECTED_CHARTS], {'mode': 'rule'}
+    if configured_blacklake and not selected_ids and context.source == 'business':
+        # The decision model found nothing to pick. Only now may the keyword route tell a cost / work-order question
+        # from the rest, so a role without cost access gets the permission wording instead of "planning unavailable".
+        from smartbi.api.factory_production_gold import _can_view_cost
+        if (configured_blacklake_ask._metric(request.question) in {'cost', 'orders'}
+                and not _can_view_cost(getattr(http_request.state, 'role', None))):
+            tr = partial(blacklake_ask.localized_text, locale)
+            denied = configured_blacklake_ask.cost_denied_message(tr)
+            conversation.touch_context(context, request.question, [], scope=scope)
+            return _analysis_response({**recommendation_data, 'sourceLabel': tr('黑湖', 'Blacklake', 'Blacklake')},
+                                      factory_id=factory_id, source=context.source, question=request.question,
+                                      status='unavailable', answer=denied, selected_ids=[], recommendations=[],
+                                      catalog=catalog, facts=[], limitations=[denied], planner_mode=planner_mode,
+                                      context_id=context.context_id, subjects=subjects, follow_up_questions=[])
     if planner_mode.get('mode') not in {'ai', 'rule'} or not selected_ids:
         reason = planner_mode.get('reason', '图表规划不可用')
         conversation.touch_context(context, request.question, [], scope=scope)

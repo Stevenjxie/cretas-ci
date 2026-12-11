@@ -1076,11 +1076,7 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
             if "单位成本" in query:
                 assert "冲销工单" in result["answer"]
         denied = await client.post(ASK_ROUTE, headers=_headers(tenant), json={**question, "question": "上周生产总成本"})
-        # B130-R3 FINDING: a role without cost access gets the generic planner-empty text, not the removed keyword
-        # route's "无权限" wording; the property kept here is that no cost figure or candidate leaks.
-        denied_data = denied.json()["data"]
-        assert denied_data["status"] == "unavailable" and denied_data["sourceLabel"] == "黑湖"
-        assert denied_data["facts"] == [] and denied_data["recommendations"] == [] and "150" not in denied.text
+        assert "权限" in denied.json()["data"]["answer"] and "150" not in denied.text
         clarify = (await client.post(ASK_ROUTE, headers=_headers(tenant),
                                      json={**question, "question": "上周产品不存在的产量"})).json()["data"]
         product, = clarify["subjects"]
@@ -1231,11 +1227,8 @@ async def test_configured_blacklake_ask_localizes_production_and_cost_access(sto
             assert f"产品 A · {CODE} 12.5 盒" in result["answer"]
 
             denied = await ask(cost_question, locale)
-            assert denied["status"] == "unavailable" and denied["sourceLabel"] in {"黑湖", source_label}
-            # B130-R3 FINDING: with a role that has no cost access the model-routed path is shown a production-only
-            # catalogue and picks nothing, so the answer is the generic planner-empty text and the label is the zh one in
-            # every locale; the removed keyword route's localized "no cost access" wording (no_access) is gone.
-            assert denied["answer"]
+            assert denied["status"] == "unavailable" and denied["sourceLabel"] == source_label
+            assert no_access in denied["answer"] and denied["facts"] == [] and denied["recommendations"] == []
             assert denied["facts"] == [] and denied["recommendations"] == []
             assert (denied["period"]["startDate"], denied["period"]["endDate"]) == ("2026-11-16", "2026-11-22")
             serialized = json.dumps(denied)
@@ -1340,9 +1333,7 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
         assert kg_response.status_code == 200, kg_response.text
         kg_result = kg_response.json()["data"]
         assert kg_result["status"] == "answered", kg_result
-        # B130-R3 FINDING: the model-routed path answers every unit (unit_partitions), so "按 KG 计量" no longer narrows
-        # the facts to KG as the removed keyword report route did. The KG figure must still be the same 120.12.
-        assert ("120.12", "KG") in [(fact["value"], fact["unit"]) for fact in kg_result["facts"]]
+        assert [(fact["value"], fact["unit"]) for fact in kg_result["facts"]] == [("120.12", "KG")]
 
         response = await client.post("/api/smartbi/financial-dashboard/factory-analysis",
             headers=_headers(role="factory_super_admin"), json={**report_scope, "question": "请画黑湖每日工单总成本趋势"})
