@@ -1,15 +1,19 @@
 """The visible rule conclusions, shared by Excel, PPT and PDF exports."""
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
+
+from common.locale import DEFAULT_LANGUAGE
+from smartbi.services.financial.ppt_locale import PPT_TEXT
 
 
 def conclusion_rows(headline: Optional[Dict[str, Any]],
-                    findings: Optional[Dict[str, List[str]]]) -> List[List[str]]:
+                    findings: Optional[Dict[str, List[str]]], *,
+                    labels: Mapping = PPT_TEXT[DEFAULT_LANGUAGE]) -> List[List[str]]:
     rows: List[List[str]] = []
     text = (headline or {}).get("text")
     if text and str(text).strip():
-        rows.append(["页首结论", str(text)])
-    for key, title in (("good", "做得好的"), ("attention", "需要关注"), ("suggestions", "建议")):
+        rows.append([labels["headline"], str(text)])
+    for key in ("good", "attention", "suggestions"):
         for line in (findings or {}).get(key) or []:
             if str(line).strip():
-                rows.append([title, str(line)])
+                rows.append([labels[key], str(line)])
     return rows

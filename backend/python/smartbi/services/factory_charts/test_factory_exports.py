@@ -5,6 +5,7 @@ import io
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
+import pytest
 import openpyxl
 from pptx import Presentation
 from pypdf import PdfReader
@@ -141,3 +142,25 @@ def test_factory_pdf_actual_titles_period_images_kpi_and_last_fact_survive():
         assert value in text
     assert sum(len(page.images) for page in pdf.pages)==2
     assert 'AI 分析' not in text
+
+@pytest.mark.parametrize(("locale", "cover", "period", "closing", "filename"), [
+    ("zh-CN", "财务分析报告", "2027年2-3月", "谢谢", "财务分析报告_2027年2-3月.pptx"),
+    ("en-US", "Financial analysis report", "2027, months 2–3", "Thank you", "financial-analysis-report_2027-02-03.pptx"),
+    ("it-IT", "Relazione di analisi finanziaria", "2027, mesi 2–3", "Grazie", "relazione-analisi-finanziaria_2027-02-03.pptx"),
+])
+def test_factory_ppt_localizes_generated_text_but_preserves_source_text(locale, cover, period, closing, filename):
+    from urllib.parse import unquote
+
+    data = payload()
+    del data["report_title"], data["period_label"]
+    data["company_name"] = "客户 ABC"
+    data["headline"] = {"text": "Actual output: 123.45 kg"}
+    response = client().post("/export-ppt", json=data,
+                             headers={"Accept-Language": locale})
+    assert response.status_code == 200
+    assert unquote(response.headers["Content-Disposition"].split("filename*=UTF-8''")[1]) == filename
+    slides = Presentation(io.BytesIO(response.content)).slides
+    assert {cover, period, "客户 ABC"} <= {shape.text for shape in slides[0].shapes if shape.has_text_frame}
+    assert closing in {shape.text for shape in slides[-1].shapes if shape.has_text_frame}
+    assert any("Actual output: 123.45 kg" in shape.text for shape in slides[1].shapes if shape.has_text_frame)
+    assert any(shape.text == "产品单位成本/甲" for slide in slides for shape in slide.shapes if shape.has_text_frame)
