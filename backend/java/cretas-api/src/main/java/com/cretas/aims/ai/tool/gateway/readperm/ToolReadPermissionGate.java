@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -70,6 +71,15 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     @PostConstruct
     void install() {
         ToolInvocationEntry.installReadPermissionHook(this);
+    }
+
+    /**
+     * 上下文关闭时卸下 JVM 静态挂点 (B668): 只在挂点仍是自己时卸, 不清掉别的上下文装上的。
+     * 不卸的话, 关掉的上下文 (测试缓存淘汰 / @DirtiesContext) 留下的闸会让同 JVM 后面的调用拿到已关闭的依赖。
+     */
+    @PreDestroy
+    void uninstall() {
+        ToolInvocationEntry.uninstallReadPermissionHook(this);
     }
 
     private record Actor(String factoryId, Long userId, String role, User user) {

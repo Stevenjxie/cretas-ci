@@ -140,8 +140,24 @@ public final class ToolInvocationEntry {
 
     private static volatile ReadPermissionHook readPermissionHook;
 
-    public static void installReadPermissionHook(ReadPermissionHook hook) {
+    public static synchronized void installReadPermissionHook(ReadPermissionHook hook) {
         readPermissionHook = hook;
+    }
+
+    /** 当前挂着的读权限挂点 (null = 没挂)。 */
+    public static ReadPermissionHook readPermissionHook() {
+        return readPermissionHook;
+    }
+
+    /**
+     * 只有挂点仍是 {@code hook} 时才卸下 (B668): 上下文关闭时不清掉后来别的上下文装上的挂点。
+     *
+     * @return true = 卸下了
+     */
+    public static synchronized boolean uninstallReadPermissionHook(ReadPermissionHook hook) {
+        if (hook == null || readPermissionHook != hook) return false;
+        readPermissionHook = null;
+        return true;
     }
 
     /** 一次调用的全部输入。用 {@link #of} 起头, 链式补齐闸门参数。 */
