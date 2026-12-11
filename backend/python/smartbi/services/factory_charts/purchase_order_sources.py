@@ -28,9 +28,15 @@ from .metrics import number
 SOURCE_KEY = 'purchase-order'
 PERMISSION_CODES = ['procurement:read', 'procurement:read_write']
 ACCESS_STATE = 'purchase_order_access'
-# Whitelist: approved or executing orders. Drafts, submitted/in-approval,
-# finance-rejected and cancelled orders are not effective purchase orders.
-EFFECTIVE_STATUSES = ('APPROVED', 'PENDING_FINANCE_REVIEW', 'FINANCE_APPROVED', 'PARTIAL_RECEIVED', 'COMPLETED')
+# Whitelist: approved, executing or closed orders. CLOSED is reached only from
+# an approved order whose receiving was closed (PurchaseServiceImpl
+# closeReceiving, "含部分到货后关闭"), so its lines were really ordered.  Drafts,
+# submitted/in-approval, finance-rejected and cancelled orders are not
+# effective purchase orders.
+EFFECTIVE_STATUSES = ('APPROVED', 'PENDING_FINANCE_REVIEW', 'FINANCE_APPROVED', 'PARTIAL_RECEIVED', 'COMPLETED',
+                      'CLOSED')
+# Order-line fulfilment chart: at most this many lines, largest ordered first.
+MAX_FULFILLMENT_LINES = 50
 PRICE_COLUMNS_READ = frozenset({'价格单位', '计价数量', '订单单价', '订单金额'})
 
 _SELECT = """
@@ -39,19 +45,28 @@ SELECT po.order_date AS "日期", po.id AS "订单ID", po.order_number AS "订�
        COALESCE(NULLIF(BTRIM(rmt.name), ''), NULLIF(BTRIM(poi.material_name), ''), poi.material_type_id) AS "原料",
        po.supplier_id AS "供应商ID", COALESCE(NULLIF(BTRIM(s.name), ''), po.supplier_id, '未登记供应商') AS "供应商",
        poi.unit AS "单位", poi.quantity AS "订购数量",
-       rc.received AS "实收数量", rc.unit_mismatch AS "收货单位不一致行数"{price}
+       rc.received AS "实收数量", rc.unit_mismatch AS "收货单位不一致行数",
+       rc.unlinked AS "未关联订单行收货行数"{price}
 FROM purchase_orders po
 JOIN purchase_order_items poi ON poi.purchase_order_id = po.id AND poi.deleted_at IS NULL
 LEFT JOIN raw_material_types rmt ON rmt.id = poi.material_type_id AND rmt.factory_id = po.factory_id
  AND rmt.deleted_at IS NULL
 LEFT JOIN suppliers s ON s.id = po.supplier_id AND s.factory_id = po.factory_id AND s.deleted_at IS NULL
 LEFT JOIN LATERAL (
-    SELECT COALESCE(SUM(pri.received_quantity) FILTER (WHERE pri.unit = poi.unit), 0) AS received,
-           COUNT(pri.id) FILTER (WHERE pri.unit <> poi.unit) AS unit_mismatch
+    SELECT COALESCE(SUM(pri.received_quantity)
+                    FILTER (WHERE pri.purchase_order_item_id = poi.id AND pri.unit = poi.unit), 0) AS received,
+           COUNT(pri.id) FILTER (WHERE pri.purchase_order_item_id = poi.id AND pri.unit <> poi.unit) AS unit_mismatch,
+           COUNT(pri.id) FILTER (WHERE pri.purchase_order_item_id IS NULL) AS unlinked
     FROM purchase_receive_items pri
     JOIN purchase_receive_records pr ON pr.id = pri.receive_record_id AND pr.factory_id = po.factory_id
      AND pr.purchase_order_id = po.id AND pr.deleted_at IS NULL AND pr.status = 'CONFIRMED'
-    WHERE pri.purchase_order_item_id = poi.id AND pri.deleted_at IS NULL
+    WHERE pri.deleted_at IS NULL
+      AND (pri.purchase_order_item_id = poi.id
+           -- Legacy receipt lines without the order-line link: Java resolves them by
+           -- the same material on the same order (PurchaseServiceImpl
+           -- resolvePurchaseOrderItem) and converts units; they are counted here
+           -- so the line is reported as a gap instead of showing a missing receipt as 0.
+           OR (pri.purchase_order_item_id IS NULL AND pri.material_type_id = poi.material_type_id))
 ) rc ON TRUE
 WHERE po.factory_id = $1 AND po.deleted_at IS NULL
   AND po.status IN ({statuses})
@@ -98,9 +113,11 @@ async def order_access(factory_id, auth_request):
 
 async def load(factory_id, request, auth_request):
     allowed = await order_access(factory_id, auth_request)
-    if allowed is None:
-        return [], [{'source': SOURCE_KEY, 'message': '采购订单权限暂时无法核实，未读取采购订单'}], []
     if not allowed:
+        # None (Java unreachable) reads nothing too.  The source is loaded on
+        # every business ask turn, so "cannot verify" is not a source error of
+        # unrelated questions; the order-basis refusal path reports it from the
+        # cached state (purchase_order_unverified).
         return [], [], []
     from smartbi.services import insight_price_visibility
 
@@ -121,7 +138,8 @@ async def load(factory_id, request, auth_request):
     title = '有效采购订单明细（已审批及执行中） · 订购数量与订单行确认收货数量'
     if can_amount:
         title += ' · 不含税订单金额'
-    return [Dataset(frame, f'{SOURCE_KEY} · {title}', currency='CNY')], [], gaps
+    dataset = Dataset(frame, f'{SOURCE_KEY} · {title}', currency='CNY') if can_amount else         Dataset(frame, f'{SOURCE_KEY} · {title}')
+    return [dataset], [], gaps
 
 
 def _labels(frame, name_col, id_col):
@@ -155,7 +173,8 @@ def build(dataset, request):
     """Order-basis candidates; money views exist only when price columns were read."""
     frame = dataset.frame.copy()
     source = dataset.source
-    required = {'日期', '订单号', '订单行ID', '原料', '供应商', '单位', '订购数量', '实收数量', '收货单位不一致行数'}
+    required = {'日期', '订单号', '订单行ID', '原料', '供应商', '单位', '订购数量', '实收数量', '收货单位不一致行数',
+                '未关联订单行收货行数'}
     if frame.empty:
         return [], [{'id': SOURCE_KEY, 'title': '采购订单', 'missing': ['所选期间没有有效采购订单']}]
     if not required.issubset(frame.columns):
@@ -195,15 +214,31 @@ def build(dataset, request):
 
 
 def _fulfillment(rows, unit, source, gaps):
-    mismatch = rows['收货单位不一致行数'].map(number).fillna(0).gt(0) | rows['实收数量'].isna()
-    if mismatch.any():
-        gaps.append({'id': f'order.line-fulfillment@{unit}', 'title': '订单行订购与到货对比',
-                     'missing': [f'{int(mismatch.sum())}行收货单位与订单单位不同，未折算，未计入对比']})
-    rows = rows[~mismatch]
+    unit_mismatch = rows['收货单位不一致行数'].map(number).fillna(0).gt(0) | rows['实收数量'].isna()
+    # Unknown counts are not 0: a missing column value excludes the line too.
+    unlinked = rows['未关联订单行收货行数'].map(number)
+    unlinked = unlinked.isna() | unlinked.gt(0)
+    missing = []
+    if unit_mismatch.any():
+        missing.append(f'{int(unit_mismatch.sum())}行收货单位与订单单位不同，未折算，未计入对比')
+    if (unlinked & ~unit_mismatch).any():
+        missing.append(f'{int((unlinked & ~unit_mismatch).sum())}行有未关联订单行的确认收货，无法按订单行核实实收，未计入对比')
+    if missing:
+        gaps.append({'id': f'order.line-fulfillment@{unit}', 'title': '订单行订购与到货对比', 'missing': missing})
+    rows = rows[~(unit_mismatch | unlinked)]
     if rows.empty:
         return []
     labels = rows['订单号'].astype(str) + ' · ' + rows['原料'].astype(str)
     labels = labels.where(~labels.duplicated(keep=False), labels + ' · 行' + rows['订单行ID'].astype(str))
+    total_ordered, total_received = float(rows['订购数量'].sum()), float(rows['实收数量'].sum())
+    if len(rows) > MAX_FULFILLMENT_LINES:
+        cap_note = (f'订单行共{len(rows)}行，图表只列订购数量最大的{MAX_FULFILLMENT_LINES}行；'
+                    '合计与整体完成率按全部可核实行计算')
+        missing.append(cap_note)
+        gaps.append({'id': f'order.line-fulfillment-cap@{unit}', 'title': '订单行订购与到货对比',
+                     'missing': [cap_note]})
+        shown = (rows['订购数量'].rank(method='first', ascending=False) <= MAX_FULFILLMENT_LINES).to_numpy()
+        rows, labels = rows[shown], labels[shown]
     ordered, received = rows['订购数量'].tolist(), rows['实收数量'].tolist()
     rates = [M.ratio(r, o).value for o, r in zip(ordered, received)]
     series = Series(f'order.line-fulfillment@{unit}', f'各采购订单行订购数量与实收数量（{unit}）', '采购', unit,
@@ -217,15 +252,15 @@ def _fulfillment(rows, unit, source, gaps):
                         {'name': '实收数量', 'type': 'bar', 'data': received}]
     candidate['tableData'] = [{'label': label, 'value': o, 'ordered': o, 'received': r, 'completionRate': rate}
                               for label, o, r, rate in zip(labels, ordered, received, rates)]
-    total_ordered, total_received = sum(ordered), sum(received)
     overall = M.ratio(total_received, total_ordered).value
     candidate['kpis'] = [
         {'label': '订购数量合计', 'value': series.display(total_ordered), 'unit': unit},
         {'label': '实收数量合计', 'value': series.display(total_received), 'unit': unit},
         *([{'label': '整体到货完成率', 'value': series.display(overall), 'unit': '%'}] if overall is not None else []),
     ]
-    candidate['findings'].setdefault('limitations', []).append(
-        '实收为订单行关联的已确认收货数量（同单位），未扣采购退货')
+    # Excluded or capped lines are stated on the answer itself, not only as gaps.
+    candidate['findings'].setdefault('limitations', []).extend(
+        ['实收为订单行关联的已确认收货数量（同单位），有未关联订单行收货的行不计入，未扣采购退货', *missing])
     return [candidate]
 
 

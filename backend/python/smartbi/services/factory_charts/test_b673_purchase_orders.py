@@ -19,12 +19,15 @@ from .test_detail_api import app_for
 from .test_native_relative_period import ask, clean_details, harness  # noqa: F401
 
 PRICE_COLUMNS = {'价格单位', '计价数量', '订单单价', '订单金额'}
+# Raw purchase_order_items money columns: none may appear in the no-price SQL text.
+PRICE_SQL_NAMES = ('unit_price', 'untaxed_amount_snapshot', 'price_unit', 'quantity_to_price_factor')
 
 
-def order_row(day, order, line, material, supplier, quantity, received, price=None):
+def order_row(day, order, line, material, supplier, quantity, received, price=None, unlinked=0):
     row = {'日期': date.fromisoformat(day), '订单ID': order, '订单号': order, '订单行ID': line,
            '物料ID': 'M-' + material, '原料': material, '供应商ID': 'S-' + supplier, '供应商': supplier,
-           '单位': 'kg', '订购数量': quantity, '实收数量': received, '收货单位不一致行数': 0}
+           '单位': 'kg', '订购数量': quantity, '实收数量': received, '收货单位不一致行数': 0,
+           '未关联订单行收货行数': unlinked}
     if price is not None:
         row.update({'价格单位': 'kg', '计价数量': quantity, '订单单价': price, '订单金额': quantity * price})
     return row
@@ -39,12 +42,12 @@ ROWS = [
 
 @pytest.fixture
 def orders(business_rows, monkeypatch):  # noqa: F811
-    state = {'reads': [], 'permission': [], 'price': [], 'allowed': True, 'can_price': True}
+    state = {'reads': [], 'permission': [], 'price': [], 'allowed': True, 'can_price': True, 'rows': list(ROWS)}
 
     async def read_rows(factory, sql, params):
         state['reads'].append((factory, sql, params))
         priced = sql is purchase_order_sources.PRICED_SQL
-        return [order_row(*row[:7], row[7] if priced else None) for row in ROWS]
+        return [order_row(*row[:7], row[7] if priced else None, *row[8:]) for row in state['rows']]
 
     async def permission(factory, user, codes):
         state['permission'].append((factory, user, codes))
@@ -146,6 +149,9 @@ async def test_no_purchase_price_permission_shows_quantities_only(orders, monkey
     result = await ask(question, source='business')
     assert {r[1] for r in orders['reads']} == {purchase_order_sources.QUANTITY_SQL}
     assert PRICE_COLUMNS.isdisjoint(purchase_order_sources.QUANTITY_SQL.split('FROM')[0].replace('"', ' ').split())
+    assert not [name for name in PRICE_SQL_NAMES if name in purchase_order_sources.QUANTITY_SQL]
+    # Positive control: the priced SQL really carries those names.
+    assert all(name in purchase_order_sources.PRICED_SQL for name in PRICE_SQL_NAMES)
     offered = {item['familyId'].split('.', 1)[1] for item in seen}
     assert offered == {'order.material-quantity', 'order.material-monthly-quantity', 'order.line-fulfillment'}
     assert all(item['unit'] == 'kg' for item in seen)
@@ -187,6 +193,24 @@ async def test_without_procurement_permission_orders_are_not_read(orders, monkey
     assert not (result['selectedIds'] or result['recommendations'] or result['facts'])
 
 
+async def test_unverifiable_permission_reads_nothing_and_says_so(orders, monkeypatch):
+    from fastapi import HTTPException
+
+    async def unreachable(factory, user, codes):
+        orders['permission'].append((factory, user, codes))
+        raise HTTPException(503, 'down')
+
+    monkeypatch.setattr(completeness_calculator, '_java_user_has_any_permission', unreachable)
+    provider(monkeypatch, order_plan(['order.material-quantity']))
+    result = await ask('各类原料的采购量', source='business')
+    assert orders['reads'] == [] and orders['price'] == []
+    assert len(orders['permission']) == 1
+    assert result['status'] == 'unavailable'
+    # Not a denial and not "unsupported": the check itself could not be made.
+    assert result['answer'] == '暂时无法核实采购订单查询权限，未读取采购订单，请稍后重试。'
+    assert not (result['recommendations'] or result['facts'])
+
+
 @pytest.mark.parametrize('envelope', ['no_basis', 'receipts_as_orders'])
 async def test_planner_must_pair_order_basis_with_order_lines(orders, monkeypatch, envelope):
     def choose(catalog):
@@ -203,9 +227,91 @@ async def test_planner_must_pair_order_basis_with_order_lines(orders, monkeypatc
     assert not (result['recommendations'] or result['facts'])
 
 
-async def test_receipt_question_does_not_read_orders(orders, monkeypatch):
-    provider(monkeypatch, lambda catalog: {'selected_ids': [
-        next(item['id'] for item in catalog if item['familyId'] == 'purchase.quantity')]})
+async def test_receipt_question_answers_from_receipts(orders, monkeypatch):
+    seen = []
+
+    def choose(catalog):
+        seen.extend(item['sourceKey'] for item in catalog)
+        return {'selected_ids': [next(item['id'] for item in catalog if item['familyId'] == 'purchase.quantity')]}
+
+    provider(monkeypatch, choose)
     result = await ask('采购入库数量趋势', source='business')
     assert result['status'] == 'answered'
-    assert orders['permission'] == [] and orders['reads'] == []
+    # The order source is offered on every business turn; the planner picked receipts.
+    assert 'purchase-order' in seen
+    assert result['recommendations'] and not [
+        chart for chart in result['recommendations'] if chart['source'].startswith('purchase-order')]
+
+
+def offered_plan(seen, families):
+    def choose(catalog):
+        seen.append(sorted({item['familyId'].split('.', 1)[1] for item in catalog
+                            if item['sourceKey'] == 'purchase-order'}))
+        return order_plan(families)(catalog)
+    return choose
+
+
+@pytest.mark.parametrize(('question', 'families'), [
+    # "收货" used to trip the sentence gate (inbound) and hide the order source.
+    ('采购订单订购数量和收货数量对比', ['order.line-fulfillment']),
+    # No "采购" in the sentence: the gate used to skip the order source.
+    ('各原料订了多少', ['order.material-quantity']),
+])
+async def test_order_source_is_offered_without_sentence_gate(orders, monkeypatch, question, families):
+    seen = []
+    provider(monkeypatch, offered_plan(seen, families))
+    result = await ask(question, source='business')
+    assert seen and 'order.line-fulfillment' in seen[0] and 'order.material-quantity' in seen[0]
+    assert result['status'] == 'answered', result['answer']
+    assert sorted(by_family(result)) == families
+    assert orders['permission'] == [('F006', 1309, ['procurement:read', 'procurement:read_write'])]
+
+
+async def test_follow_up_by_month_keeps_order_basis(orders, monkeypatch):
+    seen = []
+    turn = {'families': ['order.material-quantity']}
+
+    def choose(catalog):
+        return offered_plan(seen, turn['families'])(catalog)
+
+    provider(monkeypatch, choose)
+    async with AsyncClient(transport=ASGITransport(app=app_for()), base_url='http://test') as client:
+        first = await client.post('/factory-analysis', json={'question': '各原料订了多少', 'source': 'business'})
+        first_data = first.json()['data']
+        assert first_data['status'] == 'answered', first_data['answer']
+        turn['families'] = ['order.material-monthly-quantity']
+        before = len(seen)
+        follow = await client.post('/factory-analysis', json={'question': '按月呢',
+                                                               'contextId': first_data['contextId']})
+    assert follow.status_code == 200, follow.text
+    data = follow.json()['data']
+    # The follow-up turn (no procurement words at all) is still offered the order source.
+    assert len(seen) > before and 'order.material-monthly-quantity' in seen[-1]
+    assert data['status'] == 'answered', data['answer']
+    assert sorted(by_family(data)) == ['order.material-monthly-quantity']
+
+
+async def test_unlinked_receipt_line_leaves_comparison_as_gap(orders, monkeypatch):
+    # PO-2 盐 has a confirmed receipt without the order-line link: Java would count it
+    # (by unique material, unit-converted); here it must not be shown as received 0.
+    orders['rows'] = [ROWS[0], ROWS[1], (*ROWS[2], 1)]
+    provider(monkeypatch, order_plan(['order.line-fulfillment']))
+    result = await ask('各采购订单的订购数量与实际到货数量', source='business')
+    assert result['status'] == 'answered', result['answer']
+    chart = by_family(result)['order.line-fulfillment']
+    assert [(r['label'], r['received']) for r in chart['tableData']] == [('PO-1 · 盐', 100), ('PO-1 · 糖', 20)]
+    assert '未关联订单行的确认收货' in json.dumps(result, ensure_ascii=False)
+
+
+async def test_fulfillment_chart_is_capped(orders, monkeypatch):
+    cap = purchase_order_sources.MAX_FULFILLMENT_LINES
+    orders['rows'] = [('2026-09-03', f'PO-{i}', i, '盐', '供应商甲', i, 1, 2) for i in range(1, cap + 11)]
+    provider(monkeypatch, order_plan(['order.line-fulfillment']))
+    result = await ask('各采购订单的订购数量与实际到货数量', source='business')
+    assert result['status'] == 'answered', result['answer']
+    chart = by_family(result)['order.line-fulfillment']
+    assert len(chart['tableData']) == cap
+    assert {r['ordered'] for r in chart['tableData']} == set(range(11, cap + 11))
+    kpis = {k['label']: k['value'] for k in chart['kpis']}
+    assert str(kpis['订购数量合计']).replace(',', '') in {str(sum(range(1, cap + 11))), f'{sum(range(1, cap + 11))}.0'}
+    assert f'图表只列订购数量最大的{cap}行' in json.dumps(result, ensure_ascii=False)
