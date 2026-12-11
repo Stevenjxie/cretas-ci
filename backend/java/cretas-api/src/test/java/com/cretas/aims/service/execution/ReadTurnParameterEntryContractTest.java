@@ -1162,4 +1162,75 @@ class ReadTurnParameterEntryContractTest {
         assertThat(r.getStatus()).as(r.getMessage()).isEqualTo("PERSONAL_PAY_REFUSED");
         verify(h.costTool, never()).execute(any(), anyMap());
     }
+
+    // ------------------------------------------------------------------ B609: 相对日期按工厂时区的「今天」
+
+    /** 同一时刻 2026-11-25T02:00Z: 洛杉矶还是 11-24, 上海已是 11-25。默认「最近 7 天」必须跟工厂设置的时区走。 */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    @DisplayName("B609: 没说时间的默认最近 7 天按工厂时区的今天算 (同一时刻, 洛杉矶厂与上海厂差一天)")
+    void defaultRecentDaysFollowTheFactoryTimezoneAcrossMidnight(Entry entry) throws Exception {
+        java.time.Instant instant = java.time.Instant.parse("2026-11-25T02:00:00Z");
+        for (Object[] sample : List.of(
+                new Object[]{"America/Los_Angeles", LocalDate.of(2026, 11, 24)},
+                new Object[]{"Asia/Shanghai", LocalDate.of(2026, 11, 25)})) {
+            Harness h = new Harness(entry);
+            factoryClock(h, (String) sample[0], instant);
+            LocalDate factoryToday = (LocalDate) sample[1];
+            h.recognize("看看已确认的销售订单", h.orderList);
+
+            IntentExecuteResponse response = h.say("看看已确认的销售订单");
+
+            assertThat(response.getStatus()).as(response.getMessage()).isIn("SUCCESS", "COMPLETED");
+            verify(h.sales).getSalesOrdersFiltered(eq(FACTORY), eq(SalesOrderStatus.CONFIRMED),
+                    eq(factoryToday.minusDays(6)), eq(factoryToday), eq(1), eq(20));
+            assertThat(response.getMessage()).as((String) sample[0])
+                    .startsWith("没说时间，按最近 7 天（" + factoryToday.minusDays(6) + " 至 " + factoryToday + "）查询。");
+        }
+    }
+
+    /** 同一时刻 2026-12-01T02:00Z: 洛杉矶还是 11-30 (上个月 = 10 月), 上海已是 12-01 (上个月 = 11 月)。 */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    @DisplayName("B609: 原话里的相对时间 (上个月) 按工厂时区的今天换算")
+    void saidRelativePeriodFollowsTheFactoryTimezoneAcrossMidnight(Entry entry) throws Exception {
+        java.time.Instant instant = java.time.Instant.parse("2026-12-01T02:00:00Z");
+        for (Object[] sample : List.of(
+                new Object[]{"America/Los_Angeles", LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)},
+                new Object[]{"Asia/Shanghai", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)})) {
+            Harness h = new Harness(entry);
+            factoryClock(h, (String) sample[0], instant);
+            h.recognize("上个月产品销售排行", h.salesRanking);
+
+            IntentExecuteResponse response = h.say("上个月产品销售排行");
+
+            assertThat(response.getStatus()).as(response.getMessage()).isIn("SUCCESS", "COMPLETED");
+            verify(h.ranking).rank(eq(FACTORY), eq((LocalDate) sample[1]), eq((LocalDate) sample[2]));
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    @DisplayName("B609: 工厂时区设置无效 → 明确拒绝, 不按别的时区出数")
+    void invalidFactoryTimezoneIsRefusedInsteadOfGuessed(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        factoryClock(h, "Mars/Olympus", java.time.Instant.parse("2026-11-25T02:00:00Z"));
+        h.recognize("看看已确认的销售订单", h.orderList);
+
+        IntentExecuteResponse response = h.say("看看已确认的销售订单");
+
+        assertThat(response.getStatus()).isEqualTo("FAILED");
+        assertThat(response.getMessage()).isEqualTo(ToolDispatchService.FACTORY_ZONE_INVALID);
+        verify(h.sales, never()).getSalesOrdersFiltered(anyString(), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    private static void factoryClock(Harness h, String timezone, java.time.Instant instant) {
+        var settings = new com.cretas.aims.entity.FactorySettings();
+        settings.setTimezone(timezone);
+        var repository = mock(com.cretas.aims.repository.FactorySettingsRepository.class);
+        when(repository.findByFactoryId(FACTORY)).thenReturn(Optional.of(settings));
+        ReflectionTestUtils.setField(h.dispatch, "factorySettingsRepository", repository);
+        ReflectionTestUtils.setField(h.dispatch, "factoryDateClock",
+                java.time.Clock.fixed(instant, java.time.ZoneOffset.UTC));
+    }
 }
