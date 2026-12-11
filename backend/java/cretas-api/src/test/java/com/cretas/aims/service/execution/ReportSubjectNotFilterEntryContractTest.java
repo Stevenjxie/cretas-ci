@@ -51,7 +51,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * NEED_MORE_INFO (2026-12-11 12:35 生产 /execute; 同一句的 /execute/stream 模型换了个回法就成功)。
  *
  * <p>抽参合同现在让模型把「查什么」(querySubject) 和「限定哪一部分」(unsupportedConditions) 分开报, 调度按这两个
- * 结构化字段比对: 整段落在用户原话主题里的条件是主题, 不拦; 其余照旧拒绝。全部用例走两个真实 HTTP 入口。
+ * 结构化字段比对: 整段落在用户原话主题里的条件再经一次矛盾核对 (r3), 明确回 topic 才不拦; 其余照旧拒绝。
+ * 全部用例走两个真实 HTTP 入口。
  */
 class ReportSubjectNotFilterEntryContractTest {
 
@@ -90,6 +91,9 @@ class ReportSubjectNotFilterEntryContractTest {
             when(h.llm.hasToolCalls(completion)).thenReturn(true);
             when(h.llm.getFirstToolCall(completion)).thenReturn(
                     ToolCall.of("1", "extract_parameters", mapper.writeValueAsString(extraction)));
+            // r3: 主题和条件重叠时的矛盾核对 —— 替身对「报工」明确回 topic, 其余回 filter
+            // (重叠、核对次数与失败即关见 SubjectOverlapContradictionEntryContractTest)
+            stubContradictionCheck(h, extraction);
             clearInvocations(reportService, h.llm);
         }
 
@@ -125,6 +129,16 @@ class ReportSubjectNotFilterEntryContractTest {
         void close() {
             h.sse.destroy();
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void stubContradictionCheck(StreamTurnCollectorEntryParityContractTest.Harness h,
+                                        Map<String, Object> extraction) throws Exception {
+        Object conditions = extraction.get("unsupportedConditions");
+        when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(
+                SubjectOverlapContradictionEntryContractTest.forcedModel(mapper.writeValueAsString(extraction),
+                        SubjectOverlapContradictionEntryContractTest.Second.TOPIC_FOR_TOPIC_WORD,
+                        conditions instanceof List<?> list ? (List<String>) list : List.of(), "报工"));
     }
 
     private static Map<String, Object> extraction(String subject, List<String> conditions) {
@@ -248,14 +262,12 @@ class ReportSubjectNotFilterEntryContractTest {
     void modelFilledReadPathUsesTheSameSubjectComparison() throws Exception {
         var f = new Fixture();
         try {
-            when(f.h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(invocation -> forced(
-                    mapper.writeValueAsString(extraction(SENTENCE, List.of("报工")))));
+            stubContradictionCheck(f.h, extraction(SENTENCE, List.of("报工")));
             assertThat(f.h.toolDispatch.unsupportedConditionsForModelFilledRead(
                     f.actor.factoryId(), SENTENCE, f.report, Map.of())).isEmpty();
 
             String input = "3号产线的报工产量统计";
-            when(f.h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(invocation -> forced(
-                    mapper.writeValueAsString(extraction(SENTENCE, List.of("报工", "3号产线")))));
+            stubContradictionCheck(f.h, extraction(SENTENCE, List.of("报工", "3号产线")));
             assertThat(f.h.toolDispatch.unsupportedConditionsForModelFilledRead(
                     f.actor.factoryId(), input, f.report, Map.of())).containsExactly("3号产线");
 
