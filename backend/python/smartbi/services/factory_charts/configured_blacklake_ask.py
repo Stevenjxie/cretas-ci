@@ -631,7 +631,11 @@ async def answer(
     try:
         configured = await configured_source.is_blacklake(http_request, factory_id)
     except Exception:
-        if not (point or metric or was_blacklake or source_pending or _has_period_reference(request.question)):
+        # The decision model has not run yet, so the keyword route is used here only to judge whether this is a
+        # Blacklake question at all (never to choose a tool); otherwise a probe failure would hand a Blacklake
+        # question to the generic source (B130-R3).
+        if not (point or metric or _metric(request.question) or was_blacklake or source_pending
+                or _has_period_reference(request.question)):
             return None
         logger.warning("Could not verify production source for %s", factory_id, exc_info=True)
         detail = tr("暂时无法核实本厂生产数据来源，请重试。", "Could not verify this factory's production source. Please try again.",
