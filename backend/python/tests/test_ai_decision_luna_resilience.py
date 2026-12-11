@@ -128,6 +128,8 @@ class FakeSupplier:
 
 @pytest.fixture
 def local_only(monkeypatch, egress_as_factory_request):
+    # The process-wide guard can retain an open circuit if the OS reuses a loopback port.
+    monkeypatch.setattr(llm_router, "_decisions_guard", llm_decision_guard.DecisionsGuard())
     registry.set_registry(registry.RegistrySnapshot())
     monkeypatch.setattr(api, "get_current_snapshot", lambda: IntentSnapshot(rows=ROWS))
     monkeypatch.setenv("LLM_OPENAI_API_KEY", "loopback-test")
