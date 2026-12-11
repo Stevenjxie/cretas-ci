@@ -200,7 +200,8 @@ describe('sidebar filteredMenu — reactivity (WS6, no manual refresh)', () => {
     perm.setRole('finance_manager', 'F001', 'FACTORY');
     await nextTick();
     expect(topPaths(filteredMenu.value)).toContain('/finance/invoices?status=REQUESTED');
-    expect(topPaths(filteredMenu.value)).not.toContain('/smart-bi/dashboard');
+    // B504-MENU-R3: the guard lets finance into 经营分析 on a FACTORY tenant, so the menu lists it too.
+    expect(topPaths(filteredMenu.value)).toContain('/smart-bi/analysis-hub');
     expect(topPaths(filteredMenu.value)).not.toContain('/restaurant/supplier-reconciliation');
 
     auth.setUser(factoryUser('factory_super_admin'));
