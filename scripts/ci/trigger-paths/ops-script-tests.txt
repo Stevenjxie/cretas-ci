@@ -92,3 +92,8 @@ scripts/ci/trigger-paths/ops-script-tests.txt
 
 # 2026-11-15 新增: 意图验收集 v3 隔离闸 / 门槛 (test-intent-acceptance-leak-gate.sh, GUARDS=tests/intent-acceptance/*)。
 tests/intent-acceptance/**
+
+# 2026-12-11 (B585): test-food-kb-migration-runner.sh executes the real Food KB migration files on a
+#    disposable PostgreSQL (GUARDS=backend/python/food_kb/database/migrations/**); a PR that only adds or
+#    edits one of those SQL files must run it.
+backend/python/food_kb/database/migrations/**
