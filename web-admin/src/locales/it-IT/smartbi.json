@@ -110,7 +110,7 @@
   "smartbi.dashboard.quick.materialCost": "I costi delle materie prime sono aumentati?",
   "smartbi.dashboard.quick.topCustomer": "Quale cliente ha acquistato di più questo mese?",
   "smartbi.template.grid.title": "Analisi predefinite",
-  "smartbi.template.grid.subtitle": "L’IA ha generato {count} analisi per questo caricamento",
+  "smartbi.template.grid.subtitle": "L’AI ha generato {count} analisi per questo caricamento",
   "smartbi.template.grid.refresh": "Aggiorna",
   "smartbi.template.grid.error": "Impossibile caricare le analisi: {error}",
   "smartbi.template.fields.default": "i dati aziendali pertinenti",

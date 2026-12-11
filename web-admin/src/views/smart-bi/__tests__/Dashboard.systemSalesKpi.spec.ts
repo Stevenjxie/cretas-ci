@@ -423,7 +423,7 @@ describe('后端按价格权限去掉金额 (amountsHidden)', () => {
       expect(value()).toBe('141K');
       i18n.global.locale.value = 'it-IT';
       await flushPromises();
-      expect(value()).toMatch(/^141\s*mila$/);
+      expect(value()).toBe('141 mila');
     } finally {
       wrapper.unmount();
     }
