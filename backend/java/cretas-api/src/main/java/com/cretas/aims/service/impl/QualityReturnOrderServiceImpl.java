@@ -105,7 +105,7 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
                 .status(QualityReturnStatus.DRAFT)
                 .createdBy(createdBy)
                 .build();
-        validateTarget(order, inspection, source);
+        validateTarget(order, inspection, source, true);
         QualityReturnOrder saved = returnOrderRepository.save(order);
         log.info("创建质检退回单草稿: returnNumber={}, target={}/{}, qty={}",
                 returnNumber, targetType, targetId, quantity);
@@ -132,15 +132,13 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
         }
         if (unit != null) order.setUnit(unit);
         if (reason != null) order.setReason(reason);
-        if (source != null || targetChanged || order.getSourceBatchId() != null
+        if (source != null || targetChanged || order.getSourceBatchId() != null || materialId != null || unit != null
                 || order.getTargetType() == QualityReturnTargetType.WORK_PROCESS) {
             SourceLink effectiveSource = source != null ? source : targetChanged
                     ? new SourceLink(null, null)
                     : new SourceLink(order.getOutsourceLineId(), order.getSourceBatchId());
-            validateTarget(order, requireInspection(factoryId, order.getQualityInspectionId()), effectiveSource);
-        } else if (materialId != null) {
-            validateTarget(order, requireInspection(factoryId, order.getQualityInspectionId()),
-                    new SourceLink(null, null));
+            validateTarget(order, requireInspection(factoryId, order.getQualityInspectionId()), effectiveSource,
+                    unit != null || targetChanged);
         }
         return returnOrderRepository.save(order);
     }
@@ -292,11 +290,17 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
         return options;
     }
 
-    private void validateTarget(QualityReturnOrder order, QualityInspection inspection, SourceLink source) {
+    private void validateTarget(QualityReturnOrder order, QualityInspection inspection, SourceLink source,
+                                boolean validateProcessUnit) {
         String targetId = trimmed(order.getTargetId());
-        if (order.getTargetType() == null || targetId == null) {
+        String orderNo = source == null ? null : trimmed(source.sourceOrderNo());
+        boolean subcontract = order.getTargetType() == QualityReturnTargetType.SUBCONTRACT;
+        if (order.getTargetType() == null || (!subcontract && targetId == null)) {
             throw new BusinessException(400, ErrorMessages.text("qualityReturn.target"))
                     .withHint(ErrorMessages.text("qualityReturn.targetHint"));
+        }
+        if (!subcontract && orderNo != null) {
+            throw sourceMismatch();
         }
         requireReturnableInspection(inspection);
         order.setQualityInspectionId(inspection.getId());
@@ -331,6 +335,13 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
                 if (order.getMaterialId() != null) {
                     throw sourceMismatch();
                 }
+                if (orderNo != null) {
+                    var option = outsourceService.resolveQualityReturnSource(factoryId, inspection, orderNo,
+                            targetId, lineId, batchId);
+                    order.setTargetId(option.id());
+                    lineId = option.outsourceLineId();
+                    batchId = option.sourceBatchId();
+                }
                 outsourceService.linkQualityReturn(factoryId, order, inspection, lineId, batchId);
                 validateUnit(factoryId, requestedUnit, order.getUnit());
             }
@@ -348,6 +359,10 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
                 order.setMaterialId(null);
                 order.setTargetName(workProcessRepository.findByFactoryIdAndId(factoryId, task.getWorkProcessId())
                         .orElseThrow(QualityReturnOrderServiceImpl::sourceMismatch).getProcessName());
+                if (validateProcessUnit) {
+                    validateUnit(factoryId, requestedUnit, task.getPlannedUnit());
+                    order.setUnit(task.getPlannedUnit());
+                }
             }
         }
     }
@@ -366,7 +381,14 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
     }
 
     private void validateUnit(String factoryId, String requestedUnit, String sourceUnit) {
-        if (requestedUnit != null && !unitContractService.areEquivalent(factoryId, requestedUnit, sourceUnit)) {
+        if (requestedUnit == null) {
+            return;
+        }
+        if (trimmed(sourceUnit) == null) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.unit"))
+                    .withHint(ErrorMessages.text("qualityReturn.sourceUnitMissingHint"));
+        }
+        if (!unitContractService.areEquivalent(factoryId, requestedUnit, sourceUnit)) {
             throw new BusinessException(400, ErrorMessages.text("qualityReturn.unit"))
                     .withHint(ErrorMessages.text("qualityReturn.unitHint", "unit", sourceUnit));
         }

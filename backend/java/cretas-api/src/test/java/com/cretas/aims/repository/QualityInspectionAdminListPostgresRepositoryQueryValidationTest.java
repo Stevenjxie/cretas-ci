@@ -94,6 +94,7 @@ class QualityInspectionAdminListPostgresRepositoryQueryValidationTest {
     @Autowired private QualityCheckItemBindingRepository bindings;
     @Autowired private ProductTypeRepository productTypes;
     @Autowired private UserRepository users;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     @BeforeAll
     static void createIsolatedSchema() throws Exception {
@@ -314,6 +315,41 @@ class QualityInspectionAdminListPostgresRepositoryQueryValidationTest {
         assertThatThrownBy(() -> disposition.lockInspection(FACTORY, rows.get(0)))
                 .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo("QUALITY_INSPECTION_PRODUCTION_ONLY"));
+    }
+
+    @Test
+    void standardSnapshotWaitsForConcurrentUpdateAndRejectsTheStaleVersion() throws Exception {
+        String id = "STAGE-CONCURRENT";
+        var independent = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        independent.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        independent.executeWithoutResult(tx -> checkItems.saveAndFlush(QualityCheckItem.builder()
+                .id(id).factoryId(FACTORY).itemCode(id).itemName("Concurrent standard")
+                .category(QualityCheckCategory.PHYSICAL).standardValue("4").enabled(true).version(1).build()));
+        var stages = new InspectionStageService(productionBatches, materialBatches, finishedGoods, deliveries, checkItems);
+        String url = DisposablePostgresTargetGuard.requireSafeUrl(requiredEnv("CRETAS_WORKFLOW_PG_URL"));
+        try (var writer = DriverManager.getConnection(url, requiredEnv("CRETAS_WORKFLOW_PG_USER"),
+                     System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""))) {
+            writer.setSchema(SCHEMA);
+            writer.setAutoCommit(false);
+            try (var update = writer.prepareStatement(
+                    "UPDATE quality_check_items SET standard_value = '5', version = 2 WHERE id = ? AND factory_id = ?")) {
+                update.setString(1, id);
+                update.setString(2, FACTORY);
+                assertThat(update.executeUpdate()).isEqualTo(1);
+            }
+            assertThatThrownBy(() -> independent.executeWithoutResult(tx -> {
+                jdbcTemplate.execute("SET LOCAL lock_timeout = '250ms'");
+                stages.snapshot(FACTORY, id, 1);
+            })).hasRootCauseInstanceOf(java.sql.SQLException.class)
+                    .hasStackTraceContaining("canceling statement due to lock timeout");
+            writer.commit();
+        }
+
+        assertThatThrownBy(() -> independent.execute(tx -> stages.snapshot(FACTORY, id, 1)))
+                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class,
+                        failure -> assertThat(failure.getErrorCode()).isEqualTo("QUALITY_STANDARD_STALE"));
+        var snapshot = independent.execute(tx -> stages.snapshot(FACTORY, id, 2));
+        assertThat(snapshot).containsEntry("itemVersion", 2).containsEntry("standardValue", "5");
     }
 
     @Test

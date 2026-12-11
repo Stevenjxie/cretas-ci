@@ -44,6 +44,8 @@ def test_unequal_revenues_use_weighted_margin_everywhere(shape):
     assert any('毛利率 14.0%' in line for line in result['findings']['good'])
     assert chart['tableData']['rows'][1]['values'] == [50.0, 10.0, 14.0]
     assert chart['metadata']['marginBasis'] == 'weighted'
+    assert '上传财务表的所选期间' in chart['metadata']['note']
+    assert '上传财务表的所选期间' in chart['analysisContext']
     assert '简单平均' not in result['headline']['text']
 
 

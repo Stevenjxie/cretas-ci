@@ -1,5 +1,12 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.impl.quality.QualityReturnCreateTool;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.HashMap;
+
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
 import com.cretas.aims.support.FinishedGoodsPackagingFixture;
@@ -146,10 +153,15 @@ class OutsourceClosedLoopPostgresContractTest {
             LineageEdgeRecorder.class, LineageEdgeWriter.class, LineageEdgeOutbox.class,
             FinishedBatchProductionAligner.class, WarehouseResolver.class, QcInspectionPolicy.class,
             ArApServiceImpl.class, QualityReturnOrderServiceImpl.class, MaterialBatchHoldService.class,
-            UnitContractServiceImpl.class,
+            UnitContractServiceImpl.class, ToolRegistry.class, QualityReturnCreateTool.class,
             com.cretas.aims.service.finance.FinancePaymentReferenceLock.class,
             com.cretas.aims.service.inventory.FinishedGoodsInboundLedgerService.class})
     static class Runtime {
+        @Bean
+        com.cretas.aims.service.governance.ToolSimilarityService toolSimilarityService() {
+            return Mockito.mock(com.cretas.aims.service.governance.ToolSimilarityService.class);
+        }
+
         /** 会计期间闸不在本测试范围: 一律开放。 */
         @Bean
         AccountingPeriodService accountingPeriodService() {
@@ -174,6 +186,7 @@ class OutsourceClosedLoopPostgresContractTest {
     @Autowired FinishedGoodsBatchRepository finishedGoods;
     @Autowired ProductPackagingSpecRepository packagingSpecs;
     @Autowired QualityReturnOrderServiceImpl qualityReturns;
+    @Autowired ToolRegistry tools;
     @Autowired ArApServiceImpl arAp;
     @Autowired MaterialBatchRepository batches;
     @Autowired SupplierRepository suppliers;
@@ -523,6 +536,57 @@ class OutsourceClosedLoopPostgresContractTest {
         assertConflict(() -> qualityReturns.createDraft(F, otherInspection.getId(),
                 QualityReturnTargetType.SUBCONTRACT, orderId, null, null, new BigDecimal("2"), "包", null,
                 new SourceLink(lineId, fg), USER));
+        var input = new HashMap<String, Object>(java.util.Map.of(
+                "qualityInspectionId", inspection.getId(), "targetType", "SUBCONTRACT",
+                "quantity", 2, "unit", "包"));
+        var missingSource = java.util.Map.of(
+                "zh-CN", "来源委外单号",
+                "en-US", "outsource order number",
+                "it-IT", "numero dell’ordine");
+        int draftsBefore = count("select count(*) from quality_return_orders where factory_id = ?");
+        for (var translation : missingSource.entrySet()) {
+            try (var ignored = RequestLocaleContext.bind(translation.getKey())) {
+                var denied = executeQualityReturnTool(input);
+                assertThat(denied.path("success").asBoolean()).isFalse();
+                assertThat(denied.toString()).contains(translation.getValue());
+            }
+        }
+        assertThat(count("select count(*) from quality_return_orders where factory_id = ?")).isEqualTo(draftsBefore);
+        jdbc.update("""
+                INSERT INTO outsource_orders
+                    (id, factory_id, order_no, supplier_id, status, created_by, created_at, updated_at)
+                VALUES ('QI-FOREIGN-ORDER', ?, 'QI-FOREIGN-ORDER-NO', 'OS-SUP', 'DRAFT', ?, NOW(), NOW())
+                """, OTHER, USER);
+        input.put("sourceOrderNo", "QI-FOREIGN-ORDER-NO");
+        var crossFactory = executeQualityReturnTool(input);
+        assertThat(crossFactory.path("errorCode").asInt()).isEqualTo(409);
+        assertThat(crossFactory.path("success").asBoolean()).isFalse();
+        assertThat(count("select count(*) from quality_return_orders where factory_id = ?")).isEqualTo(draftsBefore);
+        input.put("sourceOrderNo", d.orderNo());
+        var created = executeQualityReturnTool(input);
+        assertThat(created.path("success").asBoolean()).as(created.toString()).isTrue();
+        assertThat(created.path("data").path("message").asText()).contains(d.orderNo());
+        String draftId = created.path("data").path("id").asText();
+        var aiDraft = qros.findById(draftId).orElseThrow();
+        assertThat(aiDraft.getFactoryId()).isEqualTo(F);
+        assertThat(aiDraft.getCreatedBy()).isEqualTo(USER);
+        assertThat(aiDraft.getStatus()).isEqualTo(QualityReturnStatus.DRAFT);
+        assertThat(aiDraft.getTargetId()).isEqualTo(orderId);
+        assertThat(aiDraft.getOutsourceLineId()).isEqualTo(lineId);
+        assertThat(aiDraft.getSourceBatchId()).isEqualTo(fg);
+        input.put("qualityInspectionId", otherInspection.getId());
+        assertThat(executeQualityReturnTool(input).path("errorCode").asInt()).isEqualTo(409);
+        assertThat(count("select count(*) from quality_return_orders where factory_id = ?")).isEqualTo(draftsBefore + 1);
+        input.put("qualityInspectionId", inspection.getId());
+        input.remove("sourceOrderNo");
+        input.put("targetId", orderId);
+        input.put("outsourceLineId", lineId);
+        input.put("sourceBatchId", fg);
+        var linkedDraft = executeQualityReturnTool(input);
+        assertThat(linkedDraft.path("success").asBoolean()).as(linkedDraft.toString()).isTrue();
+        assertThat(qros.findById(linkedDraft.path("data").path("id").asText()).orElseThrow()
+                .getSourceBatchId()).isEqualTo(fg);
+
         var q = qualityReturns.createDraft(F, inspection.getId(), QualityReturnTargetType.SUBCONTRACT,
                 orderId, null, null, new BigDecimal("2"), "包", "返工", new SourceLink(lineId, fg), USER);
         assertThat(q.getStatus()).isEqualTo(QualityReturnStatus.DRAFT);
@@ -586,6 +650,22 @@ class OutsourceClosedLoopPostgresContractTest {
         assertThatThrownBy(() -> qualityReturns.createDraft(F, supplierInspection.getId(), QualityReturnTargetType.SUPPLIER,
                 "OS-SUP", null, null, BigDecimal.ONE, "g", null, USER))
                 .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(400));
+        jdbc.update("update quality_return_orders set source_batch_id = null where id = ? and factory_id = ?",
+                supplier.getId(), F);
+        var unitHints = java.util.Map.of("zh-CN", "请使用来源", "en-US", "source unit", "it-IT", "unità di origine");
+        for (var translation : unitHints.entrySet()) {
+            try (var ignored = RequestLocaleContext.bind(translation.getKey())) {
+                assertThatThrownBy(() -> qualityReturns.updateDraft(F, supplier.getId(), null,
+                        null, null, null, null, "g", null, null))
+                        .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                            assertThat(failure.getCode()).isEqualTo(400);
+                            assertThat(failure.getActionHint()).contains(translation.getValue(), "kg");
+                        });
+                assertThat(qros.findById(supplier.getId()).orElseThrow().getUnit()).isEqualTo("kg");
+            }
+        }
+        assertThat(qualityReturns.updateDraft(F, supplier.getId(), null,
+                null, null, null, null, "公斤", null, null).getUnit()).isEqualTo("kg");
         qualityReturns.confirm(F, supplier.getId(), USER);
         qualityReturns.ship(F, supplier.getId(), "TRACK-SUP", USER);
         assertConflict(() -> qualityReturns.ship(F, supplier.getId(), "TRACK-SUP", USER));
@@ -594,13 +674,20 @@ class OutsourceClosedLoopPostgresContractTest {
                 .processName("包装").defaultOutputMaterialKind(
                         com.cretas.aims.entity.enums.WorkProcessOutputMaterialKind.SEMI_FINISHED).build());
         var task = tasks.saveAndFlush(WorkProcessTask.builder().factoryId(F).productionBatchId(batchId)
-                .workProcessId(process.getId()).productTypeId("OS-FIN").processOrder(1).build());
+                .workProcessId(process.getId()).productTypeId("OS-FIN").processOrder(1).plannedUnit("箱").build());
         var inspection = failedInspection(batchId, null);
         var other = failedInspection(productionBatch("QI-OTHER-INTERNAL"), null);
         assertConflict(() -> qualityReturns.createDraft(F, other.getId(), QualityReturnTargetType.WORK_PROCESS,
                 task.getId().toString(), null, null, BigDecimal.ONE, null, null, USER));
         var workshop = qualityReturns.createDraft(F, inspection.getId(), QualityReturnTargetType.WORK_PROCESS,
                 task.getId().toString(), null, null, BigDecimal.ONE, null, null, USER);
+        assertThatThrownBy(() -> qualityReturns.updateDraft(F, workshop.getId(), null,
+                null, null, null, null, "kg", null, null))
+                .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                    assertThat(failure.getCode()).isEqualTo(400);
+                    assertThat(failure.getActionHint()).contains("箱");
+                });
+        assertThat(qros.findById(workshop.getId()).orElseThrow().getUnit()).isEqualTo("箱");
         int movements = count("select count(*) from outsource_movements where factory_id = ?");
         assertConflict(() -> qualityReturns.close(F, workshop.getId(), "已检查", USER));
         qualityReturns.confirm(F, workshop.getId(), USER);
@@ -663,6 +750,19 @@ class OutsourceClosedLoopPostgresContractTest {
         return inspections.saveAndFlush(QualityInspection.builder().factoryId(F).productionBatchId(productionBatchId)
                 .materialBatchId(materialBatchId).inspectorId(USER).inspectionDate(LocalDate.now())
                 .sampleSize(BigDecimal.ONE).failCount(BigDecimal.ONE).passCount(BigDecimal.ZERO).result("FAIL").build());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode executeQualityReturnTool(java.util.Map<String, Object> input)
+            throws Exception {
+        String toolName = "quality_return_create";
+        var mapper = new ObjectMapper();
+        var call = ToolCall.builder().id("quality-return-pg")
+                .function(ToolCall.FunctionCall.builder().name(toolName)
+                        .arguments(mapper.writeValueAsString(input)).build())
+                .build();
+        String result = tools.getExecutor(toolName).orElseThrow()
+                .execute(call, java.util.Map.of("factoryId", F, "userId", USER));
+        return mapper.readTree(result);
     }
 
     private static void assertConflict(org.assertj.core.api.ThrowableAssert.ThrowingCallable operation) {

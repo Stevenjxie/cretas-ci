@@ -100,7 +100,9 @@ public final class FactoryRecallDTO {
         private List<ShipmentView> shipments;
         private TraceMatch trace;
         private String operationBlockedReason;
+        private String operationBlockedReasonCode;
         private String traceWarning;
+        private String traceWarningCode;
         private Boolean scopeIncomplete;
         private List<ScopedBatch> scopedBatches;
         /** B325: 召回范围内成品批被调出的去向 (调拨单据事实; 调入厂已按召回货隔离, 见 FinishedGoodsRecallGuard)。 */
@@ -121,7 +123,11 @@ public final class FactoryRecallDTO {
 
     /** Read-side evidence, including candidates outside the operational scope. */
     public record TraceMatch(MatchStatus status, String reason, List<FinishedBatchTrace> finishedBatches,
-                             BigDecimal remainingInventory, String unit, TransferTrace transfer) {
+                             BigDecimal remainingInventory, String unit, TransferTrace transfer, String reasonCode) {
+        public TraceMatch(MatchStatus status, String reason, List<FinishedBatchTrace> finishedBatches,
+                          BigDecimal remainingInventory, String unit, TransferTrace transfer) {
+            this(status, reason, finishedBatches, remainingInventory, unit, transfer, null);
+        }
         public TraceMatch(MatchStatus status, String reason, List<FinishedBatchTrace> finishedBatches,
                           BigDecimal remainingInventory, String unit) {
             this(status, reason, finishedBatches, remainingInventory, unit, null);
@@ -140,7 +146,14 @@ public final class FactoryRecallDTO {
     public record FinishedBatchTrace(String id, String batchNumber, String productName, MatchBasis basis,
                                      String reason, BigDecimal remainingInventory, String unit,
                                      List<TraceShipment> shipments, ShipmentCoverage shipmentCoverage,
-                                     String shipmentReason, String transferNumber) {
+                                     String shipmentReason, String transferNumber, String shipmentReasonCode) {
+        public FinishedBatchTrace(String id, String batchNumber, String productName, MatchBasis basis,
+                                  String reason, BigDecimal remainingInventory, String unit,
+                                  List<TraceShipment> shipments, ShipmentCoverage shipmentCoverage,
+                                  String shipmentReason, String transferNumber) {
+            this(id, batchNumber, productName, basis, reason, remainingInventory, unit, shipments,
+                    shipmentCoverage, shipmentReason, transferNumber, null);
+        }
         public FinishedBatchTrace(String id, String batchNumber, String productName, MatchBasis basis,
                                   String reason, BigDecimal remainingInventory, String unit,
                                   List<TraceShipment> shipments, ShipmentCoverage shipmentCoverage,

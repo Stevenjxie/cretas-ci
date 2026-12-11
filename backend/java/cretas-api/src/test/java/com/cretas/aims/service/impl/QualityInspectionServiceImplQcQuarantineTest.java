@@ -98,6 +98,26 @@ class QualityInspectionServiceImplQcQuarantineTest {
         verify(finishedGoodsBatchRepository, never()).save(any());
     }
 
+    @Test
+    void completingNonProductionInspectionDoesNotPublishProductionAlert() {
+        QualityInspection pending = inspection("PENDING");
+        pending.setId("INCOMING-CHECK");
+        pending.setFactoryId(FACTORY);
+        pending.setProductionBatchId(null);
+        pending.setInspectionStage(QualityInspection.InspectionStage.INCOMING);
+        when(qualityInspectionRepository.findByIdAndFactoryIdForUpdate(FACTORY, pending.getId()))
+                .thenReturn(Optional.of(pending));
+        when(qualityInspectionRepository.save(pending)).thenReturn(pending);
+        QualityInspection incoming = new QualityInspection();
+        incoming.setResult("FAIL");
+
+        QualityInspection saved = service.updateInspection(FACTORY, pending.getId(), incoming);
+
+        assertEquals("FAIL", saved.getResult());
+        verify(productionAlertRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
+    }
+
     private QualityInspection inspection(String result) {
         QualityInspection qi = new QualityInspection();
         qi.setProductionBatchId(BATCH_ID);
