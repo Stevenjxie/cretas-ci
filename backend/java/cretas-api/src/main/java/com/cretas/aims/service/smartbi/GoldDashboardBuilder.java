@@ -3,6 +3,8 @@ package com.cretas.aims.service.smartbi;
 import com.cretas.aims.exception.BusinessException;
 
 import com.cretas.aims.client.GoldFinanceClient;
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.smartbi.AIInsight;
 import com.cretas.aims.dto.smartbi.ChartConfig;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
@@ -333,7 +335,7 @@ public class GoldDashboardBuilder {
             Map<String, Object> peak = days.stream().max(Comparator.comparing(r -> (BigDecimal) r.get("amount"))).get();
             Map<String, Object> low = days.stream().min(Comparator.comparing(r -> (BigDecimal) r.get("amount"))).get();
             if (((BigDecimal) peak.get("amount")).compareTo((BigDecimal) low.get("amount")) > 0) {
-                out.add(insight("销售波动", String.format("日销售额峰值在 %s（%s 元），低谷在 %s（%s 元），共 %d 个有销售的日期",
+                out.add(insight("variation", message("variation.body",
                         peak.get("date"), money((BigDecimal) peak.get("amount")),
                         low.get("date"), money((BigDecimal) low.get("amount")), days.size())));
             }
@@ -348,14 +350,14 @@ public class GoldDashboardBuilder {
             if (monthTotal.size() >= 2) {
                 String best = monthTotal.entrySet().stream().max(Map.Entry.comparingByValue()).get().getKey();
                 String worst = monthTotal.entrySet().stream().min(Map.Entry.comparingByValue()).get().getKey();
-                out.add(insight("月度对比", String.format("按月看，%s 销售额最高（%s 元，%d 天有销售），%s 最低（%s 元，%d 天有销售）",
+                out.add(insight("monthly", message("monthly.body",
                         best, money(monthTotal.get(best)), monthDays.get(best),
                         worst, money(monthTotal.get(worst)), monthDays.get(worst))));
             }
 
             long rangeDays = java.time.temporal.ChronoUnit.DAYS.between(startDate, endDate) + 1;
             if (days.size() < rangeDays) {
-                out.add(insight("数据覆盖", String.format("所选 %d 天中有 %d 天有销售（%s 至 %s），其余日期 Gold 无销售记录，趋势图不补零",
+                out.add(insight("coverage", message("coverage.body",
                         rangeDays, days.size(), days.get(0).get("date"), days.get(days.size() - 1).get("date"))));
             }
         }
@@ -364,13 +366,13 @@ public class GoldDashboardBuilder {
         if (named.size() >= 2) {
             RankingItem top = named.get(0);
             String share = pct(top.getValue(), total);
-            StringBuilder msg = new StringBuilder(String.format("销售额最高的门店/区域为 %s（%s 元），占总销售额 %s%%",
+            StringBuilder msg = new StringBuilder(message("region.body",
                     top.getName(), money(top.getValue()), share));
             if (named.size() >= 4) {
                 BigDecimal top3 = named.stream().limit(3).map(RankingItem::getValue).reduce(BigDecimal.ZERO, BigDecimal::add);
-                msg.append(String.format("；前 3 名合计占 %s%%", pct(top3, total)));
+                msg.append(message("region.topThree", pct(top3, total)));
             }
-            out.add(insight("区域集中度", msg.toString()));
+            out.add(insight("region", msg.toString()));
         }
 
         List<Map<String, Object>> products = pie == null ? List.of() : pie.getData().stream()
@@ -378,7 +380,7 @@ public class GoldDashboardBuilder {
         if (products.size() >= 2) {
             BigDecimal sum = products.stream().map(r -> (BigDecimal) r.get("amount")).reduce(BigDecimal.ZERO, BigDecimal::add);
             Map<String, Object> top = products.stream().max(Comparator.comparing(r -> (BigDecimal) r.get("amount"))).get();
-            out.add(insight("产品结构", String.format("销售额前 %d 的产品中，%s 最高（%s 元），占这 %d 个产品合计的 %s%%",
+            out.add(insight("products", message("products.body",
                     products.size(), top.get("category"), money((BigDecimal) top.get("amount")),
                     products.size(), pct((BigDecimal) top.get("amount"), sum))));
         }
@@ -396,9 +398,9 @@ public class GoldDashboardBuilder {
                     .fetchFinanceSummary(factoryId, prevStart, prevEnd, 1).get("total_revenue"));
             if (prev == null || prev.signum() <= 0) return java.util.Optional.empty();
             BigDecimal change = total.subtract(prev).multiply(BigDecimal.valueOf(100)).divide(prev, 1, ROUNDING_MODE);
-            return java.util.Optional.of(insight("环比变化", String.format("本期销售额 %s 元，上一等长区间（%s 至 %s）%s 元，环比%s %s%%",
-                    money(total), prevStart, prevEnd, money(prev), change.signum() >= 0 ? "增长" : "下降",
-                    change.abs().toPlainString())));
+            return java.util.Optional.of(insight("change", message("change.body",
+                    money(total), prevStart, prevEnd, money(prev), message(change.signum() >= 0 ? "change.up" : "change.down"),
+                    decimal(change.abs(), 1))));
         } catch (Exception e) {
             log.warn("[gold-builder] previous-period fetch failed factory={} range={}..{}: {}",
                     factoryId, prevStart, prevEnd, e.getMessage());
@@ -406,16 +408,26 @@ public class GoldDashboardBuilder {
         }
     }
 
-    private static AIInsight insight(String category, String message) {
-        return AIInsight.builder().level("INFO").category(category).message(message).build();
+    private static AIInsight insight(String key, String text) {
+        return AIInsight.builder().level("INFO").category(message(key + ".title")).message(text).build();
+    }
+
+    private static String message(String key, Object... args) {
+        return OutputMessages.render("gold-dashboard", RequestLocaleContext.currentLanguage(), key, args);
+    }
+
+    private static String decimal(BigDecimal value, int digits) {
+        return String.format(java.util.Locale.forLanguageTag(RequestLocaleContext.currentLanguage()),
+                "%." + digits + "f", value);
     }
 
     private static String money(BigDecimal v) {
-        return String.format("%,.2f", v.setScale(DISPLAY_SCALE, ROUNDING_MODE));
+        return String.format(java.util.Locale.forLanguageTag(RequestLocaleContext.currentLanguage()),
+                "%,.2f", v.setScale(DISPLAY_SCALE, ROUNDING_MODE));
     }
 
     private static String pct(BigDecimal part, BigDecimal whole) {
-        return part.multiply(BigDecimal.valueOf(100)).divide(whole, 1, ROUNDING_MODE).toPlainString();
+        return decimal(part.multiply(BigDecimal.valueOf(100)).divide(whole, 1, ROUNDING_MODE), 1);
     }
 
     private ChartConfig fetchTrendChart(String factoryId, LocalDate startDate, LocalDate endDate) throws IOException {

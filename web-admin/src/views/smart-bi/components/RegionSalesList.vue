@@ -5,7 +5,8 @@
  */
 import { computed } from 'vue';
 import { useT } from '@/i18n-pilot/useT';
-import { formatNumber } from '@/utils/format-number';
+import { i18n } from '@/i18n';
+import { formatLocalizedNumber } from '@/utils/format-number';
 import { buildRegionShares, formatSharePercent, type RegionShareInput } from './regionShare';
 
 const props = defineProps<{
@@ -28,7 +29,7 @@ const rows = computed(() => (buildRegionShares(props.items)));
         ></div>
       </div>
       <div class="region-value">
-        <span class="value">{{ formatNumber(item.sales, 1) }}</span>
+        <span class="value">{{ formatLocalizedNumber(item.sales, 1, i18n.global.locale.value) }}</span>
         <span class="sep" aria-hidden="true"> · </span>
         <span class="percent">{{ t('smartbi.dashboard.ranking.regionShare', { percent: formatSharePercent(item.percentage) }) }}</span>
       </div>

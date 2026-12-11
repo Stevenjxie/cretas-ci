@@ -242,7 +242,7 @@ public class SmartBIServiceImpl implements SmartBIService {
                 .map(actor -> ":platform:" + actor.role() + (platformGoldAmounts ? ":gold-amounts" : ""))
                 .orElseGet(() -> insightPrices == null || !insightPrices.current(factoryId) ? ":price-hidden"
                         : com.cretas.aims.service.smartbi.GoldDashboardBuilder.amountsMaskedForCurrentRole() ? ":gold-masked" : "");
-        String cacheKey = buildCacheKey("dashboard", period) + tier + (goldPrimary ? ":gold-primary" : "");
+        String cacheKey = buildCacheKey("dashboard", period) + tier + (goldPrimary ? ":gold-primary:" + RequestLocaleContext.currentLanguage() : "");
         Optional<Object> cached = getFromCache(factoryId, cacheKey);
         if (cached.isPresent()) {
             log.info("命中驾驶舱缓存: factoryId={}, period={}", factoryId, period);
