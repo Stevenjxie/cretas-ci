@@ -333,6 +333,19 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         return selected, {**mode, "cache": "miss", **fields}
 
 
+def asks_for_amount(question: str) -> bool:
+    """Wording only selects the refusal text after the model already said unsupported."""
+    return bool(re.search(r"金额|销售额|\b(?:amounts?|revenue)\b|importo|fatturato", question, re.I))
+
+
+def amount_permission_message(locale: str) -> str:
+    return localized_text(
+        locale, "当前账号没有金额查看权限，金额图表不可用；可改看数量类图表。",
+        "Your account does not have permission to view amounts, so the amount chart is unavailable. You can view quantity charts instead.",
+        "Il tuo account non ha l’autorizzazione a vedere gli importi, quindi il grafico degli importi non è disponibile. Puoi consultare i grafici delle quantità.",
+    )
+
+
 def unsupported_scope_message(unsupported: str, locale: str, condition: str = "") -> str:
     if unsupported == "filter" and condition:
         return localized_text(
@@ -1124,7 +1137,7 @@ def joint_family_requirement(question: str) -> str:
 
 
 def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explicit: Optional[str] = None,
-                    *, defer_bare: bool = False) -> tuple[Optional[str], Optional[str]]:
+                    *, defer_bare: bool = False, grouping_ok: bool = False) -> tuple[Optional[str], Optional[str]]:
     """Resolve only an exact/unique authorized product; unknown is clarification."""
     entries = [(str(item.get("id")), str(item.get("label"))) for item in subjects if item.get("id") and item.get("label")]
     if explicit:
@@ -1148,6 +1161,9 @@ def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explic
     # analysis words are excluded so normal questions keep factory scope.
     generic = re.search(r"(?:按|以|从|看)?产品(?:维度|类别|名称|排名|比较|分析|成本|产量|质量)|哪个产品|哪些产品", question)
     marker = re.search(r"(?:(?<!哪几个)(?<!什么)(?<!多少)产品|SKU|sku)[：:\s-]*([^，。！？?\s]{1,40})", question)
+    if grouping_ok and marker and re.search(r"(?:各|每个|每种)产品", question[max(0, marker.start() - 2):marker.start() + 2]):
+        marker = None
+    # grouping_ok: the authorized catalogue has a by-product chart, so 各/每个/每种+产品 is the grouping axis, not a name.
     generic_prefixes = (
         "分析", "趋势", "质量", "成本", "产量", "销售", "采购", "比较", "哪个", "哪些", "高", "低",
         "变化", "结构", "排名", "按", "类别", "名称", "维度", "哪几个", "是哪几个", "有哪些",
