@@ -65,7 +65,7 @@ class ReportSubjectNotFilterEntryContractTest {
         final AuthenticatedActor actor = h.actor();
         final MockMvc mvc;
 
-        Fixture() {
+        Fixture() throws Exception {
             ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
             when(reportService.getProductionReport(anyString(), any(), any())).thenReturn(Map.of("marker", "RESULT"));
             ReflectionTestUtils.setField(report, "objectMapper", mapper);
