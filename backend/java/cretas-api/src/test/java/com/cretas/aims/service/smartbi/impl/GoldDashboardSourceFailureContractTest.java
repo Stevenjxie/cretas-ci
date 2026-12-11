@@ -184,12 +184,16 @@ class GoldDashboardSourceFailureContractTest {
 
     @Test
     void rankingQueryFailureReturnsSharedErrorWithoutLegacyReads() throws Exception {
-        stubGoldPresence();
-        when(client.fetchFinanceSummary(eq(DEMO), eq(START), eq(END), anyInt()))
-                .thenThrow(new IOException("ranking details"));
+        String factory = "F_RANK_CONTRACT";
+        when(client.fetchDataRange(factory)).thenReturn(Map.of("min_date", START.toString(), "day_count", 30));
+        when(client.fetchFinanceSummary(factory, START, END, 10)).thenReturn(goldSummary());
+        when(client.fetchFinanceSummary(factory, START, END, 100)).thenThrow(new IOException("ranking details"));
 
-        expectUnavailable(customDashboard(mvc(dashboard)), QUERY_ERROR);
-        verify(client, never()).fetchDailyTrend(DEMO, START, END);
+        expectUnavailable(mvc(dashboard).perform(get(API + "/executive/custom", factory)
+                .param("startDate", START.toString()).param("endDate", END.toString())), QUERY_ERROR);
+        verify(client).fetchFinanceSummary(factory, START, END, 100);
+        verify(client, never()).fetchFinanceSummary(factory, START, END, 10);
+        verify(client, never()).fetchDailyTrend(factory, START, END);
         verifyNoInteractions(legacySales, legacyRegion);
     }
 

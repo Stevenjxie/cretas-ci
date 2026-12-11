@@ -1,6 +1,8 @@
 package com.cretas.aims.service.finance;
 
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
+import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
+import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
@@ -20,6 +22,8 @@ class ShipmentSkuMarginServiceTest {
     static final LocalDate START=LocalDate.of(2026,10,1), END=LocalDate.of(2026,10,31);
     EmbeddedDatabase db; JdbcTemplate jdbc; SalesDeliveryItemRepository repo;
     IncomeStatementService financial; SalesReturnCostService salesReturnCosts; ShipmentSkuMarginService service;
+    FactorySettingsRepository factorySettings;
+    ShipmentNetRevenueService netRevenue;
     @BeforeEach void setup() {
         db=new EmbeddedDatabaseBuilder().generateUniqueName(true).setType(EmbeddedDatabaseType.H2).build();
         jdbc=new JdbcTemplate(db);
@@ -30,14 +34,49 @@ class ShipmentSkuMarginServiceTest {
         salesReturnCosts=mock(SalesReturnCostService.class);
         EntityManager em=mock(EntityManager.class); Query lock=mock(Query.class,RETURNS_SELF);
         when(em.createNativeQuery(anyString())).thenReturn(lock);
+        factorySettings = mock(FactorySettingsRepository.class);
+        netRevenue = mock(ShipmentNetRevenueService.class);
         service=new ShipmentSkuMarginService(repo,jdbc,financial,em,salesReturnCosts,
-                mock(FactorySettingsRepository.class), mock(ShipmentNetRevenueService.class),
+                factorySettings, netRevenue,
                 mock(com.cretas.aims.service.production.PendingProductionCost.class));
         lenient().when(salesReturnCosts.returnedRevenue(anyString(),any(),any())).thenReturn(BigDecimal.ZERO);
         lenient().when(salesReturnCosts.returnedCost(anyString(),any(),any())).thenReturn(BigDecimal.ZERO);
         when(financial.generate(F,2026,10,2026,10)).thenReturn(statement("720","346.12",0));
     }
     @AfterEach void close(){db.shutdown();}
+
+    @Test
+    void invalidProductionSettingsRequireRepairBeforeChangingRevenueBasis() {
+        var settings = new FactorySettings();
+        settings.setProductionSettings("[");
+
+        var error = assertThrows(BusinessException.class,
+                () -> ShippedRevenueBasisSettings.write(settings, ShippedRevenueBasis.NET));
+
+        assertEquals(409, error.getCode());
+        assertEquals("请在生产设置中重新保存后再修改发货收入口径", error.getActionHint());
+        assertEquals("[", settings.getProductionSettings());
+    }
+
+    @Test
+    void netBasisPreservesSignedAmountsWhenReturnsExceedShipments() {
+        record("net-shipment", F, "SHIPMENT", "SHIPPED");
+        line(1, "net-shipment", "A", "盒", "2", "10");
+        movements(m(1, "A", "a", "2", "4"));
+        when(factorySettings.findProductionSettingsByFactoryId(F)).thenReturn("{\"shippedRevenueBasis\":\"NET\"}");
+        when(netRevenue.adjustments(F, START, END)).thenReturn(
+                new ShipmentNetRevenueService.Adjustments(new BigDecimal("2"), new BigDecimal("30")));
+        when(salesReturnCosts.returnedCost(F, START, END)).thenReturn(new BigDecimal("10"));
+
+        var result = service.summarize(F, START, END);
+
+        assertEquals("OK", result.getStatus());
+        assertEquals(ShippedRevenueBasis.NET, result.getBasis());
+        money("-12", result.getRevenue());
+        money("-2", result.getCost());
+        money("-10", result.getGrossProfit());
+        money("83.33", result.getMarginRate());
+    }
     @Test void actualMultiBatchCostsRevalueWithoutDuplicatingLineRevenue() {
         record("s",F,"SHIPMENT","SHIPPED");line(1,"s","A","公斤","9","30");line(2,"s","B","盒","30","15");
         movements(m(1,"A","a","9","15.2913"),m(2,"B","b","14","6.4165"),m(2,"B","c","16","7.4165"));
