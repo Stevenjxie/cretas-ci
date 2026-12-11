@@ -3419,7 +3419,12 @@ public class ToolDispatchService {
                     || !CONDITION_ROLE_TOOL.equals(calls.get(0).getFunction().getName())) return java.util.Set.of();
             String argumentsJson = redacted.restoreJsonText(calls.get(0).getFunction().getArguments());
             if (argumentsJson == null || argumentsJson.isBlank()) return java.util.Set.of();
-            Map<String, Object> args = objectMapper.readValue(argumentsJson, Map.class);
+            Map<String, Object> args;
+            try {
+                args = objectMapper.readValue(argumentsJson, Map.class);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException unparseable) {
+                return java.util.Set.of(); // 回的不是 JSON: outcome 保持 invalid_response, 不记成异常类名
+            }
             if (args == null || !(args.get(CONDITION_ROLE_FIELD) instanceof Collection<?> decisions)) return java.util.Set.of();
             for (Object entry : decisions) {
                 if (!(entry instanceof Map<?, ?> answer) || !(answer.get("condition") instanceof String condition)
