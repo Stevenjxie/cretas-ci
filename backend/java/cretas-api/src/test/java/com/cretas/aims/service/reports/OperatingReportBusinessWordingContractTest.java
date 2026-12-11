@@ -67,6 +67,20 @@ class OperatingReportBusinessWordingContractTest {
         assertNull(codec.previewLine(snapshot("5", List.of())));
     }
 
+    /** BI-IT-BACKEND-1212: the list preview of a zero-order period follows the request language, no Chinese leaks. */
+    @Test void zeroOrderPreviewLineFollowsTheRequestLanguage() {
+        var s = snapshot("0", List.of());
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
+            assertEquals("In questo periodo non ci sono ordini di vendita. Per analizzare le vendite, scegli un periodo con ordini.", codec.previewLine(s));
+        }
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("en-US")) {
+            assertEquals("There were no sales orders in this period. Choose a period with orders to analyze sales.", codec.previewLine(s));
+        }
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("zh-CN")) {
+            assertEquals("该期间没有销售订单，各项销售数据为 0，建议换一个有订单的期间。", codec.previewLine(s));
+        }
+    }
+
     private Metric m(String id, String v, String unit) { return new Metric(id, id, new BigDecimal(v), unit, null, null, "x"); }
 
     /** LSM-COSTBI-A3: F006 报告 14748 形状的数值 + 模型多写单位的输出。 */

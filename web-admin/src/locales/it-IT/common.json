@@ -2778,6 +2778,7 @@
   "common.financePage.typePayable": "Analisi dei debiti",
   "common.financePage.typeBudget": "Analisi del budget",
   "common.financePage.profitSourceNote": "L'utile può essere calcolato solo quando i dati di ricavi e costi sono completi",
+  "common.financePage.unavailableWithNote": "{reason}; {note}",
   "common.financePage.noData": "Nessun dato",
   "common.financePage.dataQualityTitle": "Avviso sulla qualità dei dati",
   "common.financePage.noPermission": "Non hai l'autorizzazione per visualizzare i dati di prezzo / finanziari",

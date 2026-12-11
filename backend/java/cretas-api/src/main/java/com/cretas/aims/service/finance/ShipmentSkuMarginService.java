@@ -91,17 +91,17 @@ public class ShipmentSkuMarginService {
         boolean net = basis == ShippedRevenueBasis.NET;
         ShippedGrossProfitDTO.ShippedGrossProfitDTOBuilder out = ShippedGrossProfitDTO.builder()
                 .periodStart(start).periodEnd(end).shipmentLineCount(lines.size())
-                .basis(basis).revenueBasis(basis.description())
-                .costBasis(net ? ShippedGrossProfitDTO.NET_COST_BASIS : ShippedGrossProfitDTO.COST_BASIS);
+                .basis(basis).revenueBasis(FinanceReportText.say("shipped.revenueBasis." + basis.name()))
+                .costBasis(FinanceReportText.say(net ? "shipped.costBasis.net" : "shipped.costBasis"));
         if (lines.isEmpty()) {
             return out.status(ShippedGrossProfitDTO.NO_SHIPMENT)
-                    .unavailableReason("缺少发货确认数据：所选期间没有已确认发货（已发货 / 已签收）的发运单，毛利无法计算；未发货的订单金额不计入收入")
+                    .unavailableReason(FinanceReportText.say("shipped.unavailable.noShipment"))
                     .build();
         }
         long missingPrice = lines.stream().filter(l -> l.price == null).count();
         if (missingPrice > 0) {
             return out.status(ShippedGrossProfitDTO.PRICE_MISSING)
-                    .unavailableReason("有 " + missingPrice + " 行已发货明细缺少售价，发货收入无法计算；请在发运单补齐售价")
+                    .unavailableReason(FinanceReportText.say("shipped.unavailable.priceMissing", missingPrice))
                     .build();
         }
         BigDecimal revenue = lines.stream().map(ShipmentSkuMarginService::lineRevenue)
@@ -122,7 +122,7 @@ public class ShipmentSkuMarginService {
             cost = margin(factoryId, start, end, lines, Set.of()).rawCost();
         } catch (BusinessException e) {
             return out.status(ShippedGrossProfitDTO.COST_INCOMPLETE)
-                    .unavailableReason("发货收入已算出，但出库批次成本不完整，毛利无法计算：" + e.getMessage())
+                    .unavailableReason(FinanceReportText.say("shipped.unavailable.costIncomplete", e.getMessage()))
                     .build();
         }
         if (net) {
@@ -130,7 +130,7 @@ public class ShipmentSkuMarginService {
                 cost = cost.subtract(salesReturnCosts.returnedCost(factoryId, start, end));
             } catch (BusinessException e) {
                 return out.status(ShippedGrossProfitDTO.COST_INCOMPLETE)
-                        .unavailableReason("发货净收入已算出，但退货回库批次成本不完整，毛利无法计算：" + e.getMessage())
+                        .unavailableReason(FinanceReportText.say("shipped.unavailable.netCostIncomplete", e.getMessage()))
                         .build();
             }
         }
