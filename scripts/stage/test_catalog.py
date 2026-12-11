@@ -1,8 +1,9 @@
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
-from catalog import compare_catalog, migration_sources
+from catalog import HERE, READBACK, ROW_KEY_QUERIES, SOURCES, compare_catalog, migration_sources
 
 
 class CatalogComparisonTest(unittest.TestCase):
@@ -24,8 +25,24 @@ class CatalogComparisonTest(unittest.TestCase):
             "stage": {"active": 3, "descriptionVectors": 3, "exampleVectors": 3},
         }
 
+    def use_rows(self):
+        """Snapshot has 1 example/1 phrase/1 lexicon row; stage holds exactly those in scope."""
+        self.data.update(
+            examples=[dict(intent_code="EXISTING", example_text="old one")],
+            phrases=[dict(factory_id="", business_type="FOOD", normalized_text="p")],
+            lexicon=[dict(factory_id="", entity_type="unit", alias="kg")],
+        )
+        self.stage_keys = {
+            "examples": [("EXISTING", "old one")],
+            "phrases": [("", "FOOD", "p")],
+            "lexicon": [("", "unit", "kg")],
+        }
+        self.summary["production"].update(examples=1, approvedPhrases=1, lexicon=1)
+        self.summary["stage"].update(examples=1, approvedPhrases=1, lexicon=1)
+
     def compare(self):
-        return compare_catalog(self.data, self.summary, self.stage, self.canonical, self.sources)
+        return compare_catalog(self.data, self.summary, self.stage, self.canonical, self.sources,
+                               getattr(self, "stage_keys", None))
 
     def test_accepts_newer_migration_additions(self):
         self.assertTrue(self.compare())
@@ -53,6 +70,44 @@ class CatalogComparisonTest(unittest.TestCase):
         self.summary["stage"]["exampleVectors"] += 1
         self.assertFalse(self.compare())
         self.assertEqual(self.summary["countMismatches"], ["exampleVectors"])
+
+    def test_out_of_scope_migration_examples_are_not_drift(self):
+        # Stage's scoped query/READBACK never returns source MIGRATION_1204 rows, so stage equals the snapshot.
+        self.use_rows()
+        self.assertTrue(self.compare())
+        self.assertEqual(self.summary["missingSnapshotExamplesCount"], 0)
+        self.assertEqual(self.summary["unexpectedStageOnlyExamplesCount"], 0)
+
+    def test_rejects_in_scope_snapshot_row_missing(self):
+        self.use_rows()
+        self.stage_keys["examples"] = []
+        self.summary["stage"]["examples"] = 0
+        self.assertFalse(self.compare())
+        self.assertEqual(self.summary["missingSnapshotExamples"], [["EXISTING", "old one"]])
+
+    def test_rejects_swapped_row_with_equal_counts(self):
+        self.use_rows()
+        self.stage_keys["lexicon"] = [("", "unit", "pcs")]
+        self.assertFalse(self.compare())
+        self.assertEqual(self.summary["countMismatches"], [])
+        self.assertEqual(self.summary["missingSnapshotLexicon"], [["", "unit", "kg"]])
+        self.assertEqual(self.summary["unexpectedStageOnlyLexicon"], [["", "unit", "pcs"]])
+
+    def test_rejects_in_scope_extra_phrase(self):
+        self.use_rows()
+        self.stage_keys["phrases"].append(("", "FOOD", "stray"))
+        self.summary["stage"]["approvedPhrases"] += 1
+        self.assertFalse(self.compare())
+        self.assertEqual(self.summary["unexpectedStageOnlyPhrases"], [["", "FOOD", "stray"]])
+
+    def test_capture_and_readback_use_the_same_example_sources(self):
+        export = (HERE / "catalog-export.sql").read_text(encoding="utf-8")
+        captured = set(re.search(r"e\.source IN \(([^)]*)\)", export)[1].replace("'", "").replace(" ", "").split(","))
+        self.assertEqual(captured, SOURCES)
+        for sql in (READBACK, ROW_KEY_QUERIES["examples"]):
+            self.assertEqual(set(re.search(r"source IN \(([^)]*)\)", sql)[1].replace("'", "").replace(" ", "").split(",")),
+                             captured)
+        self.assertEqual(READBACK.count("source IN"), 2)
 
     def test_only_newer_versioned_files_in_checkout_qualify(self):
         rows = [

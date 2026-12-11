@@ -22,6 +22,14 @@ INTENT_FIELDS = (
 ).split()
 SOURCES = {"SIM_GEN_20261003", "REWRITE_MOCKREST_20261029"}
 SCOPES = {"", "GLOBAL"}
+# One definition of the example scope. catalog-export.sql filters the same sources and joins the same
+# active global intents; READBACK and the key query below are built from this so stage counts only
+# the rows the snapshot could contain (migration-added examples with other sources are out of scope).
+EXAMPLE_SOURCES_SQL = ", ".join(f"'{source}'" for source in sorted(SOURCES))
+EXAMPLE_SCOPE = (
+    f"source IN ({EXAMPLE_SOURCES_SQL}) AND intent_code IN ("
+    "SELECT intent_code FROM ai_intent_configs WHERE factory_id IS NULL AND is_active AND deleted_at IS NULL)"
+)
 TABLES = {
     "intents": ("ai_intent_configs", INTENT_FIELDS),
     "examples": ("ai_intent_examples", "intent_code example_text embedding source".split()),
@@ -31,7 +39,7 @@ TABLES = {
     ),
     "lexicon": ("ai_entity_lexicon", "factory_id entity_type alias source".split()),
 }
-READBACK = """
+READBACK = ("""
 WITH global_intents AS (
     SELECT intent_code, embedding FROM ai_intent_configs
     WHERE factory_id IS NULL AND is_active AND deleted_at IS NULL
@@ -41,13 +49,26 @@ SELECT count(*) AS active, count(embedding) AS "descriptionVectors",
            SELECT 1 FROM ai_intent_examples e
            WHERE e.intent_code = global_intents.intent_code AND e.embedding IS NOT NULL
        )) AS "intentsWithVectors",
-       (SELECT count(*) FROM ai_intent_examples) AS examples,
-       (SELECT count(embedding) FROM ai_intent_examples) AS "exampleVectors",
+       (SELECT count(*) FROM ai_intent_examples WHERE __EXAMPLE_SCOPE__) AS examples,
+       (SELECT count(embedding) FROM ai_intent_examples WHERE __EXAMPLE_SCOPE__) AS "exampleVectors",
        (SELECT count(*) FROM ai_intent_phrase_registry
         WHERE status = 'APPROVED' AND factory_id IN ('', 'GLOBAL')) AS "approvedPhrases",
        (SELECT count(*) FROM ai_entity_lexicon WHERE factory_id IN ('', 'GLOBAL')) AS lexicon
 FROM global_intents
-"""
+""").replace("__EXAMPLE_SCOPE__", EXAMPLE_SCOPE)
+# Natural keys (the tables' UNIQUE constraints); compared as sets so a swapped row cannot hide behind equal counts.
+ROW_KEYS = {
+    "examples": ("intent_code", "example_text"),
+    "phrases": ("factory_id", "business_type", "normalized_text"),
+    "lexicon": ("factory_id", "entity_type", "alias"),
+}
+ROW_KEY_QUERIES = {
+    "examples": f"SELECT intent_code, example_text FROM ai_intent_examples WHERE {EXAMPLE_SCOPE}",
+    "phrases": "SELECT factory_id, business_type, normalized_text FROM ai_intent_phrase_registry "
+               "WHERE status = 'APPROVED' AND factory_id IN ('', 'GLOBAL')",
+    "lexicon": "SELECT factory_id, entity_type, alias FROM ai_entity_lexicon WHERE factory_id IN ('', 'GLOBAL')",
+}
+ROW_LIST_LIMIT = 50
 MIGRATION_CHANGES = """
 SELECT DISTINCT ON (c.intent_code, change.kind) c.intent_code, change.kind, c.statement
 FROM stage_catalog_audit.changes c
@@ -171,7 +192,23 @@ def migration_sources(changes, applied, production_version, migration_dir):
     return sources
 
 
-def compare_catalog(data, summary, stage_by_code, canonical_codes, sources):
+def compare_rows(data, stage_keys, summary):
+    """In-scope rows must match the snapshot exactly, by natural key (scope parity makes extras real drift)."""
+    ok = True
+    for kind, fields in ROW_KEYS.items():
+        snapshot = {tuple(row[field] for field in fields) for row in data[kind]}
+        stage = set(stage_keys[kind])
+        missing, extra = snapshot - stage, stage - snapshot
+        label = kind.capitalize()
+        summary[f"missingSnapshot{label}"] = [list(key) for key in sorted(missing, key=repr)[:ROW_LIST_LIMIT]]
+        summary[f"unexpectedStageOnly{label}"] = [list(key) for key in sorted(extra, key=repr)[:ROW_LIST_LIMIT]]
+        summary[f"missingSnapshot{label}Count"] = len(missing)
+        summary[f"unexpectedStageOnly{label}Count"] = len(extra)
+        ok = ok and not missing and not extra
+    return ok
+
+
+def compare_catalog(data, summary, stage_by_code, canonical_codes, sources, stage_keys=None):
     production_codes = {row["intent_code"] for row in data["intents"]}
     stage_codes = stage_by_code.keys()
     added = stage_codes - production_codes
@@ -184,6 +221,7 @@ def compare_catalog(data, summary, stage_by_code, canonical_codes, sources):
     expected = dict(summary["production"])
     expected["active"] += len(new_intents)
     expected["descriptionVectors"] += len(new_vectors)
+    rows_ok = True if stage_keys is None else compare_rows(data, stage_keys, summary)
     mismatches = [key for key, count in expected.items() if summary["stage"][key] != count]
     summary.update(
         repositoryActive=len(canonical_codes),
@@ -198,7 +236,7 @@ def compare_catalog(data, summary, stage_by_code, canonical_codes, sources):
         lostProductionDescriptionVectors=sorted(lost_vectors),
         countMismatches=mismatches,
     )
-    return not any(summary[key] for key in (
+    return rows_ok and not any(summary[key] for key in (
         "missingRepositoryIntents", "unexpectedRepositoryIntents", "productionOnlyIntents",
         "unprovenStageOnlyIntents", "unprovenVectorAdditions", "lostProductionDescriptionVectors",
         "countMismatches",
@@ -240,8 +278,10 @@ async def apply(data, summary, phase, canonical):
                 await connection.fetch(MIGRATION_CHANGES), await connection.fetch(APPLIED_SQL),
                 data["flyway"], migration_dir,
             )
+            stage_keys = {kind: [tuple(row) for row in await connection.fetch(query)]
+                          for kind, query in ROW_KEY_QUERIES.items()}
             summary["repositoryCatalogSha256"] = hashlib.sha256(canonical_raw).hexdigest()
-            ready = compare_catalog(data, summary, stage_by_code, canonical_codes, sources)
+            ready = compare_catalog(data, summary, stage_by_code, canonical_codes, sources, stage_keys)
             summary["status"] = "ready" if ready else "missing"
             await connection.execute(
                 "DROP TRIGGER stage_catalog_migration_audit ON public.ai_intent_configs; "
