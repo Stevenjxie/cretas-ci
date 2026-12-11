@@ -920,7 +920,7 @@ public class SseStreamingService {
             }
 
             // SUSPEND-RESUME-1212: 决策模型给的是「请选择」(没有选中), 但它候选里排在最前的那件事 —— 直接是最近挂起的
-            // 那个任务, 或排在「继续上一件事」类选项之后紧跟着的就是它 —— 指向任务状态里的栈顶挂起任务: 按「模型选中了
+            // 那个任务, 或排在「继续上一件事」类选项之后紧跟着的就是它; 两种先后都要求候选里有继续类选项 (B687) —— 指向任务状态里的栈顶挂起任务: 按「模型选中了
             // 那个挂起任务」走下面与选中时同一条准入 + 恢复 (意图权限 / 写准入 / 只读页拦写 / 审批 / 新值不恢复全部照旧;
             // 只恢复槽位, 补齐后仍出写确认)。依据只有模型的候选顺序与结构化任务状态, 不看原话。没有挂起任务 = 原样澄清。
             IntentMatchResult modelClarification = null;
@@ -2193,15 +2193,22 @@ public class SseStreamingService {
                 || !Boolean.TRUE.equals(match.getRequiresConfirmation())) {
             return null;
         }
-        // 有意覆盖模型的「以上都不是」(none 分最高): 只在模型自己把「继续上一件事」类选项排在第一时才算有继续的依据。
-        // 挂起任务直接排第一而没有继续类选项领先 = 没有「接着刚才」的证据 (如「报工怎么填」), 照旧出选项 (复审 N1)。
+        // 有意覆盖模型的「以上都不是」(none 分最高): 要求模型候选里有「继续上一件事」类选项 (继续的依据);
+        // 候选里完全没有继续类选项 = 没有「接着刚才」的证据 (如「报工怎么填」), 照旧出选项 (复审 N1)。
+        // B687-RESUME-1212: 「继续」与挂起任务本身是同一个意思 (要回那件事), 模型对两者的先后是随机的
+        // (线上 [WPTC 0.23, CONTEXT_CONTINUE 0.15] 与 [CONTEXT_CONTINUE 0.21, WPTC 0.16] 交替) ⇒ 排第一的只要是
+        // 继续类选项或栈顶挂起任务本身就算; 有别的事排在两者之前 = 不恢复。
         List<IntentMatchResult.CandidateIntent> ranked = match.getTopCandidates();
-        if (ranked == null || ranked.isEmpty() || ranked.get(0) == null
-                || !CONTINUATION_OPTIONS.contains(ranked.get(0).getIntentCode())) {
+        String suspended = topSuspendedIntent(taskState);
+        if (suspended == null || ranked == null || ranked.isEmpty() || ranked.get(0) == null) return null;
+        String first = ranked.get(0).getIntentCode();
+        boolean continuationOffered = ranked.stream()
+                .anyMatch(c -> c != null && CONTINUATION_OPTIONS.contains(c.getIntentCode()));
+        if (!continuationOffered || !(CONTINUATION_OPTIONS.contains(first) || suspended.equals(first))) {
             return null;
         }
         String code = leadingTaskCandidate(match);
-        if (code == null || !code.equals(topSuspendedIntent(taskState))) return null;
+        if (code == null || !code.equals(suspended)) return null;
         double confidence = match.getTopCandidates().stream()
                 .filter(c -> c != null && code.equals(c.getIntentCode()) && c.getConfidence() != null)
                 .mapToDouble(IntentMatchResult.CandidateIntent::getConfidence).findFirst().orElse(0.0);
