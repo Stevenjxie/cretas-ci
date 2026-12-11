@@ -1523,13 +1523,17 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
                         calc_frame = frame.drop(columns=list(frame.attrs.get("restricted_cells") or {}))
                         calc_frame.attrs["source_columns"] = tuple(calc_frame.columns)
                     outcome = None if restricted else answer_upload_aggregate(query, frame, field_meta, locale)
-                    if outcome is None:
-                        outcome = await asyncio.wait_for(answer_row_level(
+                    required_calendar = (outcome.refusal or {}).get("required_calendar") if outcome else None
+                    if outcome is None or required_calendar is not None:
+                        planned = await asyncio.wait_for(answer_row_level(
                             query, calc_frame, all_field_names(field_meta, calc_frame), plan,
                             daily_locale=locale if daily_request(query) else None,
                             bind_answer=not restricted,
                             previous_question=previous_question,
+                            required_calendar=required_calendar,
                         ), _UPLOAD_LLM_SOFT_TIMEOUT_S)
+                        if outcome is None or planned.kind == "computed":
+                            outcome = planned
                     bound = await bind_upload_answer(outcome, query, locale, select,
                                                      timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
                                                      previous_question=previous_question,
@@ -3834,10 +3838,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         _upload_aggregate_answer = _rl_out is not None
                         if _upload_aggregate_answer:
                             row_cache_fields.update(direct_cache_fields)
-                    if bound_share is None and _rl_out is None and daily_question != "":
+                    required_calendar = ((_rl_out.refusal or {}).get("required_calendar")
+                                         if _rl_out is not None and upload_grounding else None)
+                    if bound_share is None and (_rl_out is None or required_calendar is not None) and daily_question != "":
                         execution_before = stages["execution"]
                         with measure("planning"):
-                            _rl_out = await _rl_answer(
+                            planned = await _rl_answer(
                                 daily_question or request.effective_query, _rl_df, _rl_names(_rl_fm, _rl_df), _rl_llm,
                                 field_meta=_rl_fm,
                                 upload_key=(trusted_factory_id, _question_chart_upload_id)
@@ -3846,7 +3852,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 execution_timer=lambda: measure("execution"),
                                 bind_answer=upload_grounding,
                                 previous_question=bound_parent_question,
+                                required_calendar=required_calendar,
                             )
+                            if _rl_out is None or planned.kind == "computed":
+                                _rl_out = planned
                         stages["planning"] -= stages["execution"] - execution_before
                     if daily_question is not None:
                         if _rl_out is None or not (_rl_out.answer or _rl_out.blocks or _rl_out.kind in ("text_listing", "refuse")):

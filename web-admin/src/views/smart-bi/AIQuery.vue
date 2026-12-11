@@ -1340,6 +1340,7 @@ async function handleAttachmentDownload(message: ChatMessage) {
 async function tryJavaIntentChat(
   query: string,
   assistantId: string,
+  sourceBound: boolean,
   pageRequest?: { action: PageAction; token: string; sessionId: string },
   chartContext?: import('@/api/smartbi/analysis').AskChartContext,
 ): Promise<'handled' | 'fall-through'> {
@@ -1668,7 +1669,7 @@ async function tryJavaIntentChat(
     if (
       responseStatus === 'NEED_MORE_INFO' ||
       (responseStatus === 'NEED_CLARIFICATION' &&
-        (res.intentRecognized !== false || res.kbOutcome === 'cannot_confirm')) ||
+        (!sourceBound || res.intentRecognized !== false || res.kbOutcome === 'cannot_confirm')) ||
       responseStatus === 'CONVERSATION_CONTINUE'
     ) {
       // Clarifications are first-class conversational responses too. In
@@ -1703,7 +1704,10 @@ async function tryJavaIntentChat(
           .slice(0, 8);
         if (picks.length > 0) msg.clarifyActions = picks;
       }
-      msg.content = customerSafeAnswer(res.message || res.formattedText || t('common.ask.moreDetails'));
+      const reply = customerSafeAnswer(res.message || res.formattedText || t('common.ask.moreDetails'));
+      msg.content = responseStatus === 'NEED_CLARIFICATION' && !sourceBound && res.kbOutcome !== 'cannot_confirm'
+        ? `${reply}\n\n${t('common.ask.rephrase')}`
+        : reply;
       msg.loading = false;
       return 'handled';
     }
@@ -2035,7 +2039,7 @@ async function sendMessage(
     || (selectedUploadId.value === null && currentData.value.length > 0);
   const sourceRoute = chooseAiQueryRoute({ tab: activeAiTab.value, hasAnyWrite: hasAnyWrite.value, sourceBound });
   const intentResult = !pageRequest && (templateCode || explicitlySelected || sourceRoute === 'upload-analysis')
-    ? undefined : await tryJavaIntentChat(query, assistantId, pageRequest, chartContext);
+    ? undefined : await tryJavaIntentChat(query, assistantId, sourceBound, pageRequest, chartContext);
   if (intentResult === 'handled') {
     pendingOwnerActionScenario.value = '';
     isTyping.value = false;
