@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import replace
 from decimal import Decimal
 import json
+import re
 
 import pytest
 
@@ -179,13 +180,22 @@ async def test_p1_2_plan_vs_actual_rule_keeps_the_month_scope(monkeypatch):
 
 # ============ P1-3 按周汇总: 月份范围 + 聚合口径 ============
 
+def split_ranking_scope(answer, group_count):
+    """B320: a full ranking states its scope once; return the data lines without it."""
+    lines = answer.splitlines()
+    scope = [line for line in lines if line.startswith("排序范围共 ")]
+    assert len(scope) == 1 and lines[-1] == scope[0], lines
+    assert re.fullmatch(rf"排序范围共 {group_count} 组，按.+(降序|升序)。", scope[0]), scope[0]
+    return lines[:-1]
+
+
 def assert_weekly_publication(events, done, outcome, column, unit, expected, *, scope=(), forbidden=()):
     assert [(fact.group[0][1], Decimal(str(fact.value)), fact.unit) for fact in outcome.facts] == [
         (week, Decimal(str(value)), unit) for week, value in expected
     ]
     assert not done.get("incompleteReason")
     assert all(condition in done["answer"] for condition in scope)
-    lines = done["answer"].splitlines()
+    lines = split_ranking_scope(done["answer"], len(expected))
     assert len(lines) == len(expected)
     for line, (week, value) in zip(lines, expected):
         amount = Decimal(str(value))
@@ -415,8 +425,9 @@ async def test_weekly_ratio_registered_box_totals_are_weighted(monkeypatch):
     assert calls == []
     assert [(fact.group[0][1], fact.numerator.value, fact.denominator.value, fact.unit)
             for fact in outcomes[0].facts] == [("2026-W41", 4, 10, "%"), ("2026-W40", 209, 1010, "%")]
-    assert len(done["answer"].splitlines()) == 2
-    for line, (week, value) in zip(done["answer"].splitlines(), [("2026-W41", "40.00%"), ("2026-W40", "20.69%")]):
+    weekly_lines = split_ranking_scope(done["answer"], 2)
+    assert len(weekly_lines) == 2
+    for line, (week, value) in zip(weekly_lines, [("2026-W41", "40.00%"), ("2026-W40", "20.69%")]):
         assert all(term in line for term in ("完好件数", "/ 抽检件数", "月份(按日期折算) == 10", f"{week} = {value}"))
     assert all("55.00%" not in text for text in [done["answer"], *(value for kind, value in events if kind == "chunk")])
 

@@ -309,7 +309,7 @@ def _cut_note(result, locale, *, complete_group_scope):
     lang = _LOCALES[locale]
     lines = []
     total, shown = result.group_count, result.group_shown
-    if result.mode == "grouped" and shown > 0 and (total > shown or (complete_group_scope and total == shown)):
+    if result.mode == "grouped" and shown > 0 and (total > shown or (complete_group_scope and total == shown and result.group_ranked)):
         number = lambda value: format_fact_number(Decimal(value), 0, locale)  # noqa: E731
         if result.group_order == "time" and total > shown:
             lines.append((
