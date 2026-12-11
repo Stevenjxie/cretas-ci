@@ -3,7 +3,6 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.i18n.RecipientLocale;
 import com.cretas.aims.i18n.OutputMessages;
-import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.Notification;
