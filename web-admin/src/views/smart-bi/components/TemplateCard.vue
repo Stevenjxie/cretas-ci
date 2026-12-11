@@ -4,7 +4,7 @@
       <div class="tpl-header">
         <span
           class="tpl-title"
-          :title="uploadLabel ? `数据来源: ${uploadLabel} (${formattedDate})` : undefined"
+          :title="uploadLabel ? t('common.templateCard.source', { label: uploadLabel, date: formattedDate }) : undefined"
         >{{ title }}</span>
       </div>
     </template>
@@ -39,22 +39,22 @@
           class="tpl-insight-toggle"
           type="button"
           @click="insightExpanded = !insightExpanded"
-        >{{ insightExpanded ? '收起' : '展开' }}</button>
+        >{{ insightExpanded ? t('common.templateCard.collapse') : t('common.templateCard.expand') }}</button>
       </div>
     </template>
 
     <!-- Empty: code was in some upload but not this one -->
     <div v-else-if="status === 'missing'" class="tpl-empty">
  <div class="tpl-empty-icon"></div>
-      <div class="tpl-empty-title">该数据集不包含 [{{ title }}] 所需字段</div>
-      <div class="tpl-empty-hint">上传含 {{ requiredFields }} 的文件后将自动生成</div>
+      <div class="tpl-empty-title">{{ t('common.templateCard.missingTitle', { title }) }}</div>
+      <div class="tpl-empty-hint">{{ t('common.templateCard.missingHint', { fields: requiredFields }) }}</div>
     </div>
 
     <!-- Empty: code never materialized for this factory -->
     <div v-else-if="status === 'never'" class="tpl-empty">
  <div class="tpl-empty-icon"></div>
-      <div class="tpl-empty-title">尚未为该工厂生成过 [{{ title }}]</div>
-      <div class="tpl-empty-hint">上传含 {{ requiredFields }} 的数据文件</div>
+      <div class="tpl-empty-title">{{ t('common.templateCard.neverTitle', { title }) }}</div>
+      <div class="tpl-empty-hint">{{ t('common.templateCard.neverHint', { fields: requiredFields }) }}</div>
       <!-- UX P2-10: 空工厂 onboarding — CTA 直接跳上传 -->
       <el-button
         class="tpl-empty-cta"
@@ -62,12 +62,12 @@
         size="small"
         plain
         @click="$emit('go-upload', code)"
-      >去上传数据</el-button>
+      >{{ t('common.templateCard.goUpload') }}</el-button>
     </div>
 
     <!-- Footer: 数据来源 + 生成时间 (P2-17: 从标题挪到这里,不挤占卡片标题行) -->
     <div v-if="uploadLabel && status === 'loaded'" class="tpl-footer">
- <span :title="`文件: ${uploadLabel}`"> {{ formattedDate }}</span>
+ <span :title="t('common.templateCard.file', { label: uploadLabel })"> {{ formattedDate }}</span>
     </div>
   </el-card>
 </template>
@@ -99,6 +99,7 @@ defineEmits<{
   (e: 'go-upload', code: string): void;
 }>();
 
+const { t } = i18n.global;
 const permissionStore = usePermissionStore();
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 
@@ -113,7 +114,7 @@ const formattedDate = computed(() => {
   const d = props.item?.uploadCreatedAt;
   if (!d) return '';
   try {
-    return new Date(d).toLocaleDateString('zh-CN');
+    return new Date(d).toLocaleDateString(String(i18n.global.locale.value));
   } catch {
     return d.slice(0, 10);
   }

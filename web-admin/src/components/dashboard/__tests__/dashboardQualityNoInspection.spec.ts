@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { i18n } from '@/i18n';
 
 const apiGet = vi.fn();
 vi.mock('@/store/modules/auth', () => ({
@@ -38,7 +39,7 @@ async function monthRate(quality: unknown): Promise<string> {
   const wrapper = mount(DashboardAdmin, { global: { stubs } });
   await flushPromises();
   await flushPromises();
-  const item = wrapper.findAll('.overview-item').find(node => node.find('.label').text() === '本月合格率');
+  const item = wrapper.findAll('.overview-item').find(node => node.find('.label').text() === i18n.global.t('common.homeDash.monthPassRate'));
   expect(item, '找不到「本月合格率」行').toBeTruthy();
   return item!.find('.value').text().trim();
 }

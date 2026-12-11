@@ -3,8 +3,8 @@
     <header class="tpl-grid-header">
       <div class="tpl-grid-title">
  <span class="tpl-grid-icon"></span>
-        <span class="tpl-grid-title-text">模板分析</span>
-        <span class="tpl-grid-subtitle">AI 自动为本次上传生成的 {{ codes.length }} 项分析</span>
+        <span class="tpl-grid-title-text">{{ t('common.templateGrid.title') }}</span>
+        <span class="tpl-grid-subtitle">{{ t('common.templateGrid.subtitle', { count: codes.length }) }}</span>
       </div>
       <el-button
         v-if="!loading"
@@ -15,11 +15,11 @@
         @click="refresh"
       >
         <el-icon style="margin-right: 4px"><Refresh /></el-icon>
-        刷新
+        {{ t('common.templateGrid.refresh') }}
       </el-button>
     </header>
     <div v-if="loadError" class="tpl-grid-error">
-      加载模板分析失败: {{ loadError }}
+      {{ t('common.templateGrid.loadFailed', { error: loadError }) }}
     </div>
     <div class="tpl-grid" v-else>
       <TemplateCard
@@ -46,7 +46,9 @@ import {
 } from '@/api/smartbi/analysisResults';
 import { getVisiblePageCodes } from '../composables/useTemplateMap';
 import { useAuthStore } from '@/store/modules/auth';
+import { i18n } from '@/i18n';
 
+const { t } = i18n.global;
 const router = useRouter();
 const authStore = useAuthStore();
 

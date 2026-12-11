@@ -17,6 +17,7 @@ import {
   TrendCharts
 } from '@element-plus/icons-vue';
 
+const { t } = i18n.global;
 const router = useRouter();
 const authStore = useAuthStore();
 const props = withDefaults(defineProps<{ showNativeProduction?: boolean }>(), { showNativeProduction: true });
@@ -144,12 +145,12 @@ const isNewFactory = computed(() => {
 });
 const shouldShowOnboarding = computed(() => props.showNativeProduction && isNewFactory.value && !authStore.isLiushanmenFactory);
 
-const onboardingSteps = [
- { title: '期初建账', desc: '录入期初库存/物料, 后续报工与成本从此起算(最重要的第一步)', route: '/warehouse/stocktakes?openEntry=1', icon: '' },
- { title: '上传 Excel 数据', desc: '财务/销售/采购报表导入 AI 分析', route: '/smart-bi/analysis', icon: '' },
- { title: '配置工厂模块', desc: '按业务启用/禁用功能模块', route: '/system/features', icon: '️' },
- { title: '添加登录账号', desc: '邀请团队成员登录协作', route: '/system/users', icon: '' },
-];
+const onboardingSteps = computed(() => [
+ { title: t('common.homeDash.onboarding.openingTitle'), desc: t('common.homeDash.onboarding.openingDesc'), route: '/warehouse/stocktakes?openEntry=1', icon: '' },
+ { title: t('common.homeDash.onboarding.uploadTitle'), desc: t('common.homeDash.onboarding.uploadDesc'), route: '/smart-bi/analysis', icon: '' },
+ { title: t('common.homeDash.onboarding.featuresTitle'), desc: t('common.homeDash.onboarding.featuresDesc'), route: '/system/features', icon: '️' },
+ { title: t('common.homeDash.onboarding.usersTitle'), desc: t('common.homeDash.onboarding.usersDesc'), route: '/system/users', icon: '' },
+]);
 
 // 统计卡片 - 管理员看全部
 //
@@ -157,7 +158,7 @@ const onboardingSteps = [
 // value 是数字时照印 —— 包括 0。见上方 readingOf 注释。
 const statCards = computed(() => [
   {
-    title: '今日产量',
+    title: t('common.homeDash.todayOutput'),
     production: true,
     value: readingOf(sourceFailed.value.overview, overview.value?.todayOutput),
     unavailable: dashboardLoaded.value && sourceFailed.value.overview,
@@ -167,26 +168,26 @@ const statCards = computed(() => [
     route: '/production/batches'
   },
   {
-    title: '完成批次',
+    title: t('common.homeDash.completedBatches'),
     production: true,
     value: readingOf(sourceFailed.value.overview, overview.value?.completedBatches),
     unavailable: dashboardLoaded.value && sourceFailed.value.overview,
-    unit: '个',
+    unit: t('common.homeDash.unit.batch'),
     illustration: 'kpi-batch',
     color: '#36B37E',
     route: '/production/batches'
   },
   {
-    title: '设备运行',
+    title: t('common.homeDash.deviceRunning'),
     value: readingOf(sourceFailed.value.equipment, equipmentStats.value?.running),
     unavailable: dashboardLoaded.value && sourceFailed.value.equipment,
-    unit: '台',
+    unit: t('common.homeDash.unit.equipment'),
     illustration: 'kpi-equipment',
     color: '#FFAB00',
     route: '/equipment/list'
   },
   {
-    title: '设备告警',
+    title: t('common.homeDash.deviceAlerts'),
     // R42 BUG-14 + R76: dashboard/equipment doesn't have activeAlerts field;
     // dashboard/overview returns it nested at summary.activeAlerts.
     // 类型已升级到 DashboardOverview.summary?.activeAlerts (R76), 不再需要 `as any`.
@@ -200,7 +201,7 @@ const statCards = computed(() => [
         ?? equipmentStats.value?.activeAlerts,
     ),
     unavailable: dashboardLoaded.value && alertsUnavailable.value,
-    unit: '条',
+    unit: t('common.homeDash.unit.alert'),
     illustration: 'kpi-alert',
     color: '#FF5630',
     route: '/equipment/alerts'
@@ -208,15 +209,15 @@ const statCards = computed(() => [
 ].filter(card => props.showNativeProduction || !card.production));
 
 // 快捷操作 - 管理员专属
-const quickActions = [
-  { title: '生产管理', illustration: 'quick-production', route: '/production/batches' },
-  { title: '仓储管理', illustration: 'quick-warehouse', route: '/warehouse/materials' },
-  { title: '人员管理', illustration: 'quick-people', route: '/hr/employees' },
-  { title: '财务报表', illustration: 'quick-finance', route: '/finance/three-statements' },
-  { title: '系统设置', illustration: 'quick-settings', route: '/system/settings' },
-  { title: '车间看板', illustration: 'quick-board', route: '/analytics/production-report' },
-  { title: '人效分析', illustration: 'quick-efficiency', route: '/production-analytics/efficiency' },
-];
+const quickActions = computed(() => [
+  { title: t('common.homeDash.quick.production'), illustration: 'quick-production', route: '/production/batches' },
+  { title: t('common.homeDash.quick.warehouse'), illustration: 'quick-warehouse', route: '/warehouse/materials' },
+  { title: t('common.homeDash.quick.people'), illustration: 'quick-people', route: '/hr/employees' },
+  { title: t('common.homeDash.quick.finance'), illustration: 'quick-finance', route: '/finance/three-statements' },
+  { title: t('common.homeDash.quick.settings'), illustration: 'quick-settings', route: '/system/settings' },
+  { title: t('common.homeDash.quick.board'), illustration: 'quick-board', route: '/analytics/production-report' },
+  { title: t('common.homeDash.quick.efficiency'), illustration: 'quick-efficiency', route: '/production-analytics/efficiency' },
+]);
 
 onMounted(async () => {
   // 并行加载制造业运营数据 + SmartBI Gold KPI + 真实产品数据存在性检查 (互不依赖)
@@ -261,7 +262,7 @@ async function loadDashboardData() {
       overview.value = overviewRes.value.data;
       sourceFailed.value.overview = false;
     } else {
-      failed.push('概览');
+      failed.push(t('common.homeDash.source.overview'));
       // ⛔ 失败时把上一轮的数据清掉: 留着旧值会让「读不到」冒充「刚读到的」。
       overview.value = null;
       sourceFailed.value.overview = true;
@@ -272,7 +273,7 @@ async function loadDashboardData() {
       productionStats.value = productionRes.value.data;
       sourceFailed.value.production = false;
     } else {
-      failed.push('生产');
+      failed.push(t('common.homeDash.source.production'));
       productionStats.value = null;
       sourceFailed.value.production = true;
       console.error('[DashboardAdmin] production API failed',
@@ -282,7 +283,7 @@ async function loadDashboardData() {
       qualityStats.value = qualityRes.value.data;
       sourceFailed.value.quality = false;
     } else {
-      failed.push('质量');
+      failed.push(t('common.homeDash.source.quality'));
       qualityStats.value = null;
       sourceFailed.value.quality = true;
       console.error('[DashboardAdmin] quality API failed',
@@ -292,7 +293,7 @@ async function loadDashboardData() {
       equipmentStats.value = equipmentRes.value.data;
       sourceFailed.value.equipment = false;
     } else {
-      failed.push('设备');
+      failed.push(t('common.homeDash.source.equipment'));
       equipmentStats.value = null;
       sourceFailed.value.equipment = true;
       console.error('[DashboardAdmin] equipment API failed',
@@ -300,9 +301,9 @@ async function loadDashboardData() {
     }
 
     if (failed.length === 4) {
-      ElMessage.error('Dashboard 数据全部加载失败,请检查网络或联系管理员');
+      ElMessage.error(t('common.homeDash.allFailed'));
     } else if (failed.length > 0) {
-      ElMessage.warning(`部分数据加载失败: ${failed.join('、')}`);
+      ElMessage.warning(t('common.homeDash.partialFailed', { items: failed.join(t('common.homeDash.listSeparator')) }));
     }
   } catch (error) {
     // 兜底: allSettled 之外的意外(例如 factoryId 变更导致的同步抛错)。
@@ -313,7 +314,7 @@ async function loadDashboardData() {
     equipmentStats.value = null;
     sourceFailed.value = { overview: true, production: true, quality: true, equipment: true };
     console.error('[DashboardAdmin] Failed to load dashboard data:', error);
-    ElMessage.error('加载 Dashboard 失败');
+    ElMessage.error(t('common.homeDash.loadFailed'));
   } finally {
     loading.value = false;
     dashboardLoaded.value = true;
@@ -334,16 +335,16 @@ function navigateTo(route: string) {
         <img :src="'/clay/banner-factory.webp'" :srcset="'/clay/banner-factory.webp 1x, /clay/banner-factory@2x.webp 2x'" alt="" width="1600" height="500">
       </picture>
       <div class="welcome-info">
-        <h1>欢迎回来，{{ authStore.user?.fullName || authStore.user?.username }}</h1>
+        <h1>{{ t('common.homeDash.welcome', { name: authStore.user?.fullName || authStore.user?.username }) }}</h1>
         <p>
-          <el-tag type="danger" size="small">超级管理员</el-tag>
-          <span class="factory-info">工厂: {{ factoryId }}</span>
+          <el-tag type="danger" size="small">{{ t('common.homeDash.superAdmin') }}</el-tag>
+          <span class="factory-info">{{ t('common.homeDash.factoryLabel', { id: factoryId }) }}</span>
         </p>
       </div>
       <div class="ai-entry">
         <el-button type="primary" @click="navigateTo('/finance/costs')">
           <el-icon><TrendCharts /></el-icon>
-          AI 成本分析
+          {{ t('common.homeDash.aiCost') }}
         </el-button>
       </div>
     </div>
@@ -357,13 +358,13 @@ function navigateTo(route: string) {
     >
       <template #header>
         <div style="display: flex; align-items: center; justify-content: space-between;">
-          <span style="font-weight: 600; color: #1B65A8;">本月经营概览</span>
+          <span style="font-weight: 600; color: #1B65A8;">{{ t('common.homeDash.monthOverview') }}</span>
           <el-button
             link
             type="primary"
             size="small"
             @click="navigateTo('/smart-bi/dashboard')"
-          >查看经营驾驶舱 →</el-button>
+          >{{ t('common.homeDash.viewExecutive') }}</el-button>
         </div>
       </template>
       <div class="gold-kpi-items">
@@ -392,8 +393,8 @@ function navigateTo(route: string) {
       <div class="onboarding-header">
  <span class="onboarding-icon"></span>
         <div>
-          <h3>快速开始 {{ onboardingSteps.length }} 步, 激活您的 AI 工厂</h3>
-          <p>当前工厂暂无数据。跟着这 {{ onboardingSteps.length }} 步上手, 先建期初账再看 AI 分析效果.</p>
+          <h3>{{ t('common.homeDash.onboarding.title', { count: onboardingSteps.length }) }}</h3>
+          <p>{{ t('common.homeDash.onboarding.desc', { count: onboardingSteps.length }) }}</p>
         </div>
       </div>
       <div class="onboarding-steps">
@@ -432,7 +433,7 @@ function navigateTo(route: string) {
                 <small v-if="card.value !== null">{{ card.unit }}</small>
               </span>
               <!-- 失败态与「还没问到」分开: 只有真的问过并且读不到才说这句。 -->
-              <span v-if="card.unavailable" class="stat-unavailable">读取失败</span>
+              <span v-if="card.unavailable" class="stat-unavailable">{{ t('common.homeDash.unavailable') }}</span>
             </div>
             <ClayIllustration :name="card.illustration" :width="48" :height="48" eager />
           </div>
@@ -443,7 +444,7 @@ function navigateTo(route: string) {
     <!-- 快捷操作 -->
     <el-card class="quick-actions-card">
       <template #header>
-        <span>快捷操作</span>
+        <span>{{ t('common.homeDash.quickActions') }}</span>
       </template>
       <div class="quick-actions">
         <div
@@ -463,19 +464,19 @@ function navigateTo(route: string) {
       <el-col v-if="showNativeProduction" :xs="24" :lg="12">
         <el-card>
           <template #header>
-            <span>今日生产概览</span>
+            <span>{{ t('common.homeDash.todayProduction') }}</span>
           </template>
           <div class="overview-content">
             <div class="overview-item">
-              <span class="label">计划产量</span>
+              <span class="label">{{ t('common.homeDash.plannedOutput') }}</span>
               <span class="value">{{ overview?.plannedOutput ?? '-' }} kg</span>
             </div>
             <div class="overview-item">
-              <span class="label">实际产量</span>
+              <span class="label">{{ t('common.homeDash.actualOutput') }}</span>
               <span class="value">{{ overview?.todayOutput ?? '-' }} kg</span>
             </div>
             <div class="overview-item">
-              <span class="label">完成率</span>
+              <span class="label">{{ t('common.homeDash.completionRate') }}</span>
               <span class="value" :class="{ 'text-success': (overview?.completionRate ?? 0) >= 100 }">
                 {{ overview?.completionRate ?? '-' }}%
               </span>
@@ -486,7 +487,7 @@ function navigateTo(route: string) {
       <el-col :xs="24" :lg="12">
         <el-card>
           <template #header>
-            <span>质量统计</span>
+            <span>{{ t('common.homeDash.qualityStats') }}</span>
           </template>
           <!--
             🔴 2026-08-19 F006 客户截图: 同一张卡上「今日检验 0 批」配「合格率 47%」,
@@ -507,19 +508,19 @@ function navigateTo(route: string) {
           -->
           <div class="overview-content">
             <div class="overview-item">
-              <span class="label">今日检验</span>
-              <span class="value">{{ qualityStats?.todayInspections ?? '-' }} 批</span>
+              <span class="label">{{ t('common.homeDash.todayInspections') }}</span>
+              <span class="value">{{ qualityStats?.todayInspections ?? '-' }} {{ t('common.homeDash.unit.batchInspected') }}</span>
             </div>
             <div class="overview-item">
-              <span class="label">本月合格率</span>
+              <span class="label">{{ t('common.homeDash.monthPassRate') }}</span>
               <!-- 后端本月 0 批检验时 passRate 回填 0；totalInspections 是本月检验数，为 0 就是没数据，不是全不合格 -->
               <span v-if="monthHasNoInspections" class="value no-inspection">{{ i18n.global.t('common.dashboard.qualityNoInspection') }}</span>
               <span v-else class="value text-success">{{ qualityStats?.passRate ?? '-' }}%</span>
             </div>
             <div class="overview-item">
-              <span class="label">本月不合格批次</span>
+              <span class="label">{{ t('common.homeDash.monthFailedBatches') }}</span>
               <span class="value" :class="{ 'text-danger': (qualityStats?.failedBatches ?? 0) > 0 }">
-                {{ qualityStats?.failedBatches ?? '-' }} 批
+                {{ qualityStats?.failedBatches ?? '-' }} {{ t('common.homeDash.unit.batchInspected') }}
               </span>
             </div>
           </div>
