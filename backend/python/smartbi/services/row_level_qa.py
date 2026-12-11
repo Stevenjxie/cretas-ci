@@ -2732,7 +2732,7 @@ _VALUE_COLUMN_MAX_UNIQUE = 500
 _VALUE_MAX_LEN = 24
 
 
-def _is_summary_label(value: str) -> bool:
+def _is_summary_label(value: str, *, observed_detail: bool) -> bool:
     """合计 / Total / 平均 ... rows of an upload are summary rows, not categories a question can name.
 
     Only the existing shared recognisers: upload_summary_rows (合计/总计/小计/Total, 平均 ...) and the chart
@@ -2741,7 +2741,7 @@ def _is_summary_label(value: str) -> bool:
     from smartbi.services import upload_summary_rows as summary
     from smartbi.services.insights.chart_facts import is_summary_label
 
-    return (summary.total_label(value) or summary._label(value) in summary._AVERAGES
+    return (summary.total_label(value) or (not observed_detail and summary._label(value) in summary._AVERAGES)
             or is_summary_label(value))
 
 
@@ -2855,7 +2855,10 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
     text_cols = _category_columns(df, field_meta)
     if not text_cols:
         return {}
+    from smartbi.services.upload_summary_rows import _AVERAGES, _label
+
     summary_mask = _summary_row_mask(df, field_meta, text_cols)
+    dated_details = None
     candidates: Dict[str, set] = {}
     summary_values: set = set()  # labels of summary rows: never named, but still mask a shorter value inside them
     for col in text_cols:
@@ -2864,13 +2867,20 @@ def _named_categorical_values(question: str, df: pd.DataFrame,
         uniques = {str(v).strip() for v in labels if v is not None}
         if len(uniques) > _VALUE_COLUMN_MAX_UNIQUE:
             continue  # free text / identifiers, not a category
+        # Only check dates when an average label could be a detail category.
+        dated_counts = {}
+        if any(_label(value) in _AVERAGES for value in detail):
+            if dated_details is None:
+                _, dates = _date_column(df, field_meta, allow_missing=True)
+                dated_details = dates.notna().to_numpy() & ~summary_mask if dates is not None else summary_mask & False
+            dated_counts = labels[dated_details].dropna().astype(str).str.strip().value_counts().to_dict()
         for value in uniques:
             if not value or len(value) > _VALUE_MAX_LEN or _NUMBER_OR_DATE.fullmatch(value):
                 continue
             cjk = re.search(r"[㐀-鿿]", value) is not None
             if len(value) < (2 if cjk else 3):
                 continue
-            if _is_summary_label(value) or value not in detail:
+            if value not in detail or _is_summary_label(value, observed_detail=dated_counts.get(value, 0) >= 2):
                 summary_values.add(value)
                 continue
             candidates.setdefault(value, set()).add(str(col))
