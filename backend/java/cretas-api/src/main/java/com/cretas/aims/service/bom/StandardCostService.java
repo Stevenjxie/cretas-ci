@@ -4,6 +4,7 @@ import lombok.Builder;
 import lombok.Value;
 
 import java.math.BigDecimal;
+import java.time.YearMonth;
 
 /**
  * 六扇门 D1: 同口径「标准成本」解析服务.
@@ -22,7 +23,8 @@ import java.math.BigDecimal;
  *   <li>料成本 = {@code BomRecipe.totalMaterialCost} (BOM 配方料 only, 客户: "原料成本定死")</li>
  *   <li>标准人工 = 研发线下评估手填的预估人工 {@code QuotationTask.laborPerKg} (元/kg成品),
  *       按 {@code BomRecipe.outputQuantityPerUnit} 折算到每单位成品</li>
- *   <li>标准制费 = 暂无规范的"标准制费"数据源 → 诚实 null (不默认 0)</li>
+ *   <li>标准制费 (B520, Steve 2026-12-11) = 该月工厂启用的 FIXED 制费配置合计 ÷ 该月工厂实际完工成品数量
+ *       (只数与本产品同单位的完工); 当月无完工 → null + {@link OverheadStatus#NO_COMPLETIONS}, 不默认 0</li>
  * </ul>
  *
  * <p><b>⛔ 不改 BOM 配方本身</b>: 此服务只在 <b>对比/变体组装层</b> 补全标准人工, 不把人工写回
@@ -55,13 +57,41 @@ public interface StandardCostService {
     StandardUnitCost resolveStandardUnitCost(String factoryId, String productTypeId);
 
     /**
+     * 同 {@link #resolveStandardUnitCost(String, String)}, 但由调用方指定制费分摊月份.
+     *
+     * <p>两参版本没有期间入参, 一律取 Asia/Shanghai 当前自然月, 并把所用月份写在
+     * {@link StandardUnitCost#getOverheadMonth()} 里。
+     *
+     * @param overheadMonth 制费分摊月份 (分子: 该月固定制费合计; 分母: 该月完工成品数量)
+     */
+    StandardUnitCost resolveStandardUnitCost(String factoryId, String productTypeId, YearMonth overheadMonth);
+
+    /**
+     * 标准制费分摊状态. 只有 {@link #ALLOCATED} 时 overheadUnitCost 非 null 且计入 totalUnitCost.
+     */
+    enum OverheadStatus {
+        /** 已分摊: 月固定制费合计 ÷ 当月同单位完工成品数量. */
+        ALLOCATED,
+        /** 有固定制费配置, 但当月没有与本产品同单位的完工成品 → 无法分摊 (不是 0). */
+        NO_COMPLETIONS,
+        /** 工厂没有启用的 FIXED 月度制费配置 (或合计不为正). */
+        NOT_CONFIGURED,
+        /** 副产品: 共担制费留在主产品/联产品上, 不重复分摊 (与标准人工同一政策). */
+        NOT_APPLICABLE,
+        /** 查不到产品或产品没有计量单位, 无法确定分母单位. */
+        PRODUCT_UNIT_MISSING,
+        /** 仅出口层使用: 调用者没有价格权限, 金额与真实状态一并隐藏. */
+        HIDDEN_BY_PERMISSION
+    }
+
+    /**
      * 同口径标准单位成本拆分值对象 (不可变).
      *
      * <p>各组分独立诚实 null:
      * <ul>
      *   <li>{@link #materialUnitCost} — BOM 料标准单位成本 (无 ACTIVE BOM / 含未定价料 → null)</li>
      *   <li>{@link #laborUnitCost} — 标准人工单位成本 (无研发预估人工 → null)</li>
-     *   <li>{@link #overheadUnitCost} — 标准制费单位成本 (当前无规范数据源 → 恒 null)</li>
+     *   <li>{@link #overheadUnitCost} — 标准制费单位成本 (仅 overheadStatus=ALLOCATED 时非 null, 其余诚实 null)</li>
      *   <li>{@link #totalUnitCost} — 同口径标准总成本 = 料 + 人工 (+ 制费). 料或人工任一 null → null</li>
      *   <li>{@link #laborIncluded} — totalUnitCost 是否含人工 (true=同口径可比; false=口径不全, caller 应跳过报警)</li>
      *   <li>{@link #caliberHint} — 口径说明文案 (给财审看懂"标准成本含/不含人工")</li>
@@ -77,8 +107,17 @@ public interface StandardCostService {
         /** 标准人工单位成本 (研发预估 laborPerKg × 单位成品 kg). 无研发预估人工 → null. */
         BigDecimal laborUnitCost;
 
-        /** 标准制费单位成本. 当前无规范"标准制费"数据源 → 恒 null (诚实留空). */
+        /**
+         * 标准制费单位成本 = 该月固定制费合计 ÷ 该月同单位完工成品数量.
+         * 仅 {@link OverheadStatus#ALLOCATED} 时非 null; 无完工/未配置 → null (绝不默认 0).
+         */
         BigDecimal overheadUnitCost;
+
+        /** 制费分摊状态 (为何有值 / 为何 null). 缺工厂或产品标识时为 null. */
+        OverheadStatus overheadStatus;
+
+        /** 制费分摊所用月份, 形如 2026-12 (两参入口 = Asia/Shanghai 当前月). */
+        String overheadMonth;
 
         /**
          * 同口径标准总成本 = 料 + 标准人工 (+ 标准制费, 若有).

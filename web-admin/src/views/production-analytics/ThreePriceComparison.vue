@@ -62,9 +62,13 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="标准BOM成本" width="140" align="right">
+      <el-table-column label="标准BOM成本" width="190" align="right">
         <template #default="{ row }">
           <span class="price-std">{{ money(row.standardCost, row.unit) }}</span>
+          <div
+            v-if="overheadNote(row)"
+            :class="overheadNote(row)?.tone === 'warn' ? 'overhead-warn' : 'as-of'"
+          >{{ overheadNote(row)?.text }}</div>
         </template>
       </el-table-column>
 
@@ -118,6 +122,7 @@ import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
+import { overheadNote } from './threePriceOverhead';
 
 interface ThreePriceRow {
   productTypeId: string;
@@ -126,6 +131,9 @@ interface ThreePriceRow {
   productCategory?: string;
   unit?: string;
   standardCost?: number | null;
+  overheadUnitCost?: number | null;
+  overheadStatus?: string | null;
+  overheadMonth?: string | null;
   salesPrice?: number | null;
   taxIncludedSalesPrice?: number | null;
   actualCost?: number | null;
@@ -226,6 +234,7 @@ onMounted(load);
 .price-sales { color: var(--cs-warning); font-weight: 600; }
 .price-actual { color: var(--cs-success); font-weight: 600; }
 .as-of { font-size: 11px; color: #c0c4cc; }
+.overhead-warn { font-size: 11px; color: var(--cs-warning); }
 
 .variance-ok { color: var(--cs-success); }
 .variance-bad { color: var(--cs-danger); font-weight: 700; }

@@ -1,7 +1,13 @@
 package com.cretas.aims.service.bom.impl;
 
+import com.cretas.aims.entity.ProductType;
+import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.bom.BomRecipe;
+import com.cretas.aims.entity.bom.OverheadCostConfig;
 import com.cretas.aims.entity.rd.QuotationTask;
+import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.bom.OverheadCostConfigRepository;
 import com.cretas.aims.repository.rd.QuotationTaskRepository;
 import com.cretas.aims.service.bom.BomRecipeService;
 import com.cretas.aims.service.bom.StandardCostService;
@@ -12,6 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -45,8 +55,23 @@ public class StandardCostServiceImpl implements StandardCostService {
         static LaborResult skip(String reason) { return new LaborResult(null, reason); }
     }
 
+    /** B520: 月度固定制费的分摊方式与计价单位 (演示与现行配置均为 FIXED + 元/月). */
+    private static final String FIXED_ALLOCATION = "FIXED";
+    private static final String MONTHLY_PRICE_UNIT = "元/月";
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+
+    /** 标准制费解析结果: 只有 ALLOCATED 时 value 非 null. */
+    private record OverheadResult(BigDecimal value, OverheadStatus status, String hint) {
+    }
+
     private final BomRecipeService bomRecipeService;
     private final QuotationTaskRepository quotationTaskRepository;
+    private final OverheadCostConfigRepository overheadCostConfigRepository;
+    private final ProductionBatchRepository productionBatchRepository;
+    private final ProductTypeRepository productTypeRepository;
+
+    /** 两参入口取「当前月」用的时钟 (Asia/Shanghai); 测试可替换. */
+    private Clock clock = Clock.system(BUSINESS_ZONE);
 
     /**
      * 可选注入: 统一单位换算 (R13 / #7 drift sweep, 2026-06-22).
@@ -65,9 +90,20 @@ public class StandardCostServiceImpl implements StandardCostService {
     @Override
     @Transactional(readOnly = true)
     public StandardUnitCost resolveStandardUnitCost(String factoryId, String productTypeId) {
+        // 调用方没有期间入参 → Asia/Shanghai 当前自然月 (所用月份写在返回值 overheadMonth 里)
+        return resolveStandardUnitCost(factoryId, productTypeId, YearMonth.now(clock.withZone(BUSINESS_ZONE)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public StandardUnitCost resolveStandardUnitCost(String factoryId, String productTypeId, YearMonth overheadMonth) {
+        if (overheadMonth == null) {
+            throw new IllegalArgumentException("overheadMonth 不能为空");
+        }
         if (factoryId == null || productTypeId == null) {
             return StandardUnitCost.builder()
                     .laborIncluded(false)
+                    .overheadMonth(overheadMonth.toString())
                     .caliberHint("缺少工厂或产品标识，无法解析标准成本")
                     .build();
         }
@@ -93,8 +129,9 @@ public class StandardCostServiceImpl implements StandardCostService {
         LaborResult laborResult = resolveStandardLaborUnitCost(factoryId, productTypeId, recipe);
         BigDecimal laborUnitCost = laborResult.value();
 
-        // ── 3. 标准制费: 当前无规范数据源 → 诚实 null ──────────────────────────
-        BigDecimal overheadUnitCost = null;
+        // ── 3. 标准制费 (B520): 该月固定制费合计 ÷ 该月同单位完工成品数量; 无完工 → null, 不当 0 ──
+        OverheadResult overhead = resolveStandardOverheadUnitCost(factoryId, productTypeId, recipe, overheadMonth);
+        BigDecimal overheadUnitCost = overhead.value();
 
         // ── 4. 同口径总标准成本 = 料 + 标准人工 (+ 制费). 料或人工任一缺 → null ──
         boolean materialReady = materialUnitCost != null;
@@ -110,7 +147,9 @@ public class StandardCostServiceImpl implements StandardCostService {
             }
             totalUnitCost = sum.setScale(COST_SCALE, RoundingMode.HALF_UP);
             laborIncluded = true;
-            caliberHint = "标准成本含人工 (料 + 研发预估人工)，与含人工的实际成本同口径可比";
+            caliberHint = overheadUnitCost != null
+                    ? "标准成本含人工和制费 (料 + 研发预估人工 + 固定制费分摊)，与含人工的实际成本同口径可比"
+                    : "标准成本含人工 (料 + 研发预估人工)，与含人工的实际成本同口径可比";
         } else {
             // 口径不全 → totalUnitCost 留 null, 不与含人工实际比 (避免假阳性超支报警)
             StringBuilder hint = new StringBuilder("标准成本口径不全，未与实际成本对比: ");
@@ -127,15 +166,109 @@ public class StandardCostServiceImpl implements StandardCostService {
             }
             caliberHint = hint.toString().trim();
         }
+        // 制费说明只写状态和月份, 不写金额 (caliberHint 会原样透传给无价格权限的调用者)
+        if (overhead.hint() != null) {
+            caliberHint = caliberHint + "；" + overhead.hint();
+        }
 
         return StandardUnitCost.builder()
                 .materialUnitCost(materialUnitCost)
                 .laborUnitCost(laborUnitCost)
                 .overheadUnitCost(overheadUnitCost)
+                .overheadStatus(overhead.status())
+                .overheadMonth(overheadMonth.toString())
                 .totalUnitCost(totalUnitCost)
                 .laborIncluded(laborIncluded)
                 .caliberHint(caliberHint)
                 .build();
+    }
+
+    /**
+     * 标准制费单位成本 (B520, Steve 2026-12-11).
+     *
+     * <p>= 该月工厂启用的 FIXED 月度制费配置合计 ÷ 该月工厂完工成品实际产量 (只数与本产品同单位的完工)。
+     * <ul>
+     *   <li>分子: {@code isActive=true} 且未删除、{@code allocationMethod=FIXED}、计价单位为空或「元/月」的配置,
+     *       每条金额 = 单价 × 分摊比例 (与 {@link OverheadCostConfig#calculateCost()} 同式, 现行配置比例均为 1)。
+     *       配置没有生效期, 任何月份都用当前启用的配置。</li>
+     *   <li>非 FIXED (PER_UNIT / PER_BATCH / 费率) 或计价单位不是按月的配置: 没有已拍板的公式, 不计入, 在说明里写明条数。</li>
+     *   <li>分母: {@link ProductionBatchRepository#sumCompletedFinishedGoodsOutputByUnit} 里与产品
+     *       {@link ProductType#getUnit()} 同单位的行之和 (判同规则复用 {@link ProductionBatch#sameUnitCode})。</li>
+     *   <li>分母为空或不为正 → {@link OverheadStatus#NO_COMPLETIONS}, value = null (绝不返回 0)。</li>
+     * </ul>
+     * 查询异常向上抛 (与料/人工一致, 不把故障伪装成「未配置」)。
+     */
+    private OverheadResult resolveStandardOverheadUnitCost(String factoryId, String productTypeId,
+                                                           BomRecipe recipe, YearMonth month) {
+        // 副产品: 共担人工/制费留在主产品与联产品上 (见 resolveStandardLaborUnitCost 的会计政策说明), 不重复分摊
+        if (recipe != null && recipe.getOutputRole() == BomRecipe.OutputRole.BY_PRODUCT) {
+            return new OverheadResult(null, OverheadStatus.NOT_APPLICABLE, null);
+        }
+
+        List<OverheadCostConfig> active = overheadCostConfigRepository
+                .findByFactoryIdAndIsActiveTrueAndDeletedAtIsNullOrderBySortOrderAsc(factoryId);
+        BigDecimal monthlyTotal = BigDecimal.ZERO;
+        int applied = 0;
+        int unapplied = 0;
+        for (OverheadCostConfig config : active) {
+            // 仓储已按工厂过滤; 这里再核一次, 别的工厂/停用/已删的配置即使被错误返回也不进分子
+            if (!factoryId.equals(config.getFactoryId()) || !Boolean.TRUE.equals(config.getIsActive())
+                    || config.getDeletedAt() != null) {
+                continue;
+            }
+            if (!isMonthlyFixed(config) || config.getUnitPrice() == null) {
+                unapplied++;
+                continue;
+            }
+            BigDecimal rate = config.getAllocationRate() == null ? BigDecimal.ONE : config.getAllocationRate();
+            monthlyTotal = monthlyTotal.add(config.getUnitPrice().multiply(rate));
+            applied++;
+        }
+        String unappliedNote = unapplied > 0
+                ? "；另有 " + unapplied + " 项非固定月度制费配置未计入 (暂无分摊公式)"
+                : "";
+        if (applied == 0 || monthlyTotal.compareTo(BigDecimal.ZERO) <= 0) {
+            return new OverheadResult(null, OverheadStatus.NOT_CONFIGURED,
+                    unapplied > 0 ? "未配置固定月度制费，标准成本未含制费" + unappliedNote : null);
+        }
+
+        Optional<ProductType> productType = productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId);
+        String productUnit = productType.map(ProductType::getUnit).orElse(null);
+        if (productUnit == null || productUnit.isBlank()) {
+            return new OverheadResult(null, OverheadStatus.PRODUCT_UNIT_MISSING,
+                    "产品没有计量单位，制费无法分摊，标准成本未含制费" + unappliedNote);
+        }
+
+        BigDecimal completedQuantity = BigDecimal.ZERO;
+        List<Object[]> rows = productionBatchRepository.sumCompletedFinishedGoodsOutputByUnit(
+                factoryId, month.atDay(1).atStartOfDay(), month.plusMonths(1).atDay(1).atStartOfDay());
+        for (Object[] row : rows) {
+            if (row == null || row.length < 2 || row[0] == null || row[1] == null) {
+                continue;
+            }
+            // 只数与产品同单位的完工; 不同单位不可相加, 也不折算
+            if (ProductionBatch.sameUnitCode(productUnit, row[0].toString())) {
+                completedQuantity = completedQuantity.add(new BigDecimal(row[1].toString()));
+            }
+        }
+        if (completedQuantity.compareTo(BigDecimal.ZERO) <= 0) {
+            return new OverheadResult(null, OverheadStatus.NO_COMPLETIONS,
+                    month + " 本月无完工，制费无法分摊，标准成本未含制费" + unappliedNote);
+        }
+
+        BigDecimal unitCost = monthlyTotal.divide(completedQuantity, COST_SCALE, RoundingMode.HALF_UP);
+        return new OverheadResult(unitCost, OverheadStatus.ALLOCATED,
+                "制费按 " + month + " 固定制费合计 ÷ 当月完工成品数量 (" + productUnit.trim() + ") 分摊" + unappliedNote);
+    }
+
+    /** FIXED 且计价单位为空或「元/月」才算月度固定制费; 其它一律不套公式. */
+    private static boolean isMonthlyFixed(OverheadCostConfig config) {
+        if (config.getAllocationMethod() == null
+                || !FIXED_ALLOCATION.equals(config.getAllocationMethod().trim())) {
+            return false;
+        }
+        String priceUnit = config.getPriceUnit();
+        return priceUnit == null || priceUnit.isBlank() || MONTHLY_PRICE_UNIT.equals(priceUnit.trim());
     }
 
     /**

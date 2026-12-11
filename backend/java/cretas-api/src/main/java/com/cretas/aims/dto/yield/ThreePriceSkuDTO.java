@@ -39,8 +39,20 @@ public class ThreePriceSkuDTO {
 
     // ---- 三价 (masked 时 null) ----
 
-    /** 标准BOM成本 = 料(BomRecipe.totalMaterialCost) + 研发预估标准人工, 同口径可比. */
+    /** 标准BOM成本 = 料(BomRecipe.totalMaterialCost) + 研发预估标准人工 (+ 已分摊的标准制费), 同口径可比. */
     private BigDecimal standardCost;
+    /**
+     * 标准制费单位成本 (B520) = overheadMonth 当月固定制费合计 ÷ 当月同单位完工成品数量.
+     * 仅 overheadStatus=ALLOCATED 时非 null 且已计入 standardCost; 无完工/未配置/无权限 → null (不是 0).
+     */
+    private BigDecimal overheadUnitCost;
+    /**
+     * 制费分摊状态: ALLOCATED / NO_COMPLETIONS (本月无完工，制费无法分摊) / NOT_CONFIGURED /
+     * NOT_APPLICABLE / PRODUCT_UNIT_MISSING / HIDDEN_BY_PERMISSION (无价格权限, 真实状态不回).
+     */
+    private String overheadStatus;
+    /** 制费分摊所用月份, 形如 2026-12. 本接口没有期间入参, 恒为 Asia/Shanghai 当前月. */
+    private String overheadMonth;
     /** 销售价 (未税, ProductType.unitPrice). */
     private BigDecimal salesPrice;
     /** 含税销售价 (ProductType.taxIncludedUnitPrice). */

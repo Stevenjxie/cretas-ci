@@ -470,6 +470,28 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
                                                   @Param("startDate") LocalDateTime startDate);
 
     /**
+     * B520 标准制费分母: 某工厂在 [from, until) 内完工的成品批次实际产量, 按批次单位分组。
+     *
+     * <p>口径与成品出厂核算 {@link #findFinishedBatchSummaries} 一致: 状态 COMPLETED、按 {@code endTime}
+     * 落月、排除 CLERK_WIP 中间工件和试制批次、数量取 {@code actualQuantity} (成本分析同分母, 不用良品数)。
+     * 软删除行由实体 {@code @Where(deleted_at IS NULL)} 排除。实际产量为空或不为正的批次不计入。
+     *
+     * <p>不在 SQL 里折算单位: 每个单位一行, 由调用方只取与产品同单位的那些行 (不同单位不可相加)。
+     *
+     * @return 每行 [unit(String), SUM(actualQuantity)(BigDecimal)]; 无完工 → 空列表
+     */
+    @Query("SELECT b.unit, SUM(b.actualQuantity) FROM ProductionBatch b WHERE b.factoryId = :factoryId "
+            + "AND b.status = 'COMPLETED' "
+            + "AND b.endTime >= :from AND b.endTime < :until "
+            + "AND b.actualQuantity > 0 "
+            + "AND (b.batchType IS NULL OR b.batchType <> 'CLERK_WIP') "
+            + "AND (b.isTrial IS NULL OR b.isTrial = false) "
+            + "GROUP BY b.unit")
+    List<Object[]> sumCompletedFinishedGoodsOutputByUnit(@Param("factoryId") String factoryId,
+                                                         @Param("from") LocalDateTime from,
+                                                         @Param("until") LocalDateTime until);
+
+    /**
      * 计算某时间后的总成本
      */
     @Query("SELECT SUM(p.totalCost) FROM ProductionBatch p WHERE p.factoryId = :factoryId " +

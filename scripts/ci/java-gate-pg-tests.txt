@@ -231,3 +231,5 @@ PurchaseRequisitionResubmitConcurrencyPostgresContractTest
 PlanCopyUpdateSalesOrderLockPostgresContractTest
 WarehouseDocumentQueryPostgresContractTest
 WarehouseInventoryLedgerPostgresContractTest
+# B520: standard overhead denominator (factory / month / unit / soft delete) and numerator filters on real PostgreSQL.
+StandardOverheadAllocationPostgresContractTest

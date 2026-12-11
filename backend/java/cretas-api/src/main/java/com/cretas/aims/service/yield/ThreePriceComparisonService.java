@@ -94,6 +94,12 @@ public class ThreePriceComparisonService {
                     .productCategory(pt.getCategory())
                     .unit(pt.getUnit())
                     .standardCost(maskPrice ? null : standardCost)
+                    // B520: 无价格权限 → 制费金额与真实分摊状态一并隐藏 (只回 HIDDEN_BY_PERMISSION)
+                    .overheadUnitCost(maskPrice ? null : std.getOverheadUnitCost())
+                    .overheadStatus(maskPrice
+                            ? StandardCostService.OverheadStatus.HIDDEN_BY_PERMISSION.name()
+                            : (std.getOverheadStatus() == null ? null : std.getOverheadStatus().name()))
+                    .overheadMonth(std.getOverheadMonth())
                     .salesPrice(maskPrice ? null : salesPrice)
                     .taxIncludedSalesPrice(maskPrice ? null : pt.getTaxIncludedUnitPrice())
                     .actualCost(maskPrice ? null : actualCost)
