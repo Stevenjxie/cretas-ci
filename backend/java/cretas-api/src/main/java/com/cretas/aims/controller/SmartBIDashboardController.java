@@ -180,6 +180,9 @@ public class SmartBIDashboardController {
             @Parameter(description = "Period: today/week/month/quarter/year")
             @RequestParam(defaultValue = "month") String period) {
 
+        if (factoryId.isBlank()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "工厂参数不能为空"));
+        }
         log.info("Get executive dashboard: factoryId={}, period={}", factoryId, period);
 
         try {
@@ -372,6 +375,9 @@ public class SmartBIDashboardController {
             @Parameter(description = "End date (yyyy-MM-dd)")
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
 
+        if (factoryId.isBlank()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "工厂参数不能为空"));
+        }
         log.info("Get custom range dashboard: factoryId={}, startDate={}, endDate={}", factoryId, startDate, endDate);
 
         try {
@@ -475,6 +481,9 @@ public class SmartBIDashboardController {
             @Parameter(description = "Period: today/week/month/quarter/year")
             @RequestParam(defaultValue = "month") String period) {
 
+        if (factoryId.isBlank()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(400, "工厂参数不能为空"));
+        }
         log.info("Get unified dashboard: factoryId={}, period={}", factoryId, period);
         long startTime = System.currentTimeMillis();
 
