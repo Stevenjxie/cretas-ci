@@ -459,7 +459,8 @@ async def test_blacklake_cost_comparison_trend_and_total(blacklake_route):
     # A comparison reads from the highest cost down (乙 30 > 甲 20), not in product-code order; a trend reads by date.
     for card, labels in zip(result['followUpQuestions'], [('乙 · B', '甲 · A'), ('2026-11-17', '2026-11-18')]):
         followup = await ask(client, card, contextId=result['contextId'])
-        # B130-R2: the generic path summarises facts; the ordering is asserted on the answer text instead.
+        # B130-R2 (coordinator): with the model available the facts carry the per-product / per-day rows too.
+        assert [row['label'] for row in followup['facts']] == list(labels)
         assert all(label in followup['answer'] for label in labels)
         positions = [followup['answer'].index(label) for label in labels]
         assert positions == sorted(positions)

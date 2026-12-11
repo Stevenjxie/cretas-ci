@@ -202,7 +202,7 @@ _OBJECT_SOURCES = {
     "inbound": {"purchase", "purchase-batch-lineage", "finished-goods-inbound"},
     "outbound": {"finished-goods-shipment", "commerce-joint", "blacklake-material-issue"},
     "sales": {"sales", "customer-source-sales", "commerce-joint", "finished-goods-shipment"},
-    "cost": {"financial", "finance", "blacklake-cost", "external-cost"},
+    "cost": {"financial", "finance", "blacklake-cost", "blacklake-yield", "external-cost"},
     "production": {"production"},
 }
 _OBJECT_FAMILIES = {"cost": ("cost.", "production.fused", "production.inspection_fused"),

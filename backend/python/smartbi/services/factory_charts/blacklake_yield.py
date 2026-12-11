@@ -14,6 +14,8 @@ from smartbi.services import external_production
 
 from .blacklake_ask import localized_text
 
+SOURCE_KEY = "blacklake-yield"
+
 # Why a work order is left out of the yield (keys come from external_production._order_yield).
 _REASONS = {
     "missing_issue": ("没有领料记录", "no material issue records", "nessuna registrazione di prelievo materiali"),
@@ -74,6 +76,35 @@ async def read(http_request, factory_id, start, end, *, configured_source=False)
     if message:  # Same decision as the cost page.
         return Denied(kind)
     return external_production.external_cost_payload(data)
+
+
+def dataset_for(payload, collected, day):
+    """One-row dataset from the SAME payload ``answer()`` reads (``summary.yieldRate``); None when no order is comparable."""
+    import pandas as pd
+    from .engine import Dataset
+
+    summary = payload["summary"]
+    if not summary["yieldComparableOrders"] or summary["yieldRate"] is None:
+        return None
+    stamp = f" · 快照采集 {collected.isoformat(timespec='minutes')}" if collected else ""
+    # The yield is one whole-period figure; 日期 only keeps it inside the period window the caller asked for.
+    frame = pd.DataFrame([{"日期": day.isoformat(), "出成率": float(summary["yieldRate"]), "可比工单": summary["yieldComparableOrders"],
+                           "工单总数": summary["workOrderCount"]}])
+    return Dataset(frame, f"{SOURCE_KEY} · 黑湖全厂工单出成率{stamp}")
+
+
+def build(dataset):
+    """Planner candidate: one factory-wide yield point, language-neutral description, no second formula."""
+    from .blacklake_cost import point_candidate
+    from .metrics import Series
+
+    row = dataset.frame.iloc[0]
+    series = Series("work-order.yield", "黑湖全厂工单出成率", "生产", "%", [("全厂出成率", float(row["出成率"]))],
+                    dataset.source, "nonadditive")
+    candidate = point_candidate(
+        series, "bar_horizontal", "全厂出成率（产出重量÷领料重量），问出成率、产出率、yield rate 时选择此项，单一汇总值",
+        [f"按 {int(row['可比工单'])} 张可比工单计算（共 {int(row['工单总数'])} 张工单）；缺领料或单位无法换算的工单未计入"])
+    return [candidate], []
 
 
 def collected_at(payload):

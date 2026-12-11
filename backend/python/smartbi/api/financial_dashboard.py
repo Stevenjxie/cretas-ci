@@ -1566,7 +1566,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       limitations=[f'联合分析必须由 {", ".join(sorted(required_families))} 真实候选共同支撑'],
                                       context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=factory_analysis_prompts(locale, 'joint'))
-    facts = conversation.facts_for(selected, summarize=True)
+    # Blacklake work-order cost comparisons/trends keep their per-product / per-day rows (as the keyword fallback
+    # does), not only the total row; a multi-chart overview and every other candidate keep the summary facts.
+    facts = [fact for item in selected for fact in conversation.facts_for(
+        [item], summarize=not (len(selected) == 1 and item.get('pointSummary') and str(item.get('source', '')).startswith('blacklake-cost')))]
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):

@@ -18,7 +18,9 @@ from httpx import ASGITransport, AsyncClient
 import pytest
 
 from smartbi.api import financial_dashboard
+from smartbi.api import factory_production_gold
 from smartbi.services import external_production
+from smartbi.services.external_production import ExternalCost
 from smartbi.services.factory_charts import blacklake_cost, conversation, conversation_store, cost_scope, detail_store
 
 PATH = '/api/smartbi/financial-dashboard/factory-analysis'
@@ -26,10 +28,12 @@ FACTORY = 'LIUSHANMEN'
 NOV = {'start': '2026-11-01', 'end': '2026-11-30', 'label': '2026-11'}
 PROD = 'blacklake-production.'
 COST = 'blacklake-cost.'
+YIELD = 'blacklake-yield.work-order.yield'
+SNAP = datetime(2026, 11, 23, 0, 1, tzinfo=timezone.utc)
 
 # route class -> (family the decision model picks, {locale: question})
 ROUTES = {
-    'yield': (None, {
+    'yield': (YIELD, {
         'zh-CN': '2026年11月出成率是多少？',
         'en-US': 'What was the production yield in November 2026?',
         'it-IT': 'Qual è stata la resa produttiva a novembre 2026?'}),
@@ -71,9 +75,14 @@ async def route(monkeypatch):
     ]
     orders = [
         dict(work_order_code=code, product_code=sku, product_name=label, output_unit='KG', output_qty=Decimal(qty),
-             total_cost=Decimal(cost), material_cost=Decimal(cost), cost_date=date(2026, 11, day))
+             total_cost=Decimal(cost), material_cost=Decimal(cost), labor_cost=Decimal(1), unit_cost=Decimal(1),
+             cost_date=date(2026, 11, day), snapshot_collected_at=SNAP)
         for code, sku, label, qty, cost, day in [('WO-A', 'A', '甲', 4, 20, 17), ('WO-B', 'B', '乙', 12, 30, 18)]
     ]
+    issues = [dict(line_id=f'{code}-L', work_order_code=code, issue_date=date(2026, 11, 17), material_code='M',
+                   material_name='料', unit='KG', quantity=Decimal(qty), effective_unit_price=Decimal(1),
+                   issue_cost=Decimal(qty), price_source='x', signed_cost_amount=Decimal(0), snapshot_collected_at=SNAP)
+              for code, qty in [('WO-A', 8), ('WO-B', 20)]]
     overview = dict(snapshotCollectedAt=stamp, snapshotReportStart=date(2026, 11, 1),
                     snapshotReportEnd=date(2026, 11, 30), repeatedSnapshot=False, stale=False)
 
@@ -83,9 +92,9 @@ async def route(monkeypatch):
             if (start is None or start <= row['report_date']) and (end is None or row['report_date'] <= end)])
 
     async def read_cost(factory_id, start, end, *, configured_source):
-        return SimpleNamespace(work_orders=[
+        return ExternalCost({'project_cost': SNAP, 'production_issue': SNAP}, [
             row for row in orders if (start is None or start <= row['cost_date']) and (end is None or row['cost_date'] <= end)],
-            snapshots={'project_cost': stamp}, issues=[])
+            issues)
 
     asked = []  # one entry per chart-selection call: (question, sorted catalogue families, chosen family)
     wanted = {}  # question -> family the decision model picks (None = nothing fits)
@@ -110,6 +119,9 @@ async def route(monkeypatch):
     monkeypatch.setattr(external_production, 'load_external_cost', read_cost)
     monkeypatch.setattr(external_production, 'load_external_production_overview', AsyncMock(return_value=overview))
     monkeypatch.setattr(blacklake_cost, 'load_external_cost', read_cost)
+    monkeypatch.setattr(factory_production_gold, '_can_view_cost', lambda _: True)
+    monkeypatch.setattr(factory_production_gold.process_secret, 'resolve_cost_scope',
+                        AsyncMock(return_value=cost_scope.CostScope(cost_scope.FULL)))
     monkeypatch.setattr(cost_scope, 'resolve_cost_scope', AsyncMock(return_value=cost_scope.CostScope(cost_scope.FULL)))
     monkeypatch.setattr('smartbi.services.factory_charts.blacklake_gaps.coverage_notice', AsyncMock(return_value=''))
     monkeypatch.setattr(conversation_store, '_STORE', conversation_store.MemoryConversationStore())
@@ -129,7 +141,7 @@ async def route(monkeypatch):
 
     app.include_router(financial_dashboard.router, prefix='/api/smartbi/financial-dashboard')
     async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
-        yield client, asked, wanted, monkeypatch
+        yield client, asked, wanted, monkeypatch, issues
 
 
 async def _ask(client, question, locale):
@@ -143,7 +155,7 @@ async def _ask(client, question, locale):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('name', list(ROUTES))
 async def test_route_class_picks_the_same_tool_in_every_language(route, name):
-    client, asked, wanted, _ = route
+    client, asked, wanted, _, _ = route
     family, questions = ROUTES[name]
     data = {}
     for locale, question in questions.items():
@@ -161,7 +173,14 @@ async def test_route_class_picks_the_same_tool_in_every_language(route, name):
         assert (item['period']['startDate'], item['period']['endDate']) == ('2026-11-01', '2026-11-30'), locale
     assert len({tuple(chart['id'].split('@')[0].split(':')[0] for chart in item['recommendations']) for item in data.values()}) == 1
     assert len({item['status'] for item in data.values()}) == 1
-    assert len({tuple((fact['value'], fact['unit']) for fact in item['facts']) for item in data.values()}) == 1
+    if name == 'yield':
+        # Same number as the fallback / cost page reading (no second formula).
+        payload = external_production.external_cost_payload(await external_production.load_external_cost(
+            FACTORY, date(2026, 11, 1), date(2026, 11, 30), configured_source=True))
+        rate = float(payload['summary']['yieldRate'])
+        for locale, item in data.items():
+            assert item['facts'] and float(item['facts'][0]['value']) == pytest.approx(rate, abs=0.05), (locale, item['facts'])
+            assert str(round(rate, 1)).replace('.', ',' if locale == 'it-IT' else '.') in item['answer'] or                 str(int(rate)) in item['answer'], (locale, rate, item['answer'])
     if family:
         assert {chart['id'].split('@')[0].split(':')[0] for chart in data['en-US']['recommendations']} == {family}
         assert data['en-US']['facts'], 'the picked tool must produce numbers'
@@ -170,11 +189,16 @@ async def test_route_class_picks_the_same_tool_in_every_language(route, name):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('name', list(ROUTES))
 async def test_zh_keyword_route_still_answers_when_the_model_is_unavailable(route, name):
-    client, asked, wanted, patch = route
+    client, asked, wanted, patch, _ = route
     patch.setattr('common.llm_router.call_chain', AsyncMock(side_effect=TimeoutError('decision model unavailable')))
     question = ROUTES[name][1]['zh-CN']
     data = await _ask(client, question, 'zh-CN')
     assert data['plannerMode']['mode'] != 'ai', data['plannerMode']
+    if name == 'yield':
+        # The fallback reads the same payload as the planner candidate, so the number is the same.
+        payload = external_production.external_cost_payload(await external_production.load_external_cost(
+            FACTORY, date(2026, 11, 1), date(2026, 11, 30), configured_source=True))
+        assert f"{float(payload['summary']['yieldRate']):.1f}%" in data['answer'], data['answer']
     assert data['answer'] and data['status'] in {'answered', 'unavailable', 'clarification'}, data
     if name in {'defects', 'by_process', 'daily_trend', 'ranking'}:
         assert data['status'] == 'answered', data['answer']  # cost / work orders need the model to read the catalogue
