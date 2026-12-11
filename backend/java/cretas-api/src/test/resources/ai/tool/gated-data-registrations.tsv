@@ -11,7 +11,7 @@ wage_policy_query	SURFACE	WagePolicyController#listPolicies — 组织者裁定 
 # SURFACE = the listed read handlers define the explicit HTTP gate comparison. The derived checks also run.
 # NODE_HANDLER = an ungated WRITE tool authorized inside the tool by the approval engine's current-node-handler decision (APPROVAL-INTENT-PERM-1203). Reason starts with TEST:<test class>#<method> (must exist), names each check, and the tool's own bytecode must call them (GatedDataToolAiPathPermissionTest#nodeHandlerProblem).
 # Existing exact disagreements awaiting review are listed in gated-data-surface-exceptions.tsv.
-lineage_query	SURFACE	TraceabilityController#getFullTrace — 组织者复审 2026-10-29: 批次血缘在 App 里经溯源全链/召回影响面接口给到所有工厂用户 (不经 canvas 指标血缘)
+lineage_query	SURFACE	TraceabilityController#getFullTrace,TraceabilityController#getEvidencePack — 组织者复审 2026-10-29 确认沿用批次溯源准入。完整溯源和验厂证据包均按本厂成品批号解析。
 haccp_status_query	SURFACE	CcpMonitoringController#stepCheckpoints,CcpMonitoringController#listForBatch — 组织者复审 2026-10-29: CCP 检查点与记录在 App 里按生产/质检读权限给到 (canvas 食安页仅管理员)
 haccp_checkpoint_review	SURFACE	CcpMonitoringController#stepCheckpoints,CcpMonitoringController#listForBatch — 组织者复审 2026-10-29: 同 haccp_status_query, 按生产/质检读权限
 indicator_alert	RULED	ROLES:factory_super_admin,permission_admin SEC-SURFACE-1129 裁定收回 AI 指标查询的 operator 准入；Canvas 现存读面仍为三个角色。

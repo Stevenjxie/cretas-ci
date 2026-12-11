@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.material.MaterialBatchDTO;
 import com.cretas.aims.entity.MaterialBatch;
@@ -57,6 +58,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/inventory")
+@RequirePermission({"inventory:read"})
 @RequiredArgsConstructor
 @Tag(name = "分仓库存查询", description = "按 factoryId × warehouseId 查询库存 (PR #309 B2)")
 public class WarehouseInventoryController {
