@@ -115,6 +115,7 @@ async def test_prompt_tells_the_model_about_unsupported_parts_and_writes(busines
     await ask('各产品的生产量占总生产量的比例', source='business', year=2026, periodType='all')
     system = seen[0]['system']
     assert 'unsupportedPart' in system and '"unsupported":"write"' in system and '毛利' in system
+    assert '本页只读' in system and '不得假装已执行写操作' in system
 
 
 async def test_ordinary_question_has_no_note(business_rows, monkeypatch):
