@@ -25,6 +25,18 @@ export function formatNumber(value: number | null | undefined, decimals = 2): st
   return trimmed ? `${sign}${formatted}.${trimmed}` : `${sign}${formatted}`
 }
 
+export function formatLocalizedNumber(
+  value: number | null | undefined, decimals: number, locale: string,
+): string {
+  if (locale.startsWith('zh') || value == null || !Number.isFinite(value)) return formatNumber(value, decimals)
+  const options = { notation: 'compact', maximumFractionDigits: decimals } as const
+  const parts = new Intl.NumberFormat(locale, options).formatToParts(value)
+  if (Math.abs(value) >= 1000 && !parts.some(part => part.type === 'compact')) {
+    return new Intl.NumberFormat(locale, { ...options, compactDisplay: 'long' }).format(value)
+  }
+  return parts.map(part => part.value).join('')
+}
+
 /** Strip trailing zeros from a fixed-decimal string: "1.90" → "1.9", "8170.0" → "8170" */
 function trimTrailingZeros(s: string): string {
   if (!s.includes('.')) return s

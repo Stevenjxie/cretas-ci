@@ -4,7 +4,7 @@
       <div class="tpl-header">
         <span
           class="tpl-title"
-          :title="uploadLabel ? `数据来源: ${uploadLabel} (${formattedDate})` : undefined"
+          :title="uploadLabel ? t('smartbi.template.card.source', { file: uploadLabel, date: formattedDate }) : undefined"
         >{{ title }}</span>
       </div>
     </template>
@@ -39,22 +39,22 @@
           class="tpl-insight-toggle"
           type="button"
           @click="insightExpanded = !insightExpanded"
-        >{{ insightExpanded ? '收起' : '展开' }}</button>
+        >{{ insightExpanded ? t('smartbi.template.card.collapse') : t('smartbi.template.card.expand') }}</button>
       </div>
     </template>
 
     <!-- Empty: code was in some upload but not this one -->
     <div v-else-if="status === 'missing'" class="tpl-empty">
  <div class="tpl-empty-icon"></div>
-      <div class="tpl-empty-title">该数据集不包含 [{{ title }}] 所需字段</div>
-      <div class="tpl-empty-hint">上传含 {{ requiredFields }} 的文件后将自动生成</div>
+      <div class="tpl-empty-title">{{ t('smartbi.template.card.missing', { title }) }}</div>
+      <div class="tpl-empty-hint">{{ t('smartbi.template.card.missingHint', { fields: requiredFields }) }}</div>
     </div>
 
     <!-- Empty: code never materialized for this factory -->
     <div v-else-if="status === 'never'" class="tpl-empty">
  <div class="tpl-empty-icon"></div>
-      <div class="tpl-empty-title">尚未为该工厂生成过 [{{ title }}]</div>
-      <div class="tpl-empty-hint">上传含 {{ requiredFields }} 的数据文件</div>
+      <div class="tpl-empty-title">{{ t('smartbi.template.card.never', { title }) }}</div>
+      <div class="tpl-empty-hint">{{ t('smartbi.template.card.neverHint', { fields: requiredFields }) }}</div>
       <!-- UX P2-10: 空工厂 onboarding — CTA 直接跳上传 -->
       <el-button
         class="tpl-empty-cta"
@@ -62,24 +62,26 @@
         size="small"
         plain
         @click="$emit('go-upload', code)"
-      >去上传数据</el-button>
+      >{{ t('smartbi.template.card.upload') }}</el-button>
     </div>
 
     <!-- Footer: 数据来源 + 生成时间 (P2-17: 从标题挪到这里,不挤占卡片标题行) -->
     <div v-if="uploadLabel && status === 'loaded'" class="tpl-footer">
- <span :title="`文件: ${uploadLabel}`"> {{ formattedDate }}</span>
+ <span :title="t('smartbi.template.card.file', { file: uploadLabel })"> {{ formattedDate }}</span>
     </div>
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, nextTick } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue';
 import * as echarts from 'echarts';
 import type { ECharts } from 'echarts';
 import type { AnalysisResultItem } from '@/api/smartbi/analysisResults';
 import { visibleKpiEntries, localizeKpiKey } from './templateKpis';
 import { usePermissionStore } from '@/store/modules/permission';
 import { i18n } from '@/i18n';
+import { useT } from '@/i18n-pilot/useT';
+import { formatLocalizedNumber } from '@/utils/format-number';
 import {
   getTemplateTitle,
   getRequiredFields,
@@ -99,6 +101,8 @@ defineEmits<{
   (e: 'go-upload', code: string): void;
 }>();
 
+const { t, zh } = useT();
+const locale = i18n.global.locale;
 const permissionStore = usePermissionStore();
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 
@@ -113,7 +117,7 @@ const formattedDate = computed(() => {
   const d = props.item?.uploadCreatedAt;
   if (!d) return '';
   try {
-    return new Date(d).toLocaleDateString('zh-CN');
+    return new Date(d).toLocaleDateString(locale.value);
   } catch {
     return d.slice(0, 10);
   }
@@ -128,8 +132,9 @@ const formattedDate = computed(() => {
  * Integers <10000 stay as integers (no trailing .00).
  * Percentages (0..100 range-hinted) use plain formatting so "16.79%" stays
  * readable (caller passes the % sign separately if needed). */
-function formatNumberCN(n: number): string {
+function formatTemplateNumber(n: number): string {
   if (!isFinite(n)) return String(n);
+  if (!locale.value.startsWith('zh')) return formatLocalizedNumber(n, 2, locale.value);
   const abs = Math.abs(n);
   if (abs >= 1e8) {
     return (n / 1e8).toLocaleString('zh-CN', {
@@ -154,7 +159,7 @@ const CURRENCY_KEY_RE = /(?:^|[A-Z_])(?:revenue|amount|cost|price|avgorder|avgbi
 function formatKpiValue(value: unknown, key: string, unit: string): { text: string; isLong: boolean } {
   if (value === null || value === undefined) return { text: '—', isLong: false };
   if (typeof value === 'boolean') {
-    return { text: value ? '是' : '否', isLong: false };
+    return { text: t(value ? 'smartbi.template.card.yes' : 'smartbi.template.card.no'), isLong: false };
   }
   if (typeof value === 'number') {
     const isPercent = key ? /Pct|Share|Rate|占比/i.test(key) : false;
@@ -162,14 +167,14 @@ function formatKpiValue(value: unknown, key: string, unit: string): { text: stri
     // 模板自带 unit 且不是「元」(如产量 kg) 时, peakValue / totalRevenue 不是钱, 不加 ¥
     let text: string;
     if (isPercent) {
-      text = value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      text = value.toLocaleString(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     } else if (isCount) {
-      text = value.toLocaleString('zh-CN');
+      text = value.toLocaleString(locale.value);
     } else {
-      text = formatNumberCN(value);
+      text = formatTemplateNumber(value);
     }
     // Prepend ¥ for known currency keys (after 万/亿 unit is already appended
-    // by formatNumberCN). Skip if value already includes a currency-looking prefix.
+    // by formatTemplateNumber). Skip if value already includes a currency-looking prefix.
     if (unit === '元') text = '¥' + text;
     else if (unit) text += unit === '%' ? '%' : ` ${unit}`;
     return { text, isLong: false };
@@ -179,7 +184,7 @@ function formatKpiValue(value: unknown, key: string, unit: string): { text: stri
 }
 
 const measureData = computed(() => {
-  const result = props.item?.analysisResult as { data?: { measure?: string; measureColumn?: string; fullTotal?: number } } | null;
+  const result = props.item?.analysisResult as { data?: { measure?: string; measureColumn?: string; fullTotal?: number; freq?: string; primaryDim?: string; topRows?: unknown[] } } | null;
   return result?.data;
 });
 const measureUnit = computed(() => {
@@ -238,7 +243,7 @@ const kpis = computed(() => {
 /** Format number for chart axis with 万/亿 units. */
 function fmtNum(v: unknown): string {
   if (typeof v !== 'number' || !isFinite(v)) return String(v ?? '');
-  return formatNumberCN(v);
+  return formatTemplateNumber(v);
 }
 
 /** Chinese count-category hints in axis/series name. When bar/line
@@ -256,13 +261,13 @@ function fmtChartLabel(params: any): string {
     typeof params?.seriesName === 'string' ? params.seriesName : '',
   ].join(' ');
   if (COUNT_CTX_RE.test(ctx)) {
-    return v.toLocaleString('zh-CN', {
+    return v.toLocaleString(locale.value, {
       minimumFractionDigits: Number.isInteger(v) ? 0 : 2,
       maximumFractionDigits: 2,
     });
   }
   // Default (including explicit currency context): 万/亿 format.
-  return formatNumberCN(v);
+  return formatTemplateNumber(v);
 }
 
 /** Truncate long labels for axis / legend / pie slices.
@@ -279,6 +284,7 @@ function truncateLabel(s: unknown, max = 10): string {
 function enhanceChartOption(option: unknown): unknown {
   if (!option || typeof option !== 'object') return option;
   const opt = JSON.parse(JSON.stringify(option)) as Record<string, any>; // deep clone
+  if (locale.value !== 'zh-CN') localizeChartText(opt);
 
   // yAxis formatter (handle single object or array)
   const yAxes = Array.isArray(opt.yAxis) ? opt.yAxis : opt.yAxis ? [opt.yAxis] : [];
@@ -368,6 +374,47 @@ function enhanceChartOption(option: unknown): unknown {
   }
 
   return opt;
+}
+
+// Stored chart options include materialization-time labels. Rebuild the
+// generated text from template metadata, leaving category values intact.
+function localizeChartText(option: Record<string, any>) {
+  const data = measureData.value;
+  const series = option.series?.[0];
+  const rawMeasure = data?.measure || data?.measureColumn || option.yAxis?.name || series?.name;
+  if (typeof rawMeasure !== 'string' || !option.title) return;
+
+  const measure = rawMeasure === zh('smartbi.template.chart.output')
+    ? t('smartbi.template.chart.output') : rawMeasure;
+  const rawDimension = data?.primaryDim;
+  const dimension = rawDimension === zh('smartbi.template.chart.shift')
+    ? t('smartbi.template.chart.shift') : rawDimension;
+  const { code } = props;
+  if (code === 'monthly_trend') {
+    const frequency = data?.freq ?? ['D', 'W', 'M'].find(key =>
+      option.title.text?.endsWith('(' + zh('smartbi.template.chart.frequency.' + key) + ')'));
+    const interval = frequency && ['D', 'W', 'M'].includes(frequency)
+      ? t('smartbi.template.chart.frequency.' + frequency) : frequency;
+    option.title.text = interval
+      ? t('smartbi.template.chart.trend', { measure, interval })
+      : t('smartbi.template.chart.trendWithoutFrequency', { measure });
+    for (const point of series?.markPoint?.data ?? []) {
+      for (const key of ['peak', 'trough']) {
+        const labelKey = 'smartbi.template.chart.' + key;
+        if (point.name === zh(labelKey)) point.name = t(labelKey);
+      }
+    }
+  } else if (code === 'top_n_by_dim' && dimension) {
+    const count = series?.data?.length ?? data?.topRows?.length;
+    option.title.text = t('smartbi.template.chart.ranking', { count, dimension, measure });
+  } else if (code === 'category_distribution' && dimension) {
+    option.title.text = t('smartbi.template.chart.share', { dimension, measure });
+  } else {
+    return;
+  }
+
+  if (option.yAxis?.name === rawMeasure) option.yAxis.name = measure;
+  if (series?.name === rawMeasure) series.name = measure;
 }
 
 const chartOption = computed(() => {
@@ -462,7 +509,7 @@ const insightText = computed(() => {
     const fmt = (value: unknown, key: string) => formatKpiValue(value, key, kpiUnit(key)).text;
     if (props.code === 'monthly_trend' && typeof values.peakValue === 'number' && typeof values.troughValue === 'number'
       && typeof values.peakPeriod === 'string' && typeof values.troughPeriod === 'string') {
-      return i18n.global.t('common.templateCard.peakAndTrough', {
+      return t('common.templateCard.peakAndTrough', {
         peakPeriod: values.peakPeriod, peakValue: fmt(values.peakValue, 'peakValue'),
         troughPeriod: values.troughPeriod, troughValue: fmt(values.troughValue, 'troughValue'),
       });
@@ -471,10 +518,10 @@ const insightText = computed(() => {
       const total = measureData.value?.fullTotal;
       const rank = { label: values.topLabel, value: fmt(values.topValue, 'topValue') };
       return typeof values.topSharePct === 'number' && typeof total === 'number'
-        ? i18n.global.t('common.templateCard.topRankWithShare', {
-            ...rank, total: fmt(total, 'topValue'), share: values.topSharePct.toFixed(2),
+        ? t('common.templateCard.topRankWithShare', {
+            ...rank, total: fmt(total, 'topValue'), share: values.topSharePct.toLocaleString(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
           })
-        : i18n.global.t('common.templateCard.topRank', rank);
+        : t('common.templateCard.topRank', rank);
     }
     return '';
   }
@@ -483,7 +530,7 @@ const insightText = computed(() => {
   return insights
     .map((i) => (typeof i === 'string' ? i : (i as { text?: string }).text || ''))
     .filter(Boolean)
-    .map(humanizeInsight)
+    .map(text => locale.value.startsWith('zh') ? humanizeInsight(text) : text)
     .join('\n');
 });
 
@@ -504,12 +551,14 @@ function renderChart() {
   chartInstance.setOption(chartOption.value as echarts.EChartsOption, true);
 }
 
+onBeforeUnmount(() => chartInstance?.dispose());
+
 onMounted(() => {
   nextTick(renderChart);
 });
 
 watch(
-  () => [props.status, props.item],
+  () => [props.status, chartOption.value],
   () => nextTick(renderChart),
   { deep: true },
 );
