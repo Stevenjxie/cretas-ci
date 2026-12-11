@@ -94,6 +94,48 @@
     "emptySlot": "Posti vacanti"
   },
   "planList": {
+    "listUi": {
+      "plan": "Piano",
+      "create": "Nuovo",
+      "shown": "Visualizzati: {{total}}",
+      "total": "Totale: {{total}}",
+      "customer": "Cliente: {{name}}",
+      "createdBy": "Creato da: {{name}}",
+      "draftCleanup": "Le bozze vengono eliminate dopo 24 ore",
+      "batchCount": "Lotti: {{total}}",
+      "fromExcel": "Importato da Excel",
+      "fromAI": "Creato con AI",
+      "retryMore": "Impossibile caricare altri piani: {{error}}. Tocca per riprovare.",
+      "loadMore": "Carica altri piani ({{size}} alla volta)",
+      "empty": "Nessun piano",
+      "createFirst": "Crea il primo piano",
+      "coverageOpen": "Caricati {{loaded}} piani finora. Il riepilogo include solo i piani caricati.",
+      "coverage": "Caricati {{loaded}} piani su {{total}}. Il riepilogo include solo i piani caricati.",
+      "loading": "Caricamento…",
+      "loadRemaining": "Carica i piani rimanenti",
+      "loadRemainingCount": "Carica i piani rimanenti ({{remaining}})",
+      "detailTitle": "Piano di produzione {{number}}",
+      "status": {
+        "all": "Tutti",
+        "planned": "Da avviare",
+        "inProgress": "In corso",
+        "completed": "Completati",
+        "cancelled": "Annullati",
+        "draft": "Bozza",
+        "confirmed": "Confermato",
+        "unknown": "Sconosciuto"
+      },
+      "tools": {
+        "title": "Strumenti di pianificazione",
+        "timeline": "Cronologia della pianificazione",
+        "timelineDescription": "Vedi quali piani si sovrappongono nella stessa giornata",
+        "urgentDescription": "Vedi quali piani cambierebbero con un ordine urgente",
+        "merge": "Unisci lotti simili",
+        "mergeDescription": "Riunisci in un lotto i piani per lo stesso prodotto",
+        "resources": "Linee e attrezzature",
+        "resourcesDescription": "Vedi quali linee sono libere e quali macchine sono ferme"
+      }
+    },
     "title": "Piani di produzione",
     "create": "+ Creare piano",
     "filters": {

@@ -4,9 +4,15 @@
  * 是按页 (每页 100) 读的, 不是一次拉全量。
  */
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import PlanListScreen from '../../../screens/dispatcher/plan/PlanListScreen';
 import { productionPlanApiClient } from '../../../services/api/productionPlanApiClient';
+import zh from '../../../i18n/locales/zh-CN/dispatcher.json';
+import en from '../../../i18n/locales/en-US/dispatcher.json';
+import italian from '../../../i18n/locales/it-IT/dispatcher.json';
 
 jest.mock('@react-navigation/native', () => {
   const ReactActual = jest.requireActual('react');
@@ -35,6 +41,17 @@ jest.mock('../../../components/list', () => ({
 }));
 
 const mockedGet = productionPlanApiClient.getProductionPlans as jest.Mock;
+async function renderPlanList(language = 'zh-CN') {
+  const i18n = createInstance();
+  await i18n.init({
+    lng: language,
+    fallbackLng: false,
+    defaultNS: 'dispatcher',
+    resources: { 'zh-CN': { dispatcher: zh }, 'en-US': { dispatcher: en }, 'it-IT': { dispatcher: italian } },
+  });
+  render(<I18nextProvider i18n={i18n}><PlanListScreen /></I18nextProvider>);
+  await act(() => Promise.resolve());
+}
 /** 按子串比 (toHaveTextContent 传字符串是整段相等)。 */
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const TOTAL = 150;
@@ -59,7 +76,7 @@ beforeEach(() => {
 });
 
 it('第 1 页之后还有: 写明「已加载 100 / 共 150 条」, 汇总只算已加载的', async () => {
-  render(<PlanListScreen />);
+  await renderPlanList();
   expect(await screen.findByTestId('plan-list-coverage')).toHaveTextContent(new RegExp(esc('已加载 100 / 共 150 条计划，汇总只算已加载的')));
   expect(screen.getByTestId('footer-stats')).toHaveTextContent(new RegExp(esc('共100条')));
   expect(screen.getByTestId('plan-list-count')).toHaveTextContent(new RegExp(esc('已显示 100 条')));
@@ -68,7 +85,7 @@ it('第 1 页之后还有: 写明「已加载 100 / 共 150 条」, 汇总只算
 });
 
 it('加载剩余: 按页读第 2 页, 第 101 条计入汇总, 提示消失', async () => {
-  render(<PlanListScreen />);
+  await renderPlanList();
   fireEvent.press(await screen.findByTestId('plan-list-load-all'));
   await waitFor(() => expect(screen.getByTestId('footer-stats')).toHaveTextContent(new RegExp(esc('共150条'))));
   expect(screen.queryByTestId('plan-list-coverage')).toBeNull();
@@ -77,7 +94,7 @@ it('加载剩余: 按页读第 2 页, 第 101 条计入汇总, 提示消失', as
 });
 
 it('全部加载后搜第 101 条: 它出现在列表里, 汇总只算它', async () => {
-  render(<PlanListScreen />);
+  await renderPlanList();
   fireEvent.press(await screen.findByTestId('plan-list-load-all'));
   await waitFor(() => expect(screen.getByTestId('footer-stats')).toHaveTextContent(new RegExp(esc('共150条'))));
   fireEvent.changeText(screen.getByPlaceholderText(/搜索/), 'QA-PLAN-101');
@@ -87,8 +104,36 @@ it('全部加载后搜第 101 条: 它出现在列表里, 汇总只算它', asyn
 
 it('不足一页: 不提示、不翻页', async () => {
   mockedGet.mockResolvedValue({ success: true, data: { content: ALL.slice(0, 5), totalElements: 5 } });
-  render(<PlanListScreen />);
+  await renderPlanList();
   await waitFor(() => expect(screen.getByTestId('footer-stats')).toHaveTextContent(new RegExp(esc('共5条'))));
   expect(screen.queryByTestId('plan-list-coverage')).toBeNull();
   expect(screen.queryByTestId('plan-list-load-more')).toBeNull();
+});
+
+it('shows all five Italian filters with wrapping and keeps selection through an urgent-order handoff', async () => {
+  mockedGet.mockResolvedValue({ success: true, data: { content: ALL.slice(0, 5), totalElements: 5 } });
+  await renderPlanList('it-IT');
+  expect(screen.getByText('Piani di produzione')).toBeTruthy();
+  const filters = [
+    ['all', 'Tutti'],
+    ['PLANNED', 'Da avviare'],
+    ['IN_PROGRESS', 'In corso'],
+    ['COMPLETED', 'Completati'],
+    ['CANCELLED', 'Annullati'],
+  ] as const;
+  const filterRow = screen.getByTestId('plan-filter-row');
+  expect(StyleSheet.flatten(filterRow.props.style)).toMatchObject({ flexWrap: 'wrap', gap: 8 });
+  for (const [key, label] of filters) {
+    const filter = screen.getByTestId(`plan-filter-${key}`);
+    expect(filter).toHaveTextContent(label);
+    expect(StyleSheet.flatten(filter.props.style)).toMatchObject({ minHeight: 44, minWidth: 44 });
+    fireEvent.press(filter);
+    expect(screen.getByTestId(`plan-filter-${key}`).props.accessibilityState.selected).toBe(true);
+  }
+  await waitFor(() => expect(screen.getByTestId('plan-list-count')).toHaveTextContent('Totale: 0'));
+  fireEvent.press(screen.getByTestId('plan-tools-entry'));
+  expect(screen.getByText('Inserimento ordine urgente')).toBeTruthy();
+  fireEvent.press(screen.getByTestId('plan-tool-UrgentInsert'));
+  expect(screen.getByTestId('plan-filter-CANCELLED').props.accessibilityState.selected).toBe(true);
+  expect(mockedGet).toHaveBeenCalledTimes(1);
 });

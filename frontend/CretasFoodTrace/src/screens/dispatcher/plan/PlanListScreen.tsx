@@ -17,6 +17,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Searchbar } from 'react-native-paper';
 import { useNavigation, useFocusEffect, CommonActions } from '@react-navigation/native';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { DISPATCHER_THEME } from '../../../types/dispatcher';
 import { productionPlanApiClient } from '../../../services/api/productionPlanApiClient';
 import { RowActionBottomSheet, StickyFooterSummary } from '../../../components/list';
@@ -41,26 +43,26 @@ const PLAN_TOOLS = [
   {
     route: 'PlanGantt',
     icon: 'chart-timeline',
-    label: '排程时间轴',
-    desc: '看哪几个计划挤在同一天、谁跟谁撞了',
+    label: 'planList.listUi.tools.timeline',
+    desc: 'planList.listUi.tools.timelineDescription',
   },
   {
     route: 'UrgentInsert',
     icon: 'flash',
-    label: '紧急插单',
-    desc: '临时插一单，先看它会挤掉谁',
+    label: 'urgentInsertUi.title',
+    desc: 'planList.listUi.tools.urgentDescription',
   },
   {
     route: 'MixedBatch',
     icon: 'call-merge',
-    label: '合并同类批次',
-    desc: '同一产品的几个计划并成一批做',
+    label: 'planList.listUi.tools.merge',
+    desc: 'planList.listUi.tools.mergeDescription',
   },
   {
     route: 'ResourceOverview',
     icon: 'factory',
-    label: '产线与设备',
-    desc: '现在哪条线空着、哪台设备停着',
+    label: 'planList.listUi.tools.resources',
+    desc: 'planList.listUi.tools.resourcesDescription',
   },
 ] as const;
 
@@ -83,27 +85,28 @@ interface PlanItem {
 }
 
 const STATUS_TABS = [
-  { key: 'all', label: '全部' },
-  { key: 'PLANNED', label: '待执行' },
-  { key: 'IN_PROGRESS', label: '进行中' },
-  { key: 'COMPLETED', label: '已完成' },
-  { key: 'CANCELLED', label: '已取消' },
-];
+  { key: 'all', label: 'planList.listUi.status.all' },
+  { key: 'PLANNED', label: 'planList.listUi.status.planned' },
+  { key: 'IN_PROGRESS', label: 'planList.listUi.status.inProgress' },
+  { key: 'COMPLETED', label: 'planList.listUi.status.completed' },
+  { key: 'CANCELLED', label: 'planList.listUi.status.cancelled' },
+] as const;
 
-const getStatusStyle = (status?: string) => {
+const getStatusStyle = (t: TFunction<'dispatcher'>, status?: string) => {
   switch (status?.toUpperCase()) {
-    case 'DRAFT': return { bg: '#f5f5f5', color: '#999', label: '草稿' };
-    case 'PLANNED': case 'PENDING': return { bg: '#fff7e6', color: '#fa8c16', label: '待执行' };
-    case 'CONFIRMED': return { bg: '#e6f7ff', color: '#1890ff', label: '已确认' };
-    case 'IN_PROGRESS': return { bg: '#e6f7ff', color: '#1890ff', label: '进行中' };
-    case 'COMPLETED': return { bg: '#f6ffed', color: '#52c41a', label: '已完成' };
-    case 'CANCELLED': return { bg: '#fff1f0', color: '#ff4d4f', label: '已取消' };
-    default: return { bg: '#f5f5f5', color: '#999', label: status || '未知' };
+    case 'DRAFT': return { bg: '#f5f5f5', color: '#999', label: t('planList.listUi.status.draft') };
+    case 'PLANNED': case 'PENDING': return { bg: '#fff7e6', color: '#fa8c16', label: t('planList.listUi.status.planned') };
+    case 'CONFIRMED': return { bg: '#e6f7ff', color: '#1890ff', label: t('planList.listUi.status.confirmed') };
+    case 'IN_PROGRESS': return { bg: '#e6f7ff', color: '#1890ff', label: t('planList.listUi.status.inProgress') };
+    case 'COMPLETED': return { bg: '#f6ffed', color: '#52c41a', label: t('planList.listUi.status.completed') };
+    case 'CANCELLED': return { bg: '#fff1f0', color: '#ff4d4f', label: t('planList.listUi.status.cancelled') };
+    default: return { bg: '#f5f5f5', color: '#999', label: status || t('planList.listUi.status.unknown') };
   }
 };
 
 export default function PlanListScreen() {
   const navigation = useNavigation<any>();
+  const { t } = useTranslation('dispatcher');
   /**
    * 已从后端加载的全部页 (未筛选)。2026-11-12 起分页累加, 不再只取第一页 100 条;
    * 页签 / 搜索在这份上做 (filterPlans), 切换页签或搜索不用重新请求。
@@ -225,7 +228,7 @@ export default function PlanListScreen() {
   const onEndReached = () => { if (hasMore && !loadingMore && !loading) void loadPlans(page + 1); };
 
   const renderPlanCard = useCallback(({ item }: { item: PlanItem }) => {
-    const s = getStatusStyle(item.status);
+    const s = getStatusStyle(t, item.status);
     const planned = item.plannedQuantity ?? 0;
     const actual = item.actualQuantity ?? 0;
     const progress = planned > 0 ? Math.min((actual / planned) * 100, 100) : 0;
@@ -241,10 +244,10 @@ export default function PlanListScreen() {
         <View style={styles.cardTop}>
           <View style={{ flex: 1 }}>
             <Text style={styles.cardTitle} numberOfLines={1}>
-              {item.productTypeName || item.productName || (item as any).planName || item.planNumber || '计划'}
+              {item.productTypeName || item.productName || (item as any).planName || item.planNumber || t('planList.listUi.plan')}
             </Text>
             {(item.sourceCustomerName || (item as any).createdByName) ? (
-              <Text style={styles.cardSub}>{item.sourceCustomerName ? `客户: ${item.sourceCustomerName}` : `创建人: ${(item as any).createdByName}`}</Text>
+              <Text style={styles.cardSub}>{item.sourceCustomerName ? t('planList.listUi.customer', { name: item.sourceCustomerName }) : t('planList.listUi.createdBy', { name: (item as any).createdByName })}</Text>
             ) : null}
           </View>
           <View style={[styles.statusTag, { backgroundColor: s.bg }]}>
@@ -252,7 +255,7 @@ export default function PlanListScreen() {
           </View>
         </View>
         {item.status?.toUpperCase() === 'DRAFT' && (
-          <Text style={{ fontSize: 11, color: '#fa8c16', marginBottom: 6 }}>草稿将在24小时后自动清理</Text>
+          <Text style={{ fontSize: 11, color: '#fa8c16', marginBottom: 6 }}>{t('planList.listUi.draftCleanup')}</Text>
         )}
 
         {/* Info row */}
@@ -266,7 +269,7 @@ export default function PlanListScreen() {
           {(item.processName || (item as any).totalBatches != null) ? (
             <View style={styles.infoItem}>
               <MaterialCommunityIcons name="cog" size={16} color="#999" />
-              <Text style={styles.infoText}>{item.processName || `${(item as any).totalBatches ?? 0} 批次`}</Text>
+              <Text style={styles.infoText}>{item.processName || t('planList.listUi.batchCount', { total: (item as any).totalBatches ?? 0 })}</Text>
             </View>
           ) : null}
           <View style={styles.infoItem}>
@@ -289,14 +292,14 @@ export default function PlanListScreen() {
         {item.sourceType && item.sourceType !== 'MANUAL' && (
           <View style={styles.sourceRow}>
             <Text style={styles.sourceLabel}>
-              {item.sourceType === 'EXCEL_IMPORT' ? 'Excel导入' :
-               item.sourceType === 'AI_CHAT' ? 'AI创建' : item.sourceType}
+              {item.sourceType === 'EXCEL_IMPORT' ? t('planList.listUi.fromExcel') :
+               item.sourceType === 'AI_CHAT' ? t('planList.listUi.fromAI') : item.sourceType}
             </Text>
           </View>
         )}
       </TouchableOpacity>
     );
-  }, [navigation]);
+  }, [navigation, t]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -305,13 +308,13 @@ export default function PlanListScreen() {
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
           <MaterialCommunityIcons name="chevron-left" size={28} color="#333" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>生产计划</Text>
+        <Text style={styles.headerTitle}>{t('planList.title')}</Text>
         <TouchableOpacity
           style={styles.toolsBtn}
           onPress={() => setToolsOpen(true)}
           testID="plan-tools-entry"
           accessibilityRole="button"
-          accessibilityLabel="排产工具"
+          accessibilityLabel={t('planList.listUi.tools.title')}
         >
           <MaterialCommunityIcons name="tune-variant" size={20} color={DISPATCHER_THEME.primary} />
         </TouchableOpacity>
@@ -320,7 +323,7 @@ export default function PlanListScreen() {
           onPress={() => navigation.navigate('PlanCreate')}
         >
           <MaterialCommunityIcons name="plus" size={20} color={DISPATCHER_THEME.primary} />
-          <Text style={styles.newBtnText}>新建</Text>
+          <Text style={styles.newBtnText}>{t('planList.listUi.create')}</Text>
         </TouchableOpacity>
       </View>
 
@@ -338,7 +341,7 @@ export default function PlanListScreen() {
           testID="plan-tools-backdrop"
         >
           <View style={styles.toolsSheet}>
-            <Text style={styles.toolsTitle}>排产工具</Text>
+            <Text style={styles.toolsTitle}>{t('planList.listUi.tools.title')}</Text>
             {PLAN_TOOLS.map((tool) => (
               <TouchableOpacity
                 key={tool.route}
@@ -357,8 +360,8 @@ export default function PlanListScreen() {
                   style={styles.toolIcon}
                 />
                 <View style={styles.toolTextWrap}>
-                  <Text style={styles.toolLabel}>{tool.label}</Text>
-                  <Text style={styles.toolDesc}>{tool.desc}</Text>
+                  <Text style={styles.toolLabel}>{t(tool.label)}</Text>
+                  <Text style={styles.toolDesc}>{t(tool.desc)}</Text>
                 </View>
                 <MaterialCommunityIcons name="chevron-right" size={20} color="#bbb" />
               </TouchableOpacity>
@@ -370,7 +373,7 @@ export default function PlanListScreen() {
       {/* Search */}
       <View style={styles.searchWrap}>
         <Searchbar
-          placeholder="搜索计划编号/产品名称..."
+          placeholder={t('planList.search.placeholder')}
           value={search}
           onChangeText={setSearch}
           onSubmitEditing={() => loadPlans(1)}
@@ -381,22 +384,26 @@ export default function PlanListScreen() {
       </View>
 
       {/* Status Tabs */}
-      <View style={styles.tabRow}>
-        {STATUS_TABS.map(tab => (
-          <TouchableOpacity
-            key={tab.key}
-            style={[styles.tab, activeTab === tab.key && styles.tabActive]}
-            onPress={() => { setActiveTab(tab.key); }}
-          >
-            <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-        <View style={{ flex: 1 }} />
+      <View style={styles.filters}>
+        <View style={styles.tabRow} testID="plan-filter-row">
+          {STATUS_TABS.map(tab => (
+            <TouchableOpacity
+              key={tab.key}
+              testID={`plan-filter-${tab.key}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: activeTab === tab.key }}
+              style={[styles.tab, activeTab === tab.key && styles.tabActive]}
+              onPress={() => { setActiveTab(tab.key); }}
+            >
+              <Text style={[styles.tabText, activeTab === tab.key && styles.tabTextActive]}>
+                {t(tab.label)}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
         {/* 没加载完时只写已显示多少, 原因与「加载剩余」在列表下方的黄条里 */}
-        <Text style={styles.totalText} testID="plan-list-count" numberOfLines={1}>
-          {hasMore ? `已显示 ${plans.length} 条` : `共 ${plans.length} 条`}
+        <Text style={styles.totalText} testID="plan-list-count">
+          {t(hasMore ? 'planList.listUi.shown' : 'planList.listUi.total', { total: plans.length })}
         </Text>
       </View>
 
@@ -418,23 +425,23 @@ export default function PlanListScreen() {
               <ActivityIndicator style={{ marginVertical: 16 }} color={DISPATCHER_THEME.primary} testID="plan-list-loading-more" />
             ) : loadError && loadedPlans.length > 0 ? (
               <TouchableOpacity style={styles.moreBtn} onPress={() => { void loadPlans(page + 1); }} testID="plan-list-retry-more">
-                <Text style={styles.moreBtnText}>没读到后面的计划：{loadError}，点这里重试</Text>
+                <Text style={styles.moreBtnText}>{t('planList.listUi.retryMore', { error: loadError })}</Text>
               </TouchableOpacity>
             ) : hasMore ? (
               <TouchableOpacity style={styles.moreBtn} onPress={() => { void loadPlans(page + 1); }} testID="plan-list-load-more">
-                <Text style={styles.moreBtnText}>加载更多（每次 {PLAN_PAGE_SIZE} 条）</Text>
+                <Text style={styles.moreBtnText}>{t('planList.listUi.loadMore', { size: PLAN_PAGE_SIZE })}</Text>
               </TouchableOpacity>
             ) : null
           }
           ListEmptyComponent={
             <View style={styles.empty}>
               <MaterialCommunityIcons name="clipboard-text-outline" size={56} color="#ddd" />
-              <Text style={styles.emptyText}>暂无计划</Text>
+              <Text style={styles.emptyText}>{t('planList.listUi.empty')}</Text>
               <TouchableOpacity
                 style={styles.emptyBtn}
                 onPress={() => navigation.navigate('PlanCreate')}
               >
-                <Text style={styles.emptyBtnText}>创建第一个计划</Text>
+                <Text style={styles.emptyBtnText}>{t('planList.listUi.createFirst')}</Text>
               </TouchableOpacity>
             </View>
           }
@@ -444,10 +451,14 @@ export default function PlanListScreen() {
 
       {coverage ? (
         <View style={styles.coverageBar} testID="plan-list-coverage">
-          <Text style={styles.coverageText}>{coverage}</Text>
+          <Text style={styles.coverageText}>{serverTotal == null
+            ? t('planList.listUi.coverageOpen', { loaded: loadedPlans.length })
+            : t('planList.listUi.coverage', { loaded: loadedPlans.length, total: serverTotal })}</Text>
           <TouchableOpacity onPress={() => { void loadAllRemaining(); }} disabled={loadingMore} testID="plan-list-load-all">
             <Text style={styles.coverageAction}>
-              {loadingMore ? '加载中…' : `加载剩余 ${serverTotal != null ? Math.max(0, serverTotal - loadedPlans.length) + ' 条' : ''}`}
+              {loadingMore ? t('planList.listUi.loading') : serverTotal == null
+                ? t('planList.listUi.loadRemaining')
+                : t('planList.listUi.loadRemainingCount', { remaining: Math.max(0, serverTotal - loadedPlans.length) })}
             </Text>
           </TouchableOpacity>
         </View>
@@ -471,7 +482,7 @@ export default function PlanListScreen() {
         visible={actionSheetVisible}
         onClose={() => setActionSheetVisible(false)}
         actions={rowActions}
-        title={selectedPlan ? `生产计划 ${selectedPlan.planNumber || selectedPlan.id}` : ''}
+        title={selectedPlan ? t('planList.listUi.detailTitle', { number: selectedPlan.planNumber || selectedPlan.id }) : ''}
         aiTriggerEnabled
         onAITrigger={() => {
           if (!selectedPlan) return;
@@ -495,8 +506,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: '#f0f0f0',
   },
   backBtn: { padding: 4 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#333' },
-  newBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: DISPATCHER_THEME.primary },
+  headerTitle: { flexShrink: 1, fontSize: 18, fontWeight: '700', color: '#333' },
+  newBtn: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: DISPATCHER_THEME.primary },
   newBtnText: { fontSize: 14, fontWeight: '600', color: DISPATCHER_THEME.primary },
 
   // 排产工具 —— 顶栏只多一个图标, 展开才见四项
@@ -527,12 +538,13 @@ const styles = StyleSheet.create({
   searchInput: { fontSize: 14, minHeight: 0 },
 
   // Tabs
-  tabRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#fff', gap: 6 },
-  tab: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f5f5f5' },
+  filters: { paddingHorizontal: 16, paddingVertical: 10, backgroundColor: '#fff', gap: 8 },
+  tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tab: { minWidth: 44, minHeight: 44, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f5f5f5' },
   tabActive: { backgroundColor: DISPATCHER_THEME.primary },
   tabText: { fontSize: 13, fontWeight: '500', color: '#666' },
   tabTextActive: { color: '#fff' },
-  totalText: { fontSize: 12, color: '#999' },
+  totalText: { fontSize: 12, color: '#666', alignSelf: 'flex-end' },
   moreBtn: { marginVertical: 12, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   moreBtnText: { fontSize: 14, color: DISPATCHER_THEME.primary, fontWeight: '600' },
   coverageBar: {
