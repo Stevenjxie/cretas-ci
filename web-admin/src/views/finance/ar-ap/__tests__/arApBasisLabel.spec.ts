@@ -64,8 +64,7 @@ describe('应收概览与账龄的口径说明', () => {
     wrapper.unmount();
   });
 
-  it('无价格权限档：金额被遮盖时口径说明仍然显示', async () => {
-    permission.canViewPrice = false;
+  it('金额按权限遮盖（后端返回无权提示）时口径说明仍然显示', async () => {
     api.get.mockImplementation((url: string) => {
       if (url.endsWith('/finance/overview')) return Promise.resolve({ success: true, data: { arApAmountNotice: '无权查看金额' } });
       return Promise.resolve({ success: true, data: [] });
