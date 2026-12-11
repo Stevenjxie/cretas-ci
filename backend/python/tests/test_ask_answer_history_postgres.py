@@ -41,6 +41,32 @@ ANSWER = {
     "analysisRequest": {"secret": "not stored"},
 }
 
+# B335-FA: a factory-analysis answer as the writer saw it (FactoryAnalysisChat).
+FA_ANSWER = {
+    "role": "assistant",
+    "source": "factory-analysis",
+    "content": "本月销售额 ¥12,345，鸡排贡献 8800。",
+    "timestamp": "2026-12-12T08:00:00.000Z",
+    "cacheToken": "fa-tok-1",
+    "factoryAnswer": {
+        "status": "answered",
+        "recommendations": [{
+            "id": "sales.product", "title": "产品销售额", "unit": "元",
+            "chart": {"chartType": "bar", "echartsOption": {"series": [{"type": "bar", "data": [8800, 3545]}]}},
+            "kpis": [{"label": "销售额", "value": 12345}],
+            "findings": ["鸡排销售额 8800 元"],
+            "tableData": [{"产品": "鸡排", "销售额": 8800}],
+        }],
+        "facts": [{"id": "f1", "label": "销售额", "value": 12345, "unit": "元", "source": "业务数据"}],
+        "metadata": {"source": "business", "sourceLabel": "业务数据", "periodLabel": "2026年12月",
+                     "period": {"label": "2026年12月", "year": 2026, "periodType": "month_range",
+                                "startMonth": 12, "endMonth": 12},
+                     "selectedIds": ["sales.product"]},
+        "scopeKey": "[\"scope\"]",
+        "limitations": [], "sourceErrors": [], "followUps": ["按周看"], "clarification": False,
+    },
+}
+
 
 def headers(factory=FACTORY, user=19):
     claims = {"factoryId": factory, "role": "factory_super_admin", "userId": user, "sub": f"hist-{user}",
@@ -336,3 +362,104 @@ async def test_pruner_deletes_expired_rows_only_and_platform_scope_cannot_reach_
     # The owner still reads the live answer.
     owner = (await client.get(f"{PREFIX}/{SESSION}", headers=headers())).json()["data"]["messages"]
     assert [m["id"] for m in owner] == ["live"]
+
+
+# ---- B335-FA: factory-analysis answers (factoryAnswer) ----
+
+async def read_one(client, **auth):
+    data = (await client.get(f"{PREFIX}/{SESSION}", headers=headers(**auth))).json()["data"]
+    return data, data["messages"][-1]
+
+
+@pytest.mark.asyncio
+async def test_factory_answer_reads_back_as_written_under_same_permission(env):
+    client, _pool, grants, root, schema = env
+    question = {"role": "user", "content": "本月销售额", "source": "factory-analysis",
+                "factoryAnswer": FA_ANSWER["factoryAnswer"]}
+    assert (await save(client, "u-1", question, 1)).status_code == 200
+    assert (await save(client, "a-1", FA_ANSWER, 2)).status_code == 200
+    assert await root.fetchval(
+        f"""SELECT count(*) FROM "{schema}".smart_bi_ask_answer_history WHERE payload ? 'factoryAnswer'""") == 1
+    data, answer = await read_one(client)
+    assert data["priceMasked"] is False and "priceMasked" not in answer
+    assert answer["factoryAnswer"] == FA_ANSWER["factoryAnswer"] and answer["content"] == FA_ANSWER["content"]
+    assert "factoryAnswer" not in data["messages"][0]  # the question never carries it
+    # More permission than at write time (written with none, read with both): still as is.
+    grants.update({"SALES_OR_FINANCE": False, "PURCHASE": False})
+    assert (await save(client, "a-2", FA_ANSWER, 3)).status_code == 200
+    grants.update({"SALES_OR_FINANCE": True, "PURCHASE": True})
+    _data, answer = await read_one(client)
+    assert answer["id"] == "a-2" and answer["factoryAnswer"] == FA_ANSWER["factoryAnswer"]
+    # Written with none, read with none: light mode keeps the (already masked) structure.
+    grants.update({"SALES_OR_FINANCE": False, "PURCHASE": False})
+    _data, answer = await read_one(client)
+    assert answer["factoryAnswer"] == FA_ANSWER["factoryAnswer"] and "factoryAnswerRemoved" not in answer
+
+
+@pytest.mark.asyncio
+async def test_factory_answer_removed_whole_after_any_price_permission_is_revoked(env):
+    client, _pool, grants, _root, _schema = env
+    assert (await save(client, "a-1", FA_ANSWER, 2)).status_code == 200
+    for revoked in ({"SALES_OR_FINANCE": False}, {"PURCHASE": False}, {"SALES_OR_FINANCE": None}):
+        grants.update({"SALES_OR_FINANCE": True, "PURCHASE": True, **revoked})
+        data, answer = await read_one(client)
+        assert data["priceMasked"] is True and answer["priceMasked"] is True, revoked
+        assert "factoryAnswer" not in answer and answer["factoryAnswerRemoved"] is True, revoked
+        for leaked in ("12,345", "12345", "8800", "3545"):
+            assert leaked not in str(answer), (revoked, leaked)
+    # Permission restored: the original structure is back (nothing was overwritten).
+    grants.update({"SALES_OR_FINANCE": True, "PURCHASE": True})
+    _data, answer = await read_one(client)
+    assert answer["factoryAnswer"] == FA_ANSWER["factoryAnswer"] and "factoryAnswerRemoved" not in answer
+
+
+@pytest.mark.asyncio
+async def test_factory_answer_other_user_or_factory_reads_nothing(env):
+    client, pool, _grants, _root, _schema = env
+    assert (await save(client, "a-1", FA_ANSWER, 2)).status_code == 200
+    assert (await client.get(f"{PREFIX}/{SESSION}", headers=headers(user=20))).status_code == 404
+    assert (await client.get(f"{PREFIX}/{SESSION}", headers=headers(factory=OTHER))).status_code == 404
+    async with pool.acquire() as connection:
+        for guc in (OTHER, "", None):
+            async with connection.transaction():
+                if guc is not None:
+                    await connection.execute("SELECT set_config('app.factory_id', $1, true)", guc)
+                assert await connection.fetchval(
+                    "SELECT count(*) FROM smart_bi_ask_answer_history WHERE payload ? 'factoryAnswer'") == 0
+        async with connection.transaction():
+            await connection.execute("SELECT set_config('app.factory_id', $1, true)", FACTORY)
+            assert await connection.fetchval(
+                "SELECT count(*) FROM smart_bi_ask_answer_history WHERE payload ? 'factoryAnswer'") == 1
+
+
+@pytest.mark.asyncio
+async def test_factory_answer_resave_under_lower_permission_cannot_launder_the_tier(env):
+    client, _pool, grants, root, schema = env
+    assert (await save(client, "a-1", FA_ANSWER, 2)).status_code == 200
+    grants["PURCHASE"] = False
+    # A full (non-masked) re-save of the same message id while the permission is lower.
+    assert (await save(client, "a-1", {**FA_ANSWER, "feedbackValue": -1}, 2)).status_code == 200
+    stored = await root.fetchval(f'SELECT price_specs FROM "{schema}".smart_bi_ask_answer_history')
+    assert sorted(stored) == ["PURCHASE", "SALES_OR_FINANCE"]
+    _data, answer = await read_one(client)
+    assert "factoryAnswer" not in answer and answer["factoryAnswerRemoved"] is True
+    assert "8800" not in str(answer)
+    # Writing back the masked read-back only updates feedback; the stored structure survives.
+    response = await save(client, "a-1", {**answer, "feedbackValue": 1}, 2)
+    assert response.status_code == 200 and response.json()["feedbackOnly"] is True
+    assert await root.fetchval(
+        f"""SELECT payload ? 'factoryAnswer' FROM "{schema}".smart_bi_ask_answer_history""") is True
+
+
+@pytest.mark.asyncio
+async def test_factory_answer_over_size_cap_stores_text_only(env):
+    client, _pool, _grants, root, schema = env
+    big = {**FA_ANSWER["factoryAnswer"],
+           "limitations": ["汇" * (history_service.MAX_FACTORY_ANSWER_BYTES // 3 + 10)]}
+    assert (await save(client, "a-1", {**FA_ANSWER, "factoryAnswer": big}, 2)).status_code == 200
+    row = await root.fetchrow(
+        f"""SELECT payload ? 'factoryAnswer' AS has_fa, payload->>'content' AS content
+            FROM "{schema}".smart_bi_ask_answer_history""")
+    assert row["has_fa"] is False and row["content"] == FA_ANSWER["content"]
+    _data, answer = await read_one(client)
+    assert "factoryAnswer" not in answer and answer["content"] == FA_ANSWER["content"]

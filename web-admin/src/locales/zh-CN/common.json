@@ -2123,6 +2123,7 @@
   "common.factoryChat.exportPeriodMissing": "当前回答缺少有效期间，无法导出。",
   "common.factoryChat.exportFailed": "导出失败，请稍后重试",
   "common.factoryChat.identityChanged": "登录身份或工厂已变化，已清除旧分析上下文。",
+  "common.factoryChat.permissionChangedAskAgain": "权限已变更，请重新提问。",
   "common.factoryChat.sourceChanged": "数据源已变化，请重新提问。",
   "common.factoryChat.newSession": "已开启新分析上下文。",
   "common.factoryChat.title": "工厂 AI 问答分析",

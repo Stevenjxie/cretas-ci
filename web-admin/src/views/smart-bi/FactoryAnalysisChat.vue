@@ -27,6 +27,15 @@ import FactoryChartDetails from './FactoryChartDetails.vue';
 import type { FactoryDetailRefreshScope } from './factoryChartDetailRefresh';
 import { sameJointUploads, validJointUploads } from './factoryJointUploads';
 import { buildFactoryChartExportPayload, captureFactoryChartImages, downloadFactoryChartExport } from './factoryChartExport';
+import { readAskHistory, saveAskHistoryMessage, type StoredAskMessage } from '@/api/smartbi/askHistory';
+import { storedSignature } from './askAnswerHistory';
+import {
+  factoryAnalysisSessionKey,
+  fromStoredTurn,
+  restoredWriteBack,
+  toStoredTurn,
+  type FactoryHistoryTurn,
+} from './factoryAnalysisHistory';
 
 interface ChatTurn {
   id: string;
@@ -45,6 +54,10 @@ interface ChatTurn {
   feedback?: 'sending' | 'sent' | 'error';
   question?: string;
   scopeKey?: string;
+  /** Read back with amounts hidden (B335); never written back except its feedback. */
+  priceMasked?: boolean;
+  /** Read back after a price permission was revoked: charts/facts removed, ask again. */
+  permissionChanged?: boolean;
   metadata?: {
     source: FactoryChartSource;
     sourceLabel: string;
@@ -156,7 +169,14 @@ const subjectOptions = ref<Array<{ id: string; label: string }>>([]);
 const question = ref(props.seedQuestion ? props.seedQuestion.slice(0, 1000)
   : props.blacklake && typeof route.query.q === 'string' ? route.query.q.slice(0, 1000) : '');
 onMounted(() => {
-  if (props.autoSend && question.value) void sendQuestion(question.value, analysisSubject.value, false, undefined, props.seedPointFocus);
+  if (props.autoSend && question.value) {
+    // A drill-down opens a fresh question: it starts its own history session.
+    historyKey = historySessionKey.value;
+    dropHistorySession();
+    void sendQuestion(question.value, analysisSubject.value, false, undefined, props.seedPointFocus);
+  } else {
+    void restoreAnswerHistory();
+  }
 });
 const pending = ref(false);
 const notice = ref('');
@@ -195,6 +215,109 @@ const lastAcceptedScope = ref<AcceptedAnswerScope | null>(null);
 const chartReadyKeys = ref(new Set<string>());
 const chartReadyWaiters = new Map<string, Set<() => void>>();
 let identityLoadScheduled = false;
+
+// B335-FA: answers (text + the structured answer as this user saw it) survive a refresh.
+// Only this tab's session of this entry + factory + user is read; the server binds it to
+// the JWT again and re-checks the current price permission on every read.
+const historyEntry = props.blacklake ? 'blacklake' : 'main';
+const historySessionKey = computed(() => factoryAnalysisSessionKey(historyEntry, factoryId.value, authStore.user?.id));
+const historySignatures = new Map<string, string>();
+const restoredStored = new Map<string, StoredAskMessage>();
+let historyKey = '';
+let historyPersistTimer: ReturnType<typeof setTimeout> | undefined;
+let historyRestoreAbort: AbortController | undefined;
+const HISTORY_SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+
+function readHistorySessionId(): string | null {
+  try {
+    return sessionStorage.getItem(historySessionKey.value);
+  } catch {
+    return null;
+  }
+}
+
+function historySessionIdForWrite(): string | null {
+  const existing = readHistorySessionId();
+  if (existing) return existing;
+  const created = id();
+  if (!HISTORY_SESSION_ID.test(created)) return null;
+  try {
+    sessionStorage.setItem(historySessionKey.value, created);
+  } catch {
+    return null;
+  }
+  return created;
+}
+
+function resetHistoryTracking() {
+  clearTimeout(historyPersistTimer);
+  historyRestoreAbort?.abort();
+  historyRestoreAbort = undefined;
+  historySignatures.clear();
+  restoredStored.clear();
+}
+
+/** The next answer goes to a new session; the abandoned one is flushed first and never read again. */
+function startNewHistorySession() {
+  resetHistoryTracking();
+  historyKey = historySessionKey.value;
+  try {
+    sessionStorage.removeItem(historySessionKey.value);
+  } catch {
+    // sessionStorage blocked: nothing is read back either
+  }
+}
+
+function dropHistorySession() {
+  if (!turns.value.length && !pending.value) return;
+  persistAnswerHistory();
+  startNewHistorySession();
+}
+
+async function restoreAnswerHistory() {
+  const key = historySessionKey.value;
+  historyKey = key;
+  const sessionId = readHistorySessionId();
+  if (!sessionId) return;
+  historyRestoreAbort?.abort();
+  const controller = new AbortController();
+  historyRestoreAbort = controller;
+  const result = await readAskHistory(sessionId, controller.signal);
+  if (controller.signal.aborted || key !== historySessionKey.value || result.status !== 'ok') return;
+  // The user already asked something while the read was in flight: keep the screen.
+  if (turns.value.length || pending.value) return;
+  const restored = result.messages.map((stored) => {
+    const turn = fromStoredTurn(stored);
+    restoredStored.set(turn.id, stored);
+    // Rendering works on the turn's own copy; only a feedback change differs from this.
+    historySignatures.set(turn.id, storedSignature(restoredWriteBack(stored, turn)));
+    return turn as unknown as ChatTurn;
+  });
+  turns.value = restored;
+  const latest = [...restored].reverse()
+    .find(turn => turn.role === 'assistant' && turn.status === 'answered' && turn.recommendations?.length);
+  activeTurnId.value = latest?.id ?? null;
+}
+
+function persistAnswerHistory() {
+  clearTimeout(historyPersistTimer);
+  if (!historyKey || historyKey !== historySessionKey.value) return;
+  let sessionId: string | null = null;
+  turns.value.forEach((turn, seq) => {
+    const historyTurn = turn as unknown as FactoryHistoryTurn;
+    const original = restoredStored.get(turn.id);
+    const stored = original ? restoredWriteBack(original, historyTurn) : toStoredTurn(historyTurn);
+    if (!stored) return;
+    const signature = storedSignature(stored);
+    if (historySignatures.get(turn.id) === signature) return;
+    sessionId = sessionId ?? historySessionIdForWrite();
+    if (!sessionId) return;
+    historySignatures.set(turn.id, signature);
+    void saveAskHistoryMessage(sessionId, seq, stored).then((ok) => {
+      if (!ok && historySignatures.get(turn.id) === signature) historySignatures.delete(turn.id);
+    });
+  });
+}
 
 const filteredCatalog = computed(() => {
   const needle = catalogSearch.value.trim().toLocaleLowerCase();
@@ -339,7 +462,10 @@ function waitForChartsReady(turn: ChatTurn, items: readonly FactoryRecommendatio
   });
 }
 
-function resetConversation(message = '', options: { preserveAcceptedScope?: boolean } = {}) {
+function resetConversation(message = '', options: { preserveAcceptedScope?: boolean; keepHistorySession?: boolean } = {}) {
+  // A cleared conversation starts a new history session (the old one stays stored, unread);
+  // an identity switch only clears the screen and reads the new identity's own session.
+  if (!options.keepHistorySession) dropHistorySession();
   requestVersion.value += 1;
   clearChartReadiness();
   if (!options.preserveAcceptedScope) lastAcceptedScope.value = null;
@@ -708,11 +834,27 @@ watch(identityKey, () => {
   inspectionUploadId.value = null;
   costUploadId.value = null;
   uploadError.value = '';
-  resetConversation(t('common.factoryChat.identityChanged'));
+  // B335-FA: the old identity's answers leave the screen; only the new identity's own session is read.
+  resetHistoryTracking();
+  historyKey = '';
+  resetConversation(t('common.factoryChat.identityChanged'), { keepHistorySession: true });
   subjectOptions.value = [];
   analysisSubject.value = null;
   scheduleIdentityUploadLoad();
+  void restoreAnswerHistory();
 }, { flush: 'sync' });
+// Finished answers and feedback changes are written back (debounced); flushed on pagehide/unmount.
+watch(turns, () => {
+  clearTimeout(historyPersistTimer);
+  historyPersistTimer = setTimeout(persistAnswerHistory, 400);
+}, { deep: true });
+const flushAnswerHistory = () => persistAnswerHistory();
+window.addEventListener('pagehide', flushAnswerHistory);
+onBeforeUnmount(() => {
+  persistAnswerHistory();
+  window.removeEventListener('pagehide', flushAnswerHistory);
+  resetHistoryTracking();
+});
 watch([source, uploadId, jointMode, inspectionUploadId, costUploadId], () => {
   detailsVisible.value = false;
   resetConversation(t('common.factoryChat.sourceChanged'));
@@ -740,6 +882,7 @@ onBeforeUnmount(() => { requestVersion.value += 1; clearChartReadiness(); });
       <article class="turn" :class="`turn--${turn.role}`">
         <div v-if="turn.metadata" class="turn__scope" data-testid="factory-analysis-turn-scope">{{ t('common.factoryChat.factoryLabel', { factory: factoryId }) }} · {{ turn.metadata.sourceLabel }} · {{ turn.metadata.periodLabel }} · {{ turn.metadata.scopeLabel || t('common.factoryChat.allFactory') }}</div>
         <div class="turn__text" :data-testid="turn.role === 'assistant' ? 'factory-analysis-answer' : 'factory-analysis-question'">{{ turn.text }}</div>
+        <div v-if="turn.permissionChanged" class="clarification-note" role="status" data-testid="factory-analysis-permission-changed">{{ t('common.factoryChat.permissionChangedAskAgain') }}</div>
         <el-skeleton v-if="turn.loading" :rows="2" animated />
         <template v-if="turn.role === 'assistant' && !turn.loading">
           <div v-if="turn.clarification && turn.clarificationHasSubjects" class="clarification-note">{{ t('common.factoryChat.clarifyProduct') }}</div>
