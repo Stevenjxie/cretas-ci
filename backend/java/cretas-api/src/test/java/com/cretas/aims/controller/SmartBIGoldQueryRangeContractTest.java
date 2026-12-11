@@ -4,6 +4,7 @@ import com.cretas.aims.client.GoldFinanceClient;
 import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
 import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.dto.smartbi.RankingItem;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.smartbi.SmartBiDictionary;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
@@ -232,6 +233,53 @@ class SmartBIGoldQueryRangeContractTest {
                     .andExpect(jsonPath("$.data.charts").isEmpty());
         }
         verify(departments, times(2)).getDepartmentRanking(FACTORY, start, end);
+    }
+
+    /** B664 r4: prod LSMDEMO answered this with 暂不支持该查询类型 after the model chain was exhausted. */
+    @Test
+    void salesOverviewWordingIsRoutedByTheRuleLayerEvenWhenTheModelIsUnavailable() throws Exception {
+        LocalDate start = LocalDate.parse("2026-10-01");
+        LocalDate end = LocalDate.parse("2026-10-31");
+        when(classifier.classifyIntent(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("model down"));
+        when(gold.fetchDailyTrend(FACTORY, start, end)).thenReturn(Map.of("points",
+                List.of(Map.of("date", start.toString(), "revenue", new BigDecimal("48450.81")))));
+        when(gold.fetchFinanceSummary(eq(FACTORY), eq(start), eq(end), anyInt()))
+                .thenReturn(Map.of("total_revenue", new BigDecimal("48450.81"), "bill_count", 279));
+        when(gold.fetchTopProducts(FACTORY, start, end, 8)).thenReturn(Map.of("top_products", List.of()));
+
+        ask(SALES_QUESTION)
+                .andExpect(jsonPath("$.data.intent").value("sales_overview"))
+                .andExpect(jsonPath("$.data.parameters.timeRange.startDate").value("2026-10-01"))
+                .andExpect(jsonPath("$.data.parameters.timeRange.endDate").value("2026-10-31"))
+                .andExpect(jsonPath("$.data.responseText").value(containsString("279单")));
+        verify(classifier, never()).classifyIntent(any(), any(), any(), any(), any());
+    }
+
+    /** B664 r4: one salesperson for top 3 must be listed, in simplified Chinese, with no empty chart. */
+    @Test
+    void rankingWithFewerRowsThanTopNListsTheRealRowsWithoutAnEmptyChart() throws Exception {
+        LocalDate start = LocalDate.parse("2026-10-01");
+        LocalDate end = LocalDate.parse("2026-10-31");
+        doReturn(List.of(RankingItem.builder().rank(1).name("张三").value(new BigDecimal("12800")).build()))
+                .when(sales).getSalespersonRanking(FACTORY, start, end);
+
+        String body = ask("2026年10月销售员排名前3")
+                .andExpect(jsonPath("$.data.intent").value("sales_ranking"))
+                .andExpect(jsonPath("$.data.parameters.topN").value(3))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        var data = json.readTree(body).get("data");
+        String text = data.get("responseText").asText();
+        assertThat(text).contains("1 位", "张三", "12,800.00");
+        var gb2312 = java.nio.charset.Charset.forName("GB2312").newEncoder();
+        assertThat(text.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN)
+                .filter(cp -> !gb2312.canEncode(new String(Character.toChars(cp)))).count())
+                .as("traditional-only characters in: " + text).isZero();
+        assertThat(data.get("charts")).isNotNull();
+        for (var chart : data.get("charts")) {
+            assertThat(chart.get("data")).as("chart data").isNotNull();
+            assertThat(chart.get("data").isNull()).isFalse();
+            assertThat(chart.get("data")).hasSize(1);
+        }
     }
 
     private void decideSalesOverview(String question) {

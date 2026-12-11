@@ -310,7 +310,7 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
     private void initDefaultKeywords() {
         // 销售查询类
         intentKeywords.put(SmartBIIntent.QUERY_SALES_OVERVIEW, Arrays.asList(
-                "销售情况", "销售概览", "销售总览", "销售数据", "卖了多少", "营收情况",
+                "销售情况", "销售概览", "销售概况", "销售总览", "销售数据", "卖了多少", "营收情况",
                 "销售怎么样", "销售如何", "业绩情况", "总体销售",
                 // 新增：简单查询
                 "销售额", "营业额", "销售收入", "总销售", "销量多少", "卖多少",
@@ -471,7 +471,7 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
      */
     private void initDefaultPatterns() {
         intentPatterns.put(SmartBIIntent.QUERY_SALES_OVERVIEW, Arrays.asList(
-                Pattern.compile(".*销售.*(情况|概览|总览|怎么样|如何).*"),
+                Pattern.compile(".*销售.*(情况|概览|概况|总览|怎么样|如何).*"),
                 Pattern.compile(".*这个?月.*卖.*多少.*"),
                 Pattern.compile(".*看.*销售.*"),
                 // 新增：简单查询模式

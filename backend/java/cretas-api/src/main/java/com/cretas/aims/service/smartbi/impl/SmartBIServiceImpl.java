@@ -532,6 +532,8 @@ public class SmartBIServiceImpl implements SmartBIService {
                 responseText = shippedGrossProfitChatQuery.answer((ShippedGrossProfitDTO) data);
             } else if (!hasData) {
                 responseText = ChatReadMessages.text("smartbi.emptyPeriod");
+            } else if ((responseText = salesRankingText(intentResult, data, true)) != null) {
+                // Fewer rows than the requested top N: the count and the rows are facts, not a model's judgement.
             } else {
                 responseText = generateLLMResponseText(factoryId, request.getEffectiveQuery(), intentResult, data);
             }
@@ -1533,8 +1535,9 @@ public class SmartBIServiceImpl implements SmartBIService {
                     "1. 引用具体业务数字 (金额/百分比/门店名/菜品名), 不要泛泛而谈\n" +
                     "2. 找出 1-2 个关键发现, 给具体可执行建议\n" +
                     "3. 用口语化中文, 不要 markdown 标题\n" +
-                    "4. 如果数据为空或不足以回答, 直接说\"暂无足够数据回答, 请确认上传了 X 报表\"\n" +
-                    "5. 不要说\"以下是 XX 分析\"这种空话开头";
+                    "4. 数据为空时直接说所问期间无数据; 数据条数少于用户要求时, 如实说明实际有几条并逐条列出, 不要说数据不足\n" +
+                    "5. 不要说\"以下是 XX 分析\"这种空话开头\n" +
+                    "6. 只用简体中文, 不要出现繁体字";
             String userPrompt = String.format(
                     "用户问: %s\n意图: %s\n数据片段(JSON): %s\n请直接回答。",
                     userQuery, intentName, dataJson
@@ -1554,6 +1557,10 @@ public class SmartBIServiceImpl implements SmartBIService {
             if (response != null && response.getChoices() != null && !response.getChoices().isEmpty()) {
                 String content = response.getChoices().get(0).getMessage().getContent();
                 if (content != null && !content.isBlank() && content.length() > 30) {
+                    if (hasTraditionalOnlyHan(content)) {
+                        log.warn("LLM responseText 含繁体字, 回退模板: factoryId={}, intent={}", factoryId, intentName);
+                        return null;
+                    }
                     log.info("LLM responseText 生成成功: factoryId={}, intent={}, len={}",
                             factoryId, intentName, content.length());
                     String answer = redacted.restore(content.trim());
@@ -1566,6 +1573,49 @@ public class SmartBIServiceImpl implements SmartBIService {
             log.warn("LLM responseText 生成失败, 回退模板: factoryId={}, error={}", factoryId, e.getMessage());
         }
         return null;
+    }
+
+    /**
+     * True when the text has a Han character outside GB2312 (the simplified-Chinese standard set), i.e. a
+     * traditional-only form. Checked on the model text before names are restored.
+     */
+    static boolean hasTraditionalOnlyHan(String text) {
+        if (text == null) return false;
+        java.nio.charset.CharsetEncoder gb2312 = java.nio.charset.Charset.forName("GB2312").newEncoder();
+        return text.codePoints().anyMatch(cp ->
+                Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN
+                        && !gb2312.canEncode(new String(Character.toChars(cp))));
+    }
+
+    /**
+     * Deterministic sales-ranking answer listing the real rows. With {@code onlyWhenShort} it answers only when
+     * fewer rows came back than the explicit top N the user asked for; otherwise returns null.
+     */
+    private static String salesRankingText(IntentResult intentResult, Object data, boolean onlyWhenShort) {
+        if (intentResult.getIntent() != SmartBIIntent.QUERY_SALES_RANKING || !(data instanceof List<?> list)) {
+            return null;
+        }
+        List<RankingItem> rows = list.stream().filter(RankingItem.class::isInstance).map(RankingItem.class::cast)
+                .toList();
+        if (rows.isEmpty()) return null;
+        Object requested = intentResult.getParameters() == null ? null : intentResult.getParameters().get("topN");
+        int limit = requested instanceof Number n && n.intValue() > 0 ? n.intValue() : rows.size();
+        boolean shortOfRequest = rows.size() < limit;
+        if (onlyWhenShort && !shortOfRequest) return null;
+        List<String> items = new ArrayList<>();
+        for (int i = 0; i < rows.size() && i < limit; i++) {
+            RankingItem row = rows.get(i);
+            items.add(ChatReadMessages.text("smartbi.salesRanking.item",
+                    String.valueOf(row.getRank() != null ? row.getRank() : i + 1),
+                    row.getName() == null ? "" : row.getName(),
+                    row.getValue() == null ? "" : String.format("%,.2f", row.getValue())).trim());
+        }
+        String period = intentResult.getTimeRange() != null && intentResult.getTimeRange().getOriginalExpression() != null
+                ? intentResult.getTimeRange().getOriginalExpression() : "本月";
+        String joined = String.join("；", items);
+        return shortOfRequest
+                ? ChatReadMessages.text("smartbi.salesRanking.short", period, String.valueOf(rows.size()), joined)
+                : ChatReadMessages.text("smartbi.salesRanking.list", period, joined);
     }
 
     private static boolean hasQueryData(Object data) {
@@ -1614,7 +1664,8 @@ public class SmartBIServiceImpl implements SmartBIService {
                 return String.format("以下是%s的销售概览数据：", periodDesc);
 
             case QUERY_SALES_RANKING:
-                return String.format("以下是%s的销售员排名：", periodDesc);
+                String ranked = salesRankingText(intentResult, data, false);
+                return ranked != null ? ranked : String.format("以下是%s的销售员排名：", periodDesc);
 
             case QUERY_SALES_TREND:
                 return String.format("以下是%s的销售趋势分析：", periodDesc);
@@ -1667,15 +1718,26 @@ public class SmartBIServiceImpl implements SmartBIService {
 
         // 根据意图类型生成默认图表
         SmartBIIntent intent = intentResult.getIntent();
-        if (intent.isQueryIntent() && data instanceof List) {
-            // 生成排名类图表
-            ChartConfig barChart = ChartConfig.builder()
-                    .chartType("BAR")
-                    .title(intent.getName())
-                    .xAxisField("name")
-                    .yAxisField("value")
-                    .build();
-            charts.add(barChart);
+        if (intent.isQueryIntent() && data instanceof List<?> rows) {
+            // 生成排名类图表; 没有行数据的图是空壳, 不返回
+            List<Map<String, Object>> points = new ArrayList<>();
+            for (Object row : rows) {
+                if (row instanceof RankingItem item && item.getName() != null && item.getValue() != null) {
+                    Map<String, Object> point = new LinkedHashMap<>();
+                    point.put("name", item.getName());
+                    point.put("value", item.getValue());
+                    points.add(point);
+                }
+            }
+            if (!points.isEmpty()) {
+                charts.add(ChartConfig.builder()
+                        .chartType("BAR")
+                        .title(intent.getName())
+                        .xAxisField("name")
+                        .yAxisField("value")
+                        .data(points)
+                        .build());
+            }
         }
 
         return charts;
