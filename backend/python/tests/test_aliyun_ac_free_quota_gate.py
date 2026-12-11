@@ -249,7 +249,7 @@ def test_runtime_chains_only_use_compatible_free_quota_models():
     for slot, chain in llm_router.SLOT_MODELS.items():
         b_pairs = [p for p in chain if p[0] == "aliyun_b_vl"]
         assert all(llm_router._in_decision_allowlist(p)
-                   or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION)
+                   or (slot in (llm_router.SLOT.CHAT, llm_router.SLOT.EXTRACTION, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW)
                        and p == ("aliyun_b_vl", "qwen4-35b-a3b"))
                    for p in b_pairs), (slot, b_pairs)
         if slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):

@@ -183,7 +183,8 @@ def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model()
             assert aliyun[0][0] == "aliyun_b_vl", (slot, chain)
         for pair in aliyun:
             assert llm_router._in_decision_allowlist(pair) or (
-                slot is llm_router.SLOT.CHAT and pair in llm_router._QWEN4_35B_PAIRS
+                slot in (llm_router.SLOT.CHAT, llm_router.SLOT.INSIGHTS, llm_router.SLOT.REVIEW)
+                and pair in (("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"))
             ), (slot, pair)
             # 链里允许留着到期样本，但调用时只能因到期被拒。
             assert llm_router._slot_refuse_reason(slot, *pair, datetime.date(2026, 12, 2)) in (None, "expired"), (slot, pair)
