@@ -480,6 +480,7 @@ class FactoryRecallLineageWritePostgresContractTest {
         var generic = new CreateReturnOrderRequest();
         generic.setReturnType("SALES_RETURN");
         generic.setSourceOrderId("ORDER-QA-B344");
+        generic.setCounterpartyId("QA-CUSTOMER");
         generic.setWithGoods(true);
         generic.setRemark("RECALL_EVENT_ID=" + created.getId() + ";SHIPMENT_ID=" + f.delivery() + ";");
         var genericLine = new CreateReturnOrderRequest.ReturnOrderItemDTO();

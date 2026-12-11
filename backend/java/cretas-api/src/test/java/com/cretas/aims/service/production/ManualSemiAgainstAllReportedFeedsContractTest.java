@@ -352,8 +352,6 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
     /** B662 L11: 结单入口本就拒收数量 0 的手工半成品领用, 所以不会留下没有负数 OUT 的手工引用。 */
     @Test
     void zeroQuantityManualSemiDrawIsRefusedAtSettlementBeforeAnythingIsPosted() throws Exception {
-        rowFeed("30", false);
-
         assertThatThrownBy(() -> service.settleProduction(F, PLAN, manual("0", true), 10L))
                 .isInstanceOfSatisfying(BusinessException.class, e -> {
                     assertThat(e.getCode()).isEqualTo(400);
@@ -361,6 +359,15 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
                 });
         assertNothingDeducted();
         verify(ledger, never()).save(any(SemiFinishedInventoryTransaction.class));
+
+        // 替换逐道投料的情形同样被拒 (先撞上手工与已报投料不一致), 行上不会留下手工引用
+        ProcessSheetRow row = rowFeed("30", false);
+        assertThatThrownBy(() -> service.settleProduction(F, PLAN, manual("0", true), 10L))
+                .isInstanceOf(BusinessException.class);
+        assertNothingDeducted();
+        verify(ledger, never()).save(any(SemiFinishedInventoryTransaction.class));
+        assertThat(JSON.readTree(row.getRowPayload()).path("upstreamSources").get(0)
+                .path("manualSemiFeedLedgerRefs").isArray()).isFalse();
     }
 
     @Test
