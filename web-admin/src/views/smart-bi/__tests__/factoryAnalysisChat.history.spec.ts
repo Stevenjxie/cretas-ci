@@ -181,6 +181,48 @@ describe('FactoryAnalysisChat answer read-back (B335-FA)', () => {
     expect(h.read.mock.calls[0]![0]).toBe('bbbbbbbb-1111-2222-3333-444444444444');
   });
 
+  it('ACC-0539: N questions in a row with slow answers -> N assistant messages written', async () => {
+    // Live shape: the answer arrives well after the 400 ms debounce of the question push.
+    const pendingAnswers: Array<() => void> = [];
+    h.post.mockImplementation(() => new Promise(resolve => { pendingAnswers.push(() => resolve(response())); }));
+    const page = await mountChat();
+    for (const text of ['2026年10月各产品销售额', '按周看', '哪个产品最高']) {
+      await ask(page, text);
+      await debounce(); // question written while the answer is still loading
+      pendingAnswers.shift()!();
+      await flushPromises();
+      await debounce();
+    }
+    const assistants = new Set(saved.filter(entry => entry.message.role === 'assistant').map(entry => entry.message.id));
+    const users = new Set(saved.filter(entry => entry.message.role === 'user').map(entry => entry.message.id));
+    expect(users.size).toBe(3);
+    expect(assistants.size).toBe(3);
+    for (const entry of saved.filter(item => item.message.role === 'assistant')) {
+      expect((entry.message.factoryAnswer as Record<string, unknown>).status).toBe('answered');
+    }
+  });
+
+  it('ACC-0539: the answer is written the moment it completes, before any debounce or refresh', async () => {
+    let finish: () => void = () => undefined;
+    h.post.mockImplementation(() => new Promise(resolve => { finish = () => resolve(response()); }));
+    const page = await mountChat();
+    await ask(page);
+    await debounce();
+    expect(saved.filter(entry => entry.message.role === 'assistant')).toHaveLength(0);
+    finish();
+    await flushPromises();
+    // Written as soon as the answer completes: no debounce, and no reliance on pagehide
+    // (an unload cannot carry a body over keepalive's 64 KB; chart answers often are).
+    const answer = saved.find(entry => entry.message.role === 'assistant');
+    expect(answer?.message.content).toBe('本月销售额 ¥12,345。');
+    expect((answer?.message.factoryAnswer as Record<string, unknown>).status).toBe('answered');
+    // A refresh right then (pagehide) does not write it twice.
+    const writes = h.save.mock.calls.length;
+    window.dispatchEvent(new Event('pagehide'));
+    await flushPromises();
+    expect(h.save.mock.calls.length).toBe(writes);
+  });
+
   it('switching identity clears the screen and reads only the new identity session', async () => {
     sessionStorage.setItem(MAIN_KEY, 'aaaaaaaa-1111-2222-3333-444444444444');
     sessionStorage.setItem('smartbi.factoryAnalysisSessionId.main.F006.2000', 'cccccccc-1111-2222-3333-444444444444');
