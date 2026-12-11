@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.factory.StocktakeBulkImportPreviewDTO;
 import com.cretas.aims.entity.factory.FactoryStocktake;
@@ -46,6 +47,7 @@ public class StocktakeBulkImportController {
     private static final long MAX_FILE_BYTES = 10L * 1024 * 1024; // 10MB
 
     @GetMapping("/template")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "approval_stocktake:read"})
     @Operation(summary = "导出盘点填报模板", description = "按仓库导出当前账面库存，实盘数量列留空待填")
     public void exportTemplate(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
