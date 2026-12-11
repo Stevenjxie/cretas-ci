@@ -246,8 +246,8 @@ try {
     }
     foreach ($option in $ask.decisionOptions.PSObject.Properties) { $pythonEnvironment[$option.Name] = [string]$option.Value }
     $manifest.llmConfigured = $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY')
-    $manifest.askModels = @(@($ask.fast) + @($ask.quality) + $ask.decision + $(if ($manifest.choiceConfigured) { $ask.choice }) |
-        Where-Object { $_ } | Select-Object -Unique)
+    # The approved model set is derived from the router when run-python.py starts; there is no static list to record here.
+    $manifest.askModels = @()
     $manifest.askMissingEnvironment = $missing
     $manifest.askConfigurationIssue = if ($missing.Count) { 'missing_local_environment' }
         elseif (!$approved) { 'model_quota_approval_missing' }
