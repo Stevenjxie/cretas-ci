@@ -531,7 +531,7 @@ function openDisposition(): void {
 
 function openInspections(): void {
   if (preview.value?.batchId != null) {
-    void router.push({ path: '/quality/inspections', query: { batchId: String(preview.value.batchId) } });
+    void router.push({ path: '/quality/inspections', query: { view: 'records', batchId: String(preview.value.batchId) } });
   }
 }
 

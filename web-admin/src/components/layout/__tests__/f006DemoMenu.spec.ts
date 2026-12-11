@@ -27,7 +27,7 @@ describe('F006 administrator demo navigation', () => {
     expect(leaves.map(item => item.path)).toEqual(expect.arrayContaining([
       '/demo-flow', '/smart-bi/dashboard', '/smart-bi/analysis', '/production-analytics/cost',
       '/quality/label-qc', '/production/traceability', '/production/plans',
-      '/procurement/orders', '/warehouse/materials', '/production/material-flow', '/sales/orders', '/crew', '/quality/inspections', '/production-analytics/cost-summary', '/analytics/ai-reports', '/warehouse/inventory-query',
+      '/procurement/orders', '/warehouse/materials', '/production/material-flow', '/sales/orders', '/crew', '/quality/inspections?view=records', '/production-analytics/cost-summary', '/analytics/ai-reports', '/warehouse/inventory-query',
     ]));
     for (const item of leaves) {
       expect(router.resolve(item.path).matched.length, item.path).toBeGreaterThan(0);
@@ -37,7 +37,7 @@ describe('F006 administrator demo navigation', () => {
     }
     const sidebar = readFileSync(resolve(__dirname, '../AppSidebar.vue'), 'utf8');
     expect(sidebar).toContain('getF006DemoMenu(effectiveFactoryId.value, authStore.user?.id, roleCode.value)');
-    expect(sidebar).toContain('return [...demoMenu, ...sourceMenu]');
+    expect(sidebar).toContain('const visible = [...demoMenu, ...sourceMenu]');
     expect(sidebar).toContain('.map(item => filterMenuItem(item))');
   });
 });

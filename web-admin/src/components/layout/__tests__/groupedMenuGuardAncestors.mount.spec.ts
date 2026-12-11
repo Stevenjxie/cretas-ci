@@ -32,9 +32,9 @@ let pinia: ReturnType<typeof createPinia>;
 let disabledMenuPaths: string[] = [];
 let extraFeatures: Record<string, unknown>[] = [];
 
-function identity(role: string, onlyModules?: string[], factoryType = 'FACTORY', factoryId = 'P2-UNIT', actorId = 87) {
+function identity(role: string, onlyModules?: string[], factoryType = 'FACTORY', factoryId = 'P2-UNIT', actorId = 87, username = 'local-test') {
   const user: User = {
-    id: actorId, username: 'local-test', email: '', isActive: true, createdAt: '2026-11-13', updatedAt: '2026-11-13',
+    id: actorId, username, email: '', isActive: true, createdAt: '2026-11-13', updatedAt: '2026-11-13',
     userType: 'factory', factoryUser: { role, factoryId, factoryType, permissions: [] },
   } as User;
   useAuthStore().setUser(user);
@@ -258,7 +258,7 @@ describe('「全部铺开」按可见叶子数（审查 #1692 第 3 条，08-21 
  * 关的两档：只写 showInSidebar=false ⇒ 原 /smart-bi 组的叶子消失；
  * 平台「工厂菜单」页关 analytics（后端同时写 menuVisible=false + showInSidebar=false）⇒ 整组消失。
  */
-const SMART_BI_LEAVES = ['经营驾驶舱', 'AI 问答 / 数据分析', '经营分析'];
+const SMART_BI_LEAVES = ['总览', '生产与成本', '进销存与物料', '经营分析', '数据问答', '数据管理'];
 
 describe('P2b「数据与分析」对工厂默认显示、按厂可关（真挂载）', () => {
   it('阳性：FACTORY 工厂超管，没有任何 analytics 配置时整组可见，含原 /smart-bi 的页', async () => {
@@ -288,10 +288,11 @@ describe('P2b「数据与分析」对工厂默认显示、按厂可关（真挂�
     expect(titles).toContain('主数据');
   });
 
-  it('P6 阳性：成本分析三项（D1）、物料均价趋势（D6）在「数据与分析」下，在制品挂在「仓储管理」下', async () => {
+  it('P6 阳性：合并后的成本和物料入口可见，在制品仍挂在仓储管理', async () => {
     identity('factory_super_admin');
     const titles = await sidebarTitles();
-    for (const t of ['成本汇总', '成本损耗异常', '物料均价趋势', '在制品']) expect(titles, t).toContain(t);
+    for (const t of ['生产与成本', '进销存与物料', '在制品']) expect(titles, t).toContain(t);
+    for (const t of ['成本汇总', '成本损耗异常', '物料均价趋势']) expect(titles, t).not.toContain(t);
   });
 
   it('P6 阴性：该厂 showInSidebar=false ⇒ 搬进来的成本分析 / 物料均价跟着消失，在制品（仓储）不受影响', async () => {
@@ -299,7 +300,7 @@ describe('P2b「数据与分析」对工厂默认显示、按厂可关（真挂�
     extraFeatures = [{ moduleId: 'analytics', enabled: true, config: { showInSidebar: false } }];
     const titles = await sidebarTitles();
     expect(titles).not.toContain('数据与分析');
-    for (const t of ['成本汇总', '物料均价趋势']) expect(titles, t).not.toContain(t);
+    for (const t of ['生产与成本', '进销存与物料']) expect(titles, t).not.toContain(t);
     expect(titles).toContain('在制品');
     expect(titles).toContain('生产管理');
   });
@@ -350,5 +351,46 @@ describe('P3 顶层入口「今天」「待办」（真挂载）', () => {
     expect(flat(factoryMenuForType('RESTAURANT') as never)).not.toContain('今天');
     expect(flat(factoryMenuForType('LOGISTICS') as never)).not.toContain('待办');
     expect(flat(factoryMenuForType('FACTORY') as never)).toEqual(expect.arrayContaining(['今天', '待办']));
+  });
+});
+
+describe('B504 SmartBI entry permissions in the mounted sidebar', () => {
+  const entries = SMART_BI_LEAVES;
+
+  it('renders exactly six entries for an authorized factory user', async () => {
+    identity('factory_super_admin');
+    const sidebar = await mountSidebar();
+    const group = sidebar.findAll('.el-sub-menu')
+      .find(node => node.attributes('aria-label') === '数据与分析');
+    expect(group).toBeDefined();
+    const nodes = group!.element.querySelector('.el-menu')?.children ?? [];
+    expect(Array.from(nodes).map(node => node.querySelector('.menu-title-copy')?.textContent)).toEqual(entries);
+    sidebar.unmount();
+  });
+
+  it('shows six trial entries and only its four permitted data tools', async () => {
+    identity('factory_super_admin', undefined, 'FACTORY', 'LIUSHANMEN', 87, 'lsm_trial');
+    extraFeatures = [{ moduleId: 'integrations', enabled: true, integrations: { blacklake: { authorized: true } } }];
+    const sidebar = await mountSidebar();
+    const menu = sidebar.get('.sidebar-menu');
+    expect(Array.from(menu.element.children).filter(node => node.matches('.el-menu-item, .el-sub-menu'))
+      .map(node => node.querySelector('.menu-title-copy')?.textContent)).toEqual(entries);
+    expect(menu.findAll('.menu-title-copy').map(node => node.text()))
+      .toEqual([...entries, '查询模板', '数据完整度', '字段映射复核', '外部软件对照']);
+    const ask = menu.findAll('.el-menu-item').find(node => node.text() === '数据问答');
+    expect(ask).toBeDefined();
+    await ask!.trigger('click');
+    await flushPromises();
+    expect(sidebar.vm.$router.currentRoute.value.fullPath).toBe('/smart-bi/analysis?tab=query');
+    sidebar.unmount();
+  });
+
+  it.each(entries)('hides %s from a sales-only role', async (title) => {
+    identity('sales_manager', ['dashboard', 'sales']);
+    const sidebar = await mountSidebar();
+    const titles = sidebar.findAll('.menu-title-copy').map(node => node.text());
+    expect(titles).toContain('销售管理');
+    expect(titles).not.toContain(title);
+    sidebar.unmount();
   });
 });

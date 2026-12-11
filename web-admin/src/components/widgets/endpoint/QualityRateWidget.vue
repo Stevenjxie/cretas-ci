@@ -62,7 +62,7 @@ const rateColor = computed(() => {
 });
 
 function goToInspections(): void {
-  void router.push('/quality/inspections');
+  void router.push('/quality/inspections?view=records');
 }
 </script>
 

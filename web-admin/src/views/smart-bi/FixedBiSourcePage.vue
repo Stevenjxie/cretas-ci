@@ -4,14 +4,15 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { explicitNativeBiSource, useFixedBiSource } from '@/composables/useFixedBiSource';
 import { resolveProductionAnalysisTab, canSeeFactoryTypeGatedTabs } from '@/views/production/productionAnalysisTab';
-import { resolveBusinessAnalysisTab } from './businessAnalysisTab';
+import { businessKpiQuery, resolveBusinessAnalysisTab, resolveBusinessKpiSection } from './businessAnalysisTab';
 import BlacklakeFixedBoard from './BlacklakeFixedBoard.vue';
 import PageAiChatHost from './components/analysis/PageAiChatHost.vue';
 import type { FixedBiModule } from './blacklakeFixedBi';
 import { useT } from '@/i18n-pilot/useT';
 
-const props = defineProps<{ page: FixedBiModule | 'business' | 'productionHub' }>();
+const props = defineProps<{ page: FixedBiModule | 'business' | 'productionHub'; sharedAiHost?: boolean }>();
 const { t } = useT();
+const nativeHost = computed(() => props.sharedAiHost ? 'div' : PageAiChatHost);
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
@@ -24,7 +25,6 @@ provide(explicitNativeBiSource, computed(() => nativeSelected.value || state.val
 const businessTabs = [
   { key: 'finance', labelKey: 'common.blacklakeFixed.module.finance' }, { key: 'sales', labelKey: 'common.blacklakeFixed.module.sales' },
   { key: 'trend', labelKey: 'common.blacklakeFixed.module.trend' }, { key: 'kpi', labelKey: 'common.blacklakeFixed.tab.kpi' },
-  { key: 'factory', labelKey: 'common.blacklakeFixed.module.factory' },
 ];
 const productionTabs = [
   { key: 'data-analysis', labelKey: 'common.blacklakeFixed.module.production', module: 'production' },
@@ -40,17 +40,17 @@ const businessTab = computed(() => resolveBusinessAnalysisTab(route.query));
 const productionTab = computed(() => resolveProductionAnalysisTab(
   { tab: route.query.tab || 'data-analysis' }, auth.factoryType, true,
 ));
+const kpiSection = computed(() => resolveBusinessKpiSection(route.query));
 const selectedModule = computed<FixedBiModule>(() => {
-  if (props.page === 'business') return businessTab.value === 'kpi' && route.query.sub === 'indicator'
-    ? 'indicator' : businessTab.value;
+  if (props.page === 'business') return businessTab.value === 'kpi' ? kpiSection.value : businessTab.value;
   if (props.page === 'productionHub') return productionTabs.find(tab => tab.key === productionTab.value)?.module ?? 'production';
   return props.page;
 });
 function selectTab(tab: string | number) {
-  void router.replace({ query: { ...route.query, tab: String(tab) } });
+  void router.replace({ query: { ...route.query, tab: String(tab), section: undefined, sub: undefined }, hash: route.hash });
 }
 function selectKpi(sub: string | number) {
-  void router.replace({ query: { ...route.query, tab: 'kpi', sub: String(sub) } });
+  void router.replace({ query: { ...route.query, ...businessKpiQuery(sub) }, hash: route.hash });
 }
 </script>
 
@@ -82,9 +82,10 @@ function selectKpi(sub: string | number) {
           </el-tab-pane>
         </el-tabs>
         <el-radio-group v-if="businessTab === 'kpi'" class="bi-source-control"
-          :model-value="route.query.sub === 'indicator' ? 'indicator' : 'kpi'" :aria-label="t('common.blacklakeFixed.source.kpiGroup')" @change="selectKpi">
+          :model-value="kpiSection" :aria-label="t('common.blacklakeFixed.source.kpiGroup')" @change="selectKpi">
           <el-radio-button value="kpi">{{ t('common.blacklakeFixed.module.kpi') }}</el-radio-button>
           <el-radio-button value="indicator">{{ t('common.blacklakeFixed.module.indicator') }}</el-radio-button>
+          <el-radio-button value="factory">{{ t('common.blacklakeFixed.module.factory') }}</el-radio-button>
         </el-radio-group>
       </template>
       <el-tabs v-if="page === 'productionHub'" :model-value="productionTab" @tab-change="selectTab">
@@ -95,9 +96,9 @@ function selectKpi(sub: string | number) {
       <BlacklakeFixedBoard :factory-id="factoryId" :module="selectedModule" :default-period="period" :overview="overview" />
     </template>
     <!-- 本系统数据页统一挂「问 AI」抽屉 (B525)；黑湖固定看板自带对话分析，不重复挂 -->
-    <PageAiChatHost v-else><slot /></PageAiChatHost>
+    <component :is="nativeHost" v-else><slot :hasExternalSource="true" /></component>
   </div>
-  <PageAiChatHost v-else><slot /></PageAiChatHost>
+  <component :is="nativeHost" v-else><slot :hasExternalSource="false" /></component>
 </template>
 
 <style scoped>

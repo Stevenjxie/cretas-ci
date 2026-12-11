@@ -36,12 +36,12 @@ describe('生产管理 5 个 hub —— 旧路径 redirect (LIUSHANMEN IA 收拢
     { from: '/production/restock-board', toPath: '/production/kanban', tab: 'restock-board' },
     { from: '/production/delivery-warnings', toPath: '/production/kanban', tab: 'delivery-warnings' },
     // 生产分析 hub
-    { from: '/analytics/production-report', toPath: '/production/analysis-query', tab: 'workshop-report' },
-    { from: '/production-analytics/production', toPath: '/production/analysis-query', tab: 'data-analysis' },
-    { from: '/production/bom-achievement', toPath: '/production/analysis-query', tab: 'bom-achievement' },
-    { from: '/production/process-io', toPath: '/production/analysis-query', tab: 'process-io' },
-    { from: '/production/labor-efficiency', toPath: '/production/analysis-query', tab: 'labor-efficiency' },
-    { from: '/production-analytics/yield-cost', toPath: '/production/analysis-query', tab: 'yield-cost' },
+    { from: '/analytics/production-report', toPath: '/smart-bi/production-cost', tab: 'data-analysis' },
+    { from: '/production-analytics/production', toPath: '/smart-bi/production-cost', tab: 'data-analysis' },
+    { from: '/production/bom-achievement', toPath: '/smart-bi/production-cost', tab: 'bom-achievement' },
+    { from: '/production/process-io', toPath: '/smart-bi/production-cost', tab: 'process-io' },
+    { from: '/production/labor-efficiency', toPath: '/smart-bi/production-cost', tab: 'labor-efficiency' },
+    { from: '/production-analytics/yield-cost', toPath: '/smart-bi/production-cost', tab: 'cost-summary' },
     // 工序 hub
     { from: '/system/work-processes', toPath: '/production/process-hub', tab: 'work-processes' },
     { from: '/system/product-processes', toPath: '/production/process-hub', tab: 'product-processes' },
@@ -94,12 +94,13 @@ describe('生产管理 5 个 hub —— 旧路径 redirect (LIUSHANMEN IA 收拢
       landed.add(router.currentRoute.value.path);
     }
     expect(landed.size).toBe(1);
-    expect(Array.from(landed)).toEqual(['/production/analysis-query']);
+    expect(Array.from(landed)).toEqual(['/smart-bi/production-cost']);
   });
 
-  it('/production-analytics/cost-summary 不受影响 (不在合并范围内, 仍指向自己的组件)', async () => {
+  it('/production-analytics/cost-summary 迁入成本汇总页签', async () => {
     await router.push('/production-analytics/cost-summary');
-    expect(router.currentRoute.value.path).toBe('/production-analytics/cost-summary');
-    expect(router.currentRoute.value.redirectedFrom).toBeUndefined();
+    expect(router.currentRoute.value.path).toBe('/smart-bi/production-cost');
+    expect(router.currentRoute.value.query.tab).toBe('cost-summary');
+    expect(router.currentRoute.value.redirectedFrom?.path).toBe('/production-analytics/cost-summary');
   });
 });

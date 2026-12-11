@@ -33,6 +33,7 @@
  */
 import { ref, reactive, computed, watch, onMounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useT } from '@/i18n-pilot/useT';
 import { useAuthStore } from '@/store/modules/auth';
 import FinancialDashboardPBI from './FinancialDashboardPBI.vue';
 import FactoryChartRecommendations from './FactoryChartRecommendations.vue';
@@ -41,7 +42,7 @@ import TrendsView from '@/views/analytics/trends/index.vue';
 import IndicatorCenterDashboard from '@/views/indicator-center/IndicatorCenterDashboard.vue';
 import FactoryKpiPanel from './components/analysis/FactoryKpiPanel.vue';
 import { defaultFactoryChartPeriod } from './factoryChartState';
-import { resolveBusinessAnalysisTab, type BusinessAnalysisTab } from './businessAnalysisTab';
+import { businessKpiQuery, resolveBusinessAnalysisTab, resolveBusinessKpiSection, type BusinessAnalysisTab } from './businessAnalysisTab';
 import ChartInsights from './components/analysis/ChartInsights.vue';
 import AnalysisChatPanel from './components/analysis/AnalysisChatPanel.vue';
 import { providePageAiScope } from './components/analysis/pageAiChat';
@@ -64,6 +65,7 @@ import {
   getFactoryKpi,
 } from '@/api/smartbi/factoryOverview';
 
+const { t } = useT();
 const route = useRoute();
 const router = useRouter();
 
@@ -73,22 +75,25 @@ useChartAutoResize(hubRoot);
 
 const activeTab = ref<BusinessAnalysisTab>(resolveBusinessAnalysisTab(route.query));
 // KPI·指标 内层子 tab (kpi 看板 / 指标中心)。?sub= 同步, 默认 kpi。
-const kpiSubTab = ref<string>(route.query.sub === 'indicator' ? 'indicator' : 'kpi');
+const kpiSubTab = ref<string>(resolveBusinessKpiSection(route.query));
 const productionPeriod = ref(defaultFactoryChartPeriod());
 
 // 外部 query 变化 (e.g. 旧路径 redirect 带入 ?tab=) → 同步激活 tab。
 watch(
-  () => route.query.tab,
-  () => { activeTab.value = resolveBusinessAnalysisTab(route.query); },
+  () => route.query,
+  () => {
+    activeTab.value = resolveBusinessAnalysisTab(route.query);
+    kpiSubTab.value = resolveBusinessKpiSection(route.query);
+  },
 );
 
 function syncQuery(name: string) {
   // replace 而非 push — tab 切换不污染浏览器返回栈 (与 FinancialDashboardPBI section 同模式)。
-  router.replace({ query: { ...route.query, tab: name } });
+  router.replace({ query: { ...route.query, tab: name, section: undefined, sub: undefined }, hash: route.hash });
 }
 
 function syncKpiSubQuery(name: string) {
-  router.replace({ query: { ...route.query, tab: 'kpi', sub: name } });
+  router.replace({ query: { ...route.query, ...businessKpiQuery(name) }, hash: route.hash });
 }
 
 // ============================================================
@@ -232,7 +237,7 @@ async function focusChart(key: string) {
             <TrendsView />
           </el-tab-pane>
           <el-tab-pane name="kpi" lazy>
-            <template #label><span data-tour="business.kpi">KPI·指标</span></template>
+            <template #label><span data-tour="business.kpi">{{ t('common.smartBiNav.kpiBoard') }}</span></template>
             <el-tabs v-model="kpiSubTab" type="card" class="kpi-sub-tabs" @tab-change="syncKpiSubQuery">
               <el-tab-pane label="KPI看板" name="kpi" lazy>
                 <FactoryKpiPanel :key="authStore.factoryId" v-model:period="productionPeriod" />
@@ -240,10 +245,10 @@ async function focusChart(key: string) {
               <el-tab-pane label="指标中心" name="indicator" lazy>
                 <IndicatorCenterDashboard />
               </el-tab-pane>
+              <el-tab-pane label="工厂图表" name="factory" lazy>
+                <FactoryChartRecommendations v-model:period="productionPeriod" />
+              </el-tab-pane>
             </el-tabs>
-          </el-tab-pane>
-          <el-tab-pane label="工厂图表" name="factory" lazy>
-            <FactoryChartRecommendations v-model:period="productionPeriod" />
           </el-tab-pane>
         </el-tabs>
       </div>

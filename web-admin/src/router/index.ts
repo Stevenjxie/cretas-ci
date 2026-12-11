@@ -1,3 +1,4 @@
+import { useT } from '@/i18n-pilot/useT';
 /**
  * Vue Router 配置
  */
@@ -15,6 +16,7 @@ import opsRoutes from './modules/ops';
 import { buildHubRedirect } from './analysisHubRedirect';
 import { fixedBiRoute } from './fixedBiRoute';
 import { withPageAiChat } from './withPageAiChat';
+import { legacySmartBiPaths, legacySmartBiRedirect, smartBiPaths } from './smartBiNavigation';
 import { buildInventoryQueryRedirect, buildStocktakeQueryRedirect } from './warehouseHubRedirect';
 import {
   buildApprovalQueryRedirect,
@@ -889,13 +891,13 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
       {
         path: 'quality',
         name: 'Quality',
-        redirect: '/quality/inspections',
+        redirect: to => ({ path: '/quality/inspections', query: { ...to.query, view: 'records' }, hash: to.hash }),
         meta: { requiresAuth: true, title: '质量管理', icon: 'Checked', module: 'quality' },
         children: [
           {
             path: 'inspections',
             name: 'QualityInspections',
-            component: fixedBiRoute(() => import('@/views/quality/inspections/list.vue'), 'quality'),
+            component: () => import('@/views/quality/inspections/list.vue'),
             meta: { requiresAuth: true, title: '质检记录', module: 'quality' }
           },
           {
@@ -2624,6 +2626,29 @@ meta: { requiresAuth: true, title: '校准列表', module: 'system', roles: plat
 
       // SmartBI 智能BI (导入自模块)
       ...smartBIRoutes,
+      {
+        path: smartBiPaths.overview, name: 'SmartBIOverview',
+        component: () => import('@/views/smart-bi/SmartBiOverview.vue'),
+        meta: { title: useT().zh('nav.menu.smartbi_overview'), requiresAuth: true },
+      },
+      {
+        path: smartBiPaths.production, name: 'SmartBIProductionCost',
+        component: () => import('@/views/smart-bi/SmartBiProductionCost.vue'),
+        meta: { title: useT().zh('nav.menu.smartbi_production_cost'), requiresAuth: true },
+      },
+      {
+        path: smartBiPaths.inventory, name: 'SmartBIInventoryMaterial',
+        component: () => import('@/views/smart-bi/SmartBiInventoryMaterial.vue'),
+        meta: { title: useT().zh('nav.menu.smartbi_inventory_material'), requiresAuth: true },
+      },
+      {
+        path: smartBiPaths.data, name: 'SmartBIDataManagement',
+        component: () => import('@/views/smart-bi/QueryTemplateManager.vue'),
+        meta: { title: useT().zh('nav.menu.data_management'), requiresAuth: true },
+      },
+      ...['/lsm/cost', '/unified/reports'].map(path => ({
+        path, redirect: '/404',
+      })),
 
       // CRM 会员与营销 (P0 — 会员分析; 导入自模块)
       ...crmRoutes,
@@ -2643,9 +2668,22 @@ meta: { requiresAuth: true, title: '校准列表', module: 'system', roles: plat
   }
 ];
 
+// Keep the original records and meta so redirected URLs and embedded pages can
+// still be checked against the policy of each source page.
+function migrateSmartBiRoutes(records: RouteRecordRaw[], parent = ''): RouteRecordRaw[] {
+  return records.map(record => {
+    const path = record.path.startsWith('/') ? record.path : `${parent}/${record.path}`;
+    const children = record.children && migrateSmartBiRoutes(record.children, path === '/' ? '' : path);
+    if (!legacySmartBiPaths.has(path)) return children ? { ...record, children } : record;
+    return { ...record, children, redirect: to => legacySmartBiRedirect(path, to) ?? '/404' };
+  });
+}
+
+export const appRoutes = [...baseRoutes, ...migrateSmartBiRoutes(businessRoutes)];
+
 const router = createRouter({
   history: createWebHistory(),
-  routes: [...baseRoutes, ...businessRoutes]
+  routes: appRoutes
 });
 
 // 注意：路由守卫需要在 pinia 初始化后设置，因此移到 main.ts 中调用

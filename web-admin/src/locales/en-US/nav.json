@@ -1,4 +1,9 @@
 {
+  "nav.menu.smartbi_overview": "Overview",
+  "nav.menu.smartbi_production_cost": "Production & costs",
+  "nav.menu.smartbi_inventory_material": "Inventory & materials",
+  "nav.menu.smartbi_ask": "Data Q&A",
+  "nav.menu.smartbi_file_import": "File import",
   "nav.menu.cost_by_product": "Cost by product",
   "nav.tabs.open": "Open tasks",
   "nav.tabs.reference": "{title} · Drag right for a read-only reference",

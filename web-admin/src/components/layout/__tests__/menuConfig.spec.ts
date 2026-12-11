@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { financeManagerMenu, groupedMenuConfig, menuConfig, type MenuItem } from '../menuConfig';
+import { financeManagerMenu, groupedMenuConfig, menuConfig, projectSmartBiMenu, type MenuItem } from '../menuConfig';
 import router from '@/router';
 
 function findGroup(path: string): MenuItem | undefined {
@@ -876,5 +876,19 @@ describe('数据与分析：外部软件对照紧跟异常预警 (B525, Steve 11
   it('成本差异 / 成本损耗异常 (生产侧入口) 已在「数据与分析 › 成本分析」里', () => {
     expect(paths).toContain('/production/cost-variance');
     expect(paths).toContain('/production/cost-deviation-cases');
+  });
+});
+
+describe('B504 projection from permitted leaves', () => {
+  it('does not recreate any of the six entries from an unrelated visible module', () => {
+    const sales: MenuItem = { path: '/sales/orders', title: 'Sales', icon: '', module: 'sales' };
+    expect(projectSmartBiMenu([sales], false, true)).toEqual([sales]);
+  });
+
+  it('retains the exact permitted data child and does not recreate the other leaves', () => {
+    const child: MenuItem = { path: '/smart-bi/query-templates', title: 'Templates', icon: '', module: 'analytics' };
+    const [group] = projectSmartBiMenu([child], true);
+    expect(group.path).toBe('/smart-bi/data');
+    expect(group.children?.map(item => [item.path, item.module])).toEqual([[child.path, child.module]]);
   });
 });

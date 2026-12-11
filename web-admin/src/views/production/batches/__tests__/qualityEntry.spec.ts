@@ -46,7 +46,7 @@ describe('批次详情复用既有质检入口', () => {
     expect(wrapper.text()).toContain('生产清点的合格数量不等于质检放行');
     const button = wrapper.findAll('button').find(b => b.text() === '查看本批次质检');
     expect(button).toBeDefined(); await button!.trigger('click');
-    expect(state.push).toHaveBeenCalledWith({ path: '/quality/inspections', query: { batchId: '15', batchNumber: 'BOX-15' } });
+    expect(state.push).toHaveBeenCalledWith({ path: '/quality/inspections', query: { view: 'records', batchId: '15', batchNumber: 'BOX-15' } });
   });
   it.each([['PENDING_INSPECTION', '待检验'], ['NEEDS_REVIEW', '待审核'],
     ['PASSED', '已通过'], ['QUALIFIED', '合格'], ['FAILED', '不合格'],

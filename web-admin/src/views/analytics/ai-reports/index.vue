@@ -11,6 +11,7 @@ import { formatReportTime, renderReportMarkdown } from './reportMarkdown';
 import { markdownToPlainSummary } from '@/utils/markdownPlain';
 import type { AIReportDetail, AIReportSummary, OperatingReportType } from '@/api/aiReports';
 import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { smartBiPaths } from '@/router/smartBiNavigation';
 import { buildAiReportsAiContexts } from './aiReportsAiContexts';
 
 const { t } = i18n.global;
@@ -18,6 +19,7 @@ const auth = useAuthStore();
 const permissions = usePermissionStore();
 const route = useRoute();
 const router = useRouter();
+const routeReportId = computed(() => route.query?.reportId ?? route.params.reportId);
 const reports = ref<AIReportSummary[]>([]);
 const report = ref<AIReportDetail | null>(null);
 const latestArchived = ref<AIReportDetail | null>(null);
@@ -108,7 +110,8 @@ async function openReport(id: number, updateRoute = true) {
   const epoch = readEpoch;
   const sequence = ++detailSequence;
   detailOpen.value = true; detailLoading.value = true; report.value = null; detailError.value = '';
-  if (updateRoute) void router.push({ name: 'AnalyticsAIReportDetail', params: { reportId: id } });
+  if (updateRoute) void router.push({ path: smartBiPaths.overview,
+    query: { ...route.query, focus: 'report', reportId: id }, hash: route.hash });
   try {
     const response = await getAIReport(factoryId.value, id);
     if (!response.success || !response.data) throw new Error(response.message || t('common.operatingReport.detailFailed'));
@@ -161,12 +164,20 @@ async function exportFile(format: ReportExportFormat) {
 }
 function rowClick(row: AIReportSummary) { void openReport(row.id); }
 function closeDetail() {
-  if (route.params.reportId) void router.replace({ name: 'AnalyticsAIReports' });
+  if (routeReportId.value) void router.replace({ path: smartBiPaths.overview,
+    query: { ...route.query, focus: 'report', reportId: undefined }, hash: route.hash });
 }
 watch(filter, () => void load());
-watch(() => route.params.reportId, (id) => { if (id && Number.isSafeInteger(Number(id))) void openReport(Number(id), false); });
+watch(routeReportId, (id) => {
+  if (id && Number.isSafeInteger(Number(id))) void openReport(Number(id), false);
+  else { detailSequence += 1; detailOpen.value = false; }
+});
 watch([factoryId, () => auth.currentRole, () => auth.user?.id], () => { readEpoch += 1; detailSequence += 1; report.value = null; latestArchived.value = null; latestArchiveSummary.value = ''; reports.value = []; loaded.value = false; detailOpen.value = false; void load(); });
-onMounted(() => { void load(); if (route.params.reportId) void openReport(Number(route.params.reportId), false); });
+onMounted(() => {
+  void load();
+  const id = routeReportId.value;
+  if (id && Number.isSafeInteger(Number(id))) void openReport(Number(id), false);
+});
 </script>
 
 <template>
