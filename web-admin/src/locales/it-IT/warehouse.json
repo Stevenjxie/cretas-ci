@@ -228,7 +228,7 @@
   "warehouse.material_types_list.text_93f3cc1f06e5": "Impostato manualmente; il riempimento automatico non sovrascriverà questo campo.",
   "warehouse.material_types_list.text_a3c2c7c43337": "Classificazione dettagliata (opzionale)",
   "warehouse.material_types_list.text_a8c3698b5b8c": "Disabilitato",
-  "warehouse.material_types_list.text_aaee3b64369a": "Per i nuovi record l’unità predefinita è kg (chilogrammi). È possibile cambiarla in base all’unità di misura effettiva al ricevimento.",
+  "warehouse.material_types_list.text_4afe80be8808": "Selezionare l’unità di misura utilizzata al ricevimento del materiale.",
   "warehouse.material_types_list.text_ad830c699136": "per il carico in giacenza.",
   "warehouse.material_types_list.text_b438f58443e9": "Il codice suggerito si può modificare. Deve essere univoco nello stabilimento.",
   "warehouse.material_types_list.text_b696e9d438aa": "Il tipo base determina il prefisso del codice materiale; la classificazione dettagliata sotto è opzionale.",

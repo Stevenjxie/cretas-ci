@@ -226,7 +226,7 @@
   "warehouse.material_types_list.text_93f3cc1f06e5": "已手动设置，自动填充将不再覆盖此字段",
   "warehouse.material_types_list.text_a3c2c7c43337": "详细分类（选填）",
   "warehouse.material_types_list.text_a8c3698b5b8c": "已停用",
-  "warehouse.material_types_list.text_aaee3b64369a": "新建默认 kg（公斤），可按实际入库计量单位修改",
+  "warehouse.material_types_list.text_4afe80be8808": "请选择实际入库使用的计量单位",
   "warehouse.material_types_list.text_ad830c699136": "记账。",
   "warehouse.material_types_list.text_b438f58443e9": "系统建议后可修改；同一工厂内不可重复。",
   "warehouse.material_types_list.text_b696e9d438aa": "基本类型决定料号前缀；下方详细分类为选填。",

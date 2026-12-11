@@ -75,10 +75,10 @@ class RawMaterialTypeMasterDataGuardTest {
     }
 
     @Test
-    void nonPackagingCreateDefaultsUnitAndTaxAndKeepsReferencePrice() {
+    void nonPackagingCreateKeepsExplicitUnitAndDefaultsTaxAndKeepsReferencePrice() {
         stubCreate("原料");
         RawMaterialTypeDTO dto = baseCreateDto("  牛肉  ");
-        dto.setUnit("  ");
+        dto.setUnit(" kg ");
         dto.setStorageType("frozen");
         dto.setTaxIncludedUnitPrice(new BigDecimal("113.00"));
 

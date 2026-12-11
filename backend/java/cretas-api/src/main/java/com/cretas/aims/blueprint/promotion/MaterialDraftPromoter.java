@@ -365,7 +365,8 @@ class MaterialDraftPromoter implements DraftPromoter {
         if (!capabilityBlockers(draft).isEmpty()) throw new IllegalStateException("Blocked material update reached live writer");
         MaterialTypeDraft row = ((MaterialSource) draft.source()).draft();
         RawMaterialTypeDTO dto = new RawMaterialTypeDTO();
-        dto.setName(row.getDesiredName()); dto.setUnit(row.getDesiredUnit());
+        dto.setName(row.getDesiredName());
+        if (row.getDesiredUnit() != null) dto.setUnit(row.getDesiredUnit());
         dto.setStorageType((String) draft.after().get("storageType")); dto.setShelfLifeDays(row.getDesiredShelfLifeDays());
         dto.setIsByproduct(Boolean.TRUE.equals(row.getDesiredIsByproduct()));
         dto.setAssociatedCustomerId((String) before(draft).get("associatedCustomerId"));

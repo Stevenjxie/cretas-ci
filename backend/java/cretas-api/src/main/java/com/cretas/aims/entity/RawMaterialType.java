@@ -34,7 +34,7 @@ import java.util.List;
  *   <tr><td>code</td><td>code</td><td>原材料编码（如：DY、HHY）</td></tr>
  *   <tr><td>name</td><td>name</td><td>原材料名称（如：带鱼、黄花鱼）</td></tr>
  *   <tr><td>category</td><td>category</td><td>类别（如：海水鱼、淡水鱼、虾类）</td></tr>
- *   <tr><td>unit</td><td>unit</td><td>计量单位（默认：kg）</td></tr>
+ *   <tr><td>unit</td><td>unit</td><td>计量单位</td></tr>
  *   <tr><td>unitPrice</td><td>unit_price</td><td>单价</td></tr>
  *   <tr><td>storageType</td><td>storage_type</td><td>存储方式（fresh/frozen/dry）</td></tr>
  *   <tr><td>shelfLifeDays</td><td>shelf_life_days</td><td>保质期（天）</td></tr>
