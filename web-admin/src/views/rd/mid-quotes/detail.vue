@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDescriptions, CompatDescriptionsItem, CompatEmpty, CompatForm, CompatFormItem, CompatInputNumber, CompatOption, CompatSelect, CompatTag, CompatText } from '@/components/compat';
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * SP10: 中报价汇算卡
  * POST /api/mobile/{factoryId}/rd/quotations/{taskId}/calculate-mid-quote
@@ -9,7 +15,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
-import { ElMessage } from 'element-plus';
+
 import type { TableRow } from '@/types/api';
 
 const route = useRoute();
@@ -51,11 +57,11 @@ async function loadTrialBatches() {
 
 async function handleCalculate() {
   if (!calcForm.value.trialBatchId) {
-    ElMessage.warning('请选择试制批次');
+    ElMessage.warning(t('rd.mid_quotes_detail.message_bb80fa694b36'));
     return;
   }
   if (calcForm.value.materialCostPerKg == null) {
-    ElMessage.warning('请填写材料成本/kg（移动均价自动算待 R12 上线）');
+    ElMessage.warning(t('rd.mid_quotes_detail.message_fb442765fdb0'));
     return;
   }
   calculating.value = true;
@@ -71,7 +77,7 @@ async function handleCalculate() {
     const res = await post(`/${factoryId.value}/rd/quotations/${taskId.value}/calculate-mid-quote`, payload);
     if (res.success !== false) {
       midQuoteResult.value = res.data as TableRow;
-      ElMessage.success('中报价汇算完成');
+      ElMessage.success(t('rd.mid_quotes_detail.message_0a21420a5755'));
       // 超支预警 sticky
       if (res.data?.varianceAlert) {
         ElMessage({
@@ -93,117 +99,117 @@ onMounted(loadTrialBatches);
 
 <template>
   <div class="page-wrapper" v-loading="loading">
-    <el-card shadow="never">
+    <UCard >
       <template #header>
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div style="display:flex;align-items:center;gap:12px">
-            <el-button link @click="router.back()">← 返回</el-button>
-            <span style="font-size:16px;font-weight:600">中报价汇算</span>
+            <UButton color="neutral" variant="link" @click="router.back()">{{ t('rd.mid_quotes_detail.action_3a14a3c2be4d') }}</UButton>
+            <span style="font-size:16px;font-weight:600">{{ t('rd.mid_quotes_detail.text_08831ee3c123') }}</span>
           </div>
-          <el-button @click="router.push(`/rd/quotations/${taskId}/three-price`)" type="info" plain>
-            查看三价对比
-          </el-button>
+          <UButton @click="router.push(`/rd/quotations/${taskId}/three-price`)" color="info" variant="outline">
+            {{ t('rd.mid_quotes_detail.action_ff42957ac008') }}
+          </UButton>
         </div>
       </template>
 
       <!-- 无价格权限 -->
-      <el-alert v-if="!canViewPrice" type="warning" :closable="false"
-        title="您的角色无成本查看权限" style="margin-bottom:16px" />
+      <CompatAlert v-if="!canViewPrice" type="warning" :closable="false"
+        :title="t('rd.mid_quotes_detail.title_91f7a85fff11')" style="margin-bottom:16px" />
 
       <!-- 汇算触发表单 -->
-      <el-card v-if="canWrite" shadow="never" style="margin-bottom:16px;background:#f8faff;border:1px solid #d9e7ff">
-        <template #header><span style="font-weight:600">触发中报价汇算</span></template>
-        <el-form label-width="140px">
-          <el-form-item label="选择试制批次" required>
-            <el-select
+      <UCard v-if="canWrite"  style="margin-bottom:16px;background:#f8faff;border:1px solid #d9e7ff">
+        <template #header><span style="font-weight:600">{{ t('rd.mid_quotes_detail.text_e603092428bf') }}</span></template>
+        <CompatForm label-width="140px">
+          <CompatFormItem :label="t('rd.mid_quotes_detail.label_176db66068b5')" required>
+            <CompatSelect
               v-model="calcForm.trialBatchId"
-              placeholder="请选择试制批次 (is_trial=true)"
+              :placeholder="t('rd.mid_quotes_detail.placeholder_7e061c8c1b32')"
               filterable
               style="width:320px"
             >
-              <el-option
+              <CompatOption
                 v-for="b in trialBatches"
                 :key="b.id"
                 :label="`${b.batchNumber || b.id} · ${b.productName || '未知产品'}${b.status ? ' [' + b.status + ']' : ''}`"
                 :value="b.id"
               />
-            </el-select>
-            <el-text type="info" style="margin-left:8px;font-size:12px">
-              仅显示 is_trial=true 的批次；任务 {{ taskId }}
-            </el-text>
-          </el-form-item>
-          <el-form-item label="材料成本/kg" required>
-            <el-input-number v-model="calcForm.materialCostPerKg" :min="0" :precision="4" style="width:200px" />
-            <el-text type="info" style="margin-left:8px;font-size:12px">必填（移动均价自动算待 R12 上线）</el-text>
-          </el-form-item>
-          <el-form-item label="人工成本/kg (手填)">
-            <el-input-number v-model="calcForm.laborCostPerKg" :min="0" :precision="4" style="width:200px" />
-          </el-form-item>
-          <el-form-item label="间接成本/kg (手填)">
-            <el-input-number v-model="calcForm.overheadCostPerKg" :min="0" :precision="4" style="width:200px" />
-          </el-form-item>
-          <el-form-item label="超支阈值 (%)">
-            <el-input-number v-model="calcForm.varianceThresholdPct" :min="0" :max="100" :precision="1" style="width:160px" />
-            <el-text type="info" style="margin-left:8px;font-size:12px">留空则用全局配置（默认10%）</el-text>
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="calculating" @click="handleCalculate">开始汇算</el-button>
-          </el-form-item>
-        </el-form>
-      </el-card>
+            </CompatSelect>
+            <CompatText type="info" style="margin-left:8px;font-size:12px">
+              {{ t('rd.mid_quotes_detail.text_463a6ec7d1e1') }} {{ taskId }}
+            </CompatText>
+          </CompatFormItem>
+          <CompatFormItem :label="t('rd.mid_quotes_detail.label_77d2b53faaf1')" required>
+            <CompatInputNumber v-model="calcForm.materialCostPerKg" :min="0" :precision="4" style="width:200px" />
+            <CompatText type="info" style="margin-left:8px;font-size:12px">{{ t('rd.mid_quotes_detail.text_1fbba7be7371') }}</CompatText>
+          </CompatFormItem>
+          <CompatFormItem :label="t('rd.mid_quotes_detail.label_759a9e1fd793')">
+            <CompatInputNumber v-model="calcForm.laborCostPerKg" :min="0" :precision="4" style="width:200px" />
+          </CompatFormItem>
+          <CompatFormItem :label="t('rd.mid_quotes_detail.label_3122b3ab6fb1')">
+            <CompatInputNumber v-model="calcForm.overheadCostPerKg" :min="0" :precision="4" style="width:200px" />
+          </CompatFormItem>
+          <CompatFormItem :label="t('rd.mid_quotes_detail.label_79f529041c3d')">
+            <CompatInputNumber v-model="calcForm.varianceThresholdPct" :min="0" :max="100" :precision="1" style="width:160px" />
+            <CompatText type="info" style="margin-left:8px;font-size:12px">{{ t('rd.mid_quotes_detail.text_0785b34ff2c4') }}</CompatText>
+          </CompatFormItem>
+          <CompatFormItem>
+            <UButton color="primary" :loading="calculating" @click="handleCalculate">{{ t('rd.mid_quotes_detail.action_69555be8ebf3') }}</UButton>
+          </CompatFormItem>
+        </CompatForm>
+      </UCard>
 
       <!-- 汇算结果 -->
       <template v-if="midQuoteResult">
-        <el-alert
+        <CompatAlert
           v-if="midQuoteResult.varianceAlert"
           type="error"
           :closable="false"
           style="margin-bottom:12px"
           :title="`⚠️ 中试成本超出预报价 ${midQuoteResult.costVariancePct?.toFixed ? midQuoteResult.costVariancePct.toFixed(1) : midQuoteResult.costVariancePct}%，仍可确认`"
         />
-        <el-card shadow="never" style="border:2px solid #e6a23c">
-          <template #header><span style="font-weight:600;color:#e6a23c">中报价汇算结果</span></template>
-          <el-descriptions :column="3" border>
-            <el-descriptions-item label="试制产出 kg">{{ midQuoteResult.trialOutputKg ?? '—' }}</el-descriptions-item>
-            <el-descriptions-item label="实际出成率">
+        <UCard  style="border:2px solid #e6a23c">
+          <template #header><span style="font-weight:600;color:#e6a23c">{{ t('rd.mid_quotes_detail.text_8175cdeaa87e') }}</span></template>
+          <CompatDescriptions :column="3" border>
+            <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_fc3d2c6cb6e7')">{{ midQuoteResult.trialOutputKg ?? '—' }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_58e88cc24d77')">
               {{ midQuoteResult.actualYieldRate != null ? `${(Number(midQuoteResult.actualYieldRate) * 100).toFixed(1)}%` : '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="状态">
-              <el-tag :type="midQuoteResult.status === 'CONFIRMED' ? 'success' : 'warning'" size="small">
+            </CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_6320b4a8722a')">
+              <CompatTag :type="midQuoteResult.status === 'CONFIRMED' ? 'success' : 'warning'" size="small">
                 {{ ({ DRAFT: '草稿', CALCULATED: '已汇算', CONFIRMED: '已确认' } as Record<string, string>)[String(midQuoteResult.status)] || midQuoteResult.status }}
-              </el-tag>
-            </el-descriptions-item>
+              </CompatTag>
+            </CompatDescriptionsItem>
             <template v-if="canViewPrice">
-              <el-descriptions-item label="材料成本/kg">
-                {{ midQuoteResult.materialCostPerKg != null ? `¥${midQuoteResult.materialCostPerKg}/kg` : '部分缺失' }}
-              </el-descriptions-item>
-              <el-descriptions-item label="人工成本/kg">
-                {{ midQuoteResult.laborCostPerKg != null ? `¥${midQuoteResult.laborCostPerKg}/kg` : '—（请补充报工）' }}
-              </el-descriptions-item>
-              <el-descriptions-item label="间接成本/kg">
+              <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_77d2b53faaf1')">
+                {{ midQuoteResult.materialCostPerKg != null ? `¥${midQuoteResult.materialCostPerKg}/kg` : t('rd.mid_quotes_detail.text_9d9cb0aeb716') }}
+              </CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_4c9962e1128f')">
+                {{ midQuoteResult.laborCostPerKg != null ? `¥${midQuoteResult.laborCostPerKg}/kg` : t('rd.mid_quotes_detail.text_c69ff0a8300b') }}
+              </CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_10e9ed1e01ae')">
                 {{ midQuoteResult.overheadCostPerKg != null ? `¥${midQuoteResult.overheadCostPerKg}/kg` : '—' }}
-              </el-descriptions-item>
-              <el-descriptions-item label="中试总成本/kg">
+              </CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_4d548124ee50')">
                 <span style="font-size:16px;font-weight:700;color:#e6a23c">
                   {{ midQuoteResult.totalCostPerKg != null ? `¥${midQuoteResult.totalCostPerKg}/kg` : '—' }}
                 </span>
-              </el-descriptions-item>
-              <el-descriptions-item label="与预报价差异">
-                <el-tag :type="midQuoteResult.varianceAlert ? 'danger' : 'success'" size="small">
+              </CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_7f357664445a')">
+                <CompatTag :type="midQuoteResult.varianceAlert ? 'danger' : 'success'" size="small">
                   {{ midQuoteResult.costVariancePct != null ? `${Number(midQuoteResult.costVariancePct).toFixed(1)}%` : '—' }}
-                </el-tag>
-              </el-descriptions-item>
-              <el-descriptions-item label="超支预警">
-                <el-tag :type="midQuoteResult.varianceAlert ? 'danger' : 'success'" size="small">
-                  {{ midQuoteResult.varianceAlert ? '⚠️ 已触发' : '✓ 正常' }}
-                </el-tag>
-              </el-descriptions-item>
+                </CompatTag>
+              </CompatDescriptionsItem>
+              <CompatDescriptionsItem :label="t('rd.mid_quotes_detail.label_4ee47fd926fe')">
+                <CompatTag :type="midQuoteResult.varianceAlert ? 'danger' : 'success'" size="small">
+                  {{ midQuoteResult.varianceAlert ? t('rd.mid_quotes_detail.text_0c38d8aae9db') : t('rd.mid_quotes_detail.text_9d5f43c5ca34') }}
+                </CompatTag>
+              </CompatDescriptionsItem>
             </template>
-          </el-descriptions>
-        </el-card>
+          </CompatDescriptions>
+        </UCard>
       </template>
 
-      <el-empty v-if="!midQuoteResult && !loading" description="尚未汇算，请选择试制批次后触发" :image-size="80" />
-    </el-card>
+      <CompatEmpty v-if="!midQuoteResult && !loading" :description="t('rd.mid_quotes_detail.description_2920b8b7ead7')" :image-size="80" />
+    </UCard>
   </div>
 </template>

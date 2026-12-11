@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 /**
  * PROTO-YDWM-B4B8 · B7 (批次详情「工序明细」): 味美导入写了 495 条 processing_stage_records,
@@ -48,6 +49,7 @@ beforeEach(() => {
 
 async function openPage() {
   const wrapper = mount(Detail, { global: { plugins: [ElementPlus], stubs: {
+    ...nuxtPilotStubs,
     AttachmentList: true, AttachmentUploadButton: true, SupplementalCostsDialog: true,
   } } });
   await flushPromises();

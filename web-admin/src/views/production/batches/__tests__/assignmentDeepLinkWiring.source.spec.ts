@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { readExpandedSource } from '@/__tests__/helpers/i18nSource';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -13,7 +14,7 @@ const API = resolve(HERE, '../../../../api/processProduction.ts');
  * 本契约同时钉住三条必须原样保留的既有行为(排他指派 403 / 取消负责人退出 / 终态禁改)。
  */
 describe('批次详情深链定位 —— 接线契约 (缺陷51)', () => {
-  const view = readFileSync(DETAIL, 'utf8');
+  const view = readExpandedSource(DETAIL);
   const api = readFileSync(API, 'utf8');
 
   it('深链判据复用 batches/assignmentDeepLink.ts, 与 plans 那侧同一个 query key', () => {
@@ -27,7 +28,7 @@ describe('批次详情深链定位 —— 接线契约 (缺陷51)', () => {
     // (2026-09-02 实测: 单独删掉卡片上的 data-testid 变异不会让下面这条裸检查变红)。
     // 改成校验卡片**开标签这一整块**同时带 class 与 data-testid, 才是绑定到卡片本身。
     expect(view).toMatch(
-      /<el-card[\s\S]{0,200}class="detail-card process-tasks-card"[\s\S]{0,200}data-testid="process-tasks-card"/,
+      /<(?:el-card|UCard)[\s\S]{0,200}class="detail-card process-tasks-card"[\s\S]{0,200}data-testid="process-tasks-card"/,
     );
     expect(view).toContain(
       "document.querySelector<HTMLElement>('[data-testid=\"process-tasks-card\"]')",

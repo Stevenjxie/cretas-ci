@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatDatePicker, CompatOption, CompatSelect, CompatTabPane, CompatTable, CompatTableColumn, CompatTabs, CompatTag } from '@/components/compat';
+
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -258,7 +260,7 @@ function handleReset() {
 
 <template>
   <div class="page-wrapper">
-    <el-card class="page-card" shadow="never">
+    <UCard class="page-card" >
       <template #header>
         <div class="card-header">
           <div class="header-left">
@@ -266,7 +268,7 @@ function handleReset() {
             <span class="data-count">{{ t('production.processiocomparison.step_count_4d0ee9179aa7', { count: tableData.length }) }}</span>
           </div>
           <div class="header-right">
-            <el-date-picker
+            <CompatDatePicker
               v-model="dateRange"
               type="daterange"
               :range-separator="t('production.processiocomparison.range_separator_65edbf9f1c67')"
@@ -281,59 +283,59 @@ function handleReset() {
         </div>
       </template>
 
-      <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <el-tab-pane :label="t('production.processiocomparison.label_336886e4ab8a')" name="summary">
+      <CompatTabs v-model="activeTab" @tab-change="onTabChange">
+      <CompatTabPane :label="t('production.processiocomparison.label_336886e4ab8a')" name="summary">
       <!-- KPI Row -->
       <div class="kpi-row">
-        <el-card shadow="hover" class="kpi-card">
+        <UCard  class="kpi-card">
           <div class="kpi-value" data-testid="kpi-process-count">
             {{ kpi.processCount }} {{ t('production.processiocomparison.text_00a9d5bd97c2') }}<span class="kpi-count-detail">（{{ kpi.comparableCount }} {{ t('production.processiocomparison.text_fa5a3e37c963') }}</span>
           </div>
           <div class="kpi-label">{{ t('production.processiocomparison.text_b92c9313fbcb') }}</div>
-        </el-card>
-        <el-card shadow="hover" class="kpi-card">
+        </UCard>
+        <UCard  class="kpi-card">
           <div class="kpi-value" data-testid="kpi-avg-conversion"
             :style="{ color: kpi.avgConversion == null ? 'var(--cs-muted)' : getConversionColor(kpi.avgConversion) }">
             {{ kpi.avgConversion == null ? '—' : `${kpi.avgConversion}%` }}
           </div>
           <div class="kpi-label">{{ t('production.processiocomparison.text_bb0c2309fe67') }}</div>
           <div class="kpi-note" data-testid="kpi-scope-note">{{ kpiScopeNote }}</div>
-        </el-card>
-        <el-card shadow="hover" class="kpi-card">
+        </UCard>
+        <UCard  class="kpi-card">
           <div class="kpi-value" :style="{ color: kpi.avgWastage == null ? 'var(--cs-muted)' : 'var(--cs-warning)' }">
             {{ kpi.avgWastage == null ? '—' : `${kpi.avgWastage}%` }}
           </div>
           <div class="kpi-label">{{ t('production.processiocomparison.text_89939dd36217') }}</div>
           <div class="kpi-note">{{ kpiScopeNote }}</div>
-        </el-card>
-        <el-card shadow="hover" class="kpi-card">
+        </UCard>
+        <UCard  class="kpi-card">
           <div class="kpi-value" style="color: var(--cs-danger)">{{ kpi.lowEfficiencyCount }}</div>
           <div class="kpi-label">{{ t('production.processiocomparison.text_eed4bf667a9c') }}</div>
-        </el-card>
+        </UCard>
       </div>
 
       <!-- Filter Bar -->
       <div class="search-bar">
-        <el-select
+        <CompatSelect
           v-model="selectedProduct"
           :placeholder="t('production.processiocomparison.placeholder_62a325c97f14')"
           clearable
           style="width: 220px"
           @change="handleSearch"
         >
-          <el-option
+          <CompatOption
             v-for="item in productTypes"
             :key="item.id"
             :label="item.name"
             :value="item.id"
           />
-        </el-select>
-        <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('production.processiocomparison.text_44ce7ae909bb') }}</el-button>
-        <el-button :icon="Refresh" @click="handleReset">{{ t('production.processiocomparison.text_cb5d682bac3d') }}</el-button>
+        </CompatSelect>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('production.processiocomparison.text_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleReset">{{ t('production.processiocomparison.text_cb5d682bac3d') }}</CompatButton>
       </div>
 
       <!-- Main Table -->
-      <el-table
+      <CompatTable
         :data="tableData"
         v-loading="loading"
         :empty-text="t('production.processiocomparison.empty_text_8fad63e27afb')"
@@ -341,52 +343,52 @@ function handleReset() {
         border
         style="width: 100%"
       >
-        <el-table-column :label="t('production.processiocomparison.label_b2d4837fbf2c')" min-width="150" show-overflow-tooltip>
+        <CompatTableColumn :label="t('production.processiocomparison.label_b2d4837fbf2c')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ row.processName }}</span>
-            <el-tag v-if="(row.stageRecordCount ?? 0) > 0" size="small" type="info" class="ml-1" data-testid="stage-record-source">
+            <UBadge variant="soft" v-if="(row.stageRecordCount ?? 0) > 0" size="sm" color="info" class="ml-1" data-testid="stage-record-source">
               {{ t('production.processiocomparison.stage_count_535180795be0', { count: row.stageRecordCount }) }}
-            </el-tag>
+            </UBadge>
           </template>
-        </el-table-column>
-        <el-table-column :label="t('production.processiocomparison.label_fda1fc944c20')" width="150" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.processiocomparison.label_fda1fc944c20')" width="150" align="right">
           <template #default="{ row }">
             {{ row.inputRecordCount === 0 ? '—' : formatQuantity(row.inputQuantity, displayProcessUnit(row.inputUnit)) }}
           </template>
-        </el-table-column>
-        <el-table-column :label="t('production.processiocomparison.label_4d19b5c73a0f')" width="150" align="right">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.processiocomparison.label_4d19b5c73a0f')" width="150" align="right">
           <template #default="{ row }">
             {{ row.outputRecordCount === 0 ? '—' : formatQuantity(row.outputQuantity, displayProcessUnit(row.outputUnit)) }}
           </template>
-        </el-table-column>
-        <el-table-column :label="t('production.processiocomparison.label_2acef1aa3345')" min-width="210" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.processiocomparison.label_2acef1aa3345')" min-width="210" align="center">
           <template #default="{ row }">
             <div v-if="!canCalculate(row)" class="incomparable">
               <span>{{ t('production.processiocomparison.text_aa524057ccca') }}</span>
               <div>{{ calculationNote(row) }}</div>
             </div>
-            <el-tag v-else :type="getConversionTagType(row.conversionRate)" size="small" effect="light">
+            <CompatTag v-else :type="getConversionTagType(row.conversionRate)" size="small" effect="light">
               {{ row.conversionRate }}%
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column :label="t('production.processiocomparison.label_95c52b9d8ede')" width="160" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.processiocomparison.label_95c52b9d8ede')" width="160" align="center">
           <template #default="{ row }">
             <span v-if="!canCalculate(row) || row.wastageRate == null">—</span>
-            <el-tag v-else :type="getWastageTagType(row.wastageRate)" size="small" effect="light">
+            <CompatTag v-else :type="getWastageTagType(row.wastageRate)" size="small" effect="light">
               {{ row.wastageRate }}%
-            </el-tag>
+            </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column :label="t('production.processiocomparison.label_f5b843d4c9cf')" min-width="180">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.processiocomparison.label_f5b843d4c9cf')" min-width="180">
           <template #default="{ row }">
             <span v-if="!canCalculate(row)">—</span>
             <el-progress v-else :percentage="Math.min(row.conversionRate, 100)"
               :color="getConversionColor(row.conversionRate)" :stroke-width="10" :show-text="false" />
           </template>
-        </el-table-column>
-        <el-table-column prop="batchCount" :label="t('production.processiocomparison.label_3a4078aa4cc1')" width="90" align="center" />
-      </el-table>
+        </CompatTableColumn>
+        <CompatTableColumn prop="batchCount" :label="t('production.processiocomparison.label_3a4078aa4cc1')" width="90" align="center" />
+      </CompatTable>
 
       <!-- Legend -->
       <div class="rate-legend">
@@ -413,11 +415,11 @@ function handleReset() {
           <template v-else>{{ t('quality.processChecks.redirectLink') }}</template>{{ t('quality.processChecks.redirectEnd') }}
         </span>
       </div>
-      </el-tab-pane>
+      </CompatTabPane>
 
-      <el-tab-pane :label="t('production.processiocomparison.label_0bccefd7cf1f')" name="balance">
+      <CompatTabPane :label="t('production.processiocomparison.label_0bccefd7cf1f')" name="balance">
         <div class="search-bar">
-          <el-date-picker
+          <CompatDatePicker
             v-model="balanceDate"
             type="date"
             value-format="YYYY-MM-DD"
@@ -426,51 +428,51 @@ function handleReset() {
             data-testid="balance-date"
             @change="loadBalance"
           />
-          <el-button type="primary" :icon="Refresh" @click="loadBalance">{{ t('production.processiocomparison.text_aee887434131') }}</el-button>
+          <CompatButton type="primary" :icon="Refresh" @click="loadBalance">{{ t('production.processiocomparison.text_aee887434131') }}</CompatButton>
           <span class="balance-hint">
             {{ t('production.processiocomparison.balance_formula_13a7b9fc72a3', { warn: balance.warnPct, red: balance.redPct }) }}
           </span>
         </div>
         <div v-loading="balanceLoading" data-testid="balance-tables">
-          <el-empty v-if="!balanceLoading && balance.plans.length === 0"
+          <UEmpty v-if="!balanceLoading && balance.plans.length === 0"
             :description="t('production.processiocomparison.description_f8c84eb51729')" />
           <div v-for="plan in balance.plans" :key="plan.planId ?? 'none'" class="balance-plan">
             <div class="balance-plan-title">
               {{ plan.productName ?? t('production.processiocomparison.text_2f97da57eb51') }}
               <span class="balance-plan-sub">{{ t('production.processiocomparison.plan_batches_6a522feb4abf', { plan: plan.planNumber ?? '—', batches: plan.batchNumbers.join('、') || '—' }) }}</span>
             </div>
-            <el-table :data="plan.rows" border stripe style="width: 100%">
-              <el-table-column :label="t('production.processiocomparison.label_648cd106a0b7')" min-width="120">
+            <CompatTable :data="plan.rows" border stripe style="width: 100%">
+              <CompatTableColumn :label="t('production.processiocomparison.label_648cd106a0b7')" min-width="120">
                 <template #default="{ row }">
                   <span data-testid="balance-process-name">{{ balanceProcessLabel(row.processName, row.processOrder) }}</span>
                 </template>
-              </el-table-column>
-              <el-table-column :label="t('production.processiocomparison.label_21477bfd41fb')" width="120" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.processiocomparison.label_21477bfd41fb')" width="120" align="right">
                 <template #default="{ row }">{{ fmtQty(row.input, row.unit) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('production.processiocomparison.label_bf158972cca2')" width="120" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.processiocomparison.label_bf158972cca2')" width="120" align="right">
                 <template #default="{ row }">{{ fmtQty(row.output, row.unit) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('production.processiocomparison.label_45102696658e')" width="110" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.processiocomparison.label_45102696658e')" width="110" align="right">
                 <template #default="{ row }">{{ fmtQty(row.byproducts, row.unit) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('production.processiocomparison.label_f8b10d1c5c61')" width="120" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.processiocomparison.label_f8b10d1c5c61')" width="120" align="right">
                 <template #default="{ row }">{{ fmtQty(row.confirmedLoss, row.unit) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('production.processiocomparison.label_fff54dd956a5')" width="130" align="right">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.processiocomparison.label_fff54dd956a5')" width="130" align="right">
                 <template #default="{ row }">{{ fmtQty(row.unexplained, row.unit) }}</template>
-              </el-table-column>
-              <el-table-column :label="t('production.processiocomparison.label_cefa1f74e646')" width="90" align="center">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.processiocomparison.label_cefa1f74e646')" width="90" align="center">
                 <template #default="{ row }">{{ row.unexplainedPct == null ? '—' : row.unexplainedPct + '%' }}</template>
-              </el-table-column>
-              <el-table-column :label="t('production.processiocomparison.label_6320b4a8722a')" min-width="150" align="center">
+              </CompatTableColumn>
+              <CompatTableColumn :label="t('production.processiocomparison.label_6320b4a8722a')" min-width="150" align="center">
                 <template #default="{ row }">
-                  <el-tag :type="balanceTagType(row.level)" size="small" effect="light"
-                    :data-testid="'balance-level-' + row.level">{{ balanceLabel(row) }}</el-tag>
+                  <CompatTag :type="balanceTagType(row.level)" size="small" effect="light"
+                    :data-testid="'balance-level-' + row.level">{{ balanceLabel(row) }}</CompatTag>
                   <div v-if="row.note" class="balance-note">{{ row.note }}</div>
                 </template>
-              </el-table-column>
-            </el-table>
+              </CompatTableColumn>
+            </CompatTable>
             <p v-if="plan.sampleConsumption?.length" class="balance-plan-sub" data-testid="balance-sample-consumption">
               {{ t('production.materialBalance.sampleConsumption') }}
               <span v-for="item in plan.sampleConsumption" :key="item.stockType + item.unit" class="ml-2">
@@ -479,9 +481,9 @@ function handleReset() {
             </p>
           </div>
         </div>
-      </el-tab-pane>
-      </el-tabs>
-    </el-card>
+      </CompatTabPane>
+      </CompatTabs>
+    </UCard>
   </div>
 </template>
 

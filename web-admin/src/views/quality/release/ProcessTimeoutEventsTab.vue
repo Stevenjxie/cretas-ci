@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { useCompatMessages } from '@/components/compat/messages';
+const { ElMessage } = useCompatMessages();
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * 超时处置 (缺口 14): 超时投料留下的记录 (默认只警告档照常投料后留痕; 工厂开了超时拦截则是被拦下的料)
  * 由质检员复检放行或判不合格, 结论必填。
@@ -7,7 +12,7 @@
  * 处置结果不设默认值 —— 放行是食品安全决定, 不让人顺手点确认。错误由请求拦截器常驻提示。
  */
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import {
   PROCESS_TIME_START_LABELS,
@@ -184,25 +189,25 @@ defineExpose({ reload });
     <UAlert v-if="loadError" :title="loadError" color="error" variant="subtle" icon="i-lucide-circle-alert" class="mb" />
     <section class="cs-card mb">
       <UTable :data="events" :columns="eventColumns" :loading="loading" data-testid="timeout-events-table" class="cs-table">
-        <template #empty>暂无待处置的超时批次</template>
+        <template #empty>{{ t('quality.release_processtimeouteventstab.text_a567e0a64518') }}</template>
         <template #limit-cell="{ row }">{{ formatDuration(row.original.limitMinutes) }}</template>
         <template #start-cell="{ row }">{{ startText(row.original) }}</template>
         <template #deadline-cell="{ row }">{{ formatBackendTime(row.original.deadlineAt) }}</template>
         <template #overdue-cell="{ row }">{{ overdueText(row.original) }}</template>
         <template #qty-cell="{ row }"><span class="num">{{ qty(row.original) }}</span></template>
         <template #actions-cell="{ row }">
-          <UButton size="xs" :data-testid="`timeout-decide-${row.original.id}`" @click="openDecision(row.original)">处置</UButton>
+          <UButton size="xs" :data-testid="`timeout-decide-${row.original.id}`" @click="openDecision(row.original)">{{ t('quality.release_processtimeouteventstab.action_7df85adf25ec') }}</UButton>
         </template>
       </UTable>
     </section>
 
-    <h4 class="section-title">处置记录</h4>
+    <h4 class="section-title">{{ t('quality.release_processtimeouteventstab.text_df0663cd7c5d') }}</h4>
     <section class="cs-card">
       <UTable :data="decidedRecords" :columns="recordColumns" data-testid="timeout-records-table" class="cs-table">
-        <template #empty>暂无处置记录</template>
+        <template #empty>{{ t('quality.release_processtimeouteventstab.text_9624bb1c1278') }}</template>
         <template #result-cell="{ row }">
           <UBadge :color="row.original.status === 'RELEASED' ? 'success' : 'error'" variant="soft">
-            {{ row.original.status === 'RELEASED' ? '复检放行' : '判不合格' }}
+            {{ row.original.status === 'RELEASED' ? t('quality.release_processtimeouteventstab.text_6c73e373c39b') : t('quality.release_processtimeouteventstab.text_ed42a290dbe5') }}
           </UBadge>
         </template>
         <template #qty-cell="{ row }"><span class="num">{{ qty(row.original) }}</span></template>
@@ -212,25 +217,25 @@ defineExpose({ reload });
       </UTable>
     </section>
 
-    <UModal v-model:open="dialogVisible" :title="dialogTitle" description="超时批次复检处置" :dismissible="false" :ui="{ content: 'max-w-[520px]', description: 'sr-only' }">
+    <UModal v-model:open="dialogVisible" :title="dialogTitle" :description="t('quality.release_processtimeouteventstab.description_39b782417bc3')" :dismissible="false" :ui="{ content: 'max-w-[520px]', description: 'sr-only' }">
       <template #body>
         <template v-if="current">
           <dl class="desc mb">
-            <dt>批次号</dt><dd>{{ current.batchNumber || '—' }}</dd>
-            <dt>工序 / 时限</dt><dd>{{ current.processName || '—' }} · {{ formatDuration(current.limitMinutes) }}</dd>
-            <dt>超时</dt><dd>{{ overdueText(current) }} · 数量 {{ qty(current) }}</dd>
+            <dt>{{ t('quality.release_processtimeouteventstab.text_cb5386f1a98a') }}</dt><dd>{{ current.batchNumber || '—' }}</dd>
+            <dt>{{ t('quality.release_processtimeouteventstab.text_6e9bfed34bd0') }}</dt><dd>{{ current.processName || '—' }} · {{ formatDuration(current.limitMinutes) }}</dd>
+            <dt>{{ t('quality.release_processtimeouteventstab.text_e512cf016f96') }}</dt><dd>{{ overdueText(current) }} {{ t('quality.release_processtimeouteventstab.text_082ad7d1e2e5') }} {{ qty(current) }}</dd>
             <template v-if="recordKindText(current)">
-              <dt>记录类型</dt><dd data-testid="timeout-record-kind">{{ recordKindText(current) }}</dd>
+              <dt>{{ t('quality.release_processtimeouteventstab.text_8f6363220575') }}</dt><dd data-testid="timeout-record-kind">{{ recordKindText(current) }}</dd>
             </template>
           </dl>
-          <UFormField label="处置结果" required>
+          <UFormField :label="t('quality.release_processtimeouteventstab.label_1d9d3b442b41')" required>
             <div class="radios">
-              <label class="radio" data-testid="timeout-decision-released"><input v-model="decision" type="radio" value="RELEASED"> 复检放行</label>
-              <label class="radio" data-testid="timeout-decision-rejected"><input v-model="decision" type="radio" value="REJECTED"> 判不合格</label>
+              <label class="radio" data-testid="timeout-decision-released"><input v-model="decision" type="radio" value="RELEASED"> {{ t('quality.release_processtimeouteventstab.text_6c73e373c39b') }}</label>
+              <label class="radio" data-testid="timeout-decision-rejected"><input v-model="decision" type="radio" value="REJECTED"> {{ t('quality.release_processtimeouteventstab.text_ed42a290dbe5') }}</label>
             </div>
             <div v-if="decisionTip" class="form-tip">{{ decisionTip }}</div>
           </UFormField>
-          <UFormField label="复检结论" required class="mt-3">
+          <UFormField :label="t('quality.release_processtimeouteventstab.label_cd1ba7532fe7')" required class="mt-3">
             <div class="presets">
               <UButton
                 v-for="p in conclusionPresets"
@@ -245,7 +250,7 @@ defineExpose({ reload });
               v-model="conclusion"
               :rows="3"
               :maxlength="2000"
-              placeholder="例如：感官正常，中心温度复测 4℃ 合格"
+              :placeholder="t('quality.release_processtimeouteventstab.placeholder_cc2511996f19')"
               class="w-full"
               data-testid="timeout-conclusion"
             />
@@ -254,8 +259,8 @@ defineExpose({ reload });
       </template>
       <template #footer>
         <span v-if="submitDisabledReason" class="disabled-reason">{{ submitDisabledReason }}</span>
-        <UButton color="neutral" variant="outline" @click="dialogVisible = false">取消</UButton>
-        <UButton :loading="submitting" :disabled="!!submitDisabledReason" data-testid="timeout-decision-submit" @click="submitDecision">确认处置</UButton>
+        <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('quality.release_processtimeouteventstab.action_2cd0f3be8738') }}</UButton>
+        <UButton :loading="submitting" :disabled="!!submitDisabledReason" data-testid="timeout-decision-submit" @click="submitDecision">{{ t('quality.release_processtimeouteventstab.action_1487d2fa792b') }}</UButton>
       </template>
     </UModal>
   </div>

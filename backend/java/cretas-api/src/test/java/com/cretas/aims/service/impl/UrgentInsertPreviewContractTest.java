@@ -8,6 +8,7 @@ import com.cretas.aims.entity.InsertSlotPreview;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionLine;
 import com.cretas.aims.entity.ProductionLineCapacityConfig;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.InsertSlotPreviewRepository;
 import com.cretas.aims.repository.InsertSlotRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -30,6 +31,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -278,6 +280,46 @@ class UrgentInsertPreviewContractTest {
         assertThat(result).containsEntry("quantityUnit", "PIECE").containsEntry("plannedUnit", unit);
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN, 才生效, 请在工厂配置",
+            "en-US, takes effect at, add a capacity configuration",
+            "it-IT, entra in vigore alle, aggiungi una configurazione"
+    })
+    void previewExplainsWhenFutureProductCapacityTakesEffect(
+            String language, String expectedText, String misleadingText) {
+        product("盒");
+        useRealCapacityCheck();
+        ProductionLineCapacityConfig future = new ProductionLineCapacityConfig();
+        future.setProductionLineId("LINE-1");
+        future.setProductTypeId(PRODUCT);
+        future.setCapacityUnit(ProductionLineCapacityConfig.CapacityUnit.PIECE);
+        future.setCapacityPerHour(new BigDecimal("100"));
+        future.setEffectiveFrom(slot.getStartTime().plusDays(1));
+        when(capacityConfigs.findEffectiveForProduct(FACTORY, PRODUCT, slot.getStartTime()))
+                .thenReturn(List.of());
+        when(capacityConfigs.findByFactoryId(FACTORY)).thenReturn(List.of(future));
+        DateTimeFormatter displayTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            Map<String, Object> result = service.createInsertPreview(FACTORY, 1L, SLOT, request("PIECE"));
+
+            assertThat(result).containsEntry("previewId", null)
+                    .containsEntry("feasibilityStatus", "UNVERIFIED");
+            assertThat(result.get("resourceStatus")).isInstanceOfSatisfying(Map.class, status -> {
+                assertThat(status.get("capacityStatus")).isEqualTo("MISSING");
+                assertThat(status.get("capacityMessage")).isInstanceOfSatisfying(String.class, message -> {
+                    assertThat(message).contains(expectedText, displayTime.format(slot.getStartTime()),
+                                    displayTime.format(future.getEffectiveFrom()))
+                            .doesNotContain(misleadingText);
+                    assertThat(result.get("unverifiedReasons"))
+                            .isInstanceOfSatisfying(List.class, reasons -> assertThat(reasons).contains(message));
+                });
+            });
+            verify(previews, never()).save(any());
+        }
+    }
+
     private BigDecimal genericPieceCapacity(String unit) {
         product(unit);
         ProductionLineCapacityConfig generic = new ProductionLineCapacityConfig();
@@ -288,6 +330,14 @@ class UrgentInsertPreviewContractTest {
         when(capacityConfigs.findEffectiveForProduct(eq(FACTORY), eq(PRODUCT), any()))
                 .thenReturn(List.of(generic));
 
+        LineCapacityEquipmentCheck checks = useRealCapacityCheck();
+        BigDecimal quantity = new BigDecimal("1500");
+        assertThat(checks.checkCapacity(FACTORY, PRODUCT, quantity, "PIECE", "LINE-1",
+                slot.getStartTime(), slot.getEndTime()).isAvailable()).isTrue();
+        return quantity;
+    }
+
+    private LineCapacityEquipmentCheck useRealCapacityCheck() {
         ProductionLineRepository lines = mock(ProductionLineRepository.class);
         ProductionLine line = new ProductionLine();
         line.setId("LINE-1");
@@ -299,11 +349,7 @@ class UrgentInsertPreviewContractTest {
         doReturn(ResourceCheckResult.available("EQUIPMENT", BigDecimal.ONE, BigDecimal.ONE))
                 .when(checks).checkEquipment(FACTORY, PRODUCT);
         ReflectionTestUtils.setField(service, "lineChecks", checks);
-
-        BigDecimal quantity = new BigDecimal("1500");
-        assertThat(checks.checkCapacity(FACTORY, PRODUCT, quantity, "PIECE", "LINE-1",
-                slot.getStartTime(), slot.getEndTime()).isAvailable()).isTrue();
-        return quantity;
+        return checks;
     }
 
     @ParameterizedTest

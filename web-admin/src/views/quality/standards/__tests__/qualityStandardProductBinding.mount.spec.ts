@@ -6,7 +6,8 @@ const harness = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), d
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true }) }));
 vi.mock('@/api/request', () => ({ get: (...args: unknown[]) => harness.get(...args), post: (...args: unknown[]) => harness.post(...args), put: (...args: unknown[]) => harness.put(...args), del: (...args: unknown[]) => harness.del(...args) }));
-vi.mock('element-plus', () => ({ ElMessage: { success: harness.success, error: harness.error, warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }));
+// 页面经 useCompatMessages 弹提示（不再直接用 element-plus 的 ElMessage）：同一组 success/error 探针挂在它的返回值上。
+vi.mock('@/components/compat/messages', () => ({ useCompatMessages: () => ({ ElMessage: { success: harness.success, error: harness.error, warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }) }));
 
 import StandardsList from '../list.vue';
 
@@ -19,6 +20,15 @@ const ElInputStub = defineComponent({ props: { modelValue: { type: [String, Numb
 const ElButtonStub = defineComponent({ setup(_props, { slots, attrs }) { return () => h('button', attrs, slots.default?.()); } });
 const ElSelectStub = defineComponent({ props: { modelValue: { type: [String, Boolean, Number], default: '' } }, emits: ['update:modelValue'], setup(props, { emit, attrs }) { const options = attrs.placeholder === '选择产品' ? [h('option', { value: 'QA-S301-A' }, 'QA产品A')] : attrs['data-testid'] === 'quality-boolean-value' || props.modelValue === 'BOOLEAN' ? [h('option', { value: 'true' }, '是'), h('option', { value: 'false' }, '否')] : [h('option', { value: 'RANGE' }, '范围'), h('option', { value: 'NUMERIC' }, '数值'), h('option', { value: 'TEXT' }, '文本'), h('option', { value: 'BOOLEAN' }, '是/否'), h('option', { value: 'SENSORY' }, '感官检测')]; return () => h('select', { 'data-testid': attrs['data-testid'] || (attrs.filterable ? 'binding-product-select' : undefined), value: props.modelValue, onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value) }, options); } });
 const ElDialogStub = defineComponent({ setup(_props, { slots }) { return () => h('div', [slots.default?.(), slots.footer?.()]); } });
+
+// 页面已迁到 Compat/Nuxt UI 组件：同一批手写桩按新组件名挂上，页面行为（点击、选择、保存载荷）仍走真实 list.vue。
+const compatStubs = {
+  UCard: ElCardStub, CompatTable: ElTableStub, CompatTableColumn: ElTableColumnStub,
+  CompatButton: ElButtonStub, UButton: ElButtonStub, CompatInput: ElInputStub, UInput: ElInputStub,
+  CompatSelect: ElSelectStub, CompatOption: PassThrough, CompatPagination: PassThrough, CompatTag: PassThrough,
+  CompatIcon: PassThrough, CompatDialog: ElDialogStub, CompatForm: PassThrough, CompatFormItem: PassThrough,
+  CompatInputNumber: PassThrough, CompatCheckbox: PassThrough,
+};
 
 describe('quality standard product binding mounted contract', () => {
   beforeEach(() => {
@@ -35,7 +45,7 @@ describe('quality standard product binding mounted contract', () => {
 
   it('clicks the real binding action, selects a product, and asserts the scoped save payload', async () => {
     const wrapper = shallowMount(StandardsList, {
-      global: { stubs: { ElCard: ElCardStub, ElTable: ElTableStub, ElTableColumn: ElTableColumnStub, ElButton: ElButtonStub, ElInput: ElInputStub, ElSelect: ElSelectStub, ElOption: PassThrough, ElPagination: PassThrough, ElTag: PassThrough, ElIcon: PassThrough, ElDialog: ElDialogStub, ElForm: PassThrough, ElFormItem: PassThrough, ElInputNumber: PassThrough, ElCheckbox: PassThrough } },
+      global: { stubs: compatStubs },
     });
     await flushPromises();
     expect(wrapper.text()).toContain('绑定产品');
@@ -60,7 +70,7 @@ describe('quality standard product binding mounted contract', () => {
   it('keeps the mounted dialog open and reports failure when binding save rejects', async () => {
     harness.post.mockRejectedValueOnce(new Error('外厂产品不可绑定'));
     const wrapper = shallowMount(StandardsList, {
-      global: { stubs: { ElCard: ElCardStub, ElTable: ElTableStub, ElTableColumn: ElTableColumnStub, ElButton: ElButtonStub, ElInput: ElInputStub, ElSelect: ElSelectStub, ElOption: PassThrough, ElPagination: PassThrough, ElTag: PassThrough, ElIcon: PassThrough, ElDialog: ElDialogStub, ElForm: PassThrough, ElFormItem: PassThrough, ElInputNumber: PassThrough, ElCheckbox: PassThrough } },
+      global: { stubs: compatStubs },
     });
     await flushPromises();
     const openButton = wrapper.findAll('button').find((button) => button.text().includes('绑定产品'));
@@ -81,7 +91,7 @@ describe('quality standard product binding mounted contract', () => {
 
   it('creates a BOOLEAN standard through the mounted form and clears unrelated range fields', async () => {
     const wrapper = shallowMount(StandardsList, {
-      global: { stubs: { ElCard: ElCardStub, ElTable: ElTableStub, ElTableColumn: ElTableColumnStub, ElButton: ElButtonStub, ElInput: ElInputStub, ElSelect: ElSelectStub, ElOption: PassThrough, ElPagination: PassThrough, ElTag: PassThrough, ElIcon: PassThrough, ElDialog: ElDialogStub, ElForm: PassThrough, ElFormItem: PassThrough, ElInputNumber: PassThrough, ElCheckbox: PassThrough } },
+      global: { stubs: compatStubs },
     });
     await flushPromises();
     expect(wrapper.text()).toContain('新建标准');

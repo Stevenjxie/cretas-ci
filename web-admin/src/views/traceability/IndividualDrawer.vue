@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatDrawer, CompatSkeleton, CompatTag } from '@/components/compat';
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
+
 /**
  * 个体抽屉 —— 这头牛(猪/鸭…)是谁、父母是谁、它去了哪些批次/成品/出货、同父后代与后代。
  * 「从一块好肉倒推到公牛、再看这头公牛的其它后代」是选种的最小闭环。
@@ -175,9 +179,9 @@ function historicalBatchNode(batch: SourceIndividualPreviouslyLinkedBatch): Line
 function downstreamGroups(d?: SourceIndividualDownstream) {
   if (!d) return [];
   return [
-    { key: 'production', label: '生产批次', nodes: d.productionBatches },
-    { key: 'finished', label: '成品批次', nodes: d.finishedBatches },
-    { key: 'shipments', label: '出货', nodes: d.shipments },
+    { key: 'production', label: t('traceability.individualdrawer.label_c675b0572236'), nodes: d.productionBatches },
+    { key: 'finished', label: t('traceability.individualdrawer.label_68742d730ccd'), nodes: d.finishedBatches },
+    { key: 'shipments', label: t('traceability.individualdrawer.label_23068a5d80ce'), nodes: d.shipments },
   ].filter((g) => g.nodes.length > 0);
 }
 
@@ -186,28 +190,28 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
 </script>
 
 <template>
-  <el-drawer v-model="visible" size="560px" class="individual-drawer" data-testid="individual-drawer">
+  <CompatDrawer v-model="visible" size="560px" class="individual-drawer" data-testid="individual-drawer">
     <template #header>
       <div class="drawer-header">
-        <el-button v-if="stack.length > 0" text :icon="ArrowLeft" data-testid="drawer-back" @click="goBack">返回</el-button>
+        <CompatButton v-if="stack.length > 0" text :icon="ArrowLeft" data-testid="drawer-back" @click="goBack">{{ t('traceability.individualdrawer.action_572cf45ba436') }}</CompatButton>
         <span class="drawer-header__title" data-testid="drawer-title">{{ title }}</span>
-        <el-button
+        <CompatButton
           v-if="individual && !hideEdit"
           size="small"
           :icon="Edit"
           data-testid="drawer-edit"
           @click="goEdit"
         >
-          编辑
-        </el-button>
+          {{ t('traceability.individualdrawer.action_051836569928') }}
+        </CompatButton>
       </div>
     </template>
 
-    <el-skeleton v-if="loading" :rows="8" animated data-testid="drawer-loading" />
+    <CompatSkeleton v-if="loading" :rows="8" animated data-testid="drawer-loading" />
 
     <div v-else-if="error" data-testid="drawer-error">
-      <el-alert type="error" :title="error" :closable="false" show-icon />
-      <el-button class="retry" @click="retry">重试</el-button>
+      <CompatAlert type="error" :title="error" :closable="false" show-icon />
+      <UButton color="neutral" variant="outline" class="retry" @click="retry">{{ t('traceability.individualdrawer.action_b8784c8dd563') }}</UButton>
     </div>
 
     <!-- 底部留白: 最后一段「后代」的 chip 不贴着抽屉底缘 (el-drawer__body 自带 20px 不够) -->
@@ -216,9 +220,9 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
       <section class="drawer-section" data-testid="drawer-identity">
         <div v-if="individual.tagNumber || dnaStatusLabel(individual.dnaVerificationStatus)" class="identity-row">
           <h3 v-if="individual.tagNumber" class="identity-tag" data-testid="drawer-tag">
-            耳标 <span class="mono">{{ individual.tagNumber }}</span>
+            {{ t('traceability.individualdrawer.text_f94058939669') }} <span class="mono">{{ individual.tagNumber }}</span>
           </h3>
-          <el-tag
+          <CompatTag
             v-if="dnaStatusLabel(individual.dnaVerificationStatus)"
             :type="dnaStatusTag(individual.dnaVerificationStatus)"
             size="small"
@@ -226,16 +230,16 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
             data-testid="drawer-dna"
           >
             {{ dnaStatusLabel(individual.dnaVerificationStatus) }}
-          </el-tag>
+          </CompatTag>
         </div>
         <p v-if="originLine" class="meta" data-testid="drawer-origin-line">{{ originLine }}</p>
         <p v-if="identityLine" class="meta">{{ identityLine }}</p>
-        <p v-if="individual.birthDate" class="meta">出生：{{ individual.birthDate }}</p>
+        <p v-if="individual.birthDate" class="meta">{{ t('traceability.individualdrawer.text_62c46aae35c5') }}{{ individual.birthDate }}</p>
       </section>
 
       <!-- 系谱 -->
       <section class="drawer-section">
-        <h4 class="section-title">系谱</h4>
+        <h4 class="section-title">{{ t('traceability.individualdrawer.text_7b988d4c764a') }}</h4>
         <template v-for="parent in [
           { key: 'sire', label: '父本', summary: detail.sire, registeredId: individual.sireIndividualId },
           { key: 'dam', label: '母本', summary: detail.dam, registeredId: individual.damIndividualId },
@@ -253,22 +257,22 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
               <div class="row__title">{{ parent.label }} <span class="mono">{{ parent.summary.individualCode }}</span></div>
               <div v-if="summaryLine(parent.summary)" class="row__line">{{ summaryLine(parent.summary) }}</div>
             </div>
-            <el-tag
+            <CompatTag
               v-if="dnaStatusLabel(parent.summary.dnaVerificationStatus)"
               :type="dnaStatusTag(parent.summary.dnaVerificationStatus)"
               size="small"
               round
             >
               {{ dnaStatusLabel(parent.summary.dnaVerificationStatus) }}
-            </el-tag>
-            <el-icon class="row__chevron"><ArrowRight /></el-icon>
+            </CompatTag>
+            <span class="row__chevron"><ArrowRight /></span>
           </div>
           <div v-else class="row" :data-testid="`drawer-${parent.key}`">
             <div class="row__body">
               <div class="row__title">{{ parent.label }}</div>
               <!-- 登记过 id 而档案查不到 = 被删了; 两个都没有 = 没登记。⛔ 两句话不合并 -->
-              <div v-if="parent.registeredId" class="row__line is-error">档案已不可查</div>
-              <div v-else class="row__line">未登记</div>
+              <div v-if="parent.registeredId" class="row__line is-error">{{ t('traceability.individualdrawer.text_0bf699d4ed81') }}</div>
+              <div v-else class="row__line">{{ t('traceability.individualdrawer.text_0db3db44213b') }}</div>
             </div>
           </div>
         </template>
@@ -276,18 +280,18 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
 
       <!-- 去了哪: 原料批次 → 生产批次 → 成品 → 出货 -->
       <section class="drawer-section">
-        <h4 class="section-title">去了哪</h4>
+        <h4 class="section-title">{{ t('traceability.individualdrawer.text_ed940fccfaeb') }}</h4>
         <el-timeline class="whereabouts">
           <el-timeline-item type="primary" placement="top" timestamp="当前挂载的原料批次" data-testid="drawer-batches">
             <p v-if="detail.batches.length === 0" class="muted" data-testid="drawer-batches-empty">
-              当前没有挂载的原料批次
+              {{ t('traceability.individualdrawer.text_72b9ace9d74a') }}
             </p>
             <LineageNodeRow v-for="b in detail.batches" :key="b.id" :node="batchNode(b)" :show-quantity="false">
               <!-- 条件挂在 slot 上: 没入库日期就不传 slot, 行里不留一个空 div -->
-              <template v-if="b.receiptDate" #default>入库：{{ b.receiptDate }}</template>
+              <template v-if="b.receiptDate" #default>{{ t('traceability.individualdrawer.text_29bd64b1fc7d') }}{{ b.receiptDate }}</template>
             </LineageNodeRow>
             <p v-if="detail.batches.length > 0 && !hasDownstream" class="muted" data-testid="drawer-not-in-production">
-              还没进入生产
+              {{ t('traceability.individualdrawer.text_08bc75576185') }}
             </p>
           </el-timeline-item>
           <el-timeline-item
@@ -320,12 +324,12 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
               :node="historicalBatchNode(batch)"
               :show-quantity="false"
             >
-              <div>解除时间：{{ formatDateTime(batch.unlinkedAt) }}</div>
-              <div>原因：{{ batch.reason || '日志未提供' }}</div>
-              <div>操作人：{{ batch.operatorId != null ? `用户 #${batch.operatorId}` : '日志未提供' }}</div>
+              <div>{{ t('traceability.individualdrawer.text_8b348ad01977') }}{{ formatDateTime(batch.unlinkedAt) }}</div>
+              <div>{{ t('traceability.individualdrawer.text_b9fbb8ede4cb') }}{{ batch.reason || t('traceability.individualdrawer.text_727ad2e101c8') }}</div>
+              <div>{{ t('traceability.individualdrawer.text_b0a12efde7fd') }}{{ batch.operatorId != null ? `用户 #${batch.operatorId}` : t('traceability.individualdrawer.text_727ad2e101c8') }}</div>
             </LineageNodeRow>
             <div v-for="group in historicalGroups" :key="group.key">
-              <p class="meta">曾挂载批次的{{ group.label }}</p>
+              <p class="meta">{{ t('traceability.individualdrawer.text_bdff49cd053a') }}{{ group.label }}</p>
               <LineageNodeRow
                 v-for="node in group.nodes"
                 :key="`${node.nodeType}#${node.nodeId}`"
@@ -339,9 +343,9 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
 
       <!-- 同父后代 -->
       <section class="drawer-section">
-        <h4 class="section-title">同父后代</h4>
+        <h4 class="section-title">{{ t('traceability.individualdrawer.text_c4fa16333bc3') }}</h4>
         <p v-if="detail.siblingsBySire.length === 0" class="muted" data-testid="drawer-siblings-empty">
-          {{ individual.sireIndividualId ? '同一父本下没有其它后代' : '未登记父本，无法查同父后代' }}
+          {{ individual.sireIndividualId ? t('traceability.individualdrawer.text_ff095d6b0ecc') : t('traceability.individualdrawer.text_3dfd4def70b9') }}
         </p>
         <div
           v-for="s in detail.siblingsBySire"
@@ -357,17 +361,17 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
             <div class="row__title mono">{{ s.individualCode }}</div>
             <div v-if="summaryLine(s)" class="row__line">{{ summaryLine(s) }}</div>
           </div>
-          <el-tag v-if="dnaStatusLabel(s.dnaVerificationStatus)" :type="dnaStatusTag(s.dnaVerificationStatus)" size="small" round>
+          <CompatTag v-if="dnaStatusLabel(s.dnaVerificationStatus)" :type="dnaStatusTag(s.dnaVerificationStatus)" size="small" round>
             {{ dnaStatusLabel(s.dnaVerificationStatus) }}
-          </el-tag>
-          <el-icon class="row__chevron"><ArrowRight /></el-icon>
+          </CompatTag>
+          <span class="row__chevron"><ArrowRight /></span>
         </div>
       </section>
 
       <!-- 后代 -->
       <section class="drawer-section">
-        <h4 class="section-title">后代</h4>
-        <p v-if="detail.offspring.length === 0" class="muted" data-testid="drawer-offspring-empty">暂无后代记录</p>
+        <h4 class="section-title">{{ t('traceability.individualdrawer.text_5a6b9eea1ae3') }}</h4>
+        <p v-if="detail.offspring.length === 0" class="muted" data-testid="drawer-offspring-empty">{{ t('traceability.individualdrawer.text_bf14022195f1') }}</p>
         <div
           v-for="s in detail.offspring"
           :key="s.id"
@@ -382,14 +386,14 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
             <div class="row__title mono">{{ s.individualCode }}</div>
             <div v-if="summaryLine(s)" class="row__line">{{ summaryLine(s) }}</div>
           </div>
-          <el-tag v-if="dnaStatusLabel(s.dnaVerificationStatus)" :type="dnaStatusTag(s.dnaVerificationStatus)" size="small" round>
+          <CompatTag v-if="dnaStatusLabel(s.dnaVerificationStatus)" :type="dnaStatusTag(s.dnaVerificationStatus)" size="small" round>
             {{ dnaStatusLabel(s.dnaVerificationStatus) }}
-          </el-tag>
-          <el-icon class="row__chevron"><ArrowRight /></el-icon>
+          </CompatTag>
+          <span class="row__chevron"><ArrowRight /></span>
         </div>
       </section>
     </div>
-  </el-drawer>
+  </CompatDrawer>
 </template>
 
 <style scoped lang="scss">
