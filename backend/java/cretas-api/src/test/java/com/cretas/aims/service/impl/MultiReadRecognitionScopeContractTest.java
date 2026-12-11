@@ -36,11 +36,10 @@ import static org.mockito.Mockito.when;
 class MultiReadRecognitionScopeContractTest {
 
     private static final String F = "F001";
-    /**
-     * 短语表里没有的原句 (味美意大利语问题)。中文原句命中短语表「生产了多少批」, 识别服务对有短语候选的结果本来就不缓存,
-     * 缓存那条断言就测不到多项标记那一步 (mini 变异 7 实测存活)。
-     */
+    /** 味美意大利语原句 (与入口契约测试同一句)。 */
     private static final String TURN = "Quanti lotti sono stati prodotti in ottobre e quanti kg in totale?";
+    /** 阳性对照用的另一句 (同样不在短语表里)。 */
+    private static final String SEPT = "Quanti lotti sono stati prodotti a settembre e quanti kg in totale?";
 
     private final IntentRecognitionPipelineService pipeline = mock(IntentRecognitionPipelineService.class);
     private final IntentConfigManagementService configs = mock(IntentConfigManagementService.class);
@@ -55,6 +54,10 @@ class MultiReadRecognitionScopeContractTest {
         set("pythonClient", python);
         set("intentResultCache", cache);
         set("usePythonMatcher", true);
+        // 生产上有工具登记判读写的过滤器: 没有它, 带 purposeReadOnly 的识别结果会被改成澄清, 根本到不了缓存那一步
+        var accessMode = mock(com.cretas.aims.service.intent.IntentAccessModeFilter.class);
+        when(accessMode.isWriteIntent(anyString(), anyString())).thenReturn(false);
+        set("accessModeFilter", accessMode);
         when(configs.resolveBusinessDomain(anyString())).thenReturn("FACTORY");
     }
 
@@ -83,6 +86,13 @@ class MultiReadRecognitionScopeContractTest {
     @Test
     @DisplayName("多项只读结果不进按原话缓存; 阳性对照: 普通单项结果照旧缓存")
     void aMultiReadResultIsNeverCached() {
+        // 阳性对照在前: 同一句、同一形状、只少多项标记的结果照旧缓存 (证明断言能看到缓存这一步)
+        IntentMatchResult unmarked = multi().toBuilder()
+                .timingMs(Map.of("purposeReadOnly", 1L, "decisionLayer", 1L)).build();
+        answer(unmarked);
+        service.recognizeIntentWithConfidence(SEPT, F, 3, 7L, "factory_super_admin", null);
+        verify(cache).put(eq(SEPT), eq(F), any(), any(), any());
+
         answer(multi());
         try (var scope = MultiReadRecognitionScope.open()) {
             service.recognizeIntentWithConfidence(TURN, F, 3, 7L, "factory_super_admin", null);
