@@ -153,6 +153,9 @@ public final class LlmParameterGrounding {
         String textCorpus = normalizeText(userInput) + "\u0000" + contextText(existing);
         String entityCorpus = entities == null ? ""
                 : FactoryEntityResolver.fullKey(userInput) + "\u0000" + entityText(existing);
+        var relativeDates = parametersSchema != null && Boolean.TRUE.equals(parametersSchema.get("x-llm-relative-dates"))
+                ? com.cretas.aims.service.FormRelativeDateResolver.findAll(userInput, relativeDateToday())
+                : List.<com.cretas.aims.service.FormRelativeDateResolver.Hit>of();
 
         for (String key : groundingOrder(llmValues.keySet(), existing, required)) {
             Object value = llmValues.get(key);
@@ -185,7 +188,8 @@ public final class LlmParameterGrounding {
             // Relative periods belong to the tool's calendar logic, not invented LLM dates.
             if ("date".equals(prop.get("format")) && value instanceof String date
                     && !date.equals(existing.get(key))
-                    && !dateMentioned(userInput, date)) {
+                    && !dateMentioned(userInput, date)
+                    && relativeDates.stream().noneMatch(hit -> hit.date().toString().equals(date))) {
                 dropped.put(key, "日期不在用户原话中");
                 continue;
             }
@@ -238,6 +242,9 @@ public final class LlmParameterGrounding {
                 BigDecimal current = LastActionContract.toDecimal(existing.get(key));
                 if (current != null && current.compareTo(number) == 0) {
                     accepted.put(key, existing.get(key));       // 与已有值相同 = 没改
+                } else if (prop.get("x-llm-number-unit") instanceof String unit
+                        && !hasNumberWithUnit(userInput, unit, number)) {
+                    dropped.put(key, "原话没有用指定单位表达这个数字");
                 } else if (claim(pool, number)) {
                     accepted.put(key, numericType && value instanceof String
                             ? LastActionContract.normalize(number) : value);
@@ -529,6 +536,26 @@ public final class LlmParameterGrounding {
             }
         }
         return sb.toString();
+    }
+
+    static java.time.LocalDate relativeDateToday() {
+        return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+    }
+
+    private static boolean hasNumberWithUnit(String input, String unit, BigDecimal number) {
+        if (input == null) {
+            return false;
+        }
+        String numberPattern = "(?:" + ARABIC.pattern() + "|" + CHINESE.pattern() + ")";
+        Matcher matcher = Pattern.compile("(" + numberPattern + ")\\s*(?:个\\s*)?" + Pattern.quote(unit))
+                .matcher(halfWidth(input));
+        while (matcher.find()) {
+            BigDecimal spoken = parseWholeNumber(matcher.group(1));
+            if (spoken != null && spoken.compareTo(number) == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean dateMentioned(String input, String date) {
