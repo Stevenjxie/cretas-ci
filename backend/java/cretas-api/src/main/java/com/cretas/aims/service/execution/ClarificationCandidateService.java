@@ -282,7 +282,7 @@ public class ClarificationCandidateService {
         // This is the only fallback that does not claim a business operation can run.
         actions.add(IntentExecuteResponse.SuggestedAction.builder()
                 .actionCode("REPHRASE")
-                .actionName("重新描述")
+                .actionName(com.cretas.aims.i18n.ChatReadMessages.text("clarify.rephrase"))
                 .build());
         return actions;
     }
@@ -377,7 +377,7 @@ public class ClarificationCandidateService {
 
     static List<IntentExecuteResponse.SuggestedAction> rephraseOnly() {
         return List.of(IntentExecuteResponse.SuggestedAction.builder()
-                .actionCode("REPHRASE").actionName("重新描述").build());
+                .actionCode("REPHRASE").actionName(com.cretas.aims.i18n.ChatReadMessages.text("clarify.rephrase")).build());
     }
 
     /**
@@ -387,7 +387,7 @@ public class ClarificationCandidateService {
     static String clarificationMessage(List<IntentExecuteResponse.SuggestedAction> actions) {
         String choices = choicesLine(actions);
         if (choices.isBlank()) {
-            return NO_CANDIDATE_MESSAGE;
+            return com.cretas.aims.i18n.ChatReadMessages.text("clarify.noCandidate");
         }
         // 只剩一个选项时不说「可能匹配多个操作」—— 2026-10-06 真机: 一个按钮配「请选择」读起来像坏了。
         List<IntentExecuteResponse.SuggestedAction> intentChoices = actions.stream()
@@ -395,14 +395,15 @@ public class ClarificationCandidateService {
                         && x.getActionName() != null && !x.getActionName().isBlank())
                 .toList();
         if (intentChoices.size() == 1) {
-            return "您是要「" + intentChoices.get(0).getActionName() + "」吗？点下面确认；不是的话请换个说法。";
+            return com.cretas.aims.i18n.ChatReadMessages.text("clarify.single", intentChoices.get(0).getActionName());
         }
-        return "您的请求可能匹配多个操作, 请选择您实际想做的:" + choices;
+        // WEIMEI-ASK-1212: 话术按请求语言取 (i18n/chat-read_<语言>.properties), 加语言只加资源文件
+        return com.cretas.aims.i18n.ChatReadMessages.text("clarify.multiple", choices);
     }
 
     /** 确实没有可选的业务候选 (不是权限原因): 说清楚, 并给几个可以直接问的说法。只是问法示例, 不含任何数据。 */
-    static final String NO_CANDIDATE_MESSAGE = "没有找到与您的描述对得上的业务操作。请说清要查的对象和时间再问，例如："
-            + "「本月生产了多少批次」「最近 30 天各批次的出成率」「现在库存里有哪些原料」。";
+    static final String NO_CANDIDATE_MESSAGE = com.cretas.aims.i18n.OutputMessages.render(
+            "chat-read", com.cretas.aims.i18n.SupportedLocale.DEFAULT, "clarify.noCandidate");
 
     private static String choicesLine(List<IntentExecuteResponse.SuggestedAction> actions) {
         if (actions == null || actions.isEmpty()) {

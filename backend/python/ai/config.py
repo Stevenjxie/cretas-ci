@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,19 @@ class AIConfig:
     luna_read_threshold: float = 0.15
     luna_margin: float = 0.3
     luna_write_threshold: float = 0.4
+    # WEIMEI-ASK-1212 候选召回的语言覆盖: 向量 (gte-base-zh) 与微调重排只在这些语言上量过。请求语言不在里面时
+    # 不走「只靠重排」那条路, 改走 LLM 粗选 (+ 向量补足), 粗选看的是全目录, 不依赖原话的语言。逗号分隔。
+    recall_locales: str = "zh-CN"
+    # WEIMEI-ASK-1212 一句话同时要几项只读数据: 单选没定下时, 问决策模型「要用哪一组只读功能」;
+    # 选中的是多项组合且概率 >= 此值、并是唯一最高 ⇒ 交 Java 逐项只读执行并合成一条回答。0 = 关。
+    multi_read_threshold: float = 0.6
+    multi_read_max: int = 3
+
+    def recall_covers(self, locale: Optional[str]) -> bool:
+        """``locale`` None = 默认语言 (调用方没传)。"""
+        if not locale:
+            return True
+        return locale in {x.strip() for x in self.recall_locales.split(",") if x.strip()}
 
     def decision_enabled_for(self, business_type: str) -> bool:
         wanted = {b.strip().upper() for b in self.decision_business_types.split(",") if b.strip()}
@@ -127,6 +141,9 @@ class AIConfig:
             luna_read_threshold=float(os.environ.get("AI_DECISION_LUNA_READ_THRESHOLD", "0.15")),
             luna_margin=float(os.environ.get("AI_DECISION_LUNA_MARGIN", "0.3")),
             luna_write_threshold=float(os.environ.get("AI_DECISION_LUNA_WRITE_THRESHOLD", "0.4")),
+            recall_locales=os.environ.get("AI_CANDIDATE_RECALL_LOCALES", "zh-CN"),
+            multi_read_threshold=float(os.environ.get("AI_DECISION_MULTI_READ_THRESHOLD", "0.6")),
+            multi_read_max=int(os.environ.get("AI_DECISION_MULTI_READ_MAX", "3")),
         )
 
 

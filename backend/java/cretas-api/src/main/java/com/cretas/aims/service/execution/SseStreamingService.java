@@ -251,6 +251,10 @@ public class SseStreamingService {
     @Autowired(required = false)
     private ReadToolPath readToolPath;
 
+    /** WEIMEI-ASK-1212: 一句话几项只读数据逐项执行并合成一条回答。缺席 (裸构造的单测) 时只走单项原流程。 */
+    @Autowired(required = false)
+    private MultiReadAnswerService multiReadAnswerService;
+
     @org.springframework.beans.factory.annotation.Value("${ai.llm-path.kb-abstain:on}")
     private String kbAbstain = "on";
 
@@ -823,7 +827,9 @@ public class SseStreamingService {
 
             IntentMatchResult matchResult;
             try (UploadRecognitionScope uploadScope = verifiedUpload == null ? null
-                    : UploadRecognitionScope.open(verifiedUpload)) {
+                    : UploadRecognitionScope.open(verifiedUpload);
+                 // WEIMEI-ASK-1212 r2: 只有这里的识别声明能合成多项只读回答 (下面的挂钩); 其它识别调用方不声明
+                 MultiReadRecognitionScope multiReadScope = MultiReadRecognitionScope.open()) {
                 // spec §8.2 洞②: 流式路径同样把 tab 模式带进识别层, 否则咨询 tab 走 SSE 时
                 // 候选集里仍然留着写意图 (多意图执行/兜底重排会用到它们)。
                 Long recognizerUserId = trustedFactoryActor ? userId : null;
@@ -895,12 +901,32 @@ public class SseStreamingService {
                 return;
             }
 
+            // WEIMEI-ASK-1212: 决策层判这句话要几项只读数据 ⇒ 逐项走显式意图路径 (权限 / 遮价照旧) 再合成一条。
+            // r2: 不合并 (有写 / 认不出 / 某项要用户再动一步 / 本轮条件不允许) ⇒ 回到改动前的澄清按钮,
+            // ⛔ 不单独执行 bestMatch (悄悄少答一项, 第一项还会再执行一次)。
+            boolean multiReadDeclined = false;
+            if (MultiReadAnswerService.requested(matchResult)) {
+                IntentExecuteResponse multi = multiReadAnswerService != null && !factoryPackConstrained
+                        && trustedFactoryActor && !negationVetoWrite
+                        ? multiReadAnswerService.answer(factoryId, request, matchResult, userId, userRole)
+                        : null;
+                if (multi != null) {
+                    noteStreamedIntent(emitter, multi.getIntentCode());
+                    streamTerminalResponse(emitter, multi, startTime);
+                    return;
+                }
+                matchResult = MultiReadAnswerService.asClarification(matchResult);
+                multiReadDeclined = true;
+            }
+
             // SUSPEND-RESUME-1212: 决策模型给的是「请选择」(没有选中), 但它候选里排在最前的那件事 —— 直接是最近挂起的
             // 那个任务, 或排在「继续上一件事」类选项之后紧跟着的就是它 —— 指向任务状态里的栈顶挂起任务: 按「模型选中了
             // 那个挂起任务」走下面与选中时同一条准入 + 恢复 (意图权限 / 写准入 / 只读页拦写 / 审批 / 新值不恢复全部照旧;
             // 只恢复槽位, 补齐后仍出写确认)。依据只有模型的候选顺序与结构化任务状态, 不看原话。没有挂起任务 = 原样澄清。
             IntentMatchResult modelClarification = null;
-            if (!matchResult.hasMatch() && trustedFactoryActor && !factoryPackConstrained && !openTaskAtStart
+            // WEIMEI-ASK-1212 × SUSPEND-RESUME: 多项只读没合并而回到按钮时不走挂起任务恢复 (模型选的是一组只读, 不是「请选择」),
+            // 多项只读请求永远接不到挂起的写任务。
+            if (!multiReadDeclined && !matchResult.hasMatch() && trustedFactoryActor && !factoryPackConstrained && !openTaskAtStart
                     && !negationVetoWrite && verifiedUpload == null && !Boolean.TRUE.equals(request.getPreviewOnly())
                     && !Boolean.TRUE.equals(request.getSkipSlotFilling())) {
                 IntentMatchResult chosen = clarificationChoosingSuspendedTask(factoryId, matchResult, taskState);
@@ -3144,7 +3170,7 @@ public class SseStreamingService {
         if (matchResult.getClarificationQuestion() != null && !matchResult.getClarificationQuestion().isEmpty()) {
             return matchResult.getClarificationQuestion();
         }
-        return "我没有理解您的意图，请更详细地描述您的需求。";
+        return com.cretas.aims.i18n.ChatReadMessages.text("clarify.notUnderstood");
     }
 
     /**
