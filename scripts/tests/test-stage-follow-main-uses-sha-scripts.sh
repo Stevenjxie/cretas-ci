@@ -38,8 +38,8 @@ printf '%s\n' "$code" | grep -E 'Select-Object -Skip 3' >/dev/null || fail "prun
 
 # 4. materialization precedes the ledger 'running' row and up.ps1, inside the same try
 #    (a throw lands in the catch: up stays 2, no fallback).
-install_line=$(printf '%s\n' "$code" | grep -n '\$stageSource = Install-StageSource' | head -1 | cut -d: -f1)
-running_line=$(printf '%s\n' "$code" | grep -n "Add-StageLedger 'running'" | head -1 | cut -d: -f1)
+install_line=$(awk 'index($0, "$stageSource = Install-StageSource") { print NR; exit }' <<<"$code")
+running_line=$(awk 'index($0, "Add-StageLedger '\''running'\''") { print NR; exit }' <<<"$code")
 [ -n "$install_line" ] && [ -n "$running_line" ] && [ "$install_line" -lt "$running_line" ] \
     || fail "materialization must come before the 'running' ledger row"
 if printf '%s\n' "$code" | grep -E 'catch' | grep -E 'Install-StageSource|PSScriptRoot' >/dev/null; then
@@ -53,7 +53,7 @@ for f in follow-main.ps1 follow-main.vbs common.ps1; do
 done
 
 # 6. follow-main.ps1 itself is the only thing the runner still loads from $PSScriptRoot.
-refs=$(printf '%s\n' "$code" | grep -c 'PSScriptRoot' || true)
+refs=$(grep -c 'PSScriptRoot' <<<"$code" || true)
 [ "$refs" -eq 3 ] || fail "expected 3 \$PSScriptRoot uses (default Repository, common.ps1, register copy), got $refs"
 
 echo "PASS: follow-main.ps1 runs up/smoke from the per-SHA materialized scripts/stage"
