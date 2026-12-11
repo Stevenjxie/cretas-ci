@@ -1390,6 +1390,13 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                     in_unit = [item_id for item_id in selected_ids if unit_of(item_id) == wanted]
                     if in_unit:
                         selected_ids, omitted_units = in_unit, []
+                    else:
+                        # Nothing is measured in the requested unit: say so, and never pass the others off as it.
+                        named = scoped[1]
+                        omitted_units = [*omitted_units, blacklake_ask.localized_text(
+                            locale, f'本期没有按 {named} 计量的数据，以下为其他单位',
+                            f'There is no data measured in {named} for this period; showing the other units',
+                            f'Per questo periodo non ci sono dati misurati in {named}; di seguito le altre unità')]
     if period_phrase:
         return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
     unsupported = planner_mode.get('unsupported')

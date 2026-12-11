@@ -1229,7 +1229,6 @@ async def test_configured_blacklake_ask_localizes_production_and_cost_access(sto
             denied = await ask(cost_question, locale)
             assert denied["status"] == "unavailable" and denied["sourceLabel"] == source_label
             assert no_access in denied["answer"] and denied["facts"] == [] and denied["recommendations"] == []
-            assert denied["facts"] == [] and denied["recommendations"] == []
             assert (denied["period"]["startDate"], denied["period"]["endDate"]) == ("2026-11-16", "2026-11-22")
             serialized = json.dumps(denied)
             assert "314.15" not in serialized and "314,15" not in serialized
@@ -1334,6 +1333,20 @@ async def test_factory_ask_data_uses_blacklake_facts_without_upload_or_remote_ll
         kg_result = kg_response.json()["data"]
         assert kg_result["status"] == "answered", kg_result
         assert [(fact["value"], fact["unit"]) for fact in kg_result["facts"]] == [("120.12", "KG")]
+
+        # No case-unit ("箱") data exists: the answer says so in every language and never labels other figures as 箱.
+        for locale, wording in (("zh-CN", "本期没有按 箱 计量的数据，以下为其他单位"),
+                                ("en-US", "There is no data measured in 箱 for this period; showing the other units"),
+                                ("it-IT", "Per questo periodo non ci sono dati misurati in 箱; di seguito le altre unità")):
+            case_response = await client.post(
+                "/api/smartbi/financial-dashboard/factory-analysis",
+                headers={**_headers(), "Accept-Language": locale},
+                json={**report_scope, "question": f"{quantity_question}，按 箱 计量"})
+            assert case_response.status_code == 200, case_response.text
+            case_result = case_response.json()["data"]
+            assert case_result["status"] == "answered" and case_result["sourceLabel"] in {"黑湖", "Blacklake"}
+            assert wording in case_result["limitations"], (locale, case_result["limitations"])
+            assert all(fact["unit"] != "箱" for fact in case_result["facts"]) and case_result["facts"]
 
         response = await client.post("/api/smartbi/financial-dashboard/factory-analysis",
             headers=_headers(role="factory_super_admin"), json={**report_scope, "question": "请画黑湖每日工单总成本趋势"})
