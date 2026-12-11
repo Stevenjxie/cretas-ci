@@ -129,6 +129,7 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
     private AIIntentConfig complete;
     private IntentKnowledgeBase knowledgeBase;
     private WriteConversationAdmission admission;
+    private DashScopeClient llm;
 
     @BeforeEach
     void commonSetUp() {
@@ -152,9 +153,10 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
         ReflectionTestUtils.setField(conversations, "confidenceThreshold", 0.7);
         ReflectionTestUtils.setField(conversations, "writeConversationAdmission", admission);
 
+        llm = mock(DashScopeClient.class);
         // 真的派发层 (列选项的出口); 只把 LLM 抽参换成「抽到产量 100」
         dispatch = spy(new ToolDispatchService(
-                toolRegistry, new ObjectMapper(), mock(DashScopeClient.class),
+                toolRegistry, new ObjectMapper(), llm,
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class)));
@@ -301,6 +303,43 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             assertThat(first.getMessage()).contains("没有进行中的工序任务").doesNotContain("编号");
             assertThat(executedContexts).isEmpty();
             verify(taskService).list(eq(F), eq(Status.IN_PROGRESS), any(), eq(USER), any(Pageable.class));
+        }
+
+        @ParameterizedTest(name = "[{index}] {0} / model={1}")
+        @CsvSource(delimiter = '|', value = {
+                "我要报工，产量100|{\"taskId\":100}",
+                "我要报工，产量100|{\"taskId\":100,\"actualQuantity\":100}",
+                "完成303号工序，产量100|{\"taskId\":303,\"actualQuantity\":100}"})
+        @DisplayName("B690 流式: 模型把数填进 taskId 但不是本人可报的一道 → 当没给, 第 1 轮照常列选项, 不出写确认")
+        void modelTaskIdOutsideTheChoicesStillLists(String input, String modelArguments) throws Exception {
+            twoTasks();
+            realExtractionReturns(modelArguments);
+
+            IntentExecuteResponse first = stream(input, null);
+
+            verify(llm, org.mockito.Mockito.atLeastOnce()).chatWithTools(anyString(), anyString(), anyList());
+            assertThat(first.getStatus()).isEqualTo("NEED_MORE_INFO");
+            assertThat(first.getMessage()).contains("1. 红烧肉 · 批次 B-001 · 切块").contains("2. 卤鸭腿 · 批次 B-002 · 腌制");
+            if (modelArguments.contains("actualQuantity")) {
+                // 100 没被 taskId 用掉: 照常给产量作证
+                assertThat(first.getMessage()).contains("产量 100 我先记着");
+            }
+            assertThat(executedContexts).as("第 1 轮没去执行写工具 (不出用户没选过的确认卡)").isEmpty();
+        }
+
+        @Test
+        @DisplayName("B690 对照 流式: 模型给的 taskId 是本人可报的一道 (话里说了 202) → 照旧带着往下走, 停在写确认")
+        void modelTaskIdThatIsAChoiceIsKept() throws Exception {
+            twoTasks();
+            realExtractionReturns("{\"taskId\":202,\"actualQuantity\":100}");
+
+            IntentExecuteResponse first = stream("完成202号工序，产量100", null);
+
+            assertThat(first.getStatus()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+            assertThat(executedContexts).hasSize(1);
+            assertThat(String.valueOf(executedContexts.get(0).get("taskId"))).isEqualTo("202");
+            assertThat(String.valueOf(executedContexts.get(0).get("actualQuantity"))).isEqualTo("100");
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
         }
 
         private IntentExecuteResponse stream(String input, String sessionId) throws Exception {
@@ -930,6 +969,44 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
             verify(taskService, never()).list(anyString(), any(), any(), any(), any(Pageable.class));
         }
 
+        @ParameterizedTest(name = "[{index}] {0} / model={1}")
+        @CsvSource(delimiter = '|', value = {
+                "我要报工，产量100|{\"taskId\":100}",
+                "我要报工，产量100|{\"taskId\":100,\"actualQuantity\":100}",
+                "完成303号工序，产量100|{\"taskId\":303,\"actualQuantity\":100}"})
+        @DisplayName("B690 普通入口: 模型把数填进 taskId 但不是本人可报的一道 → 当没给, 第 1 轮照常列选项, 不出写确认")
+        void modelTaskIdOutsideTheChoicesStillLists(String input, String modelArguments) {
+            twoTasks();
+            realExtractionReturns(modelArguments);
+
+            IntentExecuteResponse first = execute(input, null);
+
+            verify(llm, org.mockito.Mockito.atLeastOnce()).chatWithTools(anyString(), anyString(), anyList());
+            assertThat(first.getStatus()).isEqualTo("NEED_MORE_INFO");
+            assertThat(first.getMessage()).contains("1. 红烧肉 · 批次 B-001 · 切块").contains("2. 卤鸭腿 · 批次 B-002 · 腌制")
+                    .doesNotContain("是写入/修改操作");
+            if (modelArguments.contains("actualQuantity")) {
+                assertThat(first.getMessage()).contains("产量 100 我先记着");
+            }
+            verify(dispatch, never()).executeWithTool(any(), anyString(), any(), any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("B690 对照 普通入口: 模型给的 taskId 是本人可报的一道 (话里说了 202) → 照旧不列, 停在写确认")
+        @SuppressWarnings("unchecked")
+        void modelTaskIdThatIsAChoiceIsKept() {
+            twoTasks();
+            realExtractionReturns("{\"taskId\":202,\"actualQuantity\":100}");
+
+            IntentExecuteResponse first = execute("完成202号工序，产量100", null);
+
+            assertThat(first.getStatus()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+            Map<String, Object> previewParams = (Map<String, Object>) first.getMetadata().get("previewParams");
+            assertThat(String.valueOf(previewParams.get("taskId"))).isEqualTo("202");
+            assertThat(String.valueOf(previewParams.get("actualQuantity"))).isEqualTo("100");
+            verify(taskService, never()).complete(anyString(), anyLong(), anyLong(), any());
+        }
+
         private IntentExecuteResponse execute(String input, String sessionId) {
             try (AuthenticatedActor.ActorScope ignored = actor()) {
                 return OrdinaryEntryPipeline.execute(orchestrator, F, IntentExecuteRequest.builder().userInput(input).sessionId(sessionId)
@@ -949,6 +1026,19 @@ class ReportWorkChoiceFirstTurnEntryContractTest {
         return IntentMatchResult.builder().userInput(input).bestMatch(complete).confidence(0.95)
                 .matchMethod(IntentMatchResult.MatchMethod.LLM).isStrongSignal(true).requiresConfirmation(false)
                 .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND).build();
+    }
+
+    /**
+     * B690: 这一组不桩整个抽参方法, 走真的 {@code extractParametersWithLLM} (含 LlmParameterGrounding 落地校验),
+     * 只把模型这一跳换成固定返回 (形状同 prod 12-12 06:44: 模型把原话里唯一的数填进 taskId)。
+     */
+    private void realExtractionReturns(String argumentsJson) {
+        doCallRealMethod().when(dispatch).extractParametersWithLLM(anyString(), any(), eq(completeTool), anyMap());
+        com.cretas.aims.ai.dto.ChatCompletionResponse resp = mock(com.cretas.aims.ai.dto.ChatCompletionResponse.class);
+        when(llm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(resp);
+        when(llm.hasToolCalls(resp)).thenReturn(true);
+        when(llm.getFirstToolCall(resp)).thenReturn(
+                com.cretas.aims.ai.dto.ToolCall.of("c1", "extract_parameters", argumentsJson));
     }
 
     private void twoTasks() {
