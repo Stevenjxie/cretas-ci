@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CompatTable, CompatTableColumn } from '@/components/compat';
+import { CompatTable, CompatTableColumn, CompatTag } from '@/components/compat';
 
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
@@ -73,9 +73,9 @@ watch(() => [props.factoryId, props.planId], load, { immediate: true });
       </CompatTableColumn>
       <CompatTableColumn :label="t('production.plan_outsource_processes.label_a672ca95795b')" width="90">
         <template #default="{ row }">
-          <el-tag size="small" :type="ORDER_STATUS_TAG[row.orderStatus as keyof typeof ORDER_STATUS_TAG]" disable-transitions>
+          <CompatTag size="small" :type="ORDER_STATUS_TAG[row.orderStatus as keyof typeof ORDER_STATUS_TAG]">
             {{ ORDER_STATUS_LABEL[row.orderStatus as keyof typeof ORDER_STATUS_LABEL] ?? row.orderStatus }}
-          </el-tag>
+          </CompatTag>
         </template>
       </CompatTableColumn>
       <CompatTableColumn :label="t('production.plan_outsource_processes.label_648cd106a0b7')" width="80">

@@ -2,6 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, reactive, ref } from 'vue';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { ApiError } from '@/types/api';
 import {
   individualDetail,
@@ -79,7 +80,7 @@ function ok<T>(data: T) {
 
 const mounted: VueWrapper[] = [];
 function mountPage() {
-  const wrapper = mount(TracePage, { global: { plugins: [ElementPlus] } });
+  const wrapper = mount(TracePage, { global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs } } });
   mounted.push(wrapper);
   return wrapper;
 }
@@ -547,7 +548,7 @@ describe('溯源查询页 — 个体抽屉', () => {
       .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
       .mockImplementationOnce(() => ok(newDetail));
     const drawer = mount(IndividualDrawer, {
-      global: { plugins: [ElementPlus] },
+      global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs } },
       props: { modelValue: false, factoryId: 'F006', individualId: oldDetail.individual.id },
     });
     mounted.push(drawer);
@@ -620,7 +621,7 @@ describe('溯源查询页 — 个体抽屉', () => {
     expect(wrapper.find('[data-testid="drawer-identity"]').exists()).toBe(false);
 
     // 关掉 (el-drawer v-model → false), 再点同一行
-    await wrapper.findComponent({ name: 'ElDrawer' }).vm.$emit('update:modelValue', false);
+    await wrapper.findComponent({ name: 'CompatDrawer' }).vm.$emit('update:modelValue', false);
     await nextTick();
     await row.trigger('click');
     await flushPromises();
@@ -772,7 +773,7 @@ describe('溯源查询页 — 带参直开', () => {
     const visible = ref(true);
     const parent = mount({ components: { TracePage }, setup: () => ({ visible }),
       template: '<KeepAlive><TracePage v-if="visible" /></KeepAlive>',
-    }, { global: { plugins: [ElementPlus] } });
+    }, { global: { plugins: [ElementPlus], stubs: { ...nuxtPilotStubs } } });
     await flushPromises();
     await showListView(parent as unknown as VueWrapper);
     expect(parent.find('[data-testid="quality-card"]').exists()).toBe(false);

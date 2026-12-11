@@ -20,6 +20,7 @@ import AttachmentList from '@/components/attachment/AttachmentList.vue';
 import AttachmentUploadButton from '@/components/attachment/AttachmentUploadButton.vue';
 import { businessMediaLink } from '@/api/attachment';
 import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type { TableRow } from '@/types/api';
 import SupplementalCostsDialog from './SupplementalCostsDialog.vue';
 import { useNativeDemoAdapters } from '@/demo/f006NativeBridge';
@@ -1741,7 +1742,7 @@ function goToReversalList() {
                   :model-value="assignableTasks.length > 0 && selectedTaskIds.length === assignableTasks.length"
                   :indeterminate="selectedTaskIds.length > 0 && selectedTaskIds.length < assignableTasks.length"
                   :disabled="assignableTasks.length === 0 || assignmentSaving"
-                  @change="(checked: boolean) => toggleAllAssignable(checked)"
+                  @change="(checked: unknown) => toggleAllAssignable(checked === true)"
                 >
                   {{ t('production.batches_detail.text_a2f406909971') }}
                 </CompatCheckbox>
@@ -1807,8 +1808,8 @@ function goToReversalList() {
               >
                 <span class="task-select" @click.stop>
                   <CompatCheckbox
-                    v-model="selectedTaskIds"
-                    :value="task.id"
+                    :model-value="selectedTaskIds.includes(task.id)"
+                    @update:model-value="(on: unknown) => { selectedTaskIds = on === true ? [...selectedTaskIds.filter((id) => id !== task.id), task.id] : selectedTaskIds.filter((id) => id !== task.id); }"
                     :disabled="isTerminalTaskStatus(task.status) || assignmentSaving"
                     :aria-label="`选择第${task.processOrder}道工序`"
                   />

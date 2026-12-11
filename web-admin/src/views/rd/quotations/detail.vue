@@ -271,7 +271,7 @@ function goMidQuote() {
         <!-- SP10 核心新字段: laborPerKg -->
         <CompatFormItem label="人工 元/kg成品" required>
           <CompatInputNumber
-            v-model="submitForm.laborPerKg"
+            :model-value="submitForm.laborPerKg as number" @update:model-value="submitForm.laborPerKg = $event ?? ''"
             :min="0"
             :precision="4"
             style="width:200px"
@@ -309,7 +309,7 @@ function goMidQuote() {
           <CompatText v-else type="info">—（待 R13 批量换算引擎）</CompatText>
         </CompatFormItem>
         <CompatFormItem label="建议售价" required>
-          <CompatInputNumber v-model="submitForm.suggestedPrice" :min="0" :precision="2" style="width:200px" />
+          <CompatInputNumber :model-value="submitForm.suggestedPrice as number" @update:model-value="submitForm.suggestedPrice = $event ?? ''" :min="0" :precision="2" style="width:200px" />
         </CompatFormItem>
         <!-- Rule 3: 成本偏高原因 dropdown -->
         <CompatFormItem label="成本说明">

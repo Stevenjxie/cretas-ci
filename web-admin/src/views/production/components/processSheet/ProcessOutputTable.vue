@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { CompatCheckbox, CompatInputNumber, CompatTag } from '@/components/compat';
-
 import { useT } from '@/i18n-pilot/useT';
 /**
  * 产出明细 —— 紧凑表格布局。
@@ -73,7 +71,7 @@ function gridStyle(): Record<string, string> {
     </div>
 
     <div v-if="orphanByproductNotice" class="sp-io-orphan" data-testid="byproduct-orphan-notice">
-      <span><Warning /></span>
+      <el-icon><Warning /></el-icon>
       <span>{{ orphanByproductNotice }}</span>
     </div>
 
@@ -99,7 +97,7 @@ function gridStyle(): Record<string, string> {
       >
         <div class="sp-io-row" :style="gridStyle()">
           <span v-if="withSelector()" class="sp-io-cell">
-            <CompatCheckbox
+            <el-checkbox
               v-if="view.selectorVisible"
               :model-value="view.line.selected"
               :disabled="view.selectorDisabled"
@@ -121,19 +119,19 @@ function gridStyle(): Record<string, string> {
               kind, 副产与材质分类正交), 所以 `finished` 一个人回答不了「这是不是副产」——
               只按它渲染就会把画布上标成副产的物料显示成「半成品」, 那正是本次要修的缺陷。
             -->
-            <CompatTag
+            <el-tag
               size="small"
               data-testid="output-role-tag"
               :type="view.line.isByproduct ? 'info' : (view.line.finished ? 'success' : 'warning')"
             >
               {{ view.line.isByproduct ? t('production.process_output_table.text_45102696658e') : (view.line.finished ? t('production.process_output_table.text_55bf161cae0a') : t('production.process_output_table.text_763f1c2543bd')) }}
-            </CompatTag>
+            </el-tag>
             <span v-if="view.line.batchNumber" class="sp-batch-num">{{ view.line.batchNumber }}</span>
           </span>
 
           <span class="sp-io-cell" data-testid="output-quantity">
             <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.aria_label_0d7143fb4db2')">
-              <CompatInputNumber
+              <el-input-number
                 v-model="view.line.quantity"
                 :min="0"
                 :precision="view.quantityPrecision"
@@ -180,7 +178,7 @@ function gridStyle(): Record<string, string> {
               />
             </span>
             <span class="sp-io-exec-field" data-testid="output-worker-count">
-              <CompatInputNumber
+              <el-input-number
                 v-model="view.line.workerCount"
                 :min="1"
                 :precision="0"
@@ -193,16 +191,16 @@ function gridStyle(): Record<string, string> {
           </span>
 
           <span class="sp-io-cell sp-io-more">
-            <UButton color="neutral"
-              variant="link"
-              size="sm"
+            <el-button
+              link
+              size="small"
               :aria-expanded="detailOpen(view.line.workflowPortId)"
               :title="t('production.process_output_table.text_f99a5bd94765', { value1: String(view.line.materialName) })"
               @click="toggleDetail(view.line.workflowPortId)"
             >
-              <span><component :is="detailOpen(view.line.workflowPortId) ? ArrowDown : ArrowRight" /></span>
+              <el-icon><component :is="detailOpen(view.line.workflowPortId) ? ArrowDown : ArrowRight" /></el-icon>
               {{ t('production.process_output_table.text_45102696658e') }}
-            </UButton>
+            </el-button>
           </span>
         </div>
 
@@ -211,9 +209,9 @@ function gridStyle(): Record<string, string> {
           只显示「—」会让人以为是系统坏了, 而实际是缺一个可以当场填的数。
         -->
         <div v-if="view.blocker" class="sp-yield-blocked">
-          <span><Warning /></span>
+          <el-icon><Warning /></el-icon>
           <span>{{ view.blocker }}</span>
-          <UButton variant="link" color="primary" size="sm" @click="emit('open-spec', view.line)">{{ t('production.process_output_table.text_93112c231d6a') }}</UButton>
+          <el-button link type="primary" size="small" @click="emit('open-spec', view.line)">{{ t('production.process_output_table.text_93112c231d6a') }}</el-button>
         </div>
 
         <div v-show="detailOpen(view.line.workflowPortId)" class="sp-io-detail">
@@ -241,16 +239,16 @@ function gridStyle(): Record<string, string> {
                 ⛔ tag 文字不许写成「判废」「不入库」—— 不良品是要入库存着的。
               -->
               <span class="sp-byproduct-name" data-testid="byproduct-bound-name">
-                <CompatTag
+                <el-tag
                   size="small"
                   :type="bp.role === 'DEFECTIVE' ? 'danger' : 'info'"
                   :data-testid="`byproduct-bound-role-${bp.role}`"
-                >{{ boundOutputRoleLabel(bp.role) }}</CompatTag>
+                >{{ boundOutputRoleLabel(bp.role) }}</el-tag>
                 <strong>{{ bp.materialName }}</strong>
               </span>
               <label>{{ t('production.process_output_table.text_5e29d121dda0') }}
                 <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.text_90357c433479', { value1: String(bp.materialName), value2: String(boundOutputRoleLabel(bp.role)) })">
-                  <CompatInputNumber
+                  <el-input-number
                     v-model="bp.quantity"
                     :min="0"
                     :precision="6"
@@ -262,7 +260,7 @@ function gridStyle(): Record<string, string> {
                 </span>
               </label>
               <label>{{ t('production.process_output_table.text_dc74ff35d468') }}
-                <CompatInputNumber
+                <el-input-number
                   v-model="bp.unitPrice"
                   :min="0"
                   :precision="4"
@@ -276,7 +274,7 @@ function gridStyle(): Record<string, string> {
           <div v-else class="sp-io-detail-fields">
             <label data-testid="byproduct-quantity">{{ t('production.process_output_table.text_31b3bdd7a791') }}
               <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.aria_label_c1f8b5aa42ce')">
-                <CompatInputNumber
+                <el-input-number
                   v-model="view.line.byproductQuantity"
                   :min="0"
                   :precision="6"
@@ -287,7 +285,7 @@ function gridStyle(): Record<string, string> {
               </span>
             </label>
             <label data-testid="byproduct-unit-price">{{ t('production.process_output_table.text_0b412ad1cd83') }}
-              <CompatInputNumber
+              <el-input-number
                 v-model="view.line.byproductUnitPrice"
                 :min="0"
                 :precision="4"
@@ -322,7 +320,7 @@ function gridStyle(): Record<string, string> {
                 14c (2026-11-14): 回料与主产出同在「至少选一个」组时它默认不选用; 原来这里不渲染
                 复选框, 填了数量也随 selected=false 被提交过滤掉, 报工成功却不入账。
               -->
-              <CompatCheckbox
+              <el-checkbox
                 v-if="rw.selectorVisible"
                 :model-value="rw.line.selected"
                 :disabled="rw.selectorDisabled"
@@ -331,12 +329,12 @@ function gridStyle(): Record<string, string> {
                 @change="(selected: boolean) => emit('toggle-select', rw.line.workflowPortId, selected)"
               />
               <span class="sp-byproduct-name">
-                <UBadge variant="soft" size="sm" color="warning" data-testid="rework-inline-role">{{ t('production.process_output_table.text_850cad59392d') }}</UBadge>
+                <el-tag size="small" type="warning" data-testid="rework-inline-role">{{ t('production.process_output_table.text_850cad59392d') }}</el-tag>
                 <strong>{{ rw.line.materialName }}</strong>
               </span>
               <label>{{ t('production.process_output_table.text_5e29d121dda0') }}
                 <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.text_f58ebcf02c68', { value1: String(rw.line.materialName) })">
-                  <CompatInputNumber
+                  <el-input-number
                     v-model="rw.line.quantity"
                     :min="0"
                     :precision="rw.quantityPrecision"
@@ -365,7 +363,7 @@ function gridStyle(): Record<string, string> {
                 data-testid="cost-allocation-workflow-share"
               >{{ t('production.process_output_table.copy_40517bd4b1f8', { ratio: view.line.workflowFixedCostShare }) }}{{ view.line.costAllocationRatio != null
                 && Math.abs(view.line.costAllocationRatio - view.line.workflowFixedCostShare) > 0.01 ? t('production.process_output_table.text_deb85a06fe13') : '' }}</span>
-              <CompatInputNumber
+              <el-input-number
                 v-model="view.line.costAllocationRatio"
                 :min="0"
                 :max="100"

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import type { SourceIndividual } from '@/api/sourceIndividual';
 
 /**
@@ -73,7 +74,7 @@ async function mountWith(content: SourceIndividual[]) {
     data: { content, page: 1, size: 20, totalElements: content.length, totalPages: 1 },
     message: '',
   });
-  const wrapper = mount(SourceIndividualsPage, { global: { plugins: [ElementPlus] } });
+  const wrapper = mount(SourceIndividualsPage, { global: { plugins: [ElementPlus], stubs: nuxtPilotStubs } });
   await flushPromises();
   return wrapper;
 }

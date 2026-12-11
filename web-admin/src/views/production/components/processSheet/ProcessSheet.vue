@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { CompatAlert, CompatCollapse, CompatCollapseItem, CompatTabPane, CompatTabs, CompatTooltip } from '@/components/compat';
-
 import { useT } from '@/i18n-pilot/useT';
 const { t, zh } = useT();
 import { ref, computed, watch } from 'vue';
@@ -631,9 +629,9 @@ defineExpose({ hasUnsavedRows });
           <span v-if="displayProductName" data-testid="process-sheet-product-name" style="font-weight:400;color:var(--cs-muted);margin-left:8px">{{ displayProductName }}</span>
           <span v-if="plannedQuantity" style="font-size:12px;color:var(--cs-muted);margin-left:8px">
             {{ formatWorkflowPlannedOutput(plannedQuantity, plannedUnit, terminalWorkflowOutput) }}
-            <CompatTooltip :content="t('production.process_sheet.content_5fa89f0d1b00')" placement="top">
+            <el-tooltip :content="t('production.process_sheet.content_5fa89f0d1b00')" placement="top">
               <span style="margin-left:3px;cursor:help">?</span>
-            </CompatTooltip>
+            </el-tooltip>
           </span>
         </div>
         <div style="font-size:12px;color:var(--cs-muted);margin-top:4px">
@@ -652,32 +650,32 @@ defineExpose({ hasUnsavedRows });
     </div>
 
     <div v-if="loadError" class="workflow-load-error" style="padding:16px 4px">
-      <CompatAlert
+      <el-alert
         :title="loadErrorTitle"
         :description="loadError"
         type="error"
         :closable="false"
         show-icon
       />
-      <UButton color="primary" style="margin-top:12px" @click="loadAll">{{ t('production.process_sheet.text_b8784c8dd563') }}</UButton>
+      <el-button type="primary" style="margin-top:12px" @click="loadAll">{{ t('production.process_sheet.text_b8784c8dd563') }}</el-button>
     </div>
 
     <template v-else>
       <!-- F006 双出成率总览 — 全工序汇总 (对上工序 / 对原料), 默认展开, 可折叠腾空间 -->
-      <CompatCollapse v-model="yieldOverviewActive" style="flex-shrink:0;margin-bottom:8px">
-      <CompatCollapseItem name="yield">
+      <el-collapse v-model="yieldOverviewActive" style="flex-shrink:0;margin-bottom:8px">
+      <el-collapse-item name="yield">
         <template #title>
           <span style="font-size:12px;font-weight:600;color:var(--cs-muted)">{{ t('production.process_sheet.text_df80eb9791c1') }}</span>
         </template>
         <YieldCardTable ref="yieldCardRef" :factory-id="factoryId" :plan-id="planId" />
-      </CompatCollapseItem>
-      </CompatCollapse>
+      </el-collapse-item>
+      </el-collapse>
 
     <!-- Tabs -->
-      <CompatTabs v-model="activeTab" style="flex:1;overflow:hidden;display:flex;flex-direction:column" tab-position="top">
+      <el-tabs v-model="activeTab" style="flex:1;overflow:hidden;display:flex;flex-direction:column" tab-position="top">
       <!-- SP-F role-mode fix: tab :key/:name 用唯一 procKey(order), 不用 code (同 archetype 会碰撞);
            per-process map 取值一律 procKey(proc); process-code 仍传 archetype 给列定义+后端。 -->
-      <CompatTabPane
+      <el-tab-pane
         v-for="proc in PROCESSES"
         :key="procKey(proc)"
         :name="procKey(proc)"
@@ -686,9 +684,9 @@ defineExpose({ hasUnsavedRows });
         <template #label>
             <span class="process-tab-label" :data-testid="`process-tab-${proc.order}`">
             <span>{{ displayProcessLabel(proc) }}</span>
-            <UBadge variant="soft" v-if="processTabState(proc) === 'reported'" color="success" size="sm">{{ t('production.process_sheet.text_444951280d5d') }}</UBadge>
-            <UBadge variant="soft" v-else-if="processTabState(proc) === 'current'" color="primary" size="sm">{{ t('production.process_sheet.text_cb62ebd689ee') }}</UBadge>
-            <UBadge variant="soft" v-else color="info" size="sm">{{ t('production.process_sheet.text_6d5f2a830343') }}</UBadge>
+            <el-tag v-if="processTabState(proc) === 'reported'" type="success" size="small">{{ t('production.process_sheet.text_444951280d5d') }}</el-tag>
+            <el-tag v-else-if="processTabState(proc) === 'current'" type="primary" size="small">{{ t('production.process_sheet.text_cb62ebd689ee') }}</el-tag>
+            <el-tag v-else type="info" size="small">{{ t('production.process_sheet.text_6d5f2a830343') }}</el-tag>
           </span>
         </template>
         <!-- Vertical stack: data-entry table (full width) → 半成品库存 (full width below) -->
@@ -772,8 +770,8 @@ defineExpose({ hasUnsavedRows });
           </aside>
           </div>
         </div>
-      </CompatTabPane>
-      </CompatTabs>
+      </el-tab-pane>
+      </el-tabs>
     </template>
   </div>
 </template>

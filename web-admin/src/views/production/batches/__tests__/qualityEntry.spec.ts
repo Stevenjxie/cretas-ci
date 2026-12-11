@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import ElementPlus from 'element-plus';
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 
 const state = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn(), qualityAccess: true }));
 const auth = reactive({ factoryId: 'NEW-FACTORY' });
@@ -33,6 +34,7 @@ beforeEach(() => {
 });
 async function openPage() {
   const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: {
+    ...nuxtPilotStubs,
     AttachmentList: true, AttachmentUploadButton: true, SupplementalCostsDialog: true,
   } } });
   await flushPromises();

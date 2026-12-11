@@ -313,7 +313,7 @@ async function addTrackingRecord() {
           <div style="display:flex;gap:12px;align-items:center">
             <ClayIllustration name="module-rnd" :width="64" :height="48" />
             <span style="font-size:16px;font-weight:600">{{ t('rd.samples_list.text_861510702694') }}</span>
-            <CompatRadioGroup v-model="activeTab" @change="switchTab" size="small">
+            <CompatRadioGroup v-model="activeTab" @change="(value) => switchTab(String(value))" size="small">
               <CompatRadioButton value="requests">{{ t('rd.samples_list.text_bd79ddeff753') }}</CompatRadioButton>
               <CompatRadioButton value="samples">{{ t('rd.samples_list.text_caa37e4b720b') }}</CompatRadioButton>
               <CompatRadioButton value="quotations">{{ t('rd.samples_list.text_72d7fd3cd9f4') }}</CompatRadioButton>

@@ -32,8 +32,15 @@ beforeEach(() => {
   });
 });
 
+/** CompatPagination 在 Nuxt UI 的 UPagination 上渲染分页器：桩只替换底层按钮，页码变更仍走 CompatPagination 的 changePage → current-change。 */
+const pagerStub = {
+  props: ['page', 'total', 'itemsPerPage'],
+  emits: ['update:page'],
+  template: `<nav class="pager-stub"><button v-for="n in Math.ceil(total / itemsPerPage)" :key="n" :data-page="n" @click="$emit('update:page', n)">{{ n }}</button></nav>`,
+};
+
 async function open() {
-  const wrapper = mount(View, { global: { plugins: [ElementPlus] } });
+  const wrapper = mount(View, { global: { plugins: [ElementPlus], stubs: { UPagination: pagerStub } } });
   await flushPromises();
   return wrapper;
 }
@@ -60,7 +67,7 @@ describe('B6 BOM 用量对比 KPI 基于全部批次', () => {
     const wrapper = await open();
     const batchListCalls = () => apiGet.mock.calls.filter((c) => String(c[0]).endsWith('/processing/batches')).length;
     const before = batchListCalls();
-    await wrapper.find('.el-pager li:nth-child(2)').trigger('click');
+    await wrapper.find('.pager-stub button[data-page="2"]').trigger('click');
     await flushPromises();
     expect(batchListCalls()).toBe(before);
     expect(kpi(wrapper, '平均用量比')).toContain('70%');
