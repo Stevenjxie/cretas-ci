@@ -50,6 +50,19 @@ public class DigitalCrewExecutionGate {
                         .orElse(false);
     }
 
+    /**
+     * 确定是「已注册的写工具且没有安全预览」才返回 true (B668 N2): 意图没绑工具、工具未注册或不是写工具 = 不确定 → false,
+     * 供旧事项收口用 (收口不可撤, 配置缺失时不能当成「不支持预览」)。
+     */
+    public boolean knownWriteWithoutPreview(AIIntentConfig intent) {
+        String toolName = intent.getToolName();
+        if (toolName == null || toolName.isBlank()) return false;
+        return toolRegistry.getExecutor(toolName)
+                .filter(tool -> tool.getAccessMode() == ToolExecutor.AccessMode.WRITE)
+                .map(tool -> !(tool.supportsPreview() || tool instanceof PreviewParameterBinder))
+                .orElse(false);
+    }
+
     /** 空 = 这个人执行确认时过得了工具这几道门; 非空 = 会被拒, 值是原因。 */
     public Optional<String> denyReason(String factoryId, User user, String intentCode) {
         if (user == null || intentCode == null) return Optional.of("没有确认人或意图，不能确认");

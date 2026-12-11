@@ -325,4 +325,19 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         assertThat(fine.getStatus()).isEqualTo(Status.DELEGATED);
         noBusinessWrite();
     }
+
+    /** B668 N2: 意图绑的工具没注册 (配置缺失) = 「不确定」, 旧事项不收口 (收口不可撤)。 */
+    @Test
+    void legacyItemWhoseToolIsNotRegisteredIsNotRetired() throws Exception {
+        intent("TRANSFER_CREATE", "调拨", "tool_not_registered_b668");
+        assertThat(executionGate.knownWriteWithoutPreview(intentConfigs.getIntentByCode(F, "TRANSFER_CREATE").orElseThrow()))
+                .as("仪器: 未注册工具不算确定无预览").isFalse();
+        DigitalCrewWorkItem unknown = legacyDelegated("keeper", "TRANSFER_CREATE", "inventory", "调拨 20 箱");
+
+        inbox().andExpect(status().isOk());
+
+        assertThat(unknown.getStatus()).isEqualTo(Status.DELEGATED);
+        assertThat(unknown.getResultStatus()).isNull();
+        verify(items, never()).saveAndFlush(any(DigitalCrewWorkItem.class));
+    }
 }

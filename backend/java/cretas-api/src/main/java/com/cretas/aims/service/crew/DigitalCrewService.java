@@ -754,11 +754,11 @@ public class DigitalCrewService {
         }
     }
 
-    /** 意图在、且它的写工具没有安全预览; 读不到意图或判定出错一律当「不确定」= false。 */
+    /** 意图在、绑的是已注册写工具且没有安全预览; 读不到意图、工具未注册/非写工具或判定出错一律当「不确定」= false。 */
     private boolean previewUnsupported(String factoryId, String intentCode) {
         try {
             AIIntentConfig intent = intentConfigs.getIntentByCode(factoryId, intentCode).orElse(null);
-            return intent != null && !executionGate.supportsWritePreview(intent);
+            return intent != null && executionGate.knownWriteWithoutPreview(intent);
         } catch (RuntimeException e) {
             log.warn("[DigitalCrew] preview support unknown, not retiring: intent={}, error={}", intentCode, e.toString());
             return false;
