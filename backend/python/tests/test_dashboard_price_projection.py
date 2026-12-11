@@ -864,10 +864,12 @@ async def test_precomputed_row_is_partial_for_everyone_and_survives_a_restricted
     with analysis_cache.get_db_context() as db:
         db.query(SmartBiPgAnalysisResult).delete()
 
-    async def rows(_id):
+    async def rows(upload_id, *, factory_id):
+        assert (upload_id, factory_id) == (11, FACTORY)
         return [{"订单数": 45, "营业额": 98765}, {"订单数": 46, "营业额": 43210}]
 
-    async def strategies(_id):
+    async def strategies(upload_id, *, factory_id):
+        assert (upload_id, factory_id) == (11, FACTORY)
         return {}
 
     async def no_pool():

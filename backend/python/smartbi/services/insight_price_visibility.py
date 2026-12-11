@@ -1,5 +1,6 @@
 """Price authorization and text checks for the public SmartBI insight routes."""
 import logging
+import math
 import os
 import re
 import unicodedata
@@ -53,11 +54,25 @@ OPERATING_MEASURE = re.compile(
     r"|数量|产量|销量|销售数量|生产数量|完成数量|合格数量|订单数|账单数|门店数|件数|重量)$",
     re.IGNORECASE,
 )
+_OPERATING_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 _CURRENCY_RE = re.compile(rf"(?:{_CURRENCY})", re.IGNORECASE)
 _DATE_OR_CODE = re.compile(
     r"\b\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?\b|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?"
     r"|(?:\bSKU|产品编码|工单号|批次号)\s*[:#-]?\s*[A-Za-z0-9_-]+", re.IGNORECASE,
 )
+
+
+def parse_operating_quantity(value) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        value = unicodedata.normalize("NFKC", value).strip()
+        if not _OPERATING_NUMBER.fullmatch(value):
+            return None
+        value = float(value.replace(",", ""))
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return value
+    return None
 
 
 def contains_amount(text: str, *, include_unqualified: bool = False) -> bool:

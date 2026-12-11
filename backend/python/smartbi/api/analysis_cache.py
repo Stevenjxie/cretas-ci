@@ -382,7 +382,7 @@ async def precompute_enrichment_cache_for_upload(
     from smartbi.config import get_pg_pool
     from smartbi.services.field_classifier import infer_agg_strategy
 
-    data = await _load_upload_data(upload_id)
+    data = await _load_upload_data(upload_id, factory_id=factory_id)
     if not data:
         logger.info(f"[precompute-cache] upload {upload_id} has no data, skipping")
         return {
@@ -391,7 +391,7 @@ async def precompute_enrichment_cache_for_upload(
             "message": "upload has no rows",
         }
 
-    agg_by_name = await _load_agg_strategy_map(upload_id)
+    agg_by_name = await _load_agg_strategy_map(upload_id, factory_id=factory_id)
 
     # Pure compute — no LLM, no further DB I/O.
     summary = compute_quick_summary(data, agg_by_name)

@@ -1827,7 +1827,7 @@ onUnmounted(() => {
       style="margin-bottom: 16px"
     />
 
-    <!-- PROTO-GP-SHIPPED: 系统毛利 (收入 = 发货收入) 在前; 下方上传报表口径的毛利润/净利润只作补充对照。
+    <!-- PROTO-GP-SHIPPED: 发货口径毛利在前，下方财务分析按同一日期筛选读取系统财务数据。
          金额可见性由后端按权限配置判定, 卡片自己说明无权 / 缺发货确认 / 成本不全。 -->
     <ShippedGrossProfitCard
       v-if="!isRestaurantTenant && analysisType === 'profit' && factoryId && shippedGpPeriod"

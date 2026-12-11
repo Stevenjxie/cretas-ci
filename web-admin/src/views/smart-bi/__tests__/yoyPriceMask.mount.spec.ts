@@ -16,13 +16,17 @@ vi.mock('@/api/smartbi', async (orig) => ({
 }));
 vi.mock('@/components/smartbi/YoYMoMComparisonChart.vue', () => ({
   __esModule: true,
-  default: { name: 'YoYMoMComparisonChart', props: ['data'], template: '<pre class="chart-stub">{{ JSON.stringify(data) }}</pre>' },
+  default: {
+    name: 'YoYMoMComparisonChart', props: ['data', 'metric', 'unit'],
+    template: '<pre class="chart-stub" :data-metric="metric" :data-unit="unit">{{ JSON.stringify(data) }}</pre>',
+  },
 }));
 
 import YoYDialog from '../analysis/YoYDialog.vue';
 import { PRICE_MASKED_TEXT } from '@/utils/priceMask';
 
-const QTY = { label: '销量', currentValue: 120, previousValue: 100, yoyGrowth: 20, category: 'other', masked: false };
+const QTY = { label: '销量 (KG)', currentValue: 120, previousValue: 100, yoyGrowth: 20,
+  category: 'other', masked: false, measureKind: 'quantity', unit: 'KG' };
 
 async function show(comparison: unknown[], extra: Record<string, unknown> = {}) {
   mocks.yoy.mockResolvedValue({ success: true, currentUploadId: 9, compareUploadId: 8, comparison, ...extra });
@@ -50,8 +54,11 @@ describe('同比分析 按价格权限', () => {
     const note = w.get('[data-testid="yoy-price-masked"]').text();
     expect(note).toContain(`营业收入：${PRICE_MASKED_TEXT}`);
     expect(note).toContain(`净利润：${PRICE_MASKED_TEXT}`);
-    const chart = JSON.parse(w.get('.chart-stub').text());
-    expect(chart.map((row: { period: string }) => row.period)).toEqual(['销量']);
+    const renderedChart = w.get('.chart-stub');
+    expect(renderedChart.attributes('data-metric')).toBe('数量');
+    expect(renderedChart.attributes('data-unit')).toBe('KG');
+    const chart = JSON.parse(renderedChart.text());
+    expect(chart.map((row: { period: string }) => row.period)).toEqual(['销量 (KG)']);
     expect(chart[0]).toMatchObject({ current: 120, lastYearSame: 100 });
   });
 
@@ -64,5 +71,6 @@ describe('同比分析 按价格权限', () => {
     expect(w.text()).not.toContain(PRICE_MASKED_TEXT);
     const chart = JSON.parse(w.get('.chart-stub').text());
     expect(chart[0]).toMatchObject({ period: '营业收入', current: 98765.43, lastYearSame: 87654.32 });
+    expect(w.findAll('.chart-stub').map(item => item.attributes('data-unit'))).toEqual(['元', 'KG']);
   });
 });
