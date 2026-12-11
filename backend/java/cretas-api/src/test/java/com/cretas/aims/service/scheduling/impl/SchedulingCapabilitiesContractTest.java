@@ -1,5 +1,8 @@
 package com.cretas.aims.service.scheduling.impl;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.ai.tool.impl.crm.SupplierPriceComparisonTool;
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
@@ -58,7 +61,7 @@ class SchedulingCapabilitiesContractTest {
         user.setId(901L);
         user.setFactoryId(FACTORY);
         user.setRoleCode("dispatcher");
-        lenient().when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        lenient().when(userRepository.findByIdAndFactoryId(user.getId(), user.getFactoryId())).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasAnyPermission(user, "scheduling:read", "production:read")).thenReturn(true);
         lenient().when(configService.isModuleEnabled(FACTORY, "scheduling")).thenReturn(true);
         lenient().when(moduleAccessService.canAccessModule(user, "scheduling")).thenReturn(true);
@@ -66,7 +69,8 @@ class SchedulingCapabilitiesContractTest {
 
     @Test
     void authorizedCapabilityReadReturnsDailyCapacityGenerationUnavailableWorkersAndManualMode() throws Exception {
-        mvc.perform(get("/api/mobile/" + FACTORY + "/scheduling/capabilities").requestAttr("userId", user.getId()))
+        mvc.perform(get("/api/mobile/" + FACTORY + "/scheduling/capabilities").requestAttr("userId", user.getId())
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.contractVersion").value("scheduling-capabilities/v1"))

@@ -36,7 +36,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
-class ModuleEnabledInterceptorUserAccessTest {
+class ModuleEnabledInterceptorUserAccessContractTest {
 
     @Mock
     private FactoryConfigService factoryConfigService;
@@ -67,7 +67,7 @@ class ModuleEnabledInterceptorUserAccessTest {
     void denyBlocksDirectApiAccess() throws Exception {
         User user = user(1309L, "F006", "f006_admin", "factory_super_admin");
         when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(true);
-        when(userRepository.findById(1309L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(1309L, "F006")).thenReturn(Optional.of(user));
         when(userModuleAccessService.canAccessModule(user, "production_plan")).thenReturn(false);
 
         mockMvc.perform(asUser(get("/api/mobile/F006/test-protected/production-plan"), 1309L))
@@ -84,7 +84,7 @@ class ModuleEnabledInterceptorUserAccessTest {
     void allowedModuleAccessReachesController() throws Exception {
         User user = user(1310L, "F006", "planner", "dispatcher");
         when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(true);
-        when(userRepository.findById(1310L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(1310L, "F006")).thenReturn(Optional.of(user));
         when(userModuleAccessService.canAccessModule(user, "production_plan")).thenReturn(true);
 
         mockMvc.perform(asUser(get("/api/mobile/F006/test-protected/production-plan"), 1310L))
@@ -97,11 +97,12 @@ class ModuleEnabledInterceptorUserAccessTest {
     void missingLoggedInUserFailsClosed() throws Exception {
         when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(true);
 
-        mockMvc.perform(get("/api/mobile/F006/test-protected/production-plan"))
+        mockMvc.perform(get("/api/mobile/F006/test-protected/production-plan").requestAttr("userId", 1309L))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.success").value(false));
 
         verify(userModuleAccessService, never()).canAccessModule(org.mockito.Mockito.any(), org.mockito.Mockito.anyString());
+        verifyNoInteractions(userRepository);
     }
 
     @Test void typedPlatformBypassNeverLooksUpCollidingFactoryId() throws Exception {
@@ -129,7 +130,7 @@ class ModuleEnabledInterceptorUserAccessTest {
     @Test void factoryRoleNamedLikePlatformNeverGetsBypass() throws Exception {
         User user = user(1309L, "F006", "factory-user", "super_admin");
         when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(true);
-        when(userRepository.findById(1309L)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(1309L, "F006")).thenReturn(Optional.of(user));
         when(userModuleAccessService.canAccessModule(user, "production_plan")).thenReturn(false);
         mockMvc.perform(asUser(get("/api/mobile/F006/test-protected/production-plan"), 1309L)
                 .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(
@@ -146,7 +147,9 @@ class ModuleEnabledInterceptorUserAccessTest {
     }
 
     private static MockHttpServletRequestBuilder asUser(MockHttpServletRequestBuilder builder, long userId) {
-        return builder.requestAttr("userId", userId);
+        return builder.requestAttr("userId", userId)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", "dispatcher"));
     }
 
     private static User user(Long id, String factoryId, String username, String roleCode) {

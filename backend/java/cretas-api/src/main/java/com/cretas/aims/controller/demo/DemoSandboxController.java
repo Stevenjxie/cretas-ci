@@ -5,9 +5,8 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.AuthenticatedActor;
-import com.cretas.aims.service.MobileService;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.demo.DemoSandboxGatewayService;
-import com.cretas.aims.utils.TokenUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,7 +17,6 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -35,14 +33,12 @@ import java.util.Optional;
 public class DemoSandboxController {
 
     private final DemoSandboxGatewayService gateway;
-    private final MobileService mobileService;
     private final UserRepository userRepository;
 
     @GetMapping("/capability")
     public ApiResponse<Map<String, Boolean>> capability(
-            @PathVariable String factoryId,
-            @RequestHeader(value = "Authorization", required = false) String authorization) {
-        User actor = authenticatedFactoryActor(factoryId, authorization);
+            @PathVariable String factoryId) {
+        User actor = authenticatedFactoryActor(factoryId);
         boolean canRecover = gateway.canRecover(actor);
         return ApiResponse.success(Map.of(
                 "canStart", gateway.canStart(actor),
@@ -53,35 +49,31 @@ public class DemoSandboxController {
     @PostMapping("/sessions")
     @Operation(summary = "创建 F006 演示沙盒会话")
     public ApiResponse<Map<String, Object>> create(
-            @PathVariable String factoryId,
-            @RequestHeader("Authorization") String authorization) {
-        return ApiResponse.success(gateway.create(currentActor(factoryId, authorization)));
+            @PathVariable String factoryId) {
+        return ApiResponse.success(gateway.create(currentActor(factoryId)));
     }
 
     @GetMapping("/sessions/{sessionId}")
     @Operation(summary = "查询 F006 演示沙盒会话")
     public ApiResponse<Map<String, Object>> get(
             @PathVariable String factoryId,
-            @PathVariable String sessionId,
-            @RequestHeader("Authorization") String authorization) {
-        return ApiResponse.success(gateway.get(currentFactoryActor(factoryId, authorization), sessionId));
+            @PathVariable String sessionId) {
+        return ApiResponse.success(gateway.get(currentFactoryActor(factoryId), sessionId));
     }
 
     @DeleteMapping("/sessions/{sessionId}")
     @Operation(summary = "结束并清理 F006 演示沙盒会话")
     public ApiResponse<Map<String, Object>> end(
             @PathVariable String factoryId,
-            @PathVariable String sessionId,
-            @RequestHeader("Authorization") String authorization) {
-        return ApiResponse.success(gateway.end(currentFactoryActor(factoryId, authorization), sessionId));
+            @PathVariable String sessionId) {
+        return ApiResponse.success(gateway.end(currentFactoryActor(factoryId), sessionId));
     }
 
     @GetMapping("/active-session")
     @Operation(summary = "恢复当前 F006 演示沙盒会话")
     public ApiResponse<Map<String, Object>> activeSession(
-            @PathVariable String factoryId,
-            @RequestHeader("Authorization") String authorization) {
-        Optional<Map<String, Object>> active = gateway.activeSession(currentFactoryActor(factoryId, authorization));
+            @PathVariable String factoryId) {
+        Optional<Map<String, Object>> active = gateway.activeSession(currentFactoryActor(factoryId));
         return ApiResponse.success(active.orElse(null));
     }
 
@@ -94,9 +86,8 @@ public class DemoSandboxController {
     public ResponseEntity<byte[]> proxy(
             @PathVariable String factoryId,
             @PathVariable String sessionId,
-            @RequestHeader("Authorization") String authorization,
             HttpServletRequest request) {
-        User actor = currentFactoryActor(factoryId, authorization);
+        User actor = currentFactoryActor(factoryId);
         String rawTargetPath = rawTargetPath(request);
         byte[] body = readBody(request);
         DemoSandboxGatewayService.ProxyResult result = gateway.proxy(
@@ -119,8 +110,8 @@ public class DemoSandboxController {
         return response.body(result.body());
     }
 
-    private User currentActor(String factoryId, String authorization) {
-        User actor = currentFactoryActor(factoryId, authorization);
+    private User currentActor(String factoryId) {
+        User actor = currentFactoryActor(factoryId);
         if (!DemoSandboxGatewayService.REQUIRED_ROLE.equals(actor.getRoleCode())) {
             throw new BusinessException(403, "演示沙盒仅限工厂超级管理员")
                     .withCode("DEMO_SANDBOX_ROLE_REQUIRED");
@@ -128,37 +119,20 @@ public class DemoSandboxController {
         return actor;
     }
 
-    private User currentFactoryActor(String factoryId, String authorization) {
+    private User currentFactoryActor(String factoryId) {
         gateway.assertFactoryAllowed(factoryId);
-        return authenticatedFactoryActor(factoryId, authorization);
+        return authenticatedFactoryActor(factoryId);
     }
 
-    private User authenticatedFactoryActor(String factoryId, String authorization) {
+    private User authenticatedFactoryActor(String factoryId) {
         try {
-            AuthenticatedActor authenticated = AuthenticatedActor.fromCurrentRequest().orElse(null);
-            Long actorId;
-            String tokenFactoryId;
-            if (authenticated != null) {
-                if (authenticated.isPlatformAdmin()) throw DemoSandboxGatewayService.factoryRequired();
-                actorId = authenticated.id();
-                tokenFactoryId = authenticated.factoryId();
-            } else {
-                var tokenUser = mobileService.getUserFromToken(TokenUtils.extractToken(authorization));
-                actorId = tokenUser == null ? null : tokenUser.getId();
-                tokenFactoryId = tokenUser == null ? null : tokenUser.getFactoryId();
-            }
-            if (actorId == null) {
-                throw new BusinessException(401, "未授权 — JWT 解析失败");
-            }
-            User actor = userRepository.findById(actorId).orElse(null);
-            if (actor == null) {
-                throw new BusinessException(401, "未授权 — 用户不存在");
-            }
-            if (!factoryId.equals(actor.getFactoryId())
-                    || !factoryId.equals(tokenFactoryId)) {
+            AuthenticatedActor authenticated = AuthenticatedActor.fromCurrentRequest()
+                    .orElseThrow(() -> new BusinessException(401, "未授权 — 缺少登录身份"));
+            if (authenticated.isPlatformAdmin() || !factoryId.equals(authenticated.factoryId())) {
                 throw DemoSandboxGatewayService.factoryRequired();
             }
-            return actor;
+            return ActorIdentityGuard.resolveFactoryUser(userRepository, authenticated.id(), authenticated)
+                    .orElseThrow(() -> new BusinessException(401, "未授权 — 用户不存在"));
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {

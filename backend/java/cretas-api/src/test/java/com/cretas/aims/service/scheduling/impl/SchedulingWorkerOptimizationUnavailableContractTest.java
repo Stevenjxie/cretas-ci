@@ -1,5 +1,8 @@
 package com.cretas.aims.service.scheduling.impl;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.controller.SchedulingController;
@@ -144,6 +147,7 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
         existingPlan();
 
         mvc.perform(post(URL).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode()))
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
@@ -163,6 +167,7 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
                 .thenReturn(Optional.empty());
 
         mvc.perform(post(URL).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode()))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"planId\":\"UNKNOWN\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))
@@ -181,8 +186,9 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
 
     @Test
     void missingWritePermissionIsRejectedBeforeOptimizer() throws Exception {
-        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(user.getId(), user.getFactoryId())).thenReturn(Optional.of(user));
         mvc.perform(post(URL).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode()))
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.meta.module").value("scheduling"));
@@ -194,6 +200,7 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
     void disabledModuleIsRejectedBeforeOptimizer() throws Exception {
         permit();
         mvc.perform(post(URL).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode()))
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("模块 scheduling 未启用"));
@@ -202,10 +209,11 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
 
     @Test
     void accountFromAnotherFactoryIsRejectedBeforeOptimizer() throws Exception {
-        permit();
         user.setFactoryId("OTHER-FACTORY");
+        permit();
         when(configService.isModuleEnabled(FACTORY, "scheduling")).thenReturn(true);
         mvc.perform(post(URL).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode()))
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.meta.factoryId").value("OTHER-FACTORY"));
@@ -218,6 +226,7 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
         permit();
         when(configService.isModuleEnabled(FACTORY, "scheduling")).thenReturn(true);
         mvc.perform(post(URL).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode()))
                         .contentType(MediaType.APPLICATION_JSON).content(BODY))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.meta.module").value("scheduling"));
@@ -229,6 +238,7 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
     void mvcMissingPlanIdStillFailsBeanValidationBeforeOptimizer() throws Exception {
         authorize();
         mvc.perform(post(URL).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode()))
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false));
@@ -236,7 +246,7 @@ class SchedulingWorkerOptimizationUnavailableContractTest {
     }
 
     private void permit() {
-        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(user.getId(), user.getFactoryId())).thenReturn(Optional.of(user));
         when(permissionService.hasAnyPermission(user, "scheduling:read_write", "production:read_write"))
                 .thenReturn(true);
     }

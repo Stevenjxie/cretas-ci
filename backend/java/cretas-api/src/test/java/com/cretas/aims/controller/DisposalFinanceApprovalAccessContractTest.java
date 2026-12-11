@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.entity.DisposalRecord;
@@ -89,7 +92,8 @@ class DisposalFinanceApprovalAccessContractTest {
         when(factoryConfig.isModuleEnabled(eq("F006"), any())).thenReturn(true);
 
         UserRepository userRepository = mock(UserRepository.class);
-        when(userRepository.findById(any())).thenAnswer(call -> Optional.ofNullable(users.get(call.getArgument(0))));
+        when(userRepository.findByIdAndFactoryId(any(), eq("F006")))
+                .thenAnswer(call -> Optional.ofNullable(users.get(call.getArgument(0))));
 
         PermissionService permissions = mock(PermissionService.class, call -> {
             if (!"hasAnyPermission".equals(call.getMethod().getName())) {
@@ -218,6 +222,7 @@ class DisposalFinanceApprovalAccessContractTest {
         User user = users.get(userId);
         return mvc.perform(request
                 .requestAttr("userId", userId)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, user.getFactoryId(), user.getRoleCode()))
                 .requestAttr("username", user.getUsername())
                 .requestAttr("role", user.getRoleCode()));
     }

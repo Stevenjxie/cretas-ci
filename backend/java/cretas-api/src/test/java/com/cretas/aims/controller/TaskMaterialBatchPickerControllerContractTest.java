@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.dto.production.TaskMaterialBatchOptionDTO;
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
@@ -52,7 +55,8 @@ class TaskMaterialBatchPickerControllerContractTest {
                 .id("MB-1").batchNumber("B-1").materialTypeId("MAT-1").currentQuantity(null)
                 .quantityUnit("kg").warehouseId("WH-1").build()));
         allow(1686L);
-        mvc.perform(get(URL).requestAttr("userId", 1686L))
+        mvc.perform(get(URL).requestAttr("userId", 1686L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1686L, "F006", "operator")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].price").doesNotExist())
                 .andExpect(jsonPath("$.data[0].cost").doesNotExist())
@@ -65,7 +69,8 @@ class TaskMaterialBatchPickerControllerContractTest {
         allowUser(1686L);
         when(permissionService.hasAnyPermission(any(User.class), eq("production:read_write"), eq("production:read")))
                 .thenReturn(false);
-        mvc.perform(get(URL).requestAttr("userId", 1686L)).andExpect(status().isForbidden());
+        mvc.perform(get(URL).requestAttr("userId", 1686L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1686L, "F006", "operator"))).andExpect(status().isForbidden());
         verifyNoInteractions(service);
     }
 
@@ -75,7 +80,8 @@ class TaskMaterialBatchPickerControllerContractTest {
         when(permissionService.hasAnyPermission(any(User.class), eq("production:read_write"), eq("production:read")))
                 .thenReturn(true);
         when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(false);
-        mvc.perform(get(URL).requestAttr("userId", 1686L)).andExpect(status().isBadRequest());
+        mvc.perform(get(URL).requestAttr("userId", 1686L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1686L, "F006", "operator"))).andExpect(status().isBadRequest());
         verifyNoInteractions(service);
     }
 
@@ -98,6 +104,6 @@ class TaskMaterialBatchPickerControllerContractTest {
         user.setId(userId);
         user.setFactoryId("F006");
         user.setRoleCode("operator");
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(userId, "F006")).thenReturn(Optional.of(user));
     }
 }

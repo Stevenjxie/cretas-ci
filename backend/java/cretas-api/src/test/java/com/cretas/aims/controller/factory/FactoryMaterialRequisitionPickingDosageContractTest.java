@@ -124,7 +124,7 @@ class FactoryMaterialRequisitionPickingDosageContractTest {
         user.setFactoryId("F006");
         user.setUsername("f006_warehouse_worker");
         user.setRoleCode("warehouse_worker");
-        when(userRepository.findById(WAREHOUSE_USER)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(WAREHOUSE_USER, "F006")).thenReturn(Optional.of(user));
         when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(true);
         when(factoryConfigService.isModuleEnabled("F006", "warehouse")).thenReturn(true);
         when(moduleAccess.canAccessModule(user, "production_plan")).thenReturn(false);

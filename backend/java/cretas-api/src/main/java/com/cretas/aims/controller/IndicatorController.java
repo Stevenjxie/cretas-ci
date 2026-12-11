@@ -132,8 +132,9 @@ public class IndicatorController {
         if (actor.factoryId() == null || !factoryId.equals(actor.factoryId())) {
             throw new BusinessException(403, "无权访问其他工厂指标配置");
         }
-        DataScopeContext scope = dataScopeResolver == null ? null : dataScopeResolver.resolve(actor.id());
-        if (scope == null || scope.getScope() != DataScope.ALL) {
+        DataScopeContext scope = dataScopeResolver == null ? null : dataScopeResolver.resolveForSubject(actor);
+        if (scope == null || !factoryId.equals(scope.getFactoryId()) || !actor.id().equals(scope.getUserId())
+                || scope.getScope() != DataScope.ALL) {
             throw new BusinessException(403, "当前数据范围不支持读取全工厂指标配置");
         }
     }

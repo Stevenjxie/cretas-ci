@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.config.RequireRoleInterceptor;
@@ -58,7 +61,7 @@ class DecisionHistoryRoleGateMvcTest {
 
     @Test void operatorCannotReadEvenWithGuessableIds() throws Exception {
         allowSystemRead();
-        mvc.perform(get(URL).requestAttr("role", "operator").requestAttr("userId", 1L))
+        mvc.perform(get(URL).requestAttr("role", "operator").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "operator")))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(access, comparison);
     }
@@ -69,9 +72,9 @@ class DecisionHistoryRoleGateMvcTest {
     }
 
     @Test void adminStillNeedsDynamicSystemReadPermission() throws Exception {
-        when(users.findById(1L)).thenReturn(Optional.of(user()));
+        when(users.findByIdAndFactoryId(1L, "F006")).thenReturn(Optional.of(user()));
         when(permissions.hasAnyPermission(any(User.class), any(String[].class))).thenReturn(false);
-        mvc.perform(get(URL).requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+        mvc.perform(get(URL).requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(access, comparison);
     }
@@ -82,7 +85,7 @@ class DecisionHistoryRoleGateMvcTest {
                 "current", "baseline", Status.SAME_RESULT, "RECORDED_OUTPUT_EQUAL", "a", "a",
                 "rule", 2, "rule", 1, false, true,
                 DecisionSnapshotComparison.RecordedOutputRelation.SAME, DecisionSnapshotComparison.ComparisonBasis.CHECKSUM_AND_COLUMNS));
-        mvc.perform(get(URL).requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+        mvc.perform(get(URL).requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.status").value("SAME_RESULT"))
                 .andExpect(jsonPath("$.data.businessExecutionPerformed").value(false));
@@ -100,14 +103,14 @@ class DecisionHistoryRoleGateMvcTest {
     }
 
     @Test void noPostBusinessExecutionRouteExists() throws Exception {
-        mvc.perform(post(URL).requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+        mvc.perform(post(URL).requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isMethodNotAllowed());
         verifyNoInteractions(access, comparison);
     }
 
     @Test void permissionAdminWithSystemReadAlsoPassesBothRealInterceptors() throws Exception {
         allowSystemRead();
-        mvc.perform(get(URL).requestAttr("role", "permission_admin").requestAttr("userId", 1L))
+        mvc.perform(get(URL).requestAttr("role", "permission_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "permission_admin")))
                 .andExpect(status().isOk());
         verify(access).validateAccess("F006");
         verify(comparison).compare("F006", "current", "baseline");
@@ -117,7 +120,7 @@ class DecisionHistoryRoleGateMvcTest {
         String[] required = {"system:read", "quality:read"};
         for (String grantedAlone : required) {
             reset(permissions, users, access, replay);
-            when(users.findById(1L)).thenReturn(Optional.of(user()));
+            when(users.findByIdAndFactoryId(1L, "F006")).thenReturn(Optional.of(user()));
             when(permissions.hasAnyPermission(any(User.class), any(String[].class))).thenReturn(true);
             when(permissions.hasAllPermissions(any(User.class), any(String[].class))).thenAnswer(invocation -> {
                 String[] requested = (String[]) invocation.getRawArguments()[1];
@@ -125,7 +128,7 @@ class DecisionHistoryRoleGateMvcTest {
                         && java.util.Set.of(grantedAlone).containsAll(java.util.Set.of(required));
             });
             mvc.perform(get("/api/mobile/F006/decision-history/current/replay-evaluation")
-                            .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+                            .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                     .andExpect(status().isForbidden());
             verify(permissions).hasAllPermissions(any(User.class), aryEq(required));
             verifyNoInteractions(access, replay);
@@ -139,7 +142,7 @@ class DecisionHistoryRoleGateMvcTest {
                 com.cretas.aims.dto.decision.DecisionRecommendationReplay.unavailable(
                         "current", "SNAPSHOT_MISSING_OR_INVALID"));
         mvc.perform(get("/api/mobile/F006/decision-history/current/replay-evaluation")
-                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("UNAVAILABLE"))
                 .andExpect(jsonPath("$.data.businessExecutionPerformed").value(false))
@@ -155,7 +158,7 @@ class DecisionHistoryRoleGateMvcTest {
         when(permissions.hasAllPermissions(any(User.class), any(String[].class))).thenReturn(true);
         when(moduleConfig.isModuleEnabled("F006", "quality_inspection")).thenReturn(false);
         mvc.perform(get("/api/mobile/F006/decision-history/current/replay-evaluation")
-                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.success").value(false));
         verify(moduleConfig).isModuleEnabled("F006", "quality_inspection");
         verifyNoInteractions(access, replay, history, comparison);
@@ -167,7 +170,7 @@ class DecisionHistoryRoleGateMvcTest {
         when(moduleAccess.canAccessModule(any(User.class), eq("quality_inspection"))).thenReturn(false);
         when(moduleAccess.isExplicitlyDenied(any(User.class), eq("quality_inspection"))).thenReturn(true);
         mvc.perform(get("/api/mobile/F006/decision-history/current/replay-evaluation")
-                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.success").value(false));
         verify(moduleAccess).isExplicitlyDenied(any(User.class), eq("quality_inspection"));
         verifyNoInteractions(access, replay, history, comparison);
@@ -177,7 +180,7 @@ class DecisionHistoryRoleGateMvcTest {
         allowSystemRead();
         when(history.list("F006", 0, 20)).thenReturn(new DecisionHistoryPage(List.of(), 0, 20, 0, 0));
         mvc.perform(get("/api/mobile/F006/decision-history")
-                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.records").isEmpty()).andExpect(jsonPath("$.data.pageSize").value(20));
         var ordered = inOrder(access, history);
@@ -188,7 +191,7 @@ class DecisionHistoryRoleGateMvcTest {
     @Test void metadataListRetainsRoleAndDynamicPermissionGuards() throws Exception {
         allowSystemRead();
         for (String role : List.of("operator", "warehouse_manager", "platform_admin")) {
-            mvc.perform(get("/api/mobile/F006/decision-history").requestAttr("role", role).requestAttr("userId", 1L))
+            mvc.perform(get("/api/mobile/F006/decision-history").requestAttr("role", role).requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", role)))
                     .andExpect(status().isForbidden());
         }
         mvc.perform(get("/api/mobile/F006/decision-history")).andExpect(status().isUnauthorized());
@@ -196,17 +199,17 @@ class DecisionHistoryRoleGateMvcTest {
     }
 
     @Test void metadataListNeedsSystemReadAndCannotPostOrBindInvalidPage() throws Exception {
-        when(users.findById(1L)).thenReturn(Optional.of(user()));
+        when(users.findByIdAndFactoryId(1L, "F006")).thenReturn(Optional.of(user()));
         when(permissions.hasAnyPermission(any(User.class), any(String[].class))).thenReturn(false);
         mvc.perform(get("/api/mobile/F006/decision-history")
-                        .requestAttr("role", "permission_admin").requestAttr("userId", 1L))
+                        .requestAttr("role", "permission_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "permission_admin")))
                 .andExpect(status().isForbidden());
         allowSystemRead();
         mvc.perform(get("/api/mobile/F006/decision-history?page=not-a-page")
-                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/mobile/F006/decision-history")
-                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L))
+                        .requestAttr("role", "factory_super_admin").requestAttr("userId", 1L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin")))
                 .andExpect(status().isMethodNotAllowed());
         verifyNoInteractions(access, history, comparison);
     }
@@ -218,7 +221,7 @@ class DecisionHistoryRoleGateMvcTest {
     }
 
     private void allowSystemRead() {
-        when(users.findById(1L)).thenReturn(Optional.of(user()));
+        when(users.findByIdAndFactoryId(1L, "F006")).thenReturn(Optional.of(user()));
         when(permissions.hasAnyPermission(any(User.class), any(String[].class))).thenReturn(true);
     }
 

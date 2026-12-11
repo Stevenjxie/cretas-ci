@@ -169,7 +169,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/config/JwtAuthInterceptorD
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/JwtAuthInterceptorFactoryClosedTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/JwtAuthInterceptorGlobalAuthTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/LenientDateJacksonModuleTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/config/ModuleEnabledInterceptorUserAccessTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/PriceSensitiveContextFilterTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/SpecificPhraseShortcutTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/config/agent/AgentOpsRuntimeShadowRolloutPolicyTest.java

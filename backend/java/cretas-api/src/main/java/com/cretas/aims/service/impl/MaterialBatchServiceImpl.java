@@ -37,7 +37,6 @@ import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
-import com.cretas.aims.utils.SecurityUtils;
 import com.cretas.aims.service.FuturePlanMatchingService;
 import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
@@ -324,7 +323,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
 
     /** Resolve the current inventory row scope and reject a path factory mismatch. */
     private DataScopeContext inventoryScope(String factoryId) {
-        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest().orElse(null);
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
         if (actor != null) {
             if (actor.hasFactoryBypass()) return DataScopeContext.builder().userId(actor.id())
                     .factoryId(factoryId).roleCode(actor.role()).scope(com.cretas.aims.entity.enums.DataScope.ALL).column("created_by").build();
@@ -334,11 +333,11 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
             throw new AccessDeniedException("Authenticated inventory identity is required");
         }
         DataScopeContext context = DataScopeContext.current();
-        if (context == null && SecurityUtils.currentUserId() != null) {
+        if (context == null && actor != null) {
             if (dataScopeResolver == null) {
                 throw new AccessDeniedException("Unable to resolve authenticated data scope");
             }
-            context = dataScopeResolver.resolve(SecurityUtils.currentUserId());
+            context = dataScopeResolver.resolveForSubject(actor);
             if (context == null) {
                 throw new AccessDeniedException("Unable to resolve authenticated data scope");
             }
@@ -348,6 +347,9 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
         }
         if (context.getScope() == null) {
             throw new AccessDeniedException("Authenticated inventory scope is required");
+        }
+        if (actor != null && !actor.id().equals(context.getUserId())) {
+            throw new AccessDeniedException("Inventory scope does not match authenticated identity");
         }
         if (context.getFactoryId() == null || context.getFactoryId().isBlank()) {
             throw new AccessDeniedException("Authenticated inventory factory is required");
@@ -388,19 +390,15 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
     }
 
     private User authenticatedInventoryActor(String factoryId) {
-        var typed = com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest().orElse(null);
-        if (typed != null && (typed.isPlatformAdmin() || !factoryId.equals(typed.factoryId())))
-            throw new AccessDeniedException("Inventory actor does not belong to the requested factory");
-        Long userId = typed == null ? SecurityUtils.currentUserId() : typed.id();
-        if (userId == null || userRepository == null) {
+        var typed = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (typed == null || userRepository == null) {
             throw new AccessDeniedException("Authenticated inventory actor is required");
         }
-        User actor = (typed == null ? userRepository.findById(userId)
-                : userRepository.findByIdAndFactoryId(userId, typed.factoryId())).orElse(null);
-        if (actor == null || actor.getFactoryId() == null || !factoryId.equals(actor.getFactoryId())) {
+        if (!factoryId.equals(typed.factoryId())) {
             throw new AccessDeniedException("Inventory actor does not belong to the requested factory");
         }
-        return actor;
+        return com.cretas.aims.security.ActorIdentityGuard.resolveFactoryUser(userRepository, typed.id(), typed)
+                .orElseThrow(() -> new AccessDeniedException("Inventory actor does not belong to the requested factory"));
     }
 
     private void requireInventoryReadPermission(String factoryId) {

@@ -1,5 +1,8 @@
 package com.cretas.aims.controller.factory;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.entity.User;
@@ -73,7 +76,7 @@ class FactoryMaterialRequisitionWarehousePickingContractTest {
         user.setFactoryId("F006");
         user.setUsername("f006_warehouse_mgr");
         user.setRoleCode("warehouse_manager");
-        when(userRepository.findById(WAREHOUSE_USER)).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(WAREHOUSE_USER, "F006")).thenReturn(Optional.of(user));
         when(factoryConfigService.isModuleEnabled("F006", "production_plan")).thenReturn(true);
         when(factoryConfigService.isModuleEnabled("F006", "warehouse")).thenReturn(true);
         when(moduleAccess.canAccessModule(user, "production_plan")).thenReturn(false);
@@ -86,7 +89,8 @@ class FactoryMaterialRequisitionWarehousePickingContractTest {
     }
 
     private MockHttpServletRequestBuilder asUser(MockHttpServletRequestBuilder builder) {
-        return builder.requestAttr("userId", WAREHOUSE_USER);
+        return builder.requestAttr("userId", WAREHOUSE_USER)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, WAREHOUSE_USER, "F006", "warehouse_manager"));
     }
 
     private MockHttpServletRequestBuilder confirmPicking() {

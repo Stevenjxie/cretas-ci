@@ -1,5 +1,8 @@
 package com.cretas.aims.service.scheduling.impl;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.controller.SchedulingController;
@@ -143,7 +146,8 @@ class SchedulingProbabilityTenantBoundaryContractTest {
                 .andExpect(status().isUnauthorized());
         permitUser(false);
         mvc.perform(get("/api/mobile/" + FACTORY + "/scheduling/schedules/" + SCHEDULE + "/probability")
-                        .requestAttr("userId", user.getId()))
+                        .requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode())))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(aiService);
 
@@ -152,7 +156,8 @@ class SchedulingProbabilityTenantBoundaryContractTest {
         when(planRepository.findByIdAndFactoryIdAndDeletedAtIsNull(PLAN, FACTORY))
                 .thenReturn(Optional.of(plan(FACTORY)));
         mvc.perform(get("/api/mobile/" + FACTORY + "/scheduling/schedules/" + SCHEDULE + "/probability")
-                        .requestAttr("userId", user.getId()))
+                        .requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
         verify(permissionService, times(2)).hasAnyPermission(user, "scheduling:read", "production:read");
@@ -163,7 +168,8 @@ class SchedulingProbabilityTenantBoundaryContractTest {
         String url = "/api/mobile/" + FACTORY + "/scheduling/plans/" + PLAN + "/probabilities";
         mvc.perform(get(url)).andExpect(status().isUnauthorized());
         permitUser(false);
-        mvc.perform(get(url).requestAttr("userId", user.getId()))
+        mvc.perform(get(url).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode())))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(aiService);
 
@@ -173,13 +179,14 @@ class SchedulingProbabilityTenantBoundaryContractTest {
         when(scheduleRepository.findByPlanId(PLAN)).thenReturn(List.of(schedule(FACTORY)));
         when(scheduleRepository.findById(SCHEDULE)).thenReturn(Optional.of(schedule(FACTORY)));
         when(lineRepository.findByIdAndFactoryIdAndDeletedAtIsNull("LINE-PROB", FACTORY)).thenReturn(Optional.of(line()));
-        mvc.perform(get(url).requestAttr("userId", user.getId()))
+        mvc.perform(get(url).requestAttr("userId", user.getId())
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), user.getFactoryId(), user.getRoleCode())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
     }
 
     private void permitUser(boolean permission) {
-        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(userRepository.findByIdAndFactoryId(user.getId(), user.getFactoryId())).thenReturn(Optional.of(user));
         when(permissionService.hasAnyPermission(user, "scheduling:read", "production:read"))
                 .thenReturn(permission);
         when(configService.isModuleEnabled(FACTORY, "scheduling")).thenReturn(true);

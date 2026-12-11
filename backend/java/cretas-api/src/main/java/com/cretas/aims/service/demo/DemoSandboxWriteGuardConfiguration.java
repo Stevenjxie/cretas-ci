@@ -5,9 +5,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.AuthenticatedActor;
-import com.cretas.aims.service.MobileService;
-import com.cretas.aims.utils.SecurityUtils;
-import com.cretas.aims.utils.TokenUtils;
+import com.cretas.aims.security.ActorIdentityGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,9 +23,8 @@ public class DemoSandboxWriteGuardConfiguration implements WebMvcConfigurer {
     private final DemoSandboxWriteGuardInterceptor interceptor;
 
     public DemoSandboxWriteGuardConfiguration(DemoSandboxGatewayService gateway,
-                                              MobileService mobileService,
                                               UserRepository userRepository) {
-        this.interceptor = new DemoSandboxWriteGuardInterceptor(gateway, mobileService, userRepository);
+        this.interceptor = new DemoSandboxWriteGuardInterceptor(gateway, userRepository);
     }
 
     @Override
@@ -37,14 +34,11 @@ public class DemoSandboxWriteGuardConfiguration implements WebMvcConfigurer {
 
     static final class DemoSandboxWriteGuardInterceptor implements HandlerInterceptor {
         private final DemoSandboxGatewayService gateway;
-        private final MobileService mobileService;
         private final UserRepository userRepository;
 
         DemoSandboxWriteGuardInterceptor(DemoSandboxGatewayService gateway,
-                                         MobileService mobileService,
                                          UserRepository userRepository) {
             this.gateway = gateway;
-            this.mobileService = mobileService;
             this.userRepository = userRepository;
         }
 
@@ -103,30 +97,20 @@ public class DemoSandboxWriteGuardConfiguration implements WebMvcConfigurer {
         }
 
         private User currentTrustedActor(HttpServletRequest request) {
-            if (AuthenticatedActor.current(request).filter(AuthenticatedActor::isPlatformAdmin).isPresent()) return null;
-            Long requestUserId = SecurityUtils.currentUserId();
-            if (requestUserId != null) {
-                return gateway.isConfiguredActorId(requestUserId)
-                        ? lookupTrustedActor(requestUserId) : null;
+            var actor = AuthenticatedActor.current(request).orElse(null);
+            if (actor == null && request.getAttribute("userId") instanceof Long id
+                    && gateway.isConfiguredActorId(id)) {
+                throw new BusinessException(401, "未授权 — 缺少登录身份")
+                        .withCode("DEMO_SANDBOX_AUTH_REQUIRED");
             }
-            String authorization = request.getHeader("Authorization");
-            if (authorization == null || authorization.isBlank()) return null;
-            try {
-                String token = TokenUtils.extractToken(authorization);
-                if (token == null || token.isBlank()) return null;
-                com.cretas.aims.dto.user.UserDTO tokenUser = mobileService.getUserFromToken(token);
-                if (tokenUser == null || !gateway.isConfiguredActorId(tokenUser.getId())) return null;
-                return lookupTrustedActor(tokenUser.getId());
-            } catch (BusinessException e) {
-                throw e;
-            } catch (Exception e) {
-                return null;
-            }
+            return actor != null && !actor.isPlatformAdmin() && gateway.isConfiguredActorId(actor.id())
+                    ? lookupTrustedActor(actor) : null;
         }
 
-        private User lookupTrustedActor(Long userId) {
+        private User lookupTrustedActor(AuthenticatedActor authenticated) {
             try {
-                User actor = userRepository.findById(userId).orElse(null);
+                User actor = ActorIdentityGuard.resolveFactoryUser(userRepository, authenticated.id(), authenticated)
+                        .orElse(null);
                 if (actor == null) {
                     throw new BusinessException(401, "未授权 — 用户不存在")
                             .withCode("DEMO_SANDBOX_AUTH_REQUIRED");

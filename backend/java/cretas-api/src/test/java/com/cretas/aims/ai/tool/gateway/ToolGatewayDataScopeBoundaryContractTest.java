@@ -293,6 +293,10 @@ public class ToolGatewayDataScopeBoundaryContractTest {
                         .roleCode(user.getRoleCode()).column("created_by")
                         .scope(user.getId() == 150L ? DataScope.ALL : DataScope.SELF).build();
             });
+            when(resolver.resolveForSubject(any())).thenAnswer(i -> {
+                var actor = i.<com.cretas.aims.security.AuthenticatedActor>getArgument(0);
+                return resolver.resolve(actor.id());
+            });
             MaterialBatchRepository batches = ioMock(MaterialBatchRepository.class);
             when(batches.findByFactoryId(anyString(), any(org.springframework.data.domain.Pageable.class)))
                     .thenAnswer(i -> page(i.getArgument(0), null, i.getArgument(1)));

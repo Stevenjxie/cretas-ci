@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.entity.User;
@@ -90,11 +93,11 @@ class TimeClockControllerReadAccessContractTest {
     @MethodSource("aggregateUris")
     void aggregateDeniedWithoutCanonicalHrRead(String uri) throws Exception {
         User actor = user(10L, FACTORY, "operator");
-        when(userRepository.findById(10L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(10L, FACTORY)).thenReturn(Optional.of(actor));
         when(permissionService.hasAnyPermission(any(User.class), eq("hr:read"), eq("hr:read_write")))
                 .thenReturn(false);
 
-        mockMvc.perform(asUser(get(uri), 10L))
+        mockMvc.perform(asUser(get(uri), actor))
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON));
 
@@ -106,9 +109,9 @@ class TimeClockControllerReadAccessContractTest {
     void realCanonicalRoleWithoutHrReadIsDenied() throws Exception {
         PermissionServiceImpl canonical = realCanonicalPermissionService();
         User actor = user(11L, FACTORY, "operator");
-        when(userRepository.findById(11L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(11L, FACTORY)).thenReturn(Optional.of(actor));
 
-        mvcFor(canonical).perform(asUser(get(departmentUri()), 11L))
+        mvcFor(canonical).perform(asUser(get(departmentUri()), actor))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(timeClockService, factoryConfigService, userModuleAccessService);
@@ -119,14 +122,14 @@ class TimeClockControllerReadAccessContractTest {
     @DisplayName("canonical HR reader with enabled hr_employee reaches every aggregate alias")
     void aggregateAllowed(String uri) throws Exception {
         User actor = user(12L, FACTORY, "hr_admin");
-        when(userRepository.findById(12L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(12L, FACTORY)).thenReturn(Optional.of(actor));
         when(permissionService.hasAnyPermission(any(User.class), eq("hr:read"), eq("hr:read_write")))
                 .thenReturn(true);
         when(factoryConfigService.isModuleEnabled(FACTORY, "hr_employee")).thenReturn(true);
         when(userModuleAccessService.canAccessModule(actor, "hr_employee")).thenReturn(true);
         stubAggregateService(uri);
 
-        var result = mockMvc.perform(asUser(get(uri), 12L))
+        var result = mockMvc.perform(asUser(get(uri), actor))
                 .andExpect(status().isOk())
                 .andExpect(uri.contains("/export")
                         ? content().bytes(EXPORT_BYTES)
@@ -142,12 +145,12 @@ class TimeClockControllerReadAccessContractTest {
     @MethodSource("aggregateUris")
     void factoryModuleDisabledBlocksAggregate(String uri) throws Exception {
         User actor = user(13L, FACTORY, "hr_admin");
-        when(userRepository.findById(13L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(13L, FACTORY)).thenReturn(Optional.of(actor));
         when(permissionService.hasAnyPermission(any(User.class), eq("hr:read"), eq("hr:read_write")))
                 .thenReturn(true);
         when(factoryConfigService.isModuleEnabled(FACTORY, "hr_employee")).thenReturn(false);
 
-        mockMvc.perform(asUser(get(uri), 13L))
+        mockMvc.perform(asUser(get(uri), actor))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("hr_employee")));
 
@@ -158,12 +161,12 @@ class TimeClockControllerReadAccessContractTest {
     @MethodSource("aggregateUris")
     void accountModuleDeniedBlocksAggregate(String uri) throws Exception {
         User actor = user(14L, FACTORY, "hr_admin");
-        when(userRepository.findById(14L)).thenReturn(Optional.of(actor));
+        when(userRepository.findByIdAndFactoryId(14L, FACTORY)).thenReturn(Optional.of(actor));
         when(permissionService.hasAnyPermission(actor, "hr:read", "hr:read_write")).thenReturn(true);
         when(factoryConfigService.isModuleEnabled(FACTORY, "hr_employee")).thenReturn(true);
         when(userModuleAccessService.canAccessModule(actor, "hr_employee")).thenReturn(false);
 
-        mockMvc.perform(asUser(get(uri), 14L))
+        mockMvc.perform(asUser(get(uri), actor))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(timeClockService);
@@ -235,6 +238,11 @@ class TimeClockControllerReadAccessContractTest {
 
     private static String departmentUri() {
         return "/api/mobile/F006/timeclock/department/PROCESSING?date=2026-10-04";
+    }
+
+    private static MockHttpServletRequestBuilder asUser(MockHttpServletRequestBuilder builder, User actor) {
+        return asUser(builder, actor.getId())
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, actor.getId(), actor.getFactoryId(), actor.getRoleCode()));
     }
 
     private static MockHttpServletRequestBuilder asUser(

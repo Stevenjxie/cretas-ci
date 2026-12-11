@@ -20,7 +20,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 
 @Slf4j
 @Component
@@ -65,7 +64,9 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
         }
 
         var actor = com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null);
-        var decision = moduleAccess.check(factoryId, moduleCode, actor, () -> getCurrentUser(request),
+        var decision = moduleAccess.check(factoryId, moduleCode, actor, () -> actor == null ? null
+                        : com.cretas.aims.security.ActorIdentityGuard.resolveFactoryUser(userRepository, actor.id(), actor)
+                                .orElse(null),
                 annotation.alsoAllowModules(), annotation.alsoAllowRoles());
         User user = decision.user();
         switch (decision.outcome()) {
@@ -91,23 +92,6 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
             }
         }
         return null;
-    }
-
-    private User getCurrentUser(HttpServletRequest request) {
-        var actor = com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null);
-        if (actor != null && actor.isPlatformAdmin()) return null;
-        Object userIdObj = actor == null ? request.getAttribute("userId") : actor.id();
-        if (userIdObj == null) {
-            return null;
-        }
-        Long userId;
-        try {
-            userId = Long.parseLong(String.valueOf(userIdObj));
-        } catch (NumberFormatException e) {
-            return null;
-        }
-        Optional<User> user = userRepository.findById(userId);
-        return user.orElse(null);
     }
 
     private void sendModuleDisabled(HttpServletResponse response, String moduleCode) throws Exception {
