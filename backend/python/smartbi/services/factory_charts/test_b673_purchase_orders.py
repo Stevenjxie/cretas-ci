@@ -36,7 +36,7 @@ def order_row(day, order, line, material, supplier, quantity, received, price=No
     return row
 
 
-ROWS = [
+PURCHASE_ORDER_ROWS = [
     ('2026-09-03', 'PO-1', 1, '盐', '供应商甲', 100, 100, 2),
     ('2026-09-03', 'PO-1', 2, '糖', '供应商甲', 50, 20, 4),
     ('2026-10-05', 'PO-2', 3, '盐', '供应商乙', 100, 0, 3),
@@ -45,7 +45,7 @@ ROWS = [
 
 @pytest.fixture
 def orders(business_rows, monkeypatch):  # noqa: F811
-    state = {'reads': [], 'permission': [], 'price': [], 'allowed': True, 'can_price': True, 'rows': list(ROWS)}
+    state = {'reads': [], 'permission': [], 'price': [], 'allowed': True, 'can_price': True, 'rows': list(PURCHASE_ORDER_ROWS)}
 
     async def read_rows(factory, sql, params):
         state['reads'].append((factory, sql, params))
@@ -297,7 +297,7 @@ async def test_follow_up_by_month_keeps_order_basis(orders, monkeypatch):
 async def test_unlinked_receipt_line_leaves_comparison_as_gap(orders, monkeypatch):
     # PO-2 盐 has a confirmed receipt without the order-line link: Java would count it
     # (by unique material, unit-converted); here it must not be shown as received 0.
-    orders['rows'] = [ROWS[0], ROWS[1], (*ROWS[2], 1)]
+    orders['rows'] = [PURCHASE_ORDER_ROWS[0], PURCHASE_ORDER_ROWS[1], (*PURCHASE_ORDER_ROWS[2], 1)]
     provider(monkeypatch, order_plan(['order.line-fulfillment']))
     result = await ask('各采购订单的订购数量与实际到货数量', source='business')
     assert result['status'] == 'answered', result['answer']
@@ -325,7 +325,7 @@ def _order_read_fails(orders, monkeypatch, failure):
         orders['reads'].append((factory, sql, params))
         if failure == 'read_failed':
             raise RuntimeError('permission denied for table purchase_orders')
-        return [order_row(*ROWS[0][:7])] * 10001
+        return [order_row(*PURCHASE_ORDER_ROWS[0][:7])] * 10001
 
     monkeypatch.setattr(purchase_order_sources, '_read_rows', read_rows)
 
