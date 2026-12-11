@@ -187,6 +187,19 @@ const businessRoutes: RouteRecordRaw[] = [
         },
       },
       {
+        // 平台工作区的只读客户驾驶舱: 只有平台账号能进 (工厂账号直接输入地址会到 403)。
+        path: 'platform/customer-dashboard',
+        name: 'PlatformCustomerDashboard',
+        component: () => import('@/views/platform/customer-dashboard/index.vue'),
+        meta: {
+          requiresAuth: true,
+          title: useT().zh('nav.menu.customer_dashboard'),
+          icon: 'DataBoard',
+          module: 'system',
+          roles: platformAdminOnlyRoles,
+        },
+      },
+      {
         path: 'dashboard/ai-value',
         name: 'AiValueSummary',
         component: () => import('@/views/dashboard/AiValueSummary.vue'),

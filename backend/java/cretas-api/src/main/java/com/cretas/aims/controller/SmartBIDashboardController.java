@@ -411,15 +411,9 @@ public class SmartBIDashboardController {
         if (sales == null || sales.getCharts() == null || !InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
             return sales;
         }
-        // Keep the global response mask in place and approve only these two charts' amount cells.
-        Set<String> amountKey = Set.of("amount");
-        for (String chartKey : List.of("sales_trend", "category_distribution")) {
-            ChartConfig chart = sales.getCharts().get(chartKey);
-            if (chart != null && chart.getData() != null) {
-                chart.getData().forEach(row -> PriceSensitiveContext.approveKeys(row, amountKey));
-            }
-        }
-        return sales;
+        // Steve 2026-12-11: a platform reader sees every amount on the customer dashboard. The global
+        // response mask stays in place; each chart of this section is approved as a chart (not by key name).
+        return DashboardPriceProjection.platformSection(sales);
     }
 
     private DashboardResponse projectExecutive(String factoryId, DashboardResponse dashboard, LocalDate start, LocalDate end) {
@@ -447,6 +441,16 @@ public class SmartBIDashboardController {
     private UnifiedDashboardResponse projectUnified(String factoryId, UnifiedDashboardResponse dashboard) {
         if (InsightPriceAccess.platformDashboardReader().isPresent()) {
             dashboard.setSales(projectPlatformDashboard(factoryId, dashboard.getSales()));
+            // Purchase amounts are not part of the platform grant: the procurement section gets the same
+            // projection as a factory reader without purchase permission (typed KPI / ranking amounts are
+            // not covered by the response mask, so they are removed here).
+            dashboard.setProcurement(DashboardPriceProjection.restrict(dashboard.getProcurement()));
+            if (InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
+                dashboard.setFinance(DashboardPriceProjection.platformSection(dashboard.getFinance()));
+                dashboard.setInventory(DashboardPriceProjection.platformInventorySection(dashboard.getInventory()));
+                dashboard.setProduction(DashboardPriceProjection.platformSection(dashboard.getProduction()));
+                dashboard.setQuality(DashboardPriceProjection.platformSection(dashboard.getQuality()));
+            }
             return dashboard;
         }
         if (!purchaseAmountsVisible(factoryId)) {
