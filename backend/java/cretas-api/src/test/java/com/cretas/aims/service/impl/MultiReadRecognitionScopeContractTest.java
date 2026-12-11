@@ -36,7 +36,11 @@ import static org.mockito.Mockito.when;
 class MultiReadRecognitionScopeContractTest {
 
     private static final String F = "F001";
-    private static final String TURN = "10月一共生产了多少批，总产量多少公斤";
+    /**
+     * 短语表里没有的原句 (味美意大利语问题)。中文原句命中短语表「生产了多少批」, 识别服务对有短语候选的结果本来就不缓存,
+     * 缓存那条断言就测不到多项标记那一步 (mini 变异 7 实测存活)。
+     */
+    private static final String TURN = "Quanti lotti sono stati prodotti in ottobre e quanti kg in totale?";
 
     private final IntentRecognitionPipelineService pipeline = mock(IntentRecognitionPipelineService.class);
     private final IntentConfigManagementService configs = mock(IntentConfigManagementService.class);
