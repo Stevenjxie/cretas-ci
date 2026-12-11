@@ -74,11 +74,14 @@ export const financeManagerMenu: MenuItem[] = [
   //    手输 URL 仍进得去。要彻底关就再砍模块 + 同步 guards.ts 的路径白名单
   //    (两处都得改 —— 2026-08-22 只改一处导致财务主入口 403, 已吃过一次)。
   // ⇒ 选「隐藏」而不是「砍权限」正是因为 owner 说的是**暂时**, 一行可逆。
-  { path: '/smart-bi/dashboard', title: '经营驾驶舱', icon: 'Odometer', module: 'analytics', hideForFactoryTypes: ['FACTORY'] },
-  { path: '/smart-bi/analysis-hub', title: '经营分析', icon: 'TrendCharts', module: 'analytics', hideForFactoryTypes: ['FACTORY'] },
-  { path: '/smart-bi/query', title: 'AI问答', icon: 'ChatDotRound', module: 'analytics', hideForFactoryTypes: ['FACTORY'] },
-  { path: '/smart-bi/query-templates', title: '查询模板管理', icon: 'Tickets', module: 'analytics', hideForFactoryTypes: ['FACTORY'] },
-  { path: '/smart-bi/analysis', title: useT().zh('nav.menu.smartbi_ask'), icon: 'DataAnalysis', module: 'analytics', hideForFactoryTypes: ['FACTORY'] },
+  // B504-MENU-R3 (2026-12-11): 上面的「暂时隐藏」已被 M3「数据与分析对工厂默认显示」取代（原分组早已去掉 FACTORY 隐藏），
+  // 路由守卫（路径白名单 + module analytics）本来就放行这 5 项 ⇒ 菜单与守卫同一判据，不再对 FACTORY 隐藏。
+  // 只改菜单可见性，不动任何权限；按厂关闭仍走 feature-config showInSidebar。
+  { path: '/smart-bi/dashboard', title: '经营驾驶舱', icon: 'Odometer', module: 'analytics' },
+  { path: '/smart-bi/analysis-hub', title: '经营分析', icon: 'TrendCharts', module: 'analytics' },
+  { path: '/smart-bi/query', title: 'AI问答', icon: 'ChatDotRound', module: 'analytics' },
+  { path: '/smart-bi/query-templates', title: '查询模板管理', icon: 'Tickets', module: 'analytics' },
+  { path: '/smart-bi/analysis', title: useT().zh('nav.menu.smartbi_ask'), icon: 'DataAnalysis', module: 'analytics' },
   // 🔴 2026-08-22: 加 hideForFactoryTypes。这两个是**餐饮口径**页(路由 module 是
   //   restaurantFinance, 路径在 /restaurant/ 下), 却出现在工厂租户的财务菜单里
   //   ⇒ owner 实测「答案都没有」—— 不是 403, 是工厂租户上**根本没有这类数据**。
