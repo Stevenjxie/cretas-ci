@@ -39,6 +39,7 @@ class GrossMarginTrendBuilder(AbstractFinancialChartBuilder):
         # 口径 2: 表里直接给的是毛利率百分比 → 各月照用, 合计只能是月均 (没有收入做权重)
         summary = column_mapping.margin_summary or M.gross_margins(
             df, column_mapping.value_kind, column_mapping.reported_rows)
+        source_note = "毛利率按上传财务表的所选期间计算。"
         weighted = summary.weighted
         current_margins = [summary.current[m - 1] for m in months]
         ly_margins = [summary.last[m - 1] for m in months]
@@ -48,8 +49,9 @@ class GrossMarginTrendBuilder(AbstractFinancialChartBuilder):
             return {
                 'chartType': self.chart_type, 'title': f'{year}年{self.display_name}',
                 'kpis': [], 'echartsOption': {}, 'tableData': None,
-                'analysisContext': reason,
-                'metadata': {'period': period, 'dataQuality': 'insufficient', 'reason': reason},
+                'analysisContext': f'{source_note} {reason}',
+                'metadata': {'period': period, 'dataQuality': 'insufficient', 'reason': reason,
+                             'note': f'{source_note} {reason}'},
             }
 
         # Margin difference (百分点); 任一侧缺失则该月差异为空
@@ -152,8 +154,8 @@ class GrossMarginTrendBuilder(AbstractFinancialChartBuilder):
 
         metadata: Dict[str, Any] = {"period": period, "dataQuality": "good",
                                     "marginBasis": "weighted" if weighted else "monthly_average"}
-        if summary.note:
-            metadata["note"] = summary.note
+        metadata["note"] = f"{source_note} {summary.note}" if summary.note else source_note
+        context = self.get_analysis_context({"title": f"{year}年{self.display_name}", "kpis": kpis})
 
         result = {
             "chartType": self.chart_type,
@@ -161,7 +163,7 @@ class GrossMarginTrendBuilder(AbstractFinancialChartBuilder):
             "kpis": kpis,
             "echartsOption": option,
             "tableData": table_data,
-            "analysisContext": self.get_analysis_context({"title": f"{year}年{self.display_name}", "kpis": kpis}),
+            "analysisContext": f"{source_note} {context}",
             "metadata": metadata,
         }
         return _sanitize_for_json(result)
