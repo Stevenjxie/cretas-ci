@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+
 /**
  * Week 6 — static mapping: which templates show on which page + their display labels.
  *
@@ -32,69 +34,51 @@ export const PAGE_TEMPLATE_MAP: Record<string, readonly string[]> = {
 
 export type TemplatePageKey = keyof typeof PAGE_TEMPLATE_MAP;
 
-/** Stable 中文 display titles — do NOT use AI-generated titles, they drift.
- *
- * Covers every template registered in the Python TemplateRegistry
- * (backend/python/smartbi/services/materialized_analytics/templates/registry.py).
- * Titles here are the short, chip-friendly Chinese labels shown in the
- * "猜你想问" recommendation area; the backend registry holds the canonical
- * long title and is the ultimate source of truth (the list-factory-templates
- * endpoint returns the registry title, this map is the FE display override). */
-export const TEMPLATE_TITLES: Record<string, string> = {
-  // W1 generic
-  monthly_trend: '时间趋势',
-  top_n_by_dim: '排名前几',
-  category_distribution: '分类占比',
-  anomaly_detection: '异常值检测',
-  pareto_analysis: '哪些项目贡献最多',
-  // 财务
-  profit_loss_statement: '利润表',
-  revenue_management_report: '营收管理报表',
-  stored_value_card_consumption: '储值卡消费分析',
-  groupon_channel_breakdown: '团购渠道明细',
-  business_overview_summary: '营业概况汇总',
-  payment_method_mix: '付款方式分布',
-  refund_analysis: '退菜/损耗分析',
-  reverse_checkout_stats: '反结账统计',
-  // 趋势
-  period_comparison_trend: '营收趋势对比',
-  weekday_weekend_pattern: '周末平日对比',
-  monthly_anomaly: '月度异常',
-  // 渠道 / 门店 / 员工
-  channel_analysis: '堂食外卖渠道',
-  store_performance: '门店业绩',
-  staff_performance: '员工业绩',
-  table_type_comparison: '堂食/包厢/外卖对比',
-  store_customer_stratification: '门店客单分层',
-  // 会员
-  member_consumption: '会员卡消费',
-  member_deep_analytics: '会员卡深度分析',
-  // 营销
-  promotion_impact: '优惠券效果',
-  // 评价
-  reviews_sentiment_summary: '评价情感',
-  // 后厨
-  kitchen_dispatch_heatmap: '传菜厨房统计',
-  // 进销存
-  purchase_inventory_inflow: '采购入库分析',
-  // 制造
-  defect_rate_top_n: '不良率最高的几项',
+const { t } = useT();
+
+export const TEMPLATE_TITLES: Readonly<Record<string, string>> = {
+  monthly_trend: 'smartbi.template.title.monthly_trend',
+  top_n_by_dim: 'smartbi.template.title.top_n_by_dim',
+  category_distribution: 'smartbi.template.title.category_distribution',
+  anomaly_detection: 'smartbi.template.title.anomaly_detection',
+  pareto_analysis: 'smartbi.template.title.pareto_analysis',
+  profit_loss_statement: 'smartbi.template.title.profit_loss_statement',
+  revenue_management_report: 'smartbi.template.title.revenue_management_report',
+  stored_value_card_consumption: 'smartbi.template.title.stored_value_card_consumption',
+  groupon_channel_breakdown: 'smartbi.template.title.groupon_channel_breakdown',
+  business_overview_summary: 'smartbi.template.title.business_overview_summary',
+  payment_method_mix: 'smartbi.template.title.payment_method_mix',
+  refund_analysis: 'smartbi.template.title.refund_analysis',
+  reverse_checkout_stats: 'smartbi.template.title.reverse_checkout_stats',
+  period_comparison_trend: 'smartbi.template.title.period_comparison_trend',
+  weekday_weekend_pattern: 'smartbi.template.title.weekday_weekend_pattern',
+  monthly_anomaly: 'smartbi.template.title.monthly_anomaly',
+  channel_analysis: 'smartbi.template.title.channel_analysis',
+  store_performance: 'smartbi.template.title.store_performance',
+  staff_performance: 'smartbi.template.title.staff_performance',
+  table_type_comparison: 'smartbi.template.title.table_type_comparison',
+  store_customer_stratification: 'smartbi.template.title.store_customer_stratification',
+  member_consumption: 'smartbi.template.title.member_consumption',
+  member_deep_analytics: 'smartbi.template.title.member_deep_analytics',
+  promotion_impact: 'smartbi.template.title.promotion_impact',
+  reviews_sentiment_summary: 'smartbi.template.title.reviews_sentiment_summary',
+  kitchen_dispatch_heatmap: 'smartbi.template.title.kitchen_dispatch_heatmap',
+  purchase_inventory_inflow: 'smartbi.template.title.purchase_inventory_inflow',
+  defect_rate_top_n: 'smartbi.template.title.defect_rate_top_n',
 };
 
-/** What fields must be present in the source Excel for this template to match.
- * Used in empty-state copy only — no runtime enforcement. */
-export const TEMPLATE_REQUIRED_FIELDS: Record<string, string> = {
-  profit_loss_statement: '营业收入 / 成本 / 毛利',
-  revenue_management_report: '营业额 / 渠道 / 门店',
-  stored_value_card_consumption: '储值卡消费金额 / 会员ID',
-  groupon_channel_breakdown: '渠道 / 代金券类型 / 消费金额',
-  monthly_trend: '时间字段 + 数值指标',
-  period_comparison_trend: '时间字段 + 数值指标 (≥2 月)',
-  weekday_weekend_pattern: '每日营业数据',
-  monthly_anomaly: '月度数值序列 (≥3 月)',
-  top_n_by_dim: '类别维度 + 数值指标',
-  category_distribution: '分类维度 + 数值指标',
-  anomaly_detection: '数值序列',
+export const TEMPLATE_REQUIRED_FIELDS: Readonly<Record<string, string>> = {
+  profit_loss_statement: 'smartbi.template.fields.profit_loss_statement',
+  revenue_management_report: 'smartbi.template.fields.revenue_management_report',
+  stored_value_card_consumption: 'smartbi.template.fields.stored_value_card_consumption',
+  groupon_channel_breakdown: 'smartbi.template.fields.groupon_channel_breakdown',
+  monthly_trend: 'smartbi.template.fields.monthly_trend',
+  period_comparison_trend: 'smartbi.template.fields.period_comparison_trend',
+  weekday_weekend_pattern: 'smartbi.template.fields.weekday_weekend_pattern',
+  monthly_anomaly: 'smartbi.template.fields.monthly_anomaly',
+  top_n_by_dim: 'smartbi.template.fields.top_n_by_dim',
+  category_distribution: 'smartbi.template.fields.category_distribution',
+  anomaly_detection: 'smartbi.template.fields.anomaly_detection',
 };
 
 export function getPageCodes(pageKey: string): readonly string[] {
@@ -121,9 +105,10 @@ export function getVisiblePageCodes(
 }
 
 export function getTemplateTitle(code: string): string {
-  return TEMPLATE_TITLES[code] || code;
+  const titleKey = TEMPLATE_TITLES[code];
+  return titleKey ? t(titleKey) : code;
 }
 
 export function getRequiredFields(code: string): string {
-  return TEMPLATE_REQUIRED_FIELDS[code] || '对应业务数据';
+  return t(TEMPLATE_REQUIRED_FIELDS[code] || 'smartbi.template.fields.default');
 }

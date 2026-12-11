@@ -412,6 +412,23 @@ describe('后端按价格权限去掉金额 (amountsHidden)', () => {
     }
   });
 
+  it('formats the same revenue KPI across the three dashboard languages', async () => {
+    respond({ kpiCards: [card('total_revenue', '总营收', 141000), ...counts] });
+    const wrapper = await mountDashboard();
+    try {
+      const value = () => wrapper.get('.kpi-card.revenue .kpi-value').text();
+      expect(value()).toBe('14.1万');
+      i18n.global.locale.value = 'en-US';
+      await flushPromises();
+      expect(value()).toBe('141K');
+      i18n.global.locale.value = 'it-IT';
+      await flushPromises();
+      expect(value()).toMatch(/^141\s*mila$/);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('认不出的计数卡不会被当成销售额', async () => {
     respond({ amountsHidden: true, kpiCards: [card('batches', '批数', 12)] });
     const wrapper = await mountDashboard();

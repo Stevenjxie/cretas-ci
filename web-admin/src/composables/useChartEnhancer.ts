@@ -4,7 +4,11 @@
  * Extracts common enhancement logic from SmartBIAnalysis.vue's enhanceChartOption()
  * so DynamicChartRenderer and other chart consumers can reuse it.
  */
-import { formatPlainNumber } from '@/utils/format-number';
+import { formatLocalizedNumber, formatPlainNumber } from '@/utils/format-number';
+import { i18n } from '@/i18n';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
 
 export interface SeriesStats {
   max: number;
@@ -41,6 +45,8 @@ export function getSeriesStats(series: Array<Record<string, unknown>> | undefine
 
 /**万/亿 compact number formatter for axis labels */
 export function compactAxisFormatter(value: number): string {
+  const locale = i18n.global.locale.value;
+  if (!locale.startsWith('zh')) return formatLocalizedNumber(value, 1, locale);
   if (value === 0) return '0';
   if (Math.abs(value) >= 1e8) return `${(value / 1e8).toFixed(1)}亿`;
   if (Math.abs(value) >= 1e4) return `${(value / 1e4).toFixed(0)}万`;
@@ -51,6 +57,8 @@ export function compactAxisFormatter(value: number): string {
 export function compactTooltipFormatter(value: number | string): string {
   const num = Number(value);
   if (isNaN(num)) return String(value);
+  const locale = i18n.global.locale.value;
+  if (!locale.startsWith('zh')) return formatLocalizedNumber(num, 2, locale);
   if (Math.abs(num) >= 1e8) return `${(num / 1e8).toFixed(2)}亿`;
   if (Math.abs(num) >= 1e4) return `${(num / 1e4).toFixed(2)}万`;
   return num.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
@@ -62,6 +70,8 @@ export function compactLabelFormatter(params: unknown): string {
   const v = typeof p.value === 'number' ? p.value :
             (Array.isArray(p.value) ? Number(p.value[1]) : Number(p.value));
   if (isNaN(v)) return '';
+  const locale = i18n.global.locale.value;
+  if (!locale.startsWith('zh')) return formatLocalizedNumber(v, 1, locale);
   if (Math.abs(v) >= 1e8) return `${(v / 1e8).toFixed(1)}亿`;
   if (Math.abs(v) >= 1e4) return `${(v / 1e4).toFixed(1)}万`;
   return v.toLocaleString('zh-CN', { maximumFractionDigits: 1 });
@@ -295,7 +305,7 @@ export function enhanceChartDefaults(opts: Record<string, unknown>): void {
         const numVal = Number(val);
         const base = `${p.marker || ''}${p.seriesName}: <b>${numVal.toLocaleString()}</b>`;
         if (Math.abs(numVal) > stats.median * 10) {
- return `${p.name}<br/>${base}<br/><span style="color:#ff6b35;font-size:11px"> 离群值 (${(numVal / stats.median).toFixed(0)}x 中位数)</span>`;
+ return `${p.name}<br/>${base}<br/><span style="color:#ff6b35;font-size:11px"> ${t('smartbi.chart.annotation.outlier', { multiple: (numVal / stats.median).toFixed(0) })}</span>`;
         }
         return `${p.name}<br/>${base}`;
       };
@@ -376,7 +386,7 @@ function autoAnnotate(series: Array<Record<string, unknown>>): void {
         const arrow = streakDir > 0 ? '↑' : '↓';
         annotations.push({
           coord: [midIdx, data[midIdx]],
-          value: `连续${streakLen}期${arrow}`,
+          value: t('smartbi.chart.annotation.streak', { count: streakLen, arrow }),
           symbol: 'roundRect', symbolSize: [70, 22],
           itemStyle: { color: streakDir > 0 ? 'rgba(82,196,26,0.85)' : 'rgba(255,77,79,0.85)' },
           label: { fontSize: 9, color: '#fff', offset: [0, 0] },
@@ -415,7 +425,7 @@ function addReferenceLines(series: Array<Record<string, unknown>>): void {
       data: [{
         yAxis: mean,
         label: {
-          formatter: `均值: ${compactTooltipFormatter(mean)}`,
+          formatter: t('smartbi.chart.annotation.mean', { mean: compactTooltipFormatter(mean) }),
           fontSize: 10, color: '#909399', position: 'insideEndTop',
         },
         lineStyle: { type: 'dashed', color: '#909399', width: 1.5 },
