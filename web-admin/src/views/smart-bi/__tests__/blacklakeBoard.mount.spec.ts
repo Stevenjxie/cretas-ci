@@ -23,7 +23,9 @@ vi.mock('@/api/smartbi/factoryGold', () => ({
   getExternalCost: vi.fn(async () => ({ success: true, data: { permissionMessage: null, summary: { totalCost: 120, issuedMaterialCost: 40, unitCosts: [] }, products: [{ productName: 'A', productCode: 'A', totalCost: 120 }], daily: [{ costDate: '2026-11-10', totalCost: 120 }], workOrders: [], materialIssues: [{ issueDate: '2026-11-10', materialName: 'A', materialCode: 'A', issueCost: 40, unit: 'KG', quantity: 1 }] } })),
   getReportComparison: vi.fn(),
 }));
+import { defineComponent, h } from 'vue';
 import Board from '../BlacklakeFixedBoard.vue';
+import PageAiChatHost from '../components/analysis/PageAiChatHost.vue';
 import FactoryAnalysisChat from '../FactoryAnalysisChat.vue';
 import { getExternalProduction } from '@/api/smartbi/factoryGold';
 import { postFactoryAnalysis } from '@/api/smartbi/factory-analysis';
@@ -60,6 +62,35 @@ describe('Blacklake board module rendering', () => {
       expect(post).not.toHaveBeenCalled();
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it('under the unified page AI host the board shows one ask entry, which opens the same Blacklake conversation', async () => {
+    const post = vi.mocked(postFactoryAnalysis);
+    post.mockClear();
+    const Wrapped = defineComponent({ setup: () => () => h(PageAiChatHost, null, {
+      default: () => h(Board, { factoryId: 'LIUSHANMEN', module: 'production', defaultPeriod: null, overview: null }),
+    }) });
+    const wrapper = mount(Wrapped, {
+      attachTo: document.body,
+      global: { stubs: {
+        ...stubs, AnalysisChatPanel: true,
+        ElDrawer: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
+      } },
+    });
+    try {
+      await flushPromises();
+      expect(wrapper.findAll('[data-testid="blacklake-board-ask"]')).toHaveLength(0);
+      const toggles = wrapper.findAll('[data-testid="page-ai-toggle"]');
+      expect(toggles).toHaveLength(1);
+      await toggles[0].trigger('click');
+      await vi.waitFor(() => expect(wrapper.getComponent(FactoryAnalysisChat).props()).toMatchObject({
+        blacklake: true, autoSend: false,
+      }));
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+      document.body.innerHTML = '';
     }
   });
 

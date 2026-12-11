@@ -109,6 +109,44 @@ async function mountChat() {
 }
 
 describe('FactoryAnalysisChat mounted workflow', () => {
+  it('retains product labels and each measured unit and only shows each identical fact once', async () => {
+    const name = 'Ravioli con verza 300x18（菜肉饺子 300g×18）';
+    const source = 'Local fixture';
+    const fact = { id: 'bags', label: name, value: 1420, unit: '袋', source };
+    h.post.mockResolvedValue(response({
+      answer: '需关注',
+      facts: [
+        fact, { ...fact, id: 'duplicate' },
+        { id: 'kg', label: '净重', value: 426, unit: 'KG', source },
+        { id: 'zero', label: '有效零', value: 0, unit: 'g', source },
+        { id: 'missing', label: '无库存读数', value: null, unit: 'g', source },
+      ],
+    }));
+    const page = await mountChat();
+    await page.get('[data-testid="factory-analysis-input"]').setValue('Check finished production');
+    await page.get('form').trigger('submit');
+    await flushPromises();
+    const facts = page.get('[data-testid="factory-analysis-facts"]').findAll('.fact');
+    expect(facts).toHaveLength(4);
+    expect(facts[0]!.get('span').text()).toBe(name);
+    expect(facts[0]!.get('strong').text()).toBe('1420 袋');
+    expect(facts[1]!.get('strong').text()).toBe('426 KG');
+    expect(facts[2]!.get('strong').text()).toBe('0 g');
+    expect(facts[3]!.get('strong').text()).toBe('—');
+    expect(page.findAll('[data-testid="factory-analysis-answer"]').at(-1)?.text()).toBe('需关注');
+    const original = explicitLocale.value;
+    try {
+      for (const locale of ['en-US', 'it-IT', 'zh-CN'] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(page.get('[data-testid="factory-analysis-facts"] .fact span').text()).toBe(name);
+      }
+    } finally {
+      setExplicitLocale(original ?? undefined);
+      await whenLocaleReady();
+    }
+  });
   it.each([
     ['en-US', 'Factory AI analysis', 'For example: What has changed in production and quality recently?', 'Not helpful', 'Line chart · kg'],
     ['it-IT', 'Analisi AI di fabbrica', 'Ad esempio: cosa è cambiato di recente nella produzione e nella qualità?', 'Non utile', 'Grafico a linee · kg'],

@@ -13,11 +13,13 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
 import type { DashboardOverview } from '@/types/api';
 import ClayIllustration from '@/components/common/ClayIllustration.vue';
+import { i18n } from '@/i18n';
 import {
   House, TrendCharts, Box, Checked, ShoppingCart,
   Goods, User, Monitor, Money, Setting
 } from '@element-plus/icons-vue';
 
+const { t } = i18n.global;
 const router = useRouter();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -28,16 +30,16 @@ const factoryId = computed(() => authStore.factoryId);
 
 // 模块配置
 const moduleConfig = [
-  { key: 'dashboard', title: '首页', icon: House, route: '/dashboard', color: CS_TOKENS.primary },
-  { key: 'production', title: '生产管理', icon: TrendCharts, route: '/production/batches', color: '#67c23a' },
-  { key: 'warehouse', title: '仓储管理', icon: Box, route: '/warehouse/materials', color: '#e6a23c' },
-  { key: 'quality', title: '质量管理', icon: Checked, route: '/quality/inspections?view=records', color: '#f56c6c' },
-  { key: 'procurement', title: '采购管理', icon: ShoppingCart, route: '/procurement/suppliers', color: '#909399' },
-  { key: 'sales', title: '销售管理', icon: Goods, route: '/sales/customers', color: '#b88230' },
-  { key: 'hr', title: '人事管理', icon: User, route: '/hr/employees', color: '#7b5ba6' },
-  { key: 'equipment', title: '设备管理', icon: Monitor, route: '/equipment/list', color: '#5b8ff9' },
-  { key: 'finance', title: '财务管理', icon: Money, route: '/finance/costs', color: '#5ad8a6' },
-  { key: 'system', title: '系统管理', icon: Setting, route: '/system/users', color: '#5d7092' }
+  { key: 'dashboard', title: () => t('common.homeDash.module.dashboard'), icon: House, route: '/dashboard', color: CS_TOKENS.primary },
+  { key: 'production', title: () => t('common.homeDash.module.production'), icon: TrendCharts, route: '/production/batches', color: '#67c23a' },
+  { key: 'warehouse', title: () => t('common.homeDash.module.warehouse'), icon: Box, route: '/warehouse/materials', color: '#e6a23c' },
+  { key: 'quality', title: () => t('common.homeDash.module.quality'), icon: Checked, route: '/quality/inspections?view=records', color: '#f56c6c' },
+  { key: 'procurement', title: () => t('common.homeDash.module.procurement'), icon: ShoppingCart, route: '/procurement/suppliers', color: '#909399' },
+  { key: 'sales', title: () => t('common.homeDash.module.sales'), icon: Goods, route: '/sales/customers', color: '#b88230' },
+  { key: 'hr', title: () => t('common.homeDash.module.hr'), icon: User, route: '/hr/employees', color: '#7b5ba6' },
+  { key: 'equipment', title: () => t('common.homeDash.module.equipment'), icon: Monitor, route: '/equipment/list', color: '#5b8ff9' },
+  { key: 'finance', title: () => t('common.homeDash.module.finance'), icon: Money, route: '/finance/costs', color: '#5ad8a6' },
+  { key: 'system', title: () => t('common.homeDash.module.system'), icon: Setting, route: '/system/users', color: '#5d7092' }
 ];
 
 // 可访问的模块
@@ -74,12 +76,16 @@ function navigateTo(route: string) {
   router.push(route);
 }
 
+function isReadOnly(module: string): boolean {
+  return permissionStore.getPermissionLevel(module as import('@/store/modules/permission').ModuleName) === 'r';
+}
+
 // 获取权限标签
 function getPermissionLabel(module: string): string {
   const permission = permissionStore.getPermissionLevel(module as import('@/store/modules/permission').ModuleName);
-  if (permission === 'rw') return '读写';
-  if (permission === 'r') return '只读';
-  if (permission === 'w') return '只写';
+  if (permission === 'rw') return t('common.homeDash.perm.rw');
+  if (permission === 'r') return t('common.homeDash.perm.r');
+  if (permission === 'w') return t('common.homeDash.perm.w');
   return '-';
 }
 </script>
@@ -89,12 +95,12 @@ function getPermissionLabel(module: string): string {
     <!-- 欢迎区 -->
     <div class="welcome-section">
       <div class="welcome-info">
-        <h1>欢迎回来，{{ authStore.user?.fullName || authStore.user?.username }}</h1>
+        <h1>{{ t('common.homeDash.welcome', { name: authStore.user?.fullName || authStore.user?.username }) }}</h1>
         <p>
           <el-tag :type="authStore.userLevel <= 10 ? 'danger' : 'info'" size="small">
             {{ authStore.roleMetadata?.displayName }}
           </el-tag>
-          <span class="factory-info">工厂: {{ factoryId }}</span>
+          <span class="factory-info">{{ t('common.homeDash.factoryLabel', { id: factoryId }) }}</span>
         </p>
       </div>
     </div>
@@ -102,7 +108,7 @@ function getPermissionLabel(module: string): string {
     <!-- 可访问模块 -->
     <el-card class="modules-card">
       <template #header>
-        <span>可访问模块</span>
+        <span>{{ t('common.homeDash.modulesTitle') }}</span>
       </template>
       <div class="modules-grid">
         <div
@@ -116,13 +122,13 @@ function getPermissionLabel(module: string): string {
           <el-icon v-else :size="36" :style="{ color: module.color }">
             <component :is="module.icon" />
           </el-icon>
-          <span class="module-title">{{ module.title }}</span>
-          <el-tag size="small" :type="getPermissionLabel(module.key) === '只读' ? 'info' : 'success'">
+          <span class="module-title">{{ module.title() }}</span>
+          <el-tag size="small" :type="isReadOnly(module.key) ? 'info' : 'success'">
             {{ getPermissionLabel(module.key) }}
           </el-tag>
         </div>
       </div>
-      <el-empty v-if="accessibleModules.length === 0" description="暂无可访问模块" />
+      <el-empty v-if="accessibleModules.length === 0" :description="t('common.homeDash.noModules')" />
     </el-card>
 
     <!-- 概览数据 (如果有权限) -->
@@ -130,19 +136,19 @@ function getPermissionLabel(module: string): string {
       <el-col :xs="24" :md="12">
         <el-card>
           <template #header>
-            <span>今日概览</span>
+            <span>{{ t('common.homeDash.todayOverview') }}</span>
           </template>
           <div class="overview-content">
             <div class="overview-item" v-if="showNativeProduction && permissionStore.canAccess('production')">
-              <span class="label">今日产量</span>
+              <span class="label">{{ t('common.homeDash.todayOutput') }}</span>
               <span class="value">{{ overview.todayOutput ?? '-' }} kg</span>
             </div>
             <div class="overview-item" v-if="showNativeProduction && permissionStore.canAccess('production')">
-              <span class="label">完成批次</span>
-              <span class="value">{{ overview.completedBatches ?? '-' }} 个</span>
+              <span class="label">{{ t('common.homeDash.completedBatches') }}</span>
+              <span class="value">{{ overview.completedBatches ?? '-' }} {{ t('common.homeDash.unit.batch') }}</span>
             </div>
             <div class="overview-item" v-if="showNativeProduction && permissionStore.canAccess('production')">
-              <span class="label">完成率</span>
+              <span class="label">{{ t('common.homeDash.completionRate') }}</span>
               <span class="value">{{ overview.completionRate ?? '-' }}%</span>
             </div>
           </div>
@@ -151,12 +157,12 @@ function getPermissionLabel(module: string): string {
       <el-col :xs="24" :md="12">
         <el-card>
           <template #header>
-            <span>权限说明</span>
+            <span>{{ t('common.homeDash.permTitle') }}</span>
           </template>
           <div class="permission-info">
-            <p>您当前的角色是 <strong>{{ authStore.roleMetadata?.displayName }}</strong></p>
-            <p>权限级别: Level {{ authStore.userLevel }}</p>
-            <p>可访问 {{ accessibleModules.length }} 个业务模块</p>
+            <p>{{ t('common.homeDash.roleIs') }} <strong>{{ authStore.roleMetadata?.displayName }}</strong></p>
+            <p>{{ t('common.homeDash.permLevel', { level: authStore.userLevel }) }}</p>
+            <p>{{ t('common.homeDash.moduleCount', { count: accessibleModules.length }) }}</p>
           </div>
         </el-card>
       </el-col>
