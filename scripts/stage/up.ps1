@@ -240,7 +240,9 @@ try {
     }
     $loopbackProxy = [string]$choiceSettings['LLM_EGRESS_PROXY'] -match '^socks5h://127\.0\.0\.1:\d{2,5}$'
     $manifest.choiceConfigured = $false
-    if ($approved -and $choiceSettings.Count -eq @($ask.choiceEnvironment).Count -and $loopbackProxy) {
+    # Luna/OpenAI is opt-in per stage run: the daily approval alone never enables it (the OpenAI key is paused).
+    $allowChoice = (Get-StageSetting CRETAS_STAGE_ALLOW_CHOICE_MODEL) -eq '1'
+    if ($approved -and $allowChoice -and $choiceSettings.Count -eq @($ask.choiceEnvironment).Count -and $loopbackProxy) {
         foreach ($name in $ask.choiceEnvironment) { $pythonEnvironment[$name] = $choiceSettings[$name] }
         $manifest.choiceConfigured = $true
     }
