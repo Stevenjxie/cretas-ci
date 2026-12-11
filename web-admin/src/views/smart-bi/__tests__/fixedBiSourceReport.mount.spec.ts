@@ -10,6 +10,7 @@ vi.mock('@/composables/useFixedBiSource', () => ({
   useFixedBiSource: () => ({ state: sourceState, overview: shallowRef(null), period: ref(['2026-11-01', '2026-11-26']), reload: vi.fn() }),
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ isFactoryViewReadOnly: false, factoryId: 'LIUSHANMEN', factoryType: 'FOOD' }) }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canAccessSmartBI: () => true }) }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock('../BlacklakeFixedBoard.vue', () => ({ default: { name: 'BlacklakeFixedBoard', props: ['module'], template: '<div class="test-board">{{ module }}</div>' } }));
 import SourcePage from '../FixedBiSourcePage.vue';

@@ -2,6 +2,7 @@
 import { computed, provide, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
 import { explicitNativeBiSource, useFixedBiSource } from '@/composables/useFixedBiSource';
 import { resolveProductionAnalysisTab, canSeeFactoryTypeGatedTabs } from '@/views/production/productionAnalysisTab';
 import { resolveBusinessAnalysisTab } from './businessAnalysisTab';
@@ -15,6 +16,9 @@ const { t } = useT();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const permission = usePermissionStore();
+// 黑湖页的统一「问 AI」按钮：无数据分析模块权限的账号不挂宿主，按钮就不出现
+const blacklakeAiHost = computed(() => permission.canAccessSmartBI() ? PageAiChatHost : 'div');
 const factoryId = computed(() => auth.isFactoryViewReadOnly ? '' : auth.factoryId || '');
 const { state, overview, period, reload } = useFixedBiSource(factoryId);
 const nativeSelected = ref(false);
@@ -61,7 +65,7 @@ function selectKpi(sub: string | number) {
     <el-button size="small" @click="reload">{{ t('common.blacklakeFixed.source.retry') }}</el-button>
   </el-alert>
   <!-- Keep the controls and board inside a single workspace content root. -->
-  <div v-else-if="state === 'blacklake'">
+  <component :is="blacklakeAiHost" v-else-if="state === 'blacklake'">
     <div class="bi-source-control" data-testid="fixed-bi-source">
       <el-radio-group v-model="nativeSelected" :aria-label="t('common.blacklakeFixed.source.label')">
         <el-radio-button :value="false">{{ t('common.blacklakeFixed.source.blacklake') }}</el-radio-button>
@@ -96,7 +100,7 @@ function selectKpi(sub: string | number) {
     </template>
     <!-- 本系统数据页统一挂「问 AI」抽屉 (B525)；黑湖固定看板自带对话分析，不重复挂 -->
     <PageAiChatHost v-else><slot /></PageAiChatHost>
-  </div>
+  </component>
   <PageAiChatHost v-else><slot /></PageAiChatHost>
 </template>
 

@@ -2156,6 +2156,7 @@
   "common.blacklakeFixed.board.verifyExternal": "Check external software data",
   "common.blacklakeFixed.board.ask": "Ask about Blacklake data",
   "common.blacklakeFixed.board.askTitle": "Blacklake data analysis",
+  "common.blacklakeFixed.board.pageSeed": "Using the data on the current page \"{page}\" (source: Blacklake, {start} to {end}): ",
   "common.blacklakeFixed.chart.aria": "{title}, unit: {unit}",
   "common.blacklakeFixed.chart.analysis": "Chart analysis",
   "common.blacklakeFixed.chart.verify": "Review chart data ({count})",

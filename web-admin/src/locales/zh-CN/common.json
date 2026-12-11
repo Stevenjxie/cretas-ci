@@ -2156,6 +2156,7 @@
   "common.blacklakeFixed.board.verifyExternal": "核对外部软件数据",
   "common.blacklakeFixed.board.ask": "用黑湖数据问数",
   "common.blacklakeFixed.board.askTitle": "黑湖数据分析",
+  "common.blacklakeFixed.board.pageSeed": "请结合当前页面「{page}」（数据来源：黑湖，{start} 至 {end}）的数据回答：",
   "common.blacklakeFixed.chart.aria": "{title}，单位 {unit}",
   "common.blacklakeFixed.chart.analysis": "图下分析",
   "common.blacklakeFixed.chart.verify": "核对图表数据（{count} 项）",
