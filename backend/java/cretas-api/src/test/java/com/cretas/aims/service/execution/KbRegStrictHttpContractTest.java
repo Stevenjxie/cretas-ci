@@ -306,7 +306,7 @@ class KbRegStrictHttpContractTest {
                     assertThat(response.path("formattedText").asText()).isEqualTo(response.path("message").asText());
                     // B643: 无依据是终态说明, 不再附排在「以上都不是」后面的业务候选 (原断言钉的是「附候选」这个字面)。
                     // 候选本身可用 (同一份候选在 KbNoBasisClarificationHttpContractTest 的未命中对照里照常出按钮)。
-                    assertThat(response.path("message").asText()).isEqualTo(SseStreamingService.KB_NO_BASIS_MESSAGE)
+                    assertThat(response.path("message").asText()).isEqualTo(SseStreamingService.kbNoBasisMessage())
                             .doesNotContain(h.readIntent.getIntentName());
                     assertThat(output).doesNotContain("SELECT_INTENT");
                 } else {
