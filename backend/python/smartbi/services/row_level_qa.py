@@ -310,7 +310,7 @@ def asks_week_on_non_week_table(question: str, df: pd.DataFrame) -> bool:
     return not any(("周" in str(c) or "week" in str(c).lower()) for c in df.columns)
 
 
-def _plan_count_columns(columns: Sequence[str]) -> Optional[tuple]:
+def _plan_count_columns(columns: Sequence[str]) -> Optional[tuple[str, str]]:
     """(计划数列, 已产出数列): 两个都唯一才返回, 认不准不猜。"""
     def ok_plan(c: str) -> bool:
         return ("计划" in c and "数" in c and not any(w in c for w in ("已", "外", "率", "达成", "缺口")))
@@ -322,6 +322,12 @@ def _plan_count_columns(columns: Sequence[str]) -> Optional[tuple]:
     if len(plans) == 1 and len(dones) == 1:
         return plans[0], dones[0]
     return None
+
+
+def plan_item_count_columns(columns: Sequence[str]) -> tuple[str, str] | None:
+    """Return the source columns for comparing planned and produced item counts."""
+    pair = _plan_count_columns(columns)
+    return pair if pair and all("品项" in column for column in pair) else None
 
 
 def with_gap_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -728,8 +734,8 @@ def rule_based_plan(question: str, df: pd.DataFrame) -> Optional[tuple]:
                         "不得拿实产良品顶替计划产量",
             })
     if match["comparison"]:
-        pair = _plan_count_columns(cols)
-        if pair and all("品项" in c for c in pair):
+        pair = plan_item_count_columns(cols)
+        if pair:
             gap = gap_column_name(pair)
             metrics = [
                 {"name": "计划品项数合计", "func": "sum", "col": pair[0]},
