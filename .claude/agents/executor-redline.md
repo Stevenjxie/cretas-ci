@@ -1,6 +1,6 @@
 ---
 name: executor-redline
-description: 红线隔离执行车道（Opus）— 权限/安全、跨租户、生产写入、库存/账务一致性、迁移/entity、从零设计的数据模型，以及这些改动的独立终审。在独立 git worktree 里按已明确任务实现并运行目标检查；不重新规划、不派子代理、不接部署任务。
+description: 红线隔离执行车道（Opus）— 权限/安全、跨租户、生产写入、库存/账务一致性、迁移/entity、从零设计的数据模型的实现，以及需要在副本里跑测试/变异的复验（只读终审用 reviewer-redline，不建 worktree）。在独立 git worktree 里按已明确任务实现并运行目标检查；不重新规划、不派子代理、不接部署任务。
 model: opus
 effort: medium
 tools: Read, Glob, Grep, Bash, Edit, Write, Skill, TodoWrite
