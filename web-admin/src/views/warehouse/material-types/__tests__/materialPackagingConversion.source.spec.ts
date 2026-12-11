@@ -71,8 +71,15 @@ describe('raw material purchase packaging conversion', () => {
   });
 
   it('同一性判断用 sameUnit, 不是字面比较(kg 与 公斤 是同一个单位)', () => {
-    expect(source).toContain('sameUnit(rule.packageUnit, form.value.unit)');
+    expect(source).toContain('const unit = form.value.unit?.trim();');
+    expect(source).toContain('sameUnit(rule.packageUnit, unit)');
     expect(source).not.toContain("rule.packageUnit.trim().toLowerCase() === form.value.unit.trim().toLowerCase()");
+  });
+
+  it('keeps the inventory unit empty across creation and cascade resets until a unit is available', () => {
+    expect(source).toContain("form.value.unit = '';");
+    expect(source).not.toMatch(/(?:\bunit:\s*|form\.value\.unit\s*=\s*)['"]kg['"]/);
+    expect(source).not.toMatch(/row\.unit\s*(?:\|\||\?\?)\s*['"]kg['"]/);
   });
 
   it('limits packaging-unit choices to the shared purchase quantity contract', () => {
