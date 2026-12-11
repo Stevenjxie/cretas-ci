@@ -45,6 +45,7 @@ public class BatchRelationController {
      * 获取批次关联列表（分页）
      */
     @GetMapping
+    @RequirePermission({"production:read", "quality:read"})
     @Operation(summary = "获取批次关联列表", description = "分页查询批次关联")
     public ResponseEntity<?> getBatchRelations(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -75,6 +76,7 @@ public class BatchRelationController {
      * 根据生产批次查询关联
      */
     @GetMapping("/production/{productionBatchId}")
+    @RequirePermission({"production:read", "quality:read"})
     @Operation(summary = "根据生产批次查询", description = "查询生产批次使用的所有原材料")
     public ResponseEntity<?> getByProductionBatch(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -98,6 +100,7 @@ public class BatchRelationController {
      * 根据原材料批次查询关联
      */
     @GetMapping("/material/{materialBatchId}")
+    @RequirePermission({"production:read", "quality:read"})
     @Operation(summary = "根据原材料批次查询", description = "查询原材料被使用到的所有生产批次")
     public ResponseEntity<?> getByMaterialBatch(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -121,6 +124,7 @@ public class BatchRelationController {
      * 正向追溯
      */
     @GetMapping("/trace/forward/{materialBatchId}")
+    @RequirePermission({"production:read", "quality:read"})
     @Operation(summary = "正向追溯", description = "从原材料追溯到生产批次")
     public ResponseEntity<?> traceForward(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -144,6 +148,7 @@ public class BatchRelationController {
      * 反向追溯
      */
     @GetMapping("/trace/backward/{productionBatchId}")
+    @RequirePermission({"production:read", "quality:read"})
     @Operation(summary = "反向追溯", description = "从生产批次追溯到原材料")
     public ResponseEntity<?> traceBackward(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -167,6 +172,7 @@ public class BatchRelationController {
      * 获取未验证的关联
      */
     @GetMapping("/unverified")
+    @RequirePermission({"production:read", "quality:read"})
     @Operation(summary = "获取未验证关联", description = "获取所有未验证的批次关联")
     public ResponseEntity<?> getUnverifiedRelations(
             @PathVariable @Parameter(description = "工厂ID") String factoryId) {
@@ -189,6 +195,7 @@ public class BatchRelationController {
      * 获取单个批次关联详情
      */
     @GetMapping("/{id}")
+    @RequirePermission({"production:read", "quality:read"})
     @Operation(summary = "获取关联详情", description = "根据ID获取批次关联详情")
     public ResponseEntity<?> getBatchRelation(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,

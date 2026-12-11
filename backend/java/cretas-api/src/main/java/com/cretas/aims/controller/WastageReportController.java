@@ -1,5 +1,8 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.annotation.RequirePermission;
+import com.cretas.aims.service.PermissionService;
+
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.inventory.CreateWastageReportRequest;
 import com.cretas.aims.dto.inventory.WastageReportDTO;
@@ -65,6 +68,8 @@ public class WastageReportController {
     }
 
     @GetMapping
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "production:read",
+            PermissionService.WASTAGE_APPROVE_PERMISSION})
     @Operation(summary = "分页查询报损单", description = "支持按 trackType/status 过滤")
     public ApiResponse<Page<WastageReportDTO>> list(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -78,6 +83,8 @@ public class WastageReportController {
     }
 
     @GetMapping("/{reportId}")
+    @RequirePermission({"warehouse:read", "inventory:read", "finance:read", "production:read",
+            PermissionService.WASTAGE_APPROVE_PERMISSION})
     @Operation(summary = "查询报损单详情")
     public ApiResponse<WastageReportDTO> getDetail(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
@@ -87,7 +94,7 @@ public class WastageReportController {
     }
 
     @GetMapping("/{reportId}/photos/{index}/download-url")
-    @com.cretas.aims.annotation.RequirePermission({"warehouse:read", "warehouse:read_write",
+    @RequirePermission({"warehouse:read", "warehouse:read_write",
             "inventory:read", "inventory:read_write", "finance:read", "finance:read_write", "production:read"})
     public org.springframework.http.ResponseEntity<ApiResponse<java.util.Map<String, String>>> photoDownloadUrl(
             @PathVariable String factoryId, @PathVariable String reportId, @PathVariable int index) {
