@@ -58,6 +58,9 @@ class PythonSmartBIClientFoodKBPolicyContractTest {
         MockWebServer server = startServer();
         PythonSmartBIClient client = newClient(server);
         PythonServiceCircuitBreaker breaker = breakerOf(client);
+        // 先放一个刚通过的健康检查缓存: isAvailable() 在 healthCheckInterval 内只读缓存, 不发 /health。
+        // 否则它会向没排队响应的 MockWebServer 发 GET /health, 读超时两次后恒为 false (与被测行为无关)。
+        markHealthy(client);
 
         server.enqueue(body(503, "application/json", productionEnvelope(PAUSED)));
         assertThat(client.logFoodKBQuery(FACTORY, Map.of("query", "q")))
@@ -70,8 +73,15 @@ class PythonSmartBIClientFoodKBPolicyContractTest {
         assertThat(client.submitFoodKBFeedback(FACTORY, Map.of("query", "q"))).containsEntry("reason", PAUSED);
 
         assertThat(breaker.getMetrics()).containsEntry("totalFailures", 0L).containsEntry("consecutiveFailures", 0);
-        assertThat(client.isAvailable()).isTrue();
+        // 策略拒绝不能把客户端标成不可用 (真实失败路径会 serviceAvailable.set(false))。
+        assertThat(client.isAvailable()).as("policy rejections must not mark Python unavailable").isTrue();
+        // 3 次业务请求, 没有额外的 /health 探测: 上一行读的是缓存, 不是现场探测的结果。
         assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    private static void markHealthy(PythonSmartBIClient client) {
+        ((java.util.concurrent.atomic.AtomicBoolean) ReflectionTestUtils.getField(client, "serviceAvailable")).set(true);
+        ((AtomicLong) ReflectionTestUtils.getField(client, "lastHealthCheck")).set(System.currentTimeMillis());
     }
 
     @Test
