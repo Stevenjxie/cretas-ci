@@ -141,6 +141,15 @@ public class ToolDispatchService {
                 ? factoryDateClock : factoryDateClock.withZone(java.time.ZoneId.of(timezone.trim())));
     }
 
+    /** 条件文字里的相对时间只用于判「条件是否已被日期参数带走」; 时区无效时的明确拒绝在取时间范围处 (FACTORY_ZONE_INVALID), 这里退回服务器时间。 */
+    java.time.LocalDateTime factoryNowOrServer(String factoryId) {
+        try {
+            return factoryNow(factoryId);
+        } catch (java.time.DateTimeException invalidFactoryZone) {
+            return java.time.LocalDateTime.now(factoryDateClock);
+        }
+    }
+
     /**
      * 原话里的相对时间按工厂当地时间重算 (识别管线 / 短语直达给的预处理结果是按服务器时间算的)。
      * 重算不出范围时 (预处理服务没接) 用预处理结果原样。
@@ -747,13 +756,20 @@ public class ToolDispatchService {
                     ? matchResult.getPreprocessedQuery()
                     : shortcutPreprocess(request, factoryId, userId);
             String normalizedPeriod = null;
+            // B678: 临期窗口 / 声明报表期间 / 销售单日历范围的「今天」= 工厂时区的今天 (B609 同一 factoryNow), 不是服务器日期
+            LocalDate factoryToday;
+            try {
+                factoryToday = factoryNow(factoryId).toLocalDate();
+            } catch (java.time.DateTimeException invalidFactoryZone) {
+                return readTurnRefusal(intent, "FAILED", FACTORY_ZONE_INVALID);
+            }
             boolean expiryWindowBound = !boundConfirmation && tool instanceof MaterialExpiringAlertTool
-                    && MaterialExpiringAlertTool.applyFutureExpiryWindow(params, request.getUserInput(), LocalDate.now());
+                    && MaterialExpiringAlertTool.applyFutureExpiryWindow(params, request.getUserInput(), factoryToday);
             String originalInput = request.getUserInput();
             Map<String, Object> parametersSchema = tool.getParametersSchema();
             if (!boundConfirmation && !writeOperation && !purchaseListReplay) {
                 try {
-                    var explicitPeriod = TimeRangeFilter.explicitDeclaredPeriod(parametersSchema, originalInput, LocalDate.now());
+                    var explicitPeriod = TimeRangeFilter.explicitDeclaredPeriod(parametersSchema, originalInput, factoryToday);
                     if (explicitPeriod != null) {
                         normalizedPeriod = explicitPeriod.getStartDate() + "~" + explicitPeriod.getEndDate();
                     }
@@ -794,7 +810,7 @@ public class ToolDispatchService {
                     orderWindow = purchaseRead
                             ? TimeRangeFilter.orderRangeFromSentence(originalInput,
                                     LocalDate.now(purchaseQueryClock.withZone(PURCHASE_FACTORY_ZONE)))
-                            : TimeRangeFilter.salesOrderCalendarRange(originalInput, LocalDate.now());
+                            : TimeRangeFilter.salesOrderCalendarRange(originalInput, factoryToday);
                 } catch (java.time.format.DateTimeParseException invalidDate) {
                     return readTurnRefusal(intent, "FAILED", "参数验证失败: 订单日期无效，请换一种说法，给出具体日期或起止日期。");
                 }
@@ -1023,7 +1039,7 @@ public class ToolDispatchService {
             }
 
             if (guardUnsupported) {
-                List<String> unsupported = remainingUnsupportedConditions(extractedUnsupported, parametersSchema, params);
+                List<String> unsupported = remainingUnsupportedConditions(extractedUnsupported, parametersSchema, params, factoryNowOrServer(factoryId));
                 if (!unsupported.isEmpty()) {
                     log.info("read_unsupported_condition tool={} conditions={}", tool.getToolName(), unsupported);
                     return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
@@ -1744,7 +1760,7 @@ public class ToolDispatchService {
                         && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) {
                     Map<String, Object> candidate = new HashMap<>(params);
                     candidate.putAll(llmExtractedParams);
-                    List<String> unsupported = remainingUnsupportedConditions(unsupportedValue, tool.getParametersSchema(), candidate);
+                    List<String> unsupported = remainingUnsupportedConditions(unsupportedValue, tool.getParametersSchema(), candidate, factoryNowOrServer(factoryId));
                     if (!unsupported.isEmpty()) {
                         return readTurnRefusal(intent, "NEED_MORE_INFO", "暂不支持按「"
                                 + String.join("、", unsupported) + "」筛选。可以去掉这些条件后再查询。");
@@ -3124,7 +3140,7 @@ public class ToolDispatchService {
                                 candidateParams.putAll(preliminary.accepted());
                                 List<String> precheck = remainingUnsupportedConditions(
                                         preliminary.accepted().get(UNSUPPORTED_CONDITIONS),
-                                        tool.getParametersSchema(), candidateParams);
+                                        tool.getParametersSchema(), candidateParams, factoryNowOrServer(factoryId));
                                 if (!precheck.isEmpty()) {
                                     extractedParams.put(UNSUPPORTED_CONDITIONS, precheck);
                                     return extractedParams;
@@ -3268,7 +3284,7 @@ public class ToolDispatchService {
             // 只认本次真正要执行的参数带不带得走这些条件; 这次抽出的其他参数不执行, 也不算「带走了」
             return remainingUnsupportedConditions(
                     rowNarrowingConditions(factoryId, userInput, tool, reported, args.get(QUERY_SUBJECT)),
-                    base, params == null ? Map.of() : params);
+                    base, params == null ? Map.of() : params, factoryNowOrServer(factoryId));
         } catch (Exception failure) {
             log.warn("read_unsupported_condition_check_failed tool={} error={}", tool.getToolName(),
                     failure.getClass().getSimpleName());
@@ -3467,6 +3483,12 @@ public class ToolDispatchService {
 
     private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,
                                                                   Map<String, Object> params) {
+        return remainingUnsupportedConditions(value, schema, params, LocalDateTime.now());
+    }
+
+    /** B678: {@code now} 由调用方按工厂时区给出, 条件里的「本周 / 昨天」按工厂当地日期换算。 */
+    private static List<String> remainingUnsupportedConditions(Object value, Map<String, Object> schema,
+                                                                  Map<String, Object> params, LocalDateTime now) {
         if (!(value instanceof Collection<?> conditions)) return List.of();
         Map<?, ?> properties = schema != null && schema.get("properties") instanceof Map<?, ?> p ? p : Map.of();
         List<String> remaining = new ArrayList<>();
@@ -3481,7 +3503,7 @@ public class ToolDispatchService {
                 return !text.isEmpty() && (text.equals(normalized) || (normalized.length() > 1 && text.contains(normalized)));
             });
             if (!carried) {
-                var parsed = new TimeNormalizationRules().extractAndReplace(condition, LocalDateTime.now());
+                var parsed = new TimeNormalizationRules().extractAndReplace(condition, now);
                 var period = parsed.getFirstRange();
                 var formatter = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
                 boolean purePeriod = period.isPresent()
