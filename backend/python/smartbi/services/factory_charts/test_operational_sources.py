@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from smartbi.api.financial_dashboard import FactoryRecommendationRequest
-from smartbi.services.factory_charts import engine
+from smartbi.services.factory_charts import details, engine, native_period
 from smartbi.services.factory_charts import operational_sources as sources
 
 
@@ -219,6 +219,75 @@ async def test_actual_operational_load_reaches_engine_sales_sku_candidate_with_c
     sku = next(candidate for candidate in direct if candidate["id"].startswith("sales.sku"))
     assert sku["source"].startswith("sales-sku")
     assert sku["kpis"] and sku["kpis"][0]["value"] == "30"
+
+
+@pytest.mark.asyncio
+async def test_current_wip_chart_and_batch_drilldown_use_only_available_balances(monkeypatch):
+    calls = []
+    rows = {
+        "sales_order_items i": [], "smart_bi_department_data": [],
+        "production_reports pr": [], "semi_finished_inventory_transactions tx": [],
+        "semi_finished_inventory sfi": [
+            {"工序批次号": "QA-KG", "可用量": 4, "单位": "kg", "状态": "AVAILABLE"},
+            {"工序批次号": "QA-ZERO", "可用量": 0, "单位": "kg", "状态": "AVAILABLE"},
+            {"工序批次号": "QA-BOX", "可用量": 2, "单位": "盒", "状态": "AVAILABLE"},
+            {"工序批次号": "QA-RETURN", "可用量": 99, "单位": "kg", "状态": "RETURNED"},
+            {"工序批次号": "QA-DEPLETED", "可用量": 0, "单位": "kg", "状态": "DEPLETED"},
+        ],
+    }
+    # Same shape as WIP_INVENTORY_SQL: internal ids, process order and cumulative
+    # quantities are present in the source so the drilldown whitelist has something to drop.
+    for index, row in enumerate(rows["semi_finished_inventory sfi"], start=1):
+        row.update({
+            "WIP库存ID": 700 + index, "__factory_id": "F006", "批次ID": 800 + index,
+            "来源工序任务ID": 900 + index, "工序序": index, "产品ID": "sku-wip-%d" % index,
+            "累计产出量": 100 + index, "累计领用量": 50 + index,
+        })
+
+    async def get_pool():
+        return FakePool(rows, calls)
+
+    monkeypatch.setattr(sources.config, "get_cretas_pool", get_pool)
+    scope = request(period_type="all", include_current_stock=True)
+    datasets, errors, _ = await sources.load("F006", scope, False)
+    assert errors == []
+    assert ("fetch", sources.WIP_INVENTORY_SQL, ("F006",)) in calls
+    stock = [dataset for dataset in datasets if dataset.source.startswith("wip-inventory · ")]
+    balances, failed = native_period.stock_totals(stock)
+    assert not failed
+    assert {item["unit"]: item["value"] for item in balances} == {"kg": "4", "盒": "2"}
+
+    candidates, _ = engine.build(stock, scope, False)
+    assert {item["unit"] for item in candidates} == {"kg", "盒"}
+    owner = ("F006", 31, "viewer")
+    registered = details.register(candidates, stock, scope, owner, False)
+    kg_card = next(item for item in registered if item["unit"] == "kg")
+    assert kg_card["id"].startswith(native_period.QUANTITY_CHART_PREFIXES["wip-inventory"])
+    assert kg_card["detailContext"]["drilldown"] is True
+    context = {"context_id": kg_card["detailContext"]["id"]}
+    page = details.page(context, owner, False, False)["data"]
+    assert page["period"] == "当前库存快照"
+    assert {row["工序批次号"]: row["可用量"] for row in page["rows"]} == {"QA-KG": 4, "QA-ZERO": 0}
+    assert {row["状态"] for row in page["rows"]} == {"AVAILABLE"}
+    assert {row["单位"] for row in page["rows"]} == {"kg"}
+    # Viewers without price permission get exactly this field contract; widening the
+    # whitelist (product id, process order, source task id, ...) must turn this red.
+    no_price_columns = ["工序批次号", "可用量", "单位", "状态"]
+    assert page["columns"] == no_price_columns
+    assert page["rows"] and all(set(row) == set(no_price_columns) for row in page["rows"])
+    priced = details.page(context, owner, True, False)["data"]
+    priced_columns = [
+        "WIP库存ID", "工序批次号", "批次ID", "来源工序任务ID", "工序序", "产品ID",
+        "累计产出量", "累计领用量", "可用量", "单位", "状态",
+    ]
+    assert sorted(priced["columns"]) == sorted(priced_columns)
+    assert all(set(row) == set(priced_columns) for row in priced["rows"])
+    assert {row["工序批次号"]: row["可用量"] for row in priced["rows"]} == {"QA-KG": 4, "QA-ZERO": 0}
+    point = details.page({**context, "point": {"name": "QA-KG"}}, owner, False, False)["data"]
+    assert point["total"] == 1 and point["rows"][0]["可用量"] == 4
+    with pytest.raises(details.DetailError) as denied:
+        details.page(context, ("F007", 31, "viewer"), False, False)
+    assert denied.value.status_code == 403
 
 
 def test_wip_flow_emits_only_a_forward_recorded_conservation_edge():

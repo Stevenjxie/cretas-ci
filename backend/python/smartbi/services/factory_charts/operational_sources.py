@@ -445,6 +445,10 @@ async def load(factory_id: str, request: Any, can_price: bool):
                 frame = pd.DataFrame(validated)
                 if frame.empty:
                     return None, None, local_gaps
+            elif name == "wip-inventory" and not frame.empty:
+                # Keep the original rows for flow reconciliation. The current-stock
+                # dataset, its charts and its drilldown use only consumable balances.
+                frame = frame.loc[frame["状态"].eq("AVAILABLE")]
             if not emit_dataset:
                 return None, None, local_gaps
             return Dataset(frame, name + " · " + title, financial=financial, currency=currency), None, local_gaps
