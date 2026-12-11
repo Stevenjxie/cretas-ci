@@ -195,6 +195,7 @@ interface PiniaPermissionStore {
   isDbLoaded: boolean;
   dbPermissions: unknown;
   canAccess: (m: string) => boolean;
+  canRead: (m: string) => boolean;
   canWrite: (m: string) => boolean;
   hasFullAccess: (m: string) => boolean;
   canAccessSmartBI: () => boolean;
@@ -247,6 +248,7 @@ export interface BoolMember {
 
 export const BOOL_MEMBERS: Record<string, BoolMember> = {
   canAccess: { store: 'perm', kind: 'method1' },
+  canRead: { store: 'perm', kind: 'method1' },
   canWrite: { store: 'perm', kind: 'method1' },
   hasFullAccess: { store: 'perm', kind: 'method1' },
   canAccessSmartBI: { store: 'perm', kind: 'method0' },
@@ -262,6 +264,7 @@ export const BOOL_MEMBERS: Record<string, BoolMember> = {
  * 对它们用离线默认矩阵只能得到恒假；分析时必须保留“未配置/已配置”这条运行时轴。
  */
 export const RUNTIME_CONFIGURABLE_PERMISSION_MODULES = new Set([
+  'inventory',
   'production_report_correction',
 ]);
 

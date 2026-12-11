@@ -22,6 +22,9 @@ vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({
     canWrite: () => true,
     canAccess: (module: string) => module !== 'sales' || canAccessSales,
+    // Inventory read satisfies the hub's finished-goods read check in all three cases.
+    canRead: (module: string) => module === 'warehouse' || module === 'inventory'
+      || (module === 'sales' && canAccessSales),
     canViewPrice: true,
   }),
 }));
@@ -68,11 +71,11 @@ describe('仓储库存查询 hub — 成品库存真实子页面', () => {
     mockRoute.query = { tab: 'finished-goods' };
     const wrapper = mountHub();
     await flushPromises();
+    expect(apiGet).not.toHaveBeenCalled();
+    expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
     const tabs = wrapper.get('.hub-tabs > [role="tablist"]');
     expect(tabs.get('[role="tab"][data-value="by-warehouse"]').attributes('aria-selected')).toBe('true');
-    expect(tabs.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
-    expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
-    expect(apiGet).not.toHaveBeenCalled();
+    expect(tabs.find('[role="tab"][data-value="finished-goods"]').exists()).toBe(false);
     wrapper.unmount();
   });
   it('餐饮工厂不能通过 hub query 绕过成品页面的原有隐藏边界', async () => {
@@ -82,11 +85,11 @@ describe('仓储库存查询 hub — 成品库存真实子页面', () => {
     mockRoute.query = { tab: 'finished-goods' };
     const wrapper = mountHub();
     await flushPromises();
+    expect(apiGet).not.toHaveBeenCalled();
+    expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
     const tabs = wrapper.get('.hub-tabs > [role="tablist"]');
     expect(tabs.get('[role="tab"][data-value="by-warehouse"]').attributes('aria-selected')).toBe('true');
-    expect(tabs.findAll('[role="tab"]').some((node) => node.text() === '成品库存')).toBe(false);
-    expect(wrapper.findComponent(FinishedGoodsInventory).exists()).toBe(false);
-    expect(apiGet).not.toHaveBeenCalled();
+    expect(tabs.find('[role="tab"][data-value="finished-goods"]').exists()).toBe(false);
     wrapper.unmount();
   });
   it('切换成品库存后挂载真实成品组件、读取查询接口并同步 tab query', async () => {
@@ -94,9 +97,7 @@ describe('仓储库存查询 hub — 成品库存真实子页面', () => {
     await flushPromises();
 
     const tabs = wrapper.get('.hub-tabs > [role="tablist"]');
-    const finishedTab = tabs.findAll('[role="tab"]').find((node) => node.text() === '成品库存');
-    expect(finishedTab).toBeDefined();
-    await finishedTab!.trigger('click');
+    await tabs.get('[role="tab"][data-value="finished-goods"]').trigger('click');
     await flushPromises();
 
     expect(routerReplace).toHaveBeenCalledWith(
