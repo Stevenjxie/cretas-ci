@@ -117,6 +117,25 @@ REFRESH_TOKEN_TYPE = "refresh"
 _INTERNAL_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
+def _verified_platform_view_target(claims: dict) -> Optional[str]:
+    """Target from a signed, read-only platform view token issued by Java."""
+    from smartbi.tenant_ctx import is_real_factory
+
+    target = claims.get("viewFactoryId")
+    issued, expires = claims.get("iat"), claims.get("exp")
+    if (
+        claims.get("platformFactoryView") is True
+        and claims.get("viewReadOnly") is True
+        and claims.get("role") in ("super_admin", "platform_admin")
+        and is_real_factory(target)
+        and len(target) <= 64 and _INTERNAL_IDENTITY.fullmatch(target)
+        and type(issued) is int and type(expires) is int
+        and 0 < expires - issued <= 900
+    ):
+        return target
+    return None
+
+
 def _bounded_internal_identity(headers: dict[str, str], name: str) -> Optional[str]:
     value = headers.get(name)
     if value is None or not _INTERNAL_IDENTITY.fullmatch(value):
@@ -397,6 +416,10 @@ class JWTAuthMiddleware:
             and type(user_id) is int and user_id > 0
             and "exp" in claims and claims.get("type") != "refresh"
         )
+        verified_platform = scope["state"]["verified_platform_actor"]
+        platform_view = scope["state"]["platform_view_marker"]
+        if verified_platform and platform_view:
+            scope["state"]["verified_platform_view_target"] = _verified_platform_view_target(claims)
 
         # ---- Demo-tenant containment (defense-in-depth chokepoint) ----------
         # See DEMO_FACTORY_IDS note. Only JWT-authenticated demo tokens reach
@@ -458,14 +481,11 @@ class JWTAuthMiddleware:
             tenant_token = set_factory_id(factory_id)
         except Exception:
             tenant_token = None
-        # B655: the smartbi SQLAlchemy pool refuses a checkout without a real
-        # factory. A signature-verified platform token (factoryId=PLATFORM) is
-        # legitimately cross-factory (wizard admin routes, platform-scoped reads
-        # that name a factory), so it runs inside an explicit, logged
-        # cross_tenant_scope -> app.factory_id = '' (today's behaviour for it).
-        # Factory tokens never enter this scope.
+        # A tenant-free SQLAlchemy checkout requires the signed platform actor
+        # namespace. A factory-view token can only bind its signed target at a
+        # route that explicitly accepts it.
         platform_db_scope = None
-        if factory_id and factory_id.strip().upper() == "PLATFORM":
+        if verified_platform and not platform_view:
             from smartbi.tenant_ctx import cross_tenant_scope
             platform_db_scope = cross_tenant_scope(f"verified platform JWT request {path}")
             platform_db_scope.__enter__()
