@@ -5,32 +5,15 @@ import logging
 import re
 from typing import Dict, List, Optional
 
+from common.locale import DEFAULT_LANGUAGE
 from smartbi.services.financial.export_conclusions import conclusion_rows
+from smartbi.services.financial.ppt_locale import PPT_TEXT
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
 # Chart type display names
-CHART_DISPLAY_NAMES = {
-    "kpi_scorecard": "关键指标记分卡",
-    "budget_achievement": "预算完成情况",
-    "yoy_mom_comparison": "同比环比分析",
-    "pnl_waterfall": "损益表分析",
-    "expense_yoy_budget": "费用同比及预算达成",
-    "category_yoy_comparison": "各品类同期对比",
-    "gross_margin_trend": "毛利率趋势分析",
-    "category_structure_donut": "品类结构同比分析",
-    "cost_flow_sankey": "成本流向桑基图",
-    "variance_analysis": "预算差异分析",
-    "cash_flow_waterfall": "现金流量瀑布图",
-    "channel_analysis": "渠道分析",
-    "product_ranking": "重点产品排名",
-    "ar_aging": "应收账款账龄分析",
-    "cashflow_trend": "现金流趋势分析",
-    "hr_cost_analysis": "人力成本分析",
-    "bullet_chart": "目标达成进度",
-    "small_multiples": "多维度对比矩阵",
-}
+CHART_DISPLAY_NAMES = PPT_TEXT[DEFAULT_LANGUAGE]["chartNames"]
 
 
 _PPT_TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*|[^\x00-\x7F]|[^\r\n]")
@@ -138,7 +121,8 @@ class FinancialPPTGenerator:
                  findings: Optional[Dict[str, List[str]]] = None,
                  chart_titles: Optional[Dict[str, str]] = None,
                  period_label: Optional[str] = None,
-                 report_title: Optional[str] = None) -> bytes:
+                 report_title: Optional[str] = None,
+                 locale: str = DEFAULT_LANGUAGE) -> bytes:
         """Generate PPTX bytes from chart images and analysis results."""
         try:
             from pptx import Presentation
@@ -148,6 +132,7 @@ class FinancialPPTGenerator:
         except ImportError:
             raise RuntimeError("python-pptx not installed. Run: pip install python-pptx>=0.6.23")
 
+        text = PPT_TEXT[locale]
         prs = Presentation()
         prs.slide_width = Inches(13.333)
         prs.slide_height = Inches(7.5)
@@ -159,7 +144,7 @@ class FinancialPPTGenerator:
         GRAY = RGBColor(0x6B, 0x77, 0x8C)
         GREEN = RGBColor(0x36, 0xB3, 0x7E)  # noqa: F841
 
-        period_label = period_label or self._period_label(year, period_type, start_month, end_month)
+        period_label = period_label or self._period_label(text, year, period_type, start_month, end_month)
 
         # --- Slide 1: Cover ---
         slide = prs.slides.add_slide(prs.slide_layouts[6])  # Blank
@@ -170,20 +155,20 @@ class FinancialPPTGenerator:
         # Title
         self._add_text(slide, company_name, Inches(1), Inches(2), Inches(11), Inches(1.2),
                        font_size=Pt(44), color=WHITE, bold=True, alignment=PP_ALIGN.CENTER)
-        self._add_text(slide, report_title or "财务分析报告", Inches(1), Inches(3.2), Inches(11), Inches(0.8),
+        self._add_text(slide, report_title or text["title"], Inches(1), Inches(3.2), Inches(11), Inches(0.8),
                        font_size=Pt(32), color=WHITE, alignment=PP_ALIGN.CENTER)
         self._add_text(slide, period_label, Inches(1), Inches(4.2), Inches(11), Inches(0.6),
                        font_size=Pt(20), color=RGBColor(0xBF, 0xDB, 0xFE), alignment=PP_ALIGN.CENTER)
-        self._add_text(slide, f"生成日期: {datetime.now().strftime('%Y-%m-%d')}",
+        self._add_text(slide, text["generatedDate"].format(date=datetime.now().strftime('%Y-%m-%d')),
                        Inches(1), Inches(6.5), Inches(11), Inches(0.4),
                        font_size=Pt(14), color=RGBColor(0x93, 0xC5, 0xFD), alignment=PP_ALIGN.CENTER)
 
         # Rule conclusions precede KPI/chart/AI pages. Wrap and paginate rather
         # than truncating long findings or allowing text to run off the slide.
-        rows = conclusion_rows(headline, findings)
+        rows = conclusion_rows(headline, findings, labels=text)
         lines = []
-        for title, text in rows:
-            for paragraph in f"{title}：{text}".splitlines():
+        for title, finding in rows:
+            for paragraph in (title + text["separator"] + finding).splitlines():
                 # Conclusions are rendered in a full-width 12-inch text box.
                 # Keep the historical ~46-character line capacity (about 92
                 # mixed-width units) so a short visible fact remains
@@ -193,7 +178,7 @@ class FinancialPPTGenerator:
             lines.append('')
         for start in range(0, len(lines), 15):
             slide = prs.slides.add_slide(prs.slide_layouts[6])
-            title = "分析结论" if start == 0 else "分析结论（续）"
+            title = text["findings" if start == 0 else "findingsContinued"]
             self._add_text(slide, title, Inches(0.5), Inches(0.3), Inches(12), Inches(0.7),
                            font_size=Pt(28), color=BLUE, bold=True)
             self._add_text(slide, '\n'.join(lines[start:start + 15]),
@@ -203,7 +188,7 @@ class FinancialPPTGenerator:
         # --- Slide 2: Executive Summary (if KPI summary provided) ---
         if kpi_summary:
             slide = prs.slides.add_slide(prs.slide_layouts[6])
-            self._add_text(slide, "执行摘要", Inches(0.5), Inches(0.3), Inches(12), Inches(0.7),
+            self._add_text(slide, text["executiveSummary"], Inches(0.5), Inches(0.3), Inches(12), Inches(0.7),
                            font_size=Pt(28), color=BLUE, bold=True)
             # Add KPI cards as text boxes
             kpi_items = kpi_summary.get('items', [])
@@ -225,7 +210,7 @@ class FinancialPPTGenerator:
         for chart_type in ordered_types:
             img_b64 = chart_images.get(chart_type, '')
             analysis = analysis_results.get(chart_type, '')
-            display_name = (chart_titles or {}).get(chart_type) or CHART_DISPLAY_NAMES.get(chart_type, chart_type)
+            display_name = (chart_titles or {}).get(chart_type) or text["chartNames"].get(chart_type, chart_type)
 
             slide = prs.slides.add_slide(prs.slide_layouts[6])
             # Title bar
@@ -241,12 +226,12 @@ class FinancialPPTGenerator:
                                              Inches(8.5), Inches(5.5))
                 except Exception as e:
                     logger.warning(f"Failed to embed chart image for {chart_type}: {e}")
-                    self._add_text(slide, f"[图表加载失败: {display_name}]",
+                    self._add_text(slide, text["imageError"].format(chart=display_name),
                                    Inches(0.3), Inches(3), Inches(8.5), Inches(1),
                                    font_size=Pt(16), color=GRAY)
             else:
                 # No image provided — show placeholder
-                self._add_text(slide, f"[{display_name} — 图表截图未提供]",
+                self._add_text(slide, text["imageMissing"].format(chart=display_name),
                                Inches(0.3), Inches(3), Inches(8.5), Inches(1),
                                font_size=Pt(16), color=GRAY)
 
@@ -259,12 +244,12 @@ class FinancialPPTGenerator:
                     lines.extend(_wrap_for_ppt(paragraph) or [''])
                 for start in range(0, len(lines), 15):
                     page = prs.slides.add_slide(prs.slide_layouts[6])
-                    self._add_text(page, display_name + ' · 规则分析与来源', Inches(.5), Inches(.3), Inches(12), Inches(.7),
+                    self._add_text(page, display_name + " · " + text["ruleSources"], Inches(.5), Inches(.3), Inches(12), Inches(.7),
                                    font_size=Pt(24), color=BLUE, bold=True)
                     self._add_text(page, '\n'.join(lines[start:start+15]), Inches(.5), Inches(1.2), Inches(12), Inches(5.8),
                                    font_size=Pt(18), color=DARK)
             elif analysis:
-                self._add_text(slide, "AI 分析", Inches(9.0), Inches(1.0), Inches(4), Inches(0.5),
+                self._add_text(slide, text["aiAnalysis"], Inches(9.0), Inches(1.0), Inches(4), Inches(0.5),
                                font_size=Pt(16), color=BLUE, bold=True)
                 self._add_text(slide, analysis[:800], Inches(9.0), Inches(1.6), Inches(4), Inches(5.0),
                                font_size=Pt(11), color=DARK, word_wrap=True)
@@ -274,12 +259,12 @@ class FinancialPPTGenerator:
         bg = slide.background.fill
         bg.solid()
         bg.fore_color.rgb = BLUE
-        self._add_text(slide, "谢谢", Inches(1), Inches(2.5), Inches(11), Inches(1.2),
+        self._add_text(slide, text["thanks"], Inches(1), Inches(2.5), Inches(11), Inches(1.2),
                        font_size=Pt(48), color=WHITE, bold=True, alignment=PP_ALIGN.CENTER)
         self._add_text(slide, f"{company_name} · {period_label}",
                        Inches(1), Inches(4.0), Inches(11), Inches(0.6),
                        font_size=Pt(20), color=RGBColor(0xBF, 0xDB, 0xFE), alignment=PP_ALIGN.CENTER)
-        self._add_text(slide, "由 SmartBI 智能生成",
+        self._add_text(slide, text["attribution"],
                        Inches(1), Inches(5.0), Inches(11), Inches(0.4),
                        font_size=Pt(14), color=RGBColor(0x93, 0xC5, 0xFD), alignment=PP_ALIGN.CENTER)
 
@@ -328,10 +313,10 @@ class FinancialPPTGenerator:
         self._add_text(slide, f"{value}{unit}", x, y + InchesUtil(0.4), w, InchesUtil(0.4),
                        font_size=Pt(24), color=dark, bold=True, alignment=PP_ALIGN.CENTER)
 
-    def _period_label(self, year, period_type, start_month, end_month):
-        if period_type == 'year':
-            return f"{year}年度"
-        elif period_type == 'month' and start_month == end_month:
-            return f"{year}年{start_month}月"
-        else:
-            return f"{year}年{start_month}-{end_month}月"
+    def _period_label(self, text, year, period_type, start_month, end_month):
+        key = "range"
+        if period_type == "year":
+            key = "year"
+        elif period_type == "month" and start_month == end_month:
+            key = "month"
+        return text[key].format(year=year, start=start_month, end=end_month)

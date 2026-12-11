@@ -389,6 +389,39 @@ class CcpMonitoringContractTest {
                 "Deviazione - aperta", "Conforme", "Registrazioni-CCP-");
     }
 
+    @Test
+    void historyDownloadLocalizesOnlySystemLabelsAndFilename() {
+        ProcessSheetRowResult row = saveCookRow("ccpt-history-locale");
+        recordCcp(row, "70", "30");
+        var filter = new CcpMonitoringService.HistoryFilter(null, null, null, null, row.getBatchNumber(), null);
+        var chinese = ccpController.exportHistory(FACTORY_ID, filter);
+        String baseline = new String(chinese.getBody(), StandardCharsets.UTF_8);
+        assertThat(exportFilename(chinese)).isEqualTo("ccp-history.csv");
+        assertThat(baseline).startsWith("\uFEFF监控时间,批次号").contains(",工序 ID,生产计划 ID");
+        assertThat(baseline.lines()).hasSize(3);
+
+        assertLocalizedHistory(filter, baseline, "en-US", "ccp-monitoring-history.csv", "Monitoring time,Batch number",
+                "Process ID,Production plan ID", "Deviation - open", "Pass", "Work-step entry");
+        assertLocalizedHistory(filter, baseline, "it-IT", "Storico-CCP.csv", "Ora di monitoraggio,Numero di lotto",
+                "ID lavorazione,ID piano di produzione", "Deviazione - aperta", "Conforme", "Registrazione della fase");
+    }
+
+    private void assertLocalizedHistory(CcpMonitoringService.HistoryFilter filter, String baseline,
+                                        String language, String filename, String header, String contextHeader,
+                                        String open, String pass, String source) {
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            var response = ccpController.exportHistory(FACTORY_ID, filter);
+            assertThat(exportFilename(response)).isEqualTo(filename);
+            String output = new String(response.getBody(), StandardCharsets.UTF_8);
+            assertThat(output).startsWith("\uFEFF" + header).contains("," + contextHeader + "\n");
+            assertThat(output.lines().skip(1).map(line -> line.replace("," + open + ",", ",偏离-未处理,")
+                    .replace("," + pass + ",", ",合格,")
+                    .replace("," + source + ",", ",逐道录入,")).toList())
+                    .isEqualTo(baseline.lines().skip(1).toList());
+            assertThat(output).contains("," + open + ",", "," + pass + ",");
+        }
+    }
+
     private void assertLocalizedExport(String batch, String language, String header, String open, String pass,
                                        String filePrefix) {
         try (var ignored = RequestLocaleContext.bind(language)) {
