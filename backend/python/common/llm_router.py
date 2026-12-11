@@ -1993,7 +1993,7 @@ _FREE_QUOTA_ACCOUNTS = frozenset(account for account, _ in _ALIYUN_FREE_QUOTA)
 
 
 def _action_logprob_chain() -> List[Tuple[str, str]]:
-    # B qwen4 免费额度；路由不发 free-tier-only 标志，是否超额扣费取决于控制台「免费额度用完即停」，Steve 确认前默认关。
+    # B qwen4 免费额度；路由不发 free-tier-only 标志，是否超额扣费取决于控制台「免费额度用完即停」。Steve 12-05 已确认 B 该开关为开；47 上经 drop-in 97-action-pool-b-qwen4.conf 置 =1（12-06 00:10 发布），12-11 Steve 再确认「是，保留」。代码默认仍为关，未改行为。
     enabled = os.getenv("LLM_ACTION_POOL_B_QWEN4", "0") == "1"
     pool = [p for p in _LOGPROB_ORDER if p in _QWEN4_35B_PAIRS
             and (p[0] not in _B_ACCOUNT_NAMES or enabled)]
