@@ -1,19 +1,24 @@
 package com.cretas.aims.service;
 
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.client.PythonSmartBIClient;
+import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.dto.MobileDTO;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisRequest;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisResponse;
 import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.entity.AIQuotaUsage;
+import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.config.AIQuotaConfig;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
 import com.cretas.aims.repository.AIAuditLogRepository;
 import com.cretas.aims.repository.AIQuotaUsageRepository;
 import com.cretas.aims.repository.config.AIQuotaConfigRepository;
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
 import com.cretas.aims.service.CacheService;
 import com.cretas.aims.service.reports.OperatingReportGenerator;
@@ -21,6 +26,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -39,6 +46,8 @@ import java.util.concurrent.TimeUnit;
 
 import static com.cretas.aims.service.processsecret.ProcessSecretLlmFixture.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -207,6 +216,44 @@ class AIEnterpriseServiceProcessSecretPromptTest {
 
         assertThat(response.getSuccess()).isTrue();
         assertThat(sentToModel(1).get(0)).contains(NORMAL_COST.toPlainString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void inferredCostReportUsesCurrentIntentPermission(boolean allowed) throws Exception {
+        AIEnterpriseService service = service(protectedScope());
+        when(processing.getBatchById(FACTORY, "2"))
+                .thenReturn(batch(2L, NORMAL, NORMAL_PLAN, NORMAL_COST, BigDecimal.TEN));
+        when(processing.getBatchCostAnalysis(FACTORY, "2")).thenReturn(Map.of("totalCost", NORMAL_COST));
+        AIIntentService intentService = mock(AIIntentService.class);
+        AIIntentConfig intent = AIIntentConfig.builder().intentCode("default").intentName("单批成本")
+                .requiredPermission("finance:read").build();
+        when(intentService.recognizeIntentWithConfidence(eq("查看本批成本"), eq(FACTORY), eq(1), eq(7L), any()))
+                .thenReturn(IntentMatchResult.builder()
+                        .bestMatch(AIIntentConfig.builder().intentCode("default").build()).confidence(0.99).build());
+        when(intentService.getIntentByCode(FACTORY, "default")).thenReturn(Optional.of(intent));
+        ReflectionTestUtils.setField(service, "aiIntentService", intentService);
+        ToolRbacGuard rbac = mock(ToolRbacGuard.class);
+        when(rbac.hasAnyPermission(Map.of("userId", 7L), "finance:read")).thenReturn(allowed);
+        IntentPermissionGate gate = new IntentPermissionGate();
+        ReflectionTestUtils.setField(gate, "rbacGuard", rbac);
+        ReflectionTestUtils.setField(service, "intentPermissionGate", gate);
+        MobileDTO.AICostAnalysisRequest request = new MobileDTO.AICostAnalysisRequest();
+        request.setBatchId("2");
+        request.setQuestion("查看本批成本");
+
+        if (allowed) {
+            assertThatCode(() -> assertThat(service.analyzeCost(FACTORY, 7L, request, http).getSuccess()).isTrue())
+                    .doesNotThrowAnyException();
+            assertThat(sentToModel(1).get(0)).contains("查看本批成本");
+            verify(processing).getBatchCostAnalysis(FACTORY, "2");
+        } else {
+            assertThatThrownBy(() -> service.analyzeCost(FACTORY, 7L, request, http))
+                    .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(403));
+            verifyNoInteractions(python, results);
+            verify(processing, never()).getBatchCostAnalysis(anyString(), anyString());
+        }
+        verify(rbac).hasAnyPermission(Map.of("userId", 7L), "finance:read");
     }
 
     // ---------------- 时间范围 (流式: 正文 + 随附结构化数据) ----------------
