@@ -161,11 +161,23 @@ async def test_explicit_receipt_quantity_keeps_receipt_basis(business_rows, monk
         next(item['id'] for item in catalog if item['familyId'] == 'purchase.quantity')
     ]})
 
-    async def permission(*_args):
-        pytest.fail('Explicit receipt quantities should not check purchase-order permissions.')
+    checks = []
 
+    async def permission(*args):
+        # B673 R2: the order source is offered on every business turn (no
+        # sentence gate), so the permission is checked once; the receipt
+        # question must still be answered from receipts, never from orders.
+        checks.append(args)
+        return True
+
+    async def no_order_rows(*_args):
+        return []
+
+    from . import purchase_order_sources
+    monkeypatch.setattr(purchase_order_sources, '_read_rows', no_order_rows)
     monkeypatch.setattr(completeness_calculator, '_java_user_has_any_permission', permission)
     result = await ask('采购入库数量趋势', source='business')
+    assert len(checks) == 1
     assert 'purchaseBasisRequired' not in calls[0]
     assert result['status'] == 'answered'
     assert len(result['recommendations']) == 1
