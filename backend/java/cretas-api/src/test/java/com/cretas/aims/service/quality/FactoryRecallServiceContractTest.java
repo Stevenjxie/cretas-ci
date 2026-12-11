@@ -592,7 +592,7 @@ class FactoryRecallServiceContractTest {
         assertEquals("RETURNED", lot.shipments().get(0).status());
         assertEquals(FactoryRecallDTO.ShipmentCoverage.INCOMPLETE, lot.shipmentCoverage());
         assertTrue(lot.shipmentReason().contains("不一致"));
-        assertEquals("shipment.unitMismatch", lot.shipmentReasonCode());
+        assertEquals("shipment.recordsIncomplete", lot.shipmentReasonCode());
         try (var ignored = RequestLocaleContext.bind("en-US")) {
             var localized = service.preview(FACTORY, BATCH_ID);
             assertTrue(localized.getTrace().finishedBatches().get(0).shipmentReason()
