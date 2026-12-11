@@ -244,3 +244,60 @@ def test_chat_stream_bounds_first_content_and_can_continue_after_it(configured_r
     assert attempts == ([P27[1]] if warm else [P27[1], P8[1]])
     assert ''.join(e['text'] for e in events if e['type'] == 'delta') == 'first second'
     assert events[-1] == {'type': 'complete', 'finish_reason': 'stop'}
+
+
+@pytest.mark.parametrize('release_at, expect_27b', [(2.0, True), (5.5, False), (None, False)])
+def test_chat_busy_wait_and_27b_window_share_one_local_budget(configured_router, monkeypatch, release_at, expect_27b):
+    """FREE-CHAIN-1211-r2: busy-wait (6s) and the CHAT 27B window (5s) overlap; they never add up.
+
+    Local tier wall time stays <= LLM_LOCAL_BUSY_WAIT_S + one 8B attempt, with or without 27B.
+    """
+    router = configured_router
+    monkeypatch.setenv('LLM_LOCAL_BUSY_WAIT_S', '6')
+    monkeypatch.setattr(router, '_local_inflight', {})
+    now = [0.0]
+    clock = mock.Mock(wraps=router.time)
+    clock.monotonic.side_effect = lambda: now[0]
+    monkeypatch.setattr(router, 'time', clock)
+    assert router._local_try_acquire(P27) and router._local_try_acquire(P8)
+    held = [True]
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay, *args, **kwargs):
+        now[0] += delay
+        if held[0] and release_at is not None and now[0] >= release_at:
+            held[0] = False
+            router._local_release(P27)
+            router._local_release(P8)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, 'sleep', fake_sleep)
+    attempts = []
+
+    async def post(url, json, timeout, **kwargs):
+        model = json['model']
+        attempts.append((model, timeout.read, now[0]))
+        if model == P27[1]:
+            now[0] += timeout.read
+            raise asyncio.TimeoutError()
+        return httpx.Response(200, json={'model': model, 'choices': [{'message': {'content': 'working response'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    payload = {'messages': [{'role': 'user', 'content': 'hi'}]}
+    wait_budget, hop_8b = 6.0, router._LOCAL_ATTEMPT_TIMEOUT_S
+    if release_at is None:
+        with pytest.raises(router.LLMChainExhausted, match='local_busy'):
+            asyncio.run(router.call_chain(router.SLOT.CHAT, payload, chain=[P27[0]]))
+        assert attempts == [] and now[0] <= wait_budget + 0.3
+        return
+    body = asyncio.run(router.call_chain(router.SLOT.CHAT, payload, chain=[P27[0]]))
+    assert body['model'] == P8[1]
+    assert [a[0] for a in attempts] == ([P27[1]] if expect_27b else []) + [P8[1]]
+    if expect_27b:
+        _, cap, started = attempts[0]
+        # 27B only gets what is left of the 5s window after the wait: no second full 4s.
+        assert cap == pytest.approx(router._CHAT_27B_WINDOW_S - started) and cap < router._LOCAL_27B_ATTEMPT_TIMEOUT_S
+        assert started + cap <= router._CHAT_27B_WINDOW_S + 1e-6
+    model, cap, started = attempts[-1]
+    assert cap == hop_8b
+    assert started + cap <= wait_budget + hop_8b + 1e-6
