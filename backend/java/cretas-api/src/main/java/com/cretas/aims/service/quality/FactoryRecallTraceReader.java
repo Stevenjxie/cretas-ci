@@ -59,7 +59,7 @@ class FactoryRecallTraceReader {
      */
     TraceMatch read(String factoryId, ProductionBatch batch, boolean includeShipments) {
         if (batch == null) {
-            return new TraceMatch(MatchStatus.UNMATCHED, RecallMessages.text("trace.productionMissing"), List.of(), null, null);
+            return traceWithReason(MatchStatus.UNMATCHED, "trace.productionMissing", List.of());
         }
         return project(factoryId, batch, discover(factoryId, batch), includeShipments, false, new ProjectionReads());
     }
@@ -167,14 +167,13 @@ class FactoryRecallTraceReader {
         rows.sort(Comparator.comparing(FinishedBatchTrace::batchNumber).thenComparing(FinishedBatchTrace::id));
         if (transfer.summary() != null) {
             var summary = transfer.summary();
-            if (summary.affectsCoverage()) {
-                String reason = summarize(factoryId, rows, discovery.unavailableTarget()).reason();
-                if (reason == null) reason = RecallMessages.text("trace.transferIncomplete");
-                return new TraceMatch(MatchStatus.PARTIAL, reason, rows, null, null, transfer.summary());
-            }
             TraceMatch match = summarize(factoryId, rows, discovery.unavailableTarget());
+            if (summary.affectsCoverage()) {
+                String code = match.reasonCode() == null ? "trace.transferIncomplete" : match.reasonCode();
+                return new TraceMatch(MatchStatus.PARTIAL, RecallMessages.text(code), rows, null, null, summary, code);
+            }
             return new TraceMatch(match.status(), match.reason(), rows, match.remainingInventory(), match.unit(),
-                    transfer.summary());
+                    summary, match.reasonCode());
         }
         return summarize(factoryId, rows, discovery.unavailableTarget());
     }
@@ -209,24 +208,29 @@ class FactoryRecallTraceReader {
             shipment = new ShipmentRead(shipment.rows(), ShipmentCoverage.INCOMPLETE, null);
         }
         return new FinishedBatchTrace(fg.getId(), fg.getBatchNumber(), fg.getProductName(), basis,
-                reason, remaining, fg.getUnit(), shipment.rows(), shipment.coverage(), shipment.reason(), transferNumber);
+                reason, remaining, fg.getUnit(), shipment.rows(), shipment.coverage(),
+                shipment.reasonCode() == null ? null : RecallMessages.text(shipment.reasonCode()),
+                transferNumber, shipment.reasonCode());
+    }
+
+    private static TraceMatch traceWithReason(MatchStatus status, String code, List<FinishedBatchTrace> rows) {
+        return new TraceMatch(status, RecallMessages.text(code), rows, null, null, null, code);
     }
 
     private TraceMatch summarize(String factoryId, List<FinishedBatchTrace> rows, boolean unavailableTarget) {
         if (rows.isEmpty()) {
-            return new TraceMatch(MatchStatus.UNMATCHED, unavailableTarget
-                    ? RecallMessages.text("trace.finishedUnavailable") : RecallMessages.text("trace.finishedUnconfirmed"),
-                    rows, null, null);
+            return traceWithReason(MatchStatus.UNMATCHED, unavailableTarget
+                    ? "trace.finishedUnavailable" : "trace.finishedUnconfirmed", rows);
         }
         long confirmed = rows.stream().filter(row -> row.basis() != MatchBasis.CANDIDATE).count();
         if (confirmed == 0) {
-            return new TraceMatch(MatchStatus.AMBIGUOUS, RecallMessages.text("trace.ambiguous"), rows, null, null);
+            return traceWithReason(MatchStatus.AMBIGUOUS, "trace.ambiguous", rows);
         }
         if (rows.stream().anyMatch(row -> row.basis() == MatchBasis.SHARED_LINEAGE)) {
-            return new TraceMatch(MatchStatus.PARTIAL, RecallMessages.text("trace.shared"), rows, null, null);
+            return traceWithReason(MatchStatus.PARTIAL, "trace.shared", rows);
         }
         if (confirmed != rows.size() || unavailableTarget) {
-            return new TraceMatch(MatchStatus.PARTIAL, RecallMessages.text("trace.partial"), rows, null, null);
+            return traceWithReason(MatchStatus.PARTIAL, "trace.partial", rows);
         }
         String displayUnit = rows.get(0).unit();
         boolean canTotal = rows.stream().allMatch(row ->
@@ -281,11 +285,11 @@ class FactoryRecallTraceReader {
         boolean allComparable = hasText(units.storageUnit(factoryId, fg.getUnit())) && rows.stream().allMatch(shipment ->
                 sameStorageUnit(factoryId, fg.getUnit(), shipment.unit()));
         if (!allComparable) {
-            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, RecallMessages.text("shipment.unitMismatch"));
+            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, "shipment.unitMismatch");
         }
         BigDecimal observed = rows.stream().map(TraceShipment::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (missingEvidence || fg.getShippedQuantity() == null || observed.compareTo(fg.getShippedQuantity()) != 0) {
-            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, RecallMessages.text("shipment.recordsIncomplete"));
+            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, "shipment.recordsIncomplete");
         }
         return new ShipmentRead(rows, ShipmentCoverage.COMPLETE, null);
     }
@@ -335,7 +339,7 @@ class FactoryRecallTraceReader {
         private final Map<Set<String>, ShipmentEvidence> shipments = new LinkedHashMap<>();
     }
 
-    private record ShipmentRead(List<TraceShipment> rows, ShipmentCoverage coverage, String reason) {
+    private record ShipmentRead(List<TraceShipment> rows, ShipmentCoverage coverage, String reasonCode) {
         private static final ShipmentRead NOT_CHECKED = new ShipmentRead(List.of(), ShipmentCoverage.NOT_CHECKED, null);
     }
 }

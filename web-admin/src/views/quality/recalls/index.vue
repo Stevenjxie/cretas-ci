@@ -59,7 +59,7 @@ const recalls = ref<FactoryRecallSummary[]>([]);
 const selectedRecallId = ref('');
 const detail = ref<ScopedDetail | null>(null);
 const recallClosed = computed(() => detail.value?.status === 'COMPLETED' || detail.value?.status === 'CLOSED');
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const reportPreview = ref<InstanceType<typeof PrivateFilePreview>>();
 const canDownloadReport = computed(() =>
   ['factory_super_admin', 'permission_admin'].includes(authStore.currentRole)
@@ -592,7 +592,7 @@ function canOpenAdjustment(status: string): boolean {
 }
 
 watch(
-  () => [route.query.batchId, route.query.recallId, factoryId.value],
+  () => [route.query.batchId, route.query.recallId, factoryId.value, locale.value],
   async () => {
     const queryBatchId = validBatchId(route.query.batchId);
     selectedBatchId.value = queryBatchId;

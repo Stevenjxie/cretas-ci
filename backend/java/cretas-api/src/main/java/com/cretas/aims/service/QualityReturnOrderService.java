@@ -21,7 +21,11 @@ public interface QualityReturnOrderService {
      *
      * @return DRAFT 状态新单
      */
-    record SourceLink(String outsourceLineId, String sourceBatchId) {}
+    record SourceLink(String outsourceLineId, String sourceBatchId, String sourceOrderNo) {
+        public SourceLink(String outsourceLineId, String sourceBatchId) {
+            this(outsourceLineId, sourceBatchId, null);
+        }
+    }
 
     record TargetOption(QualityReturnTargetType type, String id, String label,
                         String outsourceLineId, String sourceBatchId, String unit, BigDecimal maxQuantity) {}

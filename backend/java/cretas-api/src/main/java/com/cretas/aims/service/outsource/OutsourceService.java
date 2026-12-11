@@ -1597,6 +1597,26 @@ public class OutsourceService {
         qro.setTargetName(order.getOrderNo());
     }
 
+    public TargetOption resolveQualityReturnSource(String factoryId, QualityInspection inspection, String orderNo,
+                                                    String targetId, String lineId, String batchId) {
+        var order = orderRepository.findByFactoryIdAndOrderNo(factoryId, orderNo)
+                .filter(value -> targetId == null || targetId.equals(value.getId()))
+                .orElseThrow(OutsourceService::qualityReturnSourceMismatch);
+        var candidates = qualityReturnTargets(factoryId, inspection).stream()
+                .filter(option -> order.getId().equals(option.id()))
+                .filter(option -> lineId == null || lineId.equals(option.outsourceLineId()))
+                .filter(option -> batchId == null || batchId.equals(option.sourceBatchId()))
+                .toList();
+        if (candidates.isEmpty()) {
+            throw qualityReturnSourceMismatch();
+        }
+        if (candidates.size() > 1) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.outsourceSourceAmbiguous"))
+                    .withHint(ErrorMessages.text("qualityReturn.outsourceSourceHint"));
+        }
+        return candidates.getFirst();
+    }
+
     @Transactional(readOnly = true)
     public List<TargetOption> qualityReturnTargets(String factoryId, QualityInspection inspection) {
         List<TargetOption> options = new ArrayList<>();

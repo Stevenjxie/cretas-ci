@@ -63,7 +63,7 @@ class CcpMonitoringRulesContractTest {
         assertThat(CcpMonitoringService.csv("say \"hi\"")).isEqualTo("\"say \"\"hi\"\"\"");
         assertThat(CcpMonitoringService.csv("=1+1")).isEqualTo("'=1+1");
         assertThat(CcpMonitoringService.csv("@SUM(A1)")).isEqualTo("'@SUM(A1)");
-        assertThat(CcpMonitoringService.csv("-12.5")).isEqualTo("-12.5");
+        assertThat(CcpMonitoringService.csv("-12.5")).isEqualTo("'-12.5");
         assertThat(CcpMonitoringService.csv(null)).isEmpty();
     }
 }
