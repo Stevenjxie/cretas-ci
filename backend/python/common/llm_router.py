@@ -505,7 +505,7 @@ def decision_choice_available() -> bool:
 #   REVIEW / REASONING 同属长篇解读档, 跟随 INSIGHTS; DECISION 粗选 top3 4/8、交际目的 6/8
 #   (阿里云 8/8、8/8), 且 mini 代理丢弃 logprobs ⇒ 不进 DECISION; VL / WAREHOUSE_VL 本地没有看图模型。
 _LOCAL_FIRST_SLOTS: frozenset = frozenset()  # 在 SLOT 定义之后填, 见下方 _LOCAL_FIRST_SLOT_NAMES
-# 2026-12-01 Steve 定: 三个槽保持本地优先；27B 可选进 CHAT/EXTRACTION，14B Aurora 隔离、4B 跳过。
+# 2026-12-01 Steve 定: 三个槽保持本地优先；27B 可选进 CHAT/EXTRACTION/INSIGHTS，14B Aurora 隔离、4B 跳过。
 _LOCAL_FIRST_SLOT_NAMES: Tuple[str, ...] = ("simple_text", "chart", "mapper")
 _LOCAL_PAIR: Tuple[str, str] = ("local_canada", "qwen3:8b")
 _LOCAL_27B_MODEL = (os.getenv("LLM_LOCAL_27B_MODEL") or "").strip()
@@ -551,8 +551,14 @@ _ALIYUN_FREE_QUOTA = {
 }
 
 
+# 12-11 FREE-CHAIN-1211-r2 (PHASE 1b): INSIGHTS / REVIEW 与 CHAT / EXTRACTION 共用同一份 35B 授权。
+# 不进的槽: CHART / MAPPER 的严格 JSON 档(json_object + temperature 0 + seed)没有在 35B 上测过;
+# SIMPLE_TEXT / CHART / MAPPER 是本地优先(8B 在链头, 实测胜任); DECISION / 识图槽另有登记表。
+_QWEN4_TEXT_FALLBACK_SLOTS: frozenset = frozenset({"chat", "extraction", "insights", "review"})
+
+
 def _is_qwen4_text_fallback(slot_name: Optional[str], pair: Tuple[str, str]) -> bool:
-    return slot_name in ("chat", "extraction") and pair in _QWEN4_35B_TEXT_PAIRS
+    return slot_name in _QWEN4_TEXT_FALLBACK_SLOTS and pair in _QWEN4_35B_TEXT_PAIRS
 
 
 def _validate_free_quota_chain(source: str, pairs: List[Tuple[str, str]]) -> None:
@@ -1869,8 +1875,12 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     SLOT.MAPPER: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _STRICT_JSON_POOL,
     # INSIGHTS / REVIEW — 共用质量档池, 见上方 _QUALITY_TIER_POOL 定义。
     # 2026-12-01 与 Q1 四槽同口径: B 白名单(_Q1_B_FALLBACK_ORDER)在前 → A/C kimi → 本地 8B。
-    SLOT.INSIGHTS: _Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
-    SLOT.REVIEW: _Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
+    # 12-11 (PHASE 1b): 上面的云端全部额度用完时，上传表问数的规划落到 8B，产出的计划多数不合法。
+    # 云端之后接 C、B 的 35B；INSIGHTS 另在 8B 之前接 27B。REVIEW 是离线批量评审，不占 27B。
+    SLOT.INSIGHTS: (_Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QWEN4_35B_TEXT_PAIRS + _Q1_LOCAL_27B
+                    + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL),
+    SLOT.REVIEW: (_Q1_B_FALLBACK_ORDER + _FREE_QUALITY + _QWEN4_35B_TEXT_PAIRS
+                  + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL),
     # REASONING — 允许慢, profile 为 {} (不设 enable_thinking)。
     # aliyun 今天仅存的 4 类模型里有 3 类是 _THINKING_ONLY, 它们只能落在这里。
     SLOT.REASONING: [
@@ -2616,6 +2626,9 @@ _local_inflight: Dict[Tuple[str, str], int] = {}
 
 
 def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
+    if slot is SLOT.INSIGHTS:
+        # Not interactive: callers allow 30-60s per hop. Same cap as the 8B hop, no late skip.
+        return _LOCAL_ATTEMPT_TIMEOUT_S
     if chain_elapsed > _LOCAL_27B_MAX_ELAPSED_S:
         return 0.0
     if slot is SLOT.CHAT:

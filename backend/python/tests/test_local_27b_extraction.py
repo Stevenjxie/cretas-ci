@@ -18,8 +18,37 @@ def test_enabled_model_is_scoped_to_chat_and_extraction(configured_router):
     router = configured_router
     assert router.local_tier_status()[0]['pair'] == P27
     assert router._refuse_reason(*P27) is None
-    for slot in (router.SLOT.SIMPLE_TEXT, router.SLOT.CHART, router.SLOT.MAPPER):
+    for slot in (router.SLOT.SIMPLE_TEXT, router.SLOT.CHART, router.SLOT.MAPPER, router.SLOT.REVIEW,
+                 router.SLOT.REASONING, router.SLOT.DECISION, router.SLOT.VL, router.SLOT.WAREHOUSE_VL):
         assert P27 not in router.SLOT_MODELS[slot], slot
+    for slot in (router.SLOT.CHAT, router.SLOT.EXTRACTION, router.SLOT.INSIGHTS):
+        assert router.SLOT_MODELS[slot][-2:] == [P27, P8], slot
+
+
+@pytest.mark.parametrize('outcome', ['success', 'timeout'])
+def test_insights_uses_c_b_35b_then_27b_then_8b(configured_router, monkeypatch, outcome):
+    """PHASE 1b: INSIGHTS 云端全败后先 27B(与 8B 同一 8 秒上限, 该槽单跳 30-60 秒), 再 8B。"""
+    router = configured_router
+    attempts = []
+
+    async def post(url, json, timeout, **kwargs):
+        account = url.split('/')[3]
+        model = json['model']
+        attempts.append(((account, model), timeout.read))
+        if account != P27[0]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        if model == P27[1] and outcome == 'timeout':
+            raise asyncio.TimeoutError()
+        return httpx.Response(200, json={'model': model, 'choices': [{'message': {'content': 'a long enough answer'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    body = asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    pairs = [pair for pair, _ in attempts]
+    assert pairs[-(3 if outcome == 'success' else 4):] == (
+        [('aliyun_c_vl', 'qwen4-35b-a3b'), ('aliyun_b_vl', 'qwen4-35b-a3b'), P27] + ([] if outcome == 'success' else [P8]))
+    assert ('aliyun_a_vl', 'qwen4-35b-a3b') not in pairs
+    assert dict(attempts)[P27] == router._LOCAL_ATTEMPT_TIMEOUT_S == 8
+    assert body['model'] == (P27[1] if outcome == 'success' else P8[1])
 
 @pytest.fixture
 def wire(monkeypatch):

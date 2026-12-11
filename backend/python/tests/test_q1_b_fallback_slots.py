@@ -22,6 +22,8 @@ from common.llm_router import SLOT
 pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
 
 Q1_SLOTS = [SLOT.EXTRACTION, SLOT.SIMPLE_TEXT, SLOT.CHART, SLOT.MAPPER]
+# 12-11 PHASE 1b: 这四个槽可用 C、B 的 qwen4-35b-a3b; 本地优先三槽 / 决策 / 识图不行。
+QWEN4_TEXT_SLOTS = (SLOT.CHAT, SLOT.EXTRACTION, SLOT.INSIGHTS, SLOT.REVIEW)
 B = "aliyun_b_vl"
 B_ORDER = [(B, "qwen4-max"), (B, "deepseek-v4.1-flash-1017"), (B, "kimi-k3.1-pro"), (B, "deepseek-v4.1-flash")]
 AURORA14 = ("aurora_chart", "qwen3:14b")
@@ -205,7 +207,30 @@ def test_qwen4_35b_grant_expiry_goes_to_local(wire, slot, monkeypatch):
     assert wire["sent"] == [LOCAL8]
 
 
-@pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.INSIGHTS], ids=lambda s: s.value)
+@pytest.mark.parametrize("slot", [SLOT.INSIGHTS, SLOT.REVIEW], ids=lambda s: s.value)
+@pytest.mark.parametrize("c_35b,b_35b,expected_tail", [
+    ("ok", "ok", [("aliyun_c_vl", "qwen4-35b-a3b")]),
+    ("quota403", "ok", [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b")]),
+    ("quota403", "quota403", [("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"), LOCAL8]),
+])
+def test_insights_review_quota_exhaustion_goes_c_then_b_35b_before_local8(
+        wire, slot, c_35b, b_35b, expected_tail, monkeypatch, tmp_path):
+    """PHASE 1b (12-11 14:25 现场): B 四个型号与 A/C kimi 全部额度用完 ⇒ 先 C 再 B 的 35B, 最后才是 8B; A 的 35B 一次不发。"""
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 12, 11))
+    monkeypatch.setattr(llm_router, "_QUOTA_STATE_PATH", str(tmp_path / "quota.json"))
+    for pair in B_ORDER + [("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro")]:
+        llm_router._quota_record_exhausted("/".join(pair))
+    wire["mode"][("aliyun_a_vl", "qwen4-35b-a3b")] = "ok"
+    wire["mode"][("aliyun_c_vl", "qwen4-35b-a3b")] = c_35b
+    wire["mode"][("aliyun_b_vl", "qwen4-35b-a3b")] = b_35b
+    wire["mode"][LOCAL8] = "ok"
+
+    assert _call(slot)["choices"][0]["message"]["content"] == GOOD
+    assert wire["sent"] == expected_tail
+
+
+@pytest.mark.parametrize("slot", [SLOT.DECISION, SLOT.SIMPLE_TEXT, SLOT.CHART, SLOT.MAPPER, SLOT.REASONING],
+                         ids=lambda s: s.value)
 def test_qwen4_35b_text_fallback_is_refused_in_another_slot(wire, slot, monkeypatch):
     pair = ("aliyun_c_vl", "qwen4-35b-a3b")
     monkeypatch.setitem(llm_router.SLOT_MODELS, slot, [pair])
@@ -298,7 +323,7 @@ def test_no_slot_chain_contains_a_paid_model_or_flash():
             where = f"{slot.value}: {account}/{model}"
             assert not llm_router.is_paid_denied(model), where
             assert "qwen3.8-flash" not in model, where
-            if slot in (SLOT.CHAT, SLOT.EXTRACTION) and model == "qwen4-35b-a3b":
+            if slot in QWEN4_TEXT_SLOTS and model == "qwen4-35b-a3b":
                 assert account in ("aliyun_c_vl", "aliyun_b_vl"), where
                 continue
             if account == "aliyun_a_vl":
@@ -308,11 +333,12 @@ def test_no_slot_chain_contains_a_paid_model_or_flash():
 
 
 @pytest.mark.parametrize("slot", [SLOT.INSIGHTS, SLOT.REVIEW], ids=lambda s: s.value)
-def test_insights_and_review_chain_is_b_then_a_c_kimi_then_local8(slot):
+def test_insights_and_review_chain_is_b_then_a_c_kimi_then_c_b_35b_then_local8(slot):
     assert _chain(slot) == [
         ("aliyun_b_vl", "qwen4-max"), ("aliyun_b_vl", "deepseek-v4.1-flash-1017"),
         ("aliyun_b_vl", "kimi-k3.1-pro"), ("aliyun_b_vl", "deepseek-v4.1-flash"),
         ("aliyun_a_vl", "kimi-k3.1-pro"), ("aliyun_c_vl", "kimi-k3.1-pro"),
+        ("aliyun_c_vl", "qwen4-35b-a3b"), ("aliyun_b_vl", "qwen4-35b-a3b"),
         ("local_canada", "qwen3:8b"),
     ]
     assert not [p for p in _chain(slot) if p[0].startswith("aurora")]
@@ -330,7 +356,7 @@ def test_every_default_chain_entry_is_allowlisted_aliyun_or_local_canada():
     qwen4_text_fallback = {(f"aliyun_{team}_vl", "qwen4-35b-a3b") for team in ("c", "b")}
     seen = 0
     for slot in SLOT:
-        allowed = literal_allowed | qwen4_text_fallback if slot in (SLOT.CHAT, SLOT.EXTRACTION) else literal_allowed
+        allowed = literal_allowed | qwen4_text_fallback if slot in QWEN4_TEXT_SLOTS else literal_allowed
         for pair in llm_router.SLOT_MODELS[slot]:
             seen += 1
             assert pair in allowed, f"{slot.value}: {pair}"
