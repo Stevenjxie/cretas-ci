@@ -393,13 +393,18 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
 
     @Override
     public PreprocessedQuery preprocessRulesOnly(String input) {
+        return preprocessRulesOnly(input, LocalDateTime.now());
+    }
+
+    @Override
+    public PreprocessedQuery preprocessRulesOnly(String input, LocalDateTime now) {
+        java.util.Objects.requireNonNull(now, "now");
         if (input == null || input.trim().isEmpty()) {
             return PreprocessedQuery.passThrough(input);
         }
 
         long startTime = System.currentTimeMillis();
         String processedText = input;
-        LocalDateTime now = LocalDateTime.now();
 
         // 空白符规范化
         processedText = normalizeWhitespace(processedText);

@@ -59,6 +59,14 @@ public interface QueryPreprocessorService {
     PreprocessedQuery preprocessRulesOnly(String input);
 
     /**
+     * 同 {@link #preprocessRulesOnly(String)}, 但「今天 / 最近 N 天 / 上周」这类相对时间按调用方给的「现在」换算
+     * (B609: 工具分发按工厂时区的当地时间传入; 服务器时区与工厂时区跨午夜时差一天)。
+     *
+     * @param now 换算相对时间用的当地时间 (不能为 null)
+     */
+    PreprocessedQuery preprocessRulesOnly(String input, java.time.LocalDateTime now);
+
+    /**
      * 评估查询质量
      *
      * 返回一个 0-1 的分数，表示查询的质量：

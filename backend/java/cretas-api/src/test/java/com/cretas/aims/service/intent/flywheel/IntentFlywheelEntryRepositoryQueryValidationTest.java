@@ -199,11 +199,11 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
     void confirmEntryUsesOwnedPreviewReferenceWhenDigestIsAbsentFromTurn() {
         String source = java.util.UUID.randomUUID().toString();
         recognition.set(clarify());
-        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(source).build());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE").sourceTurnId(source).build());
         entry.execute(SECRET, request(SENTENCE, null, "source-card"), 7L, "sales");
         previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
                 .token("source-token").factoryId(SECRET).tenantId(SECRET).userId(7L)
-                .intentCode("TEST").sourceTurnId(source).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+                .intentCode("ORDER_CREATE").sourceTurnId(source).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
 
         entry.confirm(SECRET, new ConfirmationProof("source-token", "source-digest", Instant.now().plusSeconds(60)), 7L, "sales");
         em.clear();
@@ -221,7 +221,8 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
         entry.execute(SECRET, request("second", null, "two-cards"), 7L, "sales");
         for (String ref : List.of(first, second)) {
             previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
-                    .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("TEST")
+                    .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L)
+                    .intentCode(ref.equals(first) ? "FIRST_WRITE" : "SECOND_WRITE")
                     .sourceTurnId(ref).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
         }
         entry.confirm(SECRET, new ConfirmationProof(first, "first-digest", Instant.now().plusSeconds(60)), 7L, "sales");
@@ -236,13 +237,13 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
         recognition.set(clarify());
         String otherUser = java.util.UUID.randomUUID().toString();
         String otherFactory = java.util.UUID.randomUUID().toString();
-        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(otherUser).build());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE").sourceTurnId(otherUser).build());
         entry.execute(SECRET, request("other user", null, "other-user"), 8L, "sales");
-        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(otherFactory).build());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE").sourceTurnId(otherFactory).build());
         entry.execute(PLAIN, request("other factory", null, "other-factory"), 7L, "sales");
         for (String ref : List.of(otherUser, otherFactory)) {
             previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
-                    .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("TEST")
+                    .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("ORDER_CREATE")
                     .sourceTurnId(ref).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
             entry.confirm(SECRET, new ConfirmationProof(ref, ref, Instant.now().plusSeconds(60)), 7L, "sales");
         }
@@ -255,16 +256,113 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
     void unsuccessfulConfirmationDoesNotUseSourceReference() {
         String ref = java.util.UUID.randomUUID().toString();
         recognition.set(clarify());
-        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").sourceTurnId(ref).build());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE").sourceTurnId(ref).build());
         entry.execute(SECRET, request("pending", null, "failed-card"), 7L, "sales");
         previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
-                .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("TEST")
+                .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("ORDER_CREATE")
                 .sourceTurnId(ref).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
         when(orchestrator.confirm(anyString(), any(ConfirmationProof.class), any(), any()))
                 .thenReturn(IntentExecuteResponse.builder().status("FAILED").build());
         entry.confirm(SECRET, new ConfirmationProof(ref, "failed-digest", Instant.now().plusSeconds(60)), 7L, "sales");
         em.clear();
         assertThat(only(SECRET).getReaction()).isNull();
+    }
+
+    /** B600 N7: 出了确认卡 → 用户插了一句别的 (上一轮被判 CONFIRM_SKIPPED) → 再点确认, 样本要改记 CONFIRMED。 */
+    @Test
+    void cardConfirmedAfterAnInterveningSentenceIsRelabelledFromSkippedToConfirmed() {
+        String source = java.util.UUID.randomUUID().toString();
+        recognition.set(clarify());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE")
+                .sourceTurnId(source).build());
+        entry.execute(SECRET, request(SENTENCE, null, "interject-stream"), 7L, "sales");
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE")
+                .confirmableAction(IntentExecuteResponse.ConfirmableAction.builder().commandDigest("dg-interject").build()).build());
+        entry.execute(PLAIN, request(SENTENCE, null, "interject-normal"), 7L, "sales");
+        answer.set(IntentExecuteResponse.builder().status("COMPLETED").intentCode("ORDER_QUERY").build());
+        entry.execute(SECRET, request("等一下，先看看昨天的订单", null, "interject-stream"), 7L, "sales");
+        entry.execute(PLAIN, request("等一下，先看看昨天的订单", null, "interject-normal"), 7L, "sales");
+        em.flush();
+        em.clear();
+        // 阳性对照: 插句确实把两张卡片轮都判成了「跳过」
+        assertThat(cardTurn(SECRET).getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED);
+        assertThat(cardTurn(PLAIN).getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED);
+        assertThat(cardTurn(PLAIN).getReactionTurnId()).isNotNull();
+        previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
+                .token("interject-token").factoryId(SECRET).tenantId(SECRET).userId(7L)
+                .intentCode("ORDER_CREATE").sourceTurnId(source).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+
+        entry.confirm(SECRET, new ConfirmationProof("interject-token", "no-such-digest", Instant.now().plusSeconds(60)), 7L, "sales");
+        entry.confirm(PLAIN, new ConfirmationProof("tok", "dg-interject", Instant.now().plusSeconds(60)), 7L, "sales");
+        em.flush();
+        em.clear();
+
+        for (String factory : List.of(SECRET, PLAIN)) {
+            IntentFlywheelTurn card = cardTurn(factory);
+            assertThat(card.getReaction()).as(factory).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRMED);
+            assertThat(card.getReactionTurnId()).as(factory).isNull();
+            assertThat(card.getReactedAt()).as(factory).isNotNull();
+        }
+    }
+
+    /** B600 N7 边界: 只放宽「跳过」; 已确认过的卡片轮不会被第二次确认再动, 其它反应也不改。 */
+    @Test
+    void onlySkippedOrUnjudgedCardTurnsAreRelabelledByAConfirmation() {
+        String source = java.util.UUID.randomUUID().toString();
+        recognition.set(clarify());
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE")
+                .sourceTurnId(source).build());
+        entry.execute(SECRET, request(SENTENCE, null, "other-reaction"), 7L, "sales");
+        IntentFlywheelTurn card = only(SECRET);
+        card.setReaction(IntentFlywheelTurn.Reaction.UNKNOWN);
+        card.setReactedAt(LocalDateTime.now());
+        turns.saveAndFlush(card);
+        previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
+                .token("other-reaction-token").factoryId(SECRET).tenantId(SECRET).userId(7L)
+                .intentCode("ORDER_CREATE").sourceTurnId(source).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+
+        entry.confirm(SECRET, new ConfirmationProof("other-reaction-token", "no-such-digest", Instant.now().plusSeconds(60)), 7L, "sales");
+        em.flush();
+        em.clear();
+
+        assertThat(only(SECRET).getReaction()).isEqualTo(IntentFlywheelTurn.Reaction.UNKNOWN);
+    }
+
+    /**
+     * B600 N8: 卡片引用是客户端带回的。本人的轮次里, 没出确认卡的 (追问 / 已办完)、或卡片意图与令牌意图不一致的, 都不能被
+     * 一次成功的确认标成 CONFIRMED; 同一枚令牌指向真正那张卡时照常标 (阳性对照)。
+     */
+    @Test
+    void ownedPreviewReferenceOnlyConfirmsTheCardTurnOfTheSameIntent() {
+        String clarifyTurn = java.util.UUID.randomUUID().toString();
+        String doneTurn = java.util.UUID.randomUUID().toString();
+        String otherIntentCard = java.util.UUID.randomUUID().toString();
+        String realCard = java.util.UUID.randomUUID().toString();
+        recognition.set(clarify());
+        answer.set(IntentExecuteResponse.builder().status("NEED_CLARIFICATION").intentCode("ORDER_CREATE").sourceTurnId(clarifyTurn).build());
+        entry.execute(SECRET, request("clarify", null, "n8-a"), 7L, "sales");
+        answer.set(IntentExecuteResponse.builder().status("COMPLETED").intentCode("ORDER_CREATE").sourceTurnId(doneTurn).build());
+        entry.execute(SECRET, request("done", null, "n8-b"), 7L, "sales");
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_DELETE").sourceTurnId(otherIntentCard).build());
+        entry.execute(SECRET, request("other intent card", null, "n8-c"), 7L, "sales");
+        answer.set(IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED").intentCode("ORDER_CREATE").sourceTurnId(realCard).build());
+        entry.execute(SECRET, request("real card", null, "n8-d"), 7L, "sales");
+        for (String ref : List.of(clarifyTurn, doneTurn, otherIntentCard, realCard)) {
+            previewTokens.saveAndFlush(com.cretas.aims.entity.intent.IntentPreviewToken.builder()
+                    .token(ref).factoryId(SECRET).tenantId(SECRET).userId(7L).intentCode("ORDER_CREATE")
+                    .sourceTurnId(ref).expiresAt(LocalDateTime.now().plusMinutes(5)).build());
+            entry.confirm(SECRET, new ConfirmationProof(ref, "no-digest-" + ref, Instant.now().plusSeconds(60)), 7L, "sales");
+        }
+        em.flush();
+        em.clear();
+
+        java.util.Map<String, IntentFlywheelTurn.Reaction> reactions = new java.util.HashMap<>();
+        turns.findAll().forEach(t -> reactions.put(t.getTurnId(), t.getReaction()));
+        assertThat(reactions).hasSize(4);
+        assertThat(reactions.get(clarifyTurn)).isNull();
+        assertThat(reactions.get(doneTurn)).isNull();
+        assertThat(reactions.get(otherIntentCard)).isNull();
+        assertThat(reactions.get(realCard)).isEqualTo(IntentFlywheelTurn.Reaction.CONFIRMED);
     }
 
     @Test
@@ -413,6 +511,13 @@ class IntentFlywheelEntryRepositoryQueryValidationTest {
         assertThat(got).isSameAs(expected);
         assertThat(failing.failedCount()).isEqualTo(1);
         assertThat(failing.recordedCount()).isZero();
+    }
+
+    private IntentFlywheelTurn cardTurn(String factoryId) {
+        List<IntentFlywheelTurn> rows = turns.findAll().stream().filter(t -> factoryId.equals(t.getFactoryId())
+                && "WRITE_CONFIRM_REQUIRED".equals(t.getFinalStatus())).toList();
+        assertThat(rows).hasSize(1);
+        return rows.get(0);
     }
 
     private IntentFlywheelTurn only(String factoryId) {
