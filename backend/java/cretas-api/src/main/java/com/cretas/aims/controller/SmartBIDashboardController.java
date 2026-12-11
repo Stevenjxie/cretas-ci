@@ -406,14 +406,28 @@ public class SmartBIDashboardController {
         return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
     }
 
+    /** The only charts whose amounts a platform actor keeps on the customer dashboard. */
+    private static final Set<String> PLATFORM_AMOUNT_CHARTS = Set.of("sales_trend", "category_distribution");
+
     private DashboardResponse projectPlatformDashboard(String factoryId, DashboardResponse dashboard) {
         DashboardResponse sales = DashboardInsightProjection.restrict(dashboard);
-        if (sales == null || sales.getCharts() == null || !InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
+        if (sales == null) {
+            return null;
+        }
+        boolean customerDashboard = InsightPriceAccess.platformCustomerDashboardRead(factoryId);
+        // The response mask goes by key name, and series charts (department_trend) key their amounts by
+        // department name. Every chart outside the approved two loses its figures here, by chart, not by key.
+        sales = sales.toBuilder()
+                .charts(DashboardPriceProjection.withoutUnapprovedAmounts(
+                        sales.getCharts(), customerDashboard ? PLATFORM_AMOUNT_CHARTS : Set.of()))
+                .chartList(DashboardPriceProjection.withoutUnapprovedAmounts(sales.getChartList()))
+                .build();
+        if (sales.getCharts() == null || !customerDashboard) {
             return sales;
         }
         // Keep the global response mask in place and approve only these two charts' amount cells.
         Set<String> amountKey = Set.of("amount");
-        for (String chartKey : List.of("sales_trend", "category_distribution")) {
+        for (String chartKey : PLATFORM_AMOUNT_CHARTS) {
             ChartConfig chart = sales.getCharts().get(chartKey);
             if (chart != null && chart.getData() != null) {
                 chart.getData().forEach(row -> PriceSensitiveContext.approveKeys(row, amountKey));

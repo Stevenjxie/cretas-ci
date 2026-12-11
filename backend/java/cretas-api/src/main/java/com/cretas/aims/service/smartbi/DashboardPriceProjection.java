@@ -285,6 +285,68 @@ public final class DashboardPriceProjection {
         return charts == null ? null : charts.stream().filter(DashboardPriceProjection::operatingChart).toList();
     }
 
+    /**
+     * 只有点名放行的图原样给; 其余的图只要不能证明画的是计数, 行里的数一律清掉。
+     *
+     * <p>按图的指标判, 不看行键像不像金额: 部门 / 门店 / 区域趋势把系列名当行键 ({@code {period, 华北部: 6205.94}}),
+     * 响应层按键名遮盖认不出这种金额。行键是业务数据, 所以清的时候不认任何键名。
+     */
+    public static Map<String, ChartConfig> withoutUnapprovedAmounts(Map<String, ChartConfig> charts, Set<String> approved) {
+        if (charts == null) return null;
+        var view = new LinkedHashMap<String, ChartConfig>();
+        charts.forEach((key, chart) -> view.put(key,
+                approved.contains(key) || (!namesMoney(key) && operatingChart(chart)) ? chart : withoutFigures(chart)));
+        return view;
+    }
+
+    public static List<ChartConfig> withoutUnapprovedAmounts(List<ChartConfig> charts) {
+        if (charts == null) return null;
+        var view = new ArrayList<ChartConfig>();
+        charts.forEach(chart -> view.add(operatingChart(chart) ? chart : withoutFigures(chart)));
+        return view;
+    }
+
+    /** 副本: 行里的数全清, 选项里只留版式数; 真清掉了数才在选项里标 amountsHidden。 */
+    private static ChartConfig withoutFigures(ChartConfig chart) {
+        if (chart == null) return null;
+        boolean[] cleared = {false};
+        List<Map<String, Object>> data = null;
+        if (chart.getData() != null) {
+            data = new ArrayList<>();
+            for (Map<String, Object> row : chart.getData()) data.add(clearedMap(row, false, cleared));
+        }
+        Map<String, Object> options = clearedMap(chart.getOptions(), true, cleared);
+        if (cleared[0]) {
+            if (options == null) options = new LinkedHashMap<>();
+            options.put("amountsHidden", true);
+        }
+        return ChartConfig.builder().chartType(chart.getChartType()).title(chart.getTitle())
+                .xAxisField(chart.getXAxisField()).yAxisField(chart.getYAxisField()).seriesField(chart.getSeriesField())
+                .data(data).options(options).build();
+    }
+
+    private static Map<String, Object> clearedMap(Map<?, ?> source, boolean layout, boolean[] cleared) {
+        if (source == null) return null;
+        var view = new LinkedHashMap<String, Object>();
+        source.forEach((key, value) -> view.put(String.valueOf(key), clearedNode(String.valueOf(key), value, layout, cleared)));
+        return view;
+    }
+
+    private static Object clearedNode(String key, Object node, boolean layout, boolean[] cleared) {
+        if (node instanceof Map<?, ?> map) return clearedMap(map, layout, cleared);
+        if (node instanceof Collection<?> list) {
+            var view = new ArrayList<>();
+            list.forEach(item -> view.add(clearedNode(key, item, layout, cleared)));
+            return view;
+        }
+        if (layout && node instanceof Number && LAYOUT_NUMBER.matcher(key).matches()) return node;
+        if (figure(node) || (node instanceof String text && DashboardInsightProjection.hasMoney(text))) {
+            cleared[0] = true;
+            return null;
+        }
+        return node;
+    }
+
     /** 明确画的是计数、没有按列名展开的系列、且标题 / 行键 / 选项都没有金额名称的图才留。 */
     private static boolean operatingChart(ChartConfig chart) {
         return chart != null && chart.getSeriesField() == null && namesOperating(chart.getYAxisField())

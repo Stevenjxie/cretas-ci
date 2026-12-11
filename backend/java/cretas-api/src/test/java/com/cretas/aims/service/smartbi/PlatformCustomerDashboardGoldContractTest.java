@@ -231,9 +231,89 @@ class PlatformCustomerDashboardGoldContractTest {
         }
     }
 
+    /**
+     * DEPT-MASK-1211: department_trend carries its amounts under department names
+     * ({@code {period, 华北部: 6411.01}}), which masking by key name cannot recognize. The second
+     * department is named like a count on purpose: a row key is business data, not a field name.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {YEAR, PERIOD_EXECUTIVE, CUSTOM})
+    void platformActorGetsNoDepartmentAmountsKeyedByDepartmentName(String path) throws Exception {
+        stubDepartmentTrendKeyedByDepartmentName();
+        var token = jwt.generatePlatformToken(USER_ID, "fixture", PlatformRole.super_admin.name());
+        JsonNode response = readDashboardData(path, token);
+        JsonNode sales = response.has("sales") ? response.path("sales") : response;
+
+        // The platform exception stays: KPI, store ranking and the two approved sales charts.
+        assertAmounts(sales, true);
+        assertChartAmounts(sales, "sales_trend", "16.25", "27.50");
+        assertChartAmounts(sales, "category_distribution", "12.75", "9.50");
+
+        JsonNode chart = sales.at("/charts/department_trend");
+        assertThat(chart.path("yaxisField").asText()).isEqualTo("amount");
+        assertThat(chart.path("data").size()).as("the builder ran and the chart reached the response").isEqualTo(2);
+        for (int i = 0; i < 2; i++) {
+            JsonNode row = chart.path("data").get(i);
+            assertThat(row.path("period").asText()).isEqualTo(i == 0 ? "2026-W40" : "2026-W41");
+            for (String department : DEPARTMENTS) {
+                assertThat(row.has(department)).as("row %s keeps the series key %s", i, department).isTrue();
+                assertMaskedAmount(row.path(department), "department_trend[" + i + "]." + department);
+            }
+        }
+        assertThat(mapper.convertValue(chart.at("/options/series"), List.class)).containsExactlyElementsOf(DEPARTMENTS);
+        assertThat(chart.at("/options/amountsHidden").asBoolean()).isTrue();
+        assertThat(response.toString()).doesNotContain("6411.01", "10705.92", "333.33", "444.44");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {YEAR, PERIOD_EXECUTIVE, CUSTOM})
+    void factoryActorWithoutPriceGrantGetsNoDepartmentTrend(String path) throws Exception {
+        stubDepartmentTrendKeyedByDepartmentName();
+        JsonNode response = readDashboardData(path, factoryToken("dispatcher", false));
+        JsonNode sales = response.has("sales") ? response.path("sales") : response;
+        assertAmounts(sales, false);
+        assertThat(sales.path("charts").has("department_trend")).isFalse();
+        assertThat(response.toString()).doesNotContain("6411.01", "10705.92", "333.33", "444.44");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {YEAR, PERIOD_EXECUTIVE, CUSTOM})
+    void factoryActorWithPriceGrantStillGetsDepartmentAmounts(String path) throws Exception {
+        stubDepartmentTrendKeyedByDepartmentName();
+        JsonNode sales = readDashboard(path, factoryToken("factory_super_admin", true));
+        assertAmounts(sales, true);
+        JsonNode rows = sales.at("/charts/department_trend/data");
+        assertThat(rows.size()).isEqualTo(2);
+        assertThat(rows.get(0).path("华北部").decimalValue()).isEqualByComparingTo("6411.01");
+        assertThat(rows.get(1).path("华北部").decimalValue()).isEqualByComparingTo("10705.92");
+        assertThat(rows.get(0).path("订单数量").decimalValue()).isEqualByComparingTo("333.33");
+        assertThat(sales.at("/charts/department_trend/options/amountsHidden").isMissingNode()).isTrue();
+    }
+
+    private static final List<String> DEPARTMENTS = List.of("华北部", "订单数量");
+
+    /** Same shape as DepartmentAnalysisServiceImpl#getDepartmentTrendComparison. */
+    private void stubDepartmentTrendKeyedByDepartmentName() {
+        Map<String, Object> first = new LinkedHashMap<>();
+        first.put("period", "2026-W40");
+        first.put("华北部", new BigDecimal("6411.01"));
+        first.put("订单数量", new BigDecimal("333.33"));
+        Map<String, Object> second = new LinkedHashMap<>();
+        second.put("period", "2026-W41");
+        second.put("华北部", new BigDecimal("10705.92"));
+        second.put("订单数量", new BigDecimal("444.44"));
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("series", new java.util.ArrayList<>(DEPARTMENTS));
+        options.put("period", "WEEK");
+        when(departments.getDepartmentTrendComparison(eq(FACTORY), any(), any(), eq("WEEK")))
+                .thenReturn(ChartConfig.builder().chartType("LINE").title("部门销售趋势对比")
+                        .xAxisField("period").yAxisField("amount").seriesField("department")
+                        .data(List.of(first, second)).options(options).build());
+    }
+
     @Test
     void unifiedDashboardMasksDepartmentAndProcurementAmounts() throws Exception {
-        // Department comparison uses department names as the keys of its numeric series.
+        // A department chart with a plain amount column is masked as well (not the production shape, see above).
         when(departments.getDepartmentTrendComparison(eq(FACTORY), any(), any(), eq("WEEK")))
                 .thenReturn(amountChart("period", "2026-W32", "31.25"));
         when(procurement.getProcurementOverview(eq(FACTORY), any(), any())).thenReturn(
