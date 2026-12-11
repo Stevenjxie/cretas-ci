@@ -160,6 +160,7 @@ const loadError = ref('');
 const noSystemData = ref(false);
 // PROTO-DEMO-ARAP: 后端给 null (算不出) 时如实说明缺什么, 不把 null 读成「毛利润 0 元」
 const profitSourceNote = () => t('common.financePage.profitSourceNote');
+const unavailableWithNote = (reason: string) => t('common.financePage.unavailableWithNote', { reason, note: profitSourceNote() });
 // 系统毛利接口返回「无权查看」: 利润卡显示「无权查看」而不是 0
 const profitDenied = ref(false);
 const grossProfitUnavailable = ref('');
@@ -1036,8 +1037,8 @@ async function loadFinanceData() {
             if (mappedKey) flat[mappedKey] = m.value;
             if (m.value == null && (code === 'GROSS_PROFIT' || code === 'NET_PROFIT')) {
               const why = String(m.description || t('common.financePage.cannotCompute'));
-              if (code === 'GROSS_PROFIT') grossProfitUnavailable.value = `${why}；${profitSourceNote()}`;
-              else netProfitUnavailable.value = `${why}；${profitSourceNote()}`;
+              if (code === 'GROSS_PROFIT') grossProfitUnavailable.value = unavailableWithNote(why);
+              else netProfitUnavailable.value = unavailableWithNote(why);
             }
           }
           // Derive budgetTotal and budgetUsed from BUDGET_REMAINING + BUDGET_EXECUTION

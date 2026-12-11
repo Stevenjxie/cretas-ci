@@ -30,13 +30,14 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
 from dateutil.relativedelta import relativedelta
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
 from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
+from smartbi_compat.finance_locale import bind_request_language, say as _finance_say
 from smartbi_compat.schema_compat import _java_isoformat, wrap_error, wrap_response
 from smartbi_compat.tenant import get_tenant_type
 
@@ -2126,7 +2127,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
     else:
         net_profit_alert = "GREEN" if net_profit >= Decimal("0") else "RED"
     roi_alert = "YELLOW" if warn_about_coverage else _determine_roi_alert(roi)
-    missing_desc = "所选期间缺少收入或成本数据，无法计算"
+    missing_desc = _finance_say("MISSING")
 
     return [
         _new_metric_result_dict(
@@ -2139,7 +2140,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             formatted_value=_format_currency(gross_profit) if gross_profit is not None else "N/A",
             unit="元",
             alert_level="YELLOW" if warn_about_coverage else "GREEN",
-            description="销售收入减去销售成本" if not gross_incomplete else missing_desc,
+            description=_finance_say("GROSS_PROFIT") if not gross_incomplete else missing_desc,
             cost_only_periods=cost_only_periods,
         ),
         _new_metric_result_dict(
@@ -2155,7 +2156,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             unit="%",
             alert_level=gross_margin_alert,
-            description="毛利额占销售收入的比例" if not gross_incomplete else missing_desc,
+            description=_finance_say("GROSS_MARGIN") if not gross_incomplete else missing_desc,
             cost_only_periods=cost_only_periods,
         ),
         _new_metric_result_dict(
@@ -2170,7 +2171,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             unit="元",
             alert_level=net_profit_alert,
-            description="毛利减去各项费用后的利润",
+            description=_finance_say("NET_PROFIT"),
         ),
         _new_metric_result_dict(
             metric_code="NET_MARGIN",
@@ -2185,7 +2186,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             unit="%",
             alert_level="GREEN",
-            description="净利润占销售收入的比例",
+            description=_finance_say("NET_MARGIN"),
         ),
         _new_metric_result_dict(
             metric_code="ROI",
@@ -2199,7 +2200,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             unit="%",
             alert_level=roi_alert,
-            description="毛利额与成本的比率",
+            description=_finance_say("ROI"),
             cost_only_periods=cost_only_periods,
         ),
     ]
@@ -3430,6 +3431,7 @@ async def _get_budget_analysis(
 
 @router.get("/api/mobile/{factory_id}/smart-bi/analysis/finance")
 async def get_finance_analysis(
+    request: Request,
     factory_id: str,
     startDate: date = Query(..., alias="startDate"),
     endDate: date = Query(..., alias="endDate"),
@@ -3453,6 +3455,7 @@ async def get_finance_analysis(
       analysisType=receivable  → receivable per-type (PR #42, 6-key shape)
       analysisType=other       → 501 envelope (un-ported, see spec §6 / §12)
     """
+    bind_request_language(request)
     from smartbi.shared.retired_tenants import is_retired_tenant
     if is_retired_tenant(auth.factory_id):
         raise HTTPException(status_code=410, detail="RESTAURANT_ANALYTICS_RETIRED")

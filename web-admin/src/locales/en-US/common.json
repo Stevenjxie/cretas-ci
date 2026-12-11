@@ -2778,6 +2778,7 @@
   "common.financePage.typePayable": "Payables analysis",
   "common.financePage.typeBudget": "Budget analysis",
   "common.financePage.profitSourceNote": "Profit can only be calculated when both revenue and cost data are complete",
+  "common.financePage.unavailableWithNote": "{reason}; {note}",
   "common.financePage.noData": "No data",
   "common.financePage.dataQualityTitle": "Data quality notice",
   "common.financePage.noPermission": "You do not have permission to view price / financial data",

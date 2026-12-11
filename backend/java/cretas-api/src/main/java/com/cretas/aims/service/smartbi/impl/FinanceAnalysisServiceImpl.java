@@ -417,7 +417,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .formattedValue(grossProfit == null ? "N/A" : formatCurrency(grossProfit))
                 .unit("元")
                 .alertLevel(warnAboutCoverage ? MetricResult.AlertLevel.YELLOW.name() : MetricResult.AlertLevel.GREEN.name())
-                .description("销售收入减去销售成本")
+                .description(com.cretas.aims.service.finance.FinanceReportText.say("metric.GROSS_PROFIT.description"))
                 .costOnlyPeriods(costOnlyPeriods)
                 .build());
 
@@ -431,7 +431,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .formattedValue(grossMargin != null ? grossMargin.setScale(DISPLAY_SCALE, ROUNDING_MODE) + "%" : "N/A")
                 .unit("%")
                 .alertLevel(marginAlertLevel)
-                .description("毛利额占销售收入的比例")
+                .description(com.cretas.aims.service.finance.FinanceReportText.say("metric.GROSS_MARGIN.description"))
                 .costOnlyPeriods(costOnlyPeriods)
                 .build());
 
@@ -459,7 +459,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                                 ? MetricResult.AlertLevel.GREEN.name()
                                 : MetricResult.AlertLevel.RED.name())
                         : MetricResult.AlertLevel.GREEN.name())
-                .description("毛利减去各项费用后的利润")
+                .description(com.cretas.aims.service.finance.FinanceReportText.say("metric.NET_PROFIT.description"))
                 .build());
 
         // 净利率
@@ -470,7 +470,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .formattedValue(netMargin != null ? netMargin.setScale(DISPLAY_SCALE, ROUNDING_MODE) + "%" : "N/A")
                 .unit("%")
                 .alertLevel(MetricResult.AlertLevel.GREEN.name())
-                .description("净利润占销售收入的比例")
+                .description(com.cretas.aims.service.finance.FinanceReportText.say("metric.NET_MARGIN.description"))
                 .build());
 
         // ROI
@@ -484,7 +484,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .formattedValue(roi == null ? "N/A" : displayAmount(roi) + "%")
                 .unit("%")
                 .alertLevel(warnAboutCoverage ? MetricResult.AlertLevel.YELLOW.name() : determineRoiAlertLevel(roi))
-                .description("毛利额与成本的比率")
+                .description(com.cretas.aims.service.finance.FinanceReportText.say("metric.ROI.description"))
                 .costOnlyPeriods(costOnlyPeriods)
                 .build());
 
