@@ -2,6 +2,7 @@ package com.cretas.aims.service.reports;
 
 import com.cretas.aims.service.production.PendingProductionCost;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
@@ -41,13 +42,30 @@ public class OperatingReportGrossMarginQuery {
             WHERE so.factory_id = %2$s AND so.order_date BETWEEN %3$s AND %4$s
               AND so.status NOT IN ('DRAFT', 'CANCELLED')
               AND so.deleted_at IS NULL
-              AND soi.deleted_at IS NULL
+              AND soi.deleted_at IS NULL%5$s
             GROUP BY soi.product_type_id
             
             """;
-    public static final String SQL = SQL_TEMPLATE.formatted("", "?", "?", "?");
+    private static final String CHANNEL_WHERE = """
+              AND TRIM(so.cf_smartbi_sales_channel) = :channel
+              AND EXISTS (
+                  SELECT 1
+                  FROM canvas_dynamic_field cdf
+                  WHERE cdf.factory_id = so.factory_id
+                    AND cdf.module_code = 'sales_order'
+                    AND cdf.field_code = 'smartbi_sales_channel'
+                    AND cdf.status = 'ACTIVE'
+                  GROUP BY cdf.factory_id
+                  HAVING COUNT(*) = 1
+                     AND COUNT(*) FILTER (WHERE cdf.field_type = 'TEXT'
+                         AND cdf.column_name = 'cf_smartbi_sales_channel'
+                         AND jsonb_extract_path_text(cdf.config, 'smartbiSemantic') = 'sales_channel.v1') = 1
+              )
+            """;
+    private static final String EXCLUDE_PENDING = " AND soi.id NOT IN (:pendingOrderItems)";
+    public static final String SQL = SQL_TEMPLATE.formatted("", "?", "?", "?", "");
     private static final String SQL_WITH_PENDING = SQL_TEMPLATE.formatted(
-            " AND soi.id NOT IN (:pendingOrderItems)", ":factoryId", ":startDate", ":endDate");
+            EXCLUDE_PENDING, ":factoryId", ":startDate", ":endDate", "");
     private final JdbcTemplate jdbc;
     private final PendingProductionCost pendingProductionCost;
     public OperatingReportGrossMarginQuery(JdbcTemplate jdbc, PendingProductionCost pendingProductionCost) {
@@ -55,9 +73,7 @@ public class OperatingReportGrossMarginQuery {
         this.pendingProductionCost = pendingProductionCost;
     }
     public Map<String,Object> fetch(String factoryId,LocalDate start,LocalDate end){
-        List<Long> pendingOrderItems = pendingProductionCost.findPendingShipmentLinesByOrderDate(factoryId, start, end)
-                .stream().map(PendingProductionCost.PendingShipmentLine::salesOrderItemId)
-                .filter(Objects::nonNull).distinct().toList();
+        List<Long> pendingOrderItems = pendingOrderItems(factoryId, start, end);
         List<Map<String,Object>> rows = pendingOrderItems.isEmpty()
                 ? jdbc.queryForList(SQL, factoryId, Date.valueOf(start), Date.valueOf(end))
                 : new NamedParameterJdbcTemplate(jdbc).queryForList(SQL_WITH_PENDING,
@@ -69,6 +85,29 @@ public class OperatingReportGrossMarginQuery {
         if (pendingCount > 0) result.put("pendingProductionCostMessage", PendingProductionCost.message(pendingCount));
         return result;
     }
+
+    /** Aggregate only the order lines captured for an enabled, explicit sales channel. */
+    public Map<String, Object> fetchForChannel(String factoryId, LocalDate start, LocalDate end, String channel) {
+        List<Long> pendingOrderItems = pendingOrderItems(factoryId, start, end);
+        var parameters = new MapSqlParameterSource()
+                .addValue("factoryId", factoryId)
+                .addValue("startDate", start)
+                .addValue("endDate", end)
+                .addValue("channel", channel);
+        if (!pendingOrderItems.isEmpty()) {
+            parameters.addValue("pendingOrderItems", pendingOrderItems);
+        }
+        String sql = SQL_TEMPLATE.formatted(pendingOrderItems.isEmpty() ? "" : EXCLUDE_PENDING,
+                ":factoryId", ":startDate", ":endDate", CHANNEL_WHERE);
+        return payload(new NamedParameterJdbcTemplate(jdbc).queryForList(sql, parameters), false);
+    }
+
+    private List<Long> pendingOrderItems(String factoryId, LocalDate start, LocalDate end) {
+        return pendingProductionCost.findPendingShipmentLinesByOrderDate(factoryId, start, end)
+                .stream().map(PendingProductionCost.PendingShipmentLine::salesOrderItemId)
+                .filter(Objects::nonNull).distinct().toList();
+    }
+
     public static Map<String,Object> payload(List<Map<String,Object>> rows,boolean ascending){
         List<Map<String,Object>> products=new ArrayList<>();
         for(Map<String,Object> row:rows){
