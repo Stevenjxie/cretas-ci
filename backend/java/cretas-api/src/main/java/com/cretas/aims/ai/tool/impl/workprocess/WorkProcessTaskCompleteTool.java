@@ -134,17 +134,8 @@ public class WorkProcessTaskCompleteTool extends AbstractBusinessTool
             // 不知道是谁就不查: 传 null 会列全厂的 (口径是「我的 + 未指派」), 宁可按没有处理
             return Resolution.none("您现在没有进行中的工序任务。要报工的话，请先对要做的那道工序说「开工」。");
         }
-        // 列表口径 = 报完工的「本人可报」口径 (WorkProcessTaskService#assertCanComplete), 不列点了会被拒的:
-        //   主管 (ReportAuthGuard 认定) → 本厂全部进行中; 其他人 → 「我的 + 未指派」, 再按同一条判据筛
-        //   (未指派但多负责人表里没有他的那道会被筛掉)。
-        boolean supervisor = workProcessTaskService.isCompletionSupervisor(factoryId, userId);
-        List<WorkProcessTaskDTO> found = workProcessTaskService
-                .list(factoryId, com.cretas.aims.entity.workprocess.WorkProcessTask.Status.IN_PROGRESS,
-                        null, supervisor ? null : userId, org.springframework.data.domain.PageRequest.of(0, 50))
-                .getContent();
-        List<WorkProcessTaskDTO> mine = found == null ? List.of() : found.stream()
-                .filter(t -> canComplete(factoryId, t, userId))
-                .toList();
+        // 列表口径见 completableTasks
+        List<WorkProcessTaskDTO> mine = completableTasks(factoryId, userId);
         if (mine.isEmpty()) {
             return Resolution.none("您现在没有进行中的工序任务。要报工的话，请先对要做的那道工序说「开工」。");
         }
@@ -168,6 +159,32 @@ public class WorkProcessTaskCompleteTool extends AbstractBusinessTool
         return Resolution.many(listed, message.toString().stripTrailing(),
                 "回前面的数字，或者直接说产品名、工序名都行。",
                 "请重新说一遍，带上产品名或工序名，比如「红烧肉切块报工」。");
+    }
+
+    /** 按完整的「本人可报」集合判 (不受 {@link #MAX_LISTED} 列出条数限制, 不按原话缩小), 与 {@link #resolveChoices} 同一口径。 */
+    @Override
+    public boolean isOfferedChoice(String factoryId, Long userId, Map<String, Object> params, Object value) {
+        if (userId == null || value == null) {
+            return false;
+        }
+        return completableTasks(factoryId, userId).stream()
+                .anyMatch(t -> com.cretas.aims.ai.tool.ParameterChoiceResolver.sameChoiceValue(String.valueOf(t.getId()), value));
+    }
+
+    /**
+     * 列表口径 = 报完工的「本人可报」口径 (WorkProcessTaskService#assertCanComplete), 不列点了会被拒的:
+     * 主管 (ReportAuthGuard 认定) → 本厂全部进行中; 其他人 → 「我的 + 未指派」, 再按同一条判据筛
+     * (未指派但多负责人表里没有他的那道会被筛掉)。
+     */
+    private List<WorkProcessTaskDTO> completableTasks(String factoryId, Long userId) {
+        boolean supervisor = workProcessTaskService.isCompletionSupervisor(factoryId, userId);
+        List<WorkProcessTaskDTO> found = workProcessTaskService
+                .list(factoryId, com.cretas.aims.entity.workprocess.WorkProcessTask.Status.IN_PROGRESS,
+                        null, supervisor ? null : userId, org.springframework.data.domain.PageRequest.of(0, 50))
+                .getContent();
+        return found == null ? List.of() : found.stream()
+                .filter(t -> canComplete(factoryId, t, userId))
+                .toList();
     }
 
     private boolean canComplete(String factoryId, WorkProcessTaskDTO task, Long userId) {

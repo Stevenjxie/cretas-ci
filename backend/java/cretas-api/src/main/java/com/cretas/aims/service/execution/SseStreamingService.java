@@ -1131,7 +1131,7 @@ public class SseStreamingService {
                     streamNoPermission(emitter, intent, admissionDenied, startTime);
                     return;
                 }
-                prefillWriteToolParameters(factoryId, request, intent);
+                prefillWriteToolParameters(factoryId, request, intent, userId);
                 boolean hasNewParameters = org.springframework.util.StringUtils.hasText(matchResult.getTargetEntity())
                         || hasToolParameters(request, intent);
                 if (streamTaskResume(emitter, factoryId, request, userId, intent.getIntentCode(),
@@ -1196,7 +1196,7 @@ public class SseStreamingService {
                     return;
                 }
                 if (explicitWechatNote.isEmpty()) {
-                    prefillWriteToolParameters(factoryId, request, intent);
+                    prefillWriteToolParameters(factoryId, request, intent, userId);
                 }
             }
             if (!explicitWechatNote.isEmpty()) {
@@ -2341,7 +2341,8 @@ public class SseStreamingService {
      * 读意图不提前: executeWithTool 会先用学习规则、再用同一个方法补缺, 提前跑会绕过学习规则。
      * 抽到的只补 context 里没有的键。
      */
-    private void prefillWriteToolParameters(String factoryId, IntentExecuteRequest request, AIIntentConfig intent) {
+    private void prefillWriteToolParameters(String factoryId, IntentExecuteRequest request, AIIntentConfig intent,
+                                            Long userId) {
         String toolName = intent.getToolName();
         if (toolName == null || toolName.isBlank()
                 || request.getUserInput() == null || request.getUserInput().isBlank()) {
@@ -2359,7 +2360,12 @@ public class SseStreamingService {
         Map<String, Object> extracted;
         try {
             // 带服务端认定的工厂 (不是 context 里客户端给的): 按这家的保密产品名脱敏; 平台账号也能正确脱敏
-            extracted = toolDispatchService.extractParametersWithLLM(factoryId, request.getUserInput(), tool.get(), context);
+            // 「要操作哪一个」参数要按本人可选集合核对 (B690): 带上服务端认定的操作人 (actorUserId, 覆盖客户端给的),
+            // 只给抽参看, 不写回 context; 其余已有参数原样 (不加 userId, 免得把以 userId 为目标人的工具当成已给)
+            Map<String, Object> existing = new HashMap<>(context);
+            existing.put(ToolDispatchService.TRUSTED_ACTOR_KEY, userId);
+            extracted = toolDispatchService.extractParametersWithLLM(factoryId, request.getUserInput(), tool.get(),
+                    existing);
         } catch (Exception e) {
             log.warn("[SSE] 写意图抽参失败, 交给 Slot Filling: intentCode={}, error={}",
                     intent.getIntentCode(), e.getMessage());
