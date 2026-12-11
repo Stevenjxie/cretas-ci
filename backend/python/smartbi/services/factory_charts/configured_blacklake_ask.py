@@ -905,7 +905,9 @@ async def answer(
                     request.question, planning_catalog, history, factory_id=factory_id,
                     authorized_subjects=products, authorized_recommendations=catalog, allow_cache=False,
                 )
-                if mode.get('mode') == 'ai' and ids:
+                # B064: year-on-year is computed only on the native route; this
+                # catalogue answers one period, so it must not pass a plain total off as one.
+                if mode.get('mode') == 'ai' and ids and not mode.get('comparison'):
                     by_id = conversation._catalog_by_id(catalog)
                     # One analysis exists once per unit; answer with every unit, not the one the planner named.
                     ids, omitted_units = conversation.unit_partitions(ids, catalog)

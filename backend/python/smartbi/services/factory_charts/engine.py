@@ -74,6 +74,17 @@ _TRUSTED_SOURCE_PREFIXES = frozenset({
     'finished-goods-shipment', 'finished-goods-inventory',
     'commerce-joint',
 })
+# B064 (2026-12-11): fixed, server-owned planner descriptions for native charts whose
+# id alone does not say which business metric they answer.  The native sales source
+# (sources.SALES_SQL) is the only income figure a native factory has: saved sales-order
+# totals.  It only exists when the caller may see amounts ('元' charts are dropped
+# without price permission), so naming it here adds no amount to a no-price catalogue.
+NATIVE_METRIC_LABELS = {'sales.sales.trend': '营业收入（销售订单口径）'}
+NATIVE_METRIC_DESCRIPTIONS = {
+    'sales.sales.trend': NATIVE_METRIC_LABELS['sales.sales.trend'] + '按日趋势：销售订单已保存总额，含订单折扣，'
+                         '不含草稿、取消、财务驳回单，未扣退货，非开票确认收入；单位元',
+}
+
 _FAMILY_LABELS = {
     'production.output': '产量趋势', 'production.products': '产品产量',
     'production.quality': '生产良品率', 'production.yield': '生产出成率',
@@ -1077,6 +1088,9 @@ def build(datasets, request, can_price):
             # Other sources must not send titles or source-row values to the planner.
             if source_key not in {blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY} or not chart.get('aiMetric'):
                 chart['aiMetric'] = chart['id'].split('@')[0]
+                description = NATIVE_METRIC_DESCRIPTIONS.get(chart['aiMetric'])
+                if description:
+                    chart['aiMetric'] += '：' + description
         for gap in gaps:
             gap['id'] = f'{prefix}.{gap["id"]}' if prefix else gap['id']
         candidates.extend(c for c in charts if chart_size(c) <= 100 and len(charts) <= 100
