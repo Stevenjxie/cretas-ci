@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { ChatDotRound, Download, Search, Refresh } from '@element-plus/icons-vue';
 import { useRoute } from 'vue-router';
@@ -308,6 +308,9 @@ function persistAnswerHistory() {
     const original = restoredStored.get(turn.id);
     const stored = original ? restoredWriteBack(original, historyTurn) : toStoredTurn(historyTurn);
     if (!stored) return;
+    // A finished turn is frozen at its first write (taken when the answer completed, before
+    // any chart rendered): later writes only carry feedback, never the decorated chart options.
+    if (!original && stored.priceMasked !== true) restoredStored.set(turn.id, stored);
     const signature = storedSignature(stored);
     if (historySignatures.get(turn.id) === signature) return;
     sessionId = sessionId ?? historySessionIdForWrite();
@@ -640,7 +643,9 @@ async function sendQuestion(
   detailsTurnKey.value = '';
   const isFollowup = Boolean(contextId.value) && !forceNew;
   const userTurn: ChatTurn = { id: id(), role: 'user', text, question: text };
-  const assistantTurn: ChatTurn = { id: id(), role: 'assistant', text: t('common.factoryChat.loading'), loading: true, question: text };
+  // Reactive: the answer is filled in on this object later, and the history watcher must
+  // see that (a plain object pushed into the array is mutated behind the proxy; ACC-0539).
+  const assistantTurn = reactive<ChatTurn>({ id: id(), role: 'assistant', text: t('common.factoryChat.loading'), loading: true, question: text });
   turns.value.push(userTurn, assistantTurn);
   question.value = '';
   pending.value = true;
@@ -753,7 +758,12 @@ async function sendQuestion(
       }
     }
   } finally {
-    if (version === requestVersion.value && capturedIdentity === identityKey.value) pending.value = false;
+    if (version === requestVersion.value && capturedIdentity === identityKey.value) {
+      pending.value = false;
+      // Write the finished answer now: a refresh right after it must not depend on the
+      // debounce or on pagehide (unload cannot send bodies over keepalive's 64 KB).
+      persistAnswerHistory();
+    }
   }
 }
 
