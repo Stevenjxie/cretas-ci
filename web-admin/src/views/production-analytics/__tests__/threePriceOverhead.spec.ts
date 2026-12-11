@@ -22,7 +22,7 @@ describe('三价对比: 标准成本旁的制费说明 (B520)', () => {
   it('调用方指定的月份直接写月份, 不说「上月」', () => {
     const note = overheadNote({ overheadStatus: 'NO_COMPLETIONS', overheadMonth: '2026-08', overheadMonthBasis: 'REQUESTED' });
     expect(note?.text).toBe('2026-08 无完工，制费无法分摊');
-    expect(overheadMonthLabel({ overheadMonth: '2026-08', overheadMonthBasis: 'REQUESTED' })).toBe('2026-08 ');
+    expect(overheadMonthLabel({ overheadMonth: '2026-08', overheadMonthBasis: 'REQUESTED' })).toBe('2026-08');
   });
 
   it('已分摊时单列制费和含制费合计, 写明所用月份且不计入偏差', () => {
@@ -55,6 +55,28 @@ describe('三价对比: 标准成本旁的制费说明 (B520)', () => {
 
   it('状态是已分摊但金额缺失时不编一个数', () => {
     expect(overheadNote({ overheadStatus: 'ALLOCATED', overheadUnitCost: null })).toBeNull();
+  });
+
+  it('三种语言的制费词条齐全, 插值参数一致 (月份和金额不写死在文案里)', () => {
+    const keys = [
+      'overheadAllocated', 'overheadAllocatedWithTotal', 'overheadNoCompletions', 'overheadNoCompletionsInMonth',
+      'overheadUnitMissing', 'overheadBasisLastClosed', 'overheadBasisLastClosedUnknown', 'overheadBasisUnknown',
+    ].map(key => 'common.bizHub.cost.' + key);
+    const load = (code: string): Record<string, string> =>
+      JSON.parse(readFileSync(resolve(__dirname, '../../../locales', code, 'common.json'), 'utf8'));
+    const params = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
+    const zh = load('zh-CN');
+    for (const code of ['en-US', 'it-IT']) {
+      const other = load(code);
+      for (const key of keys) {
+        expect(zh[key], key).toBeTruthy();
+        expect(other[key], code + ' ' + key).toBeTruthy();
+        expect(other[key], code + ' ' + key).not.toMatch(/\p{Script=Han}/u);
+        expect(params(other[key]), code + ' ' + key).toEqual(params(zh[key]));
+      }
+    }
+    expect(params(zh['common.bizHub.cost.overheadAllocatedWithTotal'])).toEqual(['amount', 'basis', 'total']);
+    expect(params(zh['common.bizHub.cost.overheadNoCompletionsInMonth'])).toEqual(['month']);
   });
 
   it('页面在标准成本列里真的用了这段说明, 标准成本列仍显示不含制费的 standardCost', () => {

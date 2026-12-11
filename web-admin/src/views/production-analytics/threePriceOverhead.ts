@@ -9,7 +9,11 @@
  * - 该月无完工时后端回 overheadUnitCost = null + overheadStatus = NO_COMPLETIONS,
  *   这里显示原因和所用月份, 不把它显示成 ¥0.00;
  * - 无价格权限 (HIDDEN_BY_PERMISSION) 时不显示任何制费信息。
+ *
+ * 文案全部走词条 (common.bizHub.cost.overhead*), 月份和金额用插值参数。
  */
+import { i18n } from '@/i18n';
+
 export interface ThreePriceOverheadFields {
   unit?: string | null;
   overheadUnitCost?: number | null;
@@ -25,32 +29,45 @@ export interface OverheadNote {
   tone: 'info' | 'warn';
 }
 
+const t = (key: string, params: Record<string, unknown> = {}): string => i18n.global.t(key, params);
+
 /** 所用月份的说法: 默认月说「上月」并带出具体月份; 调用方指定的月份直接写月份。 */
 export function overheadMonthLabel(row: ThreePriceOverheadFields): string {
   const month = row.overheadMonth || '';
   if (row.overheadMonthBasis === 'LAST_CLOSED_MONTH') {
-    return month ? `上月（${month}）` : '上月';
+    return month
+      ? t('common.bizHub.cost.overheadBasisLastClosed', { month })
+      : t('common.bizHub.cost.overheadBasisLastClosedUnknown');
   }
-  return month ? `${month} ` : '该月';
+  return month || t('common.bizHub.cost.overheadBasisUnknown');
+}
+
+function money(value: number, unit?: string | null): string {
+  return `¥${Number(value).toFixed(2)}${unit ? `/${unit}` : ''}`;
 }
 
 export function overheadNote(row: ThreePriceOverheadFields): OverheadNote | null {
   switch (row.overheadStatus) {
     case 'ALLOCATED': {
       if (row.overheadUnitCost == null) return null;
-      const unit = row.unit ? `/${row.unit}` : '';
-      const withOverhead = row.standardCostWithOverhead == null
-        ? ''
-        : `，含制费合计 ¥${Number(row.standardCostWithOverhead).toFixed(2)}${unit}`;
-      return {
-        text: `制费 ¥${Number(row.overheadUnitCost).toFixed(2)}${unit}${withOverhead}（按${overheadMonthLabel(row).trim()}分摊，不计入偏差）`,
-        tone: 'info',
-      };
+      const amount = money(row.overheadUnitCost, row.unit);
+      const basis = overheadMonthLabel(row);
+      const text = row.standardCostWithOverhead == null
+        ? t('common.bizHub.cost.overheadAllocated', { amount, basis })
+        : t('common.bizHub.cost.overheadAllocatedWithTotal', {
+          amount, total: money(row.standardCostWithOverhead, row.unit), basis,
+        });
+      return { text, tone: 'info' };
     }
-    case 'NO_COMPLETIONS':
-      return { text: `${overheadMonthLabel(row)}无完工，制费无法分摊`, tone: 'warn' };
+    case 'NO_COMPLETIONS': {
+      const requestedMonth = row.overheadMonthBasis === 'LAST_CLOSED_MONTH' ? '' : row.overheadMonth || '';
+      const text = requestedMonth
+        ? t('common.bizHub.cost.overheadNoCompletionsInMonth', { month: requestedMonth })
+        : t('common.bizHub.cost.overheadNoCompletions', { basis: overheadMonthLabel(row) });
+      return { text, tone: 'warn' };
+    }
     case 'PRODUCT_UNIT_MISSING':
-      return { text: '产品没有计量单位，制费无法分摊', tone: 'warn' };
+      return { text: t('common.bizHub.cost.overheadUnitMissing'), tone: 'warn' };
     default:
       // NOT_CONFIGURED / NOT_APPLICABLE / HIDDEN_BY_PERMISSION / 旧版后端无此字段: 不显示
       return null;
