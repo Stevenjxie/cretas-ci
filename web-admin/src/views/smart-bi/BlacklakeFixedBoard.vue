@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, provide, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, inject, provide, ref, shallowRef, watch } from 'vue';
 import { getExternalCost, getExternalProduction, type ExternalProductionOverview } from '@/api/smartbi/factoryGold';
 import type { FactoryAnalysisPointFocus } from '@/api/smartbi/factory-analysis';
 import { getReportComparison } from '@/api/externalIntegrations';
@@ -14,7 +14,7 @@ import {
 } from './blacklakeFixedBi';
 import { askAiKey, type AskAiRequest } from './chartFocus';
 import { askAiSeed, synthesisItems } from './blacklakeBoardAi';
-import { usePageAiContexts } from './components/analysis/pageAiChat';
+import { pageAiRegistryKey, usePageAiContexts } from './components/analysis/pageAiChat';
 import AnalysisSummaryList from './components/analysis/AnalysisSummaryList.vue';
 import { blacklakeSynthesis } from './blacklakeSynthesis';
 import { chartGroup, chartGroups, chartsForModule, featuredCharts, issueValueChart } from './blacklakeChartGroups';
@@ -27,6 +27,9 @@ const aiSeed = ref('');
 const aiAutoSend = ref(false);
 const aiPointFocus = shallowRef<FactoryAnalysisPointFocus>();
 const aiSeedRevision = ref(0);
+// Under PageAiChatHost the page's unified 「问 AI」 button opens this same drawer (B525); the header
+// button is then a duplicate entry and is shown only where no host wraps the board.
+const hasPageAiHost = inject(pageAiRegistryKey, null) !== null;
 const expanded = ref<string[]>([]);
 const history = shallowRef<NonNullable<Snapshot['production']>['rows']>([]);
 const historyAvailable = ref(true);
@@ -226,7 +229,7 @@ const collectedAt = computed(() => {
     <header class="scope" data-tour="dashboard.kpi" data-tour-data="empty">
       <div data-tour="supply.overview"><h2 data-tour="supply.flow">{{ t(module.titleKey) }}</h2><p>{{ t('common.blacklakeFixed.board.snapshot', { time: collectedAt }) }}</p></div>
       <div class="filters" data-tour="supply.price">
-        <el-button type="primary" plain data-testid="blacklake-board-ask"
+        <el-button v-if="!hasPageAiHost" type="primary" plain data-testid="blacklake-board-ask"
           aria-haspopup="dialog" @click="openAi()">{{ t('common.blacklakeFixed.board.ask') }}</el-button>
         <template v-if="!showingLabor">
           <el-date-picker data-tour="supply.price-filter" :model-value="selection" :aria-label="t('common.blacklakeFixed.board.periodLabel')" type="daterange" value-format="YYYY-MM-DD"
