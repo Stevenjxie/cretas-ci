@@ -230,6 +230,7 @@ class InterimSettleReversalServiceTest {
         when(rowRepository.findByFactoryIdAndPlanIdAndInterimSettledAt(FACTORY, PLAN_ID, postedAt))
                 .thenReturn(List.of(matRow));
         MaterialConsumption mc = consumption("RB1", new BigDecimal("100"), postedAt);
+        mc.setSourceType("RAW_MATERIAL");
         mc.setProductionBatchId(555L);
         when(consumptionRepository.findByFactoryIdAndProductionBatchIdInAndInterimSettledAt(
                 eq(FACTORY), eq(List.of(555L)), eq(postedAt)))

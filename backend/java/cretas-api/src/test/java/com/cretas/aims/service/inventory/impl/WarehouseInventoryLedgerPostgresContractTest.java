@@ -13,6 +13,7 @@ import com.cretas.aims.entity.inventory.InternalTransferItem;
 import com.cretas.aims.entity.inventory.InventoryLedgerSnapshot;
 import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import com.cretas.aims.entity.inventory.WarehouseTransferMovement;
+import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.entity.factory.FactoryMaterialRequisition;
 import com.cretas.aims.entity.factory.FactoryMaterialRequisitionItem;
 import com.cretas.aims.entity.finance.AccountingPeriod;
@@ -23,8 +24,13 @@ import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.inventory.FinishedGoodsFeedService;
+import com.cretas.aims.service.wip.WipInventoryService;
+import com.cretas.aims.service.yield.InterimSettleReversalService;
+import com.cretas.aims.service.yield.impl.InterimSettleReversalServiceImpl;
 import com.cretas.aims.testutil.FactoryCatalogJpaFixtures;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Tuple;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +41,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -60,7 +67,7 @@ import static org.mockito.Mockito.mock;
 @ActiveProfiles("test")
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
-@Import(WarehouseLedgerTestConfiguration.class)
+@Import({WarehouseLedgerTestConfiguration.class, InterimSettleReversalServiceImpl.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class WarehouseInventoryLedgerPostgresContractTest {
     private static final String FACTORY = "F006";
@@ -75,6 +82,9 @@ class WarehouseInventoryLedgerPostgresContractTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired InventoryLedgerServiceImpl ledger;
     @Autowired ThresholdResolverService thresholds;
+    @Autowired InterimSettleReversalService reversalService;
+    @MockBean WipInventoryService wipInventoryService;
+    @MockBean FinishedGoodsFeedService finishedGoodsFeedService;
 
     private InventoryLedgerController controller;
     private RawMaterialType material;
@@ -339,6 +349,85 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(reversed.getOpeningQty()).isEqualByComparingTo(posted.getClosingQty());
         assertThat(reversed.getOutboundProductionQty()).isEqualByComparingTo("-2");
         assertThat(reversed.getClosingQty()).isEqualByComparingTo("184.5");
+        assertThat(reversed.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @Test
+    void reversingAnInterimSettlementArchivesOnlyReportSourcesAndReconcilesStock() {
+        LocalDate postedDay = today.minusDays(1);
+        LocalDateTime postedAt = postedDay.atTime(10, 0);
+        Long owner = material.getCreatedBy();
+        var stock = batch("REVERSED-RAW", SOURCE, postedDay.minusDays(1), "10", "5", owner);
+        stock.setSourceDocType("OPENING");
+        var plan = new ProductionPlan();
+        plan.setId("INTERIM-PLAN");
+        plan.setFactoryId(FACTORY);
+        plan.setPlanNumber("INTERIM-PLAN");
+        plan.setProductTypeId("SKU-A");
+        plan.setSourceType(PlanSourceType.SAFETY_STOCK);
+        plan.setPlannedQuantity(BigDecimal.TEN);
+        plan.setPlannedUnit("kg");
+        plan.setCreatedBy(owner);
+        em.persist(plan);
+
+        var productionBatch = ProductionBatch.builder().factoryId(FACTORY).batchNumber("REVERSED-PRODUCTION")
+                .productTypeId("SKU-A").productionPlanId(plan.getId()).quantity(BigDecimal.TEN)
+                .unit("kg").status(ProductionBatchStatus.IN_PROGRESS).build();
+        em.persist(productionBatch);
+        var row = new ProcessSheetRow();
+        row.setFactoryId(FACTORY);
+        row.setPlanId(plan.getId());
+        row.setProcessCode("raw");
+        row.setClientRowId("reversal-row");
+        row.setBatchId(productionBatch.getId());
+        row.setRowPayload("{}");
+        row.setInterimSettledAt(postedAt);
+        em.persist(row);
+        em.persist(ProductionInterimSettlement.builder().factoryId(FACTORY).productionPlanId(plan.getId())
+                .sessionSeq(1).postedAt(postedAt).postedBy(owner)
+                .summary(Map.of("reversalDetail", Map.of())).build());
+
+        var report = consumption(stock, "2", "RAW_MATERIAL", postedDay.atTime(8, 0), postedAt, owner);
+        report.setProductionBatchId(productionBatch.getId());
+        var unclassified = consumption(stock, "3", null, postedDay.atTime(8, 0), postedAt, owner);
+        unclassified.setConsumedAt(null);
+        unclassified.setProductionBatchId(productionBatch.getId());
+        em.flush();
+        em.clear();
+
+        var before = ledger.getLedger(FACTORY, postedDay, postedDay, MATERIAL).get(0);
+        assertThat(before.getOutboundProductionQty()).isEqualByComparingTo("5");
+        assertThat(before.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+
+        assertThat(reversalService.reverseInterimSettle(FACTORY, plan.getId(), 1, owner))
+                .containsEntry("rawRestored", 2);
+        em.flush();
+        em.clear();
+
+        var history = em.createQuery("""
+                        SELECT r.batchId AS batch, r.materialTypeId AS material, r.postedAt AS posted,
+                               r.reversedAt AS reversed, r.postedQty AS postedQty, r.restoredQty AS restoredQty
+                        FROM MaterialSettlementReversal r WHERE r.factoryId = :fid
+                        """, Tuple.class)
+                .setParameter("fid", FACTORY).getResultList();
+        assertThat(history).singleElement().satisfies(event -> {
+            assertThat(event.get("batch", String.class)).isEqualTo(stock.getId());
+            assertThat(event.get("material", String.class)).isEqualTo(MATERIAL);
+            assertThat(event.get("posted", LocalDateTime.class)).isEqualTo(postedAt);
+            assertThat(event.get("reversed", LocalDateTime.class).toLocalDate()).isEqualTo(today);
+            assertThat(event.get("postedQty", BigDecimal.class)).isEqualByComparingTo("2");
+            assertThat(event.get("restoredQty", BigDecimal.class)).isEqualByComparingTo("2");
+        });
+        assertThat(em.find(MaterialConsumption.class, report.getId()).getInterimSettledAt()).isNull();
+        assertThat(em.find(MaterialConsumption.class, unclassified.getId()).getInterimSettledAt()).isNull();
+        assertThat(em.find(MaterialBatch.class, stock.getId()).getUsedQuantity()).isZero();
+
+        var posted = ledger.getLedger(FACTORY, postedDay, postedDay, MATERIAL).get(0);
+        assertThat(posted.getOutboundProductionQty()).isEqualByComparingTo("2");
+        var reversed = ledger.getLedger(FACTORY, today, today, MATERIAL).get(0);
+        assertThat(reversed.getOpeningQty()).isEqualByComparingTo(posted.getClosingQty());
+        assertThat(reversed.getOutboundProductionQty()).isEqualByComparingTo("-2");
+        assertThat(reversed.getClosingQty()).isEqualByComparingTo("20");
         assertThat(reversed.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
     }
 

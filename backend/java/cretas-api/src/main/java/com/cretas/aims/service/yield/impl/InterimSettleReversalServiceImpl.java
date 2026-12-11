@@ -248,7 +248,8 @@ public class InterimSettleReversalServiceImpl implements InterimSettleReversalSe
                 newUsed = BigDecimal.ZERO; // 防御: 已用量不为负 (数据异常保护, 不静默放大)
             }
             BigDecimal restored = nz(src.getUsedQuantity()).subtract(newUsed);
-            if (src.getMaterialTypeId() != null && src.getProductTypeId() == null
+            if (mc.getSourceType() != null && MaterialConsumption.DEFERRED_REPORT_SOURCES.contains(mc.getSourceType())
+                    && src.getMaterialTypeId() != null && src.getProductTypeId() == null
                     && src.getByproductSourceReportId() == null) {
                 em.persist(new MaterialSettlementReversal(factoryId, src.getMaterialTypeId(), src.getId(),
                         postedAt, reversedAt, nz(mc.getQuantity()), restored));

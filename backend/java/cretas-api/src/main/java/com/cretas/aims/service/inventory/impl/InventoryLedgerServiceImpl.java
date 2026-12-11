@@ -7,6 +7,7 @@ import com.alibaba.excel.EasyExcel;
 import com.alibaba.excel.ExcelWriter;
 import com.alibaba.excel.write.metadata.WriteSheet;
 import com.cretas.aims.dto.inventory.InventoryLedgerLineDTO;
+import com.cretas.aims.entity.MaterialConsumption;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.PurchaseReceiveStatus;
 import com.cretas.aims.entity.enums.SnapshotType;
@@ -72,7 +73,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private static final int PRICE_SCALE = 4;
     private static final int AMOUNT_SCALE = 2;
 
-    private static final String REPORT_SOURCES = "('RAW_MATERIAL', 'PACKAGING', 'SEASONING', 'SEMI_FINISHED')";
+    private static final String REPORT_SOURCES = "('"
+            + String.join("', '", MaterialConsumption.DEFERRED_REPORT_SOURCES) + "')";
     // 小结按实扣戳归期。旧版直接领用可能只保存了 consumptionTime。
     private static final String POSTED_AT = """
             (CASE WHEN c.sourceType IN %s
