@@ -186,9 +186,13 @@ describe('quality recalls page', () => {
   });
 
   it('preserves a selected non-default recall and its pending return when the language changes', async () => {
-    const selected = { ...detail, id: 'recall-2' };
-    const written = { ...selected, shipments: [{ ...selected.shipments[0]!, remainingReturnQuantity: 2 }] };
+    const selected = { ...detail, id: 'recall-2', canClose: true, blockers: [] };
+    const written = {
+      ...selected, canClose: false, blockers: detail.blockers, traceWarning: '范围待核实',
+      shipments: [{ ...selected.shipments[0]!, remainingReturnQuantity: 2 }],
+    };
     const post = deferred<Awaited<ReturnType<typeof createFactoryRecallReturn>>>();
+    const readAfterPost = deferred<Awaited<ReturnType<typeof getFactoryRecall>>>();
     vi.mocked(listFactoryRecalls).mockResolvedValue([detail, selected]);
     vi.mocked(getFactoryRecallFollowUp).mockImplementation(async (_factory, id) => ({
       ...followUp, recallId: String(id),
@@ -221,12 +225,18 @@ describe('quality recalls page', () => {
       expect(vm.returnQuantity).toBe(2);
       expect(vm.closeNote).toBe('keep this note');
 
-      vi.mocked(getFactoryRecall).mockResolvedValue(written);
+      vi.mocked(getFactoryRecall).mockReturnValueOnce(readAfterPost.promise).mockResolvedValue(written);
       post.resolve({ id: 'return-2', returnNumber: 'RT-002', status: 'DRAFT', quantity: 2 });
+      await flushPromises();
+      expect(getFactoryRecall).toHaveBeenCalledTimes(readsBeforeSwitch + 1);
+      setExplicitLocale('zh-CN');
+      await flushPromises();
+      readAfterPost.resolve({ ...written, traceWarning: 'Scope pending', blockers: [], canClose: true });
       await action;
       await flushPromises();
       expect(vm.selectedRecallId).toBe(selected.id);
       expect(vm.detail.shipments[0]?.remainingReturnQuantity).toBe(2);
+      expect(vm.detail).toMatchObject({ canClose: false, blockers: detail.blockers, traceWarning: written.traceWarning });
       expect(vm.returnDialogVisible).toBe(false);
       expect(vm.closeNote).toBe('keep this note');
       expect(createFactoryRecallReturn).toHaveBeenCalledTimes(1);
