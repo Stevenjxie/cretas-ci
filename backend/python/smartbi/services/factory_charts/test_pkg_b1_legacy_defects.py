@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 def test_legacy_ask_defects_cover_all_stages():
     rows = [row for row in _rows() if row["report_date"].day <= 22]
     question = "上周不良数量有哪些"
+    # B130 / B130-R2: _metric is the keyword FALLBACK; answer() consults it only after the model gave no decision
+    # (test_blacklake_route_language_contract.py proves the model is asked first).
     assert _metric(question) == "production"
     answer = _production_answer(rows, question, lambda zh, en, it: zh)
     assert "砍排修油 523 KG" in answer

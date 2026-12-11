@@ -963,7 +963,7 @@ def _card_layout(option, chart_id=''):
 
 
 def _build_dataset(dataset, request, can_price):
-    from . import blacklake_cost, blacklake_production
+    from . import blacklake_cost, blacklake_production, blacklake_yield
 
     source_key = dataset.source.split(' · ', 1)[0]
     trusted_source = source_key in _TRUSTED_SOURCE_PREFIXES
@@ -990,6 +990,8 @@ def _build_dataset(dataset, request, can_price):
         charts, gaps = blacklake_cost.build(dataset) if can_price else ([], [])
     elif source_key == blacklake_cost.ISSUE_SOURCE_KEY:
         charts, gaps = blacklake_cost.build_issues(dataset) if can_price else ([], [])
+    elif source_key == blacklake_yield.SOURCE_KEY:
+        charts, gaps = blacklake_yield.build(dataset)
     elif (dataset.source.startswith('purchase-batch-lineage ·')
           and {"批次已用数量", "批次预留数量", "批次入库数量", "批次数量单位"}
           .issubset({str(column) for column in dataset.frame.columns})):
@@ -1014,6 +1016,7 @@ def _build_dataset(dataset, request, can_price):
         'production', 'sales', 'purchase', 'quality', 'process', 'inventory', 'historical-inventory',
         'production-inspection-fused', 'uploaded-production-inspection-fused', 'wip-plan-flow',
         blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY, blacklake_cost.ISSUE_SOURCE_KEY,
+        blacklake_yield.SOURCE_KEY,
     }
     if not business_source:
         from .financial_addons import build as financial_addons
@@ -1075,7 +1078,8 @@ def build(datasets, request, can_price):
                 chart['analysis']['familyId'] = f'{prefix}.{family}'
             # The Blacklake builders supply fixed, server-owned metric descriptions.
             # Other sources must not send titles or source-row values to the planner.
-            if source_key not in {blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY} or not chart.get('aiMetric'):
+            if source_key not in {blacklake_production.SOURCE_KEY, blacklake_cost.SOURCE_KEY,
+                                  'blacklake-yield'} or not chart.get('aiMetric'):
                 chart['aiMetric'] = chart['id'].split('@')[0]
         for gap in gaps:
             gap['id'] = f'{prefix}.{gap["id"]}' if prefix else gap['id']

@@ -22,7 +22,7 @@ from smartbi.services.financial.base import _sanitize_for_json
 from smartbi.services.financial.export_conclusions import conclusion_rows as _conclusion_rows
 from smartbi.services.factory_charts.export_guard import ExportGuardRoute, validate_export
 from smartbi.services.factory_charts.details import canonical_period_label
-from smartbi.services.factory_charts import blacklake_ask, configured_blacklake_ask, conversation, native_period
+from smartbi.services.factory_charts import blacklake_ask, configured_blacklake_ask, conversation, native_period, planner_catalog
 from smartbi.services.insights.answer_language import (
     AnswerLanguageError, MESSAGES, factory_analysis_prompts, require_language,
 )
@@ -1153,7 +1153,11 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[], limitations=[period_error],
                                   context_id=context.context_id, subjects=[],
                                   follow_up_questions=factory_analysis_prompts(locale, 'period', 'period_example'))
-    intent = blacklake_ask.recognize(request.question) if not conversation.is_joint_intent(request.question) else None
+    # B130-R2: once the decision model has resolved the period for a configured Blacklake factory, the keyword
+    # report route must not pick the tool ahead of the model; it stays as the fallback when the model gave no decision.
+    model_decided = getattr(http_request.state, 'configured_blacklake_planned_scope', None) is not None
+    intent = (blacklake_ask.recognize(request.question)
+              if not model_decided and not conversation.is_joint_intent(request.question) else None)
     report = recommendation_data.get('blacklakeReport')
     if intent and report is not None:
         from smartbi.services.factory_charts.engine import _subject_id
@@ -1339,6 +1343,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   context_id=context.context_id, subjects=subjects, follow_up_questions=[],
                                   planner_mode={'mode': 'rule'})
     omitted_units: list[str] = []
+    configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
     if stock_analysis:
         selected_ids, planner_mode = stock_chart_ids, stock_mode
     else:
@@ -1381,6 +1386,29 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         if not focus_stock:
             # One analysis exists once per unit; answer with every unit, not the one the planner named.
             selected_ids, omitted_units = conversation.unit_partitions(selected_ids, planning_candidates)
+            if configured_blacklake and selected_ids:
+                # The question's own unit scope ("按 KG 计量", same extraction as the rule selection) narrows the
+                # per-unit partitions; it reaches the generic path the way it reached the keyword route.
+                scoped = planner_catalog._UNIT_SCOPE.search(request.question.casefold())
+                if scoped:
+                    wanted = planner_catalog._unit(scoped[1])
+                    by_unit = conversation._catalog_by_id(planning_candidates)
+
+                    def unit_of(item_id):
+                        item = by_unit.get(item_id) or {}
+                        analysis = item.get('analysis') if isinstance(item.get('analysis'), dict) else {}
+                        return planner_catalog._unit(str(analysis.get('sourceQuantityUnit') or item.get('unit') or ''))
+
+                    in_unit = [item_id for item_id in selected_ids if unit_of(item_id) == wanted]
+                    if in_unit:
+                        selected_ids, omitted_units = in_unit, []
+                    else:
+                        # Nothing is measured in the requested unit: say so, and never pass the others off as it.
+                        named = scoped[1]
+                        omitted_units = [*omitted_units, blacklake_ask.localized_text(
+                            locale, f'本期没有按 {named} 计量的数据，以下为其他单位',
+                            f'There is no data measured in {named} for this period; showing the other units',
+                            f'Per questo periodo non ci sono dati misurati in {named}; di seguito le altre unità')]
     if period_phrase:
         return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
     unsupported = planner_mode.get('unsupported')
@@ -1462,6 +1490,20 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       follow_up_questions=[], planner_mode={'mode': 'rule'})
         if not any(item_id in verified_ids for item_id in selected_ids):
             selected_ids, planner_mode = verified_ids[:conversation.MAX_SELECTED_CHARTS], {'mode': 'rule'}
+    if configured_blacklake and not selected_ids and context.source == 'business':
+        # The decision model found nothing to pick. Only now may the keyword route tell a cost / work-order question
+        # from the rest, so a role without cost access gets the permission wording instead of "planning unavailable".
+        from smartbi.api.factory_production_gold import _can_view_cost
+        if (configured_blacklake_ask._metric(request.question) in {'cost', 'orders'}
+                and not _can_view_cost(getattr(http_request.state, 'role', None))):
+            tr = partial(blacklake_ask.localized_text, locale)
+            denied = configured_blacklake_ask.cost_denied_message(tr)
+            conversation.touch_context(context, request.question, [], scope=scope)
+            return _analysis_response({**recommendation_data, 'sourceLabel': tr('黑湖', 'Blacklake', 'Blacklake')},
+                                      factory_id=factory_id, source=context.source, question=request.question,
+                                      status='unavailable', answer=denied, selected_ids=[], recommendations=[],
+                                      catalog=catalog, facts=[], limitations=[denied], planner_mode=planner_mode,
+                                      context_id=context.context_id, subjects=subjects, follow_up_questions=[])
     if planner_mode.get('mode') not in {'ai', 'rule'} or not selected_ids:
         reason = planner_mode.get('reason', '图表规划不可用')
         conversation.touch_context(context, request.question, [], scope=scope)
@@ -1574,7 +1616,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       limitations=[f'联合分析必须由 {", ".join(sorted(required_families))} 真实候选共同支撑'],
                                       context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=factory_analysis_prompts(locale, 'joint'))
-    facts = conversation.facts_for(selected, summarize=True)
+    # Blacklake work-order cost comparisons/trends keep their per-product / per-day rows (as the keyword fallback
+    # does), not only the total row; a multi-chart overview and every other candidate keep the summary facts.
+    facts = [fact for item in selected for fact in conversation.facts_for(
+        [item], summarize=not (len(selected) == 1 and item.get('pointSummary') and str(item.get('source', '')).startswith('blacklake-cost')))]
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
         return clarify(*native_period.stock_rephrase(request.question, locale))
     if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
