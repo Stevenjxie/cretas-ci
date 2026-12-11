@@ -284,6 +284,7 @@ const form = ref({
   // #759: 包材每产品单位用量 (选填, 仅 PACKAGING 有意义)
   packQtyPerProduct: null as number | null,
 });
+const unitSelectAnchor = ref<HTMLElement | null>(null);
 
 function isPackagingCategory(category: string | null | undefined): boolean {
   return bigCategoryOf(String(category || '')) === '包材';
@@ -1849,15 +1850,18 @@ function handleSizeChange(size: number) {
 
         <!-- 单位统一入口：搜索不到时可现场创建，重复时直接选择已有单位 -->
         <CompatFormItem :label="t('warehouse.material_types_list.label_47908dee54bd')" required>
-          <UnitSelect
-            v-model="form.unit"
-            :factory-id="factoryId"
-            usage-scope="INVENTORY_QUANTITY"
-            :show-symbol="false"
-            :placeholder="t('warehouse.material_types_list.placeholder_e31adb8a5466')"
-            :clearable="false"
-            @change="handleUnitUserChange"
-          />
+          <div ref="unitSelectAnchor">
+            <UnitSelect
+              v-model="form.unit"
+              :factory-id="factoryId"
+              :append-to="unitSelectAnchor?.closest<HTMLElement>('[role=dialog]') ?? undefined"
+              usage-scope="INVENTORY_QUANTITY"
+              :show-symbol="false"
+              :placeholder="t('warehouse.material_types_list.placeholder_e31adb8a5466')"
+              :clearable="false"
+              @change="handleUnitUserChange"
+            />
+          </div>
           <div class="field-hint">{{ t('warehouse.material_types_list.text_4afe80be8808') }}</div>
           <div v-if="unitSuggestionHint && !unitManuallyEdited && !editingId" class="field-hint field-hint--matched">
             {{ unitSuggestionHint }}
