@@ -154,6 +154,8 @@ public class IntentFlywheelRecorder {
 
     /** 流式卡片轮在流结束时才写, 客户端可能在那之前已拿到卡去铸预览票: 允许卡轮比票晚这么久。 */
     static final java.time.Duration UNREFERENCED_CARD_SKEW = java.time.Duration.ofMinutes(2);
+    /** 没带引用的令牌只回看铸票前这么久的卡片: 令牌只活 300 秒, 30 分钟窗口会把用户早先没理的旧卡记成 CONFIRMED (B684 复审 nit 1)。 */
+    static final java.time.Duration UNREFERENCED_CARD_LOOKBACK = java.time.Duration.ofMinutes(10);
 
     static final String METRIC_CONFIRM_UNREFERENCED = "cretas.ai.flywheel.confirm_unreferenced";
 
@@ -211,7 +213,7 @@ public class IntentFlywheelRecorder {
                                 LocalDateTime minted = t.getCreatedAt() == null ? LocalDateTime.now() : t.getCreatedAt();
                                 var cards = repository.findCardsForUnreferencedToken(factoryId, userId, t.getIntentCode(),
                                         FlywheelReactionRules.CONFIRM_STATUSES, IntentFlywheelTurn.Reaction.CONFIRM_SKIPPED,
-                                        minted.minus(FlywheelReactionRules.WINDOW), minted.plus(UNREFERENCED_CARD_SKEW),
+                                        minted.minus(UNREFERENCED_CARD_LOOKBACK), minted.plus(UNREFERENCED_CARD_SKEW),
                                         PageRequest.of(0, 2));
                                 String outcome = unreferencedOutcome(cards.size());
                                 if (!"labelled".equals(outcome)) {

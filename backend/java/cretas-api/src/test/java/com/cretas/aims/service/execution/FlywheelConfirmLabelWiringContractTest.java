@@ -104,6 +104,20 @@ class FlywheelConfirmLabelWiringContractTest extends WriteOutcomeUnknownRealTool
         assertThat(meters.counter("cretas.ai.flywheel.confirm_unreferenced", "outcome", "labelled").count()).isEqualTo(1.0);
     }
 
+    /** 复审 nit 1: 用户早先没理的旧卡 (铸票前 15 分钟, 超出回看) 不因同意图的另一次确认被记成 CONFIRMED; 同时刻的新卡照常记。 */
+    @Test
+    void staleCardOutsideTheLookbackIsNotLabelled() {
+        IntentFlywheelTurn stale = card(IntentFlywheelTurn.Entry.STREAM, FACTORY, USER, null);
+        stale.setCreatedAt(java.time.LocalDateTime.now().minusMinutes(15));
+        flywheelTurns.save(stale);
+        ConfirmationProof proof = preview(null);
+        IntentExecuteResponse response = confirmEntry.confirm(FACTORY, proof, USER, ROLE);
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        IntentFlywheelTurn after = flywheelTurns.findById(stale.getId()).orElseThrow();
+        assertThat(after.getReaction()).isNull();
+        assertThat(after.getConfirmDigest()).isNull();
+    }
+
     @Test
     void cancelledConfirmationDoesNotLabelTheCard() {
         IntentFlywheelTurn card = card(IntentFlywheelTurn.Entry.STREAM, FACTORY, USER, null);
