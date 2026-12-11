@@ -159,7 +159,13 @@ async def answer_question(question: str, retrieve: Retrieve, chat: Chat) -> KbAn
     try:
         async with asyncio.timeout(min(NUMERIC_REVISION_TIMEOUT_S, remaining)):
             revision = await chat(SYSTEM_PROMPT + NUMERIC_REVISION, user_prompt)
-    except TimeoutError:
+    except (shadow_gate.ShadowSkipped, shadow_gate.ShadowPreempted):
+        raise  # 影子流量的调度信号 (409), 不是模型失败; 照旧上抛
+    except Exception as exc:  # 修订是加分项: 超时/断连/供应商报错都保留第一稿的拒答, 不变成 502
+        logger.warning(
+            "kb_answer_revision_failed error_type=%s error=%s kept_reason=%s retrieved_ids=%s provider=%s model=%s",
+            type(exc).__name__, str(exc)[:200], answer.reason, answer.retrieved_ids,
+            answer.provider, answer.model)
         answer.llm_ms = int((time.monotonic() - t1) * 1000)
         answer.total_ms = int((time.monotonic() - started) * 1000)
         return answer
