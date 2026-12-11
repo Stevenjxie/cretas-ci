@@ -837,6 +837,8 @@ class Orchestrator:
                 if _is_write_row(by_code[top_code]):
                     go = p_top >= ask_tier.write_threshold and p_top >= p_clarify
                     timing["lunaWriteToConfirm" if go else "lunaWriteWeak"] = 1
+                    if not go and p_second > 0.0 and p_top - p_second < ask_tier.margin:
+                        timing["lunaWriteNearTie"] = 1
                 else:
                     go = p_top >= ask_tier.read_threshold or p_top - p_second >= ask_tier.margin
                     timing["lunaReadWithDefaults" if go else "lunaTwoWay"] = 1
