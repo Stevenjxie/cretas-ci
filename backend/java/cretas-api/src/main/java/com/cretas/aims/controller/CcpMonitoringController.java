@@ -105,9 +105,10 @@ public class CcpMonitoringController {
     public ResponseEntity<byte[]> exportHistory(
             @PathVariable String factoryId,
             @ModelAttribute CcpMonitoringService.HistoryFilter filter) {
+        String filename = OutputMessages.render("export", RequestLocaleContext.currentLanguage(), "ccp.historyFile");
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
-                        .filename("ccp-history.csv").build().toString())
+                        .filename(filename).build().toString())
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
                 .body(ccpMonitoringService.exportHistoryCsv(factoryId, filter));
     }

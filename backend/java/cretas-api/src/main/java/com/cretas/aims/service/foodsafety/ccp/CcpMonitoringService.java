@@ -2,7 +2,6 @@ package com.cretas.aims.service.foodsafety.ccp;
 
 import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
-import com.cretas.aims.i18n.SupportedLocale;
 
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.foodsafety.HaccpCheckpoint;
@@ -453,7 +452,7 @@ public class CcpMonitoringService {
         if (rows.getContent().size() > HISTORY_EXPORT_LIMIT) {
             throw historyError("ccp.history.exportLimit", "CCP_HISTORY_EXPORT_LIMIT");
         }
-        return renderCsv(rows.getContent(), true, SupportedLocale.DEFAULT);
+        return renderCsv(rows.getContent(), true, RequestLocaleContext.currentLanguage());
     }
 
     private Specification<HaccpMonitoringRecord> historyScope(String factoryId, HistoryFilter filter) {
@@ -499,7 +498,9 @@ public class CcpMonitoringService {
         DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         StringBuilder sb = new StringBuilder("﻿");
         sb.append(OutputMessages.render("export", language, "ccp.header"));
-        if (includeHistoryContext) sb.append(",工序 ID,生产计划 ID");
+        if (includeHistoryContext) {
+            sb.append(',').append(OutputMessages.render("export", language, "ccp.historyHeader"));
+        }
         sb.append('\n');
         for (HaccpMonitoringRecord r : rows) {
             HaccpCheckpoint cp = cps.get(r.getCheckpointId());
