@@ -290,7 +290,7 @@ describe('customer dashboard view model', () => {
   });
 
   it('renders the three categories on the Java cost pie using its serialized axis fields', () => {
-    const chart = toChartView('cost', {
+    const chart = toChartView('成本结构分析', {
       chartType: 'PIE',
       title: '成本结构分析',
       xaxisField: 'category',

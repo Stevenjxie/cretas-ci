@@ -3,6 +3,7 @@ package com.cretas.aims.service.smartbi;
 import com.cretas.aims.dto.smartbi.ChartConfig;
 import com.cretas.aims.dto.smartbi.CostStructureSummary;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
+import com.cretas.aims.service.finance.FinanceReportText;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,8 +26,10 @@ public final class CostStructureChart {
         var chart = ChartConfig.builder().chartType("PIE").title(TITLE)
                 .xAxisField("category").yAxisField("value");
         if (!Boolean.TRUE.equals(cost.getAvailable())) {
+            String reason = cost.getUnavailableReason();
+            if (reason == null) reason = FinanceReportText.say("costStructure.unavailable.readFailed");
             return chart.data(List.of()).options(Map.of(
-                    "available", false, "unavailableReason", cost.getUnavailableReason())).build();
+                    "available", false, "unavailableReason", reason)).build();
         }
         BigDecimal total = cost.getTotalCost();
         return chart.data(List.of(

@@ -88,8 +88,10 @@ function chartKind(type: string | null | undefined): ChartView['kind'] {
 export function toChartView(key: string, chart: CustomerDashboardChart | null | undefined): ChartView | null {
   const rows = chart?.data;
   if (!chart || !Array.isArray(rows) || rows.length === 0) return null;
-  const xField = chart.xAxisField || chart.xaxisField || 'name';
-  const yField = chart.yAxisField || chart.yaxisField || 'value';
+  // Other charts rely on discovering numeric columns such as quantity and percentage.
+  const isCostStructure = key === '成本结构分析';
+  const xField = chart.xAxisField || (isCostStructure && chart.xaxisField) || 'name';
+  const yField = chart.yAxisField || (isCostStructure && chart.yaxisField) || 'value';
   const hasYField = rows.some((row) => Object.prototype.hasOwnProperty.call(row, yField));
   let seriesNames: string[];
   if (chart.seriesField || !hasYField) {

@@ -136,6 +136,7 @@ class PlatformCustomerDashboardGoldContractTest {
                 mock(SmartBiUsageRecordRepository.class), mock(SmartBiBillingConfigRepository.class),
                 mock(SmartBiQueryHistoryRepository.class), mock(SmartBiSalesDataRepository.class), mapper);
         ReflectionTestUtils.setField(dashboard, "insightPrices", prices);
+        ReflectionTestUtils.setField(dashboard, "goldDashboardBuilder", builder);
         var controller = new SmartBIDashboardController(sales, departments, region, finance,
                 inventory, procurement,
                 recommendations, dashboard, null, null);
@@ -641,16 +642,93 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     private JsonNode readCostQuery(String token) throws Exception {
-        String question = "成本结构";
+        return readGoldQuery(token, "成本结构", SmartBIIntent.QUERY_COST_ANALYSIS);
+    }
+
+    @Test
+    void goldFinanceOverviewAttachesCostChartToExistingCharts() throws Exception {
+        stubFinanceOverviewWithCostSource();
+        JsonNode answer = readGoldQuery(factoryToken("factory_super_admin", true),
+                "财务概览", SmartBIIntent.QUERY_FINANCE_OVERVIEW);
+        assertThat(answer.at("/charts/0/title").asText()).isEqualTo("利润趋势分析");
+        assertThat(answer.at("/charts/1/title").asText()).isEqualTo("成本结构分析");
+        assertNumber(answer.at("/charts/1/data/2/value"), "800.90");
+        assertServiceRead();
+    }
+
+    @Test
+    void goldFinanceOverviewDoesNotReadGoldCostsForAReaderWithoutFinancePermission() throws Exception {
+        stubFinanceOverviewWithCostSource();
+        JsonNode answer = readGoldQuery(factoryToken("sales_manager", true, false),
+                "财务概览", SmartBIIntent.QUERY_FINANCE_OVERVIEW);
+        assertThat(answer.at("/charts/0/title").asText()).isEqualTo("利润趋势分析");
+        assertThat(nonNullFieldNames(answer.at("/charts/1"))).containsExactly("options");
+        assertThat(answer.at("/charts/1/options/amountsHidden").asBoolean()).isTrue();
+        assertThat(goldCostRequests).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(processSecret);
+    }
+
+    private void stubFinanceOverviewWithCostSource() {
+        stubCostSource(COSTED_DAYS);
+        ChartConfig profit = ChartConfig.builder().chartType("LINE_BAR").title("利润趋势分析")
+                .data(List.of(Map.of("period", "2026-12", "grossProfit", 10))).build();
+        when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(
+                DashboardResponse.builder().charts(Map.of("利润趋势分析", profit)).build());
+    }
+
+    @Test
+    void goldCostQueryRequiresFullAccessToEveryProtectedProduct() throws Exception {
+        stubCostSource(COSTED_DAYS);
+        var token = factoryToken("factory_super_admin", true);
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of("P-SECRET-A", "P-SECRET-B"));
+        var viewFull = com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL;
+        when(processSecret.filterPermitted(any(), eq(FACTORY), any(), eq(viewFull), eq(false), any()))
+                .thenReturn(List.of("P-SECRET-A"));
+
+        JsonNode denied = readCostQuery(token);
+        assertThat(denied.at("/charts/0/data").isArray()).isTrue();
+        assertThat(denied.at("/charts/0/data")).isEmpty();
+        assertThat(denied.at("/charts/0/options/available").asBoolean(true)).isFalse();
+        assertThat(denied.path("responseText").asText()).startsWith("本厂有工艺保密产品")
+                .isEqualTo(denied.at("/charts/0/options/unavailableReason").asText());
+        assertThat(goldCostRequests).isEmpty();
+        org.mockito.Mockito.verify(processSecret).filterPermitted(
+                org.mockito.ArgumentMatchers.argThat(actor -> actor != null && FACTORY.equals(actor.factoryId())),
+                eq(FACTORY), org.mockito.ArgumentMatchers.argThat(ids ->
+                        ids.size() == 2 && ids.containsAll(List.of("P-SECRET-A", "P-SECRET-B"))),
+                eq(viewFull), eq(false), any());
+
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of());
+        JsonNode available = readCostQuery(token);
+        assertThat(available.at("/charts/0/data").size()).isEqualTo(3);
+        assertNumber(available.at("/charts/0/data/2/value"), "800.90");
+        assertServiceRead();
+    }
+
+    @Test
+    void costChartUsesLocalizedReadFailureWhenTheUnavailableSummaryHasNoReason() {
+        var cost = com.cretas.aims.dto.smartbi.CostStructureSummary.builder().available(false).build();
+        try (var ignored = RequestLocaleContext.bind("en-US")) {
+            var chart = CostStructureChart.from(cost);
+            assertThat(chart.getData()).isEmpty();
+            assertThat(chart.getOptions()).containsEntry("available", false)
+                    .containsEntry("unavailableReason", com.cretas.aims.service.finance.FinanceReportText
+                            .say("costStructure.unavailable.readFailed"));
+        }
+    }
+
+    private JsonNode readGoldQuery(String token, String question, SmartBIIntent intent) throws Exception {
         when(intents.recognizeIntent(question)).thenReturn(IntentResult.success(
-                SmartBIIntent.QUERY_COST_ANALYSIS, 1, question));
+                intent, 1, question));
         var response = mvc.perform(post("/api/mobile/" + FACTORY + "/smart-bi/query")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json").content(mapper.writeValueAsString(Map.of("query", question))))
                 .andExpect(status().isOk()).andReturn().getResponse();
         JsonNode result = mapper.readTree(response.getContentAsByteArray());
         assertThat(result.path("success").asBoolean()).withFailMessage(result.toString()).isTrue();
-        return result.path("data");
+        JsonNode answer = result.path("data");
+        assertThat(answer.path("intent").asText()).isEqualTo(intent.getCode());
+        return answer;
     }
 
     @Test
