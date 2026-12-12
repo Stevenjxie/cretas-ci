@@ -25,14 +25,17 @@ _PROCESS = tuple(m.casefold() for m in (*consent.QA_INPUT_PROCESS_MARKERS, "成�
 # Capture-only privacy checks. A partial pseudonym (e.g. a name left before
 # 的客户A) is unsafe. Keep short unknown possessors at token boundaries,
 # embedded surnames and nicknames, without rejecting every modifier ending in 的.
+_COMPOUND = r"(?:欧阳|司徒|上官|诸葛|东方|皇甫|令狐|慕容|夏侯|尉迟|西门|司马|长孙|南宫)"
+_PERSON = rf"(?!毛利率|高于上)(?:{_COMPOUND}|[{_SURNAMES}])[\u3400-\u9fff]{{1,2}}"
+_NICKNAME = r"(?:[小老阿大][\u3400-\u9fffA-Za-z]|[\u3400-\u9fff][哥姐])"
 _RESIDUAL_NAME = re.compile(
     rf"{_ORG_SUFFIX}|厂|店|合作社|供应商|供货商|供货方|{_PERSON_ROLE}"
     rf"|客户(?!$|[,。;!?、]|的|数|订单|复购)"
     rf"|经理|老板|师傅|先生|女士|[{_SURNAMES}]总|(?!汇|占)[\u3400-\u9fff]总(?!计|量|额|数)"
-    rf"|(?<![\u3400-\u9fff])(?!毛利率|高于上)[{_SURNAMES}][\u3400-\u9fff]{{1,2}}"
-    rf"|(?!毛利率|高于上)(?:[{_SURNAMES}]|欧阳)[\u3400-\u9fff]{{1,2}}的"
-    rf"|[小老][{_SURNAMES}]的"
+    rf"|(?<![\u3400-\u9fff]){_PERSON}"
+    rf"|(?:{_PERSON}|{_NICKNAME})(?=说|那边|讲|反馈|要|问|的|处理|确认)"
 )
+_LATIN_SUBJECT = re.compile(r"(?<![A-Za-z])([A-Za-z]{2,})(?=说|那边|讲|反馈|要|问|处理|确认)")
 _SHORT_POSSESSOR = re.compile(
     r"(?:^|[^\u3400-\u9fff]|联系|核对|跟进|来自|关于|通知|给|查看|查询|确认)"
     r"([\u3400-\u9fff]{2,3})(?=的)"
@@ -47,9 +50,13 @@ _ABBREVIATIONS = frozenset("KPI SKU OEE BOM CCP HACCP ERP MES WMS SOP QA QC FIFO
 # Match mixed scripts together so a known acronym cannot hide a longer name.
 # Twelve characters already exceed every allowed object. Bound lookahead work.
 _OBJECT = re.compile(
-    r"(?:联系|找|给|让|通知|交给|由|跟进|跟|和|与|打给|问问|催|告诉|叫|是(?!什么))"
+    r"(联系|找|让|通知|交给|跟进|打给|问问|催|告诉|叫|抄送|发给|转给|抄给|汇报给|对接|给了|"
+    r"同(?!时|比|期|步|一)|约(?!定|占)|和|与|由|是|给|跟)"
     r"(?=(?:了|一下|下)?[:、]*([A-Za-z\u3400-\u9fff]{2,12}))"
 )
+# Short connectives also introduce ordinary clauses. Retain known bare
+# brands and embedded names (e.g. 给设备周杰) when relaxing those prefixes.
+_NAME_OBJECT = re.compile(rf"{_PERSON}|{_NICKNAME}|[A-Za-z]{{2,}}|京东|阿里巴巴|宏发|华为|美团|好利来")
 _COMMON_OBJECT = re.compile(
     r"(?:(?:最早|最晚)?(?:到期|逾期)的)?"
     r"(?:订单|库存|停机记录|计划值|实际值|饮料|物料|产量|销量|销售额|毛利率|合格率|"
@@ -69,8 +76,15 @@ def _has_residual_name(text):
     compact = _PLACEHOLDER.sub("", _compact(normalized))
     if _RESIDUAL_NAME.search(compact):
         return True
-    for match in _OBJECT.finditer(compact):
-        if match[1] not in _ABBREVIATIONS and not _COMMON_OBJECT.fullmatch(match[1]):
+    if any(m[1] not in _ABBREVIATIONS for m in _LATIN_SUBJECT.finditer(compact)):
+        return True
+    for prefix, obj in _OBJECT.findall(compact):
+        if obj in _ABBREVIATIONS or _COMMON_OBJECT.fullmatch(obj):
+            continue
+        if prefix not in {"和", "与", "由", "是", "给", "跟"}:
+            return True
+        common = _COMMON_OBJECT.match(obj)
+        if _NAME_OBJECT.match(obj, common.end() if common else 0):
             return True
     if any(not _COMMON_MODIFIERS.fullmatch(m[1]) for m in _SHORT_POSSESSOR.finditer(compact)):
         return True
