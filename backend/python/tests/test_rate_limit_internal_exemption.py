@@ -1,16 +1,11 @@
-"""B696: the rate-limit exemption for internal Java→Python calls must require the
-real INTERNAL_API_SECRET, not just the presence of an X-Internal-Secret header.
-
-The public gateway forwards X-Internal-Secret unchanged, so a header-presence
-check handed any outside client the exempt key. (The limiter itself is not
-mounted yet; see common/rate_limit_key.py. These tests pin the key function.)
-"""
+"""B696: verify the key and enforce the internal-call exemption in main.app."""
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from common.rate_limit_key import INTERNAL_EXEMPT_KEY, rate_limit_key
@@ -81,3 +76,20 @@ def test_main_limiter_uses_the_checked_key() -> None:
         if kw.arg == "key_func" and isinstance(kw.value, ast.Name)
     ]
     assert limiter_keys == ["_rate_limit_key"]
+
+
+@pytest.mark.parametrize("secret", [None, "wrong-secret", REAL_SECRET], ids=["missing", "wrong", "matching"])
+def test_main_app_enforces_default_limit(secret: str | None) -> None:
+    from main import app
+
+    headers = {} if secret is None else {"X-Internal-Secret": secret}
+    client = TestClient(app)
+    app.state.limiter.reset()
+    try:
+        # GET / is a real, public route with no database or external service calls.
+        # Use the same client and route for each of the 60 allowed requests and the 61st.
+        statuses = [client.get("/", headers=headers).status_code for _ in range(61)]
+        assert statuses == [200] * 60 + [200 if secret == REAL_SECRET else 429]
+    finally:
+        client.close()
+        app.state.limiter.reset()

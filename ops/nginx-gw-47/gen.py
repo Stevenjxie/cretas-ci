@@ -8,13 +8,67 @@ import sys
 from pathlib import Path
 
 G = Path(__file__).parent
-phase = sys.argv[1]
-assert phase in ("http", "https")
-OUT = G / "out"
-OUT.mkdir(exist_ok=True)
 ACME_ROOT = "/www/wwwroot/acme"
 CERT = "/etc/letsencrypt/live/cretas-gw/fullchain.pem"
 KEY = "/etc/letsencrypt/live/cretas-gw/privkey.pem"
+PYTHON_TARGET = re.compile(r"https?://(?:cretas_python|[^/\s;]+:8083)(?:/|$)")
+STRIP_HEADER = 'proxy_set_header X-Internal-Secret "";'
+NGINX_TOKEN = re.compile(r'''#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|(?:\\.|\$\{[^}]+\}|[^\s{};#'"\\])+''')
+
+
+def strip_python_header(conf):
+    def add_header(match):
+        if not PYTHON_TARGET.match(match["target"]):
+            return match[0]
+        return f'{match[0]}\n{match["indent"]}{STRIP_HEADER}'
+
+    return re.sub(r"^(?P<indent>[ \t]*)proxy_pass[ \t]+(?P<target>[^;\s]+);$", add_header, conf, flags=re.M)
+
+
+def check_python_headers(files):
+    locations = stripped = 0
+    errors = []
+    for name, conf in files.items():
+        blocks = []
+        words = []
+        for token in NGINX_TOKEN.findall(conf):
+            if token.startswith("#"):
+                continue
+            if token == "{":
+                blocks.append((words, []))
+            elif token == "}":
+                block, directives = blocks.pop()
+                if any(d[0] == "proxy_pass" and PYTHON_TARGET.match(d[1].strip("\"'")) for d in directives):
+                    locations += 1
+                    headers = [d[2:] for d in directives if d[:1] == ["proxy_set_header"]
+                               and d[1].strip("\"'").lower() == "x-internal-secret"]
+                    if block[:1] == ["location"] and len(headers) == 1 and headers[0] in (['""'], ["''"]):
+                        stripped += 1
+                    else:
+                        errors.append(f'{name}: {" ".join(block)} requires one empty X-Internal-Secret header')
+            elif token == ";":
+                if blocks and words:
+                    blocks[-1][1].append(words)
+            else:
+                words.append(token)
+                continue
+            words = []
+
+    result = f"Python proxy locations: {locations}, with strip: {stripped}"
+    if not locations or locations != stripped:
+        raise SystemExit("\n".join([result, *errors]))
+    print(result)
+
+
+if sys.argv[1:2] == ["--check"]:
+    directory = Path(sys.argv[2]) if len(sys.argv) > 2 else G
+    configs = sorted([*directory.glob("gw-*.conf"), *directory.glob("snippets/*.conf")])
+    check_python_headers({path.relative_to(directory): path.read_text(encoding="utf-8") for path in configs})
+    sys.exit()
+
+phase = sys.argv[1]
+assert phase in ("http", "https")
+OUT = G / "out"
 
 
 def read(name):
@@ -54,7 +108,11 @@ TLS = f"""    ssl_certificate {CERT};
 """
 ACME = f"    location ^~ /.well-known/acme-challenge/ {{ root {ACME_ROOT}; default_type text/plain; }}\n"
 PATH_ONLY_ACCESS = "    access_log /var/log/nginx/access.log cretas_path_only;\n"
-PUBLIC_INTERNAL_API_GUARD = "    location ^~ /api/internal/ { return 404; }\n"
+PUBLIC_INTERNAL_API_GUARD = (
+    "    # 内部接口只给本机服务间调用 (Python -> 127.0.0.1 直连 Java), 公网一律 404。\n"
+    "    # ^prefix 优先于下面的正则 location 与 location /, 不依赖 X-Internal-Key 这一道闸。\n"
+    "    location ^~ /api/internal/ { return 404; }\n\n"
+)
 
 
 def vhost(names, body, *, http_log="", app_log=""):
@@ -76,20 +134,25 @@ assert "root /www/wwwroot/web-admin;" in admin_body
 www_body = admin_body.replace("root /www/wwwroot/web-admin;", "root /www/wwwroot/showcase/cretaceousfuture;")
 www_body = www_body.replace("location / { try_files $uri $uri/ /index.html; }", "location / { try_files $uri $uri/ =404; }")
 assert "try_files $uri $uri/ =404;" in www_body
+public_admin_body = admin_body.replace("    location / {", PUBLIC_INTERNAL_API_GUARD + "    location / {", 1)
+public_www_body = www_body.replace("    location / {", PUBLIC_INTERNAL_API_GUARD + "    location / {", 1)
 
 api_body = server_443_body(read("api.cretaceousfuture.com.conf")).replace(
     "access_log /www/wwwlogs/api.cretaceousfuture.com.log;",
     "access_log /www/wwwlogs/api.cretaceousfuture.com.log cretas_path_only;",
 )
+api_fallback = "    # Proxy all requests to Java backend on 47"
+assert api_fallback in api_body
+api_body = api_body.replace(api_fallback, PUBLIC_INTERNAL_API_GUARD + api_fallback, 1)
 ota_body = server_443_body(read("ota.cretaceousfuture.com.conf"))
 gone_body = "    location / { return 410; }\n"
 
 files = {
-    "gw-10-admin.conf": vhost(["admin.cretaceousfuture.com"], PUBLIC_INTERNAL_API_GUARD + admin_body,
+    "gw-10-admin.conf": vhost(["admin.cretaceousfuture.com"], public_admin_body,
                             http_log=PATH_ONLY_ACCESS, app_log=PATH_ONLY_ACCESS),
-    "gw-11-www.conf": vhost(["www.cretaceousfuture.com", "cretaceousfuture.com"], PUBLIC_INTERNAL_API_GUARD + www_body,
+    "gw-11-www.conf": vhost(["www.cretaceousfuture.com", "cretaceousfuture.com"], public_www_body,
                           http_log=PATH_ONLY_ACCESS, app_log=PATH_ONLY_ACCESS),
-    "gw-12-api.conf": vhost(["api.cretaceousfuture.com"], PUBLIC_INTERNAL_API_GUARD + api_body,
+    "gw-12-api.conf": vhost(["api.cretaceousfuture.com"], api_body,
                           http_log=PATH_ONLY_ACCESS),
     "gw-13-ota.conf": vhost(["ota.cretaceousfuture.com"], ota_body),
     "gw-14-centerapi.conf": vhost(["centerapi.cretaceousfuture.com"], gone_body),
@@ -127,10 +190,14 @@ files["gw-20-local-8086-8097.conf"] = (
 files["gw-01-ambiguous-map.conf"] = read("_cretas_ambiguous_path_map.conf")
 files["gw-02-word-gate-map.conf"] = read("_cretas_word_gate_map.conf")
 files["gw-03-access-log.conf"] = read("gw-03-access-log.conf")
-for name, text in files.items():
-    (OUT / name).write_text(text, encoding="utf-8", newline="\n")
-snip = OUT / "snippets"
-snip.mkdir(exist_ok=True)
-(snip / "smart-bi-routing.conf").write_text(local(read("smart-bi-routing.conf")), encoding="utf-8", newline="\n")
-(snip / "block-ambiguous-path.conf").write_text(read("block-ambiguous-path.conf"), encoding="utf-8", newline="\n")
+# The 47 gateway added LSMDEMO after migrating from the archived 139 input.
+files["snippets/smart-bi-routing.conf"] = local(read("smart-bi-routing.conf")).replace(
+    "|FOOD_0000_001|TEST_0000_001)", "|FOOD_0000_001|LSMDEMO|TEST_0000_001)",
+)
+files["snippets/block-ambiguous-path.conf"] = read("block-ambiguous-path.conf")
+files = {name: strip_python_header(conf) for name, conf in files.items()}
+check_python_headers(files)
+(OUT / "snippets").mkdir(parents=True, exist_ok=True)
+for name, conf in files.items():
+    (OUT / name).write_text(conf, encoding="utf-8", newline="\n")
 print("generated", phase, sorted(files))

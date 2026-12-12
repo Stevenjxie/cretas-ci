@@ -900,6 +900,7 @@ Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
 # Rate limiting — exempt internal Java→Python calls only when X-Internal-Secret
 # matches INTERNAL_API_SECRET (B696: header presence alone no longer exempts).
+from common.rate_limit_key import InternalAwareRateLimitMiddleware  # noqa: E402
 from common.rate_limit_key import rate_limit_key as _rate_limit_key  # noqa: E402
 
 limiter = Limiter(
@@ -909,6 +910,7 @@ limiter = Limiter(
 )
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(InternalAwareRateLimitMiddleware)
 
 from smartbi.services.ai_levels import AILevelMiddleware  # noqa: E402
 
