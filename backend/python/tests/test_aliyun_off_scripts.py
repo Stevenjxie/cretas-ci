@@ -98,6 +98,8 @@ def test_cli_refuses_before_io(job, tmp_path):
     env = {key: value for key, value in os.environ.items() if key.upper() in {"SYSTEMROOT", "PATH", "WINDIR"}}
     env["PYTHONUTF8"] = "1"
     env["USERPROFILE"] = env["HOME"] = str(tmp_path)
+    if job in CRON_JOBS:
+        env["LLM_ALIYUN_DECISION_ENABLED"] = "0"
     if job in SHELL_JOBS:
         # Only shell builtins available, even if the entry guard is removed.
         command = [shutil.which("bash") or "bash", job]
