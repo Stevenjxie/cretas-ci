@@ -726,8 +726,8 @@ class DecisionMatcher:
         from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
                                        decision_choice_available)
 
-        from common.llm_router import aliyun_enabled
-        if not aliyun_enabled() or decision_choice_available() or not aliyun_decision_enabled():
+        from common.llm_router import decision_cloud_enabled
+        if not decision_cloud_enabled() or decision_choice_available() or not aliyun_decision_enabled():
             return None
         # 选项说明 = 我们自己的目的清单 PURPOSE_OPTIONS (按「；」分条), 不是对用户原话的规则
         described = dict(item.split("=", 1) for item in PURPOSE_OPTIONS.rstrip("。").split("；"))
@@ -865,8 +865,8 @@ class DecisionMatcher:
         opts, n_special = setup
         n = len(opts)
 
-        from common.llm_router import aliyun_enabled, local_choice
-        if not aliyun_enabled():
+        from common.llm_router import decision_cloud_enabled, local_choice
+        if not decision_cloud_enabled():
             from common.llm_redactor import utterance_egress
             from common.llm_metrics import llm_caller_context
             from ai.matcher.fallback_combo import _state_text
@@ -931,9 +931,9 @@ class DecisionMatcher:
         from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
                                        call_decision_choice, decision_choice_available)
 
-        from common.llm_router import aliyun_enabled
-        native = aliyun_enabled() and decision_choice_available()
-        use_choice = not aliyun_enabled() or aliyun_decision_enabled()
+        from common.llm_router import decision_cloud_enabled
+        native = decision_choice_available()
+        use_choice = not decision_cloud_enabled() or aliyun_decision_enabled()
         if len(rows) < 2 or not (native or use_choice):
             return None
         state, choices, sets = build_read_set_prompt(query, role, rows, history)

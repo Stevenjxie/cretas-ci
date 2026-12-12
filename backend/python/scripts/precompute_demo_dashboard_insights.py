@@ -455,10 +455,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    args = _build_parser().parse_args()
+    from llm_job import add_local_option, require_routed_job
+    parser = _build_parser()
+    add_local_option(parser)
+    args = parser.parse_args()
     if not args.dry_run:
-        from aliyun_switch import require_aliyun_script
-        require_aliyun_script()
+        require_routed_job(args.allow_local)
     factory_ids = [f.strip() for f in args.factories.split(",") if f.strip()]
     asyncio.run(
         run_precompute(

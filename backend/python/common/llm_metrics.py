@@ -397,7 +397,7 @@ async def metrics_response_hook(response: httpx.Response) -> None:
                 call_site=_llm_caller.get(),
                 provider=provider,
                 model=model if isinstance(model, str) else str(model),
-                slot=None,
+                slot="decision" if request.extensions.get("cretas_decision") else None,
                 factory_id=_llm_factory.get(),
                 sanitized=bool(getattr(meta, "sanitized", False)),
                 redacted_count=int(getattr(meta, "redacted_count", 0) or 0),

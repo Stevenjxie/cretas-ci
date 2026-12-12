@@ -86,6 +86,11 @@ def _parse_slot(slot_str: str) -> SLOT:
 
 def _request_slot(req: LLMRequest) -> SLOT:
     slot = _parse_slot(req.slot)
+    if slot is SLOT.DECISION:
+        # Generic chat/tool clients cannot grant themselves the matcher exemption.
+        from aliyun_switch import aliyun_enabled, decision_cloud_enabled
+        if not aliyun_enabled() and decision_cloud_enabled():
+            raise HTTPException(status_code=400, detail="决策模型仅供意图识别使用")
     if slot is SLOT.CHAT:
         if req.caller == "llm.parameter_extraction":
             return SLOT.EXTRACTION
@@ -194,7 +199,7 @@ def _missing_visual_factory() -> JSONResponse:
 def _provider_disabled(exc: AliyunDisabledError) -> JSONResponse:
     return JSONResponse(
         status_code=503,
-        content=error_response(str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
+        content=error_response(exc.user_message, ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
     )
 
 
@@ -251,6 +256,8 @@ async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]
             with llm_caller_context(_caller), nullcontext() if visual else utterance_egress():
                 async for event in call_chain_stream(slot, payload, include_completion=True):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        except AliyunDisabledError as exc:
+            yield f"data: {json.dumps({'type': 'error', 'message': exc.user_message}, ensure_ascii=False)}\n\n"
         except RuntimeError as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"

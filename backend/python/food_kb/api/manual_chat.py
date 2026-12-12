@@ -2148,6 +2148,8 @@ async def _manual_chat_stream_gen(request: ManualChatRequest):
             "related_questions": [],
             "processingTimeMs": int((time.time() - t0) * 1000),
         })
+    except AliyunDisabledError as exc:
+        yield _sse("error", exc.user_message)
     except Exception as e:
         logger.exception(f"manual-chat stream failed: {e}")
         yield _sse("error", "回答生成失败，请稍后重试")

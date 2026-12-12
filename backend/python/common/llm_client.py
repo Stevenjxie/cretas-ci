@@ -71,18 +71,42 @@ _egress_platform_caller: _contextvars.ContextVar[bool] = _contextvars.ContextVar
     "llm_egress_platform_caller", default=False)
 
 
+# A decision grant lasts for one routed send and one exact URL. In particular
+# redirects and direct callers never inherit a host-wide exemption.
+_decision_target: ContextVar[Optional[httpx.URL]] = ContextVar("decision_target", default=None)
+
+
+@contextmanager
+def routed_send(account: str, url: str, *, decision: bool):
+    target = httpx.URL(url) if decision and account.startswith("aliyun") else None
+    token = _decision_target.set(target)
+    try:
+        yield
+    finally:
+        _decision_target.reset(token)
+
+
 def _check_destination(url: Any) -> None:
     """Cover direct URLs (including workspace endpoints) independently of account labels."""
     host = httpx.URL(url).host.lower().rstrip(".")
     if (host == "aliyuncs.com" or host.endswith((".aliyuncs.com", ".aliyun.com"))
             or "dashscope" in host or "bailian" in host):
         from common.llm_router import require_aliyun
-        require_aliyun()
+        if _decision_target.get() == httpx.URL(url):
+            from aliyun_switch import decision_cloud_enabled
+            if decision_cloud_enabled():
+                return
+            from common.llm_router import AliyunDisabledError
+            raise AliyunDisabledError("云端决策模型已停用")
+        require_aliyun("此功能暂不可用，已停用云端模型，本地没有可用的替代模型")
 
 
 async def _check_request(request: httpx.Request) -> None:
     # httpx also invokes this on redirects and delegated request()/send() calls.
     _check_destination(request.url)
+    # Internal httpx metadata only. Never trust a caller-supplied label to
+    # distinguish generation from decisions in the post-release audit.
+    request.extensions["cretas_decision"] = _decision_target.get() == request.url
 
 
 class _RedactingLLMClient:

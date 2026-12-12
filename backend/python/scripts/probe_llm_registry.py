@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aliyun_switch import require_aliyun_script  # noqa: E402
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:] != ["--local-only"]:
     require_aliyun_script()
 
 import httpx  # noqa: E402
@@ -166,6 +166,22 @@ async def _run(pairs) -> Dict[Tuple[str, str], Tuple[str, str]]:
     return results
 
 
+async def probe_local() -> int:
+    """Probe the registered Canadian 8B once. Never spill to another provider."""
+    account, model = r._LOCAL_PAIR
+    base, _ = r._provider_config(account)
+    if account != "local_canada" or httpx.URL(base).host not in {"localhost", "127.0.0.1", "::1"}:
+        print("[probe] instrument=invalid-local-tunnel")
+        return 2
+    async with httpx.AsyncClient(trust_env=False) as client:
+        label, detail = await _probe(client, account, model, r.SLOT.CHAT)
+    measured = label != "skipped" and detail.isdigit()
+    print(f"[probe] {r._today()} 共探 {int(measured)} 个 (账号,模型) {account}/{model} {label} {detail}")
+    if not measured:
+        return 2
+    return 0 if label == "ok" else 1
+
+
 def main(account: Optional[str] = None) -> int:
     require_aliyun_script()
     pairs = [pair for pair in r._SAFE_MODELS if account is None or pair[0] == account]
@@ -239,6 +255,9 @@ def main(account: Optional[str] = None) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--account", choices=("aliyun_a_vl", "aliyun_c_vl"))
-    raise SystemExit(main(parser.parse_args().account))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--account", choices=("aliyun_a_vl", "aliyun_c_vl"))
+    mode.add_argument("--local-only", action="store_true", help="Only probe Canada's 8B on the local tunnel")
+    args = parser.parse_args()
+    raise SystemExit(asyncio.run(probe_local()) if args.local_only else main(args.account))

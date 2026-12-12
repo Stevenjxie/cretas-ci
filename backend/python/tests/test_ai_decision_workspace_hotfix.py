@@ -423,6 +423,40 @@ def _via_http_route(query, monkeypatch):
     return None if best is None else best["intentCode"]
 
 
+def test_defaults_intent_testclient_keeps_workspace_and_action(prod_1357, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    for key in ("LLM_ALIYUN_ENABLED", "LLM_ALIYUN_DECISION_ENABLED"):
+        monkeypatch.delenv(key, raising=False)
+    inner = prod_1357(Measured47())
+    rows = [dict(r, business_type="FACTORY", factory_id="F006") for r in ROWS]
+    orch = Orchestrator(semantic_matcher=FakeRetriever(), classifier_matcher=FakeRetriever(),
+                        llm_matcher=LegacyMustNotRun(), decision_matcher=DecisionMatcher(),
+                        candidate_retriever=FakeRetriever(), config=CFG)
+    monkeypatch.setattr(api, "get_current_snapshot", lambda: SimpleNamespace(rows=rows))
+    monkeypatch.setattr(api, "_get_orchestrator", lambda request: orch)
+    app = FastAPI()
+    app.include_router(api.router)
+
+    @app.middleware("http")
+    async def identity(request, call_next):
+        request.state.auth_method = "internal"
+        request.state.factory_id = "F006"
+        return await call_next(request)
+
+    with TestClient(app) as client:
+        response = client.post("/api/ai/intent/match", json=dict(
+            query="查库存", factoryId="F006", businessType="FACTORY", userId="u", role="operator"))
+    assert response.json()["data"]["bestMatch"]["intentCode"] == "INVENTORY_QUERY"
+    sends = _workspace_sends(inner)
+    assert ("aliyun_b_vl", B_URL, "intent") in sends
+    assert ("aliyun_b_vl", B_URL, "purpose") in sends
+    assert any(a == "aliyun_a_vl" and m == "qwen4-35b-a3b" and body.get("logprobs")
+               for a, m, url, body in inner.sent)
+    assert all(a in KEYS and m != "qwen3:8b" for a, m, url, body in inner.sent)
+
+
 ENTRIES = {"orchestrator_match": _via_orchestrator, "http_route_used_by_stream": _via_http_route}
 
 

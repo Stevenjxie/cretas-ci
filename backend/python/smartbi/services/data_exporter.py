@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 import openpyxl
 import pandas as pd
 
+from common.llm_router import AliyunDisabledError
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, result_key
 from services.structure_detector import MergedCellInfo, StructureDetectionResult, StructureDetector
 from services.context_extractor import ContextExtractor, ContextInfo
@@ -533,6 +534,8 @@ class DataExporter:
                 f"Parsed {result.row_count} rows, {result.column_count} columns from sheet '{ws.title}'"
             )
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Excel parsing failed: {e}", exc_info=True)
             result.processing_notes.append(f"Error: {str(e)}")
