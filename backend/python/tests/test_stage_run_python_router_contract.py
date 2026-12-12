@@ -164,6 +164,14 @@ class StageModelGuardTest(unittest.TestCase):
         self.assertEqual(recorded, set(self.stage_pairs()))
         self.assertIn(live, recorded)
 
+    def test_stage_includes_account_b_like_production(self):
+        # Production's chains route to B first; a stage without B has no generative model for Ask
+        # (ACC-ASK9 r5 on 12-12 measured 18/18 calls on C decision only). Steve approved B on stage 12-12.
+        self.assertIn("aliyun_b_vl", SETTINGS["accounts"])
+        self.assertIn("LLM_ALIYUN_B_API_KEY", SETTINGS["environment"])
+        b_pairs = [pair for pair in self.stage_pairs() if pair[0] == "aliyun_b_vl"]
+        self.assertTrue(b_pairs, "router accepts no account-B pair on stage today")
+
     def test_launcher_only_passes_choice_settings_with_explicit_opt_in(self):
         up = (HERE / "up.ps1").read_text(encoding="utf-8")
         self.assertIn("(Get-StageSetting CRETAS_STAGE_ALLOW_CHOICE_MODEL) -eq '1'", up)
