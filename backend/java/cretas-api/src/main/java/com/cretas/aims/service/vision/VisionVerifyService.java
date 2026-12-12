@@ -77,6 +77,8 @@ public class VisionVerifyService {
         String rawText;
         try {
             rawText = pythonLLMClient.visionChat(factoryId, imageBytes, contentType, template.prompt());
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             // 上游不可用是 502, ⛔ 不是「识别不出来」—— 两者的下一步动作完全不同
             // (一个是重试/找运维, 一个是重拍)。

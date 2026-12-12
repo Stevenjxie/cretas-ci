@@ -1,6 +1,7 @@
 package com.cretas.aims.client;
 
 import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.ai.client.AliyunModelAccess;
 import com.cretas.aims.entity.enums.LabelQcLabel;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -170,6 +171,10 @@ public class LabelQcAnalysisClient {
                         request,
                         String.class);
             } catch (RestClientException ex) {
+                if (ex instanceof HttpStatusCodeException status && AliyunModelAccess.visionDisabledResponse(
+                        status.getStatusCode().value(), status.getResponseBodyAsString(), objectMapper)) {
+                    throw new LabelQcClientException(AliyunModelAccess.VISION_DISABLED);
+                }
                 if (attempt == 2 || !isRetryableAnalysisFailure(ex)) {
                     throw ex;
                 }

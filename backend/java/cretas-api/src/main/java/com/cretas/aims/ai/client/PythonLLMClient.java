@@ -4,6 +4,7 @@ import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.client.PythonAnalysisIdentity;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.ai.dto.ChatMessage;
@@ -155,6 +156,8 @@ public class PythonLLMClient implements RoutedLlmClient {
         String slot = Boolean.TRUE.equals(request.getEnableThinking()) ? "reasoning" : llmReq.slot;
         try {
             return post("/api/llm/chat", llmReq, ChatCompletionResponse.class, slot, identity, visionFactory);
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             if (media) {
                 log.error("PythonLLMClient media chat failed: {}", e.getClass().getSimpleName());
@@ -221,7 +224,10 @@ public class PythonLLMClient implements RoutedLlmClient {
         try (Response response = transport.newCall(httpRequest.build()).execute()) {
             if (!response.isSuccessful()) {
                 String errorBody = response.body() != null ? response.body().string() : "";
-                log.error("PythonLLMClient stream error: {} - {}", response.code(), errorBody);
+                if (visionFactory != null) {
+                    checkVisionPolicy(response.code(), errorBody);
+                }
+                log.error("PythonLLMClient stream error: {}", response.code());
                 throw new RuntimeException("Python LLM stream 调用失败: " + response.code());
             }
 
@@ -274,8 +280,8 @@ public class PythonLLMClient implements RoutedLlmClient {
                             log.error("PythonLLMClient stream received error event: {}", errorMsg);
                             throw new RuntimeException("Python LLM stream error: " + errorMsg);
                         }
-                    } catch (Exception e) {
-                        log.trace("PythonLLMClient stream: skip non-JSON line: {}", data);
+                    } catch (JsonProcessingException e) {
+                        log.trace("PythonLLMClient stream: skip non-JSON line");
                     }
                 }
             }
@@ -358,6 +364,8 @@ public class PythonLLMClient implements RoutedLlmClient {
 
         try {
             return post("/api/llm/tool-call", llmReq, ChatCompletionResponse.class, "tool-call", null, visionFactory);
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             if (visionFactory != null) {
                 log.error("PythonLLMClient media tool-call failed: {}", e.getClass().getSimpleName());
@@ -758,6 +766,12 @@ public class PythonLLMClient implements RoutedLlmClient {
         request.header("X-Factory-Id", factoryId);
     }
 
+    private void checkVisionPolicy(int status, String body) {
+        if (AliyunModelAccess.visionDisabledResponse(status, body, objectMapper)) {
+            AliyunModelAccess.requireVision(false);
+        }
+    }
+
     private String visionChatWithSlot(byte[] imageBytes, String contentType, String prompt,
                                       String slot, String factoryId) {
         if (contentType == null || contentType.isBlank()) {
@@ -779,7 +793,8 @@ public class PythonLLMClient implements RoutedLlmClient {
         try (Response response = visionHttpClient.newCall(request.build()).execute()) {
             if (!response.isSuccessful()) {
                 String errorBody = response.body() != null ? response.body().string() : "";
-                log.error("PythonLLMClient visionChat error: {} - {}", response.code(), errorBody);
+                checkVisionPolicy(response.code(), errorBody);
+                log.error("PythonLLMClient visionChat error: {}", response.code());
                 throw new RuntimeException("Python LLM vision 调用失败: " + response.code());
             }
             String responseBody = response.body() != null ? response.body().string() : "{}";
@@ -868,6 +883,7 @@ public class PythonLLMClient implements RoutedLlmClient {
             }
 
             if (media) {
+                checkVisionPolicy(response.code(), responseBody);
                 log.error("PythonLLMClient media HTTP error: {} {}", response.code(), path);
                 throw new IOException("HTTP " + response.code());
             }

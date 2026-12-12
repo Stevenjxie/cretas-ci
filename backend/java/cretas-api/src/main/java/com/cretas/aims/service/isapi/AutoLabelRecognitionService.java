@@ -264,6 +264,7 @@ public class AutoLabelRecognitionService {
         }
 
         try {
+            visionClient.requireVisionFactory(config.getFactoryId());
             // 1. 抓帧
             log.debug("开始抓帧: deviceId={}, channelId={}", config.getDeviceId(), config.getChannelId());
             // 按配置所属工厂抓帧: 摄像头不是该厂的就不抓 (存量配置里可能有挂错厂的)
