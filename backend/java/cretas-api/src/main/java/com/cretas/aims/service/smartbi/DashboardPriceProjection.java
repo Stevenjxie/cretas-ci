@@ -3,6 +3,7 @@ package com.cretas.aims.service.smartbi;
 import com.cretas.aims.dto.smartbi.AIInsight;
 import com.cretas.aims.dto.smartbi.Alert;
 import com.cretas.aims.dto.smartbi.ChartConfig;
+import com.cretas.aims.dto.smartbi.CostStructureSummary;
 import com.cretas.aims.dto.smartbi.DashboardResponse;
 import com.cretas.aims.dto.smartbi.KPICard;
 import com.cretas.aims.dto.smartbi.MetricResult;
@@ -173,20 +174,27 @@ public final class DashboardPriceProjection {
 
     public static UnifiedDashboardResponse restrict(UnifiedDashboardResponse unified) {
         if (unified == null) return null;
-        return restrict(unified, restrict(unified.getProcurement()));
+        CostStructureSummary cost = unified.getCostStructure();
+        return restrict(unified, restrict(unified.getProcurement()),
+                cost == null ? null : cost.hideAmounts(hiddenNotice()));
     }
 
-    /** Procurement has its own permission decision before the other amounts are removed. */
+    /**
+     * Procurement and the cost structure have their own permission decisions (controller projectUnified /
+     * projectCostStructure) before the other amounts are removed; both are carried as already decided.
+     */
     public static UnifiedDashboardResponse restrictNonProcurement(UnifiedDashboardResponse unified) {
-        return restrict(unified, unified.getProcurement());
+        return restrict(unified, unified.getProcurement(), unified.getCostStructure());
     }
 
-    private static UnifiedDashboardResponse restrict(UnifiedDashboardResponse unified, DashboardResponse procurement) {
+    private static UnifiedDashboardResponse restrict(UnifiedDashboardResponse unified, DashboardResponse procurement,
+                                                     CostStructureSummary costStructure) {
         return UnifiedDashboardResponse.builder()
                 .period(unified.getPeriod()).startDate(unified.getStartDate()).endDate(unified.getEndDate())
                 .sales(restrict(unified.getSales())).finance(restrict(unified.getFinance()))
                 .inventory(restrict(unified.getInventory())).production(restrict(unified.getProduction()))
                 .quality(restrict(unified.getQuality())).procurement(procurement)
+                .costStructure(costStructure)
                 .departmentRanking(unified.getDepartmentRanking() == null ? null : List.of())
                 .regionRanking(unified.getRegionRanking() == null ? null : List.of())
                 .alerts(alerts(unified.getAlerts()))

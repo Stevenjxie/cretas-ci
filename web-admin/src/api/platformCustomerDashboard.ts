@@ -39,6 +39,25 @@ export interface CustomerDashboardSection {
   amountsHidden?: boolean | null;
 }
 
+/**
+ * 成本结构（B692）：只有材料总额 / 人工 / 制造费用 / 总成本四个数，材料不拆单项、不带单价。
+ * amountsHidden=true ⇒ 按权限不显示，四个数为 null；available=false ⇒ 数据不全，unavailableReason 说明原因。
+ */
+export interface CustomerDashboardCostStructure {
+  period?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  basis?: string | null;
+  materialCost?: number | null;
+  laborCost?: number | null;
+  overheadCost?: number | null;
+  totalCost?: number | null;
+  available?: boolean | null;
+  unavailableReason?: string | null;
+  amountsHidden?: boolean | null;
+  hiddenReason?: string | null;
+}
+
 export interface CustomerDashboardPayload {
   period?: string | null;
   startDate?: string | null;
@@ -50,6 +69,7 @@ export interface CustomerDashboardPayload {
   quality?: CustomerDashboardSection | null;
   departmentRanking?: CustomerDashboardRanking[] | null;
   regionRanking?: CustomerDashboardRanking[] | null;
+  costStructure?: CustomerDashboardCostStructure | null;
 }
 
 export function getCustomerDashboard(

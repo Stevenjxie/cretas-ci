@@ -150,6 +150,24 @@ describe('platform customer dashboard page', () => {
       '4,101.11', zhCN['smartbi.platformDashboard.notShown']]);
   });
 
+  it('renders the cost structure block of the same response, and nothing when the block is absent', async () => {
+    api.getCustomerDashboard.mockResolvedValueOnce({ success: true, data: { ...payload(), costStructure: {
+      materialCost: 5300.5, laborCost: 2000.7, overheadCost: 800.9, totalCost: 8102.1, available: true,
+    } } });
+    const wrapper = mountPage();
+    await flushPromises();
+    state(wrapper).selectedFactoryId = 'F006';
+    await flushPromises();
+    const cost = wrapper.find('[data-testid="section-costStructure"]');
+    expect(cost.attributes('data-state')).toBe('value');
+    expect(cost.find('[data-testid="cost-total"]').text()).toContain('8,102.1');
+
+    state(wrapper).period = 'year';
+    await flushPromises();
+    expect(wrapper.find('[data-testid="chart-department_trend"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="section-costStructure"]').exists()).toBe(false);
+  });
+
   it('reads again when the period or the factory changes, and drops the previous factory on failure', async () => {
     const wrapper = mountPage();
     await flushPromises();
