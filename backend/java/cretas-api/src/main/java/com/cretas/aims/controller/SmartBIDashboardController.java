@@ -758,21 +758,23 @@ public class SmartBIDashboardController {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 boolean financeFailed = false;
                 try {
-                    response.setFinance(com.cretas.aims.security.ArApAmountAccess.withDecision(ledgerAccess,
-                            () -> financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate)));
+                    var finance = com.cretas.aims.security.ArApAmountAccess.withDecision(ledgerAccess,
+                            () -> financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate));
+                    response.setFinance(finance);
+                    // B694 P2: no answer is not an answer — a null overview short-circuits the cost block too.
+                    financeFailed = finance == null;
                 }
-                catch (GoldReadException e) {
-                    // The dashboard surfaces this failure; the cost block reads nothing more (no legacy finance read).
-                    response.setCostStructure(costStructureSourceFailed(period, startDate, endDate));
-                    throw e;
-                }
+                // GoldReadException: the whole dashboard request fails (enrich rethrows it, the response object is
+                // discarded), so no cost block is set or read here — the old set-before-rethrow had no effect.
+                catch (GoldReadException e) { throw e; }
                 catch (Exception e) {
                     log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e));
                     financeFailed = true;
                 }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-                // Cost structure is read only after finance answered: a failed finance source short-circuits it
-                // to "unavailable" without touching the finance repository (R3).
+                // Cost structure is read only after finance answered: a failed or empty finance source short-circuits
+                // it to "unavailable" without reading the cost source (R3). The cost read itself is bounded by
+                // GoldFinanceClient.COST_STRUCTURE_TIMEOUT_MS (8 s), so running it after finance adds at most that.
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try {
                     response.setCostStructure(financeFailed

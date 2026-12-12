@@ -288,6 +288,46 @@ async def test_cost_structure_authority_failure_fails_closed(java, gold):
     assert data["costScope"]["status"] == "UNAVAILABLE" and data["costScope"]["reason"]
 
 
+def _service_req(role=None, headers=None):
+    """A verified Java service read: internal secret, no user identity (B694 dashboard cost block)."""
+    return SimpleNamespace(
+        state=SimpleNamespace(factory_id=FACTORY, user_id=None, role=role, auth_method="internal"),
+        headers=headers or {},
+    )
+
+
+async def test_cost_structure_service_read_gets_the_factory_rollup_without_asking_java(java, gold):
+    """B694: Java decided process secret and projects per reader; the service read is the unstripped rollup."""
+    from smartbi.api import factory_production_gold as g
+    fake = java(); gold()
+    data = (await g.cost_structure(_service_req(), None, None))["data"]
+    rollup = _rollup(PRODUCT_ROWS)
+    assert [r["totalCost"] for r in data["rows"]] == [float(r["total_cost"]) for r in rollup]
+    assert data["summary"]["totalCost"] == pytest.approx(1870.0)
+    assert data["summary"]["totalEquipmentCost"] == pytest.approx(
+        sum(float(r["total_equipment_cost"]) for r in rollup if r["total_equipment_cost"] is not None))
+    assert "costScope" not in data
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("req", [
+    # Internal call carrying a user id: the user is judged, not the service (non-price role operator → stripped).
+    lambda: SimpleNamespace(state=SimpleNamespace(factory_id=FACTORY, user_id="42", role="operator",
+                                                  auth_method="internal"), headers={"x-user-id": "42"}),
+    # Internal call forwarding a bearer: same.
+    lambda: _service_req(role="operator", headers={"authorization": "Bearer caller-token"}),
+    # A JWT caller without the price role.
+    lambda: SimpleNamespace(state=SimpleNamespace(factory_id=FACTORY, user_id=42, role="operator",
+                                                  auth_method="jwt"), headers={}),
+])
+async def test_cost_structure_user_callers_are_not_service_reads(java, gold, req):
+    from smartbi.api import factory_production_gold as g
+    java(granted={SECRET}); gold()
+    data = (await g.cost_structure(req(), None, None))["data"]
+    assert data["summary"]["totalCost"] is None
+    assert all(r["totalCost"] is None for r in data["rows"])
+
+
 # ─── /factory/yield-trend ───────────────────────────────────────────────
 
 

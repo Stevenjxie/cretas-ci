@@ -88,6 +88,11 @@ class PlatformCustomerDashboardGoldContractTest {
     private final RegionAnalysisService region = mock(RegionAnalysisService.class);
     private final JwtUtil jwt = new JwtUtil();
     private HttpServer goldServer;
+    private GoldFinanceClient gold;
+    /** B694 Gold cost-structure fixture: status + body served, and the headers of every request received. */
+    private volatile int goldCostStatus = 200;
+    private volatile String goldCostBody;
+    private final List<Map<String, String>> goldCostRequests = new CopyOnWriteArrayList<>();
     private volatile boolean pricedGoldChartsWithoutDashboardMarker;
     private SmartBIServiceImpl dashboard;
     private MockMvc mvc;
@@ -96,10 +101,11 @@ class PlatformCustomerDashboardGoldContractTest {
     void setUp() throws Exception {
         goldServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         goldServer.createContext("/api/smartbi/gold/", this::replyWithGoldFacts);
+        goldServer.createContext("/api/smartbi/factory/cost-structure", this::replyWithGoldCost);
         goldServer.start();
         var config = new PythonSmartBIConfig();
         config.setUrl("http://127.0.0.1:" + goldServer.getAddress().getPort());
-        var gold = new GoldFinanceClient(config);
+        gold = new GoldFinanceClient(config);
         ReflectionTestUtils.setField(gold, "internalSecret", TEST_SECRET);
 
         var builder = new GoldDashboardBuilder(gold);
@@ -400,21 +406,27 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     // ------------------------------------------------------------------ cost structure (B692, Steve 2026-12-12)
+    // B694: the block reads the Gold production-batch rollup (/api/smartbi/factory/cost-structure, served by the
+    // HTTP fixture below) — never the uploaded finance COST records (the legacy repository must stay untouched).
 
     /** Exactly what the block may carry: four totals, period, basis, availability. No line, no price. */
     private static final Set<String> COST_KEYS = Set.of("period", "startDate", "endDate", "basis",
             "materialCost", "laborCost", "overheadCost", "totalCost", "available");
-    /** Per-record material amounts and an older upload: none may reach any reader. */
-    private static final String[] COST_LINES = {"3100.13", "2200.37", "9999.71"};
+    /** Per-day amounts and the separate equipment / other totals: none may reach any reader. */
+    private static final String[] COST_LINES = {"3100.13", "2200.37", "300.10", "200.30", "500.40", "300.50"};
     private static final String[] COST_TOTALS = {"5300.50", "2000.70", "800.90", "8102.10"};
     /** A hidden block says only which period and that it is hidden: no availability, reason or basis. */
     private static final Set<String> HIDDEN_COST_KEYS = Set.of("period", "startDate", "endDate",
             "amountsHidden", "hiddenReason");
+    /** Two fully costed days: material 5300.50, labour 2000.70, equipment 500.40, other 300.50, total 8102.10. */
+    private static final String[][] COSTED_DAYS = {
+            {"2026-09-20", "3100.13", "1200.20", "300.10", "200.20", "4800.63"},
+            {"2026-10-08", "2200.37", "800.50", "200.30", "100.30", "3301.47"}};
+    private com.cretas.aims.service.processsecret.ProcessSecretAccessService processSecret;
 
     @Test
-    void platformSeesTheFourCostTotalsAndNoMaterialBreakdown() throws Exception {
-        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"),
-                costRow(6L, "9999.71", "1.00", "1.00"));
+    void platformSeesTheFourCostTotalsAndOverheadIsEquipmentPlusOther() throws Exception {
+        var legacy = stubCostSource(COSTED_DAYS);
         JsonNode data = readDashboardData(YEAR, platformToken());
         JsonNode cost = data.path("costStructure");
         assertAll(
@@ -424,15 +436,17 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertNumber(cost.path("totalCost"), "8102.10"),
                 () -> assertThat(cost.path("available").asBoolean()).isTrue(),
                 () -> assertThat(cost.path("period").asText()).isEqualTo("year"),
-                () -> assertThat(cost.path("basis").asText()).contains("材料成本只给总额"),
+                () -> assertThat(cost.path("basis").asText()).contains("已完工生产批次", "设备成本与其他成本之和"),
                 () -> assertThat(fieldNames(cost)).as("cost structure keys").isEqualTo(COST_KEYS),
                 () -> assertNoPriceKey(cost),
                 () -> assertThat(data.toString()).doesNotContain(COST_LINES));
+        org.mockito.Mockito.verifyNoInteractions(legacy);
+        assertServiceRead();
     }
 
     @Test
     void factoryReaderWithPriceGrantSeesTheCostTotals() throws Exception {
-        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        var legacy = stubCostSource(COSTED_DAYS);
         JsonNode cost = readDashboardData(YEAR, factoryToken("factory_super_admin", true)).path("costStructure");
         assertAll(
                 () -> assertNumber(cost.path("materialCost"), "5300.50"),
@@ -441,11 +455,14 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertNumber(cost.path("totalCost"), "8102.10"),
                 () -> assertThat(cost.has("amountsHidden")).isFalse(),
                 () -> assertNoPriceKey(cost));
+        org.mockito.Mockito.verifyNoInteractions(legacy);
+        // The factory reader's role / identity is not forwarded either: Java alone projects the block.
+        assertServiceRead();
     }
 
     @Test
     void factoryReaderWithoutPriceGrantGetsNullCostAmountsAndTheHiddenFlag() throws Exception {
-        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        stubCostSource(COSTED_DAYS);
         JsonNode data = readDashboardData(YEAR, factoryToken("dispatcher", false));
         JsonNode cost = data.path("costStructure");
         assertAll(
@@ -461,7 +478,7 @@ class PlatformCustomerDashboardGoldContractTest {
 
     @Test
     void factoryReaderWithPriceButWithoutFinanceReadGetsTheHiddenFlagNotAnUnknownError() throws Exception {
-        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        stubCostSource(COSTED_DAYS);
         JsonNode data = readDashboardData(YEAR, factoryToken("sales_manager", true, false));
         JsonNode cost = data.path("costStructure");
         assertAll(
@@ -473,7 +490,7 @@ class PlatformCustomerDashboardGoldContractTest {
 
     @Test
     void factoryReaderWithoutPriceGrantAndNoCostDataStillOnlyGetsTheHiddenFlag() throws Exception {
-        stubCostRecords();
+        stubCostSource();
         JsonNode cost = readDashboardData(YEAR, factoryToken("dispatcher", false)).path("costStructure");
         assertAll(
                 () -> assertThat(cost.path("amountsHidden").asBoolean()).isTrue(),
@@ -482,44 +499,102 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     @Test
-    void missingCostRecordsAreUnavailableWithAReasonNotZero() throws Exception {
-        stubCostRecords();
+    void noProductionRowsAndAllNullCostColumnsAreUnavailableWithAReasonNotZero() throws Exception {
+        var legacy = stubCostSource();
         JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
         assertAll(
                 () -> assertThat(cost.path("available").asBoolean()).isFalse(),
-                () -> assertThat(cost.path("unavailableReason").asText()).isEqualTo("所选期间没有上传的成本记录，成本结构无法计算"),
+                () -> assertThat(cost.path("unavailableReason").asText()).isEqualTo("所选期间没有生产成本记录，成本结构无法计算"),
                 () -> assertMaskedAmount(cost.path("materialCost"), "materialCost"),
                 () -> assertMaskedAmount(cost.path("totalCost"), "totalCost"));
+        // Batches exist but no cost column was ever filled (FOOD_0000_001 shape): unavailable, not 0.
+        stubCostSource(new String[]{"2026-10-01", null, null, null, null, null},
+                new String[]{"2026-10-02", null, null, null, null, null});
+        JsonNode uncosted = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(uncosted.path("available").asBoolean()).isFalse(),
+                () -> assertThat(uncosted.path("unavailableReason").asText()).isEqualTo("所选期间没有生产成本记录，成本结构无法计算"),
+                () -> assertMaskedAmount(uncosted.path("totalCost"), "totalCost"));
+        org.mockito.Mockito.verifyNoInteractions(legacy);
+    }
 
-        var incomplete = costRow(7L, "3100.13", "1200.20", "500.30");
-        incomplete.setLaborCost(null);
-        stubCostRecords(incomplete, costRow(7L, "2200.37", "800.50", "300.60"));
+    @Test
+    void aCostedDayWithANullCostItemMakesTheBlockUnavailable() throws Exception {
+        stubCostSource(COSTED_DAYS[0], new String[]{"2026-10-08", "2200.37", null, "200.30", "100.30", "2501.00"});
         JsonNode partial = readDashboardData(YEAR, platformToken()).path("costStructure");
         assertAll(
                 () -> assertThat(partial.path("available").asBoolean()).isFalse(),
-                () -> assertThat(partial.path("unavailableReason").asText()).startsWith("有 1 条成本记录缺少"),
+                () -> assertThat(partial.path("unavailableReason").asText()).startsWith("有 1 天的生产批次成本缺少"),
                 () -> assertMaskedAmount(partial.path("laborCost"), "laborCost"),
                 () -> assertMaskedAmount(partial.path("totalCost"), "totalCost"));
     }
 
     @Test
+    void aDayWhoseBatchesCarryNoCostAtAllDoesNotBlockTheTotals() throws Exception {
+        // F006 shape (B694 receipt): batches finished without cost — material 0, the other columns null.
+        stubCostSource(COSTED_DAYS[0], COSTED_DAYS[1], new String[]{"2026-11-25", "0", null, null, null, null});
+        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("available").asBoolean()).isTrue(),
+                () -> assertNumber(cost.path("overheadCost"), "800.90"),
+                () -> assertNumber(cost.path("totalCost"), "8102.10"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {500, 200})
+    void aFailedCostSourceReadIsUnavailableAndNeverFallsBackToTheUploadedRecords(int status) throws Exception {
+        var legacy = stubCostSource(COSTED_DAYS);
+        goldCostStatus = status;
+        if (status == 200) goldCostBody = "{\"success\":false,\"data\":null,\"message\":\"db pool unavailable\"}";
+        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
+                () -> assertThat(cost.path("unavailableReason").asText())
+                        .isEqualTo("生产成本数据源读取失败，成本结构暂不可用，请稍后重试"),
+                () -> assertMaskedAmount(cost.path("totalCost"), "totalCost"));
+        assertThat(goldCostRequests).as("the Gold cost source was asked").hasSize(1);
+        org.mockito.Mockito.verifyNoInteractions(legacy);
+    }
+
+    @Test
     void costStructureTextsFollowTheRequestLanguage() throws Exception {
-        stubCostRecords();
+        stubCostSource();
         JsonNode cost;
         try (var ignored = RequestLocaleContext.bind("it-IT")) {
             cost = readDashboardData(YEAR, platformToken()).path("costStructure");
         }
-        assertThat(cost.path("unavailableReason").asText()).startsWith("Nessun record di costo caricato");
-        assertThat(cost.path("basis").asText()).startsWith("Somma degli ultimi record di costo");
+        assertThat(cost.path("unavailableReason").asText()).startsWith("Nessun record di costo di produzione");
+        assertThat(cost.path("basis").asText()).startsWith("Somma dei costi dei lotti di produzione completati");
         try (var ignored = RequestLocaleContext.bind("en-US")) {
             cost = readDashboardData(YEAR, platformToken()).path("costStructure");
         }
-        assertThat(cost.path("unavailableReason").asText()).startsWith("No cost records were uploaded");
+        assertThat(cost.path("unavailableReason").asText()).startsWith("There are no production cost records");
+        assertThat(cost.path("basis").asText()).contains("overhead is equipment plus other costs");
+    }
+
+    @Test
+    void aReaderWhoMayNotSeeEveryProcessSecretProductGetsNoFactoryWideTotal() throws Exception {
+        stubCostSource(COSTED_DAYS);
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of("P-SECRET"));
+        when(processSecret.filterPermitted(any(), eq(FACTORY), any(), any(), eq(false), any())).thenReturn(List.of());
+        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
+                () -> assertThat(cost.path("unavailableReason").asText()).startsWith("本厂有工艺保密产品"),
+                () -> assertThat(cost.toString()).doesNotContain(COST_TOTALS));
+        assertThat(goldCostRequests).as("no rollup read for a scoped reader").isEmpty();
+        // Positive control: the same reader permitted for every protected product sees the totals.
+        when(processSecret.filterPermitted(org.mockito.ArgumentMatchers.argThat(
+                        (com.cretas.aims.security.AuthenticatedActor actor) -> actor != null && actor.isPlatformAdmin()),
+                eq(FACTORY), eq(List.of("P-SECRET")),
+                eq(com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL), eq(false), any()))
+                .thenReturn(List.of("P-SECRET"));
+        assertNumber(readDashboardData(YEAR, platformToken()).at("/costStructure/totalCost"), "8102.10");
     }
 
     @Test
     void anotherFactoryStaysForbiddenAndItsCostIsNeverRead() throws Exception {
-        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        stubCostSource(COSTED_DAYS);
         var response = mvc.perform(get("/api/mobile/F007/smart-bi" + YEAR)
                         .header("Authorization", "Bearer " + factoryToken("factory_super_admin", true))
                         .header("X-SmartBI-Platform-Dashboard", "true"))
@@ -528,6 +603,7 @@ class PlatformCustomerDashboardGoldContractTest {
         assertThat(response.getContentAsString(StandardCharsets.UTF_8)).doesNotContain(COST_TOTALS);
         org.mockito.Mockito.verify(finance, org.mockito.Mockito.never())
                 .getCostStructureSummary(eq("F007"), any(), any());
+        assertThat(goldCostRequests).isEmpty();
         // Positive control in the same fixture: the own factory is read.
         assertNumber(readDashboardData(YEAR, factoryToken("factory_super_admin", true))
                 .at("/costStructure/totalCost"), "8102.10");
@@ -538,7 +614,7 @@ class PlatformCustomerDashboardGoldContractTest {
         // Actual behaviour (unchanged by B692): the platform token passes the tenant gate for F007, the sales read for
         // an unknown factory fails and the endpoint returns its empty fallback, which never carries a cost block.
         // Either way F006's totals never appear under F007 and F007 cost is not read through F006's data.
-        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        stubCostSource(COSTED_DAYS);
         var response = mvc.perform(get("/api/mobile/F007/smart-bi" + YEAR)
                         .header("Authorization", "Bearer " + platformToken()))
                 .andReturn().getResponse();
@@ -552,12 +628,13 @@ class PlatformCustomerDashboardGoldContractTest {
                         .getCostStructureSummary(eq("F007"), any(), any()));
         // Positive control: the same platform token on F006 reads F006's totals.
         assertNumber(readDashboardData(YEAR, platformToken()).at("/costStructure/totalCost"), "8102.10");
+        assertThat(goldCostRequests).allSatisfy(h -> assertThat(h.get("X-Factory-Id")).isEqualTo(FACTORY));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {PERIOD_EXECUTIVE, CUSTOM})
     void platformReaderOnTheExecutiveRoutesGetsNoCostBlock(String path) throws Exception {
-        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        stubCostSource(COSTED_DAYS);
         JsonNode data = readDashboardData(path, platformToken());
         assertAll(
                 () -> assertAmounts(data, true),
@@ -567,8 +644,8 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     @Test
-    void failedFinanceSourceMakesTheCostBlockUnavailableWithoutReadingCostRecords() throws Exception {
-        var repository = stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"));
+    void failedFinanceSourceMakesTheCostBlockUnavailableWithoutReadingTheCostSource() throws Exception {
+        var legacy = stubCostSource(COSTED_DAYS);
         when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenThrow(new IllegalStateException("finance down"));
         JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
         assertAll(
@@ -578,34 +655,96 @@ class PlatformCustomerDashboardGoldContractTest {
         JsonNode hidden = readDashboardData(YEAR, factoryToken("dispatcher", false)).path("costStructure");
         assertThat(nonNullFieldNames(hidden)).as("hidden under a failed source").isEqualTo(HIDDEN_COST_KEYS);
         org.mockito.Mockito.verify(finance, org.mockito.Mockito.never()).getCostStructureSummary(any(), any(), any());
-        org.mockito.Mockito.verifyNoInteractions(repository);
+        assertThat(goldCostRequests).as("Gold cost requests under a failed finance source").isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(legacy);
     }
 
-    /** The real summation (FinanceAnalysisServiceImpl) behind the mocked finance service. */
-    private com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository stubCostRecords(
-            com.cretas.aims.entity.smartbi.SmartBiFinanceData... rows) {
+    @Test
+    void aNullFinanceAnswerShortCircuitsTheCostBlockLikeAFailure() throws Exception {
+        stubCostSource(COSTED_DAYS);
+        when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(null);
+        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
+                () -> assertThat(cost.path("unavailableReason").asText()).isEqualTo("财务数据源读取失败，成本结构暂不可用"),
+                () -> assertThat(cost.toString()).doesNotContain(COST_TOTALS));
+        org.mockito.Mockito.verify(finance, org.mockito.Mockito.never()).getCostStructureSummary(any(), any(), any());
+        assertThat(goldCostRequests).isEmpty();
+    }
+
+    /**
+     * The real FinanceAnalysisServiceImpl + real GoldFinanceClient behind the mocked finance service, reading the
+     * cost days from the HTTP fixture. Returns the legacy finance-record repository so a test can prove it is unused.
+     */
+    private com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository stubCostSource(String[]... days) {
+        goldCostStatus = 200;
+        goldCostBody = goldCostBody(days);
+        goldCostRequests.clear();
         var repository = mock(com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository.class);
-        when(repository.findByFactoryIdAndRecordTypeAndRecordDateBetween(eq(FACTORY),
-                eq(com.cretas.aims.entity.smartbi.enums.RecordType.COST), any(), any()))
-                .thenReturn(new java.util.ArrayList<>(List.of(rows)));
         var real = new com.cretas.aims.service.smartbi.impl.FinanceAnalysisServiceImpl(repository,
                 mock(SmartBiSalesDataRepository.class), mock(MetricCalculatorService.class),
-                mock(GoldFinanceClient.class), mock(GoldDashboardBuilder.class));
+                gold, mock(GoldDashboardBuilder.class));
+        processSecret = mock(com.cretas.aims.service.processsecret.ProcessSecretAccessService.class);
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of());
+        ReflectionTestUtils.setField(real, "processSecretAccess", processSecret);
         when(finance.getCostStructureSummary(any(), any(), any())).thenAnswer(call ->
                 real.getCostStructureSummary(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+        when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(DashboardResponse.builder().build());
         return repository;
     }
 
-    private static com.cretas.aims.entity.smartbi.SmartBiFinanceData costRow(
-            Long uploadId, String material, String labor, String overhead) {
-        var row = new com.cretas.aims.entity.smartbi.SmartBiFinanceData();
-        row.setUploadId(uploadId);
-        row.setFactoryId(FACTORY);
-        row.setRecordType(com.cretas.aims.entity.smartbi.enums.RecordType.COST);
-        row.setMaterialCost(new BigDecimal(material));
-        row.setLaborCost(new BigDecimal(labor));
-        row.setOverheadCost(new BigDecimal(overhead));
-        return row;
+    /** Python cost_structure's shape: per-day rows and a summary that sums only the non-null slices. */
+    private static String goldCostBody(String[]... days) {
+        String[] fields = {"totalMaterialCost", "totalLaborCost", "totalEquipmentCost", "totalOtherCost", "totalCost"};
+        if (days.length == 0) return "{\"success\":true,\"data\":{\"rows\":[],\"summary\":{}},\"message\":\"暂无生产数据\"}";
+        List<String> rows = new java.util.ArrayList<>();
+        BigDecimal[] sums = new BigDecimal[fields.length];
+        for (String[] day : days) {
+            StringBuilder row = new StringBuilder("{\"statDate\":\"" + day[0] + "\",\"batchCount\":1");
+            for (int i = 0; i < fields.length; i++) {
+                String value = day[i + 1];
+                row.append(",\"").append(fields[i]).append("\":").append(value == null ? "null" : value);
+                if (value != null) sums[i] = sums[i] == null ? new BigDecimal(value) : sums[i].add(new BigDecimal(value));
+            }
+            rows.add(row.append('}').toString());
+        }
+        StringBuilder summary = new StringBuilder("{\"batchCount\":" + days.length);
+        for (int i = 0; i < fields.length; i++) {
+            summary.append(",\"").append(fields[i]).append("\":").append(sums[i] == null ? "null" : sums[i].toPlainString());
+        }
+        return "{\"success\":true,\"data\":{\"rows\":[" + String.join(",", rows) + "],\"summary\":"
+                + summary.append('}') + "},\"message\":\"\"}";
+    }
+
+    /** The cost read is a service read: internal secret + factory only, no reader role, id or bearer. */
+    private void assertServiceRead() {
+        assertThat(goldCostRequests).as("Gold cost-structure requests").hasSize(1);
+        Map<String, String> headers = goldCostRequests.get(0);
+        assertAll(
+                () -> assertThat(headers.get("X-Internal-Secret")).isEqualTo(TEST_SECRET),
+                () -> assertThat(headers.get("X-Factory-Id")).isEqualTo(FACTORY),
+                () -> assertThat(headers.get("X-User-Role")).isNull(),
+                () -> assertThat(headers.get("X-User-Id")).isNull(),
+                () -> assertThat(headers.get("Authorization")).isNull(),
+                () -> assertThat(headers.get("query")).contains("startDate=").contains("endDate="));
+    }
+
+    private void replyWithGoldCost(HttpExchange exchange) throws IOException {
+        var headers = exchange.getRequestHeaders();
+        Map<String, String> seen = new HashMap<>();
+        for (String name : List.of("X-Internal-Secret", "X-Factory-Id", "X-User-Role", "X-User-Id", "Authorization",
+                "X-SmartBI-Platform-Dashboard")) {
+            String value = headers.getFirst(name);
+            if (value != null) seen.put(name, value);
+        }
+        seen.put("query", String.valueOf(exchange.getRequestURI().getRawQuery()));
+        goldCostRequests.add(seen);
+        byte[] bytes = (goldCostStatus == 200 && goldCostBody != null ? goldCostBody : "{\"detail\":\"boom\"}")
+                .getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(goldCostStatus, bytes.length);
+        try (var out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
     }
 
     /** Keys carrying a value; a hidden block may serialize the amounts and basis as explicit null. */

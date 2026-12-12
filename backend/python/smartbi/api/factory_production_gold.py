@@ -40,6 +40,7 @@ from smartbi.services.external_production import (
     load_external_production,
     load_external_production_overview,
 )
+from smartbi.services.dashboard_price_projection import service_principal
 from smartbi.services.factory_charts import cost_scope as process_secret
 from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
 from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
@@ -469,6 +470,11 @@ async def cost_structure(
         return {"success": False, "data": None, "message": "missing factory context"}
 
     role = _get_role(request)
+    # B694: the Java customer dashboard reads this as a verified service principal (internal secret, no user
+    # identity). Java has already decided process-secret access for the reader and projects the amounts per
+    # reader (SmartBIDashboardController.projectCostStructure), so the service read gets the factory-wide
+    # rollup unstripped — same convention as the Gold dashboard ``service_reads``.
+    service_read = service_principal(request)
 
     rows, err = await _query_gold(factory_id, startDate, endDate, all_products_only=True)
     if err:
@@ -502,7 +508,7 @@ async def cost_structure(
             if len(by_unit) != 1:
                 item["totalActualQty"] = None
     cost_scope = None
-    if _can_view_cost(role):
+    if not service_read and _can_view_cost(role):
         # Rebuild per-day costs BEFORE the summary so the summary is the sum of
         # the caller's visible (allowed-products-only) days.
         cost_scope = await _scope_rollup_costs(
@@ -545,7 +551,8 @@ async def cost_structure(
     data = {"rows": items, "summary": summary}
     if cost_scope is not None:
         data["costScope"] = cost_scope
-    _apply_rbac(data, role)
+    if not service_read:
+        _apply_rbac(data, role)
     return {"success": True, "data": data, "message": ""}
 
 
