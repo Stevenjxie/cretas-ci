@@ -31,7 +31,6 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from slowapi import Limiter, _rate_limit_exceeded_handler  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
-from slowapi.util import get_remote_address  # noqa: E402
 
 from prometheus_fastapi_instrumentator import Instrumentator  # noqa: E402
 
@@ -899,14 +898,9 @@ app = FastAPI(
 # Exposes /metrics endpoint with request count, latency histograms, etc.
 Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
-# Rate limiting — exempt internal Java→Python calls (X-Internal-Secret header)
-
-
-def _rate_limit_key(request: Request) -> str:
-    if request.headers.get("X-Internal-Secret"):
-        return "internal-exempt"
-    return get_remote_address(request)
-
+# Rate limiting — exempt internal Java→Python calls only when X-Internal-Secret
+# matches INTERNAL_API_SECRET (B696: header presence alone no longer exempts).
+from common.rate_limit_key import rate_limit_key as _rate_limit_key  # noqa: E402
 
 limiter = Limiter(
     key_func=_rate_limit_key,
