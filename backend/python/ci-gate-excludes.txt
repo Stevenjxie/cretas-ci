@@ -132,7 +132,6 @@
 #   (d) 真断言失败, 待单独 triage。
 smartbi/tests/test_sweep_drivers.py            # (d) 18 —— 单独跑绿, 并进来才红(顺序依赖)
 smartbi/tests/test_supplier_price_ingest.py    # (d) 11 —— 同上
-smartbi/tests/test_factory_production_etl.py   # (d) 12 —— assert 6 == date(2026,6,5) 等
 smartbi/tests/test_export_validate.py          # (b) FileNotFoundError ×5
 smartbi/tests/test_smart_analyzer.py           # (b) FileNotFoundError ×4
 smartbi/tests/test_llm_structure_analysis.py   # (b) ModuleNotFoundError 'create_test_excel' ×2

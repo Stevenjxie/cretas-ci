@@ -1090,7 +1090,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/skill/impl/Invento
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/skill/impl/MonthlyFinancialCloseSkillPromptTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/smartbi/DashboardRbacContextPropagationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/smartbi/impl/DynamicChartConfigBuilderMetaTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/smartbi/impl/FinanceAnalysisServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/smartbi/impl/ForecastServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/smartbi/impl/RecommendationServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/smartbi/impl/SmartBIConfigServiceImplBatch1Test.java
