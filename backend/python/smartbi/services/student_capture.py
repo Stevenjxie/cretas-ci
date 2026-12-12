@@ -26,10 +26,11 @@ _PROCESS = tuple(m.casefold() for m in (*consent.QA_INPUT_PROCESS_MARKERS, "成�
 # 的客户A) is unsafe. Keep short unknown possessors at token boundaries,
 # embedded surnames and nicknames, without rejecting every modifier ending in 的.
 _RESIDUAL_NAME = re.compile(
-    rf"{_ORG_SUFFIX}|厂|店|合作社|客户|供应商|供货商|供货方|{_PERSON_ROLE}"
-    rf"|经理|老板|师傅|先生|女士|[\u3400-\u9fff]总"
-    rf"|(?<![\u3400-\u9fff])[{_SURNAMES}][\u3400-\u9fff]{{1,2}}"
-    rf"|(?:[{_SURNAMES}]|欧阳)[\u3400-\u9fff]{{1,2}}的"
+    rf"{_ORG_SUFFIX}|厂|店|合作社|供应商|供货商|供货方|{_PERSON_ROLE}"
+    rf"|客户(?!$|[,。;!?、]|的|数|订单|复购)"
+    rf"|经理|老板|师傅|先生|女士|[{_SURNAMES}]总|(?!汇|占)[\u3400-\u9fff]总(?!计|量|额|数)"
+    rf"|(?<![\u3400-\u9fff])(?!毛利率|高于上)[{_SURNAMES}][\u3400-\u9fff]{{1,2}}"
+    rf"|(?!毛利率|高于上)(?:[{_SURNAMES}]|欧阳)[\u3400-\u9fff]{{1,2}}的"
     rf"|[小老][{_SURNAMES}]的"
 )
 _SHORT_POSSESSOR = re.compile(
@@ -39,9 +40,22 @@ _SHORT_POSSESSOR = re.compile(
 _COMMON_MODIFIERS = re.compile(
     r"[本上当下这][周月年季期]|[本上下]季度|[今昨明前]天|目前|当前|近期|对应|相关|"
     r"[偏较最更][高低多少快慢]|[已未待](?:完成|入库|发货|到货|付款|审核|处理)|"
-    r"设备|库存|订单|物料|产品|批次|报表|数据|产量|销量|销售额|合格率"
+    r"设备|库存|订单|物料|产品|批次|报表|数据|产量|销量|销售额|合格率|毛利率|客户|逾期|接下来|总量|总额"
 )
 _ABBREVIATIONS = frozenset("KPI SKU OEE BOM CCP HACCP ERP MES WMS SOP QA QC FIFO".split())
+# Inspect the object even when there is no title or possessive suffix.
+# Match mixed scripts together so a known acronym cannot hide a longer name.
+# Twelve characters already exceed every allowed object. Bound lookahead work.
+_OBJECT = re.compile(
+    r"(?:联系|找|给|让|通知|交给|由|跟进|跟|和|与|打给|问问|催|告诉|叫|是(?!什么))"
+    r"(?=(?:了|一下|下)?[:、]*([A-Za-z\u3400-\u9fff]{2,12}))"
+)
+_COMMON_OBJECT = re.compile(
+    r"(?:(?:最早|最晚)?(?:到期|逾期)的)?"
+    r"(?:订单|库存|停机记录|计划值|实际值|饮料|物料|产量|销量|销售额|毛利率|合格率|"
+    r"客户(?:数|订单|复购)?|设备|数据|报表|产品|批次|数量|金额|质量|成本|采购单)"
+    r"(?:复核|合计|总计|汇总|明细|记录|状态)?"
+)
 _LATIN_NAME = re.compile(r"(?<![A-Za-z])[A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)+(?![A-Za-z])")
 _PLACEHOLDER = re.compile(r"(?:客户|供应商)[A-Z](?=$|[,。;!?])|金额<数值>")
 
@@ -55,6 +69,9 @@ def _has_residual_name(text):
     compact = _PLACEHOLDER.sub("", _compact(normalized))
     if _RESIDUAL_NAME.search(compact):
         return True
+    for match in _OBJECT.finditer(compact):
+        if match[1] not in _ABBREVIATIONS and not _COMMON_OBJECT.fullmatch(match[1]):
+            return True
     if any(not _COMMON_MODIFIERS.fullmatch(m[1]) for m in _SHORT_POSSESSOR.finditer(compact)):
         return True
     return any(word not in _ABBREVIATIONS for word in re.findall(r"(?<![A-Za-z])[A-Za-z]+(?=\s*的)", normalized))

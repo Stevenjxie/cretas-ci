@@ -243,6 +243,12 @@ async def test_disabled_heartbeat(caplog, monkeypatch):
     "盒马的库存", "沃尔玛的订单", "京东的交期", "张家港仓库的发货单", "速冻隧道风速",
     "John Smith asked for a discount", "Reply to Alice Wong politely", "Acme Foods Ltd 的报价",
     "通知John Smith核对订单", "请联系Ａｌｉｃｅ　Ｗｏｎｇ", "Acme Foods Ltd asked for a quote",
+    "请联系周杰处理订单", "请联系欧阳锋处理订单", "找一下大刘", "给刘哥回电话", "联系Tom处理",
+    "联系ZSJ", "联系京东采购", "给阿里巴巴发货", "联系东方食品", "订单给了宏发",
+    "让小李确认", "通知老王", "交给王姐", "由周杰处理", "跟京东核对", "和小陈确认",
+    "与东方食品核实", "打给Ａｌｉｃｅ", "问问小赵", "催一下大刘", "联系 Z S J", "订单是赵六下的",
+    "联系KPI王", "客户宏发", "请联系：周杰", "告诉Tom", "请联系张总", "订单给了老王",
+    "跟进周杰", "通知订单王", "联系SKUtom", "通知小Z", "催一下刘姐", "联系订单和周杰",
 ])
 async def test_residual_bypasses(entry, text):
     for pair in ((text, "请查看订单状态。"), ("如何核对订单？", text)):
@@ -259,14 +265,8 @@ async def test_residual_bypasses(entry, text):
 ])
 async def test_privacy_controls(entry, text):
     for pair in ((text, "请查看订单状态。"), ("如何核对订单？", text)):
-        try:
-            cleaned = await capture._sanitize("F006", 5, "sales", *pair)
-        except capture._Skip as exc:
-            assert exc.args[0] in {"protected", "residual_name", "residual"}
-        else:
-            assert not any(name in "".join(cleaned) for name in (
-                "虚构", "春风", "李四", "陈大文", "王小明", "徐总", "钱老板", "林师傅",
-                "杀菌温度", "目录客户", "灭菌时间", "盐度"))
+        with pytest.raises(capture._Skip, match="protected|residual_name|residual"):
+            await capture._sanitize("F006", 5, "sales", *pair)
 
 
 @pytest.mark.parametrize("query", ["如何核对库存？", "本月产量有变化吗？", "订单延迟怎么处理？"])
@@ -294,6 +294,42 @@ def test_realistic_answer_stages(entry, answer):
     entry.post("请分析本期报表。")
     row, = entry.rows()
     assert row["student_output"] == answer
+
+
+# Reconstructed review mix. Count even deliberately protected process answers
+# in the denominator. Each case gets a fresh daily budget and sampled turn.
+@pytest.mark.parametrize("answer,stage", [
+    ("本月的销售额同比增长<数值>%。建议按渠道核对回款。", True),
+    ("库存偏低的批次有<数值>批。请优先核对到货日期。", True),
+    ("毛利率为<数值>%，高于上月。建议对比品类结构。", True),
+    ("客户复购率下降了<数值>个百分点。可按月份复核。", True),
+    ("本周的工序记录缺少<数值>项。请及时补录。", False),
+    ("本期的损耗为<数值>吨。建议按批次核对。", True),
+    ("设备的停机时长有所下降。请继续记录异常。", True),
+    ("请查看本期生产报表。", True),
+    ("一、产量增长<数值>%。二、合格率保持稳定。", True),
+    ("分类汇总如下。冷藏品占总量的<数值>%，其余为常温品。", True),
+    ("客户数为<数值>家。客户订单总计<数值>笔。", True),
+    ("本期退货集中在两类。包装破损占比为<数值>%。", True),
+    ("按品类统计，食品和饮料合计<数值>件。请核实库存。", True),
+    ("逾期的订单有<数值>笔。接下来的重点是订单复核。", True),
+    ("异常分两类。搅拌记录不全，解冻记录缺失。", False),
+    ("速冻品占比<数值>%。请核对分类。", False),
+    ("汇总本周的订单，已发货<数值>笔。其余仍在备货。", True),
+    ("高于上月的指标有<数值>项。请查看明细。", True),
+    ("客户的复购率为<数值>%。建议分组比较。", True),
+    ("本月新增<数值>个客户。请查看分布。", True),
+    ("总计<数值>箱。请对比库存和订单。", True),
+    ("建议对照 SKU 与 BOM。请复核数据。", True),
+    ("逾期的应收款占总额的<数值>%。请按账龄排序。", True),
+    ("本月的生产工序有变更。建议查看记录。", False),
+])
+def test_review_mix(entry, answer, stage):
+    entry.answer = answer
+    entry.post("请分析本期报表。")
+    _, expected = capture.desensitize_for_training("请分析本期报表。", answer)
+    assert [row["student_output"] for row in entry.rows()] == ([expected] if stage else [])
+    assert capture.COUNTS["staged" if stage else "protected"] == 1
 
 
 def test_supplier_directory_is_scoped(entry):
