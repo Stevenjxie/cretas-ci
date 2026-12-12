@@ -116,7 +116,7 @@ async def test_real_lifespan_starts_and_stops_shared_factory_tasks(monkeypatch, 
     descriptors = []
 
     def open_test_leader(path, flags, mode=0o777, **kwargs):
-        if str(path).startswith("/tmp/cretas-python-leader-"):
+        if isinstance(path, (str, os.PathLike)) and Path(path).as_posix().startswith("/tmp/cretas-python-leader-"):
             fd = original_open(tmp_path / "leader.lock", flags, mode)
             descriptors.append(fd)
             return fd
@@ -129,6 +129,7 @@ async def test_real_lifespan_starts_and_stops_shared_factory_tasks(monkeypatch, 
             assert "_prune_chat_sessions_forever" in names
             assert "_prune_llm_cache_forever" in names
             assert "ai_level_enrollments" in names
+            assert "student_capture_outcomes" in names
             assert not any("restaurant" in name or "reservation" in name for name in names)
             assert not any(task.cancelled for task in tasks)
         assert all(task.cancelled for task in tasks)
