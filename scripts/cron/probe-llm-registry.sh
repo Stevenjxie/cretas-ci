@@ -3,9 +3,11 @@ probe_args=()
 if [[ "${1:-}" == --local-only ]]; then
     # Independent health check: one synthetic CHAT request to Canada's 8B.
     probe_args=(--local-only)
-elif [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+elif [[ "${LLM_ALIYUN_ENABLED:-}" != 1 && "${LLM_ALIYUN_DECISION_ENABLED:-}" == 0 ]]; then
     echo "DISABLED: aliyun off by decision 2026-12-12"
     exit 0
+elif [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    probe_args=(--decision-only)
 fi
 
 # probe-llm-registry.sh — 每日全量探针, 把 llm_router._SAFE_MODELS 与现实对账。

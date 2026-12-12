@@ -15,12 +15,13 @@ import os
 import sys
 from collections import defaultdict
 
-from aliyun_switch import require_aliyun_script
+from aliyun_switch import decision_cloud_enabled, require_aliyun_script
 
-if __name__ == "__main__":
+if __name__ == "__main__" and not (sys.argv[1:] == ["--decision-only"] and decision_cloud_enabled()):
     require_aliyun_script()
 
 from common import llm_router as R
+from common.llm_probe import decision_pairs
 from common.process_secret_harness import with_process_secret_harness
 
 POSITIVE_CONTROL = ("aliyun_a_vl", "kimi-k3.1-pro")
@@ -113,11 +114,15 @@ async def _probe(pair, slot, profile, queries):
 
 
 async def main() -> int:
-    require_aliyun_script()
     parser = argparse.ArgumentParser()
     parser.add_argument("--scope", choices=("minimal", "all"), default="minimal")
+    parser.add_argument("--decision-only", action="store_true")
     args = parser.parse_args()
+    if not args.decision_only:
+        require_aliyun_script()
     entries = sorted(R._MINIMAL_SAFE_SET if args.scope == "minimal" else R._SAFE_MODELS)
+    if args.decision_only:
+        entries = decision_pairs(entries)
     units, slots_of = build_units()
     queries = [
         "本月工厂订单和营收概况如何？",
@@ -132,7 +137,8 @@ async def main() -> int:
             rows.append({"account": pair[0], "model": pair[1], "measured": False,
                          "passed": 0, "total": len(queries), "reasons": ["NOT_ON_CHAIN"]})
             continue
-        skip = skip_reason(pair)
+        skip = skip_reason(pair) if not args.decision_only else (
+            None if R._provider_config(pair[0])[1] else "empty_key")
         if skip is not None:
             skipped[pair] = skip
             rows.append({"account": pair[0], "model": pair[1], "measured": False,
@@ -140,6 +146,9 @@ async def main() -> int:
             print(f"{pair[0]}/{pair[1]} SKIPPED {skip}")
             continue
         for _fp, (slot, profile) in units[pair].items():
+            # Keep the same three synthetic profiles and two queries per pair.
+            if args.decision_only:
+                slot = R.SLOT.DECISION
             passed, reasons = await _probe(pair, slot, profile, queries)
             rows.append({"account": pair[0], "model": pair[1], "profile": profile,
                          "slots": slots_of[pair], "measured": True,

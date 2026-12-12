@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 && "${LLM_ALIYUN_DECISION_ENABLED:-}" == 0 ]]; then
     echo "DISABLED: aliyun off by decision 2026-12-12"
     exit 0
 fi
@@ -70,8 +70,12 @@ cron_require_cmds "$ALERTS" "LLM HEALTH" systemctl
   spend_rc=$?
   echo "--- spend (rc=$spend_rc) ---"; echo "$spend_out"
 
+  live_args=()
+  if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    live_args=(--decision-only)
+  fi
   live_out=$(PROBE_OUT=/tmp/llm_liveness.json PYTHONIOENCODING=utf-8 \
-             python -X utf8 -u -m smartbi.scripts.minimal_safe_set_liveness 2>&1)
+             python -X utf8 -u -m smartbi.scripts.minimal_safe_set_liveness "${live_args[@]}" 2>&1)
   live_rc=$?
   echo "--- liveness (rc=$live_rc) ---"; echo "$live_out"
 
