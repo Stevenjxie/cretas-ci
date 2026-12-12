@@ -263,7 +263,7 @@ public class DashScopeVisionClient {
     }
 
     public void requireVisionFactory(String factoryId) {
-        AliyunModelAccess.requireEnabled(aliyunEnabled);
+        AliyunModelAccess.requireVision(aliyunEnabled);
         delegate.requireVisionFactory(factoryId);
     }
 
@@ -299,7 +299,7 @@ public class DashScopeVisionClient {
     }
 
     public String analyzeImage(String factoryId, byte[] imageBytes, String contentType, String prompt) {
-        AliyunModelAccess.requireEnabled(aliyunEnabled);
+        AliyunModelAccess.requireVision(aliyunEnabled);
         return delegate.visionChat(factoryId, imageBytes, contentType, prompt);
     }
 

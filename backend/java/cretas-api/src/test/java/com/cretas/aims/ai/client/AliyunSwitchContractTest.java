@@ -1,7 +1,11 @@
 package com.cretas.aims.ai.client;
 
+import com.cretas.aims.ai.dto.ChatCompletionRequest;
+import com.cretas.aims.controller.LabelRecognitionController;
+import com.cretas.aims.entity.isapi.LabelRecognitionRecord;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.service.isapi.AutoLabelRecognitionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
@@ -11,6 +15,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class AliyunSwitchContractTest {
     private ApplicationContextRunner context(MockWebServer server) {
@@ -33,7 +39,9 @@ class AliyunSwitchContractTest {
                         assertThrows(BusinessException.class, () -> text.chatCompletionStream(null, null, null));
                         assertThrows(BusinessException.class, () -> text.chatWithTools("s", "x", null));
                         assertThrows(BusinessException.class, () -> text.chatCompletionForVision("F006", null));
-                        assertThrows(BusinessException.class, () -> vision.analyzeImage("F006", server.url("/image").toString(), "x"));
+                        var imageDenied = assertThrows(BusinessException.class,
+                                () -> vision.analyzeImage("F006", server.url("/image").toString(), "x"));
+                        assertThat(imageDenied.getMessage()).contains("图片识别暂不可用", "本地没有可用的视觉模型");
                         assertThrows(BusinessException.class, () -> vision.analyzeImage("F006", new byte[0], "image/png", "x"));
                         assertThat(text.isAvailable()).isFalse();
                         assertThat(vision.isAvailable()).isFalse();
@@ -50,6 +58,43 @@ class AliyunSwitchContractTest {
                         assertThat(server.takeRequest().getPath()).isEqualTo("/api/llm/chat");
                     });
         }
+    }
+
+    @Test
+    void visionDenialSurvivesPythonProxyAndNeverReturnsAnEmptySop() throws Exception {
+        try (var server = new MockWebServer()) {
+            for (int i = 0; i < 3; i++) {
+                server.enqueue(new MockResponse().setResponseCode(503).setBody("""
+                        {"success":false,"data":{"reason":"provider_disabled"},"message":"private upstream payload"}
+                        """));
+            }
+            context(server).withPropertyValues("cretas.python.internal-secret=offline").run(ctx -> {
+                var client = ctx.getBean(PythonLLMClient.class);
+                var photo = new byte[]{1};
+                var sop = ChatCompletionRequest.vision("vision", "read photo", "AA==");
+                for (var error : java.util.List.of(
+                        assertThrows(BusinessException.class, () -> client.visionChat("F006", photo, "image/png", "x")),
+                        assertThrows(BusinessException.class, () -> client.visionChatWarehouse("F006", photo, "image/png", "x")),
+                        assertThrows(BusinessException.class, () -> client.chatCompletionForSopVision("F006", sop)))) {
+                    var response = new GlobalExceptionHandler().handleBusinessException(error);
+                    assertThat(response.getStatusCode().value()).isEqualTo(503);
+                    assertThat(response.getBody().getSuccess()).isFalse();
+                    assertThat(response.getBody().getMessage()).contains("图片识别暂不可用").doesNotContain("private");
+                }
+                assertThat(server.getRequestCount()).isEqualTo(3);
+            });
+        }
+    }
+
+    @Test
+    void failedRecognitionRecordCannotBecomeASuccessfulTrigger() {
+        var labels = mock(AutoLabelRecognitionService.class);
+        when(labels.manualRecognize("F006", 5L)).thenReturn(LabelRecognitionRecord.builder()
+                .status(LabelRecognitionRecord.RecognitionStatus.FAILED)
+                .errorMessage(AliyunModelAccess.VISION_DISABLED).build());
+        var result = new LabelRecognitionController(labels).triggerRecognition("F006", 5L);
+        assertThat(result.getBody()).containsEntry("success", false)
+                .containsEntry("message", AliyunModelAccess.VISION_DISABLED);
     }
 
     @Test
