@@ -249,6 +249,12 @@ async def test_disabled_heartbeat(caplog, monkeypatch):
     "与东方食品核实", "打给Ａｌｉｃｅ", "问问小赵", "催一下大刘", "联系 Z S J", "订单是赵六下的",
     "联系KPI王", "客户宏发", "请联系：周杰", "告诉Tom", "请联系张总", "订单给了老王",
     "跟进周杰", "通知订单王", "联系SKUtom", "通知小Z", "催一下刘姐", "联系订单和周杰",
+    "欧阳锋说货不对", "司徒雷说要加急", "邮件抄送周杰", "同周杰核对一下", "约周杰明天见面",
+    "Mike说货不对", "Lisa那边还没付款", "约好利来明天见面", "同老李核对", "抄送阿强",
+    "小李说货不对", "老王那边还没付款", "昨天上官明讲过", "今天诸葛亮反馈缺货",
+    "刚才慕容云要补货", "刚才令狐冲问价格", "请Mike处理", "请Lisa确认", "刚才阿强反馈延迟",
+    "给设备周杰", "发给华为", "转给美团", "抄给阿强", "汇报给宏发", "对接好利来",
+    "和周杰核对", "与皇甫明核对", "由尉迟明核对", "给夏侯明发货", "跟Lisa确认", "是大刘",
 ])
 async def test_residual_bypasses(entry, text):
     for pair in ((text, "请查看订单状态。"), ("如何核对订单？", text)):
@@ -330,6 +336,36 @@ def test_review_mix(entry, answer, stage):
     _, expected = capture.desensitize_for_training("请分析本期报表。", answer)
     assert [row["student_output"] for row in entry.rows()] == ([expected] if stage else [])
     assert capture.COUNTS["staged" if stage else "protected"] == 1
+
+
+# New long-form mix, separate from the shorter reconstructed review set.
+@pytest.mark.parametrize("answer,stage", [
+    ("本周实际产量与计划产量对比，缺口主要集中在夜班。建议按班次核对停机记录，确认是否需要调整下周排班。", True),
+    ("本月退货集中在配送延误和包装破损两类，后者占比上升。建议按线路拆分退货记录，核实破损是否集中在同一批次。", True),
+    ("采购支出增加主要由原料价格上涨引起，采购数量变化不大。建议分品类对比近期报价，再复核在途采购单。", True),
+    ("本期毛利率低于上月，渠道折扣增加是主要原因。可以先核对促销期间各渠道销量，再评估折扣对回款进度的影响。", True),
+    ("目前库存还能覆盖约<数值>天出库需求，部分品类已接近下限。建议按补货周期给出预警，并核对在途物料到货日期。", True),
+    ("本周重点是：提升周转，减少临期积压。请按剩余保质期排序，优先安排临期批次出库并记录去向。", True),
+    ("请将本月实际发货量跟上月同期对比，排除节假日天数差异。若日均发货量仍然下降，建议分渠道检查未发货订单。", True),
+    ("本周设备开机率回升，但产量没有同步增加。请把停机时长与换班记录放在一起看，核实空转时段是否增加。", True),
+    # Anonymization leaves 客户A数, which is intentionally not a standalone placeholder.
+    ("本月新增客户数比上月增加<数值>家，复购率却略有下降。建议分开统计首次下单和重复下单金额，再比较渠道表现。", False),
+    ("本月逾期的应收款占总额的<数值>%，其中大部分已超过约定账期。建议按账龄分组列出未结订单，并核对最近一次收款记录。", True),
+    ("本期合格率保持稳定，抽检数量与上月基本持平。建议对照各品类抽检比例，确认是否存在漏检批次。", True),
+    ("仓库盘点发现账面数量和实际结存存在差异，主要集中在退货入库环节。请核对退货单据和入库时间，再安排复盘。", True),
+    ("本周订单总量有所增加，延迟交付主要集中在周末。建议按承诺日期与实际发货日期计算延迟天数，分渠道汇总结果。", True),
+    ("当前生产报表缺少部分工序记录，暂时无法判断损耗集中在哪个环节。建议补齐对应批次记录后重新汇总。", False),
+    ("本周搅拌记录与批次台账存在差异，部分批次缺少完整记录。建议先核实对应批次，再重新统计异常数量。", False),
+    ("本月速冻品退货占比高于上月，异常集中在夜间配送时段。请按配送线路拆分订单，并核对交接记录。", False),
+])
+def test_long_answer_mix(entry, answer, stage):
+    entry.answer = answer
+    query = "请分析本期经营报表。"
+    entry.post(query)
+    _, expected = capture.desensitize_for_training(query, answer)
+    assert [row["student_output"] for row in entry.rows()] == ([expected] if stage else [])
+    reason = "residual_name" if "客户A数" in expected else "protected"
+    assert capture.COUNTS["staged" if stage else reason] == 1
 
 
 def test_supplier_directory_is_scoped(entry):
