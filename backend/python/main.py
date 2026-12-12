@@ -791,13 +791,17 @@ async def lifespan(app: FastAPI):
 
     import asyncio
     from smartbi.services.ai_levels import enrollments
+    from smartbi.services.student_capture import report_outcomes
 
     enrollment_refresh = asyncio.create_task(enrollments.run(), name="ai_level_enrollments")
+    # Process-local counters must also be reported by non-leader workers.
+    capture_report = asyncio.create_task(report_outcomes(), name="student_capture_outcomes")
     try:
         yield
     finally:
         enrollment_refresh.cancel()
-        await asyncio.gather(enrollment_refresh, return_exceptions=True)
+        capture_report.cancel()
+        await asyncio.gather(enrollment_refresh, capture_report, return_exceptions=True)
 
     # Shutdown: cancel narrative_cache pruner task
     if _narrative_pruner_task is not None:

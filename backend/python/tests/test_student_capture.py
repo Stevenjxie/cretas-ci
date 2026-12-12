@@ -22,6 +22,7 @@ from smartbi.api import chat
 from smartbi.services import student_capture as capture
 from smartbi.services.teacher_provenance import verified_teacher
 from tests.analysis_cache_fixtures import MemoryCache
+from tests.distill_fixtures import issuer  # noqa: F401
 
 PAIR = ("local_canada", "test-27b")
 QUERY = "客户：虚构商行，电话13812345678，金额9876元，如何跟进？"
@@ -150,6 +151,112 @@ def entry(db, monkeypatch, egress_as_factory_request):
         yield state
 
 
+def test_rollback_and_reapply(entry):
+    cur = entry.cur
+    down = MIGRATION.parents[1] / "rollback/drop_smart_bi_student_candidates.sql"
+    cur.execute(down.read_text(encoding="utf8"))
+    cur.execute("""SELECT to_regprocedure('purge_unsigned_student()'),
+                   to_regclass('smart_bi_student_candidates'), to_regclass('smart_bi_student_daily'),
+                   to_regclass('smart_bi_student_total')""")
+    assert cur.fetchone() == (None,) * 4
+    cur.execute("UPDATE training_consent SET withdrawn_at=now() RETURNING factory_id")
+    assert cur.fetchall() == [("F006",)]
+    cur.execute("UPDATE training_consent SET withdrawn_at=NULL")
+    cur.execute(MIGRATION.read_text(encoding="utf8"))
+    entry.post()
+    assert len(entry.rows()) == 1
+    cur.execute("DELETE FROM training_consent")
+    assert not entry.rows()
+
+
+def test_exporter_rejects_staged_row(entry, issuer, tmp_path):  # noqa: F811
+    from scripts import export_distillation_dataset as exporter
+
+    entry.post()
+    staged, = entry.rows()
+    lists = {"F006": capture.lists_from_rows([], ["目录客户"])}
+    signed = issuer(dict(factory_id="F006", source="chat_qa", business_type="factory",
+                         input_text="本月产量多少", teacher_output="请核对生产报表。",
+                         metadata={"training_rule": capture.consent.RULE_VERSION, "desensitized": True}))
+    for rows, expected in (([staged], 0), ([staged, signed], 1)):
+        selected = exporter.gate_shared_rows(rows, {"F006": "shared_anon"}, lists)
+        assert [r["row"] for r in selected] == [signed] * expected
+        path = tmp_path / "out.jsonl"
+        exporter._write_jsonl(path, (exporter._to_sft_line(**r) for r in selected))
+        assert len(path.read_bytes().splitlines()) == expected
+
+
+async def test_worker_report(entry, caplog, monkeypatch):
+    entry.post()
+    entry.post("杀菌温度怎么调整更好", turn_id=entry.sampled())
+    ticks = []
+
+    async def tick(seconds):
+        ticks.append(seconds)
+        if len(ticks) == 2:
+            raise asyncio.CancelledError
+
+    with monkeypatch.context() as patch, caplog.at_level("INFO", logger=capture.__name__):
+        patch.setattr(capture, "asyncio", SimpleNamespace(sleep=tick))
+        with pytest.raises(asyncio.CancelledError):
+            await capture.report_outcomes()
+    line, = [r.getMessage() for r in caplog.records if "[student-capture]" in r.getMessage()]
+    assert ticks == [1800, 1800]
+    assert "'reached_sampling': 2" in line and "'staged': 1" in line and "'protected': 1" in line
+    assert all(t not in line for t in (QUERY, ANSWER, "杀菌", "F006", "operator"))
+
+
+@pytest.mark.parametrize("text", [
+    "客户虚构商行最近下单变少怎么办", "客户：虚构商行的订单怎么跟进", "建议联系虚构商行的负责人了解情况",
+    "供应商虚构粮油公司涨价怎么办", "李四经理说价格太高怎么办", "员工陈大文迟到怎么处理",
+    "王小明反馈交期延迟怎么办", "上海虚构食品有限公司...", "杀菌温度怎么调整更好",
+    "供应商：春风的订单怎么跟进", "春风的订单怎么跟进", "请联系徐总", "钱老板", "请问林师傅",
+    "春风合作社", "春风厂", "春风店", "春风集团", "目录客户", "虚构员工", "灭菌时间", "盐度",
+])
+async def test_privacy_controls(entry, text):
+    for pair in ((text, "请查看订单状态。"), ("如何核对订单？", text)):
+        try:
+            cleaned = await capture._sanitize("F006", 5, "sales", *pair)
+        except capture._Skip as exc:
+            assert exc.args[0] in {"protected", "residual_name", "residual"}
+        else:
+            assert not any(name in "".join(cleaned) for name in (
+                "虚构", "春风", "李四", "陈大文", "王小明", "徐总", "钱老板", "林师傅",
+                "杀菌温度", "目录客户", "灭菌时间", "盐度"))
+
+
+@pytest.mark.parametrize("query", ["如何核对库存？", "本月产量有变化吗？", "订单延迟怎么处理？"])
+def test_ordinary_questions_stage(entry, query):
+    entry.answer = "建议先核对报表，再检查异常记录。"
+    entry.post(query)
+    row, = entry.rows()
+    assert (row["input_text"], row["student_output"]) == (query, entry.answer)
+
+
+def test_supplier_directory_is_scoped(entry):
+    entry.cur.execute("INSERT INTO suppliers VALUES ('F006','春风',NULL,NULL), ('F007','秋雨',NULL,NULL)")
+    entry.post("春风最近交货怎么样")
+    assert not entry.rows() and capture.COUNTS["protected"] == 1
+    entry.post("秋雨最近交货怎么样", turn_id=entry.sampled())
+    assert len(entry.rows()) == 1
+
+
+def test_wrong_connection_scope(entry, db, monkeypatch):
+    @asynccontextmanager
+    async def mismatch():
+        async with (await db[1]()).acquire() as conn:
+            await conn.execute("SET app.factory_id='F007'")
+            yield conn
+
+    async def pool():
+        return SimpleNamespace(acquire=mismatch)
+
+    monkeypatch.setattr(config, "get_pg_pool", pool)
+    entry.post()
+    assert entry.grants == 1  # no permission recheck or budget reservation after scope mismatch
+    assert not entry.rows() and capture.COUNTS == {"reached_sampling": 1, "scope": 1}
+
+
 def test_stage_cache_retry_rls_revoke(entry):
     s = entry
     assert s.post().json()["answer"] == ANSWER
@@ -190,7 +297,8 @@ def test_no_stage(entry, monkeypatch, case):
         "withdrawn": "UPDATE training_consent SET withdrawn_at=now()",
         "qa": "UPDATE users SET username='QA-operator'",
         "probe": "UPDATE users SET username='probe'",
-        "secret": "INSERT INTO process_secret_policies VALUES ('F006','p','[]')",
+        "secret": """INSERT INTO process_secret_policies VALUES ('F006','p','[]');
+                   INSERT INTO product_types VALUES ('p','F006','pp','保密品种',NULL,NULL)""",
         "other_secret": """INSERT INTO process_secret_policies VALUES ('F999','pp','[]');
                          INSERT INTO product_types VALUES ('pp','F999','pp','虚构商行',NULL,NULL)""",
         "policy": "INSERT INTO factory_secrecy_settings VALUES ('F006','CUSTOMER_HELD',true)",

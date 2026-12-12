@@ -3,12 +3,14 @@ import asyncio
 from collections import Counter
 from contextlib import contextmanager
 import hmac
+import logging
 import os
 import re
 import unicodedata
 
 from common import factory_secrecy as secrecy, llm_router
 from common.process_secret_sql import ALL_PROTECTED_TERMS_SQL, FACTORY_DIRECTORY_SQL
+from common.sample_text_rules import _ORG_SUFFIX, _PERSON_ROLE, _SURNAMES
 from smartbi import config, tenant_ctx
 from smartbi.services import training_consent as consent
 from smartbi.services.corpus_anonymize import desensitize_for_training
@@ -16,6 +18,33 @@ from smartbi.services.process_secret_names import cannot_be_shared, lists_from_r
 from smartbi.services.teacher_provenance import has_forbidden_trace
 
 COUNTS = Counter()
+_DIRECTORY = FACTORY_DIRECTORY_SQL + """
+    UNION SELECT name FROM suppliers WHERE factory_id = $1 AND name IS NOT NULL
+"""
+_PROCESS = tuple(m.casefold() for m in (*consent.QA_INPUT_PROCESS_MARKERS, "成本明细", "单位成本"))
+# Capture-only privacy checks. A partial pseudonym (e.g. a name left before
+# 的客户A) is unsafe. Prefer losing ordinary possessives to retaining names.
+_RESIDUAL_NAME = re.compile(
+    rf"{_ORG_SUFFIX}|厂|店|合作社|客户|供应商|供货商|供货方|{_PERSON_ROLE}"
+    rf"|经理|老板|师傅|先生|女士|[\u3400-\u9fff]总"
+    rf"|(?<![\u3400-\u9fff])[{_SURNAMES}][\u3400-\u9fff]{{1,2}}"
+    r"|[\u3400-\u9fffA-Za-z]的"
+)
+_PLACEHOLDER = re.compile(r"(?:客户|供应商)[A-Z](?=$|[,。;!?])|金额<数值>")
+
+
+def _compact(text):
+    return "".join(unicodedata.normalize("NFKC", text).split())
+
+
+async def report_outcomes():
+    """Cumulative per-worker heartbeat, including idle workers. Only fixed keys."""
+    logger = logging.getLogger(__name__)
+    while True:
+        await asyncio.sleep(1800)
+        logger.info("[student-capture] pid=%d totals=%s", os.getpid(), dict(COUNTS))
+
+
 _ACCOUNT = """
     SELECT u.username FROM users u JOIN factories f ON f.id = u.factory_id
     WHERE u.factory_id = $1 AND u.id = $2 AND u.is_active AND u.deleted_at IS NULL
@@ -108,18 +137,21 @@ async def _sanitize(factory, user, role, query, answer):
         products = await conn.fetch(ALL_PROTECTED_TERMS_SQL)
         if len(products) != await conn.fetchval("SELECT count(*) FROM process_secret_policies"):
             raise _Skip("incomplete")
-        people = await conn.fetch(FACTORY_DIRECTORY_SQL, factory)
+        people = await conn.fetch(_DIRECTORY, factory)
         lists = lists_from_rows([dict(row) for row in products], [row["name"] for row in people])
+    texts = [_compact(t).casefold() for t in (query, answer)]
     if (not lists.directory or consent.qa_has_blocked_content(query, answer, directory=lists.directory)
             or cannot_be_shared(lists, query, answer)
-            or any(word in query + answer for word in ("配方", "配比", "用量", "成本明细", "单位成本"))):
+            or any(word in t for t in texts for word in _PROCESS)):
         raise _Skip("protected")
-    # Separate an explicit label from adjacent prose. Otherwise the suffix
-    # matcher consumes "核实客户" first and leaves the name after the colon.
+    # Keep explicit labels at a word boundary, including at the start.
+    # Otherwise the suffix matcher consumes "核实客户" before the colon.
     def separate_labels(text):
-        return re.sub(r'(?<!^)(客户(?:名称|名)?)(?=\s*[:：「“"『])', r' \1', text)
+        return re.sub(r'((?:客户|供应商|供货商|供货方)(?:名称|名)?)(?=\s*[:：「“"『])', r' \1', text).strip()
 
     pair = desensitize_for_training(separate_labels(query), separate_labels(answer))
+    if any(_RESIDUAL_NAME.search(_PLACEHOLDER.sub("", _compact(t))) for t in pair):
+        raise _Skip("residual_name")
     if (not all(t.strip() for t in pair) or sum(len(t.encode()) for t in pair) > 8192
             or any(re.search(r"[\d@]|https?://", t) or consent.mask_numbers(t) != t for t in pair)
             or has_forbidden_trace(pair)):
@@ -152,6 +184,7 @@ async def _stage(http, request, receipt, answer, user, role, permission):
     # same session rather than re-sampling them on transport retries.
     logical = str(request.turn_id) if request.turn_id else repr((request.session_id, query.strip()))
     turn = _digest(factory, f"chat:{user}:{logical}")
+    COUNTS["reached_sampling"] += 1
     if not _sampled(turn):
         raise _Skip("sampling")
     pool = await config.get_pg_pool()
@@ -176,8 +209,10 @@ async def _stage(http, request, receipt, answer, user, role, permission):
 
 async def capture(http, request, receipt, answer, user, role, permission):
     try:
-        if not _enabled() or receipt.get("student_final") != "1" or not local_student(receipt):
-            return
+        if not _enabled():
+            raise _Skip("disabled")
+        if receipt.get("student_final") != "1" or not local_student(receipt):
+            raise _Skip("receipt")
         await asyncio.wait_for(_stage(http, request, receipt, answer, user, role, permission), timeout=2)
         COUNTS["staged"] += 1
     except _Skip as exc:
