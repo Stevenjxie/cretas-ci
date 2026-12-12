@@ -1,0 +1,318 @@
+"""Real ASGI → router (fake HTTP) → disposable PostgreSQL, including FORCE RLS."""
+import asyncio
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlparse
+from uuid import uuid4
+
+import asyncpg
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+import httpx
+import jwt
+import psycopg2
+import pytest
+
+from auth_middleware import JWTAuthMiddleware
+from common import llm_router as router, smartbi_analysis_cache
+from smartbi import config, tenant_ctx
+from smartbi.api import chat
+from smartbi.services import student_capture as capture
+from smartbi.services.teacher_provenance import verified_teacher
+from tests.analysis_cache_fixtures import MemoryCache
+
+PAIR = ("local_canada", "test-27b")
+QUERY = "客户：虚构商行，电话13812345678，金额9876元，如何跟进？"
+ANSWER = "建议核实客户：虚构商行，确认金额9876元及电话13812345678后再联系。"
+MIGRATION = Path(__file__).parents[1] / "smartbi/database/migrations/V20261213_01__smart_bi_student_candidates.sql"
+
+
+@pytest.fixture
+def db():
+    dsn = os.getenv("SMARTBI_PG_DSN", "")
+    if not dsn:
+        pytest.skip("run with scripts/ci/run-with-test-postgres.sh")
+    assert urlparse(dsn).hostname in {"localhost", "127.0.0.1"}
+    assert urlparse(dsn).path.endswith("_test")
+    schema = "student_" + uuid4().hex
+    conn = psycopg2.connect(dsn)
+    conn.autocommit = True
+    cur = conn.cursor()
+    cur.execute(f"CREATE SCHEMA {schema}; SET search_path TO {schema}")
+    try:
+        cur.execute("""
+            DO $$ BEGIN CREATE ROLE smartbi_user; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+            GRANT USAGE ON SCHEMA """ + schema + """ TO smartbi_user;
+            CREATE TABLE training_consent(factory_id text PRIMARY KEY, consent_scope text, withdrawn_at timestamp);
+            INSERT INTO training_consent VALUES ('F006','shared_anon',NULL);
+            CREATE TABLE users(id bigint, username text, factory_id text, role_code text,
+                               full_name text, is_active boolean, deleted_at timestamp);
+            INSERT INTO users VALUES (5,'operator','F006','sales','虚构员工',true,NULL);
+            CREATE TABLE factories(id text, type text);
+            INSERT INTO factories VALUES ('F006','FACTORY');
+            CREATE TABLE customers(factory_id text,name text,contact_name text,contact_person text);
+            INSERT INTO customers VALUES ('F006','目录客户',NULL,NULL);
+            CREATE TABLE suppliers(LIKE customers);
+            CREATE TABLE product_types(id text, factory_id text, code text, name text, category text, product_category text);
+            CREATE TABLE process_secret_policies(factory_id text, product_type_id text, aliases text);
+            CREATE TABLE factory_secrecy_settings(factory_id text, item_code text, enabled boolean);
+            INSERT INTO factory_secrecy_settings VALUES ('F006','TRAINING_FILTER',true),('F006','EGRESS_REDACTION',true);
+            GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA """ + schema + """ TO smartbi_user;
+        """)
+        cur.execute(MIGRATION.read_text(encoding="utf8"))
+        cur.execute(MIGRATION.read_text(encoding="utf8"))
+
+        class Pool:
+            @asynccontextmanager
+            async def acquire(self):
+                c = await asyncpg.connect(dsn, server_settings={"search_path": schema})
+                try:
+                    await c.execute("SET ROLE smartbi_user")
+                    await c.fetchval("SELECT set_config('app.factory_id',$1,false)", tenant_ctx.get_factory_id())
+                    yield c
+                finally:
+                    await c.close()
+
+        async def pool():
+            return Pool()
+
+        yield cur, pool
+    finally:
+        cur.execute(f"RESET ROLE; DROP SCHEMA {schema} CASCADE")
+        conn.close()
+
+
+@pytest.fixture
+def entry(db, monkeypatch, egress_as_factory_request):
+    cur, pool = db
+    for name, value in dict(DISTILL_CAPTURE_ENABLED="1", DISTILL_CAPTURE_FACTORIES="F006",
+                            DISTILL_CAPTURE_ACCOUNTS="operator", DISTILL_CAPTURE_HMAC_KEY=uuid4().hex,
+                            SMARTBI_DISTILL_CAPTURE="1").items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(config, "get_pg_pool", pool)
+    monkeypatch.setattr(config, "get_cretas_pool", pool)
+    state = SimpleNamespace(answer=ANSWER, reason="stop", tools=None, calls=0, grants=0, allow=True,
+                            cache=MemoryCache(), cur=cur, legacy=[])
+    monkeypatch.setattr(smartbi_analysis_cache, "get_cache", lambda: state.cache)
+    monkeypatch.setattr(capture, "COUNTS", capture.Counter())
+    monkeypatch.setattr(router, "_LOCAL_27B_MODEL", PAIR[1])
+    monkeypatch.setattr(router, "_LOCAL_27B_PAIR", PAIR)
+    monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [PAIR])
+    monkeypatch.setattr(router, "_local_inflight", {})
+    monkeypatch.setattr(router, "_provider_config", lambda account: ("http://fake.invalid", "fixture"))
+    for name in ("_refuse_reason", "_cb_should_skip", "_quota_should_skip", "_log_cache_and_record_budget"):
+        monkeypatch.setattr(router, name, lambda *args, **kwargs: None)
+
+    class Transport:
+        async def post(self, url, **kwargs):
+            state.calls += 1
+            msg = {"content": state.answer, "tool_calls": state.tools}
+            return httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": state.reason}]},
+                                  request=httpx.Request("POST", url))
+
+    async def grant(request):
+        state.grants += 1
+        return state.grants == 1 or state.allow
+
+    async def legacy(*args, **kwargs):
+        state.legacy.append(1)
+
+    monkeypatch.setattr(router, "_client_for", lambda account: Transport())
+    monkeypatch.setattr(chat, "can_view_insight_prices", grant)
+    monkeypatch.setattr(chat, "_capture_qa_distillation", legacy)
+    secret = uuid4().hex
+    app = FastAPI()
+    app.add_middleware(JWTAuthMiddleware, jwt_secret=secret, enabled=True)
+    app.include_router(chat.router)
+    token = jwt.encode(dict(factoryId="F006", userId=5, role="sales", sub="operator"), secret, algorithm="HS256")
+    with TestClient(app) as client:
+        def post(query=QUERY, *, stream=False, headers=None, **extra):
+            body = dict(query=query, allow_tenant_data_fallback=False, turn_id=state.turn)
+            body.update(extra)
+            response = client.post("/general-analysis" + ("-stream" if stream else ""), json=body,
+                                   headers={"Authorization": "Bearer " + token, **(headers or {})})
+            assert response.status_code == 200
+            return response
+
+        def rows():
+            cur.execute("SELECT * FROM smart_bi_student_candidates")
+            return [dict(zip([d.name for d in cur.description], row)) for row in cur.fetchall()]
+
+        def sampled():
+            while True:
+                turn = str(uuid4())
+                if capture._sampled(capture._digest("F006", "chat:5:" + turn)):
+                    return turn
+
+        state.post, state.rows, state.sampled, state.turn = post, rows, sampled, sampled()
+        yield state
+
+
+def test_stage_cache_retry_rls_revoke(entry):
+    s = entry
+    assert s.post().json()["answer"] == ANSWER
+    assert s.calls == 1 and not s.legacy
+    row, = s.rows()
+    assert row["factory_id"] == "F006" and row["student_served_by"] == "/".join(PAIR)
+    assert row["teacher_output"] is None and not verified_teacher(row, text_export=True)
+    for field in ("input_text", "student_output"):
+        assert all(t not in row[field] for t in ("13812345678", "9876", "虚构商行"))
+        assert "<数值>" in row[field]
+    assert s.post(turn_id=s.sampled()).json()["cacheHit"] and s.calls == 1
+    s.cache.values.clear()
+    s.post()
+    assert s.calls == 2 and len(s.rows()) == 1
+    s.cur.execute("SELECT used FROM smart_bi_student_total")
+    assert s.cur.fetchall() == [(1,)]
+    s.cur.execute("SET ROLE smartbi_user; SET app.factory_id='F007'")
+    assert not s.rows()
+    s.cur.execute("SET app.factory_id='F006'")
+    assert len(s.rows()) == 1
+    s.cur.execute("UPDATE training_consent SET withdrawn_at=now(); RESET ROLE")
+    assert not s.rows()
+
+
+@pytest.mark.parametrize("case", [
+    "off", "kill", "allowlist", "consent", "withdrawn", "qa", "probe", "account", "synthetic", "eval",
+    "secret", "other_secret", "directory", "cross", "upload", "template", "tools", "missing", "short",
+    "truncated", "oversize", "revoked", "total", "policy", "audit", "filter", "not27", "unsampled",
+])
+def test_no_stage(entry, monkeypatch, case):
+    s = entry
+    env = {"off": ("DISTILL_CAPTURE_ENABLED", "0"), "kill": ("SMARTBI_DISTILL_CAPTURE", "0"),
+           "allowlist": ("DISTILL_CAPTURE_FACTORIES", "F007"), "account": ("DISTILL_CAPTURE_ACCOUNTS", "")}
+    if case in env:
+        monkeypatch.setenv(*env[case])
+    sql = {
+        "consent": "UPDATE training_consent SET consent_scope='private'",
+        "withdrawn": "UPDATE training_consent SET withdrawn_at=now()",
+        "qa": "UPDATE users SET username='QA-operator'",
+        "probe": "UPDATE users SET username='probe'",
+        "secret": "INSERT INTO process_secret_policies VALUES ('F006','p','[]')",
+        "other_secret": """INSERT INTO process_secret_policies VALUES ('F999','pp','[]');
+                         INSERT INTO product_types VALUES ('pp','F999','pp','虚构商行',NULL,NULL)""",
+        "policy": "INSERT INTO factory_secrecy_settings VALUES ('F006','CUSTOMER_HELD',true)",
+        "audit": "INSERT INTO factory_secrecy_settings VALUES ('F006','AI_SECRECY_AUDIT',true)",
+        "filter": "UPDATE factory_secrecy_settings SET enabled=false",
+        "total": "INSERT INTO smart_bi_student_total VALUES ((now() AT TIME ZONE 'Asia/Shanghai')::date,25)",
+    }
+    if case in sql:
+        s.cur.execute(sql[case])
+    if case in {"qa", "probe"}:
+        monkeypatch.setenv("DISTILL_CAPTURE_ACCOUNTS", "QA-operator,probe")
+    if case == "tools":
+        s.tools = [{"type": "function"}]
+    if case == "truncated":
+        s.reason = "length"
+    if case == "revoked":
+        s.allow = False
+    if case == "missing":
+        monkeypatch.setattr(router, "_note_served", lambda *args: None)
+    if case == "not27":
+        monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [router._LOCAL_PAIR])
+    if case == "short":
+        s.answer = ""
+    if case == "oversize":
+        s.answer = "超长回答。" * 600
+    if case == "unsampled":
+        while capture._sampled(capture._digest("F006", "chat:5:" + s.turn)):
+            s.turn = str(uuid4())
+    options = {"cross": {"factoryId": "F007"}, "upload": {"sheet_id": "9"},
+               "template": {"template_code": "report"}, "directory": {"query": "目录客户如何跟进？"},
+               "synthetic": {"query": "QATEST_请分析"}, "eval": {"headers": {"X-Eval": "1"}}}
+    if case == "upload":
+        async def owned(*args):
+            return 9
+        monkeypatch.setattr(chat, "_require_owned_upload_id", owned)
+    s.post(**options.get(case, {}))
+    assert s.calls == 1
+    assert not s.rows()
+    s.cur.execute("SELECT count(*) FROM smart_bi_student_daily")
+    assert s.cur.fetchone() == (0,)
+
+
+def test_sixth(entry):
+    s = entry
+    for index in range(6):
+        s.post(QUERY + str(index), turn_id=s.sampled())
+        assert len(s.rows()) == min(5, index + 1)
+    assert s.calls == 6 and capture.COUNTS["cap"] == 1
+
+
+def test_capture_failure_identical(entry, monkeypatch, caplog):
+    s = entry
+    monkeypatch.setattr(chat, "time", SimpleNamespace(time=lambda: 100))
+    revision = uuid4()
+    monkeypatch.setattr("tests.analysis_cache_fixtures.uuid4", lambda: revision)
+    monkeypatch.delenv("DISTILL_CAPTURE_ENABLED")
+    expected = s.post().content
+    s.cache.values.clear()
+    monkeypatch.setenv("DISTILL_CAPTURE_ENABLED", "1")
+
+    def broken(*args):
+        raise ValueError(QUERY)
+
+    monkeypatch.setattr(capture, "desensitize_for_training", broken)
+    assert s.post().content == expected
+    assert s.calls == 2 and capture.COUNTS["error"] == 1 and not s.rows()
+    assert QUERY not in caplog.text
+
+
+def test_stream(entry, monkeypatch):
+    async def stream(*args, **kwargs):
+        yield ANSWER
+    monkeypatch.setattr(chat, "_stream_llm_response", stream)
+    assert ANSWER in entry.post(stream=True, turn_id=None).text
+    assert not entry.rows()
+
+
+async def test_concurrent_reservations_and_expiry(entry, db):
+    s = entry
+    token = tenant_ctx.set_factory_id("F006")
+    try:
+        async def body():
+            return {"query": QUERY}
+
+        async def allowed(http):
+            return True
+
+        http = SimpleNamespace(state=SimpleNamespace(factory_id="F006", auth_method="jwt"),
+                               headers={}, query_params={}, json=body)
+        receipt = {"served_by": "/".join(PAIR), "student_final": "1"}
+        await asyncio.gather(*(capture.capture(
+            http, chat.GeneralAnalysisRequest(query=QUERY, turn_id=s.sampled()), receipt, ANSWER, 5, "sales", allowed
+        ) for _ in range(9)))
+        assert len(s.rows()) == 5 and capture.COUNTS["cap"] == 4
+        s.cur.execute("SELECT used FROM smart_bi_student_total")
+        assert s.cur.fetchall() == [(5,)]
+        s.cur.execute("UPDATE smart_bi_student_candidates SET expires_at=now()-interval '1 second' "
+                      "WHERE sample_id=(SELECT sample_id FROM smart_bi_student_candidates LIMIT 1)")
+        s.cur.execute("SET ROLE smartbi_user; SET app.factory_id='F006'")
+        assert len(s.rows()) == 4
+        s.cur.execute("RESET ROLE")
+        await capture.prune_expired(await db[1]())
+        assert len(s.rows()) == 4
+    finally:
+        tenant_ctx.reset_factory_id(token)
+
+
+def test_validation_fallback(entry, monkeypatch):
+    monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [router._LOCAL_PAIR, PAIR])
+    original = router._validate_output
+    monkeypatch.setattr(router, "_validate_output",
+                        lambda slot, content: "invalid" if entry.calls == 1 else original(slot, content))
+    assert entry.post().json()["answer"] == ANSWER
+    assert entry.calls == 2 and not entry.rows()
+
+
+def test_sampling_and_text_only_browser_retry(entry, monkeypatch):
+    assert sum(capture._sampled(i.to_bytes(32, "big")) for i in range(100)) == 5
+    query = QUERY
+    while not capture._sampled(capture._digest("F006", "chat:5:" + repr((None, query)))):
+        monkeypatch.setenv("DISTILL_CAPTURE_HMAC_KEY", uuid4().hex)
+    entry.post(query, turn_id=None)
+    entry.cache.values.clear()
+    entry.post(query, turn_id=None)
+    assert entry.calls == 2 and len(entry.rows()) == 1

@@ -517,6 +517,13 @@ async def lifespan(app: FastAPI):
                     except Exception:
                         pass
                     logger.warning(f"[ask-history] prune failed: {ex}")
+                try:
+                    from smartbi.services.student_capture import prune_expired as _prune_students
+                    pool = await _get_pg_pool_cs()
+                    if pool is not None:
+                        await _prune_students(pool)
+                except Exception:
+                    logger.warning("[student-capture] expiry cleanup failed")
                 await _asyncio.sleep(1800)  # 30 min cadence
 
         if _is_leader:

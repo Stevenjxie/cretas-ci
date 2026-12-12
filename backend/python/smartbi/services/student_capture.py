@@ -1,0 +1,195 @@
+"""Short-lived, unsigned student answers. Never publish to the teacher corpus."""
+import asyncio
+from collections import Counter
+from contextlib import contextmanager
+import hmac
+import os
+import re
+import unicodedata
+
+from common import factory_secrecy as secrecy, llm_router
+from common.process_secret_sql import ALL_PROTECTED_TERMS_SQL, FACTORY_DIRECTORY_SQL
+from smartbi import config, tenant_ctx
+from smartbi.services import training_consent as consent
+from smartbi.services.corpus_anonymize import desensitize_for_training
+from smartbi.services.process_secret_names import cannot_be_shared, lists_from_rows
+from smartbi.services.teacher_provenance import has_forbidden_trace
+
+COUNTS = Counter()
+_ACCOUNT = """
+    SELECT u.username FROM users u JOIN factories f ON f.id = u.factory_id
+    WHERE u.factory_id = $1 AND u.id = $2 AND u.is_active AND u.deleted_at IS NULL
+      AND f.type = 'FACTORY' AND lower(u.role_code) = $3
+      AND NOT EXISTS (SELECT 1 FROM process_secret_policies WHERE factory_id = $1)
+"""
+_INSERT = """
+    INSERT INTO smart_bi_student_candidates
+        (factory_id, turn_digest, input_digest, input_text, student_output, student_served_by, training_rule)
+    VALUES ($1,$2,$3,$4,$5,$6,$7)
+    ON CONFLICT (factory_id, turn_digest) DO NOTHING RETURNING sample_id
+"""
+_TOTAL = """
+    INSERT INTO smart_bi_student_total VALUES ($1,1)
+    ON CONFLICT (budget_day) DO UPDATE SET used = smart_bi_student_total.used + 1
+    WHERE smart_bi_student_total.used < 25 RETURNING used
+"""
+_FACTORY = """
+    INSERT INTO smart_bi_student_daily VALUES ($1,$2,1)
+    ON CONFLICT (budget_day,factory_id) DO UPDATE SET used = smart_bi_student_daily.used + 1
+    WHERE smart_bi_student_daily.used < 5 RETURNING used
+"""
+
+
+class _Skip(Exception):
+    """Abort the whole transaction, including earlier reservations."""
+
+
+def _enabled():
+    return os.getenv("DISTILL_CAPTURE_ENABLED") == "1" and os.getenv("SMARTBI_DISTILL_CAPTURE", "1") != "0"
+
+
+def _configured(name):
+    return {v.strip() for v in os.getenv(name, "").split(",") if v.strip()}
+
+
+@contextmanager
+def bind_student_call():
+    # Preserve any enclosing observer even on cancellation. Never retry generation.
+    token = llm_router._served_holder.set(None)
+    try:
+        try:
+            receipt = llm_router.begin_served_capture()
+            receipt["student_watch"] = "1"
+        except Exception:
+            COUNTS["error"] += 1
+            receipt = {}
+        yield receipt
+    finally:
+        llm_router._served_holder.reset(token)
+
+
+def local_student(receipt):
+    account, _, model = receipt.get("served_by", "").partition("/")
+    return (account in {"local_canada", "local_aurora"}
+            and model == llm_router._LOCAL_27B_MODEL and "27b" in model.lower())
+
+
+def _digest(factory, message):
+    secret = os.environ["DISTILL_CAPTURE_HMAC_KEY"].encode()
+    if len(secret) < 32:
+        raise _Skip("configuration")
+    key = hmac.digest(secret, factory.encode(), "sha256")
+    return hmac.digest(key, message.encode(), "sha256")
+
+
+def _sampled(digest):
+    return int.from_bytes(digest, "big") % 100 < 5
+
+
+def _marked(text):
+    normalized = unicodedata.normalize("NFKC", text).upper()
+    return any(marker in normalized for marker in ("QA-", "QATEST_", "PROBE", "ACCEPTANCE", "SYNTHETIC", "EVAL"))
+
+
+async def _sanitize(factory, user, role, query, answer):
+    pool = await config.get_cretas_pool()
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+        account = await conn.fetchval(_ACCOUNT, factory, user, role)
+        # Positive enrollment of real accounts only. Probe and acceptance users stay out.
+        if not account or _marked(account) or account not in _configured("DISTILL_CAPTURE_ACCOUNTS"):
+            raise _Skip("account")
+        settings = {r["item_code"]: r["enabled"] for r in await conn.fetch(secrecy.SETTINGS_SQL, factory)}
+        if (any(secrecy.resolve(settings, c) for c in (
+                secrecy.PROCESS_SECRET, secrecy.PLATFORM_RECIPE_BLOCK, secrecy.CUSTOMER_HELD,
+                secrecy.AI_SECRECY_AUDIT))
+                or not all(secrecy.resolve(settings, c) for c in (
+                    secrecy.EGRESS_REDACTION, secrecy.TRAINING_FILTER))):
+            raise _Skip("policy")
+        products = await conn.fetch(ALL_PROTECTED_TERMS_SQL)
+        if len(products) != await conn.fetchval("SELECT count(*) FROM process_secret_policies"):
+            raise _Skip("incomplete")
+        people = await conn.fetch(FACTORY_DIRECTORY_SQL, factory)
+        lists = lists_from_rows([dict(row) for row in products], [row["name"] for row in people])
+    if (not lists.directory or consent.qa_has_blocked_content(query, answer, directory=lists.directory)
+            or cannot_be_shared(lists, query, answer)
+            or any(word in query + answer for word in ("配方", "配比", "用量", "成本明细", "单位成本"))):
+        raise _Skip("protected")
+    # Separate an explicit label from adjacent prose. Otherwise the suffix
+    # matcher consumes "核实客户" first and leaves the name after the colon.
+    def separate_labels(text):
+        return re.sub(r'(?<!^)(客户(?:名称|名)?)(?=\s*[:：「“"『])', r' \1', text)
+
+    pair = desensitize_for_training(separate_labels(query), separate_labels(answer))
+    if (not all(t.strip() for t in pair) or sum(len(t.encode()) for t in pair) > 8192
+            or any(re.search(r"[\d@]|https?://", t) or consent.mask_numbers(t) != t for t in pair)
+            or has_forbidden_trace(pair)):
+        raise _Skip("residual")
+    return pair
+
+
+async def _stage(http, request, receipt, answer, user, role, permission):
+    factory = http.state.factory_id
+    if (http.state.auth_method != "jwt" or not user or not role or role.startswith("platform")
+            or getattr(http.state, "platform_view_marker", False)
+            or factory != tenant_ctx.get_factory_id() or tenant_ctx.get_cross_tenant_reason()
+            or factory not in _configured("DISTILL_CAPTURE_FACTORIES")
+            or not consent.is_training_tenant(factory) or consent.is_synthetic_factory(factory)
+            or _marked(factory) or http.query_params or http.headers.get("x-no-training-capture")
+            or any(h.startswith(("x-eval", "x-probe", "x-synthetic", "x-qa-", "x-acceptance")) for h in http.headers)):
+        raise _Skip("identity")
+    # Reject ignored extra keys too (including body tenant overrides), history and tool context.
+    body = await http.json()
+    if (set(body) - {"query", "message", "turn_id", "allow_tenant_data_fallback", "session_id",
+                     "upload_explicitly_selected", "data", "fields"}
+            or request.upload_explicitly_selected or request.data or request.fields
+            or bool(request.query) == bool(request.message)
+            or request.session_id and _marked(request.session_id)):
+        raise _Skip("source")
+    query = request.effective_query
+    if _marked(query) or _marked(answer) or has_forbidden_trace([query, answer]):
+        raise _Skip("source")
+    # chatAnalysis currently omits turn_id. Collapse repeated questions in the
+    # same session rather than re-sampling them on transport retries.
+    logical = str(request.turn_id) if request.turn_id else repr((request.session_id, query.strip()))
+    turn = _digest(factory, f"chat:{user}:{logical}")
+    if not _sampled(turn):
+        raise _Skip("sampling")
+    pool = await config.get_pg_pool()
+    async with pool.acquire() as conn, conn.transaction():
+        if await conn.fetchval("SELECT current_setting('app.factory_id', true)") != factory:
+            raise _Skip("scope")
+        # Serialize withdrawal with insertion; the revocation trigger purges earlier rows.
+        scope = await conn.fetchval(consent.SELECT_SCOPE_SQL + " FOR SHARE", factory)
+        if scope != "shared_anon":
+            raise _Skip("consent")
+        clean, output = await _sanitize(factory, user, role, query, answer)
+        if not await permission(http) or not _enabled():
+            raise _Skip("permission")
+        day = await conn.fetchval("SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date")
+        if not await conn.fetchval(_FACTORY, day, factory) or not await conn.fetchval(_TOTAL, day):
+            raise _Skip("cap")
+        digest = _digest(factory, "chat_qa:chat-general-text-v2:" + clean)
+        if not await conn.fetchval(_INSERT, factory, turn, digest, clean, output,
+                                   receipt["served_by"], consent.RULE_VERSION):
+            raise _Skip("duplicate")
+
+
+async def capture(http, request, receipt, answer, user, role, permission):
+    try:
+        if not _enabled() or receipt.get("student_final") != "1" or not local_student(receipt):
+            return
+        await asyncio.wait_for(_stage(http, request, receipt, answer, user, role, permission), timeout=2)
+        COUNTS["staged"] += 1
+    except _Skip as exc:
+        COUNTS[exc.args[0]] += 1
+    except Exception:
+        # Never stringify the exception: database and transport errors may include raw values.
+        COUNTS["error"] += 1
+
+
+async def prune_expired(pool):
+    """Keep purging after the pilot stops. Platform RLS admits expired rows only."""
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("SELECT set_config('app.factory_id','__platform__',true), "
+                           "set_config('app.smartbi_platform_scope','on',true)")
+        await conn.execute("DELETE FROM smart_bi_student_candidates WHERE expires_at <= now()")
