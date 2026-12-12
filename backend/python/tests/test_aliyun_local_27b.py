@@ -75,7 +75,7 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
     outcomes.update({1: failure, 2: failure})
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    assert outcomes["timeouts"] == [8.0 if slot == "chat" else 12.0] * 2
+    assert outcomes["timeouts"] == [15.0 if slot == "chat" else 12.0] * 2
     if path != "chat-stream":
         assert response.status_code == 503
         assert response.json()["success"] is False
@@ -109,7 +109,8 @@ def test_27b_hop_override(nodes, slot, path, monkeypatch):
     assert r._local_27b_attempt_budget(selected, 24) == 2
     assert r._local_27b_attempt_budget(selected, 26) == 0
     monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "nan")
-    assert r._local_27b_attempt_budget(selected, 0) == (8 if slot == "chat" else 12)
+    assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 12)
+    assert r._local_27b_attempt_budget(selected, 15) == 11
 
 
 def test_timeouts(nodes):
@@ -130,7 +131,7 @@ async def test_related_respects_shorter_web_deadline(nodes, monkeypatch):
     with pytest.raises(r.LocalModelBusy):
         await _generate_related_questions("question", "answer")
     assert len(hits) == 2
-    assert all(0 < value <= 8 for value in outcomes["timeouts"])
+    assert all(0 < value <= 13 for value in outcomes["timeouts"])
     assert call.await_args.kwargs["total_timeout"] == 13
 
 

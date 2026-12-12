@@ -1,5 +1,14 @@
 # Windows local release stage
 
+With cloud generation disabled, the Python router gives each local 27B
+CHAT attempt up to 15 seconds (`LLM_LOCAL_27B_CHAT_TIMEOUT_S`) and each
+INSIGHTS attempt up to 12 seconds (`LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S`).
+Use positive finite seconds. Invalid overrides restore the defaults.
+Both nodes share a 26-second budget per chain, so a 15-second first
+attempt leaves at most 11 seconds for failover. Shorter caller deadlines
+still apply, including 13 seconds for related questions. For streams the
+budget covers the wait for first content, not the entire response.
+
 Run these commands in PowerShell 7.4 or later from the orchestration worktree.
 
 ```powershell
