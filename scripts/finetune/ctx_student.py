@@ -40,7 +40,8 @@ ADJUDICATED_WEIGHT = 0.5
 
 # ---------------------------------------------------------------- io
 def read_jsonl(path):
-    return [json.loads(x) for x in Path(path).read_text(encoding='utf-8').splitlines() if x.strip()]
+    import distill_common as dc
+    return [dc.strict_json(x) for x in Path(path).read_text(encoding='utf-8').splitlines() if x.strip()]
 
 
 def sha256_file(path):
@@ -72,16 +73,14 @@ def load_splits(root=DATA, extra=(), verify=True, mode='known'):
     root = Path(root)
     if verify:
         verify_frozen(root)
+    import distill_common as dc
     out = {s: [] for s in SPLIT_NAMES}
     for s in ('train', 'validation', 'calibration'):
         for r in read_jsonl(root / ('silver-%s.jsonl' % s)):
-            out[s].append(dict(r, weight=1.0, adjudicated=False))
+            if dc.verified_teacher(r):
+                out[s].append(dict(r, weight=1.0, adjudicated=False))
     # silver-adjudicated.jsonl (Claude 2-of-3 tie-break) is quarantined 2026-12-10 and never loaded.
-    import distill_common as dc
-    extra_rows = [dict(r, weight=1.0, adjudicated=False) for path in extra for r in read_jsonl(path)]
-    for r in [r for rows in out.values() for r in rows] + extra_rows:
-        if dc.has_anthropic_label(r):
-            raise dc.ClaudeOutputForbidden('row %s carries a Claude label' % r.get('id'))
+    extra_rows = [dict(r, weight=1.0, adjudicated=False) for path in extra for r in dc.training_rows(path)]
     excluded = read_jsonl(root / 'review-queue.jsonl')
     if mode == 'unseen':
         out['train'] += [r for r in extra_rows if r['family'] not in {x['family'] for n in SPLIT_NAMES[1:] for x in out[n]}]
@@ -550,8 +549,8 @@ def load_pool(path, version=3, split_field='split_known'):
     out = {s: [] for s in SPLIT_NAMES}
     dropped = Counter()
     for r in read_jsonl(path):
-        if dc.has_anthropic_label(r) or r.get('batch') == 'v2-adjudicated':
-            dropped['claude_output'] += 1
+        if not dc.verified_teacher(r):
+            dropped['unverified_teacher'] += 1
             continue
         v = v4.label_view(r, version)
         if v is None:

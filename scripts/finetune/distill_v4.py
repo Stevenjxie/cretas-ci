@@ -29,7 +29,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from distill_common import (ACTS, NONE_KEY, PARAM_SOURCES, ApiStop, DollarClient, SchemaError, build_intent_table,  # noqa: E402
-                            derive_read_only, read_jsonl, validate_sample, write_jsonl, ClaudeOutputForbidden, forbid_anthropic, has_anthropic_label)
+                            derive_read_only, read_jsonl, validate_sample, write_jsonl, ClaudeOutputForbidden, forbid_anthropic,
+                            training_rows, verified_teacher, verified_projection)
 import distill_pipeline as dp  # noqa: E402
 import teacher_bakeoff as tb  # noqa: E402
 
@@ -169,6 +170,9 @@ def label_rows(rows, table, work, cap_openai, cap_anthropic, luna_share=.25, pai
     import threading
     for m, _effort in (pair or (MAIN, SECOND)):
         forbid_anthropic(m)
+    rows = [r for r in rows if verified_teacher(r)]
+    if not rows:
+        return dict(luna={}, hard_spent={}, stopped=['no verified input'])
     if not use_luna:
         luna_share = 0.0          # the whole OpenAI cap goes to the hard teacher
     work = Path(work)
@@ -241,10 +245,11 @@ def pair_of(r):
 
 
 def assemble(work, table):
-    rows = read_jsonl(Path(work) / 'labeled-raw.jsonl')
+    rows = training_rows(Path(work) / 'labeled-raw.jsonl')
     silver, queue, why = [], [], Counter()
     for r in rows:
         m1, m2 = pair_of(r)
+        forbid_anthropic(teacher_set(r))
         t, o = r['hard'][m1], r['hard'][m2]
         base = {k: r[k] for k in ('id', 'utterance', 'state', 'candidates', 'read_only', 'family', 'generator_plan', 'source')}
         luna = r['luna']
@@ -255,13 +260,13 @@ def assemble(work, table):
             row = dict(base, read_only=derive_read_only(t['intent'], r['state'], table), dialogue_act=t['dialogue_act'],
                        intent=t['intent'], teacher_probs=probs, teachers=teachers, teacher_set=teacher_set(r),
                        agreement=True)
-            silver.append(row)
+            silver.append(verified_projection(r, row))
             why['agreed'] += 1
         else:
             reason = ('no_luna' if not probs else 'invalid_main' if t['issue'] else 'invalid_second' if o['issue']
                       else 'disagree_act' if t['dialogue_act'] != o['dialogue_act'] else 'disagree_intent')
-            queue.append(dict(base, teacher_probs=probs, teachers=teachers, teacher_set=teacher_set(r),
-                              agreement=False, review_reason=reason))
+            queue.append(verified_projection(r, dict(base, teacher_probs=probs, teachers=teachers, teacher_set=teacher_set(r),
+                              agreement=False, review_reason=reason)))
             why[reason] += 1
     write_jsonl(Path(work) / 'silver.jsonl', silver)
     write_jsonl(Path(work) / 'review-queue.jsonl', queue)
@@ -279,19 +284,26 @@ def build_dataset(sources, relabel_paths, exclude_ids, table):
       they now sit next to. ``exclude_ids`` (e.g. reviewed tuning items) never enter.
     """
     pool = {}
+    parents = {}
     for name, silver, queue, tset in sources:
-        for r in read_jsonl(silver):
+        forbid_anthropic(tset)
+        for r in training_rows(silver):
+            parents[r['id']] = r
             pool[r['id']] = dict(r, batch=name, v1=dict(dialogue_act=r['dialogue_act'], intent=r['intent'], agreed=True,
                                                         teacher_set=r.get('teacher_set') or tset))
-        for r in read_jsonl(queue) if queue else []:
+        for r in training_rows(queue) if queue else []:
             if r['id'] in pool or not r.get('teacher_probs'):
                 continue
+            parents[r['id']] = r
             pool[r['id']] = dict(r, batch=name, dialogue_act=None, intent=None,
                                  v1=dict(dialogue_act=None, intent=None, agreed=False, teacher_set=r.get('teacher_set') or tset,
                                          reason=r.get('review_reason')))
     merged = {}
     for path in relabel_paths:                        # one row may be labelled by several runs (main now, second later)
-        for r in read_jsonl(path):
+        for r in training_rows(path):
+            parent = parents.setdefault(r['id'], r)
+            if any(parent.get(k) != r.get(k) for k in ('factory_id', 'utterance', 'state', 'candidates')):
+                raise ValueError('relabel input mismatch')
             m = merged.setdefault(r['id'], dict(r, hard={}, pair=[]))
             m['hard'].update(r['hard'])
             m['pair'] += [p for p in r.get('pair') or [] if p not in m['pair']]
@@ -327,7 +339,7 @@ def build_dataset(sources, relabel_paths, exclude_ids, table):
         r['soft_stale'] = bool(v3 and v1 and r.get('teacher_probs') is not None and (v3['dialogue_act'], v3['intent']) != (v1['dialogue_act'], v1['intent']))
         if not r.get('teacher_probs') and not ((v1 or {}).get('agreed') or (v3 or {}).get('agreed')):
             continue                                          # neither a hard nor a soft label: nothing to learn
-        out.append(r)
+        out.append(verified_projection(parents[r['id']], r))
     return out
 
 
@@ -357,6 +369,7 @@ def dataset(work, table):
     # quarantined 2026-12-10 and never enter a pool.
     relabel = []
     pool = build_dataset(sources, relabel, exclude, table)
+    original = {r['id']: dict(r) for r in pool}
     for r in pool:                                   # split key: the label we would train on (v3 view, else v1)
         v = label_view(r, 3)
         r['_key_act'] = (v or {}).get('dialogue_act') or (r.get('generator_plan') or {}).get('dialogue_act')
@@ -369,6 +382,7 @@ def dataset(work, table):
         r['split_known'] = known[r['id']]
         r['split_family'] = fam[r['family']]
         r.pop('_key_act'), r.pop('_key_intent')
+    pool = [verified_projection(original[r['id']], r) for r in pool]
     write_jsonl(Path(work) / 'pool-v4.jsonl', pool)
     rep = dataset_report(pool)
     (Path(work) / 'dataset-report.json').write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding='utf-8')

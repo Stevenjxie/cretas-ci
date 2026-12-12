@@ -37,7 +37,7 @@ def read_jsonl(path):
     path = Path(path)
     if not path.exists():
         return []
-    return [json.loads(x) for x in path.read_text(encoding='utf-8').splitlines() if x.strip()]
+    return [strict_json(x) for x in path.read_text(encoding='utf-8').splitlines() if x.strip()]
 
 
 def write_jsonl(path, rows):
@@ -230,7 +230,17 @@ class ApiStop(RuntimeError):
 # Claude (any claude-* / Fable model, Claude Code / subagents) never generates, labels, adjudicates or
 # grades rows that can reach a training / distillation / calibration set. See
 # .claude/rules/no-claude-output-in-training.md.
-ANTHROPIC_MARKERS = ('claude', 'anthropic', 'fable')
+# Import the stdlib-only gate without starting SmartBI's service package.
+sys.path.insert(0, str(CATALOG_PY / 'smartbi' / 'services'))
+try:
+    from teacher_provenance import (has_forbidden_trace, strict_json, verified_projection,
+                                    verified_teacher)
+finally:
+    sys.path.pop(0)
+
+
+def training_rows(path):
+    return [r for r in read_jsonl(path) if verified_teacher(r)]
 
 
 class ClaudeOutputForbidden(ApiStop):
@@ -238,8 +248,7 @@ class ClaudeOutputForbidden(ApiStop):
 
 
 def is_anthropic_model(name):
-    s = str(name or '').lower()
-    return any(m in s for m in ANTHROPIC_MARKERS)
+    return has_forbidden_trace(name)
 
 
 def forbid_anthropic(model):
@@ -249,11 +258,7 @@ def forbid_anthropic(model):
 
 
 def has_anthropic_label(row):
-    """True when any provenance field of a sample names a Claude model."""
-    if row.get('claude') is not None:          # distill_claude_teacher wrote its answer under this key
-        return True
-    keys = ('teachers', 'teacher_set', 'teacher_model', 'model', 'gen_model', 'generator_plan', 'label_source')
-    return any(is_anthropic_model(json.dumps(row.get(k), ensure_ascii=False)) for k in keys if row.get(k) is not None)
+    return has_forbidden_trace(row)
 
 
 class DollarClient:

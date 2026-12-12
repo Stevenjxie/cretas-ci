@@ -26,6 +26,7 @@ from scripts import export_distillation_dataset as export_mod
 from smartbi.services import distillation_capture as dc
 from smartbi.services import process_secret_names as psn
 from smartbi.services.training_consent import RULE_VERSION
+from tests.distill_fixtures import issuer  # noqa: F401
 from tests.test_learning_cross_factory import _Pool as _LearnerPool
 from tests.test_process_secret_corpus_scripts import _Pool, _judge_pool
 
@@ -243,46 +244,45 @@ async def test_a_failed_lookup_held_on_the_last_good_lists_still_splits_on_d(wor
 
 
 @pytest.mark.parametrize("state", STATES)
-async def test_private_export(world, state, tmp_path):
+async def test_private_export(world, issuer, state, tmp_path):
     """Through _export_private: the file a private factory's own model would train on."""
     world.set(state)
-    rows = [_row(k) for k in SAMPLES]
+    rows = [issuer(_row(k)) for k in SAMPLES]
     pool = _Pool({"training_consent": [{"factory_id": F, "consent_scope": "private"}],
                   "smart_bi_distillation_samples": rows})
     args = argparse.Namespace(factory=F, out=str(tmp_path), source=None, business_type=None, min_quality=None)
     await export_mod._export_private(args, pool)
     lines = (tmp_path / f"dataset_private_{F}.jsonl").read_text(encoding="utf-8").splitlines()
-    assert _kinds(json.loads(line)["meta"]["id"] for line in lines) == kept(state)
+    assert _kinds(json.loads(line)["meta"]["id"] for line in lines) == {"plain"}
 
 
 @pytest.mark.parametrize("state", STATES)
-async def test_the_shared_export_never_takes_a_factorys_own_terms(world, state):
+async def test_the_shared_export_never_takes_a_factorys_own_terms(world, issuer, state):
     """Crosses factories, so no switch opens it (Java checkSharedContent): with d off the product
-    and the process value stay out of the shared set while the same rows go into the factory's own
-    model above. Same verdict as the finetune gate, the other way into a shared model."""
+    and the process value stay out of both training exports. Same verdict as the finetune gate, the other way into a shared model."""
     world.set(state)
-    gated = export_mod.gate_shared_rows([_row(k) for k in SAMPLES], {}, await psn.all_factory_lists())
+    gated = export_mod.gate_shared_rows([issuer(_row(k)) for k in SAMPLES], {}, await psn.all_factory_lists())
     assert _kinds(g["row"]["id"] for g in gated) == {"plain"}
 
 
 @pytest.mark.parametrize("state", STATES)
-async def test_the_shared_export_judges_raw_shared_anon_rows_before_anonymizing(world, state):
+async def test_the_shared_export_judges_raw_shared_anon_rows_before_anonymizing(world, issuer, state):
     """The other way in: rows kept raw and anonymized at export, with the real lists."""
     world.set(state)
     rows = [{**_row(k), "metadata": {"training_rule": RULE_VERSION}} for k in SAMPLES]
-    gated = export_mod.gate_shared_rows(rows, {F: "shared_anon"}, await psn.all_factory_lists())
+    gated = export_mod.gate_shared_rows([issuer(r) for r in rows], {F: "shared_anon"}, await psn.all_factory_lists())
     assert _kinds(g["row"]["id"] for g in gated) == {"plain"}
     assert [g["consent_class"] for g in gated] == ["shared_anon"]
 
 
 @pytest.mark.parametrize("state", STATES)
-async def test_the_shared_export_sees_a_term_in_masked_form(world, state):
+async def test_the_shared_export_sees_a_term_in_masked_form(world, issuer, state):
     """A row masked before the product was protected: capture could not refuse it, the exact match
     misses it. Other masked numbers in a row are no reason to drop it."""
     world.set(state)
     masked = {**_row("plain", row_id=1), "input_text": "老卤牛肉<数值>号本月销量多少"}
     other = {**_row("plain", row_id=2), "input_text": "本月产量 <数值> 箱"}
-    gated = export_mod.gate_shared_rows([masked, other], {}, await psn.all_factory_lists())
+    gated = export_mod.gate_shared_rows([issuer(masked), issuer(other)], {}, await psn.all_factory_lists())
     assert [g["row"]["id"] for g in gated] == [2]
 
 
@@ -295,13 +295,13 @@ def test_a_term_that_is_only_a_number_has_no_masked_form():
 
 @pytest.mark.parametrize("state", STATES)
 @pytest.mark.parametrize("text", [SAMPLES["product"], "老卤牛肉<数值>号本月销量多少"])
-async def test_the_shared_export_checks_every_factorys_terms(world, state, text):
+async def test_the_shared_export_checks_every_factorys_terms(world, issuer, state, text):
     """A co-packer's row naming its customer's protected product, plain or masked, whatever either
     factory's settings say. Same list as Java checkSharedContent. A plain row of that factory stays."""
     world.set(state)
     other = {**_row("plain", factory_id="F_OTHER", row_id=8), "input_text": text}
     plain = _row("plain", factory_id="F_OTHER", row_id=9)
-    gated = export_mod.gate_shared_rows([other, plain], {}, await psn.all_factory_lists())
+    gated = export_mod.gate_shared_rows([issuer(other), issuer(plain)], {}, await psn.all_factory_lists())
     assert [g["row"]["id"] for g in gated] == [9]
 
 
