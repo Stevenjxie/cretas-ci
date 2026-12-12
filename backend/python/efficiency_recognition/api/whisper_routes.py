@@ -2,6 +2,7 @@
 
 import os
 import logging
+import secrets
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException
@@ -11,8 +12,9 @@ router = APIRouter(tags=["Whisper ASR"])
 
 logger = logging.getLogger(__name__)
 
-# Internal secret (mirrors Java config — header X-Internal-Secret check)
-INTERNAL_SECRET = os.getenv("CRETAS_INTERNAL_SECRET", "")
+# Internal secret: Java's WhisperTranscribeClient sends cretas.python.internal-secret,
+# i.e. INTERNAL_API_SECRET. CRETAS_INTERNAL_SECRET is kept only as a legacy fallback.
+INTERNAL_SECRET = os.getenv("INTERNAL_API_SECRET") or os.getenv("CRETAS_INTERNAL_SECRET", "")
 
 WHISPER_BACKEND = os.getenv("WHISPER_BACKEND", "stub").lower()
 
@@ -33,11 +35,11 @@ class WhisperTranscribeResponse(BaseModel):
 
 
 def _verify_internal_secret(secret_header: Optional[str]) -> bool:
-    """Verify X-Internal-Secret header matches env var. Empty config = no check."""
-    if not INTERNAL_SECRET:
-        # No secret configured → allow (test env / dev)
-        return True
-    return secret_header == INTERNAL_SECRET
+    """Verify X-Internal-Secret matches the configured secret. Fails closed (B696):
+    no configured secret or no header means the call is refused."""
+    if not INTERNAL_SECRET or not secret_header:
+        return False
+    return secrets.compare_digest(secret_header.encode("utf-8"), INTERNAL_SECRET.encode("utf-8"))
 
 
 @router.post("/whisper-transcribe", response_model=WhisperTranscribeResponse)
