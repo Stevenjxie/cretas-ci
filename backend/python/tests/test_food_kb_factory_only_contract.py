@@ -36,7 +36,7 @@ def _client():
 
 
 @pytest.fixture
-def screenshot_calls(monkeypatch):
+def screenshot_calls(monkeypatch, aliyun_enabled_offline):
     seen = {"lookups": [], "ocr": []}
 
     async def load_names():

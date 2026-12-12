@@ -96,7 +96,7 @@ async def test_utterance_mode_is_the_known_exception(pool):
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-async def test_visual_chain_requires_a_factory_or_all_factories_mode(pool, monkeypatch, streaming):
+async def test_visual_chain_requires_a_factory_or_all_factories_mode(pool, monkeypatch, streaming, aliyun_enabled_offline):
     from common import llm_router as router
 
     provider_calls = []
@@ -137,7 +137,7 @@ async def test_visual_chain_requires_a_factory_or_all_factories_mode(pool, monke
     assert provider_calls == ["stream" if streaming else "complete"] * 2
 
 
-async def test_visual_chain_blocks_egress_when_all_factories_lookup_fails(monkeypatch):
+async def test_visual_chain_blocks_egress_when_all_factories_lookup_fails(monkeypatch, aliyun_enabled_offline):
     import smartbi.config as cfg
     from common import llm_router as router
     from common.process_secret_sql import ALL_FACTORIES_PROTECTED_NAMES_SQL

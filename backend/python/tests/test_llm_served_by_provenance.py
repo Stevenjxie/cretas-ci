@@ -13,7 +13,7 @@ from common.llm_router import SLOT
 from smartbi.services.teacher_provenance import ANTHROPIC, OTHER, teacher_provenance
 from tests.test_llm_router_openai_anthropic import _Inner, _clean, _install, _only  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("egress_as_factory_request", "aliyun_enabled_offline")
 
 _ANTHROPIC_ANSWER = {
     "id": "m", "model": "claude-haiku-5-5", "stop_reason": "end_turn",
