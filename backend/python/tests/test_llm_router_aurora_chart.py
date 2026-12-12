@@ -406,7 +406,10 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
     if consumer == "recommender":
         recommender = ChartRecommender()
         monkeypatch.setattr(recommender, "settings", SimpleNamespace(llm_api_key="enabled-for-test"))
-        recs = await recommender.recommend({"row_count": 100}, use_cache=False)
+        recs = await recommender.recommend({
+            "row_count": 100, "time_columns": ["日期"], "measures": ["产量"],
+            "cardinality": {"日期": 100},
+        }, use_cache=False)
         result = [rec.title for rec in recs]
     elif consumer == "insight":
         context = ChartInsightContext(

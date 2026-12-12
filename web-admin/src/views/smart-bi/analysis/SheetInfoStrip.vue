@@ -5,7 +5,8 @@
         <el-tag>{{ dataTypeLabel }}</el-tag>
       </el-descriptions-item>
       <el-descriptions-item label="推荐图表">
-        <el-tag type="success">{{ chartTypeLabel }}</el-tag>
+        <el-tag v-if="chartNotice" type="info">{{ chartNotice }}</el-tag>
+        <el-tag v-else type="success">{{ chartTypeLabel }}</el-tag>
       </el-descriptions-item>
       <el-descriptions-item label="保存行数">
         {{ savedRows }}
@@ -31,6 +32,7 @@ import { computed } from 'vue';
 const props = defineProps<{
   detectedDataType?: string;
   recommendedChartType?: string;
+  chartNotice?: string;
   savedRows: number;
   description: string;
 }>();

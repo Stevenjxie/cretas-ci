@@ -27,7 +27,8 @@ class HeatmapChartStrategy(BaseChartStrategy):
             return empty_chart_config("热力图需要数值列")
 
         x_col = x_field or df.columns[0]
-        y_col = series_field or (df.columns[1] if len(df.columns) > 1 else df.columns[0])
+        legacy_axis = y_fields[1] if y_fields and len(y_fields) > 1 and y_fields[1] in df.columns else None
+        y_col = series_field or legacy_axis or df.columns[1]
         value_col = y_fields[0] if y_fields else numeric_cols[0]
 
         x_data = df[x_col].unique().tolist()

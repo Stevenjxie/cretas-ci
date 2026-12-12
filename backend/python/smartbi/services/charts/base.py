@@ -144,6 +144,16 @@ class ChartBuilder:
 
             df = coerce_numeric_columns(df)
             chart_type_enum = ChartType(chart_type.lower())
+            if (len(df) == 1 and chart_type_enum in (ChartType.LINE, ChartType.BAR)
+                    and x_field == "月份" and y_fields and len(y_fields) >= 2
+                    and x_field not in df.columns):
+                from ..chart_recommender import period_columns
+
+                periods = period_columns(y_fields)
+                if len(periods) == len(y_fields):
+                    df = pd.DataFrame({x_field: periods, "数值": df[periods].iloc[0].tolist()})
+                    y_fields = ["数值"]
+                    series_field = None
 
             # Lazy import to avoid circular refs (registry is populated when
             # the subpackage __init__ modules are first loaded).
