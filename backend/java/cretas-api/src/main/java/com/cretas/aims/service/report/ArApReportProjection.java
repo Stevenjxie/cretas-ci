@@ -3,6 +3,7 @@ package com.cretas.aims.service.report;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.service.finance.ArApService;
+import com.cretas.aims.service.finance.FinanceReportText;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +14,6 @@ import java.util.Map;
 @Component
 public class ArApReportProjection {
     public static final String NOTICE = "arApAmountNotice";
-    private static final String NO_LEDGER_NOTE = "本厂尚未生成挂账单据（应收按已发货/已确认未收款挂账，应付按已入库/已确认未付款挂账）";
 
     private final ArApAmountAccess access;
     private final ArApService ledger;
@@ -36,7 +36,7 @@ public class ArApReportProjection {
         report.put("arApLedgerEntryCount", overview.get("ledgerEntryCount"));
         report.put("hasArApLedgerEntries", overview.get("hasLedgerEntries"));
         if (Boolean.TRUE.equals(overview.get("scopeApplied"))) report.put("arApScopeApplied", true);
-        if (Boolean.FALSE.equals(overview.get("hasLedgerEntries"))) report.put("arApNote", NO_LEDGER_NOTE);
+        if (Boolean.FALSE.equals(overview.get("hasLedgerEntries"))) report.put("arApNote", FinanceReportText.say("arAp.noLedger"));
     }
 
     /** The four finance tools wrap the same report under either data or financeData. */

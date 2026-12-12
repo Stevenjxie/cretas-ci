@@ -22,10 +22,7 @@ from smartbi_compat.auth import JWT_ALGORITHM  # noqa: E402
 pytestmark = [pytest.mark.api_endpoint("analysis_finance")]
 
 JWT_SECRET = "finance-report-consistency-test-secret"
-_PATH = (
-    "/api/mobile/F006/smart-bi/analysis/finance"
-    "?startDate=2026-10-01&endDate=2026-11-30&analysisType=profit"
-)
+_PATH = "/api/mobile/F006/smart-bi/analysis/finance"
 _HAN = "[㐀-鿿]"
 
 _ZH = {
@@ -104,13 +101,19 @@ def _patch_seams(monkeypatch, sales_rows):
     monkeypatch.setattr("smartbi_compat.api.analysis_finance._query_finance_sales_fallback", fake_sales)
 
 
-def _descriptions(client, accept_language):
+def _finance_response(client, accept_language, analysis_type="profit"):
     headers = {"Authorization": f"Bearer {_token()}"}
     if accept_language is not None:
         headers["Accept-Language"] = accept_language
-    resp = client.get(_PATH, headers=headers)
+    resp = client.get(_PATH, params={
+        "startDate": "2026-10-01", "endDate": "2026-11-30", "analysisType": analysis_type,
+    }, headers=headers)
     assert resp.status_code == 200, resp.text[:300]
-    return {m["metricCode"]: m["description"] for m in resp.json()["data"]["metrics"]}
+    return resp.json()["data"]
+
+
+def _descriptions(client, accept_language):
+    return {m["metricCode"]: m["description"] for m in _finance_response(client, accept_language)["metrics"]}
 
 
 def _rows():
@@ -156,3 +159,64 @@ def test_catalogs_cover_the_same_keys():
         assert set(finance_locale._TEXTS[code]) == zh_keys
     from common.locale import LOCALES
     assert set(finance_locale._TEXTS) == set(LOCALES)
+
+
+def test_profit_names_and_chart_labels_follow_accept_language(client, monkeypatch):
+    _patch_seams(monkeypatch, _rows())
+    zh = _finance_response(client, "zh-CN")
+    it = _finance_response(client, "it-IT")
+
+    assert [m["metricName"] for m in zh["metrics"]] == ["毛利额", "毛利率", "净利润", "净利率", "投入产出比"]
+    assert [m["metricName"] for m in it["metrics"]] == [
+        "Utile lordo", "Margine lordo", "Utile netto", "Margine netto", "Rapporto tra utile lordo e costi",
+    ]
+    for response, title, axes, series in (
+        (zh, "利润趋势分析", ["金额", "毛利率(%)"], ["营业收入", "营业成本", "毛利额", "净利润", "毛利率"]),
+        (it, "Analisi dell'andamento degli utili", ["Importo", "Margine lordo (%)"],
+         ["Ricavi operativi", "Costi operativi", "Utile lordo", "Utile netto", "Margine lordo"]),
+    ):
+        chart = response["trendChart"]
+        assert chart["title"] == title
+        assert [axis["name"] for axis in chart["options"]["yAxis"]] == axes
+        assert [line["name"] for line in chart["options"]["series"]] == series
+    assert it["trendChart"]["data"] == zh["trendChart"]["data"]
+    assert [m["value"] for m in it["metrics"]] == [m["value"] for m in zh["metrics"]]
+
+
+def test_overview_keeps_chart_key_and_localizes_display_title(client, monkeypatch):
+    _patch_seams(monkeypatch, _rows())
+    monkeypatch.setenv("SMARTBI_GOLD_READ_PRIMARY_ENABLED", "false")
+    zh = _finance_response(client, "zh-CN", "overview")["overview"]["charts"]
+    it = _finance_response(client, "it-IT", "overview")["overview"]["charts"]
+    assert list(it) == list(zh)
+    assert zh["利润趋势分析"]["title"] == "利润趋势分析"
+    assert it["利润趋势分析"]["title"] == "Analisi dell'andamento degli utili"
+
+
+@pytest.mark.parametrize(("analysis_type", "expected_zh", "expected_it"), [
+    ("receivable", [
+        "尚未收回的应收账款总额", "已回款金额占应收总额的比例", "账龄超过30天的应收款占比",
+        "账龄超过60天的应收款占比", "账龄超过90天的高风险应收款占比",
+    ], [
+        "Totale dei crediti ancora da incassare", "Quota dell'importo incassato sul totale dei crediti",
+        "Quota dei crediti con anzianità superiore a 30 giorni", "Quota dei crediti con anzianità superiore a 60 giorni",
+        "Quota dei crediti ad alto rischio con anzianità superiore a 90 giorni",
+    ]),
+    ("payable", ["尚未支付的应付账款总额", "平均付款周期"],
+     ["Totale dei debiti ancora da pagare", "Tempo medio di pagamento"]),
+    ("budget", ["实际支出占预算的比例", "实际支出与预算的差额", "预算差异占预算的比例", "剩余可用预算额度"],
+     ["Quota del budget effettivamente spesa", "Differenza tra spesa effettiva e budget",
+      "Scostamento in percentuale del budget", "Budget ancora disponibile"]),
+])
+def test_ar_ap_budget_descriptions_follow_accept_language(client, monkeypatch, analysis_type, expected_zh, expected_it):
+    _patch_seams(monkeypatch, _rows())
+
+    async def no_payables(*_args):
+        return []
+
+    monkeypatch.setattr(mod, "_query_finance_payable_data", no_payables)
+    zh = _finance_response(client, "zh-CN", analysis_type)["metrics"]
+    it = _finance_response(client, "it-IT", analysis_type)["metrics"]
+    assert [m["description"] for m in zh] == expected_zh
+    assert [m["description"] for m in it] == expected_it
+    assert [(m["metricCode"], m["value"]) for m in it] == [(m["metricCode"], m["value"]) for m in zh]

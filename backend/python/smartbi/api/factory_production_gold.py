@@ -44,6 +44,7 @@ from smartbi.services.dashboard_price_projection import service_principal
 from smartbi.services.factory_charts import cost_scope as process_secret
 from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
 from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
+from smartbi_compat.finance_locale import request_language, say
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/factory", tags=["Factory Production Gold"])
@@ -480,7 +481,8 @@ async def cost_structure(
     if err:
         return {"success": False, "data": None, "message": err}
     if not rows:
-        return {"success": True, "data": {"rows": [], "summary": {}}, "message": "暂无生产数据"}
+        return {"success": True, "data": {"rows": [], "summary": {}},
+                "message": say("NO_PRODUCTION_DATA", request_language(request))}
 
     items = [_row_to_dict(r) for r in rows]
     # Gold has no unit column. Reconcile quantity against Silver so mixed-unit
@@ -583,7 +585,8 @@ async def yield_trend(
     if err:
         return {"success": False, "data": None, "message": err}
     if not rows:
-        return {"success": True, "data": {"trend": []}, "message": "暂无生产数据"}
+        return {"success": True, "data": {"trend": []},
+                "message": say("NO_PRODUCTION_DATA", request_language(request))}
 
     fact_rows, fact_err = await _query_fact_product_rows(factory_id, startDate, endDate)
     if fact_err:
@@ -660,7 +663,8 @@ async def product_cost_compare(
     if err:
         return {"success": False, "data": None, "message": err}
     if not rows:
-        return {"success": True, "data": {"products": []}, "message": "暂无生产数据"}
+        return {"success": True, "data": {"products": []},
+                "message": say("NO_PRODUCTION_DATA", request_language(request))}
 
     # Aggregate across fact rows per (product_type_id, source unit).  Never
     # combine 盒/袋/kg quantities: the unit is part of the reporting grain.

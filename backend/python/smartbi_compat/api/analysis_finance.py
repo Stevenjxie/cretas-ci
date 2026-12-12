@@ -1905,19 +1905,18 @@ async def _build_finance_overview_legacy(
     metric_results = profit_metrics + receivable_metrics
     kpi_cards = _convert_metrics_to_kpi_cards(metric_results)
 
-    chart_list = [
-        await _get_profit_trend_chart(
-            factory_id, range_.start_date, range_.end_date, "MONTH"
-        ),
-        await _get_cost_structure_chart(
-            factory_id, range_.start_date, range_.end_date
-        ),
-        await _get_receivable_aging_chart(factory_id, range_.end_date),
-    ]
+    profit_trend = await _get_profit_trend_chart(
+        factory_id, range_.start_date, range_.end_date, "MONTH"
+    )
     charts = {
-        (chart.get("title") or "").replace(" ", "_"): chart
-        for chart in chart_list
+        # The legacy map key is part of the API contract. Only the title is display text.
+        "利润趋势分析": profit_trend,
     }
+    for chart in (
+        await _get_cost_structure_chart(factory_id, range_.start_date, range_.end_date),
+        await _get_receivable_aging_chart(factory_id, range_.end_date),
+    ):
+        charts[(chart.get("title") or "").replace(" ", "_")] = chart
 
     overdue_rankings = await _get_overdue_customer_ranking(
         factory_id, range_.end_date
@@ -2132,7 +2131,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
     return [
         _new_metric_result_dict(
             metric_code="GROSS_PROFIT",
-            metric_name="毛利额",
+            metric_name=_finance_say("GROSS_PROFIT_NAME"),
             value=(
                 _decimal_to_number(gross_profit.quantize(Decimal("0.01"), ROUND_HALF_UP))
                 if gross_profit is not None else None
@@ -2145,7 +2144,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         ),
         _new_metric_result_dict(
             metric_code="GROSS_MARGIN",
-            metric_name="毛利率",
+            metric_name=_finance_say("GROSS_MARGIN_NAME"),
             value=(
                 _decimal_to_number(gross_margin.quantize(Decimal("0.01"), ROUND_HALF_UP))
                 if gross_margin is not None else None
@@ -2161,7 +2160,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         ),
         _new_metric_result_dict(
             metric_code="NET_PROFIT",
-            metric_name="净利润",
+            metric_name=_finance_say("NET_PROFIT_NAME"),
             value=(
                 _decimal_to_number(net_profit.quantize(Decimal("0.01"), ROUND_HALF_UP))
                 if net_profit is not None else None
@@ -2175,7 +2174,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         ),
         _new_metric_result_dict(
             metric_code="NET_MARGIN",
-            metric_name="净利率",
+            metric_name=_finance_say("NET_MARGIN_NAME"),
             value=(
                 _decimal_to_number(net_margin.quantize(Decimal("0.01"), ROUND_HALF_UP))
                 if net_margin is not None else None
@@ -2190,7 +2189,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         ),
         _new_metric_result_dict(
             metric_code="ROI",
-            metric_name="投入产出比",
+            metric_name=_finance_say("ROI_NAME"),
             value=(
                 _decimal_to_number(roi.quantize(Decimal("0.01"), ROUND_HALF_UP))
                 if roi is not None else None
@@ -2457,21 +2456,21 @@ async def _get_profit_trend_chart(
 
     options = {
         "yAxis": [
-            _new_yaxis_entry(name="金额", position="left"),
-            _new_yaxis_entry(name="毛利率(%)", position="right"),
+            _new_yaxis_entry(name=_finance_say("AMOUNT"), position="left"),
+            _new_yaxis_entry(name=_finance_say("GROSS_MARGIN_AXIS"), position="right"),
         ],
         "series": [
-            _new_series_entry(type_="bar", yaxis_index=0, name="营业收入"),
-            _new_series_entry(type_="bar", yaxis_index=0, name="营业成本"),
-            _new_series_entry(type_="bar", yaxis_index=0, name="毛利额"),
-            _new_series_entry(type_="line", yaxis_index=0, name="净利润"),
-            _new_series_entry(type_="line", yaxis_index=1, name="毛利率"),
+            _new_series_entry(type_="bar", yaxis_index=0, name=_finance_say("OPERATING_REVENUE")),
+            _new_series_entry(type_="bar", yaxis_index=0, name=_finance_say("OPERATING_COST")),
+            _new_series_entry(type_="bar", yaxis_index=0, name=_finance_say("GROSS_PROFIT_NAME")),
+            _new_series_entry(type_="line", yaxis_index=0, name=_finance_say("NET_PROFIT_NAME")),
+            _new_series_entry(type_="line", yaxis_index=1, name=_finance_say("GROSS_MARGIN_NAME")),
         ],
     }
 
     return _new_chart_config_dict(
         chart_type="LINE_BAR",
-        title="利润趋势分析",
+        title=_finance_say("PROFIT_TREND"),
         series_field="metric",
         data=chart_data,
         options=options,
@@ -2665,12 +2664,12 @@ async def _get_receivable_metrics(
     ar_balance = total_receivable - total_collection
     metrics.append(_new_metric_result_dict(
         metric_code="AR_BALANCE",
-        metric_name="应收余额",
+        metric_name=_finance_say("RECEIVABLE_BALANCE_NAME"),
         value=_decimal_to_number(ar_balance.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         formatted_value=_format_currency(ar_balance),
         unit="元",
         alert_level="GREEN",  # Java line 654 — hardcoded GREEN
-        description="尚未收回的应收账款总额",
+        description=_finance_say("RECEIVABLE_BALANCE_DESC"),
     ))
 
     # ===== Metric 2: COLLECTION_RATE (Java line 658-670) =====
@@ -2685,12 +2684,12 @@ async def _get_receivable_metrics(
     )
     metrics.append(_new_metric_result_dict(
         metric_code="COLLECTION_RATE",
-        metric_name="回款率",
+        metric_name=_finance_say("COLLECTION_RATE_NAME"),
         value=_decimal_to_number(collection_rate.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
         formatted_value=str(collection_rate.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) + "%",
         unit="%",
         alert_level=_determine_collection_rate_alert(collection_rate),
-        description="已回款金额占应收总额的比例",
+        description=_finance_say("COLLECTION_RATE_DESC"),
     ))
 
     # ===== Aging buckets (Java line 673-679) =====
@@ -2705,10 +2704,10 @@ async def _get_receivable_metrics(
     total_for_ratio = sum(aging_buckets.values(), Decimal("0"))
 
     # ===== Metric 3-5: AGING_30/60/90_RATIO (Java line 683-728) =====
-    for ratio_value, code, name, desc, threshold_func in [
-        (over30, "AGING_30_RATIO", "30天以上账龄占比", "账龄超过30天的应收款占比", _aging_30_alert),
-        (over60, "AGING_60_RATIO", "60天以上账龄占比", "账龄超过60天的应收款占比", _aging_60_alert),
-        (over90, "AGING_90_RATIO", "90天以上账龄占比", "账龄超过90天的高风险应收款占比", _aging_90_alert),
+    for ratio_value, code, threshold_func in [
+        (over30, "AGING_30_RATIO", _aging_30_alert),
+        (over60, "AGING_60_RATIO", _aging_60_alert),
+        (over90, "AGING_90_RATIO", _aging_90_alert),
     ]:
         # Rule 10: divide quantize 4 first, then multiply, mirrors Java
         # BigDecimal.divide(scale=4, HALF_UP).multiply(100).
@@ -2720,12 +2719,12 @@ async def _get_receivable_metrics(
         )
         metrics.append(_new_metric_result_dict(
             metric_code=code,
-            metric_name=name,
+            metric_name=_finance_say(f"{code}_NAME"),
             value=_decimal_to_number(ratio.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
             formatted_value=str(ratio.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) + "%",
             unit="%",
             alert_level=threshold_func(ratio),
-            description=desc,
+            description=_finance_say(f"{code}_DESC"),
         ))
 
     return metrics
@@ -2911,21 +2910,21 @@ async def _get_payable_metrics(factory_id: str, end_date: date) -> list:
     return [
         _new_metric_result_dict(
             metric_code="AP_BALANCE",
-            metric_name="应付余额",
+            metric_name=_finance_say("PAYABLE_BALANCE_NAME"),
             value=_decimal_to_number(ap_balance.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
             formatted_value=_format_currency(ap_balance),
             unit="元",
             alert_level="GREEN",
-            description="尚未支付的应付账款总额",
+            description=_finance_say("PAYABLE_BALANCE_DESC"),
         ),
         _new_metric_result_dict(
             metric_code="AP_TURNOVER_DAYS",
-            metric_name="应付周转天数",
+            metric_name=_finance_say("PAYABLE_DAYS_NAME"),
             value=_decimal_to_number(turnover_days.quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
             formatted_value=str(turnover_days.quantize(Decimal("1"), rounding=ROUND_HALF_UP)) + "天",
             unit="天",
             alert_level="GREEN",
-            description="平均付款周期",
+            description=_finance_say("PAYABLE_DAYS_DESC"),
         ),
     ]
 
@@ -3184,39 +3183,39 @@ async def _get_budget_metrics(factory_id: str, year: int, month: int) -> list[di
     return [
         _new_metric_result_dict(
             metric_code="BUDGET_EXECUTION",
-            metric_name="预算执行率",
+            metric_name=_finance_say("BUDGET_EXECUTION_NAME"),
             value=_decimal_to_number(execution_rate_display),
             formatted_value=f"{execution_rate_display}%",
             unit="%",
             alert_level=_determine_budget_achievement_alert(execution_rate_raw),
-            description="实际支出占预算的比例",
+            description=_finance_say("BUDGET_EXECUTION_DESC"),
         ),
         _new_metric_result_dict(
             metric_code="BUDGET_VARIANCE",
-            metric_name="预算差异",
+            metric_name=_finance_say("BUDGET_VARIANCE_NAME"),
             value=_decimal_to_number(variance_display),
             formatted_value=_format_currency(variance),
             unit="元",
             alert_level="YELLOW" if variance > Decimal("0") else "GREEN",
-            description="实际支出与预算的差额",
+            description=_finance_say("BUDGET_VARIANCE_DESC"),
         ),
         _new_metric_result_dict(
             metric_code="BUDGET_VARIANCE_RATE",
-            metric_name="预算偏差率",
+            metric_name=_finance_say("BUDGET_VARIANCE_RATE_NAME"),
             value=_decimal_to_number(variance_rate_display),
             formatted_value=f"{variance_rate_display}%",
             unit="%",
             alert_level=_determine_budget_variance_rate_alert(variance_rate_raw),
-            description="预算差异占预算的比例",
+            description=_finance_say("BUDGET_VARIANCE_RATE_DESC"),
         ),
         _new_metric_result_dict(
             metric_code="BUDGET_REMAINING",
-            metric_name="预算剩余",
+            metric_name=_finance_say("BUDGET_REMAINING_NAME"),
             value=_decimal_to_number(remaining_display),
             formatted_value=_format_currency(remaining),
             unit="元",
             alert_level="GREEN" if remaining >= Decimal("0") else "RED",
-            description="剩余可用预算额度",
+            description=_finance_say("BUDGET_REMAINING_DESC"),
         ),
     ]
 
