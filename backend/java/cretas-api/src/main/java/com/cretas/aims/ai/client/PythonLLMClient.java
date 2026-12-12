@@ -173,12 +173,15 @@ public class PythonLLMClient implements RoutedLlmClient {
                                                   String userInput, Integer thinkingBudget) {
         String slot = thinkingBudget == null ? "chat" : "reasoning";
         LlmRequest request = buildSimpleRequest(systemPrompt, userInput, slot, null, null);
+        request.caller = "llm.report";
         if (thinkingBudget != null) {
             request.enable_thinking = true;
             request.extra_body = new ExtraBodyDto(true, thinkingBudget);
         }
         try {
             return post("/api/llm/chat", request, ChatCompletionResponse.class, slot, identity);
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("Python LLM analysis request failed: {}", e.getClass().getSimpleName());
             return createErrorResponse("Python LLM analysis request failed");
@@ -277,6 +280,9 @@ public class PythonLLMClient implements RoutedLlmClient {
                             finishReason = node.path("finish_reason").asText(null);
                         } else if ("error".equals(type)) {
                             String errorMsg = node.path("message").asText("unknown error");
+                            if ("local_busy".equals(node.path("reason").asText())) {
+                                throw localBusy();
+                            }
                             log.error("PythonLLMClient stream received error event: {}", errorMsg);
                             throw new RuntimeException("Python LLM stream error: " + errorMsg);
                         }
@@ -766,6 +772,10 @@ public class PythonLLMClient implements RoutedLlmClient {
         request.header("X-Factory-Id", factoryId);
     }
 
+    private static BusinessException localBusy() {
+        return new BusinessException(503, "AI 正忙，请稍后再试").withCode("LOCAL_MODEL_BUSY");
+    }
+
     private void checkVisionPolicy(int status, String body) {
         if (AliyunModelAccess.visionDisabledResponse(status, body, objectMapper)) {
             AliyunModelAccess.requireVision(false);
@@ -882,6 +892,10 @@ public class PythonLLMClient implements RoutedLlmClient {
                 return result;
             }
 
+            if (!media && response.code() == 503 && responseBody.contains("local_busy")
+                    && "local_busy".equals(objectMapper.readTree(responseBody).path("data").path("reason").asText())) {
+                throw localBusy();
+            }
             if (media) {
                 checkVisionPolicy(response.code(), responseBody);
                 log.error("PythonLLMClient media HTTP error: {} {}", response.code(), path);

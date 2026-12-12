@@ -22,6 +22,8 @@ from fastapi.testclient import TestClient
 from common import llm_client, llm_router
 from common.llm_metrics import _llm_factory
 
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
+
 KEYS = {"aliyun_a_vl": "fake-a-key", "aliyun_b_vl": "fake-b-key", "aliyun_c_vl": "fake-c-key"}
 FREE_TIER_EXHAUSTED = {"error": {"message": "Free quota exhausted. To continue accessing the model on a paid basis, "
                                             "please add funds or disable the \"use free tier only\" mode in the "

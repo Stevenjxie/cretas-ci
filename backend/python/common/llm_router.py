@@ -1089,6 +1089,11 @@ def _refuse_reason(account: str, model: str,
     call-time expiry hard-drop. The expiry drop MUST happen here, not just via sort:
     an ascending-expiry sort puts the most-expired model at the HEAD (tried first) —
     refusing at call time is the actual billing guard (billing-audit CRITICAL 1)."""
+    if account == _AURORA_ACCOUNT:
+        if (not fallback_slot or not _requires_27b(SLOT(fallback_slot))
+                or _aurora_quiet_hours() or _account_disabled(account)):
+            return "provider_disabled"
+        return None if (account, model) == _aurora_pair() else "not_allowlisted"
     if account == _AURORA_CHART_PAIR[0]:
         if (account, model) != _AURORA_CHART_PAIR:
             return "not_allowlisted"
@@ -1130,7 +1135,7 @@ def _refuse_reason(account: str, model: str,
 
 
 def _slot_refuse_reason(slot: "SLOT", account: str, model: str, *args: datetime.date) -> Optional[str]:
-    if slot is SLOT.DECISION or (account, model) in _QWEN4_35B_PAIRS:
+    if account == _AURORA_ACCOUNT or slot is SLOT.DECISION or (account, model) in _QWEN4_35B_PAIRS:
         return _refuse_reason(account, model, *args, fallback_slot=slot.value)
     return _refuse_reason(account, model, *args)
 
@@ -2030,6 +2035,31 @@ def _action_logprob_chain() -> List[Tuple[str, str]]:
     return pool
 
 
+# OperatingReportGenerator uses chat / chatForAnalysis(..., null), SmartBI uses insights.
+_AURORA_ACCOUNT = "local_aurora_27b"
+_AURORA_MAX_INFLIGHT = max(1, int(os.getenv("LLM_LOCAL_AURORA_27B_MAX_INFLIGHT") or "1"))
+_local_lock = Lock()
+_aurora_first = {}
+
+
+def _requires_27b(slot: SLOT) -> bool:
+    return slot in (SLOT.CHAT, SLOT.INSIGHTS) and not aliyun_enabled()
+
+
+def _aurora_quiet_hours(now=None) -> bool:
+    local = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(
+        datetime.timezone(datetime.timedelta(hours=8)))
+    minute = local.hour * 60 + local.minute
+    return minute >= 23 * 60 + 30 or minute < 30
+
+
+def _aurora_pair():
+    model = os.getenv("LLM_LOCAL_AURORA_27B_MODEL", "").strip()
+    if "27b" in model.lower() and all(_provider_config(_AURORA_ACCOUNT)):
+        return (_AURORA_ACCOUNT, model)
+    return None
+
+
 def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
     """一个槽的最终链 = 阿里云 + 本地的基础链(排序见 `_sort_base_entries`) → 本地优先的槽把本地挪到链头
     → 付费两家(仅可选启用时)追加在最后。2026-11-12 Steve 定的格局, 见 `_PAID_ACCOUNTS` / `_LOCAL_FIRST_SLOTS`。"""
@@ -2043,8 +2073,14 @@ def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
     if not _cloud_enabled(slot.value):
         if slot in (SLOT.VL, SLOT.WAREHOUSE_VL):
             return []
+        if _requires_27b(slot):
+            pairs = [p for p in _Q1_LOCAL_27B if "27b" in p[1].lower()]
+            aurora = _aurora_pair()
+            if aurora and not _aurora_quiet_hours():
+                pairs.append(aurora)
+            return [p for p in pairs if not _account_disabled(p[0])]
         # Review joins the 27B slots only while base generation is local.
-        large = slot in (SLOT.CHAT, SLOT.EXTRACTION, SLOT.INSIGHTS, SLOT.REVIEW)
+        large = slot in (SLOT.EXTRACTION, SLOT.REVIEW)
         local = (_Q1_LOCAL_27B if large else []) + [_LOCAL_PAIR]
         return _dedup_chain([p for p in local if not _account_disabled(p[0])]
                             + [p for p in entries if p[0] not in _PAID_ACCOUNTS])
@@ -2552,6 +2588,12 @@ def _validate_output(slot: SLOT, content: str) -> Optional[str]:
 
 def _provider_config(account: str) -> Tuple[str, str]:
     """Return (base_url, api_key) for a provider account."""
+    if account == _AURORA_ACCOUNT:
+        endpoint = os.getenv("LLM_LOCAL_AURORA_27B_BASE_URL", "").strip().rstrip("/")
+        # Never reuse the F006 persona gateway, chart endpoint or a public destination.
+        if endpoint == "http://127.0.0.1:11441/v1" and _aurora_chart_direct_route():
+            return endpoint, os.getenv("LLM_LOCAL_AURORA_27B_API_KEY", "").strip()
+        return "", ""
     if account == _AURORA_CHART_PAIR[0]:
         endpoint = os.getenv("LLM_AURORA_CHART_BASE_URL", "").strip().rstrip("/")
         token = os.getenv("LLM_AURORA_CHART_TOKEN", "").strip()
@@ -2733,19 +2775,26 @@ def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
 
 
 def _local_try_acquire(pair: Tuple[str, str]) -> bool:
-    count = _local_inflight.get(pair, 0)
-    if count >= _LOCAL_MAX_INFLIGHT:
-        return False
-    _local_inflight[pair] = count + 1
-    return True
+    with _local_lock:
+        if pair[0] == _AURORA_ACCOUNT:
+            if _aurora_quiet_hours() or not _f006_lease_is_idle():
+                return False
+            active = sum(n for (a, _), n in _local_inflight.items() if a == _AURORA_ACCOUNT)
+            if active >= _AURORA_MAX_INFLIGHT:
+                return False
+        elif _local_inflight.get(pair, 0) >= _LOCAL_MAX_INFLIGHT:
+            return False
+        _local_inflight[pair] = _local_inflight.get(pair, 0) + 1
+        return True
 
 
 def _local_release(pair: Tuple[str, str]) -> None:
-    count = _local_inflight.get(pair, 0)
-    if count <= 1:
-        _local_inflight.pop(pair, None)
-    else:
-        _local_inflight[pair] = count - 1
+    with _local_lock:
+        count = _local_inflight.get(pair, 0)
+        if count <= 1:
+            _local_inflight.pop(pair, None)
+        else:
+            _local_inflight[pair] = count - 1
 
 
 #: 经 ``LLM_EGRESS_PROXY`` 出境的账号(2026-11-12: prod 在国内, 直连这两家 403 / 超时)。
@@ -3094,6 +3143,19 @@ class LLMChainExhausted(RuntimeError):
         return any(error.endswith((": timeout", ": total_timeout", ": http 504")) for error in self.errors)
 
 
+class LocalModelBusy(LLMChainExhausted):
+    def __init__(self, slot, errors):
+        super().__init__(slot, errors)
+        self.args = ("AI 正忙，请稍后再试",)
+
+
+def _exhausted(slot, errors):
+    if _requires_27b(slot):
+        logger.warning("[local-result] slot=%s served_by=busy", slot.value)
+        return LocalModelBusy(slot.value, errors)
+    return LLMChainExhausted(slot.value, errors)
+
+
 def _no_candidates_reason(slot: SLOT, chain: Optional[List[str]], tag: str) -> str:
     """链在**发出任何请求之前**就是空的时, 给出一条能读懂的原因并 ERROR 日志。
 
@@ -3218,6 +3280,16 @@ async def call_chain(
 
 
 def _request_chain(slot, level_chain):
+    if _requires_27b(slot):
+        # Level pools may still name 8B. Rotate only real requests, never health reads.
+        pairs = _build_chain(slot)
+        if len(pairs) == 2:
+            with _local_lock:
+                reverse = _aurora_first.get(slot, False)
+                _aurora_first[slot] = not reverse
+            if reverse:
+                pairs.reverse()
+        return pairs
     if level_chain is None:
         return SLOT_MODELS.get(slot, [])
     if not _cloud_enabled(slot.value) and any(a.startswith("aliyun") for a, _ in level_chain):
@@ -3321,7 +3393,7 @@ async def _call_chain_attempts(
         slot_chain = [p for p in slot_chain if p not in _QWEN4_35B_PAIRS]
     if not slot_chain:
         # 没有任何通道可试 —— 明确失败, ⛔ 不返回空结构、不静默降级(见 _no_candidates_reason)。
-        raise LLMChainExhausted(slot.value, [_no_candidates_reason(slot, chain, "llm_router")])
+        raise _exhausted(slot, [_no_candidates_reason(slot, chain, "llm_router")])
     # SLOT_MODELS order is resolved at request time by _build_chain (expiry-first
     # stable sort over _SLOT_POOLS + _TEXT_TAIL, see _build_chain's docstring) — this
     # function does NOT re-sort it. _refuse_reason drops expired/unsafe entries so
@@ -3352,7 +3424,7 @@ async def _call_chain_attempts(
             if not model:
                 continue
             attempt_27b = None
-            if (account, model) == _LOCAL_27B_PAIR:
+            if account == _AURORA_ACCOUNT or (account, model) == _LOCAL_27B_PAIR:
                 attempt_27b = _local_27b_attempt_budget(slot, now - chain_started)
                 if attempt_27b <= 0:
                     logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
@@ -3404,7 +3476,7 @@ async def _call_chain_attempts(
             )
             headers = _auth_headers(account, api_key)
             holds_local = False
-            if account == _LOCAL_ACCOUNT:
+            if account in (_LOCAL_ACCOUNT, _AURORA_ACCOUNT):
                 if not _local_try_acquire((account, model)):
                     logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy — trying next candidate")
                     errors.append(f"{account}/{model}: local_busy")
@@ -3441,7 +3513,7 @@ async def _call_chain_attempts(
                 # commit message claim about "TOTAL timeout / 7.5s per phase" was
                 # wrong. Keeping the explicit form matches `call_chain_stream`
                 # below for readability — no behavior change.
-                if is_aurora_chart:
+                if is_aurora_chart or account == _AURORA_ACCOUNT:
                     post = _post_while_f006_idle(
                         _client_for(account), f"{base_url}/chat/completions",
                         headers=headers, payload=req_payload, timeout=request_timeout,
@@ -3528,6 +3600,8 @@ async def _call_chain_attempts(
                     finished = time.monotonic()
                     logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms={int((finished - attempt_started) * 1000)} chain_ms={int((finished - chain_started) * 1000)}" + (f" waited_ms={int(waited_s * 1000)}" if wait_started is not None else ""))
                     _note_served(account, model)
+                    if _requires_27b(slot):
+                        logger.info("[local-result] slot=%s served_by=%s/%s", slot.value, account, model)
                     accepted = True
                     return body_json
 
@@ -3596,7 +3670,7 @@ async def _call_chain_attempts(
                 if holds_local:
                     _local_release((account, model))
 
-        can_wait = bool(busy_candidates) and not local_called
+        can_wait = bool(busy_candidates) and not local_called and not _requires_27b(slot)
         if not can_wait or wait_budget <= 0:
             break
         now = time.monotonic()
@@ -3618,7 +3692,7 @@ async def _call_chain_attempts(
             break
     if can_wait:
         logger.info("[llm_router] slot=%s exhausted waited_ms=%d reason=local_busy", slot.value, int(waited_s * 1000))
-    raise LLMChainExhausted(slot.value, errors)
+    raise _exhausted(slot, errors)
 
 
 # ---------------------------------------------------------------------------
@@ -4239,6 +4313,8 @@ async def _call_chain_stream_attempts(
     if chain is not None:
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
     if not slot_chain:
+        if _requires_27b(slot):
+            raise _exhausted(slot, ["no_candidates"])
         raise RuntimeError(
             f"[llm_router_stream] All providers exhausted for {slot.value}: "
             f"{_no_candidates_reason(slot, chain, 'llm_router_stream')}"
@@ -4263,7 +4339,7 @@ async def _call_chain_stream_attempts(
         if not model:
             continue
         attempt_27b = None
-        if (account, model) == _LOCAL_27B_PAIR:
+        if account == _AURORA_ACCOUNT or (account, model) == _LOCAL_27B_PAIR:
             attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started)
             if attempt_27b <= 0:
                 logger.info("[llm_router_stream] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
@@ -4314,7 +4390,7 @@ async def _call_chain_stream_attempts(
         headers = _auth_headers(account, api_key)
         client = _client_for(account)
         holds_local = False
-        if account == _LOCAL_ACCOUNT:
+        if account in (_LOCAL_ACCOUNT, _AURORA_ACCOUNT):
             if not _local_try_acquire((account, model)):
                 errors.append(f"{account}/{model}: local_busy")
                 continue
@@ -4550,6 +4626,8 @@ async def _call_chain_stream_attempts(
                 if not normal:
                     from common.llm_metrics import mark_level_stream_incomplete
                     mark_level_stream_incomplete()
+                if _requires_27b(slot):
+                    logger.info("[local-result] slot=%s served_by=%s/%s", slot.value, account, model)
                 if include_completion and normal:
                     yield {"type": "complete", "finish_reason": finish_reason}
                 return
@@ -4600,6 +4678,8 @@ async def _call_chain_stream_attempts(
             if holds_local:
                 _local_release((account, model))
 
+    if _requires_27b(slot):
+        raise _exhausted(slot, errors)
     raise RuntimeError(
         f"[llm_router_stream] All providers exhausted for {slot.value}: {'; '.join(errors)}"
     )

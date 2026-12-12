@@ -14,7 +14,7 @@ PAYLOAD = {"messages": [{"role": "user", "content": "hello"}]}
 
 
 @pytest.fixture(autouse=True)
-def setup(monkeypatch):
+def setup(monkeypatch, aliyun_enabled_offline):
     monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "test")
     monkeypatch.setenv("LLM_LOCAL_BUSY_WAIT_S", "0.8")
     monkeypatch.setattr(r, "_local_inflight", {})

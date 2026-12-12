@@ -23,7 +23,9 @@ def test_disabled_chain(slot, monkeypatch):
         if value is not None:
             monkeypatch.setenv("LLM_ALIYUN_ENABLED", value)
         expected = [] if slot in (SLOT.VL, SLOT.WAREHOUSE_VL) else [router._LOCAL_PAIR]
-        if slot in (SLOT.CHAT, SLOT.EXTRACTION, SLOT.INSIGHTS, SLOT.REVIEW):
+        if slot in (SLOT.CHAT, SLOT.INSIGHTS):
+            expected = router._Q1_LOCAL_27B
+        elif slot in (SLOT.EXTRACTION, SLOT.REVIEW):
             expected = router._Q1_LOCAL_27B + expected
         assert router._build_chain(slot) == expected
         assert router.SLOT_MODELS[slot] == expected
@@ -87,7 +89,7 @@ async def test_explicit_refused(transport):
     assert transport == []
 
 
-def test_product_chat(transport):
+def test_product_chat(transport, canada_27b):
     from llm.api.endpoints import router as api
     app = FastAPI()
     app.include_router(api, prefix="/api/llm")

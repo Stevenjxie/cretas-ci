@@ -84,7 +84,7 @@ def test_hook_usage_without_prompt_field_is_none_not_zero(monkeypatch):
     assert resp.llmMeta["outputTokens"] == 30
 
 
-def test_router_stream_usage_without_prompt_field_is_none_not_zero(monkeypatch):
+def test_router_stream_usage_without_prompt_field_is_none_not_zero(monkeypatch, aliyun_enabled_offline):
     import json as _json
     from common import llm_router as router
     import common.ai_level_context as level_ctx

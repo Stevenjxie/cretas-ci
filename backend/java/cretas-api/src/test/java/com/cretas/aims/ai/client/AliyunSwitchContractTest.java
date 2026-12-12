@@ -28,6 +28,38 @@ class AliyunSwitchContractTest {
     }
 
     @Test
+    void scheduledCostReportMarksItsReasoningRequest() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(reply());
+            context(server).withPropertyValues("cretas.python.internal-secret=offline").run(ctx -> {
+                var client = ctx.getBean(PythonLLMClient.class);
+                client.chatForAnalysis(com.cretas.aims.client.PythonAnalysisIdentity.forJob("F006"), "sys", "report", 50);
+                var body = new ObjectMapper().readTree(server.takeRequest().getBody().readUtf8());
+                assertThat(body.path("caller").asText()).isEqualTo("llm.report");
+                assertThat(body.path("slot").asText()).isEqualTo("reasoning");
+            });
+        }
+    }
+
+    @Test
+    void reportChatPreservesLocalBusyWithoutReturningProviderDetails() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(503).setBody("""
+                    {"success":false,"data":{"reason":"local_busy"},"message":"private upstream payload"}
+                    """));
+            context(server).run(ctx -> {
+                var client = ctx.getBean(PythonLLMClient.class);
+                var error = assertThrows(BusinessException.class, () -> client.chat("system", "report"));
+                var response = new GlobalExceptionHandler().handleBusinessException(error);
+                assertThat(response.getBody().getMessage()).isEqualTo("AI 正忙，请稍后再试");
+                assertThat(response.getBody().getSuccess()).isFalse();
+                assertThat(error.getErrorCode()).isEqualTo("LOCAL_MODEL_BUSY");
+                assertThat(server.takeRequest().getBody().readUtf8()).contains("\"slot\":\"chat\"");
+            });
+        }
+    }
+
+    @Test
     void offBlocksBothShimsBeforeHttpAndKeepsPythonTextRouting() throws Exception {
         try (var server = new MockWebServer()) {
             server.enqueue(reply());
