@@ -706,7 +706,11 @@ def main() -> None:
     w.add_argument("--confirm", default="")
     r = sub.add_parser("revoke")
     r.add_argument("--confirm", default="")
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(g)
     args = ap.parse_args()
+    if args.cmd == "generate":
+        require_routed_job(args.allow_local)
     logging.basicConfig(level=logging.INFO)
     sys.exit(asyncio.run(_main(args)))
 

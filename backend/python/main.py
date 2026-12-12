@@ -1448,7 +1448,7 @@ from common.llm_router import AliyunDisabledError
 async def aliyun_disabled_handler(request, exc):
     return JSONResponse(
         status_code=503,
-        content=error_response(str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
+        content=error_response(exc.user_message, ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
     )
 
 

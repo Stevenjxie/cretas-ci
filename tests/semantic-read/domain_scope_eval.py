@@ -141,7 +141,10 @@ def main():
     p.add_argument('--parallel', type=int, default=6)
     p.add_argument('--timeout', default='30')
     p.add_argument('--llm-env', default=r'C:/Users/Steve/my-prototype-logistics/backend/python/.env')
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(p)
     a = p.parse_args()
+    require_routed_job(a.allow_local)
     sys.exit(asyncio.run(main_async(a)))
 
 

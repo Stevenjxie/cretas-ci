@@ -611,7 +611,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    args = _build_parser().parse_args()
+    from llm_job import add_local_option, require_routed_job
+    parser = _build_parser()
+    add_local_option(parser)
+    args = parser.parse_args()
+    if not args.dry_run:
+        require_routed_job(args.allow_local)
 
     if args.list_questions:
         for i, item in enumerate(QUESTION_BANK, 1):

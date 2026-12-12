@@ -17,6 +17,7 @@ from datetime import datetime
 
 from fastapi import Depends, APIRouter, HTTPException, Request
 from common.tenant_identity import caller_factory
+from common.llm_router import require_aliyun
 from efficiency_recognition.api.camera_consent import require_camera_snapshot_ai
 from pydantic import BaseModel, Field
 
@@ -82,6 +83,7 @@ async def add_stream(request: AddStreamRequest, http: Request):
     - use_local_preprocessing: 启用本地预处理，减少无效 VL API 调用（默认开启）
     - skip_unchanged_frames: 跳过无变化帧，当帧差分变化率 < 5% 时不调用 VL（默认开启）
     """
+    require_aliyun()
     sampler = get_sampler()
 
     result = await sampler.add_stream(
@@ -110,6 +112,7 @@ async def batch_add_streams(request: BatchAddStreamsRequest, http: Request):
     - 默认启用本地预处理，减少 40-60% 无效 VL API 调用
     - 每个流可单独配置是否启用预处理
     """
+    require_aliyun()
     sampler = get_sampler()
 
     streams_data = [

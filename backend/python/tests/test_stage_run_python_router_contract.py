@@ -164,7 +164,19 @@ class StageModelGuardTest(unittest.TestCase):
         self.assertEqual(recorded, set(self.stage_pairs()))
         self.assertIn(live, recorded)
 
+    def test_stage_defaults_separate_decision_and_base(self):
+        os.environ.pop("LLM_ALIYUN_ENABLED")
+        os.environ.pop("LLM_ALIYUN_DECISION_ENABLED", None)
+        self.configure()
+        for pair in router.ALIYUN_DECISION_PAIRS:
+            self.assertIsNone(router._refuse_reason(*pair, workspace=True))
+        first = router._build_chain(router.SLOT.DECISION)[0]
+        self.assertIsNone(router._slot_refuse_reason(router.SLOT.DECISION, *first))
+        self.assertEqual(router._slot_refuse_reason(router.SLOT.CHAT, *first), "provider_disabled")
+        self.assertIsNone(router._refuse_reason("local_canada", "qwen3:8b"))
+
     def test_stage_off_excludes_all_three_accounts_and_accepts_local(self):
+        os.environ["LLM_ALIYUN_DECISION_ENABLED"] = "0"
         os.environ.pop("LLM_ALIYUN_ENABLED")
         self.configure()
         for account in SETTINGS["accounts"]:

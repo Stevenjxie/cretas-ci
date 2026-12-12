@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
-    echo "Aliyun is switched off (LLM_ALIYUN_ENABLED != 1)" >&2
-    exit 2
+    echo "DISABLED: aliyun off by decision 2026-12-12"
+    exit 0
 fi
 
 # ─────────────────────────────────────────────────────────────────────────────

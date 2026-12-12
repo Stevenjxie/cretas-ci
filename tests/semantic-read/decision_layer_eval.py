@@ -269,7 +269,11 @@ def main():
     p.add_argument('--timeout', default='90')
     p.add_argument('--quota-from', nargs='*', default=[], help='other ledgers counted against the daily free groups')
     p.add_argument('--paid', action='store_true', help='use paid usage (USD cap still applies); rows tagged billing=paid')
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(p)
     a = p.parse_args()
+    if a.arm == 'qwen':
+        require_routed_job(a.allow_local)
     asyncio.run(main_async(a))
 
 

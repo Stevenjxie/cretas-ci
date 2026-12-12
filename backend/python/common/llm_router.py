@@ -71,7 +71,7 @@ from urllib.request import getproxies
 
 import httpx
 from collections.abc import MutableMapping
-from aliyun_switch import aliyun_enabled
+from aliyun_switch import aliyun_enabled, decision_cloud_enabled
 
 from common.llm_client import (
     EgressRedactionError,
@@ -79,6 +79,7 @@ from common.llm_client import (
     _egress_factory,
     current_egress_tokens,
     get_decision_http_client,
+    routed_send,
     get_llm_http_client,
     get_llm_proxied_http_client,
     egress_proxy_url,
@@ -483,8 +484,12 @@ def _decision_pool() -> List[Tuple[str, str]]:
 _DISABLED_ACCOUNTS: frozenset = frozenset()
 
 
-def _account_disabled(account: str) -> bool:
-    return account in _DISABLED_ACCOUNTS or (account.startswith("aliyun") and not aliyun_enabled())
+def _cloud_enabled(slot_name: Optional[str]) -> bool:
+    return decision_cloud_enabled() if slot_name == "decision" else aliyun_enabled()
+
+
+def _account_disabled(account: str, slot_name: Optional[str] = None) -> bool:
+    return account in _DISABLED_ACCOUNTS or (account.startswith("aliyun") and not _cloud_enabled(slot_name))
 
 
 # ── 付费两家 (OpenAI / Anthropic) 是**可选启用**的, 默认不进任何链 (Steve 2026-11-12) ─────────────
@@ -1091,7 +1096,7 @@ def _refuse_reason(account: str, model: str,
     pair = (account, model)
     text_fallback = _is_qwen4_text_fallback(fallback_slot, pair)
     if account.startswith("aliyun"):
-        if _account_disabled(account):
+        if _account_disabled(account, "decision" if workspace else fallback_slot):
             return "provider_disabled"
         if is_paid_denied(model):
             return "paid_denylist"
@@ -1114,7 +1119,7 @@ def _refuse_reason(account: str, model: str,
         return "registry_stale"          # fail SAFE: only minimal set until re-audit
     if pair not in _SAFE_MODELS and pair not in _QWEN4_35B_PAIRS:
         return "not_allowlisted"         # not a confirmed-ON model on this account
-    if _account_disabled(account):
+    if _account_disabled(account, "decision" if workspace else fallback_slot):
         return "provider_disabled"       # 停用账号(见 `_DISABLED_ACCOUNTS`), 不发请求
     if is_paid_denied(model):
         return "paid_denylist"           # final veto: 禁用型号(含前缀): qwen-max 系列 / qwen3.8-flash / qwen3.7-flash
@@ -1125,7 +1130,7 @@ def _refuse_reason(account: str, model: str,
 
 
 def _slot_refuse_reason(slot: "SLOT", account: str, model: str, *args: datetime.date) -> Optional[str]:
-    if (account, model) in _QWEN4_35B_PAIRS:
+    if slot is SLOT.DECISION or (account, model) in _QWEN4_35B_PAIRS:
         return _refuse_reason(account, model, *args, fallback_slot=slot.value)
     return _refuse_reason(account, model, *args)
 
@@ -1134,16 +1139,18 @@ class DirectCallRefused(RuntimeError):
     """不经路由器、自己直连阿里云的调用, 型号或账号不在允许范围 ⇒ 不发请求。"""
 
 
-ALIYUN_DISABLED_MESSAGE = "此功能暂不可用，阿里云已关闭且没有本地替代模型 (provider_disabled)"
+ALIYUN_DISABLED_MESSAGE = "图片识别暂不可用：已停用云端模型，本地没有可用的视觉模型"
 
 
 class AliyunDisabledError(DirectCallRefused):
-    pass
+    def __init__(self, message: str):
+        self.user_message = message
+        super().__init__(f"{message} (provider_disabled)")
 
 
-def require_aliyun() -> None:
+def require_aliyun(message: str = ALIYUN_DISABLED_MESSAGE) -> None:
     if not aliyun_enabled():
-        raise AliyunDisabledError(ALIYUN_DISABLED_MESSAGE)
+        raise AliyunDisabledError(message)
 
 
 def direct_call_refusal(api_key: str, model: str, base_url: str) -> Optional[str]:
@@ -2017,7 +2024,7 @@ _FREE_QUOTA_ACCOUNTS = frozenset(account for account, _ in _ALIYUN_FREE_QUOTA)
 def _action_logprob_chain() -> List[Tuple[str, str]]:
     # B qwen4 免费额度；路由不发 free-tier-only 标志，是否超额扣费取决于控制台「免费额度用完即停」。Steve 12-05 已确认 B 该开关为开；47 上经 drop-in 97-action-pool-b-qwen4.conf 置 =1（12-06 00:10 发布），12-11 Steve 再确认「是，保留」。代码默认仍为关，未改行为。
     enabled = os.getenv("LLM_ACTION_POOL_B_QWEN4", "0") == "1"
-    pool = [p for p in _LOGPROB_ORDER if p in _QWEN4_35B_PAIRS and not _account_disabled(p[0])
+    pool = [p for p in _LOGPROB_ORDER if p in _QWEN4_35B_PAIRS and not _account_disabled(p[0], "decision")
             and (p[0] not in _B_ACCOUNT_NAMES or enabled)]
     logger.info("ACTION_LOGPROB_POOL pairs=%s", pool)
     return pool
@@ -2030,12 +2037,15 @@ def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
     if slot not in _NO_TEXT_TAIL_SLOTS:
         entries += _TEXT_TAIL
     entries = [
-        p for p in entries if not _account_disabled(p[0])
+        p for p in entries if not _account_disabled(p[0], slot.value)
         and (p not in _QWEN4_35B_PAIRS or _is_qwen4_text_fallback(slot.value, p))
     ]
-    if not aliyun_enabled():
-        # Replace cloud positions in tier order, never feed media to a text model.
-        local = [] if slot in (SLOT.VL, SLOT.WAREHOUSE_VL) else _Q1_LOCAL_LADDER_PAIRS
+    if not _cloud_enabled(slot.value):
+        if slot in (SLOT.VL, SLOT.WAREHOUSE_VL):
+            return []
+        # Review joins the 27B slots only while base generation is local.
+        large = slot in (SLOT.CHAT, SLOT.EXTRACTION, SLOT.INSIGHTS, SLOT.REVIEW)
+        local = (_Q1_LOCAL_27B if large else []) + [_LOCAL_PAIR]
         return _dedup_chain([p for p in local if not _account_disabled(p[0])]
                             + [p for p in entries if p[0] not in _PAID_ACCOUNTS])
     paid = [p for p in entries if p[0] in _PAID_ACCOUNTS]
@@ -2125,20 +2135,20 @@ class _SlotModels(MutableMapping):
         self.overrides = {}
 
     def __getitem__(self, slot):
-        key = (aliyun_enabled(), slot)
+        key = (_cloud_enabled(SLOT(slot).value), slot)
         if key in self.overrides:
             return self.overrides[key]
         return _build_chain(SLOT(slot))
 
     def __setitem__(self, slot, pairs):
-        key = (aliyun_enabled(), slot)
+        key = (_cloud_enabled(SLOT(slot).value), slot)
         if pairs == _build_chain(SLOT(slot)):
             self.overrides.pop(key, None)
         else:
             self.overrides[key] = pairs
 
     def __delitem__(self, slot):
-        del self.overrides[aliyun_enabled(), slot]
+        del self.overrides[_cloud_enabled(SLOT(slot).value), slot]
 
     def __iter__(self):
         return iter(SLOT)
@@ -3094,7 +3104,7 @@ def _no_candidates_reason(slot: SLOT, chain: Optional[List[str]], tag: str) -> s
     **什么都没有**, 与 2026-08-16 那次「空 key 静默三周」是同一个形状。
     ⇒ 现在明确说出是哪一种空: 槽本身空 / 过滤器一个都没匹配上(并列出槽里实际有哪些账号)。
     """
-    if chain and all(_account_disabled(a) for a in chain):
+    if chain and all(_account_disabled(a, slot.value) for a in chain):
         return "provider_disabled"
     if chain is not None:
         have = sorted({a for a, _m in SLOT_MODELS.get(slot, [])})
@@ -3125,6 +3135,7 @@ def begin_served_capture() -> Dict[str, str]:
 
 
 def _note_served(account: str, model: str) -> None:
+    logger.info("[llm_served] %s/%s", account, model)
     holder = _served_holder.get()
     if holder is not None:
         holder["served_by"] = f"{account}/{model}"
@@ -3165,7 +3176,7 @@ def _check_request_policy(slot: SLOT, payload: Dict[str, Any], chain: Optional[L
     visual = is_vision_request(slot, payload.get("messages") or [])
     if visual:
         require_aliyun()
-    if chain and all(_account_disabled(account) for account in chain):
+    if chain and all(_account_disabled(account, slot.value) for account in chain):
         raise LLMChainExhausted(slot.value, [f"{account}: provider_disabled" for account in chain])
     if not visual:
         return
@@ -3209,7 +3220,7 @@ async def call_chain(
 def _request_chain(slot, level_chain):
     if level_chain is None:
         return SLOT_MODELS.get(slot, [])
-    if not aliyun_enabled() and any(a.startswith("aliyun") for a, _ in level_chain):
+    if not _cloud_enabled(slot.value) and any(a.startswith("aliyun") for a, _ in level_chain):
         return _build_chain(slot)
     return list(level_chain)
 
@@ -3290,7 +3301,7 @@ async def _call_chain_attempts(
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
         if ordered_accounts:
             slot_chain.sort(key=lambda pair: chain.index(pair[0]))
-    if free_decision_logprobs_only and aliyun_enabled():
+    if free_decision_logprobs_only and _cloud_enabled(slot.value):
         if _ACTION_LOGPROB_CONTEXT.get():
             pool = _action_logprob_chain()
             slot_chain = pool if level_chain is None and chain is None else [p for p in pool if p in slot_chain]
@@ -3445,7 +3456,8 @@ async def _call_chain_attempts(
                         json=req_payload,
                         timeout=httpx.Timeout(request_timeout),
                     )
-                resp = await asyncio.wait_for(post, timeout=request_timeout)
+                with routed_send(account, f"{base_url}/chat/completions", decision=slot is SLOT.DECISION):
+                    resp = await asyncio.wait_for(post, timeout=request_timeout)
                 body_text = resp.text  # may trigger aread() internally
 
                 if 200 <= resp.status_code < 300:
@@ -3887,7 +3899,7 @@ _ALIYUN_C_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}
 
 
 def _aliyun_decision_pair_enabled(pair: Tuple[str, str]) -> bool:
-    if _account_disabled(pair[0]) or not _in_decision_allowlist(pair):
+    if _account_disabled(pair[0], "decision") or not _in_decision_allowlist(pair):
         return False
     if not (os.getenv(_ALIYUN_DECISION_URL_ENVS[pair]) or "").strip():
         return False
@@ -3900,7 +3912,7 @@ def stage_allowed_pairs() -> List[Tuple[str, str]]:
     pairs: List[Tuple[str, str]] = []
     for slot in SLOT:
         pairs += _build_chain(slot)
-    pairs += [p for p in ALIYUN_DECISION_PAIRS if not _account_disabled(p[0])]
+    pairs += [p for p in ALIYUN_DECISION_PAIRS if not _account_disabled(p[0], "decision")]
     return _dedup_chain([p for p in pairs if p[0] not in _PAID_ACCOUNTS and not is_paid_denied(p[1])])
 
 
@@ -3996,7 +4008,7 @@ async def call_aliyun_decision_choice(
     每一跳是 :func:`_call_aliyun_decision_pair`(同一套脱敏出口与护栏); 全部失败抛 :class:`LLMChainExhausted`,
     原因逐跳列出。``timeout`` 是整段预算(两跳共用), 不是每跳各给一份。
     """
-    if not aliyun_enabled():
+    if not decision_cloud_enabled():
         return await local_choice(state, choices, name=name, timeout=timeout)
     from common.ai_level_context import configured_chain
     if configured_chain("decision") is not None:
@@ -4039,7 +4051,7 @@ async def _call_aliyun_decision_pair(
     ``timeout`` 含排队等并发名额的时间。
     """
     slot_label = "aliyun_decision"
-    if _account_disabled(pair[0]):
+    if _account_disabled(pair[0], "decision"):
         raise LLMChainExhausted(slot_label, ["provider_disabled"])
     from common.ai_level_context import configured_chain
     if configured_chain("decision") is not None:
@@ -4103,7 +4115,8 @@ async def _call_aliyun_decision_pair(
             finally:
                 sem.release()
         try:
-            resp = await asyncio.wait_for(_send(), timeout=timeout)
+            with routed_send(account, url, decision=True):
+                resp = await asyncio.wait_for(_send(), timeout=timeout)
         except (EgressRedactionError, LLMChainExhausted):
             raise
         except asyncio.TimeoutError:
@@ -4143,6 +4156,7 @@ async def _call_aliyun_decision_pair(
         _log_cache_and_record_budget(slot_label, account, model, {"usage": {
             "prompt_tokens": usage.get("input_tokens") or 0,
             "completion_tokens": usage.get("output_tokens") or 0}})
+        _note_served(account, model)
         logger.info(f"[llm_router] aliyun decision OK via {cb_key} ({parsed.get('latency_ms')}ms model)")
         accepted = True
         return dist
@@ -4339,10 +4353,11 @@ async def _call_chain_stream_attempts(
                 first_content_deadline = asyncio.get_running_loop().time() + min(request_timeout, attempt_27b)
             async with AsyncExitStack() as stream:
                 async with asyncio.timeout_at(first_content_deadline):
-                    resp = await stream.enter_async_context(client.stream(
-                        "POST", stream_url, headers=headers, json=stream_body,
-                        timeout=httpx.Timeout(request_timeout),
-                    ))
+                    with routed_send(account, stream_url, decision=slot is SLOT.DECISION):
+                        resp = await stream.enter_async_context(client.stream(
+                            "POST", stream_url, headers=headers, json=stream_body,
+                            timeout=httpx.Timeout(request_timeout),
+                        ))
                 # Pre-stream error branch — fallback before content yielded
                 if resp.status_code >= 400:
                     async with asyncio.timeout_at(first_content_deadline):
