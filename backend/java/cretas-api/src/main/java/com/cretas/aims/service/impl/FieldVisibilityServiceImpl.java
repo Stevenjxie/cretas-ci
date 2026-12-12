@@ -41,6 +41,9 @@ public class FieldVisibilityServiceImpl implements FieldVisibilityService {
     private String pythonServiceUrl;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    @Value("${cretas.python.internal-secret:}")
+    private String pythonInternalSecret = "";
+
     private final HttpClient httpClient = HttpClient.newBuilder().build();
 
     @Override
@@ -138,6 +141,7 @@ public class FieldVisibilityServiceImpl implements FieldVisibilityService {
         try {
             String url = pythonServiceUrl + "/api/public/client-requirement/" + companyId + "/not-applicable-fields";
             HttpRequest request = HttpRequest.newBuilder()
+                    .header("X-Internal-Secret", pythonInternalSecret)
                     .uri(URI.create(url))
                     .GET()
                     .header("Accept", "application/json")

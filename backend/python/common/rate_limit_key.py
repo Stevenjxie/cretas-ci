@@ -5,21 +5,17 @@ X-Internal-Secret header carries the real INTERNAL_API_SECRET. Before B696 the
 mere presence of the header picked the exempt key, so any outside client going
 through the public gateway could send ``X-Internal-Secret: anything`` and get it.
 An empty or unset secret exempts nobody.
-
-Note (2026-12-12): main.py builds a Limiter with default_limits but mounts no
-SlowAPIMiddleware and no route uses @limiter.limit, so no per-IP limit is
-enforced in production today (70 back-to-back requests on 47 got 0 x 429).
-This module fixes the key function only; turning the limiter on is a separate
-card (exempt internal calls outright instead of sharing one bucket, and check
-that the client IP behind nginx is the real one).
 """
 from __future__ import annotations
 
 import os
 import secrets
 
+from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
+from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
+from starlette.responses import Response
 
 INTERNAL_EXEMPT_KEY = "internal-exempt"
 
@@ -35,4 +31,14 @@ def is_real_internal_call(request: Request) -> bool:
 def rate_limit_key(request: Request) -> str:
     if is_real_internal_call(request):
         return INTERNAL_EXEMPT_KEY
+    # Uvicorn resolves the client address only for trusted proxy peers. The
+    # edge replaces XFF with the peer IP and direct loopback retains its own IP.
+    # Reading XFF (or X-Real-IP) here would bypass Uvicorn’s peer trust policy.
     return get_remote_address(request)
+
+
+class InternalAwareRateLimitMiddleware(SlowAPIMiddleware):
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if is_real_internal_call(request):
+            return await call_next(request)
+        return await super().dispatch(request, call_next)

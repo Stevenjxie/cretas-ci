@@ -129,6 +129,9 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    @Value("${cretas.python.internal-secret:}")
+    private String pythonInternalSecret = "";
+
     private final OkHttpClient httpClient;
 
     private final DashScopeClient dashScopeClient;
@@ -289,10 +292,12 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
             @Autowired(required = false) PythonSmartBIClient pythonSmartBIClient) {
         // OkHttp 客户端
         if (aiServiceHttpClient != null) {
-            this.httpClient = aiServiceHttpClient;
+            this.httpClient = aiServiceHttpClient.newBuilder()
+                    .followRedirects(false).followSslRedirects(false).build();
             log.info("Using configured aiServiceHttpClient with connection pool");
         } else {
             this.httpClient = new OkHttpClient.Builder()
+                    .followRedirects(false).followSslRedirects(false)
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(30, TimeUnit.SECONDS)
                     .writeTimeout(10, TimeUnit.SECONDS)
@@ -2088,6 +2093,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         // 降级到检查本地 Python 服务
         String url = aiServiceUrl + "/api/ai/intent/health";
         Request request = new Request.Builder()
+                .header("X-Internal-Secret", pythonInternalSecret)
                 .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(url)
                 .get()
@@ -2143,6 +2149,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         // 构建 OkHttp 请求
         RequestBody body = RequestBody.create(jsonBody, JSON_MEDIA_TYPE);
         Request request = new Request.Builder()
+                .header("X-Internal-Secret", pythonInternalSecret)
                 .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(url)
                 .post(body)

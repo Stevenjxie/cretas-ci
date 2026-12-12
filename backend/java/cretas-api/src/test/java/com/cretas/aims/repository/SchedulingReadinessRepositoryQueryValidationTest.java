@@ -45,7 +45,7 @@ class SchedulingReadinessRepositoryQueryValidationTest {
     @Autowired SchedulingDiagnosticsController controller;
     @Autowired SchedulingReadinessService service;
     @Autowired SchedulingAIServiceImpl predictions;
-    @MockBean RestTemplate restTemplate;
+    @MockBean(name = "pythonLegacyRestTemplate") RestTemplate restTemplate;
     @MockBean FeatureEngineeringService featureEngineeringService;
     @MockBean NotificationService notificationService;
     @MockBean PushNotificationService pushNotificationService;
