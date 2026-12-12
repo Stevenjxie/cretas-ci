@@ -1893,7 +1893,7 @@ async def _build_finance_overview_legacy(
 
     Steps mirror Java line numbers:
       150-153  profit + receivable metrics → KPI cards
-      156-163  3 charts → LinkedHashMap keyed by title (replace " " with "_")
+      156-163  3 charts → LinkedHashMap keyed by legacy Chinese titles
       166-168  overdue customer ranking → rankings["overdue_customers"]
       171-174  AI insights + suggestions
       180      fireGoldShadowRead — fire-and-forget log-only, Python skips
@@ -1909,14 +1909,11 @@ async def _build_finance_overview_legacy(
         factory_id, range_.start_date, range_.end_date, "MONTH"
     )
     charts = {
-        # The legacy map key is part of the API contract. Only the title is display text.
+        # Legacy map keys are part of the API contract. Only titles are display text.
         "利润趋势分析": profit_trend,
+        "成本结构分析": await _get_cost_structure_chart(factory_id, range_.start_date, range_.end_date),
+        "应收账款账龄分布": await _get_receivable_aging_chart(factory_id, range_.end_date),
     }
-    for chart in (
-        await _get_cost_structure_chart(factory_id, range_.start_date, range_.end_date),
-        await _get_receivable_aging_chart(factory_id, range_.end_date),
-    ):
-        charts[(chart.get("title") or "").replace(" ", "_")] = chart
 
     overdue_rankings = await _get_overdue_customer_ranking(
         factory_id, range_.end_date
@@ -2526,7 +2523,7 @@ async def _get_cost_structure_chart(
 
     return _new_chart_config_dict(
         chart_type="PIE",
-        title="成本结构分析",
+        title=_finance_say("COST_STRUCTURE"),
         series_field=None,
         data=chart_data,
         options=options,
@@ -2620,7 +2617,7 @@ async def _get_receivable_aging_chart(factory_id: str, end_date: date) -> dict:
 
     return _new_chart_config_dict(
         chart_type="BAR",
-        title="应收账款账龄分布",
+        title=_finance_say("RECEIVABLE_AGING"),
         series_field=None,
         data=chart_data,
         options={
