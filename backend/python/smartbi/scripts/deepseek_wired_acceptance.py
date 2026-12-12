@@ -133,4 +133,9 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
+    import argparse
+    from llm_job import add_local_option, require_routed_job
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_local_option(parser)
+    require_routed_job(parser.parse_args().allow_local)
     sys.exit(asyncio.run(main()))

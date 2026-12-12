@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from common.llm_router import AliyunDisabledError
 from pydantic import BaseModel, Field
 
 from ..services.scene_understanding_service import get_scene_service
@@ -95,6 +96,8 @@ async def understand_scene(request: UnderstandSceneRequest):
             "workflow_understanding": understanding.workflow_understanding
         }
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,
@@ -157,6 +160,8 @@ async def detect_changes(request: DetectChangesRequest):
             "confidence": change.confidence
         }
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,

@@ -14,6 +14,7 @@ from common.llm_router import SLOT
 @pytest.fixture(autouse=True)
 def off(monkeypatch):
     monkeypatch.delenv("LLM_ALIYUN_ENABLED", raising=False)
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "0")
 
 
 @pytest.mark.parametrize("slot", list(SLOT))
@@ -21,7 +22,9 @@ def test_disabled_chain(slot, monkeypatch):
     for value in (None, "0", "true", " 1"):
         if value is not None:
             monkeypatch.setenv("LLM_ALIYUN_ENABLED", value)
-        expected = [] if slot in (SLOT.VL, SLOT.WAREHOUSE_VL) else router._Q1_LOCAL_LADDER_PAIRS
+        expected = [] if slot in (SLOT.VL, SLOT.WAREHOUSE_VL) else [router._LOCAL_PAIR]
+        if slot in (SLOT.CHAT, SLOT.EXTRACTION, SLOT.INSIGHTS, SLOT.REVIEW):
+            expected = router._Q1_LOCAL_27B + expected
         assert router._build_chain(slot) == expected
         assert router.SLOT_MODELS[slot] == expected
     assert not router.aliyun_decision_enabled()
@@ -29,6 +32,7 @@ def test_disabled_chain(slot, monkeypatch):
 
 
 def test_reenable_matches_main(monkeypatch):
+    monkeypatch.delenv("LLM_ALIYUN_DECISION_ENABLED")
     golden = Path(__file__).parent / "golden/llm_router_chains.txt"
     monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     lines = []

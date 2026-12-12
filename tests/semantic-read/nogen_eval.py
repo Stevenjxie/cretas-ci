@@ -233,7 +233,12 @@ def main():
     p.add_argument('--margin-t', type=float, default=0.3)
     p.add_argument('--corpus-v4', help='pool-v4.jsonl (rubric-v3 gold view) instead of --corpus-c')
     p.add_argument('--v4-split', default='validation')
-    asyncio.run(main_async(p.parse_args()))
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(p)
+    a = p.parse_args()
+    if a.backend == 'qwen':
+        require_routed_job(a.allow_local)
+    asyncio.run(main_async(a))
 
 
 if __name__ == '__main__':

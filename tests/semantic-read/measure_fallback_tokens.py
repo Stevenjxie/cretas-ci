@@ -50,13 +50,15 @@ async def main_async(a):
     out = []
     if a.backend == 'qwen':
         load_llm_env(a.llm_env)
-        from common.llm_router import SLOT, call_chain
+        from common.llm_router import SLOT, begin_served_capture, call_chain
         from common.llm_metrics import llm_caller_context
         from common.llm_redactor import utterance_egress
 
         async def call(p):
             with llm_caller_context('e_fallback_measure'), utterance_egress():
-                return await call_chain(SLOT.CHAT, p, timeout=20, total_timeout=20)
+                served = begin_served_capture()
+                body = await call_chain(SLOT.CHAT, p, timeout=20, total_timeout=20)
+                return dict(body, served_by=served['served_by'])
     else:
         ledger = Ledger(pathlib.Path(a.out).parent, a.cap, pathlib.Path(a.key_file), quota_roots=a.quota_from, paid=a.paid)
 
@@ -77,7 +79,7 @@ async def main_async(a):
             args = calls[0]['function']['arguments'] if calls else None
             out.append(dict(id=r['id'], tool=r['tool'], utterance=r['utterance'], in_tokens=tin, out_tokens=tout,
                             cached_tokens=cached, latency_ms=round((time.perf_counter() - t) * 1000), model=body.get('model'),
-                            arguments=args))
+                            arguments=args, served_by=body.get('served_by') or body.get('model')))
         except Exception as ex:  # noqa: BLE001
             out.append(dict(id=r['id'], tool=r['tool'], error=type(ex).__name__ + ': ' + str(ex)[:200]))
     pathlib.Path(a.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), 'utf-8')
@@ -101,7 +103,12 @@ def main():
     p.add_argument('--key-file', default=str(pathlib.Path.home() / '.codex/secrets/cretas-openai-eval.env'))
     p.add_argument('--quota-from', nargs='*', default=[])
     p.add_argument('--paid', action='store_true', help='use paid usage (USD cap still applies); rows tagged billing=paid')
-    asyncio.run(main_async(p.parse_args()))
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(p)
+    a = p.parse_args()
+    if a.backend == 'qwen':
+        require_routed_job(a.allow_local)
+    asyncio.run(main_async(a))
 
 
 if __name__ == '__main__':

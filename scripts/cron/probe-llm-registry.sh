@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
-    echo "Aliyun is switched off (LLM_ALIYUN_ENABLED != 1)" >&2
-    exit 2
+probe_args=()
+if [[ "${1:-}" == --local-only ]]; then
+    # Independent health check: one synthetic CHAT request to Canada's 8B.
+    probe_args=(--local-only)
+elif [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    echo "DISABLED: aliyun off by decision 2026-12-12"
+    exit 0
 fi
 
 # probe-llm-registry.sh — 每日全量探针, 把 llm_router._SAFE_MODELS 与现实对账。
@@ -66,7 +70,7 @@ mkdir -p "$(dirname "$LOG")"
   . "$ENV_FILE"
   set +a
 
-  out=$(PYTHONIOENCODING=utf-8 python -X utf8 -m scripts.probe_llm_registry 2>&1)
+  out=$(PYTHONIOENCODING=utf-8 python -X utf8 -m scripts.probe_llm_registry "${probe_args[@]}" 2>&1)
   rc=$?
   printf '%s\n' "$out"
   echo "=== done (rc=$rc) ==="

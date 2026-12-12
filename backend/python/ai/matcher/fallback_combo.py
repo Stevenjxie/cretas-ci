@@ -236,8 +236,8 @@ async def qwen_act(matcher, query: str, role: Optional[str], history, notes: str
                   '\n先判断是否必须澄清：即使是在继续上一轮、修改条件或准备写入确认，'
                   '若对象、操作或必填信息仍有无法由上下文确定的歧义，选 NEED_CLARIFY；'
                   '确认操作不替代澄清。若无需澄清，再选其他对话动作。')
-    from common.llm_router import aliyun_enabled
-    if not aliyun_enabled():
+    from common.llm_router import decision_cloud_enabled
+    if not decision_cloud_enabled():
         return await aliyun_act(query, role, history, notes, matcher.timeout_s)
     user = (f"{role_line(role)}\n{history_block(history)}用户说：{query}{notes}\n\n"
             f"问题：这句话在对话中是什么动作？{CLARIFY_RULES}\n选项：\n{opts}\n\n只输出一个选项字母。")
@@ -289,7 +289,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     ``prev_intent``: 上一轮执行的意图; 线上 Python 拿不到 (Java 只传 role/content 的上文) ⇒ None,
     续句交给意图选择 + Java 的翻页/续句意图; 评测可传入以对齐离线读数。
     """
-    from common.llm_router import aliyun_decision_enabled, aliyun_enabled
+    from common.llm_router import aliyun_decision_enabled, decision_cloud_enabled
 
     t0 = time.time()
     failures: Dict[str, str] = {}
@@ -297,7 +297,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     act_source = None
 
     async def _aliyun():
-        if aliyun_enabled() and not aliyun_decision_enabled():
+        if decision_cloud_enabled() and not aliyun_decision_enabled():
             raise LookupError('aliyun_not_configured')
         t = time.time()
         try:
@@ -389,7 +389,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     def done(fd: FallbackDecision) -> FallbackDecision:
         fd.failures, fd.timing = failures, timing
         fd.clarify_a = act_clarify
-        fd.intent_source = (source if aliyun_enabled() else 'local') if intent is not None else None
+        fd.intent_source = (source if decision_cloud_enabled() else 'local') if intent is not None else None
         fd.choice_probs = intent or {}
         timing['fallbackMs'] = int((time.time() - t0) * 1000)
         return fd

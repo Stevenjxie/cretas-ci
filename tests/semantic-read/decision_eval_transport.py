@@ -310,9 +310,11 @@ def qwen_decision_type():
             rec: Dict[str, Any] = dict(at=time.time(), label=label, model='llm_router:decision', endpoint='call_chain')
             t = time.perf_counter()
             try:
+                from common.llm_router import begin_served_capture
+                served = begin_served_capture()
                 body = await DecisionMatcher._call(self, payload, body_validator, content_validator)
                 rec['latency_ms'] = round((time.perf_counter() - t) * 1000, 1)
-                rec['model'] = 'llm_router:' + str(body.get('model') or 'decision')
+                rec['model'] = 'llm_router:' + served['served_by']
                 rec['usage'] = body.get('usage') or {}
                 return body
             except Exception as ex:  # noqa: BLE001
@@ -338,7 +340,7 @@ def load_llm_env(path: str) -> None:
         if '=' in line and not line.lstrip().startswith('#'):
             k, v = line.split('=', 1)
             k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k.startswith('LLM_') and k != 'LLM_ALIYUN_ENABLED' and v:
+            if k.startswith('LLM_') and k not in ('LLM_ALIYUN_ENABLED', 'LLM_ALIYUN_DECISION_ENABLED') and v:
                 os.environ[k] = v
 
 

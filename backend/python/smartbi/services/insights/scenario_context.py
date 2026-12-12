@@ -647,6 +647,7 @@ async def _get_industry_report_context(
 ) -> str:
     """Query industry_report category in food knowledge base for relevant passages."""
     try:
+        from aliyun_switch import aliyun_enabled
         from food_kb.services.knowledge_retriever import get_knowledge_retriever
 
         retriever = get_knowledge_retriever()
@@ -684,6 +685,9 @@ async def _get_industry_report_context(
         results = await retriever.retrieve(
             query=query,
             categories=["industry_report"],
+            # Optional context for a local text insight: request hybrid search only.
+            # Direct KB and manual queries still report unavailable reranking.
+            use_reranker=aliyun_enabled(),
             top_k=3,
             similarity_threshold=0.50,
         )

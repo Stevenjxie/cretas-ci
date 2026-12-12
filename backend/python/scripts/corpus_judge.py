@@ -82,8 +82,8 @@ for _p in (_PYTHON_ROOT, os.path.join(_PYTHON_ROOT, "smartbi")):
         sys.path.insert(0, _p)
 
 # Now safe to import project modules
-from aliyun_switch import require_aliyun_script  # noqa: E402
-from common.llm_router import call_chain, SLOT  # noqa: E402
+from aliyun_switch import aliyun_enabled  # noqa: E402
+from common.llm_router import begin_served_capture, call_chain, SLOT  # noqa: E402
 
 logger = logging.getLogger("corpus_judge")
 
@@ -572,9 +572,10 @@ async def apply_judge_result(
     row_id: int,
     new_quality: int,
     scores: Dict[str, int],
+    served_by: Optional[str] = None,
 ) -> None:
     """Persist the judge outcome: update quality + merge scores into metadata."""
-    judge_patch = json.dumps({"judge": scores}, ensure_ascii=False)
+    judge_patch = json.dumps({"judge": scores, "judge_served_by": served_by}, ensure_ascii=False)
     async with pool.acquire() as conn:
         await conn.execute(_UPDATE_SQL, new_quality, judge_patch, row_id)
 
@@ -757,6 +758,7 @@ async def judge_row_with_chain(
     if model_override:
         payload["model"] = model_override
 
+    served = begin_served_capture()
     try:
         response = await call_chain(
             SLOT.REVIEW,
@@ -784,7 +786,7 @@ async def judge_row_with_chain(
             return None, None
         raw_text = choices[0].get("message", {}).get("content", "") or ""
         # Try to capture the actual model used from the response
-        actual_model: Optional[str] = response.get("model") or model_override
+        actual_model: Optional[str] = served.get("served_by") or response.get("model")
     except Exception as exc:
         logger.warning("Cross-family judge: could not extract content: %s", exc)
         return None, None
@@ -837,6 +839,7 @@ async def run_judge(
         logger.debug("[%d/%d] Judging row id=%d", idx + 1, len(rows), row_id)
 
         row_source = row.get("source")
+        served = begin_served_capture()
         scores = await judge_row(row["input_text"], row["teacher_output"], source=row_source)
         if scores is None:
             n_failed += 1
@@ -845,7 +848,7 @@ async def run_judge(
             continue
 
         new_quality = decide_quality(scores, source=row_source)
-        await apply_judge_result(pool, row_id, new_quality, scores)
+        await apply_judge_result(pool, row_id, new_quality, scores, served.get("served_by"))
         n_judged += 1
 
         if new_quality == 4:
@@ -914,6 +917,8 @@ async def run_crossfamily_judge(
         dsn: Optional asyncpg DSN override.
     """
     account_filter, model_override = resolve_judge_chain(judge_family, judge_model)
+    if not aliyun_enabled() and judge_family == "qwen":
+        account_filter = ["local_canada"]
 
     # Describe the resolved family for logging
     family_label = judge_family or _DEFAULT_CROSS_FAMILY
@@ -1097,9 +1102,13 @@ def main() -> None:
             "payload before calling the resolved family chain."
         ),
     )
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(parser)
     args = parser.parse_args()
-    if args.cross_family and args.judge_family.lower() == "qwen" and not args.dry_run:
-        require_aliyun_script()
+    if not args.dry_run:
+        require_routed_job(args.allow_local)
+        if args.cross_family and not aliyun_enabled() and args.judge_family != "qwen":
+            parser.error("No local substitute for this judge family. Use a Qwen judge or enable the cloud chain.")
 
     logging.basicConfig(
         level=getattr(logging, args.log_level),

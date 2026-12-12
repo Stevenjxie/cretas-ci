@@ -146,6 +146,7 @@ async def test_ocr_and_label_qc_refuse():
 
 @pytest.mark.asyncio
 async def test_smartbi_upload_local(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "0")
     from smartbi.services.upload_auto_select import UploadCandidate, decide_upload
 
     calls = []
