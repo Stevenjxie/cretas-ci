@@ -70,8 +70,7 @@ public class PythonLLMClient {
     @Autowired(required = false)
     private DashScopeFaultInjector dashScopeFaultInjector;
 
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String warehouseVisionInternalSecret;
 
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
@@ -88,7 +87,7 @@ public class PythonLLMClient {
             @Qualifier("aiServiceHttpClient") OkHttpClient httpClient,
             ObjectMapper objectMapper) {
         this.baseUrl = baseUrl;
-        this.httpClient = httpClient;
+        this.httpClient = httpClient.newBuilder().followRedirects(false).followSslRedirects(false).build();
         this.analysisHttpClient = httpClient.newBuilder()
                 // Evict idle sockets before Uvicorn's 5-second keep-alive timeout.
                 .connectionPool(new ConnectionPool(10, 4, TimeUnit.SECONDS))
@@ -209,8 +208,7 @@ public class PythonLLMClient {
             throw new RuntimeException("PythonLLMClient stream 序列化失败: " + e.getMessage(), e);
         }
 
-        Request.Builder httpRequest = new Request.Builder()
-                .header("Accept-Language", RequestLocaleContext.currentLanguage())
+        Request.Builder httpRequest = pythonRequest()
                 .url(baseUrl + "/api/llm/chat-stream")
                 .post(RequestBody.create(jsonBody, JSON_MEDIA));
         OkHttpClient transport = httpClient;
@@ -589,8 +587,7 @@ public class PythonLLMClient {
      */
     public boolean isAvailable() {
         try {
-            Request request = new Request.Builder()
-                    .header("Accept-Language", RequestLocaleContext.currentLanguage())
+            Request request = pythonRequest()
                     .url(baseUrl + "/health")
                     .get()
                     .build();
@@ -742,9 +739,17 @@ public class PythonLLMClient {
         return factoryId;
     }
 
+    private Request.Builder pythonRequest() {
+        Request.Builder request = new Request.Builder()
+                .header("Accept-Language", RequestLocaleContext.currentLanguage());
+        if (warehouseVisionInternalSecret != null && !warehouseVisionInternalSecret.isBlank()) {
+            request.header("X-Internal-Secret", warehouseVisionInternalSecret);
+        }
+        return request;
+    }
+
     private void addVisionIdentity(Request.Builder request, String factoryId) {
-        request.header("X-Internal-Secret", warehouseVisionInternalSecret)
-                .header("X-Factory-Id", factoryId);
+        request.header("X-Factory-Id", factoryId);
     }
 
     private String visionChatWithSlot(byte[] imageBytes, String contentType, String prompt,
@@ -761,8 +766,7 @@ public class PythonLLMClient {
                 .addFormDataPart("slot", slot)
                 .build();
 
-        Request.Builder request = new Request.Builder()
-                .header("Accept-Language", RequestLocaleContext.currentLanguage())
+        Request.Builder request = pythonRequest()
                 .url(baseUrl + "/api/llm/vision")
                 .post(requestBody);
         addVisionIdentity(request, factoryId);
@@ -827,8 +831,7 @@ public class PythonLLMClient {
         }
 
         RequestBody requestBody = RequestBody.create(jsonBody, JSON_MEDIA);
-        Request.Builder builder = new Request.Builder()
-                .header("Accept-Language", RequestLocaleContext.currentLanguage())
+        Request.Builder builder = pythonRequest()
                 .url(baseUrl + path)
                 .post(identity == null ? requestBody : oneShotAnalysisBody(requestBody));
         if (visionFactory != null) {
@@ -837,7 +840,6 @@ public class PythonLLMClient {
             if (warehouseVisionInternalSecret == null || warehouseVisionInternalSecret.isBlank()) {
                 throw new IOException("INTERNAL_API_SECRET not configured; cannot call Python analysis");
             }
-            builder.header("X-Internal-Secret", warehouseVisionInternalSecret);
             identity.apply(builder, true);
         }
 

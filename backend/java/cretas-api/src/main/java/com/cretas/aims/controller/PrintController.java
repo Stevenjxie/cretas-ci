@@ -34,6 +34,7 @@ import com.cretas.aims.utils.TokenUtils;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -124,6 +125,9 @@ public class PrintController {
             "tax",
             "taxAmount"
     );
+
+    @Value("${cretas.python.internal-secret:}")
+    private String pythonInternalSecret = "";
 
     private final RestTemplate pythonRestTemplate;
     private final String pythonBaseUrl;
@@ -882,6 +886,7 @@ public class PrintController {
     ResponseEntity<byte[]> renderPdf(String url, HttpEntity<Map<String, Object>> request, String docType) {
         HttpHeaders headers = new HttpHeaders();
         headers.putAll(request.getHeaders());
+        headers.set("X-Internal-Secret", pythonInternalSecret);
         headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
         String correlationId = com.cretas.aims.audit.RequestAuditSupport.sanitizeCorrelationId(MDC.get("correlationId"));
         if (correlationId != null) {

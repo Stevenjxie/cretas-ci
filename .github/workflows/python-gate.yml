@@ -72,6 +72,7 @@ on:
       - main
     paths:
       - 'backend/python/**'
+      - 'ops/nginx-gw-47/**'
       - '.github/workflows/python-gate.yml'
       - 'scripts/ci/run-with-test-postgres.sh'
       - 'scripts/ci/check_factory_evaluator_provenance.py'

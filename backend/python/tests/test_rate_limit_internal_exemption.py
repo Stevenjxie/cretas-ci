@@ -1,17 +1,16 @@
-"""B696: the rate-limit exemption for internal Java→Python calls must require the
-real INTERNAL_API_SECRET, not just the presence of an X-Internal-Secret header.
-
-The public gateway forwards X-Internal-Secret unchanged, so a header-presence
-check handed any outside client the exempt key. (The limiter itself is not
-mounted yet; see common/rate_limit_key.py. These tests pin the key function.)
-"""
+"""B696: verify the key and enforce the internal-call exemption in main.app."""
 from __future__ import annotations
 
 import ast
+import asyncio
+import json
 from pathlib import Path
 
+import httpx
 import pytest
+from fastapi.testclient import TestClient
 from starlette.requests import Request
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from common.rate_limit_key import INTERNAL_EXEMPT_KEY, rate_limit_key
 
@@ -81,3 +80,102 @@ def test_main_limiter_uses_the_checked_key() -> None:
         if kw.arg == "key_func" and isinstance(kw.value, ast.Name)
     ]
     assert limiter_keys == ["_rate_limit_key"]
+
+
+@pytest.mark.parametrize("secret", [None, "wrong-secret", REAL_SECRET], ids=["missing", "wrong", "matching"])
+def test_main_app_enforces_default_limit(secret: str | None) -> None:
+    from main import app
+
+    headers = {} if secret is None else {"X-Internal-Secret": secret}
+    client = TestClient(app)
+    app.state.limiter.reset()
+    try:
+        # GET / is a real, public route with no database or external service calls.
+        # Use the same client and route for each of the 60 allowed requests and the 61st.
+        statuses = [client.get("/", headers=headers).status_code for _ in range(61)]
+        assert statuses == [200] * 60 + [200 if secret == REAL_SECRET else 429]
+    finally:
+        client.close()
+        app.state.limiter.reset()
+
+
+@pytest.mark.asyncio
+async def test_main_app_uses_uvicorn_trusted_proxy_address() -> None:
+    from main import app
+
+    proxy = ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1")
+    transport = httpx.ASGITransport(app=proxy, client=("127.0.0.1", 51234))
+    app.state.limiter.reset()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+            first = {"X-Forwarded-For": "203.0.113.7"}
+            second = {"X-Forwarded-For": "203.0.113.8"}
+            for _ in range(60):
+                assert (await client.get("/", headers=first)).status_code == 200
+            assert (await client.get("/", headers=first)).status_code == 429
+            assert (await client.get("/", headers=second)).status_code == 200
+            assert (await client.get("/")).status_code == 200  # Direct Java/localhost bucket.
+            assert (await client.get("/", headers={**first, "X-Internal-Secret": REAL_SECRET})).status_code == 200
+
+        untrusted = httpx.ASGITransport(app=proxy, client=("203.0.113.7", 51234))
+        async with httpx.AsyncClient(transport=untrusted, base_url="http://localhost") as client:
+            assert (await client.get("/", headers=second)).status_code == 429
+    finally:
+        app.state.limiter.reset()
+
+
+@pytest.mark.asyncio
+async def test_main_app_limiter_passes_sse_chunks_as_they_arrive(monkeypatch) -> None:
+    from llm.api import endpoints
+    from main import app
+
+    first_chunk_delivered = asyncio.Event()
+
+    # The existing model-name middleware preserves JSON completions verbatim.
+    events = [{"type": "delta", "content": '{"ok":'}, {"type": "delta", "content": "true}"}]
+
+    async def stream(*args, **kwargs):
+        yield events[0]
+        await first_chunk_delivered.wait()
+        yield events[1]
+
+    monkeypatch.setattr(endpoints, "call_chain_stream", stream)
+    payload = json.dumps({"messages": [{"role": "user", "content": "test"}]}).encode()
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/llm/chat-stream",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+        "client": ("203.0.113.7", 51234),
+        "server": ("localhost", 80),
+    }
+    request_delivered = asyncio.Event()
+    messages = []
+
+    async def receive():
+        if not request_delivered.is_set():
+            request_delivered.set()
+            return {"type": "http.request", "body": payload}
+        await asyncio.Future()
+
+    first, second = (f"data: {json.dumps(event)}\n\n".encode() for event in events)
+
+    async def send(message):
+        messages.append(message)
+        if message.get("body") == first:
+            assert message["more_body"] is True
+            first_chunk_delivered.set()
+
+    app.state.limiter.reset()
+    try:
+        await asyncio.wait_for(app(scope, receive, send), timeout=5)
+        assert messages[0]["status"] == 200
+        assert (b"content-type", b"text/event-stream; charset=utf-8") in messages[0]["headers"]
+        chunks = [message["body"] for message in messages[1:] if message.get("body")]
+        assert chunks == [first, second, b"data: [DONE]\n\n"]
+    finally:
+        app.state.limiter.reset()

@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import org.springframework.beans.factory.annotation.Value;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.PythonErrorAnalysisConfig;
 import com.cretas.aims.dto.python.ErrorAnalysisRequest;
@@ -42,6 +43,9 @@ public class PythonErrorAnalysisClient {
 
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
+    @Value("${cretas.python.internal-secret:}")
+    private String pythonInternalSecret = "";
+
     private final PythonErrorAnalysisConfig config;
     private final ObjectMapper objectMapper;
     private final OkHttpClient httpClient;
@@ -60,6 +64,11 @@ public class PythonErrorAnalysisClient {
         // 为 Python Error Analysis 服务创建专用的 HttpClient
         this.httpClient = baseHttpClient.newBuilder()
                 .addInterceptor(RequestLocaleContext::forwardToPython)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .addInterceptor(chain -> chain.proceed(chain.request().newBuilder()
+                        .header("X-Internal-Secret", pythonInternalSecret)
+                        .build()))
                 .connectTimeout(config.getConnectTimeout(), TimeUnit.MILLISECONDS)
                 .readTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)
                 .writeTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)

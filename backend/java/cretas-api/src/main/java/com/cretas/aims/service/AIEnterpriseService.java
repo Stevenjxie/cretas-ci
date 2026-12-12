@@ -250,6 +250,9 @@ public class AIEnterpriseService {
     @Autowired
     private com.cretas.aims.utils.JwtUtil jwtUtil;
 
+    @Value("${cretas.python.internal-secret:}")
+    private String pythonInternalSecret = "";
+
     @Value("${cretas.ai.service.url:http://localhost:8083}")
     private String aiServiceUrl;
 
@@ -2917,6 +2920,8 @@ public class AIEnterpriseService {
 
             URL urlObj = new URL(url);
             HttpURLConnection connection = (HttpURLConnection) urlObj.openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("X-Internal-Secret", pythonInternalSecret);
             connection.setRequestMethod("POST");
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setRequestProperty("Accept-Language", RequestLocaleContext.currentLanguage());
