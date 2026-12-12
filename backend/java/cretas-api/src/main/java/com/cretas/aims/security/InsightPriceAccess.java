@@ -45,6 +45,13 @@ public class InsightPriceAccess {
         return current(factoryId, PriceSensitive.SALES_OR_FINANCE);
     }
 
+    /** Both cost views use the customer-dashboard price and finance-column decision. */
+    public static boolean costStructureAmountsVisible(String factoryId, InsightPriceAccess access) {
+        return platformDashboardReader().isPresent()
+                ? platformCustomerDashboardRead(factoryId)
+                : access != null && access.currentPriceAndFinanceColumns(factoryId);
+    }
+
     public boolean currentPurchase(String factoryId) {
         return current(factoryId, PriceSensitive.PURCHASE);
     }

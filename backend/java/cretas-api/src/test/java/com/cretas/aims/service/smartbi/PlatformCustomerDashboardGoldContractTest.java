@@ -44,6 +44,9 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import com.cretas.aims.controller.SmartBIAnalysisController;
+import com.cretas.aims.dto.smartbi.IntentResult;
+import com.cretas.aims.entity.smartbi.enums.SmartBIIntent;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -64,6 +67,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class PlatformCustomerDashboardGoldContractTest {
@@ -95,6 +99,8 @@ class PlatformCustomerDashboardGoldContractTest {
     private final List<Map<String, String>> goldCostRequests = new CopyOnWriteArrayList<>();
     private volatile boolean pricedGoldChartsWithoutDashboardMarker;
     private SmartBIServiceImpl dashboard;
+    private final SmartBIIntentService intents = mock(SmartBIIntentService.class);
+    private InsightPriceAccess prices;
     private MockMvc mvc;
 
     @BeforeEach
@@ -114,7 +120,7 @@ class PlatformCustomerDashboardGoldContractTest {
         when(sales.getSalesOverview(eq(FACTORY), any(), any())).thenAnswer(call ->
                 builder.buildFromGoldWithCharts(FACTORY, call.getArgument(1), call.getArgument(2)));
         var recommendations = mock(RecommendationService.class);
-        var prices = new InsightPriceAccess(users, new PriceVisibility(permissions));
+        prices = new InsightPriceAccess(users, new PriceVisibility(permissions));
         var cache = mock(SmartBiAnalysisCacheRepository.class);
         when(cache.findByFactoryIdAndCacheKey(eq(FACTORY), any())).thenAnswer(call ->
                 Optional.ofNullable(cacheRows.get(call.getArgument(1))));
@@ -125,11 +131,12 @@ class PlatformCustomerDashboardGoldContractTest {
             cacheRows.put(row.getCacheKey(), row);
             return row;
         });
-        dashboard = new SmartBIServiceImpl(sales, departments, region, finance, mock(SmartBIIntentService.class),
+        dashboard = new SmartBIServiceImpl(sales, departments, region, finance, intents,
                 mock(SmartBIPromptService.class), recommendations, cache,
                 mock(SmartBiUsageRecordRepository.class), mock(SmartBiBillingConfigRepository.class),
                 mock(SmartBiQueryHistoryRepository.class), mock(SmartBiSalesDataRepository.class), mapper);
         ReflectionTestUtils.setField(dashboard, "insightPrices", prices);
+        ReflectionTestUtils.setField(dashboard, "goldDashboardBuilder", builder);
         var controller = new SmartBIDashboardController(sales, departments, region, finance,
                 inventory, procurement,
                 recommendations, dashboard, null, null);
@@ -151,7 +158,10 @@ class PlatformCustomerDashboardGoldContractTest {
         var priceAdvice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(priceAdvice, "permissionService", permissions);
         ReflectionTestUtils.setField(priceAdvice, "userRepository", users);
-        mvc = MockMvcBuilders.standaloneSetup(controller).addInterceptors(auth)
+        var queryController = new SmartBIAnalysisController(sales, departments, region, finance, intents,
+                inventory, procurement, dashboard);
+        ReflectionTestUtils.setField(queryController, "insightPrices", prices);
+        mvc = MockMvcBuilders.standaloneSetup(controller, queryController).addInterceptors(auth)
                 .setControllerAdvice(priceAdvice).addFilters(new PriceSensitiveContextFilter())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
     }
@@ -279,7 +289,7 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertNumber(data.at("/departmentRanking/0/value"), "14321.07"),
                 () -> assertNumber(data.at("/regionRanking/0/value"), "2727.45"),
                 // Generic keys the response mask strips by name under charts.
-                () -> assertNumber(data.at("/finance/charts/成本结构分析/data/0/value"), "4101.11"),
+                () -> assertNumber(data.at("/finance/charts/费用构成/data/0/value"), "4101.11"),
                 () -> assertNumber(data.at("/finance/charts/利润趋势分析/data/0/利润"), "512.34"),
                 () -> assertNumber(data.at("/finance/charts/利润趋势分析/options/average/value"), "498.76"),
                 () -> assertNumber(data.at("/inventory/charts/库龄分布/data/0/value"), "903.25"),
@@ -311,12 +321,12 @@ class PlatformCustomerDashboardGoldContractTest {
         JsonNode data = readDashboardData(YEAR, platformToken());
         // The response was built and approved: without these readings the absences below prove nothing.
         assertNumber(data.at("/sales/charts/department_trend/data/0/华北营收部"), "6411.01");
-        assertNumber(data.at("/finance/charts/成本结构分析/data/0/value"), "4101.11");
+        assertNumber(data.at("/finance/charts/费用构成/data/0/value"), "4101.11");
         assertNumber(data.at("/finance/charts/金额走势壬/data/0/amount"), "5521.37");
 
         JsonNode purchases = data.path("procurement");
         JsonNode financeCharts = data.at("/finance/charts");
-        JsonNode costRow = data.at("/finance/charts/成本结构分析/data/1");
+        JsonNode costRow = data.at("/finance/charts/费用构成/data/1");
         JsonNode profit = data.at("/finance/charts/利润趋势分析");
         assertAll(
                 // Typed KPI / ranking amounts are not reached by the response mask; the section is projected.
@@ -339,7 +349,7 @@ class PlatformCustomerDashboardGoldContractTest {
                 // Inside a chart that stays: the purchase row, the purchase key, the supplier key and the
                 // purchase series nested in the options are null in the platform copy.
                 () -> assertThat(costRow.path("name").asText()).isEqualTo("原料采购"),
-                () -> assertMaskedAmount(costRow.path("value"), "finance.成本结构分析[原料采购].value"),
+                () -> assertMaskedAmount(costRow.path("value"), "finance.费用构成[原料采购].value"),
                 () -> assertNumber(profit.at("/data/0/利润"), "512.34"),
                 () -> assertMaskedAmount(profit.at("/data/0/采购单价"), "finance.利润趋势分析[0].采购单价"),
                 () -> assertMaskedAmount(profit.at("/data/0/供应商甲"), "finance.利润趋势分析[0].供应商甲"),
@@ -396,7 +406,7 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertNumber(sales.at("/charts/department_trend/data/0/成本核算部"), "4333.29"),
                 () -> assertNumber(sales.at("/rankings/department/0/value"), "14321.07"),
                 () -> assertNumber(data.at("/regionRanking/0/value"), "2727.45"),
-                () -> assertNumber(data.at("/finance/charts/成本结构分析/data/0/value"), "4101.11"),
+                () -> assertNumber(data.at("/finance/charts/费用构成/data/0/value"), "4101.11"),
                 // Not a platform projection: the factory reader keeps the chart and its rows as built.
                 () -> assertThat(data.at("/finance/charts").has("金额趋势甲")).isTrue(),
                 () -> assertNumber(data.at("/inventory/charts/库龄分布/data/0/value"), "903.25"),
@@ -418,6 +428,7 @@ class PlatformCustomerDashboardGoldContractTest {
     /** A hidden block says only which period and that it is hidden: no availability, reason or basis. */
     private static final Set<String> HIDDEN_COST_KEYS = Set.of("period", "startDate", "endDate",
             "amountsHidden", "hiddenReason");
+    private static final String COST_PIE = "/finance/charts/成本结构分析";
     /** Two fully costed days: material 5300.50, labour 2000.70, equipment 500.40, other 300.50, total 8102.10. */
     private static final String[][] COSTED_DAYS = {
             {"2026-09-20", "3100.13", "1200.20", "300.10", "200.20", "4800.63"},
@@ -443,12 +454,23 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertThat(data.toString()).doesNotContain(COST_LINES));
         org.mockito.Mockito.verifyNoInteractions(legacy);
         assertServiceRead();
+        JsonNode chart = data.at(COST_PIE);
+        assertThat(chart.path("chartType").asText()).isEqualTo("PIE");
+        assertThat(chart.path("xaxisField").asText()).isEqualTo("category");
+        assertThat(chart.path("yaxisField").asText()).isEqualTo("value");
+        assertThat(chart.path("data").findValuesAsText("category")).containsExactly("原材料", "人工", "制造费用");
+        assertNumber(chart.at("/data/0/value"), "5300.50");
+        assertNumber(chart.at("/data/1/value"), "2000.70");
+        assertNumber(chart.at("/data/2/value"), "800.90");
+        chart.path("data").forEach(row -> assertThat(fieldNames(row)).containsExactlyInAnyOrder("category", "value", "percentage"));
     }
 
     @Test
     void factoryReaderWithPriceGrantSeesTheCostTotals() throws Exception {
         var legacy = stubCostSource(COSTED_DAYS);
-        JsonNode cost = readDashboardData(YEAR, factoryToken("factory_super_admin", true)).path("costStructure");
+        JsonNode data = readDashboardData(YEAR, factoryToken("factory_super_admin", true));
+        JsonNode cost = data.path("costStructure");
+        assertNumber(data.at(COST_PIE + "/data/2/value"), "800.90");
         assertAll(
                 () -> assertNumber(cost.path("materialCost"), "5300.50"),
                 () -> assertNumber(cost.path("laborCost"), "2000.70"),
@@ -466,6 +488,7 @@ class PlatformCustomerDashboardGoldContractTest {
         stubCostSource(COSTED_DAYS);
         JsonNode data = readDashboardData(YEAR, factoryToken("dispatcher", false));
         JsonNode cost = data.path("costStructure");
+        assertHiddenCost(data);
         assertAll(
                 () -> assertThat(cost.path("amountsHidden").asBoolean()).isTrue(),
                 () -> assertThat(cost.path("hiddenReason").asText()).isEqualTo("当前权限下不显示金额。"),
@@ -482,6 +505,7 @@ class PlatformCustomerDashboardGoldContractTest {
         stubCostSource(COSTED_DAYS);
         JsonNode data = readDashboardData(YEAR, factoryToken("sales_manager", true, false));
         JsonNode cost = data.path("costStructure");
+        assertHiddenCost(data);
         assertAll(
                 () -> assertThat(cost.path("amountsHidden").asBoolean()).isTrue(),
                 () -> assertThat(cost.path("hiddenReason").asText()).isEqualTo("当前权限下不显示金额。"),
@@ -502,7 +526,10 @@ class PlatformCustomerDashboardGoldContractTest {
     @Test
     void noProductionRowsAndAllNullCostColumnsAreUnavailableWithAReasonNotZero() throws Exception {
         var legacy = stubCostSource();
-        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        JsonNode data = readDashboardData(YEAR, platformToken());
+        JsonNode cost = data.path("costStructure");
+        assertUnavailableCostPie(data);
+        assertServiceRead();
         assertAll(
                 () -> assertThat(cost.path("available").asBoolean()).isFalse(),
                 () -> assertThat(cost.path("unavailableReason").asText()).isEqualTo("所选期间没有生产成本记录，成本结构无法计算"),
@@ -522,12 +549,25 @@ class PlatformCustomerDashboardGoldContractTest {
     @Test
     void aCostedDayWithANullCostItemMakesTheBlockUnavailable() throws Exception {
         stubCostSource(COSTED_DAYS[0], new String[]{"2026-10-08", "2200.37", null, "200.30", "100.30", "2501.00"});
-        JsonNode partial = readDashboardData(YEAR, platformToken()).path("costStructure");
+        JsonNode data = readDashboardData(YEAR, platformToken());
+        JsonNode partial = data.path("costStructure");
+        assertUnavailableCostPie(data);
         assertAll(
                 () -> assertThat(partial.path("available").asBoolean()).isFalse(),
                 () -> assertThat(partial.path("unavailableReason").asText()).startsWith("有 1 天的生产批次成本缺少"),
                 () -> assertMaskedAmount(partial.path("laborCost"), "laborCost"),
                 () -> assertMaskedAmount(partial.path("totalCost"), "totalCost"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void aNonpositiveTotalMakesBothCostViewsUnavailable(String total) throws Exception {
+        var legacy = stubCostSource(new String[]{"2026-10-08", "0", "0", "0", total, total});
+        JsonNode data = readDashboardData(YEAR, platformToken());
+        assertUnavailableCostPie(data);
+        assertThat(data.at("/costStructure/unavailableReason").asText()).isNotBlank();
+        assertServiceRead();
+        org.mockito.Mockito.verifyNoInteractions(legacy);
     }
 
     @Test
@@ -547,7 +587,9 @@ class PlatformCustomerDashboardGoldContractTest {
         var legacy = stubCostSource(COSTED_DAYS);
         goldCostStatus = status;
         if (status == 200) goldCostBody = "{\"success\":false,\"data\":null,\"message\":\"db pool unavailable\"}";
-        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        JsonNode data = readDashboardData(YEAR, platformToken());
+        JsonNode cost = data.path("costStructure");
+        assertUnavailableCostPie(data);
         assertAll(
                 () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
                 () -> assertThat(cost.path("unavailableReason").asText())
@@ -555,6 +597,138 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertMaskedAmount(cost.path("totalCost"), "totalCost"));
         assertThat(goldCostRequests).as("the Gold cost source was asked").hasSize(1);
         org.mockito.Mockito.verifyNoInteractions(legacy);
+    }
+
+    private void assertHiddenCost(JsonNode data) {
+        assertThat(data.at(COST_PIE).isMissingNode()).isTrue();
+        assertThat(data.at("/costStructure/amountsHidden").asBoolean()).isTrue();
+        assertThat(goldCostRequests).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(processSecret);
+    }
+
+    private static void assertUnavailableCostPie(JsonNode data) {
+        JsonNode chart = data.at(COST_PIE);
+        assertThat(chart.path("data").isArray()).isTrue();
+        assertThat(chart.path("data").isEmpty()).isTrue();
+        assertThat(chart.at("/options/available").asBoolean(true)).isFalse();
+        assertThat(chart.at("/options/unavailableReason").asText())
+                .isNotBlank().isEqualTo(data.at("/costStructure/unavailableReason").asText());
+    }
+
+    @Test
+    void goldQueryReturnsTheLegacyPieAndSurfacesTheSourceReasonWhenEmpty() throws Exception {
+        var legacy = stubCostSource(COSTED_DAYS);
+        var token = factoryToken("factory_super_admin", true);
+        JsonNode answer = readCostQuery(token);
+        assertNumber(answer.at("/charts/0/data/2/value"), "800.90");
+        assertServiceRead();
+        org.mockito.Mockito.verifyNoInteractions(legacy);
+
+        stubCostSource();
+        JsonNode empty = readCostQuery(token);
+        assertThat(empty.at("/charts/0/options/available").asBoolean(true)).isFalse();
+        assertThat(empty.path("responseText").asText()).startsWith("所选期间没有生产成本记录")
+                .isEqualTo(empty.at("/charts/0/options/unavailableReason").asText());
+    }
+
+    @Test
+    void goldQueryHidesCostAndDoesNotStartAReadWithoutFinancePermission() throws Exception {
+        stubCostSource(COSTED_DAYS);
+        JsonNode answer = readCostQuery(factoryToken("sales_manager", true, false));
+        assertThat(nonNullFieldNames(answer.at("/charts/0"))).containsExactly("options");
+        assertThat(answer.at("/charts/0/options/amountsHidden").asBoolean()).isTrue();
+        assertThat(goldCostRequests).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(processSecret);
+    }
+
+    private JsonNode readCostQuery(String token) throws Exception {
+        return readGoldQuery(token, "成本结构", SmartBIIntent.QUERY_COST_ANALYSIS);
+    }
+
+    @Test
+    void goldFinanceOverviewAttachesCostChartToExistingCharts() throws Exception {
+        stubFinanceOverviewWithCostSource();
+        JsonNode answer = readGoldQuery(factoryToken("factory_super_admin", true),
+                "财务概览", SmartBIIntent.QUERY_FINANCE_OVERVIEW);
+        assertThat(answer.at("/charts/0/title").asText()).isEqualTo("利润趋势分析");
+        assertThat(answer.at("/charts/1/title").asText()).isEqualTo("成本结构分析");
+        assertNumber(answer.at("/charts/1/data/2/value"), "800.90");
+        assertServiceRead();
+    }
+
+    @Test
+    void goldFinanceOverviewDoesNotReadGoldCostsForAReaderWithoutFinancePermission() throws Exception {
+        stubFinanceOverviewWithCostSource();
+        JsonNode answer = readGoldQuery(factoryToken("sales_manager", true, false),
+                "财务概览", SmartBIIntent.QUERY_FINANCE_OVERVIEW);
+        assertThat(answer.at("/charts/0/title").asText()).isEqualTo("利润趋势分析");
+        assertThat(nonNullFieldNames(answer.at("/charts/1"))).containsExactly("options");
+        assertThat(answer.at("/charts/1/options/amountsHidden").asBoolean()).isTrue();
+        assertThat(goldCostRequests).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(processSecret);
+    }
+
+    private void stubFinanceOverviewWithCostSource() {
+        stubCostSource(COSTED_DAYS);
+        ChartConfig profit = ChartConfig.builder().chartType("LINE_BAR").title("利润趋势分析")
+                .data(List.of(Map.of("period", "2026-12", "grossProfit", 10))).build();
+        when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(
+                DashboardResponse.builder().charts(Map.of("利润趋势分析", profit)).build());
+    }
+
+    @Test
+    void goldCostQueryRequiresFullAccessToEveryProtectedProduct() throws Exception {
+        stubCostSource(COSTED_DAYS);
+        var token = factoryToken("factory_super_admin", true);
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of("P-SECRET-A", "P-SECRET-B"));
+        var viewFull = com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL;
+        when(processSecret.filterPermitted(any(), eq(FACTORY), any(), eq(viewFull), eq(false), any()))
+                .thenReturn(List.of("P-SECRET-A"));
+
+        JsonNode denied = readCostQuery(token);
+        assertThat(denied.at("/charts/0/data").isArray()).isTrue();
+        assertThat(denied.at("/charts/0/data")).isEmpty();
+        assertThat(denied.at("/charts/0/options/available").asBoolean(true)).isFalse();
+        assertThat(denied.path("responseText").asText()).startsWith("本厂有工艺保密产品")
+                .isEqualTo(denied.at("/charts/0/options/unavailableReason").asText());
+        assertThat(goldCostRequests).isEmpty();
+        org.mockito.Mockito.verify(processSecret).filterPermitted(
+                org.mockito.ArgumentMatchers.argThat(actor -> actor != null && FACTORY.equals(actor.factoryId())),
+                eq(FACTORY), org.mockito.ArgumentMatchers.argThat(ids ->
+                        ids.size() == 2 && ids.containsAll(List.of("P-SECRET-A", "P-SECRET-B"))),
+                eq(viewFull), eq(false), any());
+
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of());
+        JsonNode available = readCostQuery(token);
+        assertThat(available.at("/charts/0/data").size()).isEqualTo(3);
+        assertNumber(available.at("/charts/0/data/2/value"), "800.90");
+        assertServiceRead();
+    }
+
+    @Test
+    void costChartUsesLocalizedReadFailureWhenTheUnavailableSummaryHasNoReason() {
+        var cost = com.cretas.aims.dto.smartbi.CostStructureSummary.builder().available(false).build();
+        try (var ignored = RequestLocaleContext.bind("en-US")) {
+            var chart = CostStructureChart.from(cost);
+            assertThat(chart.getData()).isEmpty();
+            assertThat(chart.getOptions()).containsEntry("available", false)
+                    .containsEntry("unavailableReason", com.cretas.aims.service.finance.FinanceReportText
+                            .say("costStructure.unavailable.readFailed"));
+        }
+    }
+
+    private JsonNode readGoldQuery(String token, String question, SmartBIIntent intent) throws Exception {
+        when(intents.recognizeIntent(question)).thenReturn(IntentResult.success(
+                intent, 1, question));
+        var response = mvc.perform(post("/api/mobile/" + FACTORY + "/smart-bi/query")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(mapper.writeValueAsString(Map.of("query", question))))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode result = mapper.readTree(response.getContentAsByteArray());
+        assertThat(result.path("success").asBoolean()).withFailMessage(result.toString()).isTrue();
+        JsonNode answer = result.path("data");
+        assertThat(answer.path("intent").asText()).isEqualTo(intent.getCode());
+        return answer;
     }
 
     @Test
@@ -618,7 +792,9 @@ class PlatformCustomerDashboardGoldContractTest {
                         .factoryId(FACTORY).productTypeId("P-SECRET-A").canViewFull(true).build()));
         ReflectionTestUtils.setField(costService, "processSecretAccess", real);
 
-        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        JsonNode data = readDashboardData(YEAR, platformToken());
+        JsonNode cost = data.path("costStructure");
+        assertUnavailableCostPie(data);
         assertAll(
                 () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
                 () -> assertThat(cost.path("unavailableReason").asText()).startsWith("本厂有工艺保密产品"),
@@ -788,9 +964,12 @@ class PlatformCustomerDashboardGoldContractTest {
         processSecret = mock(com.cretas.aims.service.processsecret.ProcessSecretAccessService.class);
         when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of());
         ReflectionTestUtils.setField(real, "processSecretAccess", processSecret);
+        ReflectionTestUtils.setField(real, "insightPrices", prices);
         costService = real;
         when(finance.getCostStructureSummary(any(), any(), any())).thenAnswer(call ->
                 real.getCostStructureSummary(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+        when(finance.getCostStructureChart(any(), any(), any())).thenAnswer(call ->
+                real.getCostStructureChart(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
         when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(DashboardResponse.builder().build());
         return repository;
     }
@@ -892,7 +1071,7 @@ class PlatformCustomerDashboardGoldContractTest {
         when(region.getRegionRanking(eq(FACTORY), any(), any())).thenReturn(List.of(rank("华北", "2727.45")));
 
         Map<String, ChartConfig> financeCharts = new LinkedHashMap<>();
-        financeCharts.put("成本结构分析", ChartConfig.builder().chartType("PIE").title("成本结构分析")
+        financeCharts.put("费用构成", ChartConfig.builder().chartType("PIE").title("费用构成")
                 .xAxisField("name").yAxisField("value")
                 .data(List.of(row("name", "原材料", "value", "4101.11"), row("name", "原料采购", "value", "742533.81")))
                 .build());

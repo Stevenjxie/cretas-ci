@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.security.PriceSensitiveContext;
+import com.cretas.aims.service.smartbi.CostStructureChart;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -463,9 +464,7 @@ public class SmartBIDashboardController {
     private boolean costStructureAmountsVisible(String factoryId) {
         // Factory reader: price permission AND the response mask's finance-column rule (R2 ruling 2026-12-12), so
         // every reader whose amounts the mask would null gets the hidden flag instead of silent nulls.
-        return InsightPriceAccess.platformDashboardReader().isPresent()
-                ? InsightPriceAccess.platformCustomerDashboardRead(factoryId)
-                : insightPrices != null && insightPrices.currentPriceAndFinanceColumns(factoryId);
+        return InsightPriceAccess.costStructureAmountsVisible(factoryId, insightPrices);
     }
 
     /** Hidden ⇒ only period + amountsHidden + hiddenReason, never 0. */
@@ -516,7 +515,7 @@ public class SmartBIDashboardController {
                 dashboard.setProduction(DashboardPriceProjection.platformSection(dashboard.getProduction()));
                 dashboard.setQuality(DashboardPriceProjection.platformSection(dashboard.getQuality()));
             }
-            return dashboard;
+            return attachCostChart(factoryId, dashboard);
         }
         if (!purchaseAmountsVisible(factoryId)) {
             dashboard.setProcurement(DashboardPriceProjection.restrict(dashboard.getProcurement()));
@@ -528,7 +527,22 @@ public class SmartBIDashboardController {
                 }
             }
         }
-        return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrictNonProcurement(dashboard);
+        return attachCostChart(factoryId,
+                amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrictNonProcurement(dashboard));
+    }
+
+    private UnifiedDashboardResponse attachCostChart(String factoryId, UnifiedDashboardResponse dashboard) {
+        // The pie and its status come from the block already authorized for this reader.
+        var cost = dashboard.getCostStructure();
+        // The block already carries the hidden flag. Keep the restricted finance chart list unchanged.
+        if (dashboard.getFinance() != null && cost != null && !Boolean.TRUE.equals(cost.getAmountsHidden())) {
+            var chart = CostStructureChart.from(cost);
+            if (Boolean.TRUE.equals(cost.getAvailable()) && InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
+                chart.getData().forEach(row -> PriceSensitiveContext.approveKeys(row, Set.of("value", "percentage")));
+            }
+            dashboard.setFinance(CostStructureChart.attach(dashboard.getFinance(), chart));
+        }
+        return dashboard;
     }
 
     private DynamicAnalysisService.DashboardResponse projectDynamic(
