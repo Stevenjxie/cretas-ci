@@ -13,6 +13,10 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture
 def exhausted(monkeypatch):
+    # Load the app before patching. Modules such as label_qc.services.analyzer
+    # bind call_chain at import time and would retain the fake after teardown.
+    import main  # noqa: F401
+
     calls = []
 
     async def fail(slot, *args, **kwargs):
