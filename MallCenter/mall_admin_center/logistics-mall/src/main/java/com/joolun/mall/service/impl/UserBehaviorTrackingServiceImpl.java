@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class UserBehaviorTrackingServiceImpl implements UserBehaviorTrackingService {
+    private final AliyunModelAccess aliyunModels;
 
     private final UserBehaviorEventMapper behaviorEventMapper;
     private final UserInterestTagMapper interestTagMapper;
@@ -458,6 +459,7 @@ public class UserBehaviorTrackingServiceImpl implements UserBehaviorTrackingServ
      * P1性能优化: 添加频率限制，每用户5分钟内只调用一次AI
      */
     private void analyzeInterestsWithAI(String wxUserId, List<UserBehaviorEvent> events) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         if (llmApiKey == null || llmApiKey.isEmpty()) {
             log.debug("AI服务未配置，跳过AI分析");
             return;

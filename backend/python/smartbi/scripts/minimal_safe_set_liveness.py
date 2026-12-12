@@ -15,6 +15,11 @@ import os
 import sys
 from collections import defaultdict
 
+from aliyun_switch import require_aliyun_script
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 from common import llm_router as R
 from common.process_secret_harness import with_process_secret_harness
 
@@ -108,6 +113,7 @@ async def _probe(pair, slot, profile, queries):
 
 
 async def main() -> int:
+    require_aliyun_script()
     parser = argparse.ArgumentParser()
     parser.add_argument("--scope", choices=("minimal", "all"), default="minimal")
     args = parser.parse_args()

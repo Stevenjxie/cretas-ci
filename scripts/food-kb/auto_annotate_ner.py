@@ -40,6 +40,14 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
+
 # ---------------------------------------------------------------------------
 # 日志配置
 # ---------------------------------------------------------------------------
@@ -208,6 +216,7 @@ def call_llm(
 
     for attempt in range(MAX_RETRIES):
         try:
+            require_aliyun_script()
             if api_client["type"] == "dashscope":
                 import dashscope
                 from dashscope import Generation

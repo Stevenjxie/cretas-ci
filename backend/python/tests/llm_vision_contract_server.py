@@ -1,5 +1,6 @@
 """Loopback fixture for PythonLLMClientFastApiVisionContractTest."""
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -59,6 +60,7 @@ llm_router._provider_config = lambda _account: ("https://vision.invalid/v1", "of
 llm_router._refuse_reason = lambda *_args: None
 provider = llm_client._RedactingLLMClient(httpx.AsyncClient(transport=httpx.MockTransport(model)))
 llm_router._client_for = lambda _account: provider
+os.environ["LLM_ALIYUN_ENABLED"] = "1"  # isolated subprocess with MockTransport
 for slot in (llm_router.SLOT.VL, llm_router.SLOT.WAREHOUSE_VL):
     llm_router.SLOT_MODELS[slot] = [("aliyun_a", "offline-vision-model")]
 

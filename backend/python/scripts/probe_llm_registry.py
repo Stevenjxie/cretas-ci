@@ -20,10 +20,15 @@ import json
 import sys
 from typing import Dict, List, Optional, Tuple
 
-import httpx
+from pathlib import Path
 
-sys.path.insert(0, ".")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from aliyun_switch import require_aliyun_script  # noqa: E402
 
+if __name__ == "__main__":
+    require_aliyun_script()
+
+import httpx  # noqa: E402
 from common import llm_router as r  # noqa: E402
 
 _PROMPT = "用一句话说明什么是库存周转率。"
@@ -162,6 +167,7 @@ async def _run(pairs) -> Dict[Tuple[str, str], Tuple[str, str]]:
 
 
 def main(account: Optional[str] = None) -> int:
+    require_aliyun_script()
     pairs = [pair for pair in r._SAFE_MODELS if account is None or pair[0] == account]
     missing_a = account in (None, "aliyun_a_vl") and not r._provider_config("aliyun_a_vl")[1].strip()
     results = asyncio.run(_run(pairs))

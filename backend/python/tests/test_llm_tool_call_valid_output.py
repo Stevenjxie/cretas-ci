@@ -32,7 +32,7 @@ from unittest.mock import MagicMock
 import pytest
 
 # 2026-10-29: 没有工厂上下文的外发会被拒绝; 本文件测路由 / 出口行为, 按本厂请求跑 (见 conftest)
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 from common import llm_router
 from common.llm_router import SLOT, call_chain
@@ -96,7 +96,7 @@ class _Client:
 
 
 @pytest.fixture(autouse=True)
-def _chain(monkeypatch):
+def _chain(monkeypatch, aliyun_enabled_offline):
     llm_router._CB_FAILURES.clear()
     llm_router._CB_LAST_FAIL.clear()
     llm_router._QUOTA_EXHAUSTED_UNTIL.clear()

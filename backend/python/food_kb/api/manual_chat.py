@@ -21,6 +21,8 @@ from pydantic import BaseModel, Field
 
 from ..services.knowledge_retriever import get_knowledge_retriever
 
+from common.llm_router import AliyunDisabledError
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -1456,8 +1458,8 @@ async def _ocr_extract_text(image_b64: str) -> str:
     """Extract visible text from a screenshot using qwen3-vl-plus (DashScope compatible mode).
 
     Accepts base64 string with or without `data:image/...;base64,` prefix.
-    Returns the extracted text on success, empty string on any failure
-    (logs warning, never raises) so the caller can degrade gracefully.
+    Returns the extracted text on success. A disabled provider is reported
+    explicitly, other OCR failures keep the existing empty-string behavior.
     """
     try:
         # Strip optional data URI prefix → keep raw base64 only
@@ -1511,6 +1513,8 @@ async def _ocr_extract_text(image_b64: str) -> str:
             data = await call_chain(SLOT.VL, payload, timeout=30.0)
         extracted = (data["choices"][0]["message"]["content"] or "").strip()
         return extracted
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.warning(f"OCR extraction failed (non-critical): {e}")
         return ""
@@ -1677,6 +1681,8 @@ async def _prepare_generation(request: ManualChatRequest) -> _PreparedGeneration
                 "Current factory SOP returned no chunks; keeping the reviewed "
                 "source boundary instead of mixing legacy factory manuals"
             )
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.error(f"Retrieval failed: {e}")
         results = []

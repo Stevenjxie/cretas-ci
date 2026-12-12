@@ -29,6 +29,15 @@ import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 sys.path.insert(0, "/www/wwwroot/cretas/code/backend/python")
 
 import asyncpg
@@ -111,6 +120,7 @@ DASHSCOPE_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
 async def embed_b(texts: List[str]) -> List[Optional[List[float]]]:
     """Call DashScope OpenAI-compatible /embeddings endpoint."""
+    require_aliyun_script()
     global DASHSCOPE_KEY
     if not DASHSCOPE_KEY:
         env = open("/www/wwwroot/cretas/code/backend/python/.env.keys").read()
@@ -122,6 +132,7 @@ async def embed_b(texts: List[str]) -> List[Optional[List[float]]]:
     async with httpx.AsyncClient(timeout=30.0) as client:
         for t in texts:
             try:
+                require_aliyun_script()
                 resp = await client.post(
                     f"{DASHSCOPE_BASE}/embeddings",
                     headers={

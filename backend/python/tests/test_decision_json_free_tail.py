@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 from ai.matcher.decision import DecisionMatcher
 from common import llm_router

@@ -82,6 +82,7 @@ for _p in (_PYTHON_ROOT, os.path.join(_PYTHON_ROOT, "smartbi")):
         sys.path.insert(0, _p)
 
 # Now safe to import project modules
+from aliyun_switch import require_aliyun_script  # noqa: E402
 from common.llm_router import call_chain, SLOT  # noqa: E402
 
 logger = logging.getLogger("corpus_judge")
@@ -1097,6 +1098,8 @@ def main() -> None:
         ),
     )
     args = parser.parse_args()
+    if args.cross_family and args.judge_family.lower() == "qwen" and not args.dry_run:
+        require_aliyun_script()
 
     logging.basicConfig(
         level=getattr(logging, args.log_level),

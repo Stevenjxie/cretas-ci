@@ -338,7 +338,7 @@ def load_llm_env(path: str) -> None:
         if '=' in line and not line.lstrip().startswith('#'):
             k, v = line.split('=', 1)
             k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k.startswith('LLM_') and v:
+            if k.startswith('LLM_') and k != 'LLM_ALIYUN_ENABLED' and v:
                 os.environ[k] = v
 
 

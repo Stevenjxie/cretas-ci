@@ -16,6 +16,7 @@ BODY = {"choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}]
 
 @pytest.fixture
 def harness(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     monkeypatch.delenv("KB_ANSWER_QUOTA_LOCAL_FALLBACK", raising=False)
     state = {"calls": [], "capture": None, "cloud_error": None, "local_error": None,
              "caller": False, "egress": False}

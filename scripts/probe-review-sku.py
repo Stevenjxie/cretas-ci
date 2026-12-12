@@ -12,6 +12,14 @@ Usage:
 import os
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+require_aliyun_script()
+
 import httpx
 
 if len(sys.argv) < 3:
@@ -50,6 +58,7 @@ for sku in skus:
     }
     t0 = time.time()
     try:
+        require_aliyun_script()
         r = httpx.post(f"{BASE_URL}/chat/completions", headers=HEADERS, json=payload, timeout=60.0)
         elapsed_ms = int((time.time() - t0) * 1000)
         if r.status_code != 200:

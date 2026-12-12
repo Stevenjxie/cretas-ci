@@ -102,7 +102,7 @@ ALERTS="$TMP/alerts.log"; RC=0
 run_it() {  # $1 = 脚本
     rm -f "$ALERTS" "$STUB/calls.log"
     # env -i 之后 PATH 只剩假目录, bash 自己要用绝对路径调。
-    env -i PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" CRON_PROC_ROOT="$PROC" \
+    env -i LLM_ALIYUN_ENABLED=1 PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" CRON_PROC_ROOT="$PROC" \
         LLM_ROUTER_PYDIR="$PYDIR" LLM_ROUTER_ALERTS="$ALERTS" "$BASH_ABS" "$1" > "$TMP/out" 2>&1; RC=$?
     echo "    $(basename "$1") rc=$RC alerts: $( [ -f "$ALERTS" ] && head -c 200 "$ALERTS" | tr '\n' '|' || echo '<none>')"
 }

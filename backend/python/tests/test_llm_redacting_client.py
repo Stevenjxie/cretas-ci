@@ -48,6 +48,11 @@ class _FakeInner:
 URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
 
 
+@pytest.fixture(autouse=True)
+def _allow_fake_inner(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
+
+
 @pytest.mark.asyncio
 async def test_wrapper_redacts_pii_floor_no_scope():
     inner = _FakeInner()

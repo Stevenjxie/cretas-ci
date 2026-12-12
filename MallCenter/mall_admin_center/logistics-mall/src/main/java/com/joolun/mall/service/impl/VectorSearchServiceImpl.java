@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class VectorSearchServiceImpl implements VectorSearchService {
+    private final AliyunModelAccess aliyunModels;
 
     private final GoodsSpuMapper goodsSpuMapper;
     private final ObjectMapper objectMapper;
@@ -33,10 +34,12 @@ public class VectorSearchServiceImpl implements VectorSearchService {
     private final RedisTemplate<String, Object> redisTemplate;
 
     public VectorSearchServiceImpl(
+            AliyunModelAccess aliyunModels,
             GoodsSpuMapper goodsSpuMapper,
             ObjectMapper objectMapper,
             RestTemplate restTemplate,
             @Qualifier("stringObjectRedisTemplate") RedisTemplate<String, Object> redisTemplate) {
+        this.aliyunModels = aliyunModels;
         this.goodsSpuMapper = goodsSpuMapper;
         this.objectMapper = objectMapper;
         this.restTemplate = restTemplate;
@@ -61,6 +64,7 @@ public class VectorSearchServiceImpl implements VectorSearchService {
 
     @Override
     public float[] generateEmbedding(String text) {
+        aliyunModels.requireEnabled();
         if (text == null || text.trim().isEmpty()) {
             return new float[VECTOR_DIMENSION];
         }
@@ -143,6 +147,7 @@ public class VectorSearchServiceImpl implements VectorSearchService {
 
     @Override
     public List<GoodsSpu> searchSimilarProducts(String query, int limit) {
+        aliyunModels.requireEnabled();
         if (query == null || query.trim().isEmpty()) {
             return new ArrayList<>();
         }
@@ -224,6 +229,7 @@ public class VectorSearchServiceImpl implements VectorSearchService {
 
     @Override
     public void batchVectorizeProducts(List<GoodsSpu> products) {
+        aliyunModels.requireEnabled();
         if (products == null || products.isEmpty()) {
             return;
         }
@@ -268,7 +274,7 @@ public class VectorSearchServiceImpl implements VectorSearchService {
 
     @Override
     public boolean isAvailable() {
-        return apiKey != null && !apiKey.isEmpty();
+        return aliyunModels.isEnabled() && apiKey != null && !apiKey.isEmpty();
     }
 
     /**

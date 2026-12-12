@@ -7,8 +7,16 @@ import base64
 import json
 import os
 import sys
-import httpx
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
+import httpx
 
 API_KEY = os.environ.get("DASHSCOPE_API_KEY", "")
 BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -73,6 +81,7 @@ def analyze_image(image_base64: str, image_name: str) -> dict:
     """Call DashScope VL API to analyze a single image"""
     client = httpx.Client(timeout=120.0)
 
+    require_aliyun_script()
     response = client.post(
         f"{BASE_URL}/chat/completions",
         headers={

@@ -6,6 +6,15 @@ import re
 import time
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 import httpx
 
 ENV = Path("C:/Users/Steve/my-prototype-logistics/backend/python/.env")
@@ -26,6 +35,7 @@ _client: httpx.Client | None = None
 
 
 def client() -> httpx.Client:
+    require_aliyun_script()
     global _client
     if _client is None:
         _client = httpx.Client(base_url=BASE, headers={"Authorization": f"Bearer {_key()}"}, timeout=180)

@@ -109,11 +109,13 @@ Chat = Callable[[str, str], Awaitable[LlmReply]]
 
 
 def assert_model_allowed(provider: str, model: str) -> None:
-    """备选模型闸: 本地 27B 之外只放白名单内的阿里云免费型号。"""
-    from common.llm_router import ALIYUN_DECISION_PAIRS, DECISION_ALIYUN_ALLOWLIST, is_paid_denied
+    """Only accept the registered local ladder or allowlisted cloud chat models."""
+    from common.llm_router import (
+        ALIYUN_DECISION_PAIRS, DECISION_ALIYUN_ALLOWLIST, _Q1_LOCAL_LADDER_PAIRS, is_paid_denied,
+    )
     if is_paid_denied(model):  # 与路由计费闸同一份禁用名单(含 qwen3.8-flash 及其后缀)
         raise ValueError(f"model not allowed: {model}")
-    if provider == "mac-mini":
+    if provider == "mac-mini" or (provider, model) in _Q1_LOCAL_LADDER_PAIRS:
         return
     if (provider, model) in ALIYUN_DECISION_PAIRS:  # 工作空间决策模型只走原生决策接口, 不能当聊天型号
         raise ValueError(f"workspace-only decision model, not a chat model: {provider}/{model}")
@@ -242,7 +244,7 @@ def _all_quota_failures(errors: list[str]) -> bool:
 
 
 async def cloud_chat(system: str, user: str) -> LlmReply:
-    from common.llm_router import SLOT, LLMChainExhausted, begin_served_capture, call_chain
+    from common.llm_router import SLOT, LLMChainExhausted, aliyun_enabled, begin_served_capture, call_chain
     from common.llm_metrics import llm_caller_context
     from common.llm_redactor import utterance_egress
 
@@ -255,11 +257,12 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
                "temperature": 0.1, "max_tokens": 512}
     with llm_caller_context("kb_answer"), utterance_egress():
         try:
-            body = await call_chain(SLOT.CHAT, payload, chain=["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"],
-                                ordered_accounts=True,
-                                timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
+            accounts = ["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"] if aliyun_enabled() else ["local_canada"]
+            body = await call_chain(SLOT.CHAT, payload, chain=accounts, ordered_accounts=True,
+                                    timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
         except LLMChainExhausted as exc:
-            if not _all_quota_failures(exc.errors) or os.getenv("KB_ANSWER_QUOTA_LOCAL_FALLBACK", "1").strip().lower() in {"0", "false", "off"}:
+            if (not aliyun_enabled() or not _all_quota_failures(exc.errors)
+                    or os.getenv("KB_ANSWER_QUOTA_LOCAL_FALLBACK", "1").strip().lower() in {"0", "false", "off"}):
                 raise
             if route is not None:
                 route["fallback_reason"] = "quota_exhausted"

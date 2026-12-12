@@ -39,6 +39,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class DecorationAiServiceImpl implements DecorationAiService {
+    private final AliyunModelAccess aliyunModels;
 
     private final AiDecorationSessionMapper sessionMapper;
     private final DecorationThemePresetMapper themePresetMapper;
@@ -146,6 +147,7 @@ public class DecorationAiServiceImpl implements DecorationAiService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AiDecorationResult analyze(String prompt, Long merchantId) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         if (prompt == null || prompt.trim().isEmpty()) {
             return AiDecorationResult.failure("装修需求描述不能为空");
         }
@@ -284,6 +286,7 @@ public class DecorationAiServiceImpl implements DecorationAiService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AiDecorationResult refine(String sessionId, String refinement) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         if (sessionId == null || sessionId.isEmpty()) {
             return AiDecorationResult.failure("会话ID不能为空");
         }
@@ -435,6 +438,7 @@ public class DecorationAiServiceImpl implements DecorationAiService {
      * 调用LLM API
      */
     private Map<String, Object> callLlmApi(String userMessage, String systemPrompt) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         if (llmApiKey == null || llmApiKey.isEmpty()) {
             log.warn("AI API Key未配置，使用降级分析");
             return fallbackAnalysis(userMessage);
@@ -1027,6 +1031,7 @@ public class DecorationAiServiceImpl implements DecorationAiService {
 
     @Override
     public Map<String, Object> generateImage(String prompt, String style, String size) {
+        aliyunModels.requireEnabled();
         Map<String, Object> result = new HashMap<>();
 
         if (prompt == null || prompt.trim().isEmpty()) {
@@ -1096,6 +1101,7 @@ public class DecorationAiServiceImpl implements DecorationAiService {
      * @return 任务ID，失败返回null
      */
     private String submitImageGenerationTask(String prompt, String style, String size) {
+        aliyunModels.requireEnabled();
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
@@ -1169,6 +1175,7 @@ public class DecorationAiServiceImpl implements DecorationAiService {
      * @return 任务结果，超时或失败返回null
      */
     private Map<String, Object> pollTaskResult(String taskId) {
+        aliyunModels.requireEnabled();
         HttpHeaders headers = new HttpHeaders();
         headers.set("Authorization", "Bearer " + wanxiangApiKey);
 
@@ -1472,6 +1479,7 @@ public class DecorationAiServiceImpl implements DecorationAiService {
 
     @Override
     public Map<String, Object> decorationChat(String sessionId, String message, Long merchantId) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         if (sessionId == null || sessionId.isEmpty()) {
             sessionId = UUID.randomUUID().toString().replace("-", "");
         }
@@ -1655,10 +1663,12 @@ public class DecorationAiServiceImpl implements DecorationAiService {
     }
 
     private String callChatApi(List<Map<String, String>> history) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         return callChatApi(history, null);
     }
 
     private String callChatApi(List<Map<String, String>> history, Long merchantId) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         String url = llmBaseUrl + "/v1/chat/completions";
 
         // 动态注入当前模块列表，让 LLM 了解页面状态（用于排序/编辑）

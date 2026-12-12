@@ -726,7 +726,8 @@ class DecisionMatcher:
         from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
                                        decision_choice_available)
 
-        if decision_choice_available() or not aliyun_decision_enabled():
+        from common.llm_router import aliyun_enabled
+        if not aliyun_enabled() or decision_choice_available() or not aliyun_decision_enabled():
             return None
         # 选项说明 = 我们自己的目的清单 PURPOSE_OPTIONS (按「；」分条), 不是对用户原话的规则
         described = dict(item.split("=", 1) for item in PURPOSE_OPTIONS.rstrip("。").split("；"))
@@ -864,6 +865,17 @@ class DecisionMatcher:
         opts, n_special = setup
         n = len(opts)
 
+        from common.llm_router import aliyun_enabled, local_choice
+        if not aliyun_enabled():
+            from common.llm_redactor import utterance_egress
+            from common.llm_metrics import llm_caller_context
+            from ai.matcher.fallback_combo import _state_text
+            choices = [(letter, intent_text(row)) for letter, row in zip(LETTERS, opts)]
+            with llm_caller_context("ai_decision"), utterance_egress():
+                probs = await local_choice(_state_text(query, role, history, opts), choices,
+                                           name="intent", timeout=self.timeout_s)
+            return self._by_code(probs, opts, n_special)
+
         def has_probs(body: Dict[str, Any]) -> Optional[str]:
             return None if letter_probs(body, n) else "no_option_letter_in_top_logprobs"
 
@@ -919,8 +931,10 @@ class DecisionMatcher:
         from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
                                        call_decision_choice, decision_choice_available)
 
-        native = decision_choice_available()
-        if len(rows) < 2 or not (native or aliyun_decision_enabled()):
+        from common.llm_router import aliyun_enabled
+        native = aliyun_enabled() and decision_choice_available()
+        use_choice = not aliyun_enabled() or aliyun_decision_enabled()
+        if len(rows) < 2 or not (native or use_choice):
             return None
         state, choices, sets = build_read_set_prompt(query, role, rows, history)
         dist = None
@@ -933,7 +947,7 @@ class DecisionMatcher:
             except Exception as ex:  # noqa: BLE001
                 logger.warning("decision read_set native unavailable: %s", str(ex)[:300])
                 dist = None
-        if dist is None and aliyun_decision_enabled():
+        if dist is None and use_choice:
             try:
                 with llm_caller_context("ai_decision"), utterance_egress():
                     dist = await call_aliyun_decision_choice(state, choices, name=READ_SET_NAME, timeout=timeout)

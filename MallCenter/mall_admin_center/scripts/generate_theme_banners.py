@@ -8,6 +8,18 @@ Usage:
 """
 
 import os
+
+
+def require_aliyun():
+    if os.environ.get("LLM_ALIYUN_ENABLED") != "1":
+        import sys
+        print("Aliyun is switched off and there is no local image generator.", file=sys.stderr)
+        raise SystemExit(2)
+
+
+if __name__ == "__main__":
+    require_aliyun()
+
 import sys
 import time
 import json
@@ -148,6 +160,7 @@ def create_image_task(prompt: str) -> dict:
         }
     }
 
+    require_aliyun()
     response = requests.post(
         WANX_CREATE_TASK_URL,
         headers=headers,
@@ -174,6 +187,7 @@ def query_task_status(task_id: str) -> dict:
     }
 
     url = WANX_QUERY_TASK_URL.format(task_id=task_id)
+    require_aliyun()
     response = requests.get(url, headers=headers, timeout=30)
 
     if response.status_code != 200:
@@ -211,6 +225,7 @@ def download_image(url: str) -> bytes:
     """
     Download image from URL.
     """
+    require_aliyun()
     response = requests.get(url, timeout=60)
     if response.status_code != 200:
         raise Exception(f"Failed to download image: {response.status_code}")
@@ -257,6 +272,7 @@ def upload_to_oss(image_data: bytes, object_key: str, content_type: str = "image
 
     url = f"https://{OSS_BUCKET}.{OSS_ENDPOINT}/{object_key}"
 
+    require_aliyun()
     response = requests.put(url, headers=headers, data=image_data, timeout=60)
 
     if response.status_code not in [200, 201]:

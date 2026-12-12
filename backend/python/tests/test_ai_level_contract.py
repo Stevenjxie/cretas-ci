@@ -10,6 +10,8 @@ from httpx import ASGITransport, AsyncClient, MockTransport, Response
 import jwt
 import pytest
 
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
+
 from auth_middleware import JWTAuthMiddleware
 from common import factory_secrecy, llm_client, llm_metrics, llm_router
 from common.ai_level_context import LevelTurn, current_level_turn, level_evidence

@@ -14,14 +14,23 @@
   H. 公开 Demo (Java, 无认证)
   I. 报表生成 (Java)
 """
-import requests
 import time
 import sys
 import io
 import json
 import traceback
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+
+import requests
 
 BASE_JAVA = "http://47.100.235.168:10010"
 BASE_PY   = "http://47.100.235.168:8083"
@@ -30,6 +39,7 @@ FACTORY   = "F001"
 # ── Auth ──
 
 def login():
+    require_aliyun_script()
     resp = requests.post(f"{BASE_JAVA}/api/mobile/auth/unified-login",
                          json={"username": "factory_admin1", "password": "123456"})
     return resp.json()["data"]["accessToken"]
@@ -41,6 +51,7 @@ def timed(method, url, headers, **kwargs):
     kwargs.setdefault("timeout", 90)
     start = time.time()
     try:
+        require_aliyun_script()
         resp = getattr(requests, method)(url, headers=headers, **kwargs)
         elapsed = time.time() - start
         return resp, elapsed

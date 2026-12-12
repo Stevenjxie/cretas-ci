@@ -46,7 +46,7 @@ printf 'LLM_X=1\n' > "$TMP/env.prod"
 ALERTS="$TMP/alerts"; LOG="$TMP/log"; RC=0
 run_it() {
     rm -f "$ALERTS" "$LOG" "$STUB/calls.log"
-    env -i PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" \
+    env -i LLM_ALIYUN_ENABLED=1 PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" \
         PROBE_LLM_PYDIR="$PYDIR" PROBE_LLM_ENV_FILE="$TMP/env.prod" PROBE_LLM_LOG="$LOG" PROBE_LLM_ALERTS="$ALERTS" \
         "$BASH_ABS" "$1" > "$TMP/out" 2>&1; RC=$?
     echo "    rc=$RC alerts: $( [ -f "$ALERTS" ] && head -c 160 "$ALERTS" | tr '\n' '|' || echo '<none>')"

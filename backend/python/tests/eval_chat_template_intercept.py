@@ -13,6 +13,12 @@ import sys
 from pathlib import Path
 from time import perf_counter
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -74,6 +80,7 @@ OLD = {
 
 
 async def run(ref):
+    require_aliyun_script()
     if ref != "WORKTREE":
         source = subprocess.check_output(["git", "show", f"{ref}:backend/python/smartbi/api/chat.py"])
         exec(compile(source, f"{ref}:chat.py", "exec"), chat.__dict__)

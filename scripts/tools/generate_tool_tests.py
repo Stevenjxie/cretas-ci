@@ -26,6 +26,14 @@ import time
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__" and "--dry-run" not in sys.argv:
+    require_aliyun_script()
+
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -165,6 +173,7 @@ def call_dashscope(
     }
 
     try:
+        require_aliyun_script()
         resp = requests.post(
             DASHSCOPE_API_URL,
             headers=headers,

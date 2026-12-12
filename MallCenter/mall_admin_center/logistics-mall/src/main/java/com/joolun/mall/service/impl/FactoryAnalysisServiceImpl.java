@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class FactoryAnalysisServiceImpl implements FactoryAnalysisService {
+    private final AliyunModelAccess aliyunModels;
 
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
@@ -143,6 +144,7 @@ public class FactoryAnalysisServiceImpl implements FactoryAnalysisService {
      * 调用AI生成工厂分析
      */
     private FactoryAnalysisDTO generateAnalysisFromAI(Merchant merchant) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         // 检查API Key配置
         if (llmApiKey == null || llmApiKey.isEmpty()) {
             log.error("LLM API Key未配置");

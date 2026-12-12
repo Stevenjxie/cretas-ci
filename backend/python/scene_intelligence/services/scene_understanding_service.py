@@ -18,6 +18,8 @@ import logging
 
 from common.vision_config import vision_model
 
+from common.llm_router import AliyunDisabledError
+
 logger = logging.getLogger(__name__)
 
 
@@ -151,6 +153,8 @@ class SceneUnderstandingService:
 
             return None
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"VL model call error: {e}")
             return None
