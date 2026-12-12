@@ -407,6 +407,9 @@ class PlatformCustomerDashboardGoldContractTest {
     /** Per-record material amounts and an older upload: none may reach any reader. */
     private static final String[] COST_LINES = {"3100.13", "2200.37", "9999.71"};
     private static final String[] COST_TOTALS = {"5300.50", "2000.70", "800.90", "8102.10"};
+    /** A hidden block says only which period and that it is hidden: no availability, reason or basis. */
+    private static final Set<String> HIDDEN_COST_KEYS = Set.of("period", "startDate", "endDate",
+            "amountsHidden", "hiddenReason");
 
     @Test
     void platformSeesTheFourCostTotalsAndNoMaterialBreakdown() throws Exception {
@@ -452,7 +455,30 @@ class PlatformCustomerDashboardGoldContractTest {
                 () -> assertMaskedAmount(cost.path("laborCost"), "laborCost"),
                 () -> assertMaskedAmount(cost.path("overheadCost"), "overheadCost"),
                 () -> assertMaskedAmount(cost.path("totalCost"), "totalCost"),
+                () -> assertThat(nonNullFieldNames(cost)).as("hidden cost structure keys").isEqualTo(HIDDEN_COST_KEYS),
                 () -> assertThat(data.toString()).doesNotContain(COST_TOTALS).doesNotContain(COST_LINES));
+    }
+
+    @Test
+    void factoryReaderWithPriceButWithoutFinanceReadGetsTheHiddenFlagNotAnUnknownError() throws Exception {
+        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        JsonNode data = readDashboardData(YEAR, factoryToken("sales_manager", true, false));
+        JsonNode cost = data.path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("amountsHidden").asBoolean()).isTrue(),
+                () -> assertThat(cost.path("hiddenReason").asText()).isEqualTo("当前权限下不显示金额。"),
+                () -> assertThat(nonNullFieldNames(cost)).as("hidden cost structure keys").isEqualTo(HIDDEN_COST_KEYS),
+                () -> assertThat(data.toString()).doesNotContain(COST_TOTALS).doesNotContain(COST_LINES));
+    }
+
+    @Test
+    void factoryReaderWithoutPriceGrantAndNoCostDataStillOnlyGetsTheHiddenFlag() throws Exception {
+        stubCostRecords();
+        JsonNode cost = readDashboardData(YEAR, factoryToken("dispatcher", false)).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("amountsHidden").asBoolean()).isTrue(),
+                () -> assertThat(nonNullFieldNames(cost)).as("hidden cost structure keys").isEqualTo(HIDDEN_COST_KEYS),
+                () -> assertThat(cost.toString()).doesNotContain("成本记录", "无法计算"));
     }
 
     @Test
@@ -507,6 +533,39 @@ class PlatformCustomerDashboardGoldContractTest {
                 .at("/costStructure/totalCost"), "8102.10");
     }
 
+    @Test
+    void platformReaderOnAnotherFactoryGetsOnlyThatFactorysCost() throws Exception {
+        // Actual behaviour (unchanged by B692): the platform token passes the tenant gate for F007, the sales read for
+        // an unknown factory fails and the endpoint returns its empty fallback, which never carries a cost block.
+        // Either way F006's totals never appear under F007 and F007 cost is not read through F006's data.
+        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        var response = mvc.perform(get("/api/mobile/F007/smart-bi" + YEAR)
+                        .header("Authorization", "Bearer " + platformToken()))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        JsonNode cost = mapper.readTree(body).at("/data/costStructure");
+        assertAll(
+                () -> assertThat(body).doesNotContain(COST_TOTALS).doesNotContain(COST_LINES),
+                () -> assertThat(cost.isMissingNode() || cost.isNull()).as("cost block under F007: %s", cost).isTrue(),
+                () -> org.mockito.Mockito.verify(finance, org.mockito.Mockito.never())
+                        .getCostStructureSummary(eq("F007"), any(), any()));
+        // Positive control: the same platform token on F006 reads F006's totals.
+        assertNumber(readDashboardData(YEAR, platformToken()).at("/costStructure/totalCost"), "8102.10");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {PERIOD_EXECUTIVE, CUSTOM})
+    void platformReaderOnTheExecutiveRoutesGetsNoCostBlock(String path) throws Exception {
+        stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"), costRow(7L, "2200.37", "800.50", "300.60"));
+        JsonNode data = readDashboardData(path, platformToken());
+        assertAll(
+                () -> assertAmounts(data, true),
+                () -> assertThat(data.has("costStructure")).as("executive routes carry no cost block").isFalse(),
+                () -> assertThat(data.toString()).doesNotContain(COST_TOTALS));
+        org.mockito.Mockito.verify(finance, org.mockito.Mockito.never()).getCostStructureSummary(any(), any(), any());
+    }
+
     /** The real summation (FinanceAnalysisServiceImpl) behind the mocked finance service. */
     private void stubCostRecords(com.cretas.aims.entity.smartbi.SmartBiFinanceData... rows) {
         var repository = mock(com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository.class);
@@ -530,6 +589,13 @@ class PlatformCustomerDashboardGoldContractTest {
         row.setLaborCost(new BigDecimal(labor));
         row.setOverheadCost(new BigDecimal(overhead));
         return row;
+    }
+
+    /** Keys carrying a value; a hidden block may serialize the amounts and basis as explicit null. */
+    private static Set<String> nonNullFieldNames(JsonNode node) {
+        Set<String> names = new java.util.TreeSet<>();
+        node.fields().forEachRemaining(e -> { if (!e.getValue().isNull()) names.add(e.getKey()); });
+        return names;
     }
 
     private static Set<String> fieldNames(JsonNode node) {
@@ -661,6 +727,10 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     private String factoryToken(String role, boolean canViewPrices) {
+        return factoryToken(role, canViewPrices, canViewPrices);
+    }
+
+    private String factoryToken(String role, boolean canViewPrices, boolean canReadFinance) {
         var user = new User();
         user.setId(USER_ID);
         user.setFactoryId(FACTORY);
@@ -670,7 +740,7 @@ class PlatformCustomerDashboardGoldContractTest {
         when(users.findByIdAndFactoryId(USER_ID, FACTORY)).thenReturn(Optional.of(user));
         when(permissions.hasConfiguredPermission(user, PriceSensitive.SALES, Set.of())).thenReturn(canViewPrices);
         when(permissions.hasPermission(user, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(canViewPrices);
-        when(permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(canViewPrices);
+        when(permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(canReadFinance);
         return jwt.generateToken(USER_ID, FACTORY, "fixture", role);
     }
 
