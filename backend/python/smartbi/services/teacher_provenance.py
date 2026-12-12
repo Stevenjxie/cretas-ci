@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
 import unicodedata
 from datetime import datetime
 from typing import Any, Dict, Mapping
+from urllib.parse import unquote
 
 ANTHROPIC = "anthropic"
 OTHER = "other"
@@ -64,9 +66,35 @@ def strict_json(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 
+# Skeleton for common Cyrillic/Greek lookalikes in provider and model names.
+_CONFUSABLES = str.maketrans({
+    c: latin for latin, variants in {
+        "a": "аα", "b": "вβ", "c": "с", "d": "ԁ", "e": "еε", "f": "ϝ",
+        "h": "нһη", "i": "іι", "k": "кκ", "l": "ӏ", "n": "пν", "o": "оο",
+        "p": "рρ", "s": "ѕ", "t": "тτ", "u": "υս",
+    }.items() for c in variants
+})
+_TRACE = re.compile(r"(?<![a-z])(?:" + "|".join(_ANTHROPIC_MARKERS) + r")(?![a-z])")
+
+
+def _skeleton(value):
+    # NFKC would otherwise turn lunate sigma into ordinary sigma.
+    for _ in range(8):
+        decoded = html.unescape(unquote(value)).replace("ϲ", "c").replace("Ϲ", "C")
+        decoded = unicodedata.normalize("NFKC", decoded)
+        decoded = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), decoded)
+        if decoded == value:
+            break
+        value = decoded
+    else:
+        raise ValueError("too many encoding layers")
+    text = unicodedata.normalize("NFD", value.casefold()).translate(_CONFUSABLES)
+    return "".join(c for c in text if c not in "\u115f\u1160\u3164\uffa0\u0640\u2800"
+                   and unicodedata.category(c) not in {"Cf", "Mn", "Me", "Mc"})
+
+
 def _normalized(value):
-    value = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), value)
-    return "".join(c for c in unicodedata.normalize("NFKD", value).casefold() if c.isalnum())
+    return "".join(c for c in _skeleton(value) if c.isalnum())
 
 
 _UNTRUSTED_FIELDS = {
@@ -82,26 +110,42 @@ def _walk(value, depth=0, *, check_fields=False):
         raise ValueError("nested provenance too deep")
     if isinstance(value, dict):
         for k, v in value.items():
-            if (check_fields and _normalized(k) in {"model", "teacherset", "genmodel", "source"}
+            field = _normalized(k) if isinstance(k, str) else None
+            if (check_fields and field in {"model", "teacherset", "genmodel", "source"}
                     and isinstance(v, str) and _normalized(v).startswith(("student", "selflabel", "unknown", "other"))):
                 raise ValueError("untrusted teacher")
-            if check_fields and _normalized(k) in _UNTRUSTED_FIELDS:
+            if check_fields and field in _UNTRUSTED_FIELDS:
                 raise ValueError("unexpected provenance field")
+            # Keep the stricter historical check on explicit model identifiers.
+            if field in {"model", "teachermodel", "genmodel", "teacherset", "provider", "pair"} and isinstance(v, str):
+                identifier = _normalized(v)
+                yield from (m for m in _ANTHROPIC_MARKERS if m in identifier)
             yield from _walk(k, depth + 1, check_fields=check_fields)
             yield from _walk(v, depth + 1, check_fields=check_fields)
-    elif isinstance(value, (list, tuple)):
+    elif isinstance(value, (bytes, bytearray)):
+        yield from _walk(value.decode("utf-8"), depth + 1, check_fields=check_fields)
+    elif isinstance(value, (list, tuple, set, frozenset)):
         for item in value:
             yield from _walk(item, depth + 1, check_fields=check_fields)
     elif isinstance(value, str):
-        yield _normalized(value)
+        yield _skeleton(value)
         raw = value.strip()
         if raw.startswith(("{", "[", '"')):
-            yield from _walk(strict_json(raw), depth + 1, check_fields=check_fields)
+            try:
+                parsed = strict_json(raw)
+            except json.JSONDecodeError:
+                return  # Brackets and quotes can also start plain prose.
+            except ValueError:
+                if check_fields:
+                    raise
+                # Inspect even overwritten values without miscounting duplicates as Claude labels.
+                parsed = json.loads(raw, object_pairs_hook=list)
+            yield from _walk(parsed, depth + 1, check_fields=check_fields)
 
 
 def has_forbidden_trace(value):
     try:
-        return any(m in token for token in _walk(value) for m in _ANTHROPIC_MARKERS)
+        return any(_TRACE.search(token) for token in _walk(value))
     except (ValueError, RecursionError):
         return True
 

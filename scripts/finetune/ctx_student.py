@@ -58,6 +58,18 @@ def verify_frozen(root=DATA, frozen=FROZEN):
 SPLIT_NAMES = ('train', 'validation', 'calibration', 'adjudicated_validation', 'adjudicated_calibration')
 
 
+def _student_rows(path, dropped):
+    import distill_common as dc
+    for row in read_jsonl(path):
+        if dc.has_anthropic_label(row):
+            dropped['claude_output'] += 1
+            raise dc.ClaudeOutputForbidden('Forbidden teacher label in %s' % path)
+        if not dc.verified_teacher(row):
+            dropped['unverified_teacher'] += 1
+            continue
+        yield row
+
+
 def load_splits(root=DATA, extra=(), verify=True, mode='known'):
     """-> dict(train, validation, calibration, adjudicated_validation, adjudicated_calibration).
 
@@ -73,14 +85,13 @@ def load_splits(root=DATA, extra=(), verify=True, mode='known'):
     root = Path(root)
     if verify:
         verify_frozen(root)
-    import distill_common as dc
+    dropped = load_splits.dropped = Counter()
     out = {s: [] for s in SPLIT_NAMES}
     for s in ('train', 'validation', 'calibration'):
-        for r in read_jsonl(root / ('silver-%s.jsonl' % s)):
-            if dc.verified_teacher(r):
-                out[s].append(dict(r, weight=1.0, adjudicated=False))
+        for r in _student_rows(root / ('silver-%s.jsonl' % s), dropped):
+            out[s].append(dict(r, weight=1.0, adjudicated=False))
     # silver-adjudicated.jsonl (Claude 2-of-3 tie-break) is quarantined 2026-12-10 and never loaded.
-    extra_rows = [dict(r, weight=1.0, adjudicated=False) for path in extra for r in dc.training_rows(path)]
+    extra_rows = [dict(r, weight=1.0, adjudicated=False) for path in extra for r in _student_rows(path, dropped)]
     excluded = read_jsonl(root / 'review-queue.jsonl')
     if mode == 'unseen':
         out['train'] += [r for r in extra_rows if r['family'] not in {x['family'] for n in SPLIT_NAMES[1:] for x in out[n]}]
@@ -547,11 +558,8 @@ def load_pool(path, version=3, split_field='split_known'):
     import distill_common as dc
     v4.TABLE_REF[0] = v4.TABLE_REF[0] or dc.build_intent_table()
     out = {s: [] for s in SPLIT_NAMES}
-    dropped = Counter()
-    for r in read_jsonl(path):
-        if not dc.verified_teacher(r):
-            dropped['unverified_teacher'] += 1
-            continue
+    dropped = load_pool.dropped = Counter()
+    for r in _student_rows(path, dropped):
         v = v4.label_view(r, version)
         if v is None:
             dropped['no_label_set'] += 1
@@ -565,5 +573,4 @@ def load_pool(path, version=3, split_field='split_known'):
             dropped['no_label'] += 1
             continue
         out[sp].append(v)
-    load_pool.dropped = dict(dropped)
     return out

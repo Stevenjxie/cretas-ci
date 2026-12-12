@@ -105,12 +105,21 @@ async def _private(tmp_path, rows):
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
-def _load(tmp_path, rows, loaders):
+def _load(tmp_path, rows, loaders, *, forbidden=False):
     cs, v4 = loaders
     path = tmp_path / "silver-train.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     for name in ("silver-validation", "silver-calibration", "review-queue"):
         (tmp_path / (name + ".jsonl")).write_text("", encoding="utf-8")
+    if forbidden:
+        with pytest.raises(v4.ClaudeOutputForbidden):
+            cs.load_splits(tmp_path, verify=False, mode="unseen")
+        assert cs.load_splits.dropped == {"claude_output": 1}
+        with pytest.raises(v4.ClaudeOutputForbidden):
+            cs.load_pool(path)
+        assert cs.load_pool.dropped == {"claude_output": 1}
+        assert not v4.build_dataset([("fiction", path, None, "fixture")], [], set(), {})
+        return
     return (cs.load_splits(tmp_path, verify=False, mode="unseen")["train"],
             cs.load_pool(path)["train"],
             v4.build_dataset([("fiction", path, None, "fixture")], [], set(), {}))
@@ -163,7 +172,7 @@ CASES = {
     "ancestor": lambda r, m, p: p.update(ancestors=["Haiku"]),
     "unknown_ancestor": lambda r, m, p: p.update(ancestors=["unknown"]),
     "provider": lambda r, m, p: m.update(provider="pretend"),
-    "malformed": lambda r, m, p: m.update(notes='{"abc":'),
+    "duplicate": lambda r, m, p: m.update(notes='{"abc":1,"abc":2}'),
     "factory": lambda r, m, p: p.update(factory_id="F_ELSE"),
     "withdrawn": lambda r, m, p: m.update(consent="withdrawn"),
     "process": lambda r, m, p: m.update(process="restricted"),
@@ -198,7 +207,10 @@ async def test_reject_every_outlet(case, world, tmp_path, issuer, loaders, monke
     for row in rows:
         with pytest.raises(ValueError):
             export_mod._to_sft_line(row)
-    assert _load(tmp_path, rows, loaders) == ([], [], [])
+    if case in {"mixed", "fable", "unicode", "nested", "body", "ancestor"}:
+        _load(tmp_path, rows, loaders, forbidden=True)
+    else:
+        assert _load(tmp_path, rows, loaders) == ([], [], [])
     _, v4 = loaders
     monkeypatch.setattr(v4, "DollarClient", lambda *a, **kw: pytest.fail("client created"))
     assert v4.label_rows(rows, {}, tmp_path, 0, 0, pair=[("fiction", "low")])["stopped"]
@@ -260,3 +272,110 @@ def test_decision_only(loaders, issuer, tmp_path):
     with pytest.raises(ValueError):
         export_mod._to_sft_line(row)
     assert _load(tmp_path, [row], loaders)[0][0]["intent"] == "fake"
+
+
+@pytest.mark.parametrize("trace", [
+    "cl\u3164aude", "cl\u1160aude", "cl\u115faude", "cl\uffa0aude", "cl\u0640aude",
+    "сlaude", "ϲlaude", "οpus", "clаude", "%63%6C%61%75%64%65", "cl&#97;ude", "cl&#x61;ude",
+    "%26%2399%3Blaude", "ＣＬＡＵＤＥ", "cl\u200baude", "cl\u00adaude", "cl\u0301aude",
+    "cl\U000e0061aude", "cl\ufe0faude", "cl\u202eaude", "𝐜𝐥𝐚𝐮𝐝𝐞", r"\u0063laude",
+    "sonnet", "opus", "haiku", "fable", "[note] claude",
+])
+def test_disguised_trace(trace, issuer):
+    from smartbi.services.teacher_provenance import has_forbidden_trace, verified_teacher
+    row = issuer(dict(_sample(), teacher_output=trace))
+    assert has_forbidden_trace(row)
+    assert not verified_teacher(row)
+
+
+def test_nested_trace():
+    from smartbi.services.teacher_provenance import has_forbidden_trace
+    for value in ({"claude"}, frozenset({"opus"}), b"claude", {b"claude": None}, {"claude": None}):
+        for _ in range(10):
+            value = [value]
+        assert has_forbidden_trace(value)
+    assert has_forbidden_trace({"teacher_model": "Cl aude"})
+    assert not has_forbidden_trace({b"ordinary"})
+
+
+@pytest.mark.parametrize("text", [
+    "to push the button", "go push it", "capable of able work", "of able", "the hai ku poem",
+    "to.push", "of-able", "octopus", "[note] hello", "{draft", '"quote', '{"abc":',
+])
+def test_plain_text_passes(text, issuer):
+    assert export_mod.verified_teacher(issuer(dict(_sample(), teacher_output=text)))
+
+
+def test_extra_gate(loaders, tmp_path, issuer):
+    cs, v4 = loaders
+    _load(tmp_path, [], loaders)
+    path = tmp_path / "extra.jsonl"
+    v4.write_jsonl(path, [issuer(_sample()), _sample(index=2)])
+
+    def load():
+        return cs.load_splits(tmp_path, extra=[path], verify=False, mode="unseen")["train"]
+
+    assert [r["id"] for r in load()] == [1]
+    assert cs.load_splits.dropped == {"unverified_teacher": 1}
+    v4.write_jsonl(path, [_sample(), issuer(dict(_sample(), teacher_set="claude"))])
+    with pytest.raises(v4.ClaudeOutputForbidden):
+        load()
+    assert cs.load_splits.dropped == {"unverified_teacher": 1, "claude_output": 1}
+
+
+def test_assemble_input_gate(loaders, tmp_path, issuer, monkeypatch):
+    _, v4 = loaders
+    seen = []
+    pair_of = v4.pair_of
+
+    def observe(row):
+        seen.append(row["id"])
+        return pair_of(row)
+
+    monkeypatch.setattr(v4, "pair_of", observe)
+    row = dict(_sample(), pair=[["first", "low"], ["second", "low"]], candidates=[],
+               read_only=True, generator_plan={}, luna={}, hard={"first": {"issue": True}, "second": {}})
+    v4.write_jsonl(tmp_path / "labeled-raw.jsonl", [issuer(row), dict(row, id=2)])
+    assert v4.assemble(tmp_path, {}) == {"no_luna": 1}
+    assert seen == [1]
+    assert [r["id"] for r in v4.read_jsonl(tmp_path / "review-queue.jsonl")] == [1]
+
+
+def test_assemble_default_teacher_gate(loaders, tmp_path, issuer, monkeypatch):
+    _, v4 = loaders
+    monkeypatch.setattr(v4, "OLD_PAIR", (("first", "low"), ("claude", "low")))
+    v4.write_jsonl(tmp_path / "labeled-raw.jsonl", [issuer(_sample())])
+    with pytest.raises(v4.ClaudeOutputForbidden):
+        v4.assemble(tmp_path, {})
+
+
+def test_dataset_default_teacher_gate(loaders, tmp_path):
+    _, v4 = loaders
+    path = tmp_path / "empty.jsonl"
+    path.touch()
+    with pytest.raises(v4.ClaudeOutputForbidden):
+        v4.build_dataset([("fiction", path, None, "anthropic")], [], set(), {})
+
+
+def test_atomic_writer(tmp_path, monkeypatch):
+    path = tmp_path / "dataset.jsonl"
+    path.write_bytes(b"original")
+    with pytest.raises(TypeError):
+        export_mod._write_jsonl(path, [{"ok": 1}, {"bad": object()}])
+    assert path.read_bytes() == b"original"
+
+    def fail_replace(src, dst):
+        assert Path(src).parent == tmp_path
+        assert Path(src).read_text(encoding="utf-8").splitlines() == ['{"ok": 1}']
+        raise OSError
+
+    monkeypatch.setattr(export_mod.os, "replace", fail_replace)
+    with pytest.raises(OSError):
+        export_mod._write_jsonl(path, [{"ok": 1}])
+    assert path.read_bytes() == b"original"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("measure", [lambda: {}, lambda: None, lambda: {}["missing"], lambda: 1 / 0])
+def test_nightly_broken_measurement(measure):
+    assert export_mod.run_nightly(measure, lambda: pytest.fail("published")) == 2

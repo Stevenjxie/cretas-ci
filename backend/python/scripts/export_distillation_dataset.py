@@ -50,6 +50,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 from typing import Any, Dict, List, Mapping, Optional
 
 # Path bootstrap — importing smartbi.services.corpus_anonymize triggers smartbi/services/__init__
@@ -376,15 +377,24 @@ async def _export_private(args, pool) -> None:
 
     os.makedirs(args.out, exist_ok=True)
     path = os.path.join(args.out, f"dataset_private_{args.factory}.jsonl")
-    with open(path, "w", encoding="utf-8") as f:
-        for r in rows:
-            # RAW — private model uses the tenant's own exact data, no anonymization.
-            f.write(json.dumps(_to_sft_line(r, consent_class="private"),
-                               ensure_ascii=False) + "\n")
+    _write_jsonl(path, (_to_sft_line(r, consent_class="private") for r in rows))
     logger.info(
         "PRIVATE export: %d RAW samples (factory %s, consent=private) -> %s",
         len(rows), args.factory, path,
     )
+
+
+def _write_jsonl(path, rows):
+    lines = [json.dumps(row, ensure_ascii=False) + "\n" for row in rows]
+    temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(path),
+                                       delete=False)
+    try:
+        with temp:
+            temp.writelines(lines)
+        os.replace(temp.name, path)
+    except BaseException:
+        os.unlink(temp.name)
+        raise
 
 
 def nightly_exit_code(*, controls_ok, eligible, exported, reconciled, violation=False,
@@ -410,9 +420,14 @@ def run_nightly(stage, publish):
     try:
         measured = stage()
         rc = nightly_exit_code(**measured)
-        if rc == 0:
-            publish()
+    except Exception:
+        logger.error("nightly measurement unavailable")
+        return 2
+    if rc:
         return rc
+    try:
+        publish()
+        return 0
     except (OSError, ConsentUnreadable):
         logger.error("nightly export dependency unavailable")
         return 2
@@ -474,15 +489,11 @@ async def main() -> None:
     n_anon = sum(1 for i in gated if i["consent_class"] == "shared_anon")
     for bt, items in sorted(buckets.items()):
         path = os.path.join(args.out, f"dataset_{bt}.jsonl")
-        with open(path, "w", encoding="utf-8") as f:
-            for it in items:
-                line = _to_sft_line(
-                    it["row"],
-                    input_text=it["input_text"],
-                    teacher_output=it["teacher_output"],
-                    consent_class=it["consent_class"],
-                )
-                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        _write_jsonl(path, (
+            _to_sft_line(it["row"], input_text=it["input_text"], teacher_output=it["teacher_output"],
+                         consent_class=it["consent_class"])
+            for it in items
+        ))
         logger.info(f"  {bt:14s}: {len(items):6d} samples -> {path}")
         total += len(items)
 
