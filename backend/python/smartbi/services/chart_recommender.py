@@ -13,7 +13,7 @@ Features:
 import hashlib
 import logging
 from common.process_secret_harness import with_process_secret_harness
-import json
+from common.utils.json_parser import robust_json_parse
 import time
 from typing import Any, Optional, List, Dict
 from dataclasses import dataclass, asdict, field
@@ -25,6 +25,9 @@ from config import get_settings
 from .insights.chart_facts import ChartOption, chart_number, render_selection, select_facts
 
 logger = logging.getLogger(__name__)
+
+NO_CHART_MESSAGE = "这组数据不适合画图，请查看原始表格。"
+SHARE_TYPES = {"pie", "pareto", "treemap"}
 
 
 class ChartCategory(str, Enum):
@@ -112,34 +115,55 @@ class DataSummary:
     def choices(self) -> dict[str, list[str]]:
         """Ordered by default preference. Only proven sums may show shares."""
         if not self.measures or self.row_count == 1:
-            return {"table": []}
+            return {}
         choices = {}
         for name in self.time_columns:
             if self.cardinality.get(name, 2) >= 2:
                 choices.setdefault("line", []).append(name)
                 choices.setdefault("bar", []).append(name)
-        shares = any(self.share_safe(m) for m in self.measures)
+        categories = []
+        small = []
         for name in dict.fromkeys(self.category_columns + self.dimensions):
             count = self.cardinality.get(name)
             if name in self.time_columns or (count is not None and not 2 <= count <= 30):
                 continue
-            if count is not None and count > 10:
-                choices.setdefault("bar_horizontal", []).append(name)
-            else:
+            if count is None or count <= 10:
                 choices.setdefault("bar", []).append(name)
-                choices.setdefault("bar_horizontal", []).append(name)
-            if count is not None and count <= 8 and shares:
-                choices.setdefault("pie", []).append(name)
-        return choices or {"table": []}
+            choices.setdefault("bar_horizontal", []).append(name)
+            if count is not None:
+                categories.append(name)
+                # Above eight slices, small differences become hard to compare.
+                if count <= 8:
+                    small.append(name)
+
+        # Prefer a trend or direct comparison, then composition and relationships.
+        if categories and any(self.share_safe(m) for m in self.measures):
+            if small:
+                choices["pie"] = small
+            choices["pareto"] = categories
+            choices["treemap"] = categories
+        if len(self.measures) >= 2:
+            choices["scatter"] = self.measures
+        if len(categories) >= 2:
+            choices["heatmap"] = categories
+        if small and len(self.measures) >= 3:
+            choices["radar"] = small
+        if "line" in choices:
+            choices["area"] = choices["line"]
+        preference = ("line", "bar", "pie", "scatter", "bar_horizontal", "pareto",
+                      "heatmap", "radar", "treemap", "area")
+        return {kind: choices[kind] for kind in preference if kind in choices}
 
     def share_safe(self, name: str) -> bool:
-        from .upload_ask.schema_card import ADDITIVE, INTENSIVE, is_rate_column
+        from .upload_ask.schema_card import INTENSIVE, is_rate_column
 
         col = next((c for c in self.columns if c.get("columnName", c.get("column_name")) == name), {})
         stats = col.get("statistics") or col
         low, high = chart_number(stats.get("min")), chart_number(stats.get("max"))
-        additive = col.get("additive", bool(ADDITIVE.search(name)))
-        return (additive is True and not INTENSIVE.search(name) and not is_rate_column(name)
+        # Numeric measures default to sums unless the column declares otherwise.
+        aggregation = str(col.get("aggregation", col.get("aggStrategy", "sum"))).lower()
+        return (col.get("additive", True) is True and aggregation in ("sum", "count")
+                and not INTENSIVE.search(name) and not is_rate_column(name)
                 and col.get("semanticType", col.get("semantic_type")) != "percentage"
                 and low is not None and high is not None and 0 <= low <= high and high > 0)
 
@@ -373,12 +397,6 @@ class ChartRecommender:
 
     # Available chart types with descriptions for LLM context
     CHART_TYPES = {
-        "table": {
-            "name": "表格",
-            "description": "按原始行展示数据",
-            "best_for": ["明细"],
-            "requires": {"x_axis": False, "y_axis": False},
-        },
         "line": {
             "name": "折线图",
             "description": "展示数据随时间或顺序的变化趋势",
@@ -579,6 +597,9 @@ class ChartRecommender:
                 cardinality=data_summary.get("cardinality", {}),
             )
 
+        if not data_summary.choices():
+            return self._minimal_fallback(data_summary, scenario)
+
         # 1. Check cache (Mode B: result cache)
         if use_cache:
             cached = self._cache.get(data_summary, scenario, user_intent)
@@ -614,7 +635,7 @@ class ChartRecommender:
             recommendations = self._minimal_fallback(data_summary, scenario)
             if use_cache:
                 self._cache.set(data_summary, scenario, recommendations, user_intent)
-            return recommendations
+            return recommendations[:max_recommendations]
 
         # 3. Call LLM for new recommendations
         prompt = self._build_recommendation_prompt(
@@ -625,8 +646,6 @@ class ChartRecommender:
             response = await self._call_llm(prompt)
             recommendations = self._parse_llm_response(response, data_summary)
 
-            # Sort by priority and limit
-            recommendations.sort(key=lambda x: x.priority)
             recommendations = recommendations[:max_recommendations]
 
             # 4. Cache the result
@@ -638,7 +657,7 @@ class ChartRecommender:
 
         except Exception as e:
             logger.error(f"LLM recommendation failed: {e}", exc_info=True)
-            return self._minimal_fallback(data_summary, scenario)
+            return self._minimal_fallback(data_summary, scenario)[:max_recommendations]
 
     def get_cache_stats(self) -> Dict[str, Any]:
         """Get cache statistics."""
@@ -699,7 +718,7 @@ class ChartRecommender:
                 cardinality=data_summary.get("cardinality", {}),
             )
 
-        if not self.settings.llm_api_key:
+        if not data_summary.choices() or not self.settings.llm_api_key:
             return self._minimal_dashboard_fallback(data_summary, dashboard_layout)
 
         prompt = self._build_dashboard_prompt(data_summary, scenario, dashboard_layout)
@@ -739,7 +758,8 @@ class ChartRecommender:
 
         # Build chart types reference
         chart_types_ref = []
-        for chart_id, info in self.CHART_TYPES.items():
+        for chart_id in data_summary.choices():
+            info = self.CHART_TYPES[chart_id]
             chart_types_ref.append(f"  - {chart_id}: {info['name']} - {info['description']}")
         chart_types_text = "\n".join(chart_types_ref)
 
@@ -769,7 +789,7 @@ class ChartRecommender:
 
 ## 任务
 
-请推荐最多 {max_recommendations} 个最适合的图表类型。对于每个推荐：
+请在允许范围内选择 1–{min(4, max_recommendations)} 种不同的图表类型。对于每个推荐：
 1. 选择最能展示数据价值的图表类型
 2. 明确指定 X轴、Y轴 和系列字段
 3. 给出具体的推荐理由
@@ -802,12 +822,9 @@ class ChartRecommender:
 - 不要推荐数据不支持的图表类型（如没有时间维度就不推荐折线图）
 - 优先推荐能直观展示业务洞察的图表
 - 考虑数据量和类别数量的限制
-- **多样性要求**: 推荐的图表类型必须尽可能多样化，不允许连续2个相同类型
-- **高级类型**: 如果数据有层级结构推荐 sunburst，如果需要80/20分析推荐 pareto，如果有目标/实际对比推荐 bullet，如果有不同量纲指标推荐 dual_axis
-- **最少4种不同类型**: 你的推荐中至少包含4种不同的图表类型
-- **A4 cardinality 守卫**: 若某分类维度 unique_count<2（即全部行只有1个取值），绝对不要把它作为 x_axis 推荐对比/占比图；这种情况应优先推 kpi/scorecard 单值卡片或依靠时间维度作趋势图。  # noqa: E501
+- 只选择上面列出的图表类型，分类维度 unique_count<2 时不得用作对比或占比图的 x_axis。
 """
-        return prompt + f"\n最高优先级约束：chart_type 只能选 {list(data_summary.choices())}，优先于多样性数量要求。"
+        return prompt
 
     @staticmethod
     def _format_cat_cols_with_cardinality(data_summary: DataSummary) -> str:
@@ -901,54 +918,74 @@ class ChartRecommender:
         data_summary: DataSummary,
     ) -> List[ChartRecommendation]:
         """Revalidate against this upload even when the cache key matches."""
-        return [
-            self._select(data_summary, rec.to_dict()) if rec.source == "llm"
-            else self._minimal_fallback(data_summary, "general")[0]
-            for rec in cached
-        ]
+        if any(rec.source != "llm" for rec in cached):
+            return self._minimal_fallback(data_summary, "general")
+        return self._select_rows(data_summary, [rec.to_dict() for rec in cached])
 
-    def _select(self, summary: DataSummary, rec: dict) -> ChartRecommendation:
+    def _select(self, summary: DataSummary, rec: dict, *, fallback=False) -> Optional[ChartRecommendation]:
         choices = summary.choices()
         kind = rec.get("chart_type")
         options = [ChartOption(key, self.CHART_TYPES[key]["description"]) for key in choices]
         selected = select_facts(options, {"selections": [{"id": kind}]})
         if not selected:
-            return self._minimal_fallback(summary, "general")[0]
+            return None
 
-        kind = selected[0][0].id
         axes = choices[kind]
+        if not axes:
+            return None
         x = rec.get("x_axis", rec.get("xAxis"))
         if x not in axes:
-            x = axes[0] if axes else None
+            x = axes[0]
         y = rec.get("y_axis", rec.get("yAxis"))
         if isinstance(y, str):
             y = [y]
-        if not y:
-            y = summary.measures[:1]
-        if (not isinstance(y, list) or any(m not in summary.measures for m in y)
-                or (kind == "pie" and (len(y) != 1 or not summary.share_safe(y[0])))):
-            return self._minimal_fallback(summary, "general")[0]
+        measures = [m for m in summary.measures if m != x]
+        if kind in SHARE_TYPES:
+            measures = [m for m in measures if summary.share_safe(m)]
+        if y is None or y == []:
+            y = measures[:8 if kind == "radar" else 1]
+        if (not isinstance(y, list) or not y or any(m not in measures for m in y)
+                or (kind in SHARE_TYPES and len(y) != 1)
+                or (kind == "radar" and not 3 <= len(set(y)) == len(y) <= 8)):
+            return None
         series = rec.get("series")
+        if kind == "heatmap":
+            if len(axes) < 2:
+                return None
+            if series not in axes or series == x:
+                series = next(axis for axis in axes if axis != x)
+        elif series not in summary.category_columns or series == x:
+            series = None
+        reason = rec.get("reason")
+        priority = rec.get("priority", 1)
+        if type(priority) is not int or priority < 1:
+            priority = 1
         return ChartRecommendation(
             chart_type=kind,
             title=rec.get("title") or self.CHART_TYPES[kind]["name"],
-            reason=render_selection(selected, "zh-CN"),
-            x_axis=x, y_axis=y if axes else None,
-            series=series if axes and series in summary.category_columns and series != x else None,
-            priority=rec.get("priority", 1), category=rec.get("category", "comparison"),
+            reason=reason if isinstance(reason, str) and reason.strip() else render_selection(selected, "zh-CN"),
+            x_axis=x, y_axis=y, series=series,
+            priority=priority, category=rec.get("category", "comparison"),
             confidence=rec.get("confidence", 0.8), config_hints=rec.get("config_hints") or {},
-            source="llm",
+            source="fallback" if fallback else "llm",
         )
 
+    def _select_rows(self, summary, rows):
+        accepted = {}
+        for row in rows:
+            rec = self._select(summary, row if isinstance(row, dict) else {})
+            if rec is None:
+                logger.warning("Rejected chart outside allowed types or axes")
+                continue
+            accepted.setdefault(rec.chart_type, rec)
+        if not accepted:
+            return self._minimal_fallback(summary, "general")
+        return sorted(accepted.values(), key=lambda rec: rec.priority)[:4]
+
     def _parse_llm_response(self, response: str, data_summary: DataSummary) -> List[ChartRecommendation]:
-        try:
-            result = json.loads(response)
-            rows = result.get("recommendations") if isinstance(result, dict) else None
-            if isinstance(rows, list) and rows:
-                return [self._select(data_summary, row if isinstance(row, dict) else {}) for row in rows]
-        except (TypeError, ValueError):
-            pass
-        return self._minimal_fallback(data_summary, "general")
+        result = robust_json_parse(response) if isinstance(response, str) else None
+        rows = result.get("recommendations") if isinstance(result, dict) else None
+        return self._select_rows(data_summary, rows if isinstance(rows, list) else [])
 
     def _parse_dashboard_response(
         self,
@@ -960,10 +997,10 @@ class ChartRecommender:
         try:
             recommendations = self._parse_llm_response(response, data_summary)
 
-            if any(r.source != "llm" for r in recommendations):
+            if not recommendations or any(r.source != "llm" for r in recommendations):
                 return self._minimal_dashboard_fallback(data_summary, layout)
 
-            dashboard_info = json.loads(response).get("dashboard", {})
+            dashboard_info = robust_json_parse(response).get("dashboard", {})
 
             return {
                 "success": True,
@@ -978,16 +1015,17 @@ class ChartRecommender:
             return self._minimal_dashboard_fallback(data_summary, layout)
 
     def _minimal_fallback(self, data_summary: DataSummary, scenario: str) -> List[ChartRecommendation]:
-        kind, axes = next(iter(data_summary.choices().items()))
-        logger.warning("Chart recommendation fallback source=rules default=%s", kind)
-        info = self.CHART_TYPES[kind]
-        return [ChartRecommendation(
-            chart_type=kind, title=info["name"], reason=info["description"],
-            x_axis=axes[0] if axes else None,
-            y_axis=data_summary.measures[:1] if axes else None,
-            category="trend" if kind == "line" else "comparison",
-            confidence=0.0, source="fallback",
-        )]
+        kinds = list(data_summary.choices())[:4]
+        logger.warning("Chart recommendation fallback source=rules default=%s", kinds[0] if kinds else "none")
+        recommendations = []
+        for priority, kind in enumerate(kinds, 1):
+            rec = self._select(data_summary, {
+                "chart_type": kind, "priority": priority, "confidence": 0.0,
+                "category": "trend" if kind in ("line", "area") else "comparison",
+            }, fallback=True)
+            if rec:
+                recommendations.append(rec)
+        return recommendations
 
     def _minimal_dashboard_fallback(
         self,
@@ -1003,7 +1041,7 @@ class ChartRecommender:
             "recommendations": [r.to_dict() for r in recommendations],
             "dashboard": {"layout": layout},
             "method": "fallback",
-            "message": "LLM 不可用，返回基础推荐"
+            "message": "LLM 不可用，返回基础推荐" if recommendations else NO_CHART_MESSAGE
         }
 
     def get_chart_type_info(self, chart_type: str) -> Optional[Dict[str, Any]]:

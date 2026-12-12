@@ -26,6 +26,7 @@ export async function buildChart(params: {
   data: unknown[];
   xField?: string;
   yFields?: string[];
+  seriesField?: string;
   title?: string;
 }): Promise<{ success: boolean; option?: Record<string, unknown>; error?: string }> {
   try {
@@ -48,7 +49,7 @@ export async function buildChart(params: {
  */
 export async function recommendChart(data: unknown[], signal?: AbortSignal): Promise<{
   success: boolean;
-  recommendations?: Array<{ chartType: string; reason?: string; xField?: string; yFields?: string[]; priority: number }>;
+  recommendations?: Array<{ chartType: string; reason?: string; xField?: string; yFields?: string[]; seriesField?: string; priority: number }>;
   dataInfo?: { rowCount?: number; numericColumns: string[]; categoricalColumns: string[]; dateColumns: string[] };
   error?: string;
 }> {
@@ -57,7 +58,7 @@ export async function recommendChart(data: unknown[], signal?: AbortSignal): Pro
       method: 'POST',
       body: JSON.stringify({ data, fields: null }),
       signal
-    }) as { success: boolean; recommendations?: Array<{ chartType: string; reason?: string; xField?: string; yFields?: string[]; priority: number }>; dataInfo?: { rowCount?: number; numericColumns: string[]; categoricalColumns: string[]; dateColumns: string[] }; error?: string };
+    }) as { success: boolean; recommendations?: Array<{ chartType: string; reason?: string; xField?: string; yFields?: string[]; seriesField?: string; priority: number }>; dataInfo?: { rowCount?: number; numericColumns: string[]; categoricalColumns: string[]; dateColumns: string[] }; error?: string };
   } catch (error) {
     console.error('recommendChart 失败:', error);
     return {

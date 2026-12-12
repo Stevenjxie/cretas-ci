@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
 import pandas as pd
+from common.utils.json_parser import robust_json_parse
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -52,6 +53,7 @@ class FieldDetectionResult:
     null_count: int = 0
     unique_count: int = 0
     unique_values: Optional[List[Any]] = None
+    source: str = "llm"
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization"""
@@ -60,6 +62,7 @@ class FieldDetectionResult:
             "dataType": self.data_type,
             "semanticType": self.semantic_type,
             "chartRole": self.chart_role,
+            "source": self.source,
             "confidence": self.confidence,
             "description": self.description,
             "sampleValues": self.sample_values,
@@ -191,7 +194,7 @@ class _Mapping(BaseModel):
     ]
     chart_role: Literal["dimension", "measure", "time", "series", "tooltip", "unmapped"]
     confidence: float = Field(ge=0, le=1)
-    description: str
+    description: str = ""
 
 
 class _MappingResponse(BaseModel):
@@ -302,7 +305,7 @@ class LLMFieldDetector:
         sample_types = [info["data_type"] for info in basic_info.values()]
 
         # Step 2: Check cache
-        if use_cache:
+        if use_cache and self.settings.llm_api_key:
             cached = self._cache.get(headers, sample_types)
             if cached:
                 # Update statistics from current data
@@ -322,11 +325,11 @@ class LLMFieldDetector:
             except Exception as exc:
                 logger.warning("Field mapping unavailable (%s)", type(exc).__name__)
             else:
-                if use_cache and any(r.chart_role != "unmapped" for r in results):
+                if use_cache and any(r.source == "llm" for r in results):
                     self._cache.set(headers, results, sample_types)
                 return results
 
-        return self._field_results(headers, basic_info, {})
+        return self._detect_with_rules(headers, basic_info)
 
     def _analyze_basic_types(self, df: pd.DataFrame) -> Dict[str, Dict[str, Any]]:
         """Analyze basic data types and calculate statistics."""
@@ -490,16 +493,27 @@ class LLMFieldDetector:
 
         with llm_caller_context("field_detector_llm"):
             for attempt in range(2):
-                response = await call_chain(SLOT.MAPPER, payload)
+                try:
+                    response = await call_chain(SLOT.MAPPER, payload)
+                except Exception as exc:
+                    logger.warning("MAPPER unavailable (attempt %d, %s)", attempt + 1, type(exc).__name__)
+                    continue
                 try:
                     content = response["choices"][0]["message"]["content"]
                     if not isinstance(content, str):
                         raise ValueError("expected JSON text")
-                    data = json.loads(content)
+                    data = robust_json_parse(content)
                     validated = _MappingResponse.model_validate(data)
-                    mapped = {f.field_name: f for f in validated.fields}
-                    if len(mapped) != len(validated.fields) or not mapped.keys() <= set(headers[:30]):
-                        raise ValueError("field_name must be unique and from the supplied columns")
+                    allowed = set(headers[:30])
+                    mapped = {}
+                    for item in validated.fields:
+                        if item.field_name in allowed and item.field_name not in mapped:
+                            mapped[item.field_name] = item
+                    invalid = len(validated.fields) - len(mapped)
+                    if invalid:
+                        logger.warning("MAPPER dropped %d unknown or duplicate field_name entries", invalid)
+                        if invalid * 2 > len(validated.fields):
+                            raise ValueError("field_name must be unique and from the supplied columns")
                     return self._field_results(headers, basic_info, mapped)
                 except ValidationError as exc:
                     error = exc.errors(include_input=False, include_url=False)[0]
@@ -513,11 +527,53 @@ class LLMFieldDetector:
                     payload = {**payload, "messages": [
                         *payload["messages"], {"role": "user", "content": f"JSON 校验失败，请修正：{reason}"}
                     ]}
-        return self._field_results(headers, basic_info, {})
+        return self._detect_with_rules(headers, basic_info)
+
+    def _detect_with_rules(self, headers, basic_info) -> List[FieldDetectionResult]:
+        """Restore deterministic column inference without caching transport failures."""
+        patterns = {
+            "amount": ["金额", "销售", "收入", "成本", "价格", "amount", "sales", "revenue", "cost", "price"],
+            "quantity": ["数量", "件数", "个数", "qty", "quantity", "count", "num"],
+            "percentage": ["率", "比", "percent", "ratio", "rate", "%"],
+            "date": ["日期", "时间", "月", "年", "date", "time", "month", "year", "period"],
+            "category": ["类别", "分类", "类型", "category", "type", "class"],
+            "geography": ["地区", "区域", "城市", "省", "region", "city", "area"],
+            "product": ["产品", "商品", "物料", "product", "item", "sku"],
+            "customer": ["客户", "顾客", "customer", "client"],
+            "id": ["编号", "编码", "id", "code", "no"],
+            "name": ["名称", "姓名", "name"]
+        }
+
+        mapped = {}
+        for col in headers:
+            info = basic_info[col]
+            dtype = info["data_type"]
+            semantic = next((key for key, words in patterns.items()
+                             if any(word in col.lower() for word in words)), None)
+            if dtype == "date":
+                semantic = "date"
+            elif not semantic:
+                if dtype in ("integer", "float"):
+                    semantic = "amount"
+                elif dtype == "string":
+                    semantic = "category" if info["unique_count"] < 20 else "name"
+                else:
+                    continue
+            role = "dimension"
+            if semantic in ("amount", "quantity", "percentage"):
+                role = "measure"
+            elif semantic == "id":
+                role = "series"
+            elif semantic == "name":
+                role = "tooltip"
+            mapped[col] = _Mapping(field_name=col, semantic_type=semantic, chart_role=role,
+                                   confidence=0.6, description=f"规则识别：{semantic}")
+        return self._field_results(headers, basic_info, mapped, source="rules")
 
     @staticmethod
     def _field_results(
-        headers: List[str], basic_info: Dict[str, Dict[str, Any]], mapped: dict[str, _Mapping]
+        headers: List[str], basic_info: Dict[str, Dict[str, Any]], mapped: dict[str, _Mapping],
+        source: str = "llm",
     ) -> List[FieldDetectionResult]:
         results = []
         for col in headers:
@@ -525,11 +581,20 @@ class LLMFieldDetector:
             item = mapped.get(col)
             if item and (item.semantic_type in ("unknown", "unmapped") or item.chart_role == "unmapped"):
                 item = None
+            role = item.chart_role if item else "tooltip"
+            if item:
+                if info["data_type"] == "date" or item.semantic_type == "date":
+                    role = "time"
+                elif info["data_type"] in ("integer", "float") and item.semantic_type in (
+                    "amount", "quantity", "percentage"
+                ):
+                    role = "measure"
             results.append(FieldDetectionResult(
                 field_name=col,
                 data_type=info.get("data_type", "string"),
                 semantic_type=item.semantic_type if item else "unknown",
-                chart_role=item.chart_role if item else "unmapped",
+                chart_role=role,
+                source=source if item else "unmapped",
                 confidence=item.confidence if item else 0.0,
                 description=item.description if item else "未识别",
                 sample_values=info.get("sample_values", []),
