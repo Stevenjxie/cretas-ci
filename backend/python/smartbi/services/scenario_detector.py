@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional
 
 from common.utils.json_parser import robust_json_parse
 
+from common.llm_router import LocalModelBusy
+
 logger = logging.getLogger(__name__)
 
 
@@ -372,6 +374,8 @@ class LLMScenarioDetector:
                 logger.info(f"Scenario detected by LLM: {result.scenario_type} (conf={result.confidence:.2f})")
                 return result
 
+            except LocalModelBusy:
+                raise
             except Exception as e:
                 logger.error(f"LLM scenario detection failed: {e}")
 

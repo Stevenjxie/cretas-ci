@@ -5,6 +5,8 @@ import asyncio
 import json
 import logging
 
+from common.llm_router import LocalModelBusy
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -42,6 +44,9 @@ async def kb_answer(body: KbQuestion, request: Request):
         async with asyncio.timeout(service.TOTAL_TIMEOUT_S):
             result = await service.answer_question(body.question, service.food_kb_retrieve, chat)
         reason = result.reason
+    except LocalModelBusy:
+        reason = "local_busy"
+        raise
     except shadow_gate.ShadowSkipped as exc:
         reason = "shadow_skipped"
         raise HTTPException(status_code=409, detail="shadow skipped",

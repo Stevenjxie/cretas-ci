@@ -2763,6 +2763,19 @@ _local_inflight: Dict[Tuple[str, str], int] = {}
 
 
 def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
+    if _requires_27b(slot):
+        # Two 27B nodes, no 8B tail to reserve time for. Cold start 5.06s,
+        # warm p95 2.874s. Allow longer INSIGHTS completions while keeping
+        # the cascade below the 30s Java read timeout, even with overrides.
+        default = 8.0 if slot is SLOT.CHAT else 12.0
+        key = f"LLM_LOCAL_27B_{slot.name}_TIMEOUT_S"
+        try:
+            hop = float(os.getenv(key, default))
+        except ValueError:
+            hop = default
+        if not 0 < hop < float("inf"):
+            hop = default
+        return max(0.0, min(hop, 26.0 - chain_elapsed))
     if slot is SLOT.INSIGHTS:
         # Not interactive: callers allow 30-60s per hop. Same cap as the 8B hop, no late skip.
         return _LOCAL_ATTEMPT_TIMEOUT_S
@@ -3500,7 +3513,7 @@ async def _call_chain_attempts(
                         candidate_index + 1,
                     ),
                 )
-                if holds_local and not is_factory_chart_plan:
+                if holds_local and not is_factory_chart_plan and not _requires_27b(slot):
                     request_timeout = min(request_timeout, _LOCAL_ATTEMPT_TIMEOUT_S)
                 if attempt_27b is not None:
                     request_timeout = min(request_timeout, attempt_27b)
@@ -4421,7 +4434,10 @@ async def _call_chain_stream_attempts(
         restorer: Optional[StreamRestorer] = None
         try:
             logger.debug(f"[llm_router_stream] slot={slot.value} try {account}/{model}")
-            request_timeout = min(timeout, _LOCAL_ATTEMPT_TIMEOUT_S) if holds_local else timeout
+            request_timeout = timeout
+            if holds_local:
+                cap = attempt_27b if _requires_27b(slot) else _LOCAL_ATTEMPT_TIMEOUT_S
+                request_timeout = min(timeout, cap)
             # Bound headers and first content together. After content begins, retain
             # the existing per-read timeout and partial-result behavior.
             first_content_deadline = None
