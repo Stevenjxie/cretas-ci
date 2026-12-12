@@ -31,6 +31,9 @@ def is_real_internal_call(request: Request) -> bool:
 def rate_limit_key(request: Request) -> str:
     if is_real_internal_call(request):
         return INTERNAL_EXEMPT_KEY
+    # Uvicorn resolves the client address only for trusted proxy peers. The
+    # edge replaces XFF with the peer IP and direct loopback retains its own IP.
+    # Reading XFF (or X-Real-IP) here would bypass Uvicorn’s peer trust policy.
     return get_remote_address(request)
 
 

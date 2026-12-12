@@ -1,5 +1,6 @@
 package com.cretas.aims.service;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.PythonClassifierConfig;
 import com.cretas.aims.dto.ClassifierResult;
@@ -9,7 +10,7 @@ import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.*;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import com.cretas.aims.config.PythonAiClientConfig;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
@@ -42,6 +43,10 @@ public class ClassifierIntentMatcher {
 
     @Autowired
     private PythonClassifierConfig config;
+
+    @Autowired
+    @Qualifier("pythonAiInternalSecret")
+    private String pythonInternalSecret = "";
 
     private RestTemplate restTemplate;
     private final AtomicBoolean serviceAvailable = new AtomicBoolean(false);
@@ -115,10 +120,12 @@ public class ClassifierIntentMatcher {
 
     @PostConstruct
     public void init() {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(config.getConnectTimeout());
-        factory.setReadTimeout(config.getTimeout());
-        this.restTemplate = new RestTemplate(factory);
+        this.restTemplate = new RestTemplate(PythonAiClientConfig.noRedirectRequestFactory(
+                config.getConnectTimeout(), config.getTimeout()));
+        this.restTemplate.getInterceptors().add((request, body, execution) -> {
+            request.getHeaders().set("X-Internal-Secret", pythonInternalSecret);
+            return execution.execute(request, body);
+        });
 
         log.info("ClassifierIntentMatcher 初始化完成:");
         log.info("  - URL: {}", config.getUrl());

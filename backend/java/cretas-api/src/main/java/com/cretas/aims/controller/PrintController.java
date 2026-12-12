@@ -125,6 +125,10 @@ public class PrintController {
             "taxAmount"
     );
 
+    @Autowired
+    @Qualifier("pythonAiInternalSecret")
+    private String pythonInternalSecret = "";
+
     private final RestTemplate pythonRestTemplate;
     private final String pythonBaseUrl;
     private final PriceMaskResolver priceMaskResolver;
@@ -882,6 +886,7 @@ public class PrintController {
     ResponseEntity<byte[]> renderPdf(String url, HttpEntity<Map<String, Object>> request, String docType) {
         HttpHeaders headers = new HttpHeaders();
         headers.putAll(request.getHeaders());
+        headers.set("X-Internal-Secret", pythonInternalSecret);
         headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
         String correlationId = com.cretas.aims.audit.RequestAuditSupport.sanitizeCorrelationId(MDC.get("correlationId"));
         if (correlationId != null) {

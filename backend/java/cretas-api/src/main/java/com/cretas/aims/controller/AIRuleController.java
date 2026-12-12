@@ -15,8 +15,9 @@ import com.cretas.aims.service.StateMachineService.*;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.validation.annotation.Validated;
@@ -45,15 +46,34 @@ import com.cretas.aims.util.ErrorSanitizer;
 @Slf4j
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/ai-rules")
-@RequiredArgsConstructor
 @Validated
 @Tag(name = "AI Rules", description = "AI 辅助规则配置 API")
 public class AIRuleController {
+
+    @Autowired
+    @Qualifier("pythonAiInternalSecret")
+    private String pythonInternalSecret = "";
 
     private final RestTemplate restTemplate;
     private final DroolsRuleRepository droolsRuleRepository;
     private final RuleEngineService ruleEngineService;
     private final StateMachineService stateMachineService;
+
+    public AIRuleController(@Qualifier("pythonLegacyRestTemplate") RestTemplate restTemplate,
+                            DroolsRuleRepository droolsRuleRepository,
+                            RuleEngineService ruleEngineService,
+                            StateMachineService stateMachineService) {
+        this.restTemplate = restTemplate;
+        this.droolsRuleRepository = droolsRuleRepository;
+        this.ruleEngineService = ruleEngineService;
+        this.stateMachineService = stateMachineService;
+    }
+
+    private HttpHeaders pythonHeaders() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Internal-Secret", pythonInternalSecret);
+        return headers;
+    }
 
     @Value("${cretas.ai.service.url:http://localhost:8083}")
     private String aiServiceUrl;
@@ -78,7 +98,7 @@ public class AIRuleController {
 
             // 调用 Python AI 服务
             String url = aiServiceUrl + "/api/ai/rule/parse";
-            HttpHeaders headers = new HttpHeaders();
+            HttpHeaders headers = pythonHeaders();
             headers.set(HttpHeaders.ACCEPT_LANGUAGE, com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -215,7 +235,7 @@ public class AIRuleController {
 
             // 调用 Python AI 服务
             String url = aiServiceUrl + "/api/ai/state-machine/parse";
-            HttpHeaders headers = new HttpHeaders();
+            HttpHeaders headers = pythonHeaders();
             headers.set(HttpHeaders.ACCEPT_LANGUAGE, com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -372,7 +392,7 @@ public class AIRuleController {
 
         try {
             String url = aiServiceUrl + "/api/ai/rule/health";
-            ResponseEntity<Map> response = restTemplate.getForEntity(url, Map.class);
+            ResponseEntity<Map> response = restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(pythonHeaders()), Map.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 health.put("aiService", response.getBody());

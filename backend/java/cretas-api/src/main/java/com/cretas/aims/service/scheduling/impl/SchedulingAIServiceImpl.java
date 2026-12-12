@@ -1,5 +1,6 @@
 package com.cretas.aims.service.scheduling.impl;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import com.cretas.aims.dto.scheduling.*;
 import com.cretas.aims.entity.*;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
@@ -44,8 +45,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class SchedulingAIServiceImpl implements SchedulingAIService {
-    private static HttpEntity<Map<String, Object>> pythonRequest(Map<String, Object> body) {
+    private HttpEntity<Map<String, Object>> pythonRequest(Map<String, Object> body) {
         HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Internal-Secret", pythonInternalSecret);
         headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
         return new HttpEntity<>(body, headers);
     }
@@ -60,7 +62,13 @@ public class SchedulingAIServiceImpl implements SchedulingAIService {
     private final ProductionBatchRepository batchRepository;
     private final ProductionPlanRepository productionPlanRepository;
     private final DroolsRuleRepository droolsRuleRepository;
-    private final RestTemplate restTemplate;
+    @Autowired
+    @Qualifier("pythonAiInternalSecret")
+    private String pythonInternalSecret = "";
+
+    @Autowired
+    @Qualifier("pythonLegacyRestTemplate")
+    private RestTemplate restTemplate;
     private final FeatureEngineeringService featureEngineeringService;
     private final NotificationService notificationService;
     private final PushNotificationService pushNotificationService;

@@ -414,3 +414,22 @@ def test_protected_analysis_correct_internal_identity_works_when_general_auth_is
     assert echo.state.get("auth_method") == "internal"
     assert echo.state.get("factory_id") == "F001"
     assert status == 200
+
+
+@pytest.mark.parametrize("valid_jwt", [False, True])
+def test_printing_keeps_jwt_tenant_with_service_credential(monkeypatch, valid_jwt):
+    monkeypatch.setenv("INTERNAL_API_SECRET", "unit-only-internal-secret")
+    jwt_secret = "unit-only-jwt-secret".ljust(32, "-")
+    headers = {"x-internal-secret": "unit-only-internal-secret", "x-factory-id": "OTHER"}
+    if valid_jwt:
+        token = pyjwt.encode({"factoryId": "F001", "userId": 7, "role": "viewer",
+                              "exp": int(time.time()) + 60}, jwt_secret, algorithm="HS256")
+        headers["authorization"] = f"Bearer {token}"
+    status, downstream = _run(_mw(jwt_secret=jwt_secret), headers, path="/api/printing/preview-template")
+    if valid_jwt:
+        assert status == 200
+        assert downstream.state["auth_method"] == "jwt"
+        assert downstream.state["factory_id"] == "F001"
+    else:
+        assert status == 401
+        assert not downstream.reached

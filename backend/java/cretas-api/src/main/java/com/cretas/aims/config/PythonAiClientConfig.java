@@ -10,6 +10,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import org.springframework.web.client.RestTemplate;
 
 /**
@@ -54,6 +58,24 @@ public class PythonAiClientConfig {
         return buildRestTemplate(210);
     }
 
+    @Bean(name = "pythonLegacyRestTemplate")
+    public RestTemplate pythonLegacyRestTemplate() {
+        return new RestTemplate(noRedirectRequestFactory(10_000, 60_000));
+    }
+
+    public static SimpleClientHttpRequestFactory noRedirectRequestFactory(int connectTimeout, int readTimeout) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String method) throws IOException {
+                super.prepareConnection(connection, method);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
+        factory.setConnectTimeout(connectTimeout);
+        factory.setReadTimeout(readTimeout);
+        return factory;
+    }
+
     private RestTemplate buildRestTemplate(int responseTimeoutSeconds) {
         PoolingHttpClientConnectionManager pool = new PoolingHttpClientConnectionManager();
         pool.setMaxTotal(50);
@@ -66,6 +88,7 @@ public class PythonAiClientConfig {
                 .build();
 
         CloseableHttpClient httpClient = HttpClients.custom()
+                .disableRedirectHandling()
                 .setConnectionManager(pool)
                 .setDefaultRequestConfig(requestConfig)
                 .evictExpiredConnections()

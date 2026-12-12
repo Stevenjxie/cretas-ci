@@ -240,8 +240,11 @@ class JWTAuthMiddleware:
         # silently accept a public constant.
         internal_secret = headers.get("x-internal-secret", "")
         expected_secret = os.environ.get("INTERNAL_API_SECRET") or ""
+        # Printing uses the forwarded JWT to retain tenant and platform identity.
+        # The limiter can still use the service credential after JWT authentication.
         if (
-            expected_secret
+            not path.startswith("/api/printing/")
+            and expected_secret
             and internal_secret
             and hmac.compare_digest(
                 internal_secret.encode("utf-8"),

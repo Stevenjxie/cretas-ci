@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FieldCapabilityMapping;
 import com.cretas.aims.repository.FactoryRepository;
@@ -41,6 +42,10 @@ public class FieldVisibilityServiceImpl implements FieldVisibilityService {
     private String pythonServiceUrl;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    @Autowired
+    @Qualifier("pythonAiInternalSecret")
+    private String pythonInternalSecret = "";
+
     private final HttpClient httpClient = HttpClient.newBuilder().build();
 
     @Override
@@ -138,6 +143,7 @@ public class FieldVisibilityServiceImpl implements FieldVisibilityService {
         try {
             String url = pythonServiceUrl + "/api/public/client-requirement/" + companyId + "/not-applicable-fields";
             HttpRequest request = HttpRequest.newBuilder()
+                    .header("X-Internal-Secret", pythonInternalSecret)
                     .uri(URI.create(url))
                     .GET()
                     .header("Accept", "application/json")

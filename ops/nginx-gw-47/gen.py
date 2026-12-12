@@ -11,51 +11,123 @@ G = Path(__file__).parent
 ACME_ROOT = "/www/wwwroot/acme"
 CERT = "/etc/letsencrypt/live/cretas-gw/fullchain.pem"
 KEY = "/etc/letsencrypt/live/cretas-gw/privkey.pem"
-PYTHON_TARGET = re.compile(r"https?://(?:cretas_python|[^/\s;]+:8083)(?:/|$)")
-STRIP_HEADER = 'proxy_set_header X-Internal-Secret "";'
+PYTHON_HEADERS = {
+    "X-Internal-Secret": '""',
+    "X-Forwarded-For": "$remote_addr",
+    "X-Real-IP": "$remote_addr",
+}
 NGINX_TOKEN = re.compile(r'''#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{};]|(?:\\.|\$\{[^}]+\}|[^\s{};#'"\\])+''')
 
 
-def strip_python_header(conf):
-    def add_header(match):
-        if not PYTHON_TARGET.match(match["target"]):
-            return match[0]
-        return f'{match[0]}\n{match["indent"]}{STRIP_HEADER}'
+def nginx_blocks(conf):
+    """Yield each block's name and direct directives with source offsets."""
+    blocks = []
+    words = []
+    for match in NGINX_TOKEN.finditer(conf):
+        token = match[0]
+        if token.startswith("#"):
+            continue
+        if token == "{":
+            blocks.append((words, []))
+        elif token == "}":
+            yield blocks.pop()
+        elif token == ";":
+            if blocks and words:
+                blocks[-1][1].append((words, start, match.end()))
+        else:
+            if not words:
+                start = match.start()
+            words.append(token)
+            continue
+        words = []
 
-    return re.sub(r"^(?P<indent>[ \t]*)proxy_pass[ \t]+(?P<target>[^;\s]+);$", add_header, conf, flags=re.M)
+
+def unquote(value):
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("\"", "'"):
+        return value[1:-1]
+    return value
+
+
+def python_upstreams(configs):
+    return {
+        unquote(block[1]).lower()
+        for blocks in configs.values()
+        for block, directives in blocks
+        if block[:1] == ["upstream"]
+        and any(words[0] == "server" and unquote(words[1]).endswith(":8083")
+                for words, _, _ in directives)
+    }
+
+
+def python_proxy(words, upstreams):
+    if words[0] != "proxy_pass":
+        return False
+    target = unquote(words[1])
+    # Runtime authorities may select Python. Require the same headers when
+    # the destination cannot be established from the static configuration.
+    match = re.match(r"https?://([^/?#]+)", target, re.I)
+    if not match:
+        return "$" in target
+    authority = match[1].lower()
+    return authority.endswith(":8083") or authority in upstreams or "$" in authority
+
+
+def header_directives(directives, name):
+    return [
+        (words, start, end)
+        for words, start, end in directives
+        if words[0] == "proxy_set_header" and unquote(words[1]).lower() == name.lower()
+    ]
+
+
+def set_python_headers(conf, blocks, upstreams):
+    edits = []
+    for _, directives in blocks:
+        proxy = next((d for d in directives if python_proxy(d[0], upstreams)), None)
+        if proxy is None:
+            continue
+        _, start, end = proxy
+        indent = re.match(r"[ \t]*", conf[conf.rfind("\n", 0, start) + 1:start])[0]
+        missing = []
+        for name, value in PYTHON_HEADERS.items():
+            existing = header_directives(directives, name)
+            directive = f"proxy_set_header {name} {value};"
+            if existing:
+                for _, header_start, header_end in existing:
+                    edits.append((header_start, header_end, directive))
+            else:
+                missing.append(f"\n{indent}{directive}")
+        edits.append((end, end, "".join(missing)))
+
+    for start, end, replacement in sorted(edits, reverse=True):
+        conf = conf[:start] + replacement + conf[end:]
+    return conf
 
 
 def check_python_headers(files):
-    locations = stripped = 0
+    configs = {name: list(nginx_blocks(conf)) for name, conf in files.items()}
+    upstreams = python_upstreams(configs)
+    locations = 0
+    valid = dict.fromkeys(PYTHON_HEADERS, 0)
     errors = []
-    for name, conf in files.items():
-        blocks = []
-        words = []
-        for token in NGINX_TOKEN.findall(conf):
-            if token.startswith("#"):
+    for filename, blocks in configs.items():
+        for block, directives in blocks:
+            if not any(python_proxy(words, upstreams) for words, _, _ in directives):
                 continue
-            if token == "{":
-                blocks.append((words, []))
-            elif token == "}":
-                block, directives = blocks.pop()
-                if any(d[0] == "proxy_pass" and PYTHON_TARGET.match(d[1].strip("\"'")) for d in directives):
-                    locations += 1
-                    headers = [d[2:] for d in directives if d[:1] == ["proxy_set_header"]
-                               and d[1].strip("\"'").lower() == "x-internal-secret"]
-                    if block[:1] == ["location"] and len(headers) == 1 and headers[0] in (['""'], ["''"]):
-                        stripped += 1
-                    else:
-                        errors.append(f'{name}: {" ".join(block)} requires one empty X-Internal-Secret header')
-            elif token == ";":
-                if blocks and words:
-                    blocks[-1][1].append(words)
-            else:
-                words.append(token)
-                continue
-            words = []
+            locations += 1
+            for name, value in PYTHON_HEADERS.items():
+                headers = header_directives(directives, name)
+                expected = unquote(value)
+                if (block[:1] == ["location"] and len(headers) == 1
+                        and len(headers[0][0]) == 3
+                        and unquote(headers[0][0][2]) == expected):
+                    valid[name] += 1
+                else:
+                    errors.append(f'{filename}: {" ".join(block)} requires exactly one {name} = {value}')
 
-    result = f"Python proxy locations: {locations}, with strip: {stripped}"
-    if not locations or locations != stripped:
+    counts = ", ".join(f"with {name}: {count}" for name, count in valid.items())
+    result = f"Python proxy locations: {locations}, {counts}"
+    if not locations or errors:
         raise SystemExit("\n".join([result, *errors]))
     print(result)
 
@@ -195,7 +267,9 @@ files["snippets/smart-bi-routing.conf"] = local(read("smart-bi-routing.conf")).r
     "|FOOD_0000_001|TEST_0000_001)", "|FOOD_0000_001|LSMDEMO|TEST_0000_001)",
 )
 files["snippets/block-ambiguous-path.conf"] = read("block-ambiguous-path.conf")
-files = {name: strip_python_header(conf) for name, conf in files.items()}
+configs = {name: list(nginx_blocks(conf)) for name, conf in files.items()}
+upstreams = python_upstreams(configs)
+files = {name: set_python_headers(conf, configs[name], upstreams) for name, conf in files.items()}
 check_python_headers(files)
 (OUT / "snippets").mkdir(parents=True, exist_ok=True)
 for name, conf in files.items():

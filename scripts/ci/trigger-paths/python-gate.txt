@@ -4,6 +4,7 @@
 # ⛔ 不要为了让某个 PR 跳过闸而删模式; 加模式与原 paths 同一规矩 (闸读什么, 什么就进触发面)。
 
 backend/python/**
+ops/nginx-gw-47/** # The pytest gateway header contract reads the checked-in nginx configs.
 .github/workflows/python-gate.yml
 scripts/ci/run-with-test-postgres.sh
 scripts/ci/check_factory_evaluator_provenance.py
