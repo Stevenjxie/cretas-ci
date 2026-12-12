@@ -89,3 +89,5 @@ SupplyChainOrchestratorP4UnitConversionTest
 # LEGACY-583 运行工作台库存预警与补货建议的现有回归。
 # B355-S3A F3: run the stock-alert workdesk checks alongside the permission and DataScope contracts.
 StockAlertWorkdeskToolTest
+# B695: 财务分析回归纳入 PR 快检。
+FinanceAnalysisServiceImplTest
