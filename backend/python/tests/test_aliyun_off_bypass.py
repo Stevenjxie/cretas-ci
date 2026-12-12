@@ -184,21 +184,22 @@ async def test_vision_api_unavailable(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_kb_chat_local(monkeypatch):
+async def test_kb_chat_local(monkeypatch, canada_27b):
     from llm.kb_answer import service
 
+    monkeypatch.setattr(router, "_Q1_LOCAL_LADDER_PAIRS", [canada_27b])
     served = {}
     monkeypatch.setattr(router, "begin_served_capture", lambda: served)
 
     async def local(slot, payload, **kwargs):
         assert slot == router.SLOT.CHAT
         assert kwargs["chain"] is None
-        served["served_by"] = "/".join(router._LOCAL_PAIR)
+        served["served_by"] = "/".join(canada_27b)
         return {"choices": [{"finish_reason": "stop", "message": {"content": "answer"}}]}
 
     monkeypatch.setattr(router, "call_chain", local)
     reply = await service.cloud_chat("system", "question")
-    assert (reply.provider, reply.model) == router._LOCAL_PAIR
+    assert (reply.provider, reply.model) == canada_27b
 
 
 @pytest.mark.asyncio

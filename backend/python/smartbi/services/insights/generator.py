@@ -192,6 +192,9 @@ class InsightGenerator:
                 data, metrics, analysis_context, insight_types, max_insights, context_info,
                 upload_id, sheet_index, cache_scope=cache_scope,
             )
+            if result.get("reason") == "local_busy":
+                yield {"event": "error", "data": json.dumps(result, ensure_ascii=False)}
+                return
             yield self._done_event(result, {})
             return
         key = self._result_key(cache_scope, "business-insight", data, metrics, analysis_context,

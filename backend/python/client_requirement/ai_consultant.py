@@ -11,6 +11,8 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel
 
+from common.llm_router import LocalModelBusy
+
 logger = logging.getLogger(__name__)
 
 
@@ -281,6 +283,8 @@ class AIConsultant:
                 topics_covered=parsed.get("topicsCovered", []),
                 topics_remaining=parsed.get("topicsRemaining", module_info["topics"]),
             )
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.warning(f"LLM failed for start_module_chat: {e}, falling back")
             return self._fallback_first_question(module_id)
@@ -320,6 +324,8 @@ class AIConsultant:
                 topics_covered=parsed.get("topicsCovered", []),
                 topics_remaining=parsed.get("topicsRemaining", []),
             )
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.warning(f"LLM failed for chat: {e}, falling back")
             return self._fallback_next_question(module_id, len(conversation_history))
@@ -438,6 +444,8 @@ class AIConsultant:
                 alertThresholds=parsed.get("alertThresholds", []),
                 factoryMetadata=parsed.get("factoryMetadata", {}),
             )
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Assessment LLM failed: {e}")
             return self._fallback_assessment(basic_info, selected_modules)
