@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.ai.client.AliyunModelAccess;
+
 import com.cretas.aims.config.OssConfig;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
@@ -254,6 +256,9 @@ public class SopController {
             log.info("SOP分析完成: skuCode={}, complexityScore={}", skuCode, analysisResult.getComplexityScore());
 
             if (isReportedParseFailure(result)) {
+                if (AliyunModelAccess.VISION_DISABLED.equals(analysisResult.getErrorMessage())) {
+                    return ApiResponse.error(503, AliyunModelAccess.VISION_DISABLED);
+                }
                 return ApiResponse.success(analysisResult.getErrorMessage(), analysisResult);
             }
             String message = result.get("warning") instanceof String warning ? warning : "SOP分析完成";

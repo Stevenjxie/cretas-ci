@@ -226,10 +226,11 @@ public class LabelRecognitionController {
         try {
             LabelRecognitionRecord record = labelRecognitionService.manualRecognize(factoryId, configId);
 
+            boolean failed = record.getStatus() == LabelRecognitionRecord.RecognitionStatus.FAILED;
             Map<String, Object> response = new HashMap<>();
-            response.put("success", true);
+            response.put("success", !failed);
             response.put("data", buildRecordDTO(record));
-            response.put("message", "识别完成");
+            response.put("message", failed ? record.getErrorMessage() : "识别完成");
 
             return ResponseEntity.ok(response);
         } catch (IllegalArgumentException e) {
