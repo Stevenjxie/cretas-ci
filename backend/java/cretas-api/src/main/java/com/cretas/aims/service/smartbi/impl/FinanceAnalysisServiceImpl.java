@@ -521,32 +521,113 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         return new CostTotals(materialCost, laborCost, overheadCost, costData.size(), incompleteRows);
     }
 
+    /** Process-secret authority for the factory-wide production cost rollup (B694). Absent ⇒ fail closed. */
+    @Autowired(required = false)
+    private com.cretas.aims.service.processsecret.ProcessSecretAccessService processSecretAccess;
+
+    static final String COST_STRUCTURE_RESOURCE_REF = "smartbi:dashboard-cost-structure";
+
+    /** Gold cost-structure row / summary columns: material, labour, equipment, other, total. */
+    private static final String[] GOLD_COST_FIELDS = {
+            "totalMaterialCost", "totalLaborCost", "totalEquipmentCost", "totalOtherCost", "totalCost"};
+
+    /**
+     * B694: the dashboard cost block reads the Gold production-batch rollup (completed, non-trial, non-deleted
+     * batches), not the uploaded finance COST records. There is no fallback to the old table: a failed read is
+     * "unavailable" with its own reason.
+     *
+     * <p>Null criterion: a day whose rollup carries a positive cost amount but leaves any of the five cost columns
+     * null is incomplete ⇒ the whole block is unavailable (a hidden item could be missing from the totals). A day
+     * with no positive amount at all (batches finished without cost, e.g. material 0 and the rest null) adds
+     * nothing to any total either way and is not counted. Python's summary sums only non-null slices.
+     */
     @Override
     public com.cretas.aims.dto.smartbi.CostStructureSummary getCostStructureSummary(
             String factoryId, LocalDate startDate, LocalDate endDate) {
-        CostTotals totals = sumCostStructure(factoryId, startDate, endDate);
-        String reason = null;
-        if (totals.rows() == 0) {
-            reason = com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.noCostData");
-        } else if (totals.incompleteRows() > 0) {
-            reason = com.cretas.aims.service.finance.FinanceReportText.say(
-                    "costStructure.unavailable.incomplete", totals.incompleteRows());
-        } else if (totals.total().compareTo(BigDecimal.ZERO) <= 0) {
-            reason = com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.noCostAmount");
-        }
         var summary = com.cretas.aims.dto.smartbi.CostStructureSummary.builder()
                 .startDate(startDate).endDate(endDate)
                 .basis(com.cretas.aims.service.finance.FinanceReportText.say("costStructure.basis"));
+        if (!protectedProductCostsVisible(factoryId)) {
+            return summary.available(false).unavailableReason(
+                    com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.processSecret")).build();
+        }
+        Map<String, Object> data;
+        try {
+            data = goldFinanceClient.fetchFactoryCostStructure(factoryId, startDate, endDate);
+        } catch (Exception e) {
+            log.warn("Gold cost-structure read failed: factoryId={} error={}", factoryId, e.getClass().getSimpleName());
+            data = null;
+        }
+        // A scoped / unverified rollup is not the factory-wide figure this block promises.
+        if (data == null || data.get("costScope") != null || !(data.get("summary") instanceof Map<?, ?> totals)) {
+            return summary.available(false).unavailableReason(
+                    com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.readFailed")).build();
+        }
+        List<?> rows = data.get("rows") instanceof List<?> list ? list : List.of();
+        int incompleteDays = 0;
+        for (Object row : rows) {
+            if (row instanceof Map<?, ?> day && partiallyCosted(day)) incompleteDays++;
+        }
+        BigDecimal material = amount(totals.get("totalMaterialCost"));
+        BigDecimal labor = amount(totals.get("totalLaborCost"));
+        BigDecimal equipment = amount(totals.get("totalEquipmentCost"));
+        BigDecimal other = amount(totals.get("totalOtherCost"));
+        BigDecimal total = amount(totals.get("totalCost"));
+        String reason = null;
+        if (rows.isEmpty()) {
+            reason = com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.noCostData");
+        } else if (incompleteDays > 0) {
+            reason = com.cretas.aims.service.finance.FinanceReportText.say(
+                    "costStructure.unavailable.incomplete", incompleteDays);
+        } else if (material == null || labor == null || equipment == null || other == null || total == null) {
+            reason = com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.noCostData");
+        } else if (total.compareTo(BigDecimal.ZERO) <= 0) {
+            reason = com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.noCostAmount");
+        }
         if (reason != null) {
             return summary.available(false).unavailableReason(reason).build();
         }
         // Material goes out as one total only: no per-material line, unit price or purchase price.
         return summary.available(true)
-                .materialCost(totals.material().setScale(DISPLAY_SCALE, ROUNDING_MODE))
-                .laborCost(totals.labor().setScale(DISPLAY_SCALE, ROUNDING_MODE))
-                .overheadCost(totals.overhead().setScale(DISPLAY_SCALE, ROUNDING_MODE))
-                .totalCost(totals.total().setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .materialCost(material.setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .laborCost(labor.setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .overheadCost(equipment.add(other).setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .totalCost(total.setScale(DISPLAY_SCALE, ROUNDING_MODE))
                 .build();
+    }
+
+    /** A positive cost amount next to a null cost column: the day's totals may be missing an item. */
+    private static boolean partiallyCosted(Map<?, ?> day) {
+        boolean positive = false;
+        boolean missing = false;
+        for (String field : GOLD_COST_FIELDS) {
+            BigDecimal value = amount(day.get(field));
+            if (value == null) missing = true;
+            else if (value.signum() > 0) positive = true;
+        }
+        return positive && missing;
+    }
+
+    private static BigDecimal amount(Object value) {
+        if (value instanceof BigDecimal decimal) return decimal;
+        if (value instanceof Number number) return new BigDecimal(number.toString());
+        return null;
+    }
+
+    /**
+     * The rollup is factory-wide, so it may be shown only when the reader may see the full cost of every
+     * process-secret product of the factory (same "unscoped" rule as SmartBICostProductAccessController). A reader
+     * limited to some products gets "unavailable", never a total that a per-product view could subtract from.
+     */
+    private boolean protectedProductCostsVisible(String factoryId) {
+        if (processSecretAccess == null) return false;
+        Set<String> protectedIds = processSecretAccess.protectedProductTypeIds(factoryId);
+        if (protectedIds.isEmpty()) return true;
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest().orElse(null);
+        if (actor == null) return false;
+        List<String> permitted = processSecretAccess.filterPermitted(actor, factoryId, new ArrayList<>(protectedIds),
+                com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL, false, COST_STRUCTURE_RESOURCE_REF);
+        return new HashSet<>(permitted).containsAll(protectedIds);
     }
 
     @Override

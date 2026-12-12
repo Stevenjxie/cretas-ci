@@ -53,6 +53,8 @@ public class GoldFinanceClient {
     private final PythonSmartBIConfig config;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final OkHttpClient http;
+    /** Same client (locale forwarding, connect timeout) with the cost-structure read/call bound. */
+    private final OkHttpClient costHttp;
     private final PythonSmartBIClient pythonSmartBIClient;
 
     /**
@@ -77,6 +79,11 @@ public class GoldFinanceClient {
                 .addInterceptor(RequestLocaleContext::forwardToPython)
                 .connectTimeout(config.getConnectTimeout(), TimeUnit.MILLISECONDS)
                 .readTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)
+                .build();
+        long costTimeout = Math.min(config.getTimeout(), COST_STRUCTURE_TIMEOUT_MS);
+        this.costHttp = this.http.newBuilder()
+                .readTimeout(costTimeout, TimeUnit.MILLISECONDS)
+                .callTimeout(costTimeout, TimeUnit.MILLISECONDS)
                 .build();
     }
 
@@ -196,6 +203,63 @@ public class GoldFinanceClient {
                     factoryId, startDate, endDate,
                     parsed.get("total_revenue"), parsed.get("bill_count"), elapsed);
             return parsed;
+        }
+    }
+
+    /** Upper bound for the cost-structure read: it runs after the finance overview on the same dashboard task. */
+    static final long COST_STRUCTURE_TIMEOUT_MS = 8_000L;
+
+    /**
+     * B694: the customer dashboard's cost-structure block, from the Gold production-batch rollup
+     * ({@code GET /api/smartbi/factory/cost-structure}, all-product rows of agg_factory_batch_daily).
+     *
+     * <p>This is a <b>service read</b>: internal secret + {@code X-Factory-Id} only, no user role, user id or bearer,
+     * so Python's {@code service_principal} returns the unstripped factory-wide rollup. Java has already decided
+     * process-secret access before calling and {@code SmartBIDashboardController#projectCostStructure} is the one
+     * display gate (same convention as the Gold dashboard {@code service_reads}). Without the internal secret the
+     * read is refused here rather than sent as an anonymous call.
+     *
+     * @return the {@code data} object: {@code rows} (per-day cost columns) and {@code summary}
+     * @throws IOException transport failure, non-2xx, {@code success:false}, a missing data object or a time-out
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> fetchFactoryCostStructure(
+            String factoryId,
+            LocalDate startDate,
+            LocalDate endDate
+    ) throws IOException {
+        if (factoryId == null || factoryId.isEmpty()) {
+            throw new IllegalArgumentException("factoryId required");
+        }
+        if (startDate == null || endDate == null) {
+            throw new IllegalArgumentException("startDate and endDate required");
+        }
+        if (startDate.isAfter(endDate)) {
+            throw new IllegalArgumentException("startDate > endDate");
+        }
+        if (internalSecret.isEmpty()) {
+            throw new IOException("Gold cost-structure needs the internal service secret");
+        }
+        HttpUrl url = HttpUrl.parse(config.getUrl() + "/api/smartbi/factory/cost-structure")
+                .newBuilder()
+                .addQueryParameter("startDate", startDate.toString())
+                .addQueryParameter("endDate", endDate.toString())
+                .build();
+        Request req = new Request.Builder().url(url).get()
+                .header("X-Internal-Secret", internalSecret)
+                .header("X-Factory-Id", factoryId)
+                .build();
+        try (Response resp = costHttp.newCall(req).execute()) {
+            if (!resp.isSuccessful()) {
+                throw new IOException("Gold cost-structure HTTP " + resp.code());
+            }
+            String body = resp.body() != null ? resp.body().string() : "";
+            Map<String, Object> parsed = objectMapper.readValue(body, Map.class);
+            if (parsed == null || !Boolean.TRUE.equals(parsed.get("success"))
+                    || !(parsed.get("data") instanceof Map<?, ?> data)) {
+                throw new IOException("Gold cost-structure returned no successful payload");
+            }
+            return (Map<String, Object>) data;
         }
     }
 
