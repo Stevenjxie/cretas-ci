@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 """V7 synthetic data generation for 37 new labels."""
 import json, os, time, random, re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+require_aliyun_script()
+
 from openai import OpenAI
 
 client = OpenAI(
@@ -71,6 +80,7 @@ for i, code in enumerate(new_labels):
     )
 
     try:
+        require_aliyun_script()
         resp = client.chat.completions.create(
             model='qwen3.7-max-2026-06-08',  # free quota ⚠️ (qwen3-max-2026-01-23 was PAID — billing incident 2026-06-11)
             messages=[dict(role='user', content=prompt)],

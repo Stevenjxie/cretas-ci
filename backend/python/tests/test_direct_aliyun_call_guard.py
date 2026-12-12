@@ -24,6 +24,7 @@ RETIRED = ["qwen3-vl-plus-2025-12-19", "qwen3.8-flash", "QWEN3.8-Flash", "qwen3.
 
 @pytest.fixture(autouse=True)
 def _accounts(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", A)
     monkeypatch.setenv("LLM_API_KEY", A)
     monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", B)

@@ -23,6 +23,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 import numpy as np
 
 from bailian import OUT

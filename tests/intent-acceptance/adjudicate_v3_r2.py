@@ -360,6 +360,7 @@ def _primary_intent(r, j, by_code):
 
 def cmd_deepen(a):
     import llm_client
+    llm_client.creds.require_aliyun_script()
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
     catalog = A.load_catalog()

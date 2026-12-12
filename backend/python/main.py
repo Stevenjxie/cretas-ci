@@ -1441,6 +1441,17 @@ async def http_exception_handler(request, exc):
     )
 
 
+from common.llm_router import AliyunDisabledError
+
+
+@app.exception_handler(AliyunDisabledError)
+async def aliyun_disabled_handler(request, exc):
+    return JSONResponse(
+        status_code=503,
+        content=error_response(str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
+    )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request, exc):
     """Global exception handler — unified format for unhandled errors."""

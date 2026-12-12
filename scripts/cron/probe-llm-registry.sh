@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    echo "Aliyun is switched off (LLM_ALIYUN_ENABLED != 1)" >&2
+    exit 2
+fi
+
 # probe-llm-registry.sh — 每日全量探针, 把 llm_router._SAFE_MODELS 与现实对账。
 #
 # WHY: llm_router 的三层拆分(事实表 _SAFE_MODELS / 资格层 _SLOT_POOLS / 排序

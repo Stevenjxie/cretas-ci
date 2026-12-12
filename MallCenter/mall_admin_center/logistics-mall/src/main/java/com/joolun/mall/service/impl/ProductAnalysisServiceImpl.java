@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class ProductAnalysisServiceImpl implements ProductAnalysisService {
+    private final AliyunModelAccess aliyunModels;
 
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
@@ -145,6 +146,7 @@ public class ProductAnalysisServiceImpl implements ProductAnalysisService {
      * 调用AI生成产品分析
      */
     private ProductAnalysisDTO generateAnalysisFromAI(GoodsSpu product) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         // 检查API Key配置
         if (llmApiKey == null || llmApiKey.isEmpty()) {
             log.error("LLM API Key未配置");

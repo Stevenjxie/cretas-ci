@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    echo "Aliyun is switched off (LLM_ALIYUN_ENABLED != 1)" >&2
+    exit 2
+fi
+
 # ─────────────────────────────────────────────────────────────────────────────
 # LLM router billing-safety CANARY  (spec 2026-07-01-smart-llm-router-spec.md)
 #

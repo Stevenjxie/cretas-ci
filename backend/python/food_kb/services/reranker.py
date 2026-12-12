@@ -96,6 +96,8 @@ class DashScopeReranker:
             Reranked list of document dicts with added 'rerank_score' field.
             Falls back to original order if reranker fails.
         """
+        from common.llm_router import require_aliyun
+        require_aliyun()
         if not self.is_enabled or not documents:
             return documents[:top_n]
 

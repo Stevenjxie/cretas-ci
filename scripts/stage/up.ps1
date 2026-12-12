@@ -215,9 +215,14 @@ try {
     }
     foreach ($key in $retrievalEnvironment.Keys) { $pythonEnvironment[$key] = $retrievalEnvironment[$key] }
     $ask = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ask-models.json') | ConvertFrom-Json
+    # The worker environment is scrubbed by Start-StageProcess. Pass the
+    # switch explicitly and never load A/B/C credentials in local mode.
+    $aliyun = $env:LLM_ALIYUN_ENABLED -ceq '1'
+    $pythonEnvironment.LLM_ALIYUN_ENABLED = if ($aliyun) { '1' } else { '0' }
+    $requiredSettings = if ($aliyun) { $ask.environment } else { 'LLM_LOCAL_CANADA_API_KEY' }
     $localSettings = @{}
     $missing = @(
-        foreach ($name in $ask.environment) {
+        foreach ($name in $requiredSettings) {
             $value = Get-StageSetting $name
             if ([string]::IsNullOrWhiteSpace($value)) { $name } else { $localSettings[$name] = $value.Trim() }
         }
@@ -228,7 +233,16 @@ try {
         $decisionUrl.Scheme -eq 'https' -and
         ($decisionUrl.Host -eq 'dashscope.aliyuncs.com' -or $decisionUrl.Host -match '^ws-[a-z0-9]+\.cn-beijing\.maas\.aliyuncs\.com$') -and
         $decisionUrl.IsDefaultPort -and !$decisionUrl.UserInfo -and !$decisionUrl.Query -and !$decisionUrl.Fragment
-    if (!$missing.Count -and $approved -and $safeEndpoint) {
+    if (!$aliyun) {
+        foreach ($name in $localSettings.Keys) { $pythonEnvironment[$name] = $localSettings[$name] }
+        $localModel = Get-StageSetting LLM_LOCAL_27B_MODEL
+        if ($localModel) { $pythonEnvironment.LLM_LOCAL_27B_MODEL = $localModel }
+        $localUrl = Get-StageSetting LLM_LOCAL_CANADA_BASE_URL
+        if ($localUrl) {
+            if ($localUrl -notmatch '^http://127\.0\.0\.1:\d{2,5}/v1/?$') { throw 'Stage local model needs a loopback tunnel' }
+            $pythonEnvironment.LLM_LOCAL_CANADA_BASE_URL = $localUrl
+        }
+    } elseif (!$missing.Count -and $approved -and $safeEndpoint) {
         foreach ($name in $ask.environment) { $pythonEnvironment[$name] = $localSettings[$name] }
     }
     # Production decides intent with Luna first (OpenAI Decisions API via LLM_EGRESS_PROXY), then the A/C chain.
@@ -247,11 +261,13 @@ try {
         $manifest.choiceConfigured = $true
     }
     foreach ($option in $ask.decisionOptions.PSObject.Properties) { $pythonEnvironment[$option.Name] = [string]$option.Value }
-    $manifest.llmConfigured = $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY')
+    $manifest.llmConfigured = if ($aliyun) { $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY') }
+        else { $pythonEnvironment.ContainsKey('LLM_LOCAL_CANADA_API_KEY') }
     # The approved model set is derived from the router when run-python.py starts; there is no static list to record here.
     $manifest.askModels = @()
     $manifest.askMissingEnvironment = $missing
     $manifest.askConfigurationIssue = if ($missing.Count) { 'missing_local_environment' }
+        elseif (!$aliyun) { $null }
         elseif (!$approved) { 'model_quota_approval_missing' }
         elseif (!$safeEndpoint) { 'invalid_c_decision_endpoint' }
     $pythonSource = Join-Path $StageRoot 'backend/python'

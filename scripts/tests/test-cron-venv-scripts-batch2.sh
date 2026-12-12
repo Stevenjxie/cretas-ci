@@ -53,7 +53,7 @@ RC=0; ALERTS="$TMP/alerts.log"
 run_script() {  # $1 script, $2 env-prefix
     local s=$1 p=$2
     rm -f "$ALERTS" "$STUB/calls.log" "$TMP/log" "$TMP/ledger"
-    env -i PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" \
+    env -i LLM_ALIYUN_ENABLED=1 PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" \
         "${p}_PYDIR=$TMP/pydir" "${p}_ALERTS=$ALERTS" "${p}_LOG=$TMP/log" "${p}_LEDGER=$TMP/ledger" \
         "${p}_ENV_PROD=$TMP/env.prod" "${p}_ENV_EXTRA=$TMP/env.extra" "${p}_ENABLED=${ENABLED_OVERRIDE:-1}" \
         "$BASH_ABS" "$ROOT_DIR/scripts/cron/$s" > "$TMP/out" 2>&1; RC=$?

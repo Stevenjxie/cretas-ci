@@ -32,7 +32,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from common.llm_metrics import llm_caller_context
-from common.llm_router import SLOT, call_chain
+from common.llm_router import AliyunDisabledError, SLOT, call_chain
 from label_qc.services.analyzer import LabelQcAnalyzer, MAX_IMAGE_BYTES
 from label_qc.services.screening import (
     ScreeningParams,
@@ -272,6 +272,8 @@ class HybridLabelQcAnalyzer:
                     )
             parsed = _parse_verdict(_extract_content(response))
             return tray, parsed, str(response.get("model", "unknown"))
+        except AliyunDisabledError:
+            raise
         except Exception as exc:
             # Never downgrade a suspect to OK because review failed -- keep the
             # screening verdict and say so in the evidence.

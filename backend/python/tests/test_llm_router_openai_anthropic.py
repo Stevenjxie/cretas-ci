@@ -18,7 +18,7 @@ from common import llm_client, llm_router
 from common.llm_redactor import RedactionMeta
 from common.llm_router import SLOT
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 REAL, TOKEN = "张三", "[人员A]"
 

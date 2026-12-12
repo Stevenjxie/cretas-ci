@@ -518,6 +518,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = _build_parser().parse_args()
+    if not args.dry_run:
+        from aliyun_switch import require_aliyun_script
+        require_aliyun_script()
     factory_ids = [f.strip() for f in args.factories.split(",") if f.strip()]
     window_keys = [w.strip() for w in args.windows.split(",") if w.strip()]
     asyncio.run(

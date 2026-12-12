@@ -8,6 +8,8 @@ from dataclasses import replace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
+
 from ai import registry
 from ai.config import AIConfig
 from ai.dto import CandidateIntentDto, MatchMethod

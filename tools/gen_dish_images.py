@@ -17,6 +17,15 @@ import re
 import sys
 import time
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "platform", "foodcourt", "assets", "dish")
@@ -67,11 +76,13 @@ def post(url, payload, k, extra=None):
     h = {"Authorization": "Bearer " + k, "Content-Type": "application/json"}
     h.update(extra or {})
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=h)
+    require_aliyun_script()
     return json.loads(urllib.request.urlopen(req, timeout=60).read())
 
 
 def get(url, k):
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + k})
+    require_aliyun_script()
     return json.loads(urllib.request.urlopen(req, timeout=60).read())
 
 
@@ -108,6 +119,7 @@ def main():
             if st == "SUCCEEDED":
                 u = r["output"]["results"][0]["url"]
                 path = os.path.join(OUT, "%s-ai-%d.jpg" % (sid, i))
+                require_aliyun_script()
                 urllib.request.urlretrieve(u, path)
                 print("  OK  %-14s %-12s -> %s" % (sid, name, os.path.basename(path)))
             elif st in ("FAILED", "UNKNOWN"):

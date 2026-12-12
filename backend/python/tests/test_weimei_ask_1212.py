@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
+
 from ai import api as ai_api
 from ai.config import AIConfig
 from ai.dto import CandidateIntentDto, IntentMatchRequest, MatchMethod

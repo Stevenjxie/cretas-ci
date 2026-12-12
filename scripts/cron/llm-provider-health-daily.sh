@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    echo "Aliyun is switched off (LLM_ALIYUN_ENABLED != 1)" >&2
+    exit 2
+fi
+
 # LLM provider 每日体检 —— A5。两件事，一次跑完：
 #
 #   ① `deepseek_spend_alert`      —— 昨天花了多少（阈值按**金额** $1/天，⛔ 不按次数）
