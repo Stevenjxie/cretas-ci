@@ -129,6 +129,7 @@ def test_secret_comes_from_internal_api_secret_like_java(monkeypatch: pytest.Mon
 
     import efficiency_recognition.api.whisper_routes as routes
 
+    original = routes.INTERNAL_SECRET
     monkeypatch.setenv("INTERNAL_API_SECRET", "java-side-secret")
     monkeypatch.delenv("CRETAS_INTERNAL_SECRET", raising=False)
     try:
@@ -137,3 +138,4 @@ def test_secret_comes_from_internal_api_secret_like_java(monkeypatch: pytest.Mon
     finally:
         monkeypatch.delenv("INTERNAL_API_SECRET", raising=False)
         importlib.reload(routes)
+        monkeypatch.setattr(routes, "INTERNAL_SECRET", original)

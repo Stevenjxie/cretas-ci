@@ -2,7 +2,8 @@
 real INTERNAL_API_SECRET, not just the presence of an X-Internal-Secret header.
 
 The public gateway forwards X-Internal-Secret unchanged, so a header-presence
-check let any outside client skip the 60/minute per-IP limit.
+check handed any outside client the exempt key. (The limiter itself is not
+mounted yet; see common/rate_limit_key.py. These tests pin the key function.)
 """
 from __future__ import annotations
 
@@ -40,7 +41,9 @@ def test_real_secret_is_exempt() -> None:
     assert rate_limit_key(_request({"X-Internal-Secret": REAL_SECRET})) == INTERNAL_EXEMPT_KEY
 
 
-@pytest.mark.parametrize("forged", ["anything", "x", REAL_SECRET + "x", REAL_SECRET[:-1], " "])
+@pytest.mark.parametrize(
+    "forged", ["anything", "x", REAL_SECRET + "x", REAL_SECRET[:-1], " ", "é" + REAL_SECRET[1:]]
+)
 def test_forged_header_is_limited_per_ip(forged: str) -> None:
     assert rate_limit_key(_request({"X-Internal-Secret": forged})) == "203.0.113.7"
 
