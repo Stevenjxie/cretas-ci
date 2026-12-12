@@ -132,10 +132,12 @@ class ChartConfig:
     recommended: bool = True         # Whether this chart is recommended
     priority: int = 1                # Display priority (1 = highest)
     confidence: float = 0.8          # LLM confidence
+    source: str = "rules"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "chartType": self.chart_type,
+            "source": self.source,
             "title": self.title,
             "config": self.config,
             "description": self.description,
@@ -588,6 +590,7 @@ class UnifiedAnalyzer:
         for c in analysis.charts:
             charts.append(ChartConfig(
                 chart_type=c.get("chartType", c.get("chart_type", "bar")),
+                source=c.get("source", "unknown"),
                 title=c.get("title", ""),
                 config=c.get("config", {}),
                 description=c.get("description", ""),
@@ -1318,6 +1321,7 @@ class UnifiedAnalyzer:
                 time_columns=[f.name for f in fields if f.chart_role == "time"],
                 category_columns=[f.name for f in fields if f.semantic_type == "category"]
             )
+            data_summary.observe(df)
 
             # Get LLM recommendations
             if question:
@@ -1339,6 +1343,14 @@ class UnifiedAnalyzer:
 
             for rec in recommendations[:options.max_charts]:
                 try:
+                    if rec.chart_type == "table":
+                        charts.append(ChartConfig(
+                            chart_type="table", title=rec.title, config={"columns": list(df.columns)},
+                            description=rec.reason, reason=rec.reason, source=rec.source,
+                            priority=priority, confidence=rec.confidence,
+                        ))
+                        priority += 1
+                        continue
                     # Use chart builder to create actual config
                     build_result = self.chart_builder.build(
                         chart_type=rec.chart_type,
@@ -1351,6 +1363,7 @@ class UnifiedAnalyzer:
                     if build_result.get("success"):
                         charts.append(ChartConfig(
                             chart_type=rec.chart_type,
+                            source=rec.source,
                             title=rec.title,
                             config=build_result.get("config", {}),
                             description=self._get_chart_description(rec.chart_type),

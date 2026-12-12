@@ -504,8 +504,9 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
             dimensions=clean_categorical_cols + date_cols,
             measures=numeric_cols,
             time_columns=date_cols,
-            category_columns=clean_categorical_cols
+            category_columns=[col for col in clean_categorical_cols if col not in date_cols]
         )
+        data_summary.observe(df)
 
         # Detect scenario from sheet name
         scenario = request.scenario
@@ -546,6 +547,7 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
                 "recommendations": [
                     {
                         "chartType": r.chart_type,
+                        "source": r.source,
                         "title": r.title,
                         "reason": r.reason,
                         "xField": r.x_axis,
@@ -559,7 +561,7 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
                     for r in recommendations
                 ],
                 "diversityScore": len(set(r.chart_type for r in recommendations)) / max(len(recommendations), 1),
-                "method": "llm" if recommender.settings.llm_api_key else "fallback",
+                "method": "llm" if recommendations and all(r.source == "llm" for r in recommendations) else "fallback",
                 "dataInfo": {
                     "rowCount": len(df),
                     "numericColumns": numeric_cols,
