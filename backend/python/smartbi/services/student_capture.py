@@ -23,14 +23,41 @@ _DIRECTORY = FACTORY_DIRECTORY_SQL + """
 """
 _PROCESS = tuple(m.casefold() for m in (*consent.QA_INPUT_PROCESS_MARKERS, "成本明细", "单位成本"))
 # Capture-only privacy checks. A partial pseudonym (e.g. a name left before
-# 的客户A) is unsafe. Prefer losing ordinary possessives to retaining names.
+# 的客户A) is unsafe. Keep short unknown possessors at token boundaries,
+# embedded surnames and nicknames, without rejecting every modifier ending in 的.
 _RESIDUAL_NAME = re.compile(
     rf"{_ORG_SUFFIX}|厂|店|合作社|客户|供应商|供货商|供货方|{_PERSON_ROLE}"
     rf"|经理|老板|师傅|先生|女士|[\u3400-\u9fff]总"
     rf"|(?<![\u3400-\u9fff])[{_SURNAMES}][\u3400-\u9fff]{{1,2}}"
-    r"|[\u3400-\u9fffA-Za-z]的"
+    rf"|(?:[{_SURNAMES}]|欧阳)[\u3400-\u9fff]{{1,2}}的"
+    rf"|[小老][{_SURNAMES}]的"
 )
+_SHORT_POSSESSOR = re.compile(
+    r"(?:^|[^\u3400-\u9fff]|联系|核对|跟进|来自|关于|通知|给|查看|查询|确认)"
+    r"([\u3400-\u9fff]{2,3})(?=的)"
+)
+_COMMON_MODIFIERS = re.compile(
+    r"[本上当下这][周月年季期]|[本上下]季度|[今昨明前]天|目前|当前|近期|对应|相关|"
+    r"[偏较最更][高低多少快慢]|[已未待](?:完成|入库|发货|到货|付款|审核|处理)|"
+    r"设备|库存|订单|物料|产品|批次|报表|数据|产量|销量|销售额|合格率"
+)
+_ABBREVIATIONS = frozenset("KPI SKU OEE BOM CCP HACCP ERP MES WMS SOP QA QC FIFO".split())
+_LATIN_NAME = re.compile(r"(?<![A-Za-z])[A-Z][A-Za-z]*(?:\s+[A-Z][A-Za-z]*)+(?![A-Za-z])")
 _PLACEHOLDER = re.compile(r"(?:客户|供应商)[A-Z](?=$|[,。;!?])|金额<数值>")
+
+
+def _has_residual_name(text):
+    # Preserve word boundaries until after checking Latin names.
+    normalized = unicodedata.normalize("NFKC", text)
+    for match in _LATIN_NAME.finditer(normalized):
+        if any(word not in _ABBREVIATIONS for word in match.group().split()):
+            return True
+    compact = _PLACEHOLDER.sub("", _compact(normalized))
+    if _RESIDUAL_NAME.search(compact):
+        return True
+    if any(not _COMMON_MODIFIERS.fullmatch(m[1]) for m in _SHORT_POSSESSOR.finditer(compact)):
+        return True
+    return any(word not in _ABBREVIATIONS for word in re.findall(r"(?<![A-Za-z])[A-Za-z]+(?=\s*的)", normalized))
 
 
 def _compact(text):
@@ -38,11 +65,15 @@ def _compact(text):
 
 
 async def report_outcomes():
-    """Cumulative per-worker heartbeat, including idle workers. Only fixed keys."""
+    """Cumulative per-worker heartbeat. Suppress disabled-only intervals."""
     logger = logging.getLogger(__name__)
+    previous = Counter()
     while True:
         await asyncio.sleep(1800)
-        logger.info("[student-capture] pid=%d totals=%s", os.getpid(), dict(COUNTS))
+        totals = COUNTS.copy()
+        if _enabled() or any(n > previous[key] for key, n in totals.items() if key != "disabled"):
+            logger.info("[student-capture] pid=%d totals=%s", os.getpid(), dict(totals))
+        previous = totals
 
 
 _ACCOUNT = """
@@ -150,7 +181,7 @@ async def _sanitize(factory, user, role, query, answer):
         return re.sub(r'((?:客户|供应商|供货商|供货方)(?:名称|名)?)(?=\s*[:：「“"『])', r' \1', text).strip()
 
     pair = desensitize_for_training(separate_labels(query), separate_labels(answer))
-    if any(_RESIDUAL_NAME.search(_PLACEHOLDER.sub("", _compact(t))) for t in pair):
+    if any(_has_residual_name(t) for t in pair):
         raise _Skip("residual_name")
     if (not all(t.strip() for t in pair) or sum(len(t.encode()) for t in pair) > 8192
             or any(re.search(r"[\d@]|https?://", t) or consent.mask_numbers(t) != t for t in pair)
