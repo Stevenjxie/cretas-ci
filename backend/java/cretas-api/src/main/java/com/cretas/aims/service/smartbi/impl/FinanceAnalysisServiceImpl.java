@@ -493,26 +493,71 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
 
     // ==================== 成本结构分析 ====================
 
-    @Override
-    public ChartConfig getCostStructureChart(String factoryId, LocalDate startDate, LocalDate endDate) {
-        log.info("获取成本结构图: factoryId={}", factoryId);
+    /** One summation for the chart and the dashboard block: material / labour / overhead over the latest upload. */
+    private record CostTotals(BigDecimal material, BigDecimal labor, BigDecimal overhead, int rows, int incompleteRows) {
+        BigDecimal total() {
+            return material.add(labor).add(overhead);
+        }
+    }
 
+    private CostTotals sumCostStructure(String factoryId, LocalDate startDate, LocalDate endDate) {
         List<SmartBiFinanceData> costData = filterToLatestUpload(financeDataRepository.findByFactoryIdAndRecordTypeAndRecordDateBetween(
                 factoryId, RecordType.COST, startDate, endDate));
 
-        // 汇总成本结构
         BigDecimal materialCost = BigDecimal.ZERO;
         BigDecimal laborCost = BigDecimal.ZERO;
         BigDecimal overheadCost = BigDecimal.ZERO;
+        int incompleteRows = 0;
 
         // P0-1 Bug B: Excel 历史数据可能存负值 (Bug A)，所有成本项 .abs() 强制取正
         for (SmartBiFinanceData data : costData) {
+            if (data.getMaterialCost() == null || data.getLaborCost() == null || data.getOverheadCost() == null) {
+                incompleteRows++;
+            }
             materialCost = materialCost.add(data.getMaterialCost() != null ? data.getMaterialCost().abs() : BigDecimal.ZERO);
             laborCost = laborCost.add(data.getLaborCost() != null ? data.getLaborCost().abs() : BigDecimal.ZERO);
             overheadCost = overheadCost.add(data.getOverheadCost() != null ? data.getOverheadCost().abs() : BigDecimal.ZERO);
         }
+        return new CostTotals(materialCost, laborCost, overheadCost, costData.size(), incompleteRows);
+    }
 
-        BigDecimal totalCost = materialCost.add(laborCost).add(overheadCost);
+    @Override
+    public com.cretas.aims.dto.smartbi.CostStructureSummary getCostStructureSummary(
+            String factoryId, LocalDate startDate, LocalDate endDate) {
+        CostTotals totals = sumCostStructure(factoryId, startDate, endDate);
+        String reason = null;
+        if (totals.rows() == 0) {
+            reason = com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.noCostData");
+        } else if (totals.incompleteRows() > 0) {
+            reason = com.cretas.aims.service.finance.FinanceReportText.say(
+                    "costStructure.unavailable.incomplete", totals.incompleteRows());
+        } else if (totals.total().compareTo(BigDecimal.ZERO) <= 0) {
+            reason = com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.noCostAmount");
+        }
+        var summary = com.cretas.aims.dto.smartbi.CostStructureSummary.builder()
+                .startDate(startDate).endDate(endDate)
+                .basis(com.cretas.aims.service.finance.FinanceReportText.say("costStructure.basis"));
+        if (reason != null) {
+            return summary.available(false).unavailableReason(reason).build();
+        }
+        // Material goes out as one total only: no per-material line, unit price or purchase price.
+        return summary.available(true)
+                .materialCost(totals.material().setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .laborCost(totals.labor().setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .overheadCost(totals.overhead().setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .totalCost(totals.total().setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .build();
+    }
+
+    @Override
+    public ChartConfig getCostStructureChart(String factoryId, LocalDate startDate, LocalDate endDate) {
+        log.info("获取成本结构图: factoryId={}", factoryId);
+
+        CostTotals totals = sumCostStructure(factoryId, startDate, endDate);
+        BigDecimal materialCost = totals.material();
+        BigDecimal laborCost = totals.labor();
+        BigDecimal overheadCost = totals.overhead();
+        BigDecimal totalCost = totals.total();
 
         // 构建饼图数据
         List<Map<String, Object>> chartData = new ArrayList<>();
