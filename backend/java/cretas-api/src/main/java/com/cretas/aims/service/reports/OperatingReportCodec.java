@@ -289,8 +289,12 @@ public class OperatingReportCodec {
 
     /** 列表预览用的一句话摘要: 全 0 期间给明确提示, 否则取首条可显示的业务结论; 没有返回 null 由调用方回退。 */
     public String previewLine(OperatingReportSnapshot snapshot) {
+        return previewLine(snapshot, RequestLocaleContext.currentLanguage());
+    }
+
+    String previewLine(OperatingReportSnapshot snapshot, String previewLanguage) {
         if (snapshot.status() != OperatingReportSnapshot.Status.SUCCESS || snapshot.sections() == null) return null;
-        if (noOrders(snapshot)) return message(RequestLocaleContext.currentLanguage(), "zeroPreview");
+        if (noOrders(snapshot)) return message(previewLanguage, "zeroPreview");
         var metrics = metricsById(snapshot);
         if (snapshot.insights() != null) for (var insight : snapshot.insights())
             if (insight.kind() == OperatingReportSnapshot.InsightKind.NARRATIVE) {

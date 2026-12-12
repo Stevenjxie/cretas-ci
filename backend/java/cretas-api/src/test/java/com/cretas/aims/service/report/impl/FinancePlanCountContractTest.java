@@ -1,12 +1,20 @@
 package com.cretas.aims.service.report.impl;
 
+import com.cretas.aims.controller.ReportController;
 import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleInterceptor;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.AIAnalysisService;
 import com.cretas.aims.service.ProcessingService;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.service.finance.ArApService;
+import com.cretas.aims.service.impl.ReportServiceImpl;
+import com.cretas.aims.service.report.ArApReportProjection;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -20,6 +28,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * LSM-COSTBI 第 12 项: 时间段成本分析屏「批次数量 / 平均单批成本」以前前端写死 0。
@@ -131,6 +142,37 @@ class FinancePlanCountContractTest {
         Map<String, Object> ok = callAs(owner(), () -> all.getFinanceReport(FACTORY, from, LocalDate.now()));
         assertThat((BigDecimal) ok.get("avgCostPerPlan")).isEqualByComparingTo("1000.00");
         assertThat(ok).doesNotContainKey("avgCostPerPlanNote");
+    }
+
+    @Test
+    void financeEndpointLocalizesCountAndLedgerNotes() throws Exception {
+        var service = service(Set.of(), 10, 10, 2, new BigDecimal("2000"));
+        var access = mock(ArApAmountAccess.class);
+        var decision = new ArApAmountAccess.Decision(FACTORY, owner(), ArApAmountAccess.Scope.FACTORY, List.of());
+        when(access.current(FACTORY)).thenReturn(decision);
+        var ledger = mock(ArApService.class);
+        when(ledger.getFinanceRecordOverview(FACTORY, decision))
+                .thenReturn(Map.of("hasLedgerEntries", false, "ledgerEntryCount", 0));
+        ReflectionTestUtils.setField(service, "arApReportProjection", new ArApReportProjection(access, ledger));
+        var reports = new ReportServiceImpl(null, null, service, null, null);
+        var controller = new ReportController(reports, null, null, plans, null);
+        var resolver = new FactoryLocaleResolver(mock(UserRepository.class), mock(FactorySettingsRepository.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).addInterceptors(new RequestLocaleInterceptor(resolver)).build();
+        var expected = Map.of(
+                "zh-CN", List.of("完工计划 10 个, 只有 2 个录了成本, 平均每计划成本算不出",
+                        "本厂尚未生成挂账单据（应收按已发货/已确认未收款挂账，应付按已入库/已确认未付款挂账）"),
+                "it-IT", List.of("I costi sono stati registrati per soli 2 piani completati su 10, quindi non è possibile calcolare il costo medio per piano",
+                        "Lo stabilimento non ha ancora registrazioni contabili (i crediti riguardano vendite spedite o confermate e non incassate, i debiti acquisti ricevuti o confermati e non pagati)"));
+        try (var ignored = as(owner())) {
+            for (var fixture : expected.entrySet()) {
+                mvc.perform(get("/api/mobile/{factoryId}/reports/finance", FACTORY)
+                                .header("Accept-Language", fixture.getKey()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.planCount").value(10))
+                        .andExpect(jsonPath("$.data.avgCostPerPlanNote").value(fixture.getValue().get(0)))
+                        .andExpect(jsonPath("$.data.arApNote").value(fixture.getValue().get(1)));
+            }
+        }
     }
 
     @Test

@@ -7,7 +7,11 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleInterceptor;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
+import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.AIEnterpriseService;
 import com.cretas.aims.service.MobileService;
@@ -38,6 +42,44 @@ class OperatingReportEntryProjectionContractTest {
 
     private record ExportHints(String locale, String failedMessage, String failedHint,
                                String emptyMessage, String emptyHint) { }
+
+    @Test
+    void reportListLocalizesZeroOrderPreviewForAnArchivedChineseReport() throws Exception {
+        String factoryId = "SYNTH-R";
+        var codec = new OperatingReportCodec(new ObjectMapper().findAndRegisterModules());
+        var snapshot = new OperatingReportSnapshot(OperatingReportSnapshot.SCHEMA, OperatingReportSnapshot.Status.SUCCESS,
+                "daily", "2026-01-01", "2026-01-01", "synthetic", List.of(),
+                List.of(new OperatingReportSnapshot.Section("sales", "销售", false, null,
+                        List.of(new OperatingReportSnapshot.Metric("sales.orders", "订单数", BigDecimal.ZERO,
+                                "单", null, null, "fixture")))), List.of(), null);
+        var report = AIAnalysisResult.builder().id(42L).factoryId(factoryId).reportType("daily")
+                .outputLocale("zh-CN").analysisText(codec.encode(snapshot)).expiresAt(LocalDateTime.now().plusDays(1)).build();
+        var repository = mock(AIAnalysisResultRepository.class);
+        when(repository.findByFactoryIdAndExpiresAtAfterOrderByCreatedAtDesc(eq(factoryId), any())).thenReturn(List.of(report));
+
+        var service = new AIEnterpriseService();
+        ReflectionTestUtils.setField(service, "analysisResultRepository", repository);
+        ReflectionTestUtils.setField(service, "operatingReports", mock(OperatingReportGenerator.class));
+        ReflectionTestUtils.setField(service, "operatingCodec", codec);
+        ReflectionTestUtils.setField(service, "operatingProjection", new OperatingReportProjection(codec));
+        ReflectionTestUtils.setField(service, "businessRowScope", mock(BusinessRowScope.class));
+        var reader = mock(OperatingReportReadAccess.class);
+        when(reader.canView(eq(factoryId), any())).thenReturn(true);
+        var controller = new AIController();
+        ReflectionTestUtils.setField(controller, "aiEnterpriseService", service);
+        ReflectionTestUtils.setField(controller, "operatingReadAccess", reader);
+        var resolver = new FactoryLocaleResolver(mock(UserRepository.class), mock(FactorySettingsRepository.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).addInterceptors(new RequestLocaleInterceptor(resolver)).build();
+
+        var expected = Map.of(
+                "it-IT", "In questo periodo non ci sono ordini di vendita. Per analizzare le vendite, scegli un periodo con ordini.",
+                "zh-CN", "该期间没有销售订单，各项销售数据为 0，建议换一个有订单的期间。");
+        for (var fixture : expected.entrySet()) {
+            mvc.perform(get("/api/mobile/{factoryId}/ai/reports", factoryId).header("Accept-Language", fixture.getKey()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.reports[0].financialSummaryText").value(fixture.getValue()));
+        }
+    }
 
     @Test
     void bothExportConflictsReturnTheExactHintInTheSavedReportLanguage() throws Exception {
