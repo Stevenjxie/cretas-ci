@@ -209,6 +209,7 @@
               <SheetInfoStrip
                 :detected-data-type="sheet.detectedDataType"
                 :recommended-chart-type="sheet.flowResult?.recommendedChartType"
+                :chart-notice="sheet.flowResult?.chartNotice"
                 :saved-rows="sheet.savedRows"
                 :description="getSheetDescription(sheet)"
               />
@@ -786,6 +787,7 @@ interface SheetResult {
   tableType?: 'index' | 'data' | 'summary' | 'metadata' | 'unknown';
   flowResult?: {
     recommendedChartType?: string;
+    chartNotice?: string;
     chartConfig?: Record<string, unknown>;
     aiAnalysis?: string;
     aiCacheToken?: string;
@@ -993,6 +995,7 @@ const buildDemoCacheData = (): DemoCacheData | null => {
       tableType: s.tableType,
       flowResult: s.flowResult ? {
         recommendedChartType: s.flowResult.recommendedChartType,
+        chartNotice: s.flowResult.chartNotice,
         chartConfig: s.flowResult.chartConfig,
         aiAnalysis: s.flowResult.aiAnalysis,
         charts: s.flowResult.charts,
@@ -3090,6 +3093,11 @@ const enrichSheet = async (sheet: SheetResult, forceRefresh = false) => {
       const currentSheet = uploadedSheets.value.find(s => s.sheetIndex === sheetIndex);
       if (currentSheet && currentSheet.uploadId === uploadId) {
         if (!currentSheet.flowResult) currentSheet.flowResult = {};
+        currentSheet.flowResult.chartNotice = result.chartNotice;
+        if (result.chartNotice) {
+          currentSheet.flowResult.charts = [];
+          currentSheet.flowResult.chartConfig = undefined;
+        }
         // Final sync — ensure all data is set (handles cache-hit path where onProgress fires 'complete' only)
         if (result.charts?.length) {
           currentSheet.flowResult.charts = result.charts;
@@ -3388,6 +3396,7 @@ const handleRefreshChart = async (sheet: SheetResult, chartIndex: number) => {
           data: rawData.slice(0, 200),
           xField: rec.xField,
           yFields,
+          seriesField: rec.seriesField,
           title: rec.title || chart.title
         });
 
@@ -3411,7 +3420,7 @@ const handleRefreshChart = async (sheet: SheetResult, chartIndex: number) => {
         ElMessage.info('暂无更多推荐图表类型');
       }
     } else {
-      ElMessage.info('暂无更多推荐图表类型');
+      ElMessage.info(recRes.method === 'no_chart' ? recRes.error : '暂无更多推荐图表类型');
     }
   } catch (e) {
     console.error('Chart refresh failed:', e);

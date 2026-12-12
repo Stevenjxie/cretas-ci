@@ -12,9 +12,9 @@ Features:
 """
 import hashlib
 import logging
-from common.process_secret_harness import with_process_secret_harness
-import json
 import re
+from common.process_secret_harness import with_process_secret_harness
+from common.utils.json_parser import robust_json_parse
 import time
 from typing import Any, Optional, List, Dict
 from dataclasses import dataclass, asdict, field
@@ -23,9 +23,23 @@ from enum import Enum
 import httpx
 
 from config import get_settings
-from common.utils.json_parser import robust_json_parse
+from .insights.chart_facts import ChartOption, chart_number, render_selection, select_facts
 
 logger = logging.getLogger(__name__)
+
+NO_CHART_MESSAGE = "这组数据不适合画图，请查看原始表格。"
+SHARE_TYPES = {"pie", "pareto", "treemap"}
+
+
+def period_columns(measures: list[str]) -> list[str]:
+    """Order wide numeric headers like the Web monthly time-series strategy."""
+    periods = []
+    for name in measures:
+        match = re.fullmatch(r"(?:(\d{4})年)?(\d{1,2})月", name) or re.fullmatch(
+            r"(\d{4})-(\d{2})(?:-\d{2})?", name)
+        if match and 1 <= int(match[2]) <= 12:
+            periods.append((int(match[1] or 0), int(match[2]), name))
+    return [name for _, _, name in sorted(periods)]
 
 
 class ChartCategory(str, Enum):
@@ -67,6 +81,7 @@ class ChartRecommendation:
     category: str = "comparison"
     confidence: float = 0.8
     config_hints: Dict[str, Any] = field(default_factory=dict)
+    source: str = "rules"
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for JSON serialization"""
@@ -96,6 +111,75 @@ class DataSummary:
     # to refuse x-axis with cardinality < 2 (single-store upload like qhj shows
     # only "表E-份" as x-axis because the only dim column collapsed to 1 value).
     cardinality: Dict[str, int] = field(default_factory=dict)
+
+    def observe(self, frame) -> None:
+        """Use the full column, never infer sign or cardinality from prompt samples."""
+        import pandas as pd
+
+        for name in set(self.dimensions + self.time_columns + self.category_columns):
+            self.cardinality[name] = int(frame[name].nunique())
+        by_name = {c.get("columnName", c.get("column_name")): c for c in self.columns}
+        for name in self.measures:
+            if name in by_name:
+                values = pd.to_numeric(frame[name], errors="coerce")
+                by_name[name]["statistics"] = {"min": values.min(), "max": values.max()}
+
+    def choices(self) -> dict[str, list[str]]:
+        """Ordered by default preference. Only proven sums may show shares."""
+        if self.row_count == 1:
+            return {"line": ["月份"], "bar": ["月份"]} if len(period_columns(self.measures)) >= 2 else {}
+        if not self.measures:
+            return {}
+        choices = {}
+        for name in self.time_columns:
+            if self.cardinality.get(name, 2) >= 2:
+                choices.setdefault("line", []).append(name)
+                choices.setdefault("bar", []).append(name)
+        categories = []
+        small = []
+        for name in dict.fromkeys(self.category_columns + self.dimensions):
+            count = self.cardinality.get(name)
+            if name in self.time_columns or (count is not None and not 2 <= count <= 30):
+                continue
+            if count is None or count <= 10:
+                choices.setdefault("bar", []).append(name)
+            choices.setdefault("bar_horizontal", []).append(name)
+            if count is not None:
+                categories.append(name)
+                # Above eight slices, small differences become hard to compare.
+                if count <= 8:
+                    small.append(name)
+
+        # Prefer a trend or direct comparison, then composition and relationships.
+        if categories and any(self.share_safe(m) for m in self.measures):
+            if small:
+                choices["pie"] = small
+            choices["pareto"] = categories
+            choices["treemap"] = categories
+        if len(self.measures) >= 2:
+            choices["scatter"] = self.measures
+        if len(categories) >= 2:
+            choices["heatmap"] = categories
+        if small and len(self.measures) >= 3:
+            choices["radar"] = small
+        if "line" in choices:
+            choices["area"] = choices["line"]
+        preference = ("line", "bar", "pie", "scatter", "bar_horizontal", "pareto",
+                      "heatmap", "radar", "treemap", "area")
+        return {kind: choices[kind] for kind in preference if kind in choices}
+
+    def share_safe(self, name: str) -> bool:
+        from .upload_ask.schema_card import INTENSIVE, is_rate_column
+
+        col = next((c for c in self.columns if c.get("columnName", c.get("column_name")) == name), {})
+        stats = col.get("statistics") or col
+        low, high = chart_number(stats.get("min")), chart_number(stats.get("max"))
+        # Numeric measures default to sums unless the column declares otherwise.
+        aggregation = str(col.get("aggregation", col.get("aggStrategy", "sum"))).lower()
+        return (col.get("additive", True) is True and aggregation in ("sum", "count")
+                and not INTENSIVE.search(name) and not is_rate_column(name)
+                and col.get("semanticType", col.get("semantic_type")) != "percentage"
+                and low is not None and high is not None and 0 <= low <= high and high > 0)
 
     @classmethod
     def from_feature_results(cls, features: List[Dict], row_count: int = 0) -> "DataSummary":
@@ -219,6 +303,7 @@ class ChartRecommendationCache:
             f"time={len(data_summary.time_columns)}",
             f"cat={len(data_summary.category_columns)}",
             f"meas={len(data_summary.measures)}",
+            repr(list(data_summary.choices())),
             scenario,
             user_intent or ""
         ]
@@ -321,8 +406,7 @@ class ChartRecommender:
     """
     LLM-based chart recommender service.
 
-    Uses LLM to analyze data features and business scenarios to recommend
-    the most suitable chart types. Does not use hardcoded rule mappings.
+    The model selects from the chart types supported by the upload.
     """
 
     # Available chart types with descriptions for LLM context
@@ -523,8 +607,12 @@ class ChartRecommender:
                 dimensions=data_summary.get("dimensions", []),
                 measures=data_summary.get("measures", []),
                 time_columns=data_summary.get("time_columns", []),
-                category_columns=data_summary.get("category_columns", [])
+                category_columns=data_summary.get("category_columns", []),
+                cardinality=data_summary.get("cardinality", {}),
             )
+
+        if not data_summary.choices():
+            return self._minimal_fallback(data_summary, scenario)
 
         # 1. Check cache (Mode B: result cache)
         if use_cache:
@@ -561,7 +649,7 @@ class ChartRecommender:
             recommendations = self._minimal_fallback(data_summary, scenario)
             if use_cache:
                 self._cache.set(data_summary, scenario, recommendations, user_intent)
-            return recommendations
+            return recommendations[:max_recommendations]
 
         # 3. Call LLM for new recommendations
         prompt = self._build_recommendation_prompt(
@@ -572,8 +660,6 @@ class ChartRecommender:
             response = await self._call_llm(prompt)
             recommendations = self._parse_llm_response(response, data_summary)
 
-            # Sort by priority and limit
-            recommendations.sort(key=lambda x: x.priority)
             recommendations = recommendations[:max_recommendations]
 
             # 4. Cache the result
@@ -585,7 +671,7 @@ class ChartRecommender:
 
         except Exception as e:
             logger.error(f"LLM recommendation failed: {e}", exc_info=True)
-            return self._minimal_fallback(data_summary, scenario)
+            return self._minimal_fallback(data_summary, scenario)[:max_recommendations]
 
     def get_cache_stats(self) -> Dict[str, Any]:
         """Get cache statistics."""
@@ -642,10 +728,11 @@ class ChartRecommender:
                 dimensions=data_summary.get("dimensions", []),
                 measures=data_summary.get("measures", []),
                 time_columns=data_summary.get("time_columns", []),
-                category_columns=data_summary.get("category_columns", [])
+                category_columns=data_summary.get("category_columns", []),
+                cardinality=data_summary.get("cardinality", {}),
             )
 
-        if not self.settings.llm_api_key:
+        if not data_summary.choices() or not self.settings.llm_api_key:
             return self._minimal_dashboard_fallback(data_summary, dashboard_layout)
 
         prompt = self._build_dashboard_prompt(data_summary, scenario, dashboard_layout)
@@ -685,7 +772,8 @@ class ChartRecommender:
 
         # Build chart types reference
         chart_types_ref = []
-        for chart_id, info in self.CHART_TYPES.items():
+        for chart_id in data_summary.choices():
+            info = self.CHART_TYPES[chart_id]
             chart_types_ref.append(f"  - {chart_id}: {info['name']} - {info['description']}")
         chart_types_text = "\n".join(chart_types_ref)
 
@@ -715,7 +803,7 @@ class ChartRecommender:
 
 ## 任务
 
-请推荐最多 {max_recommendations} 个最适合的图表类型。对于每个推荐：
+请在允许范围内选择 1–{min(4, max_recommendations)} 种不同的图表类型。对于每个推荐：
 1. 选择最能展示数据价值的图表类型
 2. 明确指定 X轴、Y轴 和系列字段
 3. 给出具体的推荐理由
@@ -748,10 +836,7 @@ class ChartRecommender:
 - 不要推荐数据不支持的图表类型（如没有时间维度就不推荐折线图）
 - 优先推荐能直观展示业务洞察的图表
 - 考虑数据量和类别数量的限制
-- **多样性要求**: 推荐的图表类型必须尽可能多样化，不允许连续2个相同类型
-- **高级类型**: 如果数据有层级结构推荐 sunburst，如果需要80/20分析推荐 pareto，如果有目标/实际对比推荐 bullet，如果有不同量纲指标推荐 dual_axis
-- **最少4种不同类型**: 你的推荐中至少包含4种不同的图表类型
-- **A4 cardinality 守卫**: 若某分类维度 unique_count<2（即全部行只有1个取值），绝对不要把它作为 x_axis 推荐对比/占比图；这种情况应优先推 kpi/scorecard 单值卡片或依靠时间维度作趋势图。  # noqa: E501
+- 只选择上面列出的图表类型，分类维度 unique_count<2 时不得用作对比或占比图的 x_axis。
 """
         return prompt
 
@@ -846,288 +931,78 @@ class ChartRecommender:
         cached: List[ChartRecommendation],
         data_summary: DataSummary,
     ) -> List[ChartRecommendation]:
-        """
-        Remap cached recommendation x/y/series fields to current data columns.
-
-        Apr 25 (D2.B1): cache key drops column NAMES so similar-shape data
-        hits cache. But the cached ChartRecommendation still carries the
-        original x_axis/y_axis names — which may not exist in the new data.
-        Map them by role/dtype:
-          - x_axis: prefer time_columns[0], else category_columns[0], else dimensions[0]
-          - y_axis: prefer first N measures matching original count
-          - series: prefer second category_column if any
-        Returns a fresh list of ChartRecommendation (does not mutate cache).
-        """
-        actual_columns = [
-            c.get("columnName", c.get("column_name", ""))
-            for c in data_summary.columns
-        ]
-        remapped: List[ChartRecommendation] = []
-        for rec in cached:
-            # If x_axis still exists, keep it (rare — but common when same
-            # tenant re-uploads identical-schema file).
-            new_x = rec.x_axis if rec.x_axis in actual_columns else None
-            if new_x is None:
-                if data_summary.time_columns:
-                    new_x = data_summary.time_columns[0]
-                elif data_summary.category_columns:
-                    new_x = data_summary.category_columns[0]
-                elif data_summary.dimensions:
-                    new_x = data_summary.dimensions[0]
-
-            # Y-axis: keep ones that still exist, fill from measures
-            new_y: List[str] = []
-            if rec.y_axis:
-                for y in rec.y_axis:
-                    if y in actual_columns:
-                        new_y.append(y)
-            if not new_y and data_summary.measures:
-                # Cached y count → take same many from measures (capped at 3)
-                want = max(1, min(len(rec.y_axis or []) or 1, 3))
-                new_y = data_summary.measures[:want]
-
-            # Series: try to keep, else use 2nd category column if cached one was set
-            new_series = rec.series if rec.series in actual_columns else None
-            if rec.series is not None and new_series is None:
-                if len(data_summary.category_columns) >= 2:
-                    new_series = data_summary.category_columns[1]
-
-            remapped.append(ChartRecommendation(
-                chart_type=rec.chart_type,
-                title=rec.title,
-                reason=rec.reason,
-                x_axis=new_x,
-                y_axis=new_y if new_y else None,
-                series=new_series,
-                priority=rec.priority,
-                category=rec.category,
-                confidence=rec.confidence,
-                config_hints=dict(rec.config_hints) if rec.config_hints else {},
-            ))
-        return remapped
-
-    def _validate_column_name(
-        self,
-        column: Optional[str],
-        actual_columns: List[str],
-        fallback_columns: List[str]
-    ) -> Optional[str]:
-        """
-        Validate and resolve column name from LLM response.
-
-        Args:
-            column: Column name from LLM
-            actual_columns: Actual columns in the data
-            fallback_columns: Fallback columns to use if not found
-
-        Returns:
-            Valid column name or None
-        """
-        if column is None:
-            return fallback_columns[0] if fallback_columns else None
-
-        # LLM occasionally returns x_axis/series as ["商品名称"] instead of "商品名称".
-        # Unwrap singletons; for lists with multiple values keep the first (caller
-        # only handles one column here — multi-column case lives on the y_axis path).
-        if isinstance(column, list):
-            column = column[0] if column else None
-            if column is None:
-                return fallback_columns[0] if fallback_columns else None
-
-        if not isinstance(column, str):
-            return fallback_columns[0] if fallback_columns else None
-
-        # 1. Exact match
-        if column in actual_columns:
-            return column
-
-        # 2. Case-insensitive match
-        column_lower = column.lower()
-        for col in actual_columns:
-            if col.lower() == column_lower:
-                return col
-
-        # 3. Partial match
-        for col in actual_columns:
-            if column_lower in col.lower() or col.lower() in column_lower:
-                return col
-
-        # 4. Return fallback
-        logger.warning(f"Column '{column}' not found, using fallback")
-        return fallback_columns[0] if fallback_columns else None
-
-    def _parse_llm_response(
-        self,
-        response: str,
-        data_summary: DataSummary
-    ) -> List[ChartRecommendation]:
-        """Parse LLM response into ChartRecommendation objects"""
-        try:
-            # Fix: Use centralized robust JSON parser
-            result = robust_json_parse(response, fallback={})
-            if not result:
-                logger.warning("Could not extract JSON from LLM response")
-                return self._minimal_fallback(data_summary, "general")
-            recommendations = []
-
-            # Get actual column names for validation
-            actual_columns = [
-                c.get("columnName", c.get("column_name", ""))
-                for c in data_summary.columns
-            ]
-
-            raw_recs = result.get("recommendations") or []
-            for rec in raw_recs:
-                if not isinstance(rec, dict):
-                    continue
-                # Validate chart type
-                chart_type = rec.get("chart_type", "bar")
-                if chart_type not in self.CHART_TYPES:
-                    logger.warning(f"Unknown chart type: {chart_type}, using 'bar'")
-                    chart_type = "bar"
-
-                # Validate and resolve x_axis
-                x_axis_raw = rec.get("x_axis", rec.get("xAxis"))
-                x_axis = self._validate_column_name(
-                    x_axis_raw,
-                    actual_columns,
-                    data_summary.dimensions or data_summary.category_columns
-                )
-
-                # Validate and resolve y_axis (LLM 返 null 时 rec.get 返 None, 非 [])
-                y_axis_raw = rec.get("y_axis", rec.get("yAxis"))
-                if y_axis_raw is None:
-                    y_axis_raw = []
-                if isinstance(y_axis_raw, str):
-                    y_axis_raw = [y_axis_raw]
-
-                y_axis = []
-                for y in y_axis_raw:
-                    resolved = self._validate_column_name(y, actual_columns, data_summary.measures)
-                    if resolved:
-                        y_axis.append(resolved)
-
-                # If no y_axis resolved, use measures as fallback
-                if not y_axis and data_summary.measures:
-                    y_axis = data_summary.measures[:2]
-
-                # Validate series field
-                series_raw = rec.get("series")
-                series = self._validate_column_name(
-                    series_raw,
-                    actual_columns,
-                    []  # No fallback for series
-                ) if series_raw else None
-
-                recommendation = ChartRecommendation(
-                    chart_type=chart_type,
-                    title=rec.get("title", "数据分析"),
-                    reason=rec.get("reason", "LLM 推荐"),
-                    x_axis=x_axis,
-                    y_axis=y_axis if y_axis else None,
-                    series=series,
-                    priority=rec.get("priority", 1),
-                    category=rec.get("category", "comparison"),
-                    confidence=rec.get("confidence", 0.8),
-                    config_hints=rec.get("config_hints", {})
-                )
-                recommendations.append(recommendation)
-
-            if not recommendations:
-                logger.warning("LLM returned no recommendations, using fallback")
-                return self._minimal_fallback(data_summary, "general")
-
-            return recommendations
-
-        except json.JSONDecodeError as e:
-            logger.error(f"JSON decode error: {e}")
-            logger.debug(f"Response was: {response[:500]}...")
+        """Revalidate against this upload even when the cache key matches."""
+        if any(rec.source != "llm" for rec in cached):
             return self._minimal_fallback(data_summary, "general")
-        except Exception as e:
-            logger.error(f"Failed to parse LLM response: {e}")
-            logger.debug(f"Response was: {response[:500]}...")
-            return self._minimal_fallback(data_summary, "general")
+        return self._select_rows(data_summary, [rec.to_dict() for rec in cached])
 
-    def _robust_json_extract(self, text: str) -> Optional[str]:
-        """
-        Robustly extract JSON from LLM response.
-
-        Handles:
-        - JSON in code blocks
-        - Unterminated strings
-        - Extra commas
-        - Missing quotes
-
-        Args:
-            text: Raw LLM response text
-
-        Returns:
-            Cleaned JSON string or None if extraction fails
-        """
-        # 1. Try to extract from code blocks
-        if "```json" in text:
-            text = text.split("```json")[1].split("```")[0]
-        elif "```" in text:
-            parts = text.split("```")
-            if len(parts) >= 2:
-                text = parts[1]
-
-        # 2. Find JSON object boundaries
-        json_start = text.find('{')
-        json_end = text.rfind('}')
-
-        if json_start < 0 or json_end < json_start:
+    def _select(self, summary: DataSummary, rec: dict, *, fallback=False) -> Optional[ChartRecommendation]:
+        choices = summary.choices()
+        kind = rec.get("chart_type")
+        options = [ChartOption(key, self.CHART_TYPES[key]["description"]) for key in choices]
+        selected = select_facts(options, {"selections": [{"id": kind}]})
+        if not selected:
             return None
 
-        json_str = text[json_start:json_end + 1]
+        axes = choices[kind]
+        if not axes:
+            return None
+        x = rec.get("x_axis", rec.get("xAxis"))
+        if x not in axes:
+            x = axes[0]
+        y = rec.get("y_axis", rec.get("yAxis"))
+        if isinstance(y, str):
+            y = [y]
+        measures = [m for m in summary.measures if m != x]
+        if summary.row_count == 1 and kind in ("line", "bar"):
+            # The builder transposes all periods, even if the model names only one.
+            y = period_columns(measures)
+        if kind in SHARE_TYPES:
+            measures = [m for m in measures if summary.share_safe(m)]
+        if y is None or y == []:
+            y = measures[:8 if kind == "radar" else 1]
+        if (not isinstance(y, list) or not y or any(m not in measures for m in y)
+                or (kind in SHARE_TYPES and len(y) != 1)
+                or (kind == "radar" and not 3 <= len(set(y)) == len(y) <= 8)):
+            return None
+        series = rec.get("series")
+        if kind == "heatmap":
+            if len(axes) < 2:
+                return None
+            if series not in axes or series == x:
+                series = next(axis for axis in axes if axis != x)
+        elif summary.row_count == 1 or series not in summary.category_columns or series == x:
+            series = None
+        reason = rec.get("reason")
+        priority = rec.get("priority", 1)
+        if type(priority) is not int or priority < 1:
+            priority = 1
+        return ChartRecommendation(
+            chart_type=kind,
+            title=rec.get("title") or self.CHART_TYPES[kind]["name"],
+            reason=reason if isinstance(reason, str) and reason.strip() else render_selection(selected, "zh-CN"),
+            x_axis=x, y_axis=y, series=series,
+            priority=priority, category=rec.get("category", "comparison"),
+            confidence=rec.get("confidence", 0.8), config_hints=rec.get("config_hints") or {},
+            source="fallback" if fallback else "llm",
+        )
 
-        # 3. Try to fix common issues
-        # Remove trailing commas before } or ]
-        json_str = re.sub(r',\s*([\}\]])', r'\1', json_str)
-
-        # Try to validate the JSON
-        try:
-            json.loads(json_str)
-            return json_str
-        except json.JSONDecodeError:
-            pass
-
-        # 4. Try truncating at last valid closing brace
-        depth = 0
-        last_valid_pos = -1
-        in_string = False
-        escape_next = False
-
-        for i, char in enumerate(json_str):
-            if escape_next:
-                escape_next = False
+    def _select_rows(self, summary, rows):
+        accepted = {}
+        for row in rows:
+            rec = self._select(summary, row if isinstance(row, dict) else {})
+            if rec is None:
+                logger.warning("Rejected chart outside allowed types or axes")
                 continue
-            if char == '\\':
-                escape_next = True
-                continue
-            if char == '"' and not escape_next:
-                in_string = not in_string
-                continue
-            if in_string:
-                continue
+            accepted.setdefault(rec.chart_type, rec)
+        if not accepted:
+            return self._minimal_fallback(summary, "general")
+        return sorted(accepted.values(), key=lambda rec: rec.priority)[:4]
 
-            if char == '{':
-                depth += 1
-            elif char == '}':
-                depth -= 1
-                if depth == 0:
-                    last_valid_pos = i
-                    break
-
-        if last_valid_pos > 0:
-            truncated = json_str[:last_valid_pos + 1]
-            try:
-                json.loads(truncated)
-                return truncated
-            except json.JSONDecodeError:
-                pass
-
-        return json_str  # Return original attempt
+    def _parse_llm_response(self, response: str, data_summary: DataSummary) -> List[ChartRecommendation]:
+        result = robust_json_parse(response) if isinstance(response, str) else None
+        rows = result.get("recommendations") if isinstance(result, dict) else None
+        return self._select_rows(data_summary, rows if isinstance(rows, list) else [])
 
     def _parse_dashboard_response(
         self,
@@ -1139,18 +1014,10 @@ class ChartRecommender:
         try:
             recommendations = self._parse_llm_response(response, data_summary)
 
-            # Try to extract dashboard-specific info
-            json_str = response
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0]
+            if not recommendations or any(r.source != "llm" for r in recommendations):
+                return self._minimal_dashboard_fallback(data_summary, layout)
 
-            json_start = json_str.find('{')
-            json_end = json_str.rfind('}') + 1
-            if json_start >= 0 and json_end > json_start:
-                result = json.loads(json_str[json_start:json_end])
-                dashboard_info = result.get("dashboard", {})
-            else:
-                dashboard_info = {}
+            dashboard_info = robust_json_parse(response).get("dashboard", {})
 
             return {
                 "success": True,
@@ -1164,206 +1031,17 @@ class ChartRecommender:
             logger.error(f"Dashboard parsing failed: {e}")
             return self._minimal_dashboard_fallback(data_summary, layout)
 
-    def _minimal_fallback(
-        self,
-        data_summary: DataSummary,
-        scenario: str
-    ) -> List[ChartRecommendation]:
-        """
-        Rule-based fallback when LLM is unavailable.
-        Uses data features to recommend diverse chart types.
-        """
+    def _minimal_fallback(self, data_summary: DataSummary, scenario: str) -> List[ChartRecommendation]:
+        kinds = list(data_summary.choices())[:4]
+        logger.warning("Chart recommendation fallback source=rules default=%s", kinds[0] if kinds else "none")
         recommendations = []
-
-        has_time = len(data_summary.time_columns) > 0
-        has_categories = len(data_summary.category_columns) > 0
-        has_measures = len(data_summary.measures) > 0
-        num_categories = len(data_summary.category_columns)  # noqa: F841
-        num_measures = len(data_summary.measures)
-        row_count = data_summary.row_count
-        cat_col = data_summary.category_columns[0] if has_categories else None
-        time_col = data_summary.time_columns[0] if has_time else None
-
-        # A4 (Apr 20 2026): cardinality gate — a category is only useful as an
-        # x-axis when it has >=2 distinct values. Without this gate, single-store
-        # uploads (or any file where the "店名" column collapses to 1 value)
-        # produce empty/misleading bar/pie charts.
-        def _cat_has_variety(col: Optional[str]) -> bool:
-            if not col:
-                return False
-            # Default to True when unknown (backwards-compat: no cardinality
-            # data → trust existing behavior rather than hide charts)
-            uc = data_summary.cardinality.get(col)
-            return uc is None or uc >= 2
-
-        cat_has_variety = _cat_has_variety(cat_col)
-
-        # 1. Time series → line chart
-        if has_time and has_measures:
-            recommendations.append(ChartRecommendation(
-                chart_type="line",
-                title="趋势分析",
-                reason="检测到时间维度和度量指标",
-                x_axis=time_col,
-                y_axis=data_summary.measures[:3],
-                priority=1,
-                category="trend"
-            ))
-
-        # 2. Category comparison → bar chart
-        if has_categories and has_measures and cat_has_variety:
-            recommendations.append(ChartRecommendation(
-                chart_type="bar",
-                title="分类对比",
-                reason="检测到分类维度和度量指标",
-                x_axis=cat_col,
-                y_axis=[data_summary.measures[0]],
-                priority=2,
-                category="comparison"
-            ))
-
-        # 3. Small category count (<=8) → pie chart for composition
-        if has_categories and has_measures and row_count <= 15 and cat_has_variety:
-            recommendations.append(ChartRecommendation(
-                chart_type="pie",
-                title="占比分析",
-                reason="分类数量适合饼图展示",
-                x_axis=cat_col,
-                y_axis=[data_summary.measures[0]],
-                priority=3,
-                category="proportion"
-            ))
-
-        # 4. Financial/hierarchical data → waterfall
-        if has_categories and has_measures and 3 <= row_count <= 30 and cat_has_variety:
-            # Detect financial keywords in column names
-            financial_keywords = ['收入', '支出', '费用', '利润', '成本', '净利', 'revenue', 'cost', 'profit', 'expense']
-            col_names_lower = ' '.join([c.get('columnName', c.get('column_name', '')) for c in data_summary.columns]).lower()  # noqa: E501
-            if any(kw in col_names_lower for kw in financial_keywords):
-                recommendations.append(ChartRecommendation(
-                    chart_type="waterfall",
-                    title="增减分析",
-                    reason="检测到财务增减数据，适合瀑布图",
-                    x_axis=cat_col,
-                    y_axis=[data_summary.measures[0]],
-                    priority=4,
-                    category="flow"
-                ))
-
-        # 5. Multiple measures (>=3) → radar chart
-        if has_categories and num_measures >= 3 and row_count <= 10 and cat_has_variety:
-            recommendations.append(ChartRecommendation(
-                chart_type="radar",
-                title="多维对比",
-                reason="多个度量指标适合雷达图对比",
-                x_axis=cat_col,
-                y_axis=data_summary.measures[:6],
-                priority=5,
-                category="comparison"
-            ))
-
-        # 6. Two numeric columns → scatter
-        if num_measures >= 2:
-            recommendations.append(ChartRecommendation(
-                chart_type="scatter",
-                title="相关性分析",
-                reason="两个度量指标可分析相关性",
-                x_axis=data_summary.measures[0],
-                y_axis=[data_summary.measures[1]],
-                priority=6,
-                category="relationship"
-            ))
-
-        # 7. Pareto chart — when categories have skewed distribution
-        if has_categories and has_measures and row_count >= 5 and cat_has_variety:
-            recommendations.append(ChartRecommendation(
-                chart_type="pareto",
-                title="帕累托分析",
-                reason="分类数据适合80/20帕累托分析",
-                x_axis=cat_col,
-                y_axis=[data_summary.measures[0]],
-                priority=7,
-                category="distribution"
-            ))
-
-        # 8. Boxplot — sufficient rows for statistical distribution
-        if has_measures and row_count >= 20:
-            recommendations.append(ChartRecommendation(
-                chart_type="boxplot",
-                title="数据分布",
-                reason="数据量充足，适合箱线图展示分布",
-                x_axis=cat_col if cat_col else data_summary.measures[0],
-                y_axis=data_summary.measures[:4],
-                priority=8,
-                category="distribution"
-            ))
-
-        # 9. Horizontal bar — long category labels
-        if has_categories and has_measures and cat_has_variety:
-            recommendations.append(ChartRecommendation(
-                chart_type="bar_horizontal",
-                title="横向排行",
-                reason="适合长名称分类的横向对比",
-                x_axis=cat_col,
-                y_axis=[data_summary.measures[0]],
-                priority=9,
-                category="comparison"
-            ))
-
-        # 10. Treemap — hierarchical or categorical data with values
-        if has_categories and has_measures and 3 <= row_count <= 50 and cat_has_variety:
-            recommendations.append(ChartRecommendation(
-                chart_type="treemap",
-                title="面积占比分析",
-                reason="分类数据适合矩阵树图展示面积占比",
-                x_axis=cat_col,
-                y_axis=[data_summary.measures[0]],
-                priority=10,
-                category="hierarchy"
-            ))
-
-        # 11. Wordcloud — text column with frequency/count data
-        if has_categories and has_measures and cat_has_variety:
-            # Detect text-heavy columns (many unique values, short text)
-            col_names_lower = ' '.join([
-                c.get('columnName', c.get('column_name', ''))
-                for c in data_summary.columns
-            ]).lower()
-            text_keywords = ['关键词', '标签', 'keyword', 'tag', 'word', '词',
-                             '名称', 'name', '品类', '类型', '品牌', 'brand']
-            if any(kw in col_names_lower for kw in text_keywords):
-                recommendations.append(ChartRecommendation(
-                    chart_type="wordcloud",
-                    title="关键词云",
-                    reason="检测到文本标签列，适合词云展示频率分布",
-                    x_axis=cat_col,
-                    y_axis=[data_summary.measures[0]],
-                    priority=11,
-                    category="distribution"
-                ))
-
-        # 12. Slope — two numeric columns for before/after comparison
-        if num_measures >= 2 and has_categories and row_count <= 20:
-            recommendations.append(ChartRecommendation(
-                chart_type="slope",
-                title="前后对比",
-                reason="两个度量指标适合斜率图展示变化",
-                x_axis=cat_col,
-                y_axis=data_summary.measures[:2],
-                priority=12,
-                category="comparison"
-            ))
-
-        if not recommendations:
-            # Ultimate fallback
-            recommendations.append(ChartRecommendation(
-                chart_type="bar",
-                title="数据概览",
-                reason="基础数据展示（建议配置 LLM 获取更精准的推荐）",
-                priority=1,
-                category="comparison"
-            ))
-
+        for priority, kind in enumerate(kinds, 1):
+            rec = self._select(data_summary, {
+                "chart_type": kind, "priority": priority, "confidence": 0.0,
+                "category": "trend" if kind in ("line", "area") else "comparison",
+            }, fallback=True)
+            if rec:
+                recommendations.append(rec)
         return recommendations
 
     def _minimal_dashboard_fallback(
@@ -1380,7 +1058,7 @@ class ChartRecommender:
             "recommendations": [r.to_dict() for r in recommendations],
             "dashboard": {"layout": layout},
             "method": "fallback",
-            "message": "LLM 不可用，返回基础推荐"
+            "message": "LLM 不可用，返回基础推荐" if recommendations else NO_CHART_MESSAGE
         }
 
     def get_chart_type_info(self, chart_type: str) -> Optional[Dict[str, Any]]:

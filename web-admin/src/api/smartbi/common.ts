@@ -503,6 +503,7 @@ export interface FieldDefinition {
   fieldType: string;
   semanticType: string;
   chartRole: string;
+  source?: string;
   isDimension: boolean;
   isMeasure: boolean;
   isTime: boolean;
@@ -650,6 +651,7 @@ export interface EnrichProgress {
  * Enrich result (multi-chart + KPI)
  */
 export interface EnrichResult {
+  chartNotice?: string;
   success: boolean;
   cached?: boolean;
   cachedAt?: string;
@@ -734,6 +736,7 @@ export interface SheetResult {
   tableType?: 'index' | 'data' | 'summary' | 'metadata' | 'unknown';
   flowResult?: {
     recommendedChartType?: string;
+    chartNotice?: string;
     chartConfig?: Record<string, unknown>;
     aiAnalysis?: string;
     recommendedTemplates?: Record<string, unknown>[];

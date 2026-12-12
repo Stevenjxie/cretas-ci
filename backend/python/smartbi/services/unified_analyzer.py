@@ -44,7 +44,7 @@ from services.scenario_detector import (
     get_scenario_detector
 )
 from services.chart_recommender import (
-    DataSummary,
+    DataSummary, NO_CHART_MESSAGE,
     get_chart_recommender
 )
 from services.metric_calculator import MetricCalculator
@@ -132,10 +132,12 @@ class ChartConfig:
     recommended: bool = True         # Whether this chart is recommended
     priority: int = 1                # Display priority (1 = highest)
     confidence: float = 0.8          # LLM confidence
+    source: str = "rules"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "chartType": self.chart_type,
+            "source": self.source,
             "title": self.title,
             "config": self.config,
             "description": self.description,
@@ -208,10 +210,12 @@ class FieldInfo:
     sample_values: List[Any] = field(default_factory=list)
     statistics: Optional[Dict] = None
     confidence: float = 0.8
+    source: str = "unknown"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "name": self.name,
+            "source": self.source,
             "dataType": self.data_type,
             "semanticType": self.semantic_type,
             "chartRole": self.chart_role,
@@ -492,7 +496,7 @@ class UnifiedAnalyzer:
 
             result.success = True
             result.notes.append(f"Generated {len(result.metrics)} metrics (LLM-inferred)")
-            result.notes.append(f"Generated {len(result.charts)} charts (LLM-recommended)")
+            result.notes.append(f"Generated {len(result.charts)} charts" if result.charts else NO_CHART_MESSAGE)
             result.notes.append(f"Generated {len(result.insights)} insights")
 
             # ═══════════════════════════════════════════════════════════════
@@ -548,6 +552,9 @@ class UnifiedAnalyzer:
                 data_type=f.get("dataType", f.get("data_type", "string")),
                 semantic_type=f.get("semanticType", f.get("semantic_type", "unknown")),
                 chart_role=f.get("chartRole", f.get("chart_role", "dimension")),
+                source=f.get("source", "unknown"),
+                description=f.get("description", ""),
+                confidence=f.get("confidence", 0.8),
                 sample_values=f.get("sampleValues", f.get("sample_values", [])),
                 statistics=f.get("statistics", {})
             ))
@@ -586,8 +593,11 @@ class UnifiedAnalyzer:
         # Reconstruct charts
         charts = []
         for c in analysis.charts:
+            if c.get("chartType", c.get("chart_type")) == "table":
+                continue  # Pre-existing cache entries have no web renderer.
             charts.append(ChartConfig(
                 chart_type=c.get("chartType", c.get("chart_type", "bar")),
+                source=c.get("source", "unknown"),
                 title=c.get("title", ""),
                 config=c.get("config", {}),
                 description=c.get("description", ""),
@@ -643,7 +653,7 @@ class UnifiedAnalyzer:
             from_cache=True,
             cache_key=cache_key,
             analysis_depth=analysis.analysis_depth,
-            notes=[f"Loaded from complete cache: {cache_key}"],
+            notes=[f"Loaded from complete cache: {cache_key}"] if charts else [NO_CHART_MESSAGE],
             processing_time_ms=int((time.time() - start_time) * 1000)
         )
 
@@ -1208,6 +1218,7 @@ class UnifiedAnalyzer:
                 data_type=f.data_type,
                 semantic_type=f.semantic_type,
                 chart_role=f.chart_role,
+                source=f.source,
                 description=f.description,
                 sample_values=f.sample_values,
                 statistics=f.statistics,
@@ -1318,6 +1329,7 @@ class UnifiedAnalyzer:
                 time_columns=[f.name for f in fields if f.chart_role == "time"],
                 category_columns=[f.name for f in fields if f.semantic_type == "category"]
             )
+            data_summary.observe(df)
 
             # Get LLM recommendations
             if question:
@@ -1345,12 +1357,14 @@ class UnifiedAnalyzer:
                         data=data,
                         x_field=rec.x_axis,
                         y_fields=rec.y_axis,
+                        series_field=rec.series,
                         title=rec.title
                     )
 
                     if build_result.get("success"):
                         charts.append(ChartConfig(
                             chart_type=rec.chart_type,
+                            source=rec.source,
                             title=rec.title,
                             config=build_result.get("config", {}),
                             description=self._get_chart_description(rec.chart_type),
