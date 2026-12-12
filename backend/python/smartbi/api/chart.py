@@ -444,7 +444,7 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
     """
     try:
         import pandas as pd
-        from services.chart_recommender import get_chart_recommender, DataSummary
+        from services.chart_recommender import get_chart_recommender, DataSummary, NO_CHART_MESSAGE
         from smartbi.api.chart_heuristics import (
             filter_id_like_columns,
             is_id_like_column_name,
@@ -528,6 +528,9 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
             use_cache=True
         )
 
+        method = "llm" if recommendations and all(r.source == "llm" for r in recommendations) else "fallback"
+        recommendations = list(recommendations)  # Don't inject into a cached list.
+
         # ── Rule-based injection: budget_comparison chart ──
         if not any(r.chart_type == "budget_comparison" for r in recommendations):
             budget_rec = _try_budget_comparison_recommendation(df)
@@ -535,6 +538,7 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
                 recommendations.append(budget_rec)
                 logger.info("[BudgetInjection] Appended budget_comparison recommendation")
 
+        no_chart = not recommendations and not data_summary.choices()
         # Filter excluded types
         if request.excludeTypes:
             exclude_set = set(request.excludeTypes)
@@ -561,7 +565,7 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
                     for r in recommendations
                 ],
                 "diversityScore": len(set(r.chart_type for r in recommendations)) / max(len(recommendations), 1),
-                "method": "llm" if recommendations and all(r.source == "llm" for r in recommendations) else "fallback",
+                "method": "no_chart" if no_chart else method,
                 "dataInfo": {
                     "rowCount": len(df),
                     "numericColumns": numeric_cols,
@@ -569,7 +573,7 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
                     "dateColumns": date_cols
                 }
             },
-            "message": "ok"
+            "message": NO_CHART_MESSAGE if no_chart else "ok"
         }
 
         return result

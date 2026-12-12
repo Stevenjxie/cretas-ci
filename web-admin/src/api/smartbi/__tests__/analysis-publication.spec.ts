@@ -1,4 +1,5 @@
-import { flushPromises } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ insights: vi.fn(), save: vi.fn() }));
@@ -23,6 +24,8 @@ vi.mock('../python-service', () => ({
 }));
 
 import { enrichSheetAnalysis } from '../analysis';
+import { batchBuildCharts, recommendChart, smartRecommendChart } from '../python-service';
+import SheetInfoStrip from '@/views/smart-bi/analysis/SheetInfoStrip.vue';
 
 const insights = { success: true, insights: [{ type: 'trend', text: '数量由10增加到20。' }] };
 beforeEach(() => {
@@ -59,4 +62,27 @@ describe('real enrichment orchestration publication lifecycle', () => {
     await enrichSheetAnalysis(7003, true, progress => { if (progress.phase === 'complete') active = false; }, () => active);
     expect(h.save).not.toHaveBeenCalled();
   });
+});
+
+it('shows the no-chart message in the sheet even when there is no AI insight', async () => {
+  const message = '这组数据不适合画图，请查看原始表格。';
+  vi.mocked(smartRecommendChart).mockResolvedValueOnce({
+    success: true, method: 'no_chart', recommendations: [], error: message,
+  });
+  vi.mocked(recommendChart).mockClear();
+  vi.mocked(batchBuildCharts).mockClear();
+  h.insights.mockResolvedValueOnce({ success: false });
+  const result = await enrichSheetAnalysis(7004, true);
+  expect(result.success).toBe(true);
+  expect(result.chartNotice).toBe(message);
+  expect(result.rawData).toHaveLength(2);
+  expect(result.charts).toBeUndefined();
+  expect(recommendChart).not.toHaveBeenCalled();
+  expect(batchBuildCharts).not.toHaveBeenCalled();
+  expect(h.save).not.toHaveBeenCalled();
+  const wrapper = mount(SheetInfoStrip, {
+    props: { recommendedChartType: result.chartNotice, description: '', savedRows: 2 },
+    global: { plugins: [ElementPlus] },
+  });
+  expect(wrapper.text()).toContain(message);
 });

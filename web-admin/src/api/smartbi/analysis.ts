@@ -1101,7 +1101,7 @@ import {
  */
 function buildChartPlan(
   cleanedData: Record<string, unknown>[],
-  recommendations: Array<{ chartType: string; xField?: string; yFields?: string[]; priority: number }>,
+  recommendations: Array<{ chartType: string; xField?: string; yFields?: string[]; seriesField?: string; priority: number }>,
   dataInfo: { numericColumns: string[]; categoricalColumns: string[]; dateColumns: string[] },
   monthlyColumns: string[],
   labelField: string,
@@ -1230,7 +1230,7 @@ function buildChartPlan(
 
     plans.push({
       chartType: rec.chartType, data: chartData, xField: rec.xField,
-      yFields: rec.yFields, title: titleOf(rec.chartType, rec.xField!, rec.yFields!)
+      yFields: rec.yFields, seriesField: rec.seriesField, title: titleOf(rec.chartType, rec.xField!, rec.yFields!)
     });
     usedTypes.add(rec.chartType);
   }
@@ -1572,8 +1572,10 @@ async function _doEnrichSheetAnalysis(
     const summaryRes = summarySettled.status === 'fulfilled'
       ? summarySettled.value
       : { success: false as const, columnTypes: {} as Record<string, string>, stats: {} as Record<string, unknown> };
+    const chartNotice = smartRecRes.success && smartRecRes.method === 'no_chart'
+      ? smartRecRes.error : undefined;
     let recRes: Awaited<ReturnType<typeof recommendChart>>;
-    if (smartRecRes.success && 'recommendations' in smartRecRes && smartRecRes.recommendations?.length) {
+    if (smartRecRes.success && (chartNotice || smartRecRes.recommendations?.length)) {
       recRes = {
         success: true,
         recommendations: smartRecRes.recommendations,
@@ -1606,7 +1608,7 @@ async function _doEnrichSheetAnalysis(
         return !SUBTOTAL_SUMMARY_PATTERN.test(label);
       });
     }
-    const plans = buildChartPlan(cleanedData, recommendations, enhancedDataInfo, monthlyColumns, labelField, uploadId, displayNameMap);
+    const plans = chartNotice ? [] : buildChartPlan(cleanedData, recommendations, enhancedDataInfo, monthlyColumns, labelField, uploadId, displayNameMap);
     tick('detect+buildPlan', t0);
 
     // Notify KPI ready — user sees KPI cards within ~2-3s
@@ -1654,6 +1656,7 @@ async function _doEnrichSheetAnalysis(
               data: plan.data,
               xField: plan.xField,
               yFields: plan.yFields,
+              seriesField: plan.seriesField,
               title: plan.title
             });
             if (res.success && res.option) {
@@ -1693,6 +1696,7 @@ async function _doEnrichSheetAnalysis(
                 data: cleanedData.slice(0, 200),
                 xField: rec.xField,
                 yFields: rec.yFields,
+                seriesField: rec.seriesField,
                 title: rec.title || charts[idx].title
               });
               if (res.success && res.option && !isSeriesEmpty(res.option)) {
@@ -1886,9 +1890,10 @@ async function _doEnrichSheetAnalysis(
 
     if (import.meta.env.DEV) console.table(timings);
 
-    const hasContent = !!(charts.length || aiAnalysis);
+    const hasContent = !!(charts.length || aiAnalysis || chartNotice);
     const enrichResult: EnrichResult = {
       success: hasContent,
+      chartNotice,
       charts: charts.length ? charts : undefined,
       kpiSummary,
       financialMetrics,
@@ -1906,7 +1911,8 @@ async function _doEnrichSheetAnalysis(
     onProgress?.({ phase: 'complete', partial: enrichResult });
 
     if (mayPublish && !mayPublish()) return { success: false, error: '分析已取消' };
-    if (hasContent) {
+    // The persistent cache has no chart notice field. Do not lose it on reload.
+    if (hasContent && !chartNotice) {
       saveAnalysisToCache(uploadId, getFactoryId(), enrichResult).catch(() => {});
     }
 
