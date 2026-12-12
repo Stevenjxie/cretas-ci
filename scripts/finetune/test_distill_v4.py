@@ -117,5 +117,12 @@ def test_sensitive_list_covers_every_money_keyword_read_intent(table):
     missing, stale = si.check_complete(table)
     assert missing == [] and stale == []
     assert si.risk_class('WAGE_COST_SUMMARY', table) == 'sensitive'
+    for code in ('COST_QUERY', 'HR_MY_WAGE_QUERY', 'ORDER_LIST', 'PURCHASE_ORDER_PERIOD_SUMMARY',
+                 'REPORT_BOM_COST_RANK', 'REPORT_INVENTORY', 'REPORT_LABOR_COST_SHARE',
+                 'REPORT_SALES_MARGIN_SUMMARY'):
+        assert si.risk_class(code, table) == 'sensitive', code
+    assert si.risk_class('INVENTORY_INBOUND_PERIOD_SUMMARY', table) == 'ordinary'
+    unknown = dict(table, NEW_READ=dict(read_only=True, name='金额', description=''))
+    assert si.check_complete(unknown) == (['NEW_READ'], [])
     assert si.risk_class(next(c for c, v in table.items() if v['read_only'] is False), table) == 'write'
     assert si.risk_class(None, table) is None

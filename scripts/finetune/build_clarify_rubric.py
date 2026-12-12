@@ -53,7 +53,7 @@ RULES = [
          note='含糊动词 + 只读功能唯一（候选里该对象没有写功能）时不适用本条，按 G5 直接选查询。'),
     dict(id='G2_SEVERAL_FIT', label='NEED_CLARIFY',
          rule='候选里有两个以上功能都说得通、含义不同，state 也无法排除其中之一：先问用户要哪一个。',
-         source=[_line_of(DECISION_PY, '上面有两个以上的功能都说得通')]),
+         source=[_line_of(DECISION_PY, '两个以上含义不同的功能都说得通且上文排除不了')]),
     dict(id='G3_REFERENT_UNKNOWN', label='NEED_CLARIFY',
          rule='用“这个/那个/这批/这单/那台/它”等指代具体对象，但 state 为空或 state 里没有可对应的对象（confirmed_params 与 last_action 都对不上），'
               '且目标功能需要该对象才能执行：先问是哪一个。state 能对上时按 state 续接（CHANGE_PARAM/PAGE），不要澄清。',
@@ -61,7 +61,7 @@ RULES = [
     dict(id='G4_MUST_ASK_MISSING', label='NEED_CLARIFY',
          rule='功能已经确定，但该功能 intents[*].must_ask 里的参数（必填且无默认值）在当前句和 state 里都拿不到：先问这个参数。'
               '只看 must_ask；defaults 和 optional 里的参数缺了不问。',
-         source=[_line_of(DECISION_PY, '缺了关键信息必须先问用户')]),
+         source=[_line_of(DECISION_PY, '缺的只是有默认值的条件'), _line_of(DECISION_PY, '缺了无法默认的关键信息才问')]),
     dict(id='G5_DEFAULTS_DO_NOT_ASK', label='NEW_TASK',
          rule='功能确定、must_ask 都有了（或该功能没有 must_ask），其余参数有默认值或可以不填：直接选该功能，不要澄清。'
               '例如“帮我看看订单”对应订单列表且无必填参数 → NEW_TASK；时间范围、条数、排序缺省时用默认值。'
@@ -79,7 +79,7 @@ RULES = [
          rule='state.pending_fields 不为空（系统正在等用户回答这些字段），而当前句没有给出其中任何一个字段的值，'
               '只是含糊地催促或重复任务（如“这个先弄一下”“看一下”“帮我处理”），也没有换任务或取消：是 NEED_CLARIFY（继续追问该字段），'
               '不是 CHANGE_PARAM——CHANGE_PARAM 要求句子里真的有新参数值。',
-         source=[_line_of(DECISION_PY, '缺了关键信息必须先问用户'),
+         source=[_line_of(DECISION_PY, '系统正在追问某个字段，这句话却没有给出它'),
                  _line_of(PIPELINE_PY, "'CHANGE_PARAM=沿用上一轮任务")]),
 ]
 
@@ -120,10 +120,10 @@ RULES_V3 = [
     dict(id='C4_TARGET_UNKNOWN', label='NEED_CLARIFY',
          rule='用“这个/那个/它”指代，句子里没有具体业务名词，state 里也对不上任何对象，看不出要做哪件事：先问。'
               '必填参数缺了、又没有合理默认（不是时间、条数、范围这类能默认的）也先问。',
-         source=[STEVE_V3 + ' 总原则“目标本身两可的，先问”', _line_of(DECISION_PY, '缺了关键信息必须先问用户')]),
+         source=[STEVE_V3 + ' 总原则“目标本身两可的，先问”', _line_of(DECISION_PY, '缺了无法默认的关键信息才问')]),
     dict(id='C5_PENDING_NOT_ANSWERED', label='NEED_CLARIFY',
          rule='state.pending_fields 不为空，当前句没有给出其中任何字段的值，也没有换任务或取消：继续追问该字段。',
-         source=[_line_of(DECISION_PY, '缺了关键信息必须先问用户'), _line_of(PIPELINE_PY, "'CHANGE_PARAM=沿用上一轮任务")]),
+         source=[_line_of(DECISION_PY, '系统正在追问某个字段，这句话却没有给出它'), _line_of(PIPELINE_PY, "'CHANGE_PARAM=沿用上一轮任务")]),
     dict(id='E1_READ_WITH_DEFAULTS', label='NEW_TASK',
          rule='只读查询、缺的参数有合理默认且不会误导：直接执行，回复里写明用了什么默认。'
               '没说时间默认最近 7 天；“过期”只指已经过期（不混入快过期）；结果多时先给最近 20 条并写明总条数。',
@@ -196,7 +196,7 @@ CONFUSIONS = [
          intents=['REPORT_COST_VARIANCE', 'SKU_GROSS_MARGIN', 'WAGE_COST_SUMMARY', 'COST_QUERY'],
          question='您要看成本差异（实际比标准多了多少）、产品毛利率、人工工资成本，还是成本明细？',
          resolve_when=['差多少/超了/偏差/差异 → REPORT_COST_VARIANCE', '毛利/赚多少/利润率（按产品） → SKU_GROSS_MARGIN',
-                       '工资/人工成本 → WAGE_COST_SUMMARY', '成本多少（未限定） → COST_QUERY（Tool 声明为 WRITE，不可直出）']),
+                       '工资/人工成本 → WAGE_COST_SUMMARY', '成本多少（未限定） → COST_QUERY']),
     dict(id='C_QUALITY_VIEW', term='质检情况/质量怎么样',
          intents=['QUALITY_CHECK_QUERY', 'QUALITY_STATS', 'QUALITY_CRITICAL_ITEMS', 'QUALITY_CHECK_SUMMARY', 'REPORT_QUALITY',
                   'QUALITY_DEFECT_QUERY'],
