@@ -456,14 +456,16 @@ public class SmartBIDashboardController {
 
     /**
      * B692 cost-structure block: the one decision for who sees its amounts. A platform reader sees them on the
-     * admitted customer-dashboard read of the path factory (Steve 2026-12-12); a factory reader follows the same
-     * price decision as the other dashboard amounts. Hidden ⇒ amounts null + amountsHidden, never 0.
+     * admitted customer-dashboard read of the path factory (Steve 2026-12-12); a factory reader needs the price
+     * permission and the finance-column read. Hidden ⇒ only period + amountsHidden + hiddenReason, never 0.
      */
     private CostStructureSummary projectCostStructure(String factoryId, CostStructureSummary costStructure) {
         if (costStructure == null) return null;
+        // Factory reader: price permission AND the response mask's finance-column rule (R2 ruling 2026-12-12), so
+        // every reader whose amounts the mask would null gets the hidden flag instead of silent nulls.
         boolean visible = InsightPriceAccess.platformDashboardReader().isPresent()
                 ? InsightPriceAccess.platformCustomerDashboardRead(factoryId)
-                : amountsVisible(factoryId);
+                : insightPrices != null && insightPrices.currentPriceAndFinanceColumns(factoryId);
         return visible ? costStructure : costStructure.hideAmounts(DashboardPriceProjection.hiddenNotice());
     }
 

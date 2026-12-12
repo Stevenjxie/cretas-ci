@@ -34,8 +34,9 @@ public class CostStructureSummary {
     private BigDecimal overheadCost;
     private BigDecimal totalCost;
 
-    /** False when the period has no usable cost records; the amounts are then null. */
-    private boolean available;
+    /** False when the period has no usable cost records; the amounts are then null. Absent when hidden. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean available;
 
     /** Why the totals are unavailable, in the request language. Null when available. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -52,10 +53,14 @@ public class CostStructureSummary {
         return CostStructureSummary.builder().available(false).unavailableReason(reason).build();
     }
 
-    /** The same block without any amount; availability stays, it is not an amount. */
+    /**
+     * The block a reader without the permission gets: only the period, the hidden flag and the reason. No amount,
+     * and no data-presence information either (available / unavailableReason / basis would tell whether cost
+     * was uploaded and how many records are incomplete).
+     */
     public CostStructureSummary hideAmounts(String reason) {
-        return toBuilder()
-                .materialCost(null).laborCost(null).overheadCost(null).totalCost(null)
+        return CostStructureSummary.builder()
+                .period(period).startDate(startDate).endDate(endDate)
                 .amountsHidden(true).hiddenReason(reason)
                 .build();
     }
