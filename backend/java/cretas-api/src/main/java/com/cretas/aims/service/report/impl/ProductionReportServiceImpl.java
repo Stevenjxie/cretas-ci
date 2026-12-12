@@ -21,6 +21,7 @@ import com.cretas.aims.repository.ProductionLineRepository;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.service.AIAnalysisService;
 import com.cretas.aims.service.ProcessingService;
+import com.cretas.aims.service.finance.FinanceReportText;
 import com.cretas.aims.service.report.ProductionReportService;
 import com.cretas.aims.service.report.ArApReportProjection;
 import lombok.RequiredArgsConstructor;
@@ -272,8 +273,8 @@ public class ProductionReportServiceImpl implements ProductionReportService {
                 : costForAvg.divide(BigDecimal.valueOf(planCount), 2, RoundingMode.HALF_UP));
         if (planCount > 0 && !allRecorded) {
             report.put("avgCostPerPlanNote", visibleCosts == null
-                    ? "完工计划 " + endedPlans + " 个, 只有 " + costRecorded + " 个录了成本, 平均每计划成本算不出"
-                    : "有完工计划没录成本, 平均每计划成本算不出");
+                    ? FinanceReportText.say("avgCost.missingCount", endedPlans, costRecorded)
+                    : FinanceReportText.say("avgCost.missingScoped"));
         }
         // 利润计算
         // ⛔ 成本未知时利润**算不出来** —— 原来 totalCost 兜 0, 于是「利润 = 营收」,
@@ -291,7 +292,7 @@ public class ProductionReportServiceImpl implements ProductionReportService {
         if (visibleCosts != null && visibleCosts.partial()) {
             report.put("totalProfit", null);
             report.put("profitMargin", null);
-            report.put("profitUnavailableReason", "营收含工艺保密产品而成本不含，利润不可计算");
+            report.put("profitUnavailableReason", FinanceReportText.say("profit.unavailableScoped"));
         }
         // 应收应付: 与「财务管理 → 应收应付」同一份实现 (ArApService#getFinanceOverview, 挂账单据口径)。
         // PROTO-DEMO-ARAP (2026-11-18): 原来读客户/供应商主数据上的 current_balance —— 那是可手改、可随整厂复制

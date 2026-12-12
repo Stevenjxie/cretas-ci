@@ -5,6 +5,35 @@ from types import SimpleNamespace
 import pytest
 
 
+@pytest.mark.parametrize(("endpoint", "data"), [
+    ("yield-trend", {"trend": []}),
+    ("cost-structure", {"rows": [], "summary": {}}),
+    ("product-cost-compare", {"products": []}),
+])
+def test_empty_production_endpoint_localizes_message(monkeypatch, endpoint, data):
+    from unittest.mock import AsyncMock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from smartbi.api import factory_production_gold as gold
+
+    monkeypatch.setattr(gold, "_get_factory_id", lambda _: "SYNTH-FACTORY")
+    monkeypatch.setattr(gold, "_query_gold", AsyncMock(return_value=([], None)))
+    monkeypatch.setattr(gold, "_query_fact_product_rows", AsyncMock(return_value=([], None)))
+    app = FastAPI()
+    app.include_router(gold.router, prefix="/api/smartbi")
+
+    with TestClient(app) as client:
+        for language, message in (
+            ("it-IT", "Nessun dato di produzione disponibile"),
+            ("zh-CN", "暂无生产数据"),
+        ):
+            response = client.get(f"/api/smartbi/factory/{endpoint}", headers={"Accept-Language": language})
+            assert response.status_code == 200
+            assert response.json() == {"success": True, "data": data, "message": message}
+
+
 def _request():
     return SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="factory_super_admin"))
 
