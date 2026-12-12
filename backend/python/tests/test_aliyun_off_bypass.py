@@ -192,7 +192,7 @@ async def test_kb_chat_local(monkeypatch):
 
     async def local(slot, payload, **kwargs):
         assert slot == router.SLOT.CHAT
-        assert kwargs["chain"] == ["local_canada"]
+        assert kwargs["chain"] is None
         served["served_by"] = "/".join(router._LOCAL_PAIR)
         return {"choices": [{"finish_reason": "stop", "message": {"content": "answer"}}]}
 

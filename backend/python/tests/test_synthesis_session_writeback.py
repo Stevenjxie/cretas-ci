@@ -195,6 +195,20 @@ async def test_writeback_skips_degraded_source(synthesis_mocks):
 
 
 @pytest.mark.asyncio
+async def test_busy_stream_has_no_success_or_writeback(synthesis_mocks, monkeypatch):
+    from common.llm_router import LocalModelBusy
+
+    async def busy(*args, **kwargs):
+        raise LocalModelBusy("insights", ["timeout"])
+
+    monkeypatch.setattr(_FakeEngine, "synthesize", busy)
+    response = await syn.comprehensive_stream(_request(), syn.SynthesisRequest(question="分析本月", session_id="busy"))
+    stream = "".join([part async for part in response.body_iterator])
+    assert "event: error" in stream and "AI 正忙，请稍后再试" in stream
+    assert "event: done" not in stream and not synthesis_mocks[0]
+
+
+@pytest.mark.asyncio
 async def test_comprehensive_stream_writes_back_after_done_event(synthesis_mocks):
     calls, lookup_calls, _service = synthesis_mocks
     body = syn.SynthesisRequest(question="哪家分店最拖后腿", session_id="sid-stream")

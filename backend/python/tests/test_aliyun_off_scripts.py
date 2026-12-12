@@ -163,7 +163,7 @@ def test_eval_settings_cannot_opt_in(monkeypatch, tmp_path):
     assert os.environ["LLM_TEST_OPTION"] == "ok"
 
 
-def test_allow_local_measures_actual_model(monkeypatch, tmp_path, capsys, egress_as_factory_request):
+def test_allow_local_measures_actual_model(monkeypatch, tmp_path, capsys, egress_as_factory_request, canada_27b):
     from common import llm_router as router
 
     script = ROOT / "tests/semantic-read/measure_fallback_tokens.py"

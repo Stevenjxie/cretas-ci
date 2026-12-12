@@ -111,11 +111,11 @@ Chat = Callable[[str, str], Awaitable[LlmReply]]
 def assert_model_allowed(provider: str, model: str) -> None:
     """Only accept the registered local ladder or allowlisted cloud chat models."""
     from common.llm_router import (
-        ALIYUN_DECISION_PAIRS, DECISION_ALIYUN_ALLOWLIST, _Q1_LOCAL_LADDER_PAIRS, is_paid_denied,
+        ALIYUN_DECISION_PAIRS, DECISION_ALIYUN_ALLOWLIST, _Q1_LOCAL_LADDER_PAIRS, _aurora_pair, is_paid_denied,
     )
     if is_paid_denied(model):  # 与路由计费闸同一份禁用名单(含 qwen3.8-flash 及其后缀)
         raise ValueError(f"model not allowed: {model}")
-    if provider == "mac-mini" or (provider, model) in _Q1_LOCAL_LADDER_PAIRS:
+    if provider == "mac-mini" or (provider, model) in _Q1_LOCAL_LADDER_PAIRS or (provider, model) == _aurora_pair():
         return
     if (provider, model) in ALIYUN_DECISION_PAIRS:  # 工作空间决策模型只走原生决策接口, 不能当聊天型号
         raise ValueError(f"workspace-only decision model, not a chat model: {provider}/{model}")
@@ -257,7 +257,7 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
                "temperature": 0.1, "max_tokens": 512}
     with llm_caller_context("kb_answer"), utterance_egress():
         try:
-            accounts = ["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"] if aliyun_enabled() else ["local_canada"]
+            accounts = ["aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"] if aliyun_enabled() else None
             body = await call_chain(SLOT.CHAT, payload, chain=accounts, ordered_accounts=True,
                                     timeout=ROUTER_PROVIDER_TIMEOUT_S, total_timeout=ROUTER_TOTAL_TIMEOUT_S)
         except LLMChainExhausted as exc:

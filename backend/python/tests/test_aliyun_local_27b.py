@@ -1,0 +1,146 @@
+"""Operating reports share CHAT; SmartBI synthesis shares INSIGHTS."""
+import datetime
+import json
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from common import ai_level_context, llm_router as r
+from llm.api.endpoints import router
+
+CANADA = ("local_canada", "qwen3.8:27b-cretas16k")
+AURORA = ("local_aurora_27b", "qwen3.8:27b")
+BUSY = "AI 正忙，请稍后再试"
+
+
+@pytest.fixture
+def nodes(monkeypatch, canada_27b, egress_as_factory_request):
+    monkeypatch.delenv("LLM_ALIYUN_ENABLED", raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("LLM_LOCAL_CANADA_BASE_URL", "http://127.0.0.1:11437/v1")
+    monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "offline")
+    monkeypatch.setenv("LLM_LOCAL_AURORA_27B_BASE_URL", "http://127.0.0.1:11441/v1")
+    monkeypatch.setenv("LLM_LOCAL_AURORA_27B_MODEL", AURORA[1])
+    monkeypatch.setenv("LLM_LOCAL_AURORA_27B_API_KEY", "offline")
+    monkeypatch.setattr(r, "_aurora_quiet_hours", lambda: False)
+    monkeypatch.setattr(r, "_f006_lease_is_idle", lambda: True)
+    for name in ("_local_inflight", "_aurora_first", "_CB_FAILURES", "_CB_LAST_FAIL"):
+        monkeypatch.setattr(r, name, {})
+    monkeypatch.setattr(ai_level_context, "configured_chain", lambda slot: [r._LOCAL_PAIR])
+    hits = []
+
+    def send(req):
+        hits.append((req.url.port, json.loads(req.content)["model"]))
+        if outcomes.get(len(hits)) == "timeout":
+            raise httpx.ReadTimeout("test")
+        if outcomes.get(len(hits)) == "ok":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "local answer"},
+                                                          "finish_reason": "stop"}]})
+        return httpx.Response(503)
+
+    outcomes = {}
+    client = httpx.AsyncClient(transport=httpx.MockTransport(send))
+    monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/llm")
+    with TestClient(app) as api:
+        yield api, hits, outcomes
+
+
+@pytest.mark.parametrize("slot", [r.SLOT.CHAT, r.SLOT.INSIGHTS])
+def test_snapshot(nodes, slot, monkeypatch):
+    assert r.SLOT_MODELS[slot] == [CANADA, AURORA]
+    monkeypatch.setenv("LLM_LOCAL_AURORA_27B_MODEL", "qwen3:8b")
+    assert r._build_chain(slot) == [CANADA]
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_BASE_URL")
+    monkeypatch.setenv("LLM_LOCAL_AURORA_27B_MODEL", AURORA[1])
+    assert r._build_chain(slot) == [CANADA]
+
+
+def ask(api, slot="chat", path="chat"):
+    return api.post("/api/llm/" + path, json={"slot": slot, "messages": [{"role": "user", "content": "hi"}]})
+
+
+@pytest.mark.parametrize("slot", ["chat", "insights"])
+@pytest.mark.parametrize("path", ["chat", "chat-stream"])
+def test_both_fail(nodes, slot, path):
+    api, hits, _ = nodes
+    response = ask(api, slot, path)
+    assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
+    if path == "chat":
+        assert response.status_code == 503
+        assert response.json()["success"] is False
+        assert response.json()["message"] == BUSY
+    else:
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
+        assert events == [{"type": "error", "message": BUSY, "reason": "local_busy"}]
+
+
+def test_legacy_report_reasoning_only(nodes, monkeypatch):
+    from llm.api.endpoints import LLMRequest, _request_slot
+
+    api, hits, _ = nodes
+    payload = {"slot": "reasoning", "caller": "llm.report", "messages": [{"role": "user", "content": "report"}]}
+    assert api.post("/api/llm/chat", json=payload).json()["message"] == BUSY
+    assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
+    assert _request_slot(LLMRequest(**dict(payload, caller=None))) == r.SLOT.REASONING
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
+    assert _request_slot(LLMRequest(**payload)) == r.SLOT.REASONING
+
+
+def test_timeouts(nodes):
+    api, hits, outcomes = nodes
+    outcomes.update({1: "timeout", 2: "timeout"})
+    assert ask(api).json()["message"] == BUSY
+    assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
+    assert not r._local_inflight
+
+
+def test_rotation_and_failover(nodes):
+    api, hits, outcomes = nodes
+    outcomes.update({2: "ok", 4: "ok"})
+    for _ in range(2):
+        assert ask(api).json()["choices"][0]["message"]["content"] == "local answer"
+    assert [port for port, _ in hits] == [11437, 11441, 11441, 11437]
+    assert not r._local_inflight
+
+
+def test_cap_across_slots_and_stream(nodes, monkeypatch):
+    api, hits, _ = nodes
+    assert r._local_try_acquire(AURORA)
+    try:
+        assert not r._local_try_acquire(AURORA)
+        assert ask(api).json()["message"] == BUSY
+        assert BUSY in ask(api, "insights", "chat-stream").text
+        assert hits == [(11437, CANADA[1])] * 2
+    finally:
+        r._local_release(AURORA)
+    monkeypatch.setattr(r, "_AURORA_MAX_INFLIGHT", 2)
+    assert [r._local_try_acquire(AURORA) for _ in range(3)] == [True, True, False]
+
+
+@pytest.mark.parametrize("hour,minute,skip", [(15, 29, False), (15, 30, True), (16, 29, True), (16, 30, False)])
+def test_window(hour, minute, skip):
+    assert r._aurora_quiet_hours(datetime.datetime(2026, 12, 12, hour, minute, tzinfo=datetime.timezone.utc)) is skip
+
+
+@pytest.mark.parametrize("reason", ["window", "unconfigured", "f006"])
+def test_canada_only(nodes, monkeypatch, reason):
+    api, hits, _ = nodes
+    if reason == "window":
+        monkeypatch.setattr(r, "_aurora_quiet_hours", lambda: True)
+    elif reason == "f006":
+        monkeypatch.setattr(r, "_f006_lease_is_idle", lambda: False)
+    else:
+        monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    assert ask(api).json()["message"] == BUSY
+    assert hits == [(11437, CANADA[1])]
+
+
+def test_circuits_open(nodes, monkeypatch):
+    api, hits, _ = nodes
+    monkeypatch.setattr(r, "_cb_should_skip", lambda key: True)
+    assert ask(api).json()["message"] == BUSY
+    assert not hits

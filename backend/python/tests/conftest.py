@@ -18,6 +18,19 @@ import httpx
 # crash on `import pandas`; making it lazy lets unit tests that don't need
 # Excel parsing run without triggering the dependency chain.
 
+@pytest.fixture
+def canada_27b(monkeypatch):
+    from common import llm_router as router
+
+    pair = ("local_canada", "qwen3.8:27b-cretas16k")
+    monkeypatch.setattr(router, "_LOCAL_27B_PAIR", pair)
+    monkeypatch.setattr(router, "_Q1_LOCAL_27B", [pair])
+    monkeypatch.setitem(router._SAFE_MODELS, pair, None)
+    monkeypatch.setattr(router, "_MINIMAL_SAFE_SET", router._MINIMAL_SAFE_SET | {pair})
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL", raising=False)
+    return pair
+
+
 # ── Paths ──────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent  # my-prototype-logistics/
 PYTHON_ROOT = PROJECT_ROOT / "backend" / "python"
