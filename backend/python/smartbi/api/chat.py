@@ -1772,7 +1772,7 @@ async def _general_analysis(
     (
         trusted_role,
         trusted_user_key,
-        _,
+        trusted_user_id,
     ) = _trusted_chat_identity(http_request)
     # Cache lookup (include query text in key for general-analysis).
     # factory_id MUST be part of the key: when request.data is empty this
@@ -1829,11 +1829,14 @@ async def _general_analysis(
                 try:
                     insight_gen = InsightGenerator()
                     completed = False
+                    receipt = None
+                    from smartbi.services import student_capture
 
                     async def generate_text():
-                        nonlocal completed
+                        nonlocal completed, receipt
                         if locale == DEFAULT_AI_LOCALE:
-                            answer, reason = await text_with_finish_reason(insight_gen.generate_text_analysis(query))
+                            with student_capture.bind_student_call() as receipt:
+                                answer, reason = await text_with_finish_reason(insight_gen.generate_text_analysis(query))
                             completed = is_complete_finish_reason(reason)
                             if answer:
                                 _require_chinese_model_answer(answer)
@@ -1881,7 +1884,13 @@ async def _general_analysis(
                     # LLM answer (text-only, no-data branch). Cache-hit returns
                     # above this point so this is always a fresh teacher pair.
                     # No structured data available → data_context=None → quality=3.
-                    if llm_result and completed:
+                    if receipt and student_capture.local_student(receipt):
+                        # Never put a local student's answer in the existing teacher/cache table.
+                        if completed and not generated["cacheHit"] and llm_result.strip() and source_upload_id is None:
+                            await student_capture.capture(
+                                http_request, request, receipt, answer, trusted_user_id, trusted_role, can_view_insight_prices,
+                            )
+                    elif llm_result and completed:
                         await _capture_qa_distillation(
                             query, answer, http_request,
                             data_context=None,
