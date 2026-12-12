@@ -275,6 +275,10 @@ public class AIAnalysisService {
                 result = analyzeCostDirect(factoryId, batchId, sentInput, enableThinking, thinkingBudget,
                         reportIdentity, llmInput, language, redacted);
             } catch (Exception e) {
+                if (e instanceof com.cretas.aims.exception.BusinessException busy
+                        && "LOCAL_MODEL_BUSY".equals(busy.getErrorCode())) {
+                    throw busy;
+                }
                 log.warn("[DashScope Direct] 直接调用失败，回退到 Python 服务: {}", e.getMessage());
                 // 回退到 Python 服务
             }

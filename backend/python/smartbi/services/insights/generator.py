@@ -25,6 +25,7 @@ from . import data_summarizer as ds
 from . import scenario_context as sc
 from . import prompt_builder as pb
 from . import llm_client as llm
+from common.llm_router import LocalModelBusy
 from common.llm_client import EgressRedactionError, egress_refusal_message
 
 # 洞察失败时给用户的固定说明 (异常细节只进服务端日志; 外发拒绝另有说明)
@@ -156,6 +157,8 @@ class InsightGenerator:
 
             return result
 
+        except LocalModelBusy as exc:
+            return {"success": False, "message": str(exc), "error": str(exc), "reason": "local_busy", "insights": []}
         except EgressRedactionError as e:
             logger.warning("Insight generation refused at LLM egress: %s", e)
             return {"success": False, "error": egress_refusal_message(e), "insights": []}
@@ -359,6 +362,9 @@ class InsightGenerator:
                 "completed": completion.completed,
             }
 
+        except LocalModelBusy as exc:
+            yield {"event": "error", "data": json.dumps(
+                {"success": False, "message": str(exc), "error": str(exc)}, ensure_ascii=False)}
         except EgressRedactionError as e:
             logger.warning("Streaming insight refused at LLM egress: %s", e)
             yield {
@@ -502,7 +508,7 @@ class InsightGenerator:
                 (metrics or []) + overall_ratio_facts(df) + overall_factory_facts(df),
             )
 
-        except EgressRedactionError:
+        except (EgressRedactionError, LocalModelBusy):
             # 外发被拦: 不拿统计兜底冒充 AI 洞察 (还会被当成 method=llm 写进缓存), 抛给入口报错 (复审 H3)
             raise
         except Exception as e:

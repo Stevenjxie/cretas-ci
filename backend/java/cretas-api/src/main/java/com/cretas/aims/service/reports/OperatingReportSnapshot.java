@@ -33,6 +33,7 @@ public record OperatingReportSnapshot(
     public enum Status { SUCCESS, FAILED }
     public enum Failure {
         SOURCE_UNAVAILABLE("经营数据查询失败，请稍后重试或联系管理员检查数据服务。"),
+        MODEL_BUSY("AI 正忙，请稍后再试"),
         MODEL_UNAVAILABLE("AI 解读生成失败，请稍后重试。"),
         MODEL_OUTPUT_INVALID("AI 解读未通过结构和指标引用校验，请重新生成。"),
         INVALID_SNAPSHOT("报告内容无法解析，请重新生成。"),

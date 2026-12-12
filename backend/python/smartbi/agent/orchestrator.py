@@ -49,7 +49,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 import asyncpg
 import httpx
 
-from common.llm_router import call_chain, call_chain_stream, is_complete_finish_reason, SLOT
+from common.llm_router import LocalModelBusy, call_chain, call_chain_stream, is_complete_finish_reason, SLOT
 from common.llm_metrics import llm_caller_context
 from common.llm_redactor import (
     redaction_scope,
@@ -423,6 +423,8 @@ class AgentOrchestrator:
                 register_values_for_egress(_collect_sensitive_names(data))
                 answer, tokens, resolved_model, finish_reason = await self._call_llm(user_prompt, factory_id)
                 answer = restore_in_scope(answer)
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.exception("LLM call failed: %s", e)
             return InsightResponse(
@@ -738,6 +740,9 @@ class AgentOrchestrator:
             tail = _restorer.flush()
             if tail and emit_live:
                 yield {"type": "delta", "text": tail}
+        except LocalModelBusy as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
         except Exception as e:
             logger.exception("LLM stream failed: %s", e)
             # Emit degraded tail so client gets a valid terminator

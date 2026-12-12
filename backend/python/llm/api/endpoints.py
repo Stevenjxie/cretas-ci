@@ -34,7 +34,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from common.llm_client import EgressRedactionError, _egress_factory
-from common.llm_router import AliyunDisabledError, SLOT, LLMChainExhausted, call_chain, call_chain_stream, is_vision_request
+from common.llm_router import AliyunDisabledError, LocalModelBusy, SLOT, LLMChainExhausted, call_chain, call_chain_stream, is_vision_request
 from common.llm_metrics import llm_caller_context
 from common.responses import ErrorCode, error_response
 
@@ -91,6 +91,10 @@ def _request_slot(req: Union[LLMRequest, str]) -> SLOT:
         from aliyun_switch import aliyun_enabled, decision_cloud_enabled
         if not aliyun_enabled() and decision_cloud_enabled():
             raise HTTPException(status_code=400, detail="决策模型仅供意图识别使用")
+    if slot is SLOT.REASONING and isinstance(req, LLMRequest) and req.caller == "llm.report":
+        from aliyun_switch import aliyun_enabled
+        if not aliyun_enabled():
+            return SLOT.CHAT
     if slot is SLOT.CHAT and isinstance(req, LLMRequest):
         if req.caller == "llm.parameter_extraction":
             return SLOT.EXTRACTION
@@ -196,7 +200,10 @@ def _missing_visual_factory() -> JSONResponse:
     return _redaction_blocked(EgressRedactionError("NoEgressFactoryError"))
 
 
-def _provider_disabled(exc: AliyunDisabledError) -> JSONResponse:
+def _unavailable(exc: Union[AliyunDisabledError, LocalModelBusy]) -> JSONResponse:
+    if isinstance(exc, LocalModelBusy):
+        return JSONResponse(status_code=503, content=error_response(
+            str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "local_busy", "slot": exc.slot}))
     return JSONResponse(
         status_code=503,
         content=error_response(exc.user_message, ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
@@ -224,8 +231,8 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
                     timeout=VL_ATTEMPT_TIMEOUT_S, total_timeout=VL_TOTAL_TIMEOUT_S,
                 )
             return await call_chain(slot, payload)
-        except AliyunDisabledError as exc:
-            return _provider_disabled(exc)
+        except (AliyunDisabledError, LocalModelBusy) as exc:
+            return _unavailable(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
         except LLMChainExhausted as exc:
@@ -258,6 +265,8 @@ async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except AliyunDisabledError as exc:
             yield f"data: {json.dumps({'type': 'error', 'message': exc.user_message}, ensure_ascii=False)}\n\n"
+        except LocalModelBusy as exc:
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc), 'reason': 'local_busy'}, ensure_ascii=False)}\n\n"
         except RuntimeError as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
@@ -299,8 +308,8 @@ async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     with llm_caller_context(req.caller or "llm_api.tool_call"), nullcontext() if visual else utterance_egress():
         try:
             return await call_chain(slot, payload)
-        except AliyunDisabledError as exc:
-            return _provider_disabled(exc)
+        except (AliyunDisabledError, LocalModelBusy) as exc:
+            return _unavailable(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
         except LLMChainExhausted as exc:
@@ -328,8 +337,8 @@ async def intent_classify(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse
     with llm_caller_context(req.caller or "llm_api.intent_classify"), nullcontext() if visual else utterance_egress():
         try:
             return await call_chain(slot, payload)
-        except AliyunDisabledError as exc:
-            return _provider_disabled(exc)
+        except (AliyunDisabledError, LocalModelBusy) as exc:
+            return _unavailable(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
 
@@ -379,8 +388,8 @@ async def vision(
             return await call_chain(parsed_slot, payload,
                                     timeout=VL_ATTEMPT_TIMEOUT_S,
                                     total_timeout=VL_TOTAL_TIMEOUT_S)
-        except AliyunDisabledError as exc:
-            return _provider_disabled(exc)
+        except (AliyunDisabledError, LocalModelBusy) as exc:
+            return _unavailable(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
         except LLMChainExhausted as exc:

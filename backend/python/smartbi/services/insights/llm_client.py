@@ -23,7 +23,7 @@ from typing import Optional, AsyncGenerator
 import httpx
 
 from config import get_settings  # noqa: F401  -- kept for _get_active_model legacy callers
-from common.llm_router import call_chain, call_chain_stream, SLOT
+from common.llm_router import LocalModelBusy, call_chain, call_chain_stream, SLOT
 from common.llm_client import EgressRedactionError
 from common.llm_metrics import llm_caller_context
 from common.utils.llm_limiter import llm_rate_limit, get_semaphore
@@ -154,7 +154,7 @@ async def call_llm(
                 .get("content", "")
             )
 
-        except EgressRedactionError:
+        except (EgressRedactionError, LocalModelBusy):
             # 外发被拦 (没有工厂 / 脱敏失败) 不是供应商故障: ⛔ 不重试、不返回空串, 原样抛给调用方报错
             # (Steve 2026-10-29 复审 H3)
             raise
@@ -251,7 +251,7 @@ async def call_llm_stream(
                 completion.completed = True
             # Ignore "usage" events here — caller of this function
             # only expects text chunks.
-    except EgressRedactionError:
+    except (EgressRedactionError, LocalModelBusy):
         # 外发被拦 (没有工厂 / 脱敏失败) 不是供应商故障: ⛔ 不重试、不返回空串, 原样抛给调用方报错
         # (Steve 2026-10-29 复审 H3)
         raise
@@ -337,7 +337,7 @@ async def call_llm_stream_text(
                     yield text
             elif event.get("type") == "complete" and completion is not None:
                 completion.completed = True
-    except EgressRedactionError:
+    except (EgressRedactionError, LocalModelBusy):
         # 外发被拦 (没有工厂 / 脱敏失败) 不是供应商故障: ⛔ 不重试、不返回空串, 原样抛给调用方报错
         # (Steve 2026-10-29 复审 H3)
         raise
@@ -392,7 +392,7 @@ async def generate_text_analysis(
             with llm_caller_context("insight_text_analysis"):
                 result = await call_chain(SLOT.INSIGHTS, payload, timeout=LLM_TIMEOUT_BASE)
         return result["choices"][0]["message"]["content"]
-    except EgressRedactionError:
+    except (EgressRedactionError, LocalModelBusy):
         # 外发被拦 (没有工厂 / 脱敏失败) 不是供应商故障: ⛔ 不重试、不返回空串, 原样抛给调用方报错
         # (Steve 2026-10-29 复审 H3)
         raise

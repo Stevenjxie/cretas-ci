@@ -151,6 +151,19 @@ class OperatingReportEgressRedactionTest {
     }
 
     @Test
+    void busyReportHasItsOwnFailureReason() throws Exception {
+        when(processSecret.protectedProductNames("F006")).thenReturn(Set.of());
+        when(model.chatForAnalysis(any(), anyString(), anyString(), isNull()))
+                .thenThrow(new com.cretas.aims.exception.BusinessException(503, "AI 正忙，请稍后再试")
+                        .withCode("LOCAL_MODEL_BUSY"));
+        var g = generator();
+        org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
+                () -> g.scheduled("F006", "daily", day, day));
+        verify(store).failure(eq("F006"), eq("daily"), eq(day), eq(day),
+                eq(OperatingReportSnapshot.Failure.MODEL_BUSY), eq(true), any());
+    }
+
+    @Test
     void secretLookupFailureMeansTheReportPromptIsNotSent() throws Exception {
         when(processSecret.protectedProductNames("F006")).thenThrow(new IllegalStateException("db down"));
         OperatingReportGenerator g = generator();
