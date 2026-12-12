@@ -51,9 +51,6 @@
         </div>
       </template>
 
-      <!-- WS6 (#1/#3): 餐饮 (gold) 租户默认显示 Gold 全量图表, 取代自动选中上传分片导致
-           的 "0 个图表" 空白。文件上传分析仍可通过下方「分析上传文件」开关进入。 -->
-      <template>
       <!-- Python 服务降级警告 — extracted to analysis/PythonUnavailableAlert.vue (Item 1 phase 5) -->
       <PythonUnavailableAlert :visible="pythonUnavailable" />
 
@@ -403,7 +400,6 @@
           </el-tab-pane>
         </el-tabs>
       </div>
-      </template>
     </el-card>
   </div>
     </el-tab-pane>
