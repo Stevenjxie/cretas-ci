@@ -20,6 +20,8 @@ from smartbi.services.corpus_anonymize import (
 )
 import pytest
 
+from tests.distill_fixtures import issuer  # noqa: F401
+
 import ast
 import os
 import re
@@ -146,6 +148,13 @@ class TestAnonymizePseudonymize:
 RULE = {"training_rule": "2026-10-24"}
 
 
+@pytest.fixture
+def signed_row(issuer):
+    def make(*args, **kwargs):
+        return issuer(_row(*args, **kwargs), "aliyun_batch")
+    return make
+
+
 def _row(factory_id, *, metadata=None, input_text="问题X", teacher_output="答案Y",
          business_type="factory", system_prompt=None, rule=True):
     """Real-tenant rows carry the capture-time rule tag unless rule=False."""
@@ -169,15 +178,15 @@ def _row(factory_id, *, metadata=None, input_text="问题X", teacher_output="答
 
 
 class TestSharedGating:
-    def test_synthetic_unconditional_by_sentinel_factory(self):
-        rows = [_row("SEED_R"), _row("SEED_F")]
+    def test_synthetic_unconditional_by_sentinel_factory(self, signed_row):
+        rows = [signed_row("SEED_R"), signed_row("SEED_F")]
         gated = export_mod.gate_shared_rows(rows, consent={})
         assert len(gated) == 2
         assert all(g["consent_class"] == "synthetic" for g in gated)
         # raw text untouched for synthetic
         assert all(g["input_text"] is None for g in gated)
 
-    def test_metadata_never_makes_a_factoryless_row_synthetic(self):
+    def test_metadata_never_makes_a_factoryless_row_synthetic(self, signed_row):
         # Only the sentinel factory id makes a row synthetic (2026-10-29 review):
         # metadata is caller-supplied, so a factory-less row tagged synthetic_seed /
         # seeded is still a real row — and a real row without a factory is never
@@ -186,35 +195,37 @@ class TestSharedGating:
         lists = _lists({"F001": ["秘制牛肉干"]})
         tagged = {"source_kind": "synthetic_seed", "seeded": True}
         rows = [
-            _row(None, metadata=tagged),                                       # no rule tag -> out
-            _row(None, metadata={**RULE, **tagged, "desensitized": True},
+            signed_row(None, metadata=tagged),                                       # no rule tag -> out
+            signed_row(None, metadata={**RULE, **tagged, "desensitized": True},
                  input_text="秘制牛肉干本月销量"),                                  # no factory -> out
-            _row(None, metadata={**RULE, **tagged, "desensitized": True}),     # no factory -> out
-            _row("SEED_R", input_text="秘制牛肉干本月销量"),                     # sentinel -> synthetic
+            signed_row(None, metadata={**RULE, **tagged, "desensitized": True}),     # no factory -> out
+            signed_row("SEED_R", input_text="秘制牛肉干本月销量"),  # protected even for seeds
+            signed_row("SEED_R", input_text="普通牛肉干本月销量"),
         ]
-        assert [export_mod._is_synthetic(r) for r in rows] == [False, False, False, True]
+        assert [export_mod._is_synthetic(r) for r in rows] == [False, False, False, True, True]
         gated = export_mod.gate_shared_rows(rows, consent={}, factory_lists=lists)
         assert [(g["row"]["factory_id"], g["consent_class"]) for g in gated] == [("SEED_R", "synthetic")]
+        assert gated[0]["row"]["input_text"] == "普通牛肉干本月销量"
 
-    def test_real_tenant_row_is_never_synthetic_by_metadata(self):
+    def test_real_tenant_row_is_never_synthetic_by_metadata(self, signed_row):
         # metadata is caller-supplied; a row tagged with a real tenant stays that
         # tenant's data and needs that tenant's consent (2026-10-22).
-        rows = [_row("F001", metadata={"source_kind": "synthetic_seed"}),
-                _row("F001", metadata={"seeded": True})]
+        rows = [signed_row("F001", metadata={"source_kind": "synthetic_seed"}),
+                signed_row("F001", metadata={"seeded": True})]
         assert export_mod.gate_shared_rows(rows, consent={}) == []
 
-    def test_real_none_excluded_default_deny(self):
-        rows = [_row("F001")]  # no metadata, real tenant
+    def test_real_none_excluded_default_deny(self, signed_row):
+        rows = [signed_row("F001")]  # no metadata, real tenant
         gated = export_mod.gate_shared_rows(rows, consent={})  # absent → 'none'
         assert gated == []  # default-deny
 
-    def test_real_private_excluded_from_shared(self):
-        rows = [_row("F001")]
+    def test_real_private_excluded_from_shared(self, signed_row):
+        rows = [signed_row("F001")]
         gated = export_mod.gate_shared_rows(rows, consent={"F001": "private"})
         assert gated == []  # private does NOT go into shared export
 
-    def test_real_shared_anon_included_and_anonymized(self):
-        rows = [_row("F001",
+    def test_real_shared_anon_included_and_anonymized(self, signed_row):
+        rows = [signed_row("F001",
                      input_text="星巴克门店营收¥2500000，占比35%",
                      teacher_output="星巴克门店环比增长18%")]
         gated = export_mod.gate_shared_rows(rows, consent={"F001": "shared_anon"})
@@ -229,35 +240,35 @@ class TestSharedGating:
         assert item["input_text"] == "门店A营收¥<数值>，占比<数值>%"
         assert item["teacher_output"] == "门店A环比增长<数值>%"
 
-    def test_desensitized_row_of_unauthorized_factory_is_included(self):
-        rows = [_row("F001", metadata={"desensitized": True}, input_text="门店A营收¥10-50万")]
+    def test_desensitized_row_of_unauthorized_factory_is_included(self, signed_row):
+        rows = [signed_row("F001", metadata={"desensitized": True}, input_text="门店A营收¥10-50万")]
         gated = export_mod.gate_shared_rows(rows, consent={})
         assert [g["consent_class"] for g in gated] == ["desensitized"]
 
-    def test_row_captured_before_the_rule_is_excluded_even_when_authorized(self):
-        rows = [_row("F001", rule=False), _row("F002", rule=False, metadata={"desensitized": True})]
+    def test_row_captured_before_the_rule_is_excluded_even_when_authorized(self, signed_row):
+        rows = [signed_row("F001", rule=False), signed_row("F002", rule=False, metadata={"desensitized": True})]
         assert export_mod.gate_shared_rows(rows, consent={"F001": "shared_anon"}) == []
 
-    def test_process_content_is_excluded_even_for_shared_anon(self):
+    def test_process_content_is_excluded_even_for_shared_anon(self, signed_row):
         # a process word WITH a value (2026-10-29 option A) is out for every factory
-        rows = [_row("F001", input_text="产品配方表如下：盐 3%、糖 5%", teacher_output="已读取"),
-                _row("F001", input_text="怎么提升出成率", teacher_output="把腌制时间延长到 24 小时"),
-                _row("F002", metadata={"desensitized": True}, input_text="返工 3 次是什么原因")]
+        rows = [signed_row("F001", input_text="产品配方表如下：盐 3%、糖 5%", teacher_output="已读取"),
+                signed_row("F001", input_text="怎么提升出成率", teacher_output="把腌制时间延长到 24 小时"),
+                signed_row("F002", metadata={"desensitized": True}, input_text="返工 3 次是什么原因")]
         assert export_mod.gate_shared_rows(rows, consent={"F001": "shared_anon"}) == []
         # control: the same words without a value are not blocked
-        words_only = [_row("F002", metadata={"desensitized": True}, input_text="为什么返工多")]
+        words_only = [signed_row("F002", metadata={"desensitized": True}, input_text="为什么返工多")]
         assert len(export_mod.gate_shared_rows(words_only, consent={})) == 1
 
-    def test_mixed_population(self):
+    def test_mixed_population(self, signed_row):
         rows = [
-            _row("SEED_R"),                                    # synthetic → in
-            _row(None, metadata={"seeded": True}),             # metadata ≠ synthetic, no rule tag → out
-            _row("F005", metadata={"seeded": True}),           # real tenant, no consent → out
-            _row("F002"),                                      # none → out
-            _row("F003"),                                      # private → out
-            _row("F004"),                                      # shared_anon → in
-            _row("F006", metadata={"desensitized": True}),     # desensitized → in
-            _row("F007", rule=False),                          # pre-rule row → out
+            signed_row("SEED_R"),                                    # synthetic → in
+            signed_row(None, metadata={"seeded": True}),             # metadata ≠ synthetic, no rule tag → out
+            signed_row("F005", metadata={"seeded": True}),           # real tenant, no consent → out
+            signed_row("F002"),                                      # none → out
+            signed_row("F003"),                                      # private → out
+            signed_row("F004"),                                      # shared_anon → in
+            signed_row("F006", metadata={"desensitized": True}),     # desensitized → in
+            signed_row("F007", rule=False),                          # pre-rule row → out
         ]
         consent = {"F002": "none", "F003": "private", "F004": "shared_anon", "F007": "shared_anon"}
         gated = export_mod.gate_shared_rows(rows, consent)
@@ -318,9 +329,9 @@ async def test_private_export_refused_without_consent(tmp_path, caplog):
 
 
 @pytest.mark.asyncio
-async def test_private_export_raw_when_consented(tmp_path):
+async def test_private_export_raw_when_consented(tmp_path, signed_row):
     consent = [{"factory_id": "F001", "consent_scope": "private"}]
-    samples = [_row("F001", input_text="星巴克门店营收¥2500000",
+    samples = [signed_row("F001", input_text="星巴克门店营收¥2500000",
                     teacher_output="保持增长")]
     conn = _FakeConn(consent_rows=consent, sample_rows=samples)
     pool = _FakePool(conn)
@@ -336,11 +347,11 @@ async def test_private_export_raw_when_consented(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_private_export_skips_process_content_and_pre_rule_rows(tmp_path):
+async def test_private_export_skips_process_content_and_pre_rule_rows(tmp_path, signed_row):
     consent = [{"factory_id": "F001", "consent_scope": "private"}]
-    samples = [_row("F001", input_text="本月营收多少", teacher_output="128 万"),
-               _row("F001", input_text="产品配方表如下：盐 3%", teacher_output="已读取"),
-               _row("F001", input_text="上月库存", teacher_output="350 箱", rule=False)]
+    samples = [signed_row("F001", input_text="本月营收多少", teacher_output="128 万"),
+               signed_row("F001", input_text="产品配方表如下：盐 3%", teacher_output="已读取"),
+               signed_row("F001", input_text="上月库存", teacher_output="350 箱", rule=False)]
     conn = _FakeConn(consent_rows=consent, sample_rows=samples)
     await export_mod._export_private(_Args(factory="F001", out=str(tmp_path)), _FakePool(conn))
     lines = open(os.path.join(str(tmp_path), "dataset_private_F001.jsonl"), encoding="utf-8").read().splitlines()
@@ -348,10 +359,10 @@ async def test_private_export_skips_process_content_and_pre_rule_rows(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_private_export_refused_when_shared_anon_only(tmp_path, caplog):
+async def test_private_export_refused_when_shared_anon_only(tmp_path, caplog, signed_row):
     # shared_anon is NOT private → private raw export must refuse
     consent = [{"factory_id": "F001", "consent_scope": "shared_anon"}]
-    conn = _FakeConn(consent_rows=consent, sample_rows=[_row("F001")])
+    conn = _FakeConn(consent_rows=consent, sample_rows=[signed_row("F001")])
     pool = _FakePool(conn)
     args = _Args(factory="F001", out=str(tmp_path))
     import logging
@@ -410,9 +421,9 @@ def test_customer_names_are_pseudonymized_but_generic_customer_words_kept():
     assert "大客户占比 35%" in a_out                      # generic word untouched
 
 
-def test_withdrawn_factory_is_excluded_from_shared_export():
-    rows = [_row("F001", metadata={"desensitized": True}),
-            _row("F002", metadata={"desensitized": True})]
+def test_withdrawn_factory_is_excluded_from_shared_export(signed_row):
+    rows = [signed_row("F001", metadata={"desensitized": True}),
+            signed_row("F002", metadata={"desensitized": True})]
     gated = export_mod.gate_shared_rows(rows, consent={"F001": "withdrawn"})
     assert [g["row"]["factory_id"] for g in gated] == ["F002"]
 
@@ -448,11 +459,11 @@ def test_migration_enforces_contract_and_adds_withdrawal_columns():
     assert "CHECK (consent_scope = 'none' OR (contract_no IS NOT NULL" in sql
 
 
-def test_rows_naming_a_process_secret_product_are_not_exported():
+def test_rows_naming_a_process_secret_product_are_not_exported(signed_row):
     lists = _lists({"F001": ["秘制牛肉干"]})
-    rows = [_row("F001", metadata={"desensitized": True}, input_text="秘制牛肉干本月销量"),
-            _row("F001", metadata={"desensitized": True}, input_text="普通牛肉干本月销量"),
-            _row("F002", metadata={"desensitized": True}, input_text="秘制牛肉干本月销量")]
+    rows = [signed_row("F001", metadata={"desensitized": True}, input_text="秘制牛肉干本月销量"),
+            signed_row("F001", metadata={"desensitized": True}, input_text="普通牛肉干本月销量"),
+            signed_row("F002", metadata={"desensitized": True}, input_text="秘制牛肉干本月销量")]
     gated = export_mod.gate_shared_rows(rows, consent={}, factory_lists=lists)
     # the shared set crosses factories: F001's protected product is out of F002's rows too
     assert [(g["row"]["factory_id"], g["row"]["input_text"]) for g in gated] == [

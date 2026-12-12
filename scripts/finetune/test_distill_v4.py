@@ -12,6 +12,16 @@ sys.path.insert(0, str(Path(__file__).parent))
 import distill_common as dc
 import distill_v4 as v4
 
+sys.path.insert(0, str(dc.CATALOG_PY / "tests"))
+from distill_fixtures import issuer  # noqa: F401,E402
+
+
+@pytest.fixture
+def fictional_pair(monkeypatch):
+    monkeypatch.setattr(v4, "OLD_PAIR", (("fiction-a", "low"), ("fiction-b", "low")))
+    monkeypatch.setattr(v4, "MAIN", ("fiction-c", "low"))
+    monkeypatch.setattr(v4, "SECOND", ("fiction-d", "medium"))
+
 
 @pytest.fixture(scope='module')
 def table():
@@ -54,7 +64,7 @@ def test_build_rows_rejects_drift_and_keeps_targets_in_candidates(table):
     assert v4.valid_item(leak, p['slots'][1], table) == 'intent_id_in_utterance'
 
 
-def test_assemble_requires_main_and_second_to_agree_and_luna_probs(tmp_path, table, monkeypatch):
+def test_assemble_requires_main_and_second_to_agree_and_luna_probs(tmp_path, table, issuer, fictional_pair):
     p = v4.plan_boundary(2, table, 's')
     rows, _ = v4.build_rows([_item(s, p, '句子%d' % i) for i, s in enumerate(v4.BSLOTS)], p, table, 's')
     r = rows[0]
@@ -68,16 +78,16 @@ def test_assemble_requires_main_and_second_to_agree_and_luna_probs(tmp_path, tab
              dict(r, id='b', luna=luna, hard={old_m: ok, old_s: dict(ok, dialogue_act='NEED_CLARIFY', intent=None)}),
              dict(r, id='c', luna=dict(model='gpt-6-luna', error='HTTP 503'), hard={old_m: ok, old_s: ok}),
              dict(r, id='d', luna=luna, hard={v4.MAIN[0]: ok, v4.SECOND[0]: ok}, **new)]
-    (tmp_path / 'labeled-raw.jsonl').write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in lines), encoding='utf-8')
+    (tmp_path / 'labeled-raw.jsonl').write_text(''.join(json.dumps(issuer(x), ensure_ascii=False) + '\n' for x in lines), encoding='utf-8')
     why = v4.assemble(tmp_path, table)
     assert why == {'agreed': 2, 'disagree_act': 1, 'no_luna': 1}
     silver = {x['id']: x for x in dc.read_jsonl(tmp_path / 'silver.jsonl')}
-    assert silver['a']['teacher_set'] == 'gpt-6.1-terra@low+claude-opus-5-5@low+luna|rubric-v1'
-    assert silver['d']['teacher_set'] == 'claude-opus-5-5@low+gpt-6-sol@medium+luna|rubric-v3'
+    assert silver['a']['teacher_set'] == 'fiction-a@low+fiction-b@low+luna|rubric-v1'
+    assert silver['d']['teacher_set'] == 'fiction-c@low+fiction-d@medium+luna|rubric-v3'
     assert silver['a']['teachers']['second']['dialogue_act'] == 'PAGE'
 
 
-def test_dataset_keeps_both_label_sets_soft_only_on_disagreement_and_excludes(tmp_path, table):
+def test_dataset_keeps_both_label_sets_soft_only_on_disagreement_and_excludes(tmp_path, table, issuer, fictional_pair):
     v4.TABLE_REF[0] = table
     p = v4.plan_boundary(4, table, 's')
     rows, _ = v4.build_rows([_item(s, p, '句子%d' % i) for i, s in enumerate(v4.BSLOTS)], p, table, 's')
@@ -86,14 +96,14 @@ def test_dataset_keeps_both_label_sets_soft_only_on_disagreement_and_excludes(tm
     probs = dict({c: 0.1 for c in vague['candidates']}, __NONE__=0.5)
     silver = [dict(vague, dialogue_act='NEED_CLARIFY', intent=None, teacher_probs=probs),
               dict(clear, dialogue_act='NEW_TASK', intent=clear['generator_plan']['intent'], teacher_probs=probs)]
-    (tmp_path / 's.jsonl').write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in silver), encoding='utf-8')
+    (tmp_path / 's.jsonl').write_text(''.join(json.dumps(issuer(x), ensure_ascii=False) + '\n' for x in silver), encoding='utf-8')
     target = clear['generator_plan']['intent']
     pair = dict(pair=[list(v4.MAIN), list(v4.SECOND)], rubric_version=3)
     agree = {v4.MAIN[0]: dict(dialogue_act='NEW_TASK', intent=target, issue=None),
              v4.SECOND[0]: dict(dialogue_act='NEW_TASK', intent=target, issue=None)}
     split = {v4.MAIN[0]: agree[v4.MAIN[0]], v4.SECOND[0]: dict(dialogue_act='NEED_CLARIFY', intent=None, issue=None)}
     rel = [dict(vague, hard=agree, **pair), dict(clear, hard=split, **pair)]
-    (tmp_path / 'r.jsonl').write_text(''.join(json.dumps(x, ensure_ascii=False) + '\n' for x in rel), encoding='utf-8')
+    (tmp_path / 'r.jsonl').write_text(''.join(json.dumps(issuer(x), ensure_ascii=False) + '\n' for x in rel), encoding='utf-8')
     pool = {r['id']: r for r in v4.build_dataset([('b', tmp_path / 's.jsonl', None, 'x')], [tmp_path / 'r.jsonl'], set(), table)}
     a, b = pool[vague['id']], pool[clear['id']]
     assert a['v1']['dialogue_act'] == 'NEED_CLARIFY' and a['v3']['dialogue_act'] == 'NEW_TASK' and a['soft_stale']

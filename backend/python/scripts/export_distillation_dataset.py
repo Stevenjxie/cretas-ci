@@ -33,13 +33,13 @@ so no dedup needed here. NO RLS on the table → reads all factories cross-busin
   - SHARED 导出 (默认, 按 business_type 分桶):
       * 这份数据跨工厂: 真实行提到任何一家工厂的保密词、带工艺词 + 具体数值一律排除, 不看 d 也不看
         任何开关 (process_secret_names.row_holds_secrets_for_shared_content)。
-      * 合成行 (只认 SEED_R/SEED_F 哨兵工厂; metadata.source_kind / seeded 由调用方写入,
+      * 任何分支都先验签和复查工艺保密。合成行 (只认 SEED_R/SEED_F 哨兵工厂; metadata.source_kind / seeded 由调用方写入,
         不算合成) → 收入。
       * metadata.desensitized 行 (未授权工厂, 采集时已脱敏) → 收入。
       * shared_anon 工厂的原始行 → 经 desensitize_for_training 脱敏 (名称换通用标记、
         数字全部换占位符) 后收入。
       * private 工厂的原始行 → 不进共享导出 (只给它自己的专属模型)。
-  - PRIVATE 导出 (--factory F001): 仅当该工厂 consent_scope='private' 时导出其**原始**行
+  - PRIVATE 导出 (--factory F001): 签名和保密检查通过，且该工厂 consent_scope='private' 时导出其**原始**行
     (不脱敏), 输出 dataset_private_{factory}.jsonl; 否则拒绝并给出清晰提示。
 """
 from __future__ import annotations
@@ -50,6 +50,7 @@ import json
 import logging
 import os
 import sys
+import secrets
 from typing import Any, Dict, List, Mapping, Optional
 
 # Path bootstrap — importing smartbi.services.corpus_anonymize triggers smartbi/services/__init__
@@ -67,7 +68,8 @@ from smartbi.services.process_secret_names import (  # noqa: E402
 )
 from smartbi.services.teacher_provenance import (  # noqa: E402
     UNKNOWN as TEACHER_UNKNOWN,
-    is_anthropic_teacher,
+    verified_teacher,
+    verified_projection,
     teacher_provenance,
 )
 from smartbi.services.training_consent import (  # noqa: E402 (after path bootstrap)
@@ -153,7 +155,7 @@ _SENTINEL_FACTORIES = SYNTHETIC_FACTORY_IDS
 
 
 def _is_synthetic(row: Dict[str, Any]) -> bool:
-    """Synthetic-seed rows are UNCONDITIONALLY usable for shared training — they
+    """Verified synthetic-seed rows are usable for shared training — they
     belong to no real tenant. A row is synthetic ONLY by its sentinel factory id
     (SEED_R / SEED_F, the ids the seeder writes; same test as capture's
     is_synthetic_factory). metadata.source_kind / metadata.seeded is
@@ -200,6 +202,15 @@ def _to_sft_line(
     inject anonymized text for shared_anon real rows). ``consent_class`` tags
     how the row qualified ('synthetic' | 'shared_anon' | 'private') for audit.
     """
+    if not verified_teacher(row, text_export=True):
+        raise ValueError("invalid export provenance")
+    if consent_class == "shared_anon":
+        from smartbi.services.corpus_anonymize import desensitize_for_training
+        expected = desensitize_for_training(row["input_text"], row["teacher_output"])
+        if (input_text, teacher_output) != expected:
+            raise ValueError("unexpected anonymized export")
+    elif input_text is not None or teacher_output is not None:
+        raise ValueError("unexpected export override")
     in_txt = input_text if input_text is not None else row["input_text"]
     out_txt = teacher_output if teacher_output is not None else row["teacher_output"]
     messages = []
@@ -207,7 +218,7 @@ def _to_sft_line(
         messages.append({"role": "system", "content": row["system_prompt"]})
     messages.append({"role": "user", "content": in_txt})
     messages.append({"role": "assistant", "content": out_txt})
-    return {
+    return verified_projection(row, {
         "messages": messages,
         "meta": {
             "id": row.get("id"),
@@ -221,7 +232,7 @@ def _to_sft_line(
             "consent_class": consent_class,
             "anonymized": consent_class in ("shared_anon", "desensitized"),
         },
-    }
+    })
 
 
 def _metadata(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -275,7 +286,8 @@ def log_teacher_provenance(rows: List[Dict[str, Any]]) -> Dict[str, int]:
     for r in rows:
         k = teacher_provenance(r)
         counts[k] = counts.get(k, 0) + 1
-    logger.info("teacher provenance: %s (anthropic rows excluded)", counts)
+    logger.info("teacher provenance: %s, rejected by receipt gate: %d", counts,
+                sum(not verified_teacher(r, text_export=True) for r in rows))
     if counts.get(TEACHER_UNKNOWN):
         logger.warning(
             "WARN %d row(s) have no provable teacher provider (router slot / missing "
@@ -283,6 +295,11 @@ def log_teacher_provenance(rows: List[Dict[str, Any]]) -> Dict[str, int]:
             counts[TEACHER_UNKNOWN],
         )
     return counts
+
+
+def _has_export_secret(row, shared):
+    return (row_holds_secrets_for_shared_content(row, shared)
+            or row_holds_secrets_for_shared_content({"input_text": row.get("system_prompt")}, shared))
 
 
 def gate_shared_rows(
@@ -305,7 +322,9 @@ def gate_shared_rows(
     out: List[Dict[str, Any]] = []
     for r in rows:
         # Claude outputs never become training data, synthetic seed rows included
-        if is_anthropic_teacher(r):
+        if not verified_teacher(r, text_export=True):
+            continue
+        if _consent_of(r, consent) == WITHDRAWN or _has_export_secret(r, shared):
             continue
         if _is_synthetic(r):
             out.append({"row": r, "input_text": None, "teacher_output": None,
@@ -313,10 +332,6 @@ def gate_shared_rows(
             continue
         if not passes_training_rule(r, factory_lists):
             continue
-        if row_holds_secrets_for_shared_content(r, shared):
-            continue
-        if _consent_of(r, consent) == WITHDRAWN:
-            continue  # withdrawn factories leave every model update (clause 10)
         if _metadata(r).get(DESENSITIZED_KEY):
             out.append({"row": r, "input_text": None, "teacher_output": None,
                         "consent_class": "desensitized"})
@@ -349,26 +364,77 @@ async def _export_private(args, pool) -> None:
 
     rows = await _fetch_rows(args.source, args.business_type, args.min_quality,
                              pool=pool, factory_id=args.factory)
-    # the training rule holds for the factory's own model too: names and pay values never,
-    # process content and process-secret products while its item d is on
+    # Signed training exports exclude process secrets even when capture allowed retention.
     lists = await all_factory_lists()   # failure aborts the export
     log_teacher_provenance(rows)
-    rows = [r for r in rows if not is_anthropic_teacher(r) and passes_training_rule(r, lists)]
+    shared = shared_content_lists(lists)
+    rows = [r for r in rows if verified_teacher(r, factory=args.factory, text_export=True)
+            and r.get("source") != "student_pair_v1" and not _has_export_secret(r, shared)
+            and passes_training_rule(r, lists)]
     if not rows:
         logger.info("No samples for factory %s — nothing to export.", args.factory)
         return
 
     os.makedirs(args.out, exist_ok=True)
     path = os.path.join(args.out, f"dataset_private_{args.factory}.jsonl")
-    with open(path, "w", encoding="utf-8") as f:
-        for r in rows:
-            # RAW — private model uses the tenant's own exact data, no anonymization.
-            f.write(json.dumps(_to_sft_line(r, consent_class="private"),
-                               ensure_ascii=False) + "\n")
+    _write_jsonl(path, (_to_sft_line(r, consent_class="private") for r in rows))
     logger.info(
         "PRIVATE export: %d RAW samples (factory %s, consent=private) -> %s",
         len(rows), args.factory, path,
     )
+
+
+def _write_jsonl(path, rows):
+    lines = [json.dumps(row, ensure_ascii=False) + "\n" for row in rows]
+    # Exclusive creation uses ordinary file permissions subject to the caller's umask.
+    staging = os.path.join(os.path.dirname(path), f".distill-{secrets.token_hex(16)}.tmp")
+    temp = open(staging, "x", encoding="utf-8")
+    try:
+        with temp:
+            temp.writelines(lines)
+        os.replace(staging, path)
+    except BaseException:
+        os.unlink(staging)
+        raise
+
+
+def nightly_exit_code(*, controls_ok, eligible, exported, reconciled, violation=False,
+                      dependencies_ok=True):
+    """Counts exclude controls and synthetic fixtures. Only rc=0 permits publication."""
+    if violation or reconciled is False:
+        return 1
+    if type(eligible) is not int or type(exported) is not int:
+        return 2
+    if exported > eligible or min(eligible, exported) < 0:
+        return 1
+    if dependencies_ok is not True or controls_ok is not True or reconciled is not True or not eligible or not exported:
+        return 2
+    return 0
+
+
+def run_nightly(stage, publish):
+    """Unscheduled entry. Stage privately and supply measured counts, never fixture totals.
+
+    The caller owns the staging directory and atomic publish operation. No staged
+    output becomes visible on a failed control, empty batch or known violation.
+    """
+    try:
+        measured = stage()
+        rc = nightly_exit_code(**measured)
+    except Exception:
+        logger.error("nightly measurement unavailable")
+        return 2
+    if rc:
+        return rc
+    try:
+        publish()
+        return 0
+    except (OSError, ConsentUnreadable):
+        logger.error("nightly export dependency unavailable")
+        return 2
+    except Exception:
+        logger.error("nightly export failed")
+        return 1
 
 
 async def main() -> None:
@@ -424,15 +490,11 @@ async def main() -> None:
     n_anon = sum(1 for i in gated if i["consent_class"] == "shared_anon")
     for bt, items in sorted(buckets.items()):
         path = os.path.join(args.out, f"dataset_{bt}.jsonl")
-        with open(path, "w", encoding="utf-8") as f:
-            for it in items:
-                line = _to_sft_line(
-                    it["row"],
-                    input_text=it["input_text"],
-                    teacher_output=it["teacher_output"],
-                    consent_class=it["consent_class"],
-                )
-                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        _write_jsonl(path, (
+            _to_sft_line(it["row"], input_text=it["input_text"], teacher_output=it["teacher_output"],
+                         consent_class=it["consent_class"])
+            for it in items
+        ))
         logger.info(f"  {bt:14s}: {len(items):6d} samples -> {path}")
         total += len(items)
 
