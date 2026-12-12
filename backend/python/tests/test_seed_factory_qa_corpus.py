@@ -164,7 +164,7 @@ class _Pool:
         return _Ctx()
 
 
-def test_write_count_equals_manifest_and_rows_are_revocable_and_exportable():
+def test_write_count_equals_manifest_and_unsigned_seeds_are_quarantined():
     rows, _ = run(sf.generate(sf.build_all_samples(), good_teacher))
     pool = _Pool()
     before, after = run(sf.write_manifest(pool, rows))
@@ -175,11 +175,10 @@ def test_write_count_equals_manifest_and_rows_are_revocable_and_exportable():
         assert r["metadata"]["batch_id"] == sf.BATCH_ID
         assert r["metadata"]["source_kind"] == "synthetic_seed"
 
-    # 导出脚本把 SEED_F 行当合成行直接收入
+    # SEED_F no longer bypasses the signed receipt requirement.
     from scripts.export_distillation_dataset import gate_shared_rows
     exported = gate_shared_rows(pool.store, {}, {})
-    assert len(exported) == len(pool.store)
-    assert all(i["consent_class"] == "synthetic" for i in exported)
+    assert exported == []
 
 
 def test_rows_record_the_account_and_model_that_answered_each_question():

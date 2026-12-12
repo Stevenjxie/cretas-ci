@@ -354,6 +354,7 @@ _MODEL_NAME = re.compile(r"^(?:[\w.-]+/)?(?:(?:qwen|qwq|qvq)[\d.]*-|qwen\d|(?:de
 
 #: 允许写死清单外型号名的地方: 价目 / 历史标签 / 没人拿去发请求的设置项。逐条写明为什么不会发出去。
 _NAME_ONLY = {
+    ("smartbi/services/teacher_provenance.py", "_DENIED_MODEL_MARKER"): "离线验签拒绝标记，不发请求",
     ("common/llm_budget.py", "DEEPSEEK_PRICING_USD_PER_MILLION"): "价目表",
     ("efficiency_recognition/services/cost_monitor.py", "MODEL_PRICING"): "价目表(历史记录要能算价)",
     ("efficiency_recognition/api/cost_routes.py", "recommendations"): "价目表的中文说明",
