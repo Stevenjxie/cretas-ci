@@ -3,6 +3,7 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.smartbi.*;
+import com.cretas.aims.entity.smartbi.enums.SmartBIIntent;
 import com.cretas.aims.i18n.ChatReadMessages;
 import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -124,8 +125,15 @@ public class SmartBIAnalysisController {
             // do not hold the sales and finance facts. A failed Gold check or read is surfaced, never answered
             // from another source.
             if (salesAnalysisService != null && salesAnalysisService.servesGoldPrimary(factoryId)) {
-                return ResponseEntity.ok(ApiResponse.success(
-                        projectAnswer(factoryId, goldPrimaryAnswer(factoryId, request), null)));
+                NLQueryResponse answer = goldPrimaryAnswer(factoryId, request);
+                if (answer != null && SmartBIIntent.QUERY_COST_ANALYSIS.getCode().equals(answer.getIntent())
+                        && !InsightPriceAccess.costStructureAmountsVisible(factoryId, insightPrices)) {
+                    var hidden = DashboardPriceProjection.restrict(answer);
+                    hidden.setResponseText(DashboardPriceProjection.hiddenNotice());
+                    hidden.setCharts(List.of(CostStructureChart.hidden()));
+                    return ResponseEntity.ok(ApiResponse.success(hidden));
+                }
+                return ResponseEntity.ok(ApiResponse.success(projectAnswer(factoryId, answer, null)));
             }
 
             AuthenticatedActor actor = AuthenticatedActor.fromCurrentRequest()

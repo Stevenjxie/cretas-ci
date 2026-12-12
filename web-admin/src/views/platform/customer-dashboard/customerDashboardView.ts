@@ -88,8 +88,8 @@ function chartKind(type: string | null | undefined): ChartView['kind'] {
 export function toChartView(key: string, chart: CustomerDashboardChart | null | undefined): ChartView | null {
   const rows = chart?.data;
   if (!chart || !Array.isArray(rows) || rows.length === 0) return null;
-  const xField = chart.xAxisField || 'name';
-  const yField = chart.yAxisField || 'value';
+  const xField = chart.xAxisField || chart.xaxisField || 'name';
+  const yField = chart.yAxisField || chart.yaxisField || 'value';
   const hasYField = rows.some((row) => Object.prototype.hasOwnProperty.call(row, yField));
   let seriesNames: string[];
   if (chart.seriesField || !hasYField) {

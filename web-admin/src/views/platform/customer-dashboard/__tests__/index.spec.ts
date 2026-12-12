@@ -289,6 +289,23 @@ describe('customer dashboard view model', () => {
     expect(chart?.series).toEqual([{ name: '成本结构分析', values: [4101.11, null] }]);
   });
 
+  it('renders the three categories on the Java cost pie using its serialized axis fields', () => {
+    const chart = toChartView('cost', {
+      chartType: 'PIE',
+      title: '成本结构分析',
+      xaxisField: 'category',
+      yaxisField: 'value',
+      data: [
+        { category: '原材料', value: 5300.5, percentage: 65.42 },
+        { category: '人工', value: 2000.7, percentage: 24.69 },
+        { category: '制造费用', value: 800.9, percentage: 9.89 },
+      ],
+    });
+    expect(chart?.kind).toBe('pie');
+    expect(chart?.labels).toEqual(['原材料', '人工', '制造费用']);
+    expect(chart?.series).toEqual([{ name: '成本结构分析', values: [5300.5, 2000.7, 800.9] }]);
+  });
+
   it('has no procurement section whatever the response carries', () => {
     const view = buildCustomerDashboardView(payload());
     expect(view.sections.map((section) => section.key)).toEqual(['sales', 'finance']);
