@@ -1,6 +1,6 @@
 package com.cretas.aims.service.execution;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.capability.FactoryCapabilityPack;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
@@ -105,7 +105,7 @@ public class IntentExecutionOrchestrator {
 
     private final ConversationMemoryService conversationMemoryService;
     private final ObjectMapper objectMapper;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final DashScopeConfig dashScopeConfig;
     private final IntentKnowledgeBase knowledgeBase;
     private final AIAnalysisResultRepository analysisResultRepository;
@@ -251,7 +251,7 @@ public class IntentExecutionOrchestrator {
             ConversationService conversationService,
             ConversationMemoryService conversationMemoryService,
             ObjectMapper objectMapper,
-            DashScopeClient dashScopeClient,
+            RoutedLlmClient dashScopeClient,
             DashScopeConfig dashScopeConfig,
             IntentKnowledgeBase knowledgeBase,
             AIAnalysisResultRepository analysisResultRepository,

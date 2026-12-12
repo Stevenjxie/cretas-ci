@@ -1,6 +1,6 @@
 package com.cretas.aims.service.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
  *
  * 核心功能:
  * 1. 向量检索: 使用 EmbeddingClient 将查询向量化，与工具向量计算相似度
- * 2. LLM 精选: 使用 DashScopeClient 从候选工具中选择最合适的组合
+ * 2. LLM 精选: 使用 RoutedLlmClient 从候选工具中选择最合适的组合
  * 3. 工具执行: 按照选定顺序执行工具链
  * 4. 向量缓存: 内存缓存工具向量，减少数据库访问
  *
@@ -57,7 +57,7 @@ public class ToolRouterServiceImpl implements ToolRouterService {
     private EmbeddingClient embeddingClient;
 
     @Autowired
-    private DashScopeClient dashScopeClient;
+    private RoutedLlmClient dashScopeClient;
 
     @Autowired
     private ObjectMapper objectMapper;

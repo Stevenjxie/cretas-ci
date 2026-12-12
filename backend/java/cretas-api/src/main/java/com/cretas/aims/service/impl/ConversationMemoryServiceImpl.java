@@ -1,6 +1,6 @@
 package com.cretas.aims.service.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.dto.conversation.ConversationContext;
 import com.cretas.aims.dto.conversation.ConversationMessage;
 import com.cretas.aims.dto.conversation.EntitySlot;
@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
 public class ConversationMemoryServiceImpl implements ConversationMemoryService {
 
     private final ConversationMemoryRepository memoryRepository;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
 
     /** 摘要前脱敏; 单测直接 new 本类时用默认实例。 */
     @Autowired
@@ -126,7 +126,7 @@ public class ConversationMemoryServiceImpl implements ConversationMemoryService 
     @Autowired
     public ConversationMemoryServiceImpl(
             ConversationMemoryRepository memoryRepository,
-            @Autowired(required = false) DashScopeClient dashScopeClient) {
+            @Autowired(required = false) RoutedLlmClient dashScopeClient) {
         this.memoryRepository = memoryRepository;
         this.dashScopeClient = dashScopeClient;
     }

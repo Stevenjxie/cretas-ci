@@ -3,7 +3,7 @@ package com.cretas.aims.service.smartbi.chart.impl;
 import com.cretas.aims.dto.smartbi.chart.*;
 import com.cretas.aims.dto.smartbi.chart.ChartSufficiencyResult.SuggestedChart;
 import com.cretas.aims.service.smartbi.chart.ChartSufficiencyEvaluator;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ChartSufficiencyEvaluatorImpl implements ChartSufficiencyEvaluator {
 
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final ObjectMapper objectMapper;
 
     /** 发给模型前脱敏; 单测直接 new 本类时用默认实例。 */

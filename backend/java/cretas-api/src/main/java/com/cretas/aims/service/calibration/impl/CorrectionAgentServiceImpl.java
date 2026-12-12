@@ -1,6 +1,6 @@
 package com.cretas.aims.service.calibration.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
@@ -41,7 +41,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class CorrectionAgentServiceImpl implements CorrectionAgentService {
 
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final DashScopeConfig dashScopeConfig;
     private final ReflectionMemoryRepository reflectionMemoryRepository;
     private final ObjectMapper objectMapper;

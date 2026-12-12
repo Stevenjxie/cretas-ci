@@ -1,6 +1,6 @@
 package com.cretas.aims.service.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.config.ColloquialMappings;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.TimeNormalizationRules;
@@ -48,7 +48,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
     private final TimeNormalizationRules timeNormalizationRules;
     private final ColloquialMappings colloquialMappings;
     private final ConversationMemoryService conversationMemoryService;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final ObjectMapper objectMapper;
     private final DialectNormalizationService dialectNormalizationService;
     private final SpellCorrectionService spellCorrectionService;
@@ -183,7 +183,7 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
             TimeNormalizationRules timeNormalizationRules,
             ColloquialMappings colloquialMappings,
             @Autowired(required = false) ConversationMemoryService conversationMemoryService,
-            @Autowired(required = false) DashScopeClient dashScopeClient,
+            @Autowired(required = false) RoutedLlmClient dashScopeClient,
             ObjectMapper objectMapper,
             @Autowired(required = false) DialectNormalizationService dialectNormalizationService,
             @Autowired(required = false) SpellCorrectionService spellCorrectionService) {
