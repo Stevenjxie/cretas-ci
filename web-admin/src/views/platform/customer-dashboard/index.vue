@@ -16,6 +16,7 @@ import {
 } from '@/api/platformCustomerDashboard';
 import { buildCustomerDashboardView, formatExact, type RankingView, type SectionKey } from './customerDashboardView';
 import PlatformDashboardChart from './PlatformDashboardChart.vue';
+import CostStructureSection from './CostStructureSection.vue';
 
 const { t } = useT();
 
@@ -41,7 +42,8 @@ const dashboardFailed = ref('');
 let loadSequence = 0;
 
 const view = computed(() => (dashboard.value ? buildCustomerDashboardView(dashboard.value) : null));
-const isEmpty = computed(() => !!view.value && view.value.sections.length === 0 && view.value.rankings.length === 0);
+const isEmpty = computed(() => !!view.value && view.value.sections.length === 0
+  && view.value.rankings.length === 0 && !view.value.costStructure);
 const selectedFactory = computed(() => factories.value.find((factory) => factory.id === selectedFactoryId.value) || null);
 const rangeText = computed(() => {
   const start = dashboard.value?.startDate;
@@ -260,6 +262,8 @@ onMounted(() => { void loadFactories(); });
           </el-card>
         </div>
       </section>
+
+      <CostStructureSection v-if="view.costStructure" :cost="view.costStructure" />
 
       <section v-if="view.rankings.length" class="dashboard-section" data-testid="section-rankings">
         <h3>{{ t('smartbi.platformDashboard.section.rankings') }}</h3>

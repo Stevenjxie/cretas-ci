@@ -63,6 +63,24 @@ public class InsightPriceAccess {
         }
     }
 
+    /**
+     * The current factory reader passes the price decision ({@link #current(String)}) and the response mask's
+     * finance-column rule ({@link PriceVisibility#canViewFinanceColumns}): exactly the readers whose finance
+     * amounts the response mask leaves in place. Any failure ⇒ false.
+     */
+    public boolean currentPriceAndFinanceColumns(String factoryId) {
+        try {
+            var identity = PythonAnalysisIdentity.forFactory(factoryId);
+            if (identity.userId() == null) return false;
+            return users.findByIdAndFactoryId(Long.valueOf(identity.userId()), factoryId)
+                    .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && identity.role().equalsIgnoreCase(user.getRoleCode()))
+                    .map(user -> prices.canView(user, PriceSensitive.SALES_OR_FINANCE)
+                            && prices.canViewFinanceColumns(user)).orElse(false);
+        } catch (IOException | RuntimeException denied) {
+            return false;
+        }
+    }
+
     public boolean currentPrice(String factoryId) {
         return AuthenticatedActor.fromCurrentExecution().filter(AuthenticatedActor::hasFactoryBypass).isPresent()
                 || current(factoryId, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);

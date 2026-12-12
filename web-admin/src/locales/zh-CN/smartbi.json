@@ -314,5 +314,13 @@
   "smartbi.platformDashboard.ranking.salesperson": "销售员排行",
   "smartbi.platformDashboard.ranking.expiring": "临期库存",
   "smartbi.platformDashboard.ranking.aging": "库龄最长",
-  "smartbi.platformDashboard.ranking.overdueCustomers": "逾期客户"
+  "smartbi.platformDashboard.ranking.overdueCustomers": "逾期客户",
+  "smartbi.platformDashboard.section.costStructure": "成本结构",
+  "smartbi.platformDashboard.cost.material": "材料成本（总额）",
+  "smartbi.platformDashboard.cost.labor": "人工成本",
+  "smartbi.platformDashboard.cost.overhead": "制造费用",
+  "smartbi.platformDashboard.cost.total": "总成本",
+  "smartbi.platformDashboard.cost.materialNote": "材料成本只显示总额，不列单项和单价。",
+  "smartbi.platformDashboard.cost.hidden": "按权限不显示成本金额。",
+  "smartbi.platformDashboard.cost.unavailable": "成本结构暂不可用：{reason}"
 }

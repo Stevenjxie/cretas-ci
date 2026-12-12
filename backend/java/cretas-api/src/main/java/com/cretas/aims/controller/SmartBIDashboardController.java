@@ -454,7 +454,45 @@ public class SmartBIDashboardController {
         return insightPrices != null && insightPrices.currentPurchase(factoryId);
     }
 
+    /**
+     * B692 cost-structure block: the one decision for who sees its amounts. A platform reader sees them on the
+     * admitted customer-dashboard read of the path factory (Steve 2026-12-12); a factory reader needs the price
+     * permission and the finance-column read. Hidden ⇒ only period + amountsHidden + hiddenReason, never 0.
+     */
+    private CostStructureSummary projectCostStructure(String factoryId, CostStructureSummary costStructure) {
+        if (costStructure == null) return null;
+        // Factory reader: price permission AND the response mask's finance-column rule (R2 ruling 2026-12-12), so
+        // every reader whose amounts the mask would null gets the hidden flag instead of silent nulls.
+        boolean visible = InsightPriceAccess.platformDashboardReader().isPresent()
+                ? InsightPriceAccess.platformCustomerDashboardRead(factoryId)
+                : insightPrices != null && insightPrices.currentPriceAndFinanceColumns(factoryId);
+        return visible ? costStructure : costStructure.hideAmounts(DashboardPriceProjection.hiddenNotice());
+    }
+
+    private CostStructureSummary readCostStructure(String factoryId, String period, LocalDate startDate, LocalDate endDate) {
+        CostStructureSummary costStructure;
+        try {
+            costStructure = financeAnalysisService.getCostStructureSummary(factoryId, startDate, endDate);
+        } catch (Exception e) {
+            log.warn("Get cost structure failed: {}", ErrorSanitizer.sanitize(e));
+            costStructure = null;
+        }
+        if (costStructure == null) {
+            // A failed read is "unavailable", not 0.
+            costStructure = CostStructureSummary.unavailable(
+                    com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.readFailed"));
+        }
+        return costStructure.toBuilder().period(period).startDate(startDate).endDate(endDate).build();
+    }
+
+    private static CostStructureSummary costStructureSourceFailed(String period, LocalDate startDate, LocalDate endDate) {
+        return CostStructureSummary.unavailable(
+                        com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.sourceFailed"))
+                .toBuilder().period(period).startDate(startDate).endDate(endDate).build();
+    }
+
     private UnifiedDashboardResponse projectUnified(String factoryId, UnifiedDashboardResponse dashboard) {
+        dashboard.setCostStructure(projectCostStructure(factoryId, dashboard.getCostStructure()));
         if (InsightPriceAccess.platformDashboardReader().isPresent()) {
             dashboard.setSales(projectPlatformDashboard(factoryId, dashboard.getSales()));
             // Purchase amounts are not part of the platform grant: the procurement section gets the same
@@ -718,12 +756,29 @@ public class SmartBIDashboardController {
         java.util.concurrent.CompletableFuture<?>[] futures = {
             java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
+                boolean financeFailed = false;
                 try {
                     response.setFinance(com.cretas.aims.security.ArApAmountAccess.withDecision(ledgerAccess,
                             () -> financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate)));
                 }
-                catch (GoldReadException e) { throw e; }
-                catch (Exception e) { log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e)); }
+                catch (GoldReadException e) {
+                    // The dashboard surfaces this failure; the cost block reads nothing more (no legacy finance read).
+                    response.setCostStructure(costStructureSourceFailed(period, startDate, endDate));
+                    throw e;
+                }
+                catch (Exception e) {
+                    log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e));
+                    financeFailed = true;
+                }
+                finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
+                // Cost structure is read only after finance answered: a failed finance source short-circuits it
+                // to "unavailable" without touching the finance repository (R3).
+                if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
+                try {
+                    response.setCostStructure(financeFailed
+                            ? costStructureSourceFailed(period, startDate, endDate)
+                            : readCostStructure(factoryId, period, startDate, endDate));
+                }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
             })),
             java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {

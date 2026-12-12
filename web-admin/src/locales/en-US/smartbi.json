@@ -314,5 +314,13 @@
   "smartbi.platformDashboard.ranking.salesperson": "Salesperson ranking",
   "smartbi.platformDashboard.ranking.expiring": "Stock nearing expiry",
   "smartbi.platformDashboard.ranking.aging": "Oldest stock",
-  "smartbi.platformDashboard.ranking.overdueCustomers": "Overdue customers"
+  "smartbi.platformDashboard.ranking.overdueCustomers": "Overdue customers",
+  "smartbi.platformDashboard.section.costStructure": "Cost structure",
+  "smartbi.platformDashboard.cost.material": "Material cost (total)",
+  "smartbi.platformDashboard.cost.labor": "Labour cost",
+  "smartbi.platformDashboard.cost.overhead": "Overhead",
+  "smartbi.platformDashboard.cost.total": "Total cost",
+  "smartbi.platformDashboard.cost.materialNote": "Material cost is shown as one total, without items or unit prices.",
+  "smartbi.platformDashboard.cost.hidden": "Cost amounts are not shown under your permissions.",
+  "smartbi.platformDashboard.cost.unavailable": "Cost structure unavailable: {reason}"
 }

@@ -78,6 +78,20 @@ public class PriceVisibility {
         return false;
     }
 
+    /**
+     * Rule 2b of {@link PriceFieldResponseAdvice}: finance column amounts (cost / labour / revenue …) need
+     * {@code finance:read_write}. One definition for the response mask and for callers that must flag the same
+     * amounts as hidden (B692 cost structure). Check failures propagate; callers fail closed.
+     */
+    public boolean canViewFinanceColumns(User user) {
+        return financeColumnsVisible(permissionService, user);
+    }
+
+    /** The rule itself, for the response mask which asks its own permission service. */
+    static boolean financeColumnsVisible(PermissionService permissions, User user) {
+        return user != null && permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION);
+    }
+
     /** Same finance module gate used by @RequirePermission on finance reports. */
     public boolean canReadFinanceReport(User user) {
         if (user == null) return false;

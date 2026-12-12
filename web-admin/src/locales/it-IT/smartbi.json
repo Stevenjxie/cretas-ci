@@ -314,5 +314,13 @@
   "smartbi.platformDashboard.ranking.salesperson": "Classifica venditori",
   "smartbi.platformDashboard.ranking.expiring": "Scorte in scadenza",
   "smartbi.platformDashboard.ranking.aging": "Scorte più vecchie",
-  "smartbi.platformDashboard.ranking.overdueCustomers": "Clienti con scaduto"
+  "smartbi.platformDashboard.ranking.overdueCustomers": "Clienti con scaduto",
+  "smartbi.platformDashboard.section.costStructure": "Struttura dei costi",
+  "smartbi.platformDashboard.cost.material": "Costo dei materiali (totale)",
+  "smartbi.platformDashboard.cost.labor": "Costo della manodopera",
+  "smartbi.platformDashboard.cost.overhead": "Costi generali",
+  "smartbi.platformDashboard.cost.total": "Costo totale",
+  "smartbi.platformDashboard.cost.materialNote": "Il costo dei materiali è mostrato come unico totale, senza voci né prezzi unitari.",
+  "smartbi.platformDashboard.cost.hidden": "Gli importi dei costi non sono mostrati in base alle autorizzazioni.",
+  "smartbi.platformDashboard.cost.unavailable": "Struttura dei costi non disponibile: {reason}"
 }
