@@ -9,7 +9,27 @@ param(
 $taskName = 'CretasLocalStageFollowMain'
 $description = 'Cretas local stage: track origin/main and record headed F006 acceptance.'
 
+# The stage scripts need PowerShell 7 (they use `??`); a 5.1 registration broke every run
+# 2026-12-12 06:46-09:55. The running pwsh's own path is versioned under WindowsApps
+# (Microsoft.PowerShell_7.x.y.0_...) and disappears on the next Store update, so the task
+# is registered with a stable launcher instead: the user's App Execution Alias, or a
+# machine-wide MSI install.
+function Resolve-StableStageHost {
+    if ($PSVersionTable.PSVersion.Major -lt 7) {
+        throw "Register under PowerShell 7 (pwsh), not $($PSVersionTable.PSVersion): the stage scripts use PowerShell 7 syntax"
+    }
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe'),
+        (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    throw "No stable pwsh launcher found (looked at: $($candidates -join '; ')); a versioned WindowsApps path would break on the next update"
+}
+
 if ($Register) {
+    $hostExe = Resolve-StableStageHost
     $gitDir = & git -C $Repository rev-parse --path-format=absolute --git-common-dir
     if ($LASTEXITCODE) { throw 'Cannot identify repository to follow' }
     $repositoryRoot = Split-Path $gitDir
@@ -27,7 +47,6 @@ if ($Register) {
         foreach ($required in @('follow-main.ps1', 'follow-main.vbs', 'common.ps1')) {
             if (!(Test-Path -LiteralPath (Join-Path $runner $required))) { throw "Runner is missing $required" }
         }
-        $hostExe = (Get-Process -Id $PID).Path
         $launcher = Join-Path $runner 'follow-main.vbs'
         $script = Join-Path $runner 'follow-main.ps1'
         $action = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\wscript.exe" `
