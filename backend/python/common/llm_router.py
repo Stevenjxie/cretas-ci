@@ -2764,10 +2764,9 @@ _local_inflight: Dict[Tuple[str, str], int] = {}
 
 def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
     if _requires_27b(slot):
-        # Two 27B nodes, no 8B tail to reserve time for. Cold start 5.06s,
-        # warm p95 2.874s. Allow longer INSIGHTS completions while keeping
-        # the cascade below the 30s Java read timeout, even with overrides.
-        default = 8.0 if slot is SLOT.CHAT else 12.0
+        # CHAT allows 15s for concurrent requests. After a full first hop
+        # at most 11s remain for failover under the shared 26s deadline.
+        default = 15.0 if slot is SLOT.CHAT else 12.0
         key = f"LLM_LOCAL_27B_{slot.name}_TIMEOUT_S"
         try:
             hop = float(os.getenv(key, default))
