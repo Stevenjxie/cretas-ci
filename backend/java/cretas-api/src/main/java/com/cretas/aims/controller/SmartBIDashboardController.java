@@ -469,6 +469,28 @@ public class SmartBIDashboardController {
         return visible ? costStructure : costStructure.hideAmounts(DashboardPriceProjection.hiddenNotice());
     }
 
+    private CostStructureSummary readCostStructure(String factoryId, String period, LocalDate startDate, LocalDate endDate) {
+        CostStructureSummary costStructure;
+        try {
+            costStructure = financeAnalysisService.getCostStructureSummary(factoryId, startDate, endDate);
+        } catch (Exception e) {
+            log.warn("Get cost structure failed: {}", ErrorSanitizer.sanitize(e));
+            costStructure = null;
+        }
+        if (costStructure == null) {
+            // A failed read is "unavailable", not 0.
+            costStructure = CostStructureSummary.unavailable(
+                    com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.readFailed"));
+        }
+        return costStructure.toBuilder().period(period).startDate(startDate).endDate(endDate).build();
+    }
+
+    private static CostStructureSummary costStructureSourceFailed(String period, LocalDate startDate, LocalDate endDate) {
+        return CostStructureSummary.unavailable(
+                        com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.sourceFailed"))
+                .toBuilder().period(period).startDate(startDate).endDate(endDate).build();
+    }
+
     private UnifiedDashboardResponse projectUnified(String factoryId, UnifiedDashboardResponse dashboard) {
         dashboard.setCostStructure(projectCostStructure(factoryId, dashboard.getCostStructure()));
         if (InsightPriceAccess.platformDashboardReader().isPresent()) {
@@ -734,31 +756,28 @@ public class SmartBIDashboardController {
         java.util.concurrent.CompletableFuture<?>[] futures = {
             java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
+                boolean financeFailed = false;
                 try {
                     response.setFinance(com.cretas.aims.security.ArApAmountAccess.withDecision(ledgerAccess,
                             () -> financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate)));
                 }
-                catch (GoldReadException e) { throw e; }
-                catch (Exception e) { log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e)); }
+                catch (GoldReadException e) {
+                    // The dashboard surfaces this failure; the cost block reads nothing more (no legacy finance read).
+                    response.setCostStructure(costStructureSourceFailed(period, startDate, endDate));
+                    throw e;
+                }
+                catch (Exception e) {
+                    log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e));
+                    financeFailed = true;
+                }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            })),
-            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
+                // Cost structure is read only after finance answered: a failed finance source short-circuits it
+                // to "unavailable" without touching the finance repository (R3).
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try {
-                    CostStructureSummary costStructure;
-                    try {
-                        costStructure = financeAnalysisService.getCostStructureSummary(factoryId, startDate, endDate);
-                    } catch (Exception e) {
-                        log.warn("Get cost structure failed: {}", ErrorSanitizer.sanitize(e));
-                        costStructure = null;
-                    }
-                    if (costStructure == null) {
-                        // A failed read is "unavailable", not 0.
-                        costStructure = CostStructureSummary.unavailable(com.cretas.aims.service.finance.FinanceReportText
-                                .say("costStructure.unavailable.readFailed"));
-                    }
-                    response.setCostStructure(costStructure.toBuilder()
-                            .period(period).startDate(startDate).endDate(endDate).build());
+                    response.setCostStructure(financeFailed
+                            ? costStructureSourceFailed(period, startDate, endDate)
+                            : readCostStructure(factoryId, period, startDate, endDate));
                 }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
             })),

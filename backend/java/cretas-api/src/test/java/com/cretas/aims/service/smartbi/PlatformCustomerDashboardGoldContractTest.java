@@ -566,8 +566,24 @@ class PlatformCustomerDashboardGoldContractTest {
         org.mockito.Mockito.verify(finance, org.mockito.Mockito.never()).getCostStructureSummary(any(), any(), any());
     }
 
+    @Test
+    void failedFinanceSourceMakesTheCostBlockUnavailableWithoutReadingCostRecords() throws Exception {
+        var repository = stubCostRecords(costRow(7L, "3100.13", "1200.20", "500.30"));
+        when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenThrow(new IllegalStateException("finance down"));
+        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
+                () -> assertThat(cost.path("unavailableReason").asText()).isEqualTo("财务数据源读取失败，成本结构暂不可用"),
+                () -> assertMaskedAmount(cost.path("totalCost"), "totalCost"));
+        JsonNode hidden = readDashboardData(YEAR, factoryToken("dispatcher", false)).path("costStructure");
+        assertThat(nonNullFieldNames(hidden)).as("hidden under a failed source").isEqualTo(HIDDEN_COST_KEYS);
+        org.mockito.Mockito.verify(finance, org.mockito.Mockito.never()).getCostStructureSummary(any(), any(), any());
+        org.mockito.Mockito.verifyNoInteractions(repository);
+    }
+
     /** The real summation (FinanceAnalysisServiceImpl) behind the mocked finance service. */
-    private void stubCostRecords(com.cretas.aims.entity.smartbi.SmartBiFinanceData... rows) {
+    private com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository stubCostRecords(
+            com.cretas.aims.entity.smartbi.SmartBiFinanceData... rows) {
         var repository = mock(com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository.class);
         when(repository.findByFactoryIdAndRecordTypeAndRecordDateBetween(eq(FACTORY),
                 eq(com.cretas.aims.entity.smartbi.enums.RecordType.COST), any(), any()))
@@ -577,6 +593,7 @@ class PlatformCustomerDashboardGoldContractTest {
                 mock(GoldFinanceClient.class), mock(GoldDashboardBuilder.class));
         when(finance.getCostStructureSummary(any(), any(), any())).thenAnswer(call ->
                 real.getCostStructureSummary(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+        return repository;
     }
 
     private static com.cretas.aims.entity.smartbi.SmartBiFinanceData costRow(
