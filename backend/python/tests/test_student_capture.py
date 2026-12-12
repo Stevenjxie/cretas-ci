@@ -151,10 +151,19 @@ def entry(db, monkeypatch, egress_as_factory_request):
         yield state
 
 
-def test_rollback_and_reapply(entry):
+@pytest.mark.parametrize("tracked", [False, True])
+def test_rollback_and_reapply(entry, tracked):
     cur = entry.cur
     down = MIGRATION.parents[1] / "rollback/drop_smart_bi_student_candidates.sql"
+    if tracked:
+        tracker = MIGRATION.with_name("V20260507_01__smartbi_migrations_tracker.sql")
+        cur.execute(tracker.read_text(encoding="utf8"))
+        record = "INSERT INTO smartbi_migrations(filename,version,checksum) VALUES (%s,'20261213_01','test')"
+        cur.executemany(record, [(MIGRATION.name,), ("V20261213_01__other.sql",)])
     cur.execute(down.read_text(encoding="utf8"))
+    if tracked:
+        cur.execute("SELECT filename FROM smartbi_migrations")
+        assert cur.fetchall() == [("V20261213_01__other.sql",)]
     cur.execute("""SELECT to_regprocedure('purge_unsigned_student()'),
                    to_regclass('smart_bi_student_candidates'), to_regclass('smart_bi_student_daily'),
                    to_regclass('smart_bi_student_total')""")
@@ -163,6 +172,8 @@ def test_rollback_and_reapply(entry):
     assert cur.fetchall() == [("F006",)]
     cur.execute("UPDATE training_consent SET withdrawn_at=NULL")
     cur.execute(MIGRATION.read_text(encoding="utf8"))
+    if tracked:
+        cur.execute(record, (MIGRATION.name,))
     entry.post()
     assert len(entry.rows()) == 1
     cur.execute("DELETE FROM training_consent")
@@ -206,6 +217,39 @@ async def test_worker_report(entry, caplog, monkeypatch):
     assert all(t not in line for t in (QUERY, ANSWER, "杀菌", "F006", "operator"))
 
 
+async def test_disabled_heartbeat(caplog, monkeypatch):
+    monkeypatch.setenv("DISTILL_CAPTURE_ENABLED", "0")
+    monkeypatch.setattr(capture, "COUNTS", capture.Counter())
+    intervals = iter([{}, {"disabled": 2}, {"error": 1}, {"disabled": 1}, None])
+
+    async def tick(seconds):
+        delta = next(intervals)
+        if delta is None:
+            raise asyncio.CancelledError
+        capture.COUNTS.update(delta)
+
+    monkeypatch.setattr(capture, "asyncio", SimpleNamespace(sleep=tick))
+    with caplog.at_level("INFO", logger=capture.__name__), pytest.raises(asyncio.CancelledError):
+        await capture.report_outcomes()
+    line, = [r.getMessage() for r in caplog.records if "[student-capture]" in r.getMessage()]
+    assert "'error': 1" in line and "'disabled': 2" in line
+
+
+@pytest.mark.parametrize("text", [
+    "青禾批发部的订单", "蓝天超市的账单", "明湖有限责任公司的货款", "赵六的发货单", "周杰的报价",
+    "欧阳锋的交期", "请查陈大文的记录", "客户：“云峰”", '供应商："云峰"', "客户：「云峰」",
+    "zhang san的报价", "ZS公司的订单", "ZSJ的货款", "小李的排班", "老王的订单",
+    "客 户 虚 构 商 行", "陈\u200b大文的订单", "星光酒店的账款", "朝阳饭店的订单",
+    "盒马的库存", "沃尔玛的订单", "京东的交期", "张家港仓库的发货单", "速冻隧道风速",
+    "John Smith asked for a discount", "Reply to Alice Wong politely", "Acme Foods Ltd 的报价",
+    "通知John Smith核对订单", "请联系Ａｌｉｃｅ　Ｗｏｎｇ", "Acme Foods Ltd asked for a quote",
+])
+async def test_residual_bypasses(entry, text):
+    for pair in ((text, "请查看订单状态。"), ("如何核对订单？", text)):
+        with pytest.raises(capture._Skip, match="protected|residual_name|residual"):
+            await capture._sanitize("F006", 5, "sales", *pair)
+
+
 @pytest.mark.parametrize("text", [
     "客户虚构商行最近下单变少怎么办", "客户：虚构商行的订单怎么跟进", "建议联系虚构商行的负责人了解情况",
     "供应商虚构粮油公司涨价怎么办", "李四经理说价格太高怎么办", "员工陈大文迟到怎么处理",
@@ -231,6 +275,25 @@ def test_ordinary_questions_stage(entry, query):
     entry.post(query)
     row, = entry.rows()
     assert (row["input_text"], row["student_output"]) == (query, entry.answer)
+
+
+@pytest.mark.parametrize("answer", [
+    "本月的销售额为<数值>元，比上月增长<数值>%。建议按渠道查看增长来源。",
+    "本周的产量为<数值>吨。请对比各班次的实际产量和计划值。",
+    "库存偏低的物料有<数值>种。建议先核对在途数量，再安排补货。",
+    "合格率最低的批次为<数值>%。请查看对应的质检记录，确认异常原因。",
+    "已经逾期的订单有<数值>笔。建议按承诺日期排序，优先跟进最早到期的订单。",
+    "本月退货率为<数值>%。可先核对退货较多的品类，再查看退货原因。",
+    "已完成的采购单有<数值>笔。请对照入库记录，检查尚未到货的物料。",
+    "设备的开机率为<数值>%。建议同时查看 KPI OEE 和停机记录。",
+    "请核对 SKU BOM 的版本。当前有<数值>项差异，建议逐项复核。",
+    "本周的检查发现<数值>项异常。请对照 HACCP CCP 记录确认整改进度。",
+])
+def test_realistic_answer_stages(entry, answer):
+    entry.answer = answer
+    entry.post("请分析本期报表。")
+    row, = entry.rows()
+    assert row["student_output"] == answer
 
 
 def test_supplier_directory_is_scoped(entry):
