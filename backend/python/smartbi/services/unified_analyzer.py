@@ -55,6 +55,8 @@ from services.context_extractor import ContextExtractor, ContextInfo
 from common.utils.json_parser import robust_json_parse
 from common.utils.dataframe_utils import deduplicate_columns
 
+from common.llm_router import LocalModelBusy
+
 logger = logging.getLogger(__name__)
 
 
@@ -510,6 +512,8 @@ class UnifiedAnalyzer:
                 )
                 result.notes.append(f"Saved complete cache: {cache_key}")
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Unified analysis failed: {e}", exc_info=True)
             result.error = str(e)
@@ -1055,6 +1059,8 @@ class UnifiedAnalyzer:
 
                     return updated_headers
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.warning(f"LLM 推断空列名失败: {e}")
 
@@ -1122,6 +1128,8 @@ class UnifiedAnalyzer:
                     headers = await self._infer_empty_column_names(
                         headers, raw_data, data_start
                     )
+                except LocalModelBusy:
+                    raise
                 except Exception as e:
                     logger.warning(f"LLM empty column inference failed: {e}")
 
@@ -1162,6 +1170,8 @@ class UnifiedAnalyzer:
 
             return raw_data, df, context_info
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Data extraction failed: {e}")
             return None, None, None
@@ -1504,6 +1514,8 @@ class UnifiedAnalyzer:
                 context_info=context_info
             )
 
+            if insight_result.get("reason") == "local_busy":
+                raise LocalModelBusy("insights", ["local_busy"])
             if insight_result.get("success"):
                 for i in insight_result.get("insights", []):
                     insights.append(Insight(
@@ -1518,6 +1530,8 @@ class UnifiedAnalyzer:
                         model_generated=i.get("source") == "llm",
                     ))
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Insight generation failed: {e}")
 
@@ -1632,6 +1646,8 @@ class UnifiedAnalyzer:
             response = await self._call_llm(prompt)
             return self._parse_llm_insights(response)
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"LLM enhancement failed: {e}")
             return None

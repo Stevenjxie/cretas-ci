@@ -33,6 +33,8 @@ import httpx
 from config import get_settings
 from services.raw_exporter import RawExporter, RawSheetData
 
+from common.llm_router import LocalModelBusy
+
 logger = logging.getLogger(__name__)
 
 
@@ -309,6 +311,8 @@ class DataCleaner:
                 changes_made=changes_made
             )
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Cleaning failed: {e}", exc_info=True)
             return CleaningResult(
@@ -427,6 +431,8 @@ class DataCleaner:
             )
             return issues
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"LLM issue detection failed: {e}")
             return self._rule_based_detection(raw_data, structure)
@@ -625,6 +631,8 @@ class DataCleaner:
 
             return None
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Failed to generate rule '{rule_name}': {e}")
             return None

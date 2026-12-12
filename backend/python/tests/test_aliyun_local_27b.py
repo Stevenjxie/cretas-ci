@@ -33,6 +33,9 @@ def nodes(monkeypatch, canada_27b, egress_as_factory_request):
 
     def send(req):
         hits.append((req.url.port, json.loads(req.content)["model"]))
+        outcomes.setdefault("timeouts", []).append(req.extensions["timeout"]["read"])
+        if outcomes.get(len(hits)) == "empty":
+            return httpx.Response(200, content=b"")
         if outcomes.get(len(hits)) == "timeout":
             raise httpx.ReadTimeout("test")
         if outcomes.get(len(hits)) == "ok":
@@ -64,12 +67,16 @@ def ask(api, slot="chat", path="chat"):
 
 
 @pytest.mark.parametrize("slot", ["chat", "insights"])
-@pytest.mark.parametrize("path", ["chat", "chat-stream"])
-def test_both_fail(nodes, slot, path):
-    api, hits, _ = nodes
+@pytest.mark.parametrize("path", ["chat", "chat-stream", "tool-call", "intent-classify"])
+@pytest.mark.parametrize("failure", ["503", "empty"])
+def test_both_fail(nodes, slot, path, failure, monkeypatch):
+    monkeypatch.delenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", raising=False)
+    api, hits, outcomes = nodes
+    outcomes.update({1: failure, 2: failure})
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    if path == "chat":
+    assert outcomes["timeouts"] == [8.0 if slot == "chat" else 12.0] * 2
+    if path != "chat-stream":
         assert response.status_code == 503
         assert response.json()["success"] is False
         assert response.json()["message"] == BUSY
@@ -90,12 +97,41 @@ def test_legacy_report_reasoning_only(nodes, monkeypatch):
     assert _request_slot(LLMRequest(**payload)) == r.SLOT.REASONING
 
 
+@pytest.mark.parametrize("slot", ["chat", "insights"])
+@pytest.mark.parametrize("path", ["chat", "chat-stream"])
+def test_27b_hop_override(nodes, slot, path, monkeypatch):
+    api, hits, outcomes = nodes
+    monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "10.5")
+    assert BUSY in ask(api, slot, path).text
+    assert outcomes["timeouts"] == [10.5, 10.5]
+    assert len(hits) == 2
+    selected = r.SLOT(slot)
+    assert r._local_27b_attempt_budget(selected, 24) == 2
+    assert r._local_27b_attempt_budget(selected, 26) == 0
+    monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "nan")
+    assert r._local_27b_attempt_budget(selected, 0) == (8 if slot == "chat" else 12)
+
+
 def test_timeouts(nodes):
     api, hits, outcomes = nodes
     outcomes.update({1: "timeout", 2: "timeout"})
     assert ask(api).json()["message"] == BUSY
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
     assert not r._local_inflight
+
+
+@pytest.mark.asyncio
+async def test_related_respects_shorter_web_deadline(nodes, monkeypatch):
+    from food_kb.api.manual_chat import _generate_related_questions
+    from unittest.mock import AsyncMock
+    call = AsyncMock(wraps=r.call_chain)
+    monkeypatch.setattr(r, "call_chain", call)
+    _, hits, outcomes = nodes
+    with pytest.raises(r.LocalModelBusy):
+        await _generate_related_questions("question", "answer")
+    assert len(hits) == 2
+    assert all(0 < value <= 8 for value in outcomes["timeouts"])
+    assert call.await_args.kwargs["total_timeout"] == 13
 
 
 def test_rotation_and_failover(nodes):
