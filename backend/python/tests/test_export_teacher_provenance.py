@@ -158,6 +158,10 @@ CASES = {
     "blank": lambda r, m, p: m.update(teacher_provenance="  "),
     "unknown": lambda r, m, p: m.update(teacher_provenance="unknown"),
     "other": lambda r, m, p: m.update(teacher_provenance="other"),
+    "eval_only": lambda r, m, p: r.update(provenance="openai_codex_eval_only"),
+    "eval_only_nested": lambda r, m, p: m.update(audit='{"provenance":"openai_codex_eval_only"}'),
+    "eval_only_enum": lambda r, m, p: (m.update(teacher_provenance="openai_codex_eval_only"),
+                                      p.update(kind="openai_codex_eval_only")),
     "qwen_only": lambda r, m, p: r.update(teacher_model="qwen-fiction"),
     "slot": lambda r, m, p: r.update(teacher_model="router:CHAT"),
     "student": lambda r, m, p: r.update(self_label=True),
@@ -280,12 +284,22 @@ def test_decision_only(loaders, issuer, tmp_path):
     "%26%2399%3Blaude", "ＣＬＡＵＤＥ", "cl\u200baude", "cl\u00adaude", "cl\u0301aude",
     "cl\U000e0061aude", "cl\ufe0faude", "cl\u202eaude", "𝐜𝐥𝐚𝐮𝐝𝐞", r"\u0063laude",
     "sonnet", "opus", "haiku", "fable", "[note] claude",
+    "haıku", "clɑude", "cłaude", "øpus", "claᴜde", "օpus", "anthгopic", "clɐude",
+    "claudeopus", "ClaudeOpus", "myclaude", "claudex", "cl-aude", "c.l.a.u.d.e", "Cl aude",
+    "myopus", "sonnetx", "myfable", "haikux", "myanthropic",
 ])
 def test_disguised_trace(trace, issuer):
     from smartbi.services.teacher_provenance import has_forbidden_trace, verified_teacher
     row = issuer(dict(_sample(), teacher_output=trace))
     assert has_forbidden_trace(row)
+    assert has_forbidden_trace({"model": trace})
     assert not verified_teacher(row)
+
+
+@pytest.mark.parametrize("key", ["teachers", "generator_plan", "label_source"])
+def test_identifier_trace(key):
+    from smartbi.services.teacher_provenance import has_forbidden_trace
+    assert has_forbidden_trace({key: "prefixhaikusuffix"})
 
 
 def test_nested_trace():
@@ -355,6 +369,15 @@ def test_dataset_default_teacher_gate(loaders, tmp_path):
     path.touch()
     with pytest.raises(v4.ClaudeOutputForbidden):
         v4.build_dataset([("fiction", path, None, "anthropic")], [], set(), {})
+
+
+def test_atomic_writer_permissions(tmp_path):
+    from stat import S_IMODE
+    ordinary = tmp_path / "ordinary"
+    ordinary.write_bytes(b"")
+    path = tmp_path / "dataset.jsonl"
+    export_mod._write_jsonl(path, [{"ok": 1}])
+    assert S_IMODE(path.stat().st_mode) == S_IMODE(ordinary.stat().st_mode)
 
 
 def test_atomic_writer(tmp_path, monkeypatch):

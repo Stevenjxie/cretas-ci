@@ -23,6 +23,7 @@ OTHER = "other"
 UNKNOWN = "unknown"
 
 _ANTHROPIC_MARKERS = ("claude", "anthropic", "fable", "opus", "sonnet", "haiku")
+_EVAL_ONLY = "openai_codex_eval_only"
 _DENIED_MODEL_MARKER = "qwen38flash"  # Match even versioned and separator-normalized aliases.
 
 # Named non-Anthropic model families (lower-case prefixes) plus "no model" outputs.
@@ -67,15 +68,30 @@ def strict_json(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 
-# Skeleton for common Cyrillic/Greek lookalikes in provider and model names.
+# Skeleton for common lookalikes in provider and model names.
 _CONFUSABLES = str.maketrans({
     c: latin for latin, variants in {
-        "a": "аα", "b": "вβ", "c": "с", "d": "ԁ", "e": "еε", "f": "ϝ",
-        "h": "нһη", "i": "іι", "k": "кκ", "l": "ӏ", "n": "пν", "o": "оο",
-        "p": "рρ", "s": "ѕ", "t": "тτ", "u": "υս",
+        "a": "аαɑɐ", "b": "вβ", "c": "с", "d": "ԁ", "e": "еε", "f": "ϝ",
+        "h": "нһη", "i": "іιı", "k": "кκ", "l": "ӏł", "n": "пν", "o": "оοøօ",
+        "p": "рρ", "r": "г", "s": "ѕ", "t": "тτ", "u": "υսᴜ",
     }.items() for c in variants
 })
-_TRACE = re.compile(r"(?<![a-z])(?:" + "|".join(_ANTHROPIC_MARKERS) + r")(?![a-z])")
+_IDENTIFIER_KEYS = {"model", "teachermodel", "genmodel", "teacherset", "provider", "pair",
+                    "teachers", "generatorplan", "labelsource"}
+# Only join visible separators within the name Claude. Joining arbitrary
+# prose would turn "of able" into a Fable hit.
+_CLAUDE = r"[\s._-]*".join("claude")
+_SPLIT_CLAUDE = re.compile(rf"(?<![a-z]){_CLAUDE}|{_CLAUDE}(?![a-z])")
+_WORD = re.compile("[a-z]+")
+
+
+def _trace_in_text(text):
+    if _SPLIT_CLAUDE.search(text):
+        return True
+    for word in _WORD.findall(text):
+        if word != "octopus" and (word.startswith(_ANTHROPIC_MARKERS) or word.endswith(_ANTHROPIC_MARKERS)):
+            return True
+    return False
 
 
 def _skeleton(value):
@@ -118,7 +134,7 @@ def _walk(value, depth=0, *, check_fields=False):
             if check_fields and field in _UNTRUSTED_FIELDS:
                 raise ValueError("unexpected provenance field")
             # Keep the stricter historical check on explicit model identifiers.
-            if field in {"model", "teachermodel", "genmodel", "teacherset", "provider", "pair"} and isinstance(v, str):
+            if field in _IDENTIFIER_KEYS and isinstance(v, str):
                 identifier = _normalized(v)
                 yield from (m for m in _ANTHROPIC_MARKERS if m in identifier)
             yield from _walk(k, depth + 1, check_fields=check_fields)
@@ -146,7 +162,7 @@ def _walk(value, depth=0, *, check_fields=False):
 
 def has_forbidden_trace(value):
     try:
-        return any(_TRACE.search(token) for token in _walk(value))
+        return any(_trace_in_text(token) for token in _walk(value))
     except (ValueError, RecursionError):
         return True
 
@@ -232,8 +248,10 @@ def verified_teacher(row, *, factory=None, text_export=False):
                              if k not in {*_POLICY, "receipt", "teacher_provenance"}}
         extra["receipt"] = {k: v for k, v in proof.items()
                             if k != "ancestors" and not (k == "provider" and proof["kind"] in CLOUD)}
-        for _ in _walk(extra, check_fields=True):
-            pass
+        # Eval keys can accompany an otherwise valid signed teacher. Check
+        # nested provenance and receipt.kind independently of SUPERVISED.
+        if any(token.strip() == _EVAL_ONLY for token in _walk(extra, check_fields=True)):
+            return False
         trust = _trust(tenant)
         return (_valid_source(row, meta, proof, trust) is True
                 and hmac.compare_digest(meta["signature"], _signature(row, trust)))

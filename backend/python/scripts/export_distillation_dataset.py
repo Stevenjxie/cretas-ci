@@ -50,7 +50,7 @@ import json
 import logging
 import os
 import sys
-import tempfile
+import secrets
 from typing import Any, Dict, List, Mapping, Optional
 
 # Path bootstrap — importing smartbi.services.corpus_anonymize triggers smartbi/services/__init__
@@ -386,14 +386,15 @@ async def _export_private(args, pool) -> None:
 
 def _write_jsonl(path, rows):
     lines = [json.dumps(row, ensure_ascii=False) + "\n" for row in rows]
-    temp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(path),
-                                       delete=False)
+    # Exclusive creation uses ordinary file permissions subject to the caller's umask.
+    staging = os.path.join(os.path.dirname(path), f".distill-{secrets.token_hex(16)}.tmp")
+    temp = open(staging, "x", encoding="utf-8")
     try:
         with temp:
             temp.writelines(lines)
-        os.replace(temp.name, path)
+        os.replace(staging, path)
     except BaseException:
-        os.unlink(temp.name)
+        os.unlink(staging)
         raise
 
 
