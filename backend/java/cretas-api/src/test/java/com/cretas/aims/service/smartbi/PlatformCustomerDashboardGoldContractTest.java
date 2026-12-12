@@ -423,6 +423,7 @@ class PlatformCustomerDashboardGoldContractTest {
             {"2026-09-20", "3100.13", "1200.20", "300.10", "200.20", "4800.63"},
             {"2026-10-08", "2200.37", "800.50", "200.30", "100.30", "3301.47"}};
     private com.cretas.aims.service.processsecret.ProcessSecretAccessService processSecret;
+    private com.cretas.aims.service.smartbi.impl.FinanceAnalysisServiceImpl costService;
 
     @Test
     void platformSeesTheFourCostTotalsAndOverheadIsEquipmentPlusOther() throws Exception {
@@ -592,6 +593,106 @@ class PlatformCustomerDashboardGoldContractTest {
         assertNumber(readDashboardData(YEAR, platformToken()).at("/costStructure/totalCost"), "8102.10");
     }
 
+    /**
+     * B694 R2: the real ProcessSecretAccessService decision (policy + grant repositories at the JPA boundary, audit
+     * recorder mocked). Two protected products, the platform reader holds a VIEW_FULL grant for one of them.
+     */
+    @Test
+    void aReaderPermittedForOnlyOneOfTwoProtectedProductsGetsUnavailableAndGoldIsNotRead() throws Exception {
+        stubCostSource(COSTED_DAYS);
+        var policies = mock(com.cretas.aims.repository.processsecret.ProcessSecretPolicyRepository.class);
+        var grants = mock(com.cretas.aims.repository.processsecret.ProcessSecretGrantRepository.class);
+        var recorder = mock(com.cretas.aims.service.processsecret.ProcessSecretAuditRecorder.class);
+        var real = new com.cretas.aims.service.processsecret.ProcessSecretAccessService(policies, grants, recorder);
+        List<com.cretas.aims.entity.processsecret.ProcessSecretPolicy> protectedPolicies = List.of(
+                secretPolicy("P-SECRET-A"), secretPolicy("P-SECRET-B"));
+        when(policies.findByFactoryIdOrderByProductTypeIdAsc(FACTORY)).thenReturn(protectedPolicies);
+        for (var policy : protectedPolicies) {
+            when(policies.findByFactoryIdAndProductTypeId(FACTORY, policy.getProductTypeId()))
+                    .thenReturn(Optional.of(policy));
+        }
+        when(grants.findActive(any(), any(), any(), any(), any())).thenReturn(List.of());
+        when(grants.findActive(eq(FACTORY), eq("P-SECRET-A"),
+                eq(com.cretas.aims.entity.processsecret.ProcessSecretGranteeType.PLATFORM_ADMIN), eq(USER_ID), any()))
+                .thenReturn(List.of(com.cretas.aims.entity.processsecret.ProcessSecretGrant.builder()
+                        .factoryId(FACTORY).productTypeId("P-SECRET-A").canViewFull(true).build()));
+        ReflectionTestUtils.setField(costService, "processSecretAccess", real);
+
+        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
+                () -> assertThat(cost.path("unavailableReason").asText()).startsWith("本厂有工艺保密产品"),
+                () -> assertThat(cost.toString()).doesNotContain(COST_TOTALS));
+        assertThat(goldCostRequests).as("no rollup read for a partly permitted reader").isEmpty();
+        // The real decision ran: one ALLOW (A) and one DENY (B) audit row.
+        org.mockito.Mockito.verify(recorder).record(eq(FACTORY), eq("P-SECRET-A"), any(), any(), eq("ALLOW"), any(), any());
+        org.mockito.Mockito.verify(recorder).record(eq(FACTORY), eq("P-SECRET-B"), any(), any(), eq("DENY"), any(), any());
+
+        // Positive control: grant the second product too → the totals are read and shown.
+        when(grants.findActive(eq(FACTORY), eq("P-SECRET-B"),
+                eq(com.cretas.aims.entity.processsecret.ProcessSecretGranteeType.PLATFORM_ADMIN), eq(USER_ID), any()))
+                .thenReturn(List.of(com.cretas.aims.entity.processsecret.ProcessSecretGrant.builder()
+                        .factoryId(FACTORY).productTypeId("P-SECRET-B").canViewFull(true).build()));
+        assertNumber(readDashboardData(YEAR, platformToken()).at("/costStructure/totalCost"), "8102.10");
+        assertThat(goldCostRequests).hasSize(1);
+    }
+
+    @Test
+    void withoutARequestActorAProtectedFactoryGetsNoTotalAndGoldIsNotRead() {
+        stubCostSource(COSTED_DAYS);
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of("P-SECRET"));
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        var summary = costService.getCostStructureSummary(FACTORY,
+                java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 12, 31));
+        assertAll(
+                () -> assertThat(summary.getAvailable()).isFalse(),
+                () -> assertThat(summary.getUnavailableReason()).startsWith("本厂有工艺保密产品"),
+                () -> assertThat(summary.getTotalCost()).isNull());
+        org.mockito.Mockito.verify(processSecret, org.mockito.Mockito.never())
+                .filterPermitted(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+        assertThat(goldCostRequests).isEmpty();
+    }
+
+    @Test
+    void withoutTheProcessSecretServiceTheBlockFailsClosed() throws Exception {
+        stubCostSource(COSTED_DAYS);
+        ReflectionTestUtils.setField(costService, "processSecretAccess", null);
+        JsonNode cost = readDashboardData(YEAR, platformToken()).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("available").asBoolean(true)).isFalse(),
+                () -> assertThat(cost.path("unavailableReason").asText()).startsWith("本厂有工艺保密产品"),
+                () -> assertThat(cost.toString()).doesNotContain(COST_TOTALS));
+        assertThat(goldCostRequests).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"dispatcher", "sales_manager"})
+    void aReaderWhoWillBeHiddenCausesNoGoldReadAndNoProcessSecretAudit(String role) throws Exception {
+        stubCostSource(COSTED_DAYS);
+        when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of("P-SECRET"));
+        // dispatcher: no price permission; sales_manager: price but no finance-column read.
+        String token = "dispatcher".equals(role) ? factoryToken(role, false) : factoryToken(role, true, false);
+        JsonNode cost = readDashboardData(YEAR, token).path("costStructure");
+        assertAll(
+                () -> assertThat(cost.path("amountsHidden").asBoolean()).isTrue(),
+                () -> assertThat(nonNullFieldNames(cost)).as("hidden cost structure keys").isEqualTo(HIDDEN_COST_KEYS));
+        assertThat(goldCostRequests).as("Gold cost requests for a hidden reader").isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(processSecret);
+        org.mockito.Mockito.verify(finance, org.mockito.Mockito.never()).getCostStructureSummary(any(), any(), any());
+        // Positive control: a reader who sees the amounts does read Gold.
+        when(processSecret.filterPermitted(any(), eq(FACTORY), any(), any(), eq(false), any()))
+                .thenReturn(List.of("P-SECRET"));
+        assertNumber(readDashboardData(YEAR, factoryToken("factory_super_admin", true))
+                .at("/costStructure/totalCost"), "8102.10");
+        assertThat(goldCostRequests).hasSize(1);
+    }
+
+    private static com.cretas.aims.entity.processsecret.ProcessSecretPolicy secretPolicy(String productTypeId) {
+        return com.cretas.aims.entity.processsecret.ProcessSecretPolicy.builder().factoryId(FACTORY)
+                .productTypeId(productTypeId).ownerUserId(999L)
+                .storageMode(com.cretas.aims.entity.processsecret.ProcessSecretStorageMode.CLOUD_RESTRICTED).build();
+    }
+
     @Test
     void anotherFactoryStaysForbiddenAndItsCostIsNeverRead() throws Exception {
         stubCostSource(COSTED_DAYS);
@@ -687,6 +788,7 @@ class PlatformCustomerDashboardGoldContractTest {
         processSecret = mock(com.cretas.aims.service.processsecret.ProcessSecretAccessService.class);
         when(processSecret.protectedProductTypeIds(FACTORY)).thenReturn(Set.of());
         ReflectionTestUtils.setField(real, "processSecretAccess", processSecret);
+        costService = real;
         when(finance.getCostStructureSummary(any(), any(), any())).thenAnswer(call ->
                 real.getCostStructureSummary(call.getArgument(0), call.getArgument(1), call.getArgument(2)));
         when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(DashboardResponse.builder().build());

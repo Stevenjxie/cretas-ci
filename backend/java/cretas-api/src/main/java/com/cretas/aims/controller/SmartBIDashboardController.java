@@ -457,16 +457,27 @@ public class SmartBIDashboardController {
     /**
      * B692 cost-structure block: the one decision for who sees its amounts. A platform reader sees them on the
      * admitted customer-dashboard read of the path factory (Steve 2026-12-12); a factory reader needs the price
-     * permission and the finance-column read. Hidden ⇒ only period + amountsHidden + hiddenReason, never 0.
+     * permission and the finance-column read. Shared by the read path (B694 R2: a reader who will be hidden causes
+     * no cost-source read and no process-secret audit) and the projection below; do not copy it.
      */
-    private CostStructureSummary projectCostStructure(String factoryId, CostStructureSummary costStructure) {
-        if (costStructure == null) return null;
+    private boolean costStructureAmountsVisible(String factoryId) {
         // Factory reader: price permission AND the response mask's finance-column rule (R2 ruling 2026-12-12), so
         // every reader whose amounts the mask would null gets the hidden flag instead of silent nulls.
-        boolean visible = InsightPriceAccess.platformDashboardReader().isPresent()
+        return InsightPriceAccess.platformDashboardReader().isPresent()
                 ? InsightPriceAccess.platformCustomerDashboardRead(factoryId)
                 : insightPrices != null && insightPrices.currentPriceAndFinanceColumns(factoryId);
-        return visible ? costStructure : costStructure.hideAmounts(DashboardPriceProjection.hiddenNotice());
+    }
+
+    /** Hidden ⇒ only period + amountsHidden + hiddenReason, never 0. */
+    private CostStructureSummary projectCostStructure(String factoryId, CostStructureSummary costStructure) {
+        if (costStructure == null) return null;
+        return costStructureAmountsVisible(factoryId)
+                ? costStructure : costStructure.hideAmounts(DashboardPriceProjection.hiddenNotice());
+    }
+
+    private static CostStructureSummary costStructureHidden(String period, LocalDate startDate, LocalDate endDate) {
+        return CostStructureSummary.builder().period(period).startDate(startDate).endDate(endDate).build()
+                .hideAmounts(DashboardPriceProjection.hiddenNotice());
     }
 
     private CostStructureSummary readCostStructure(String factoryId, String period, LocalDate startDate, LocalDate endDate) {
@@ -777,9 +788,15 @@ public class SmartBIDashboardController {
                 // GoldFinanceClient.COST_STRUCTURE_TIMEOUT_MS (8 s), so running it after finance adds at most that.
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try {
-                    response.setCostStructure(financeFailed
-                            ? costStructureSourceFailed(period, startDate, endDate)
-                            : readCostStructure(factoryId, period, startDate, endDate));
+                    // A reader whose amounts will be hidden gets the hidden block directly: no cost-source read and no
+                    // process-secret audit for a figure nobody will see (B694 R2).
+                    if (!costStructureAmountsVisible(factoryId)) {
+                        response.setCostStructure(costStructureHidden(period, startDate, endDate));
+                    } else {
+                        response.setCostStructure(financeFailed
+                                ? costStructureSourceFailed(period, startDate, endDate)
+                                : readCostStructure(factoryId, period, startDate, endDate));
+                    }
                 }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
             })),
