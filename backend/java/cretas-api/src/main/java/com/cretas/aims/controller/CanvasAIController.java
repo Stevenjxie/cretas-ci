@@ -1,7 +1,7 @@
 package com.cretas.aims.controller;
 
 import com.cretas.aims.service.execution.ModelNameExitGate;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.gateway.ExecutionPrincipal;
@@ -56,7 +56,7 @@ public class CanvasAIController {
 
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final MobileService mobileService;
     private final ToolExecutionGateway toolExecutionGateway;
 

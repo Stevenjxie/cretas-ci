@@ -1,6 +1,6 @@
 package com.cretas.aims.service.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.conversation.ConversationSession;
 import com.cretas.aims.entity.conversation.ConversationSession.CandidateIntent;
@@ -50,7 +50,7 @@ public class ConversationServiceImpl implements ConversationService {
     private final ConversationSessionRepository sessionRepository;
     private final AIIntentConfigRepository intentConfigRepository;
     private final ExpressionLearningService learningService;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final ObjectMapper objectMapper;
 
     /** 发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
@@ -78,7 +78,7 @@ public class ConversationServiceImpl implements ConversationService {
             ConversationSessionRepository sessionRepository,
             AIIntentConfigRepository intentConfigRepository,
             @Autowired(required = false) ExpressionLearningService learningService,
-            @Autowired(required = false) DashScopeClient dashScopeClient) {
+            @Autowired(required = false) RoutedLlmClient dashScopeClient) {
         this.sessionRepository = sessionRepository;
         this.intentConfigRepository = intentConfigRepository;
         this.learningService = learningService;

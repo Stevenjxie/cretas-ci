@@ -1,6 +1,6 @@
 package com.cretas.aims.service.finding;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.grounding.GroundedNumberValidator;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
@@ -67,7 +67,7 @@ public class FindingActionPlanService {
             """;
 
     private final FindingService findingService;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final GroundedNumberValidator groundedNumberValidator;
     /** 只用它的 {@code renderDigestLines} —— 纯模板零 LLM，见 {@link #renderFacts}。 */
     private final FindingTextRenderer findingTextRenderer;

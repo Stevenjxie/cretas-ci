@@ -1,6 +1,6 @@
 package com.cretas.aims.service.smartbi.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.config.smartbi.FieldMappingDictionary;
 import com.cretas.aims.dto.smartbi.FieldMappingWithChartRole;
 import com.cretas.aims.dto.smartbi.FieldMappingWithChartRole.ChartAxisRole;
@@ -45,7 +45,7 @@ public class LLMFieldMappingServiceImpl implements LLMFieldMappingService {
     private static final double CONFIDENCE_THRESHOLD_CONFIRM = 0.7;
 
     @Autowired
-    private DashScopeClient dashScopeClient;
+    private RoutedLlmClient dashScopeClient;
 
     @Autowired
     private FieldMappingDictionary fieldMappingDictionary;

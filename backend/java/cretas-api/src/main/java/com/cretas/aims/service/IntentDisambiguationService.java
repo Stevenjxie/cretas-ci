@@ -1,6 +1,6 @@
 package com.cretas.aims.service;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 public class IntentDisambiguationService {
 
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final DashScopeConfig dashScopeConfig;
     private final ObjectMapper objectMapper;
 
@@ -72,7 +72,7 @@ public class IntentDisambiguationService {
             "仅返回JSON: {\"choice\":\"A\",\"reason\":\"简短理由\"}";
 
     public IntentDisambiguationService(
-            DashScopeClient dashScopeClient,
+            RoutedLlmClient dashScopeClient,
             DashScopeConfig dashScopeConfig,
             ObjectMapper objectMapper) {
         this.dashScopeClient = dashScopeClient;
