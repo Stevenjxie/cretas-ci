@@ -23,6 +23,7 @@ from smartbi.gold.factory_production_etl import (
 import asyncio
 import sys
 import os
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List
@@ -243,75 +244,31 @@ class TestSyncFactProductionBatch:
             total_costs_arr = captured_args[20]
             assert total_costs_arr[0] is None, "total_cost should be null, not zero"
 
-    def test_stat_date_from_end_time(self):
-        """stat_date should prefer DATE(end_time)."""
-        src_row = self._make_batch_row(
-            start_time=datetime(2026, 6, 1, 8, 0),
-            end_time=datetime(2026, 6, 2, 2, 0),  # crosses midnight
-        )
-        # The stat_date should be 2026-06-02 (from end_time), not 2026-06-01
+    @pytest.mark.parametrize(("start", "end", "expected"), [
+        (datetime(2026, 6, 1, 8), datetime(2026, 6, 2, 2), date(2026, 6, 2)),
+        (datetime(2026, 6, 5, 10), None, date(2026, 6, 5)),
+        (None, None, None),
+    ], ids=["end-date-preferred", "falls-back-to-start-date", "both-timestamps-missing"])
+    def test_stat_date_follows_available_timestamps(self, start, end, expected):
+        src_row = self._make_batch_row(start_time=start, end_time=end)
         src_conn = _FakeConn(fetch_return=[src_row])
-        dst_conn = _FakeConn(fetch_return=[_row(id=1)])
-
-        captured_args = []
+        dst_conn = _FakeConn()
+        captured_dates = []
 
         async def fake_fetch(sql, *args):
-            captured_args.extend(args)
+            # Find the date array PostgreSQL binds in the batch INSERT.
+            match = re.search(r"\$(\d+)::date\[\]", sql)
+            assert match is not None
+            captured_dates.append(args[int(match[1]) - 1])
             return [_row(id=1)]
         dst_conn.fetch = fake_fetch
 
-        _run(sync_fact_production_batch(
+        count = _run(sync_fact_production_batch(
             _FakePool(src_conn), _FakePool(dst_conn), "F006"
         ))
 
-        if captured_args:
-            stat_dates = captured_args[13]  # index of stat_date array (see index map above)
-            assert stat_dates[0] == date(2026, 6, 2)
-
-    def test_stat_date_fallback_to_start_time(self):
-        """When end_time is None, stat_date should fall back to DATE(start_time)."""
-        src_row = self._make_batch_row(
-            start_time=datetime(2026, 6, 5, 10, 0),
-            end_time=None,
-        )
-        src_conn = _FakeConn(fetch_return=[src_row])
-        dst_conn = _FakeConn(fetch_return=[_row(id=1)])
-
-        captured_args = []
-
-        async def fake_fetch(sql, *args):
-            captured_args.extend(args)
-            return [_row(id=1)]
-        dst_conn.fetch = fake_fetch
-
-        _run(sync_fact_production_batch(
-            _FakePool(src_conn), _FakePool(dst_conn), "F006"
-        ))
-
-        if captured_args:
-            stat_dates = captured_args[14]
-            assert stat_dates[0] == date(2026, 6, 5)
-
-    def test_stat_date_none_when_both_times_null(self):
-        """stat_date should be None when both start_time and end_time are null."""
-        src_row = self._make_batch_row(start_time=None, end_time=None)
-        src_conn = _FakeConn(fetch_return=[src_row])
-        dst_conn = _FakeConn(fetch_return=[_row(id=1)])
-
-        captured_args = []
-
-        async def fake_fetch(sql, *args):
-            captured_args.extend(args)
-            return [_row(id=1)]
-        dst_conn.fetch = fake_fetch
-
-        _run(sync_fact_production_batch(
-            _FakePool(src_conn), _FakePool(dst_conn), "F006"
-        ))
-
-        if captured_args:
-            stat_dates = captured_args[14]
-            assert stat_dates[0] is None
+        assert count == 1
+        assert captured_dates == [[expected]]
 
     def test_source_pk_is_string_not_int(self):
         """source_pk must be stored as str(id) to match VARCHAR(191) column."""
@@ -378,41 +335,53 @@ class TestRunFactoryEtl:
     """Verify the orchestrator wires Silver then Gold correctly."""
 
     def test_success_both_stages(self):
-        src_conn = _FakeConn(fetch_return=[
-            _FakeRow({
-                "id": 1, "batch_number": "B001", "product_type_id": "PT1",
-                "product_name": "产品A", "planned_quantity": Decimal("100"),
-                "actual_quantity": Decimal("90"), "good_quantity": Decimal("88"),
-                "defect_quantity": Decimal("2"), "unit": "kg", "status": "COMPLETED",
-                "start_time": datetime(2026, 6, 1, 8, 0),
-                "end_time": datetime(2026, 6, 1, 16, 0),
-                "worker_count": 4, "work_duration_minutes": 480,
-                "material_cost": Decimal("800"), "labor_cost": Decimal("200"),
-                "equipment_cost": None, "other_cost": None,
-                "total_cost": Decimal("1000"), "unit_cost": Decimal("11.11"),
-                "yield_rate": Decimal("97.78"),
-            })
-        ])
-        # smartbi pool: first call = Silver RETURNING 1 row, then Gold = INSERT 0 2 each
-        dst_call_count = [0]
+        batch = _FakeRow({
+            "id": 1, "batch_number": "B001", "product_type_id": "PT1",
+            "product_name": "产品A", "planned_quantity": Decimal("100"),
+            "actual_quantity": Decimal("90"), "good_quantity": Decimal("88"),
+            "defect_quantity": Decimal("2"), "unit": "kg", "status": "COMPLETED",
+            "start_time": datetime(2026, 6, 1, 8, 0),
+            "end_time": datetime(2026, 6, 1, 16, 0),
+            "worker_count": 4, "work_duration_minutes": 480,
+            "material_cost": Decimal("800"), "labor_cost": Decimal("200"),
+            "equipment_cost": None, "other_cost": None,
+            "total_cost": Decimal("1000"), "unit_cost": Decimal("11.11"),
+            "yield_rate": Decimal("97.78"),
+        })
 
-        class _CountingConn(_FakeConn):
+        class _SourceConn(_FakeConn):
             async def fetch(self, sql, *args):
-                self.executed_sqls.append(sql.strip()[:80])
-                dst_call_count[0] += 1
-                return [_FakeRow({"id": 1})]
+                if "FROM production_reports" in sql:
+                    return []
+                if "id::text AS id" in sql:
+                    return [_row(id="1", soft_deleted=False, is_trial=False)]
+                assert "FROM production_batches" in sql
+                return await super().fetch(sql, *args)
+
+        class _DestinationConn(_FakeConn):
+            async def fetch(self, sql, *args):
+                if "SELECT source_pk FROM fact_production_batch" in sql:
+                    return [_row(source_pk="1")]
+                assert "INSERT INTO fact_production_batch" in sql
+                return [_row(id=1)]
 
             async def execute(self, sql, *args):
                 self.executed_sqls.append(sql.strip()[:80])
-                return "INSERT 0 3"
+                if "INSERT INTO agg_factory_batch_daily" in sql:
+                    return "INSERT 0 3"
+                if "DELETE FROM agg_factory_batch_daily" in sql:
+                    return "DELETE 0"
+                assert "set_config" in sql
+                return "SELECT 1"
 
-        dst_conn = _CountingConn()
         result = _run(run_factory_etl(
-            _FakePool(src_conn), _FakePool(dst_conn), "F006"
+            _FakePool(_SourceConn(fetch_return=[batch])),
+            _FakePool(_DestinationConn()), "F006"
         ))
         assert isinstance(result, FactoryEtlStats)
         assert result.silver_upserted == 1
         assert len(result.errors) == 0
+        assert result.gold_product_rows == result.gold_daily_rollup_rows == 3
 
     def test_silver_failure_skips_gold(self):
         """If Silver raises, Gold should not run."""

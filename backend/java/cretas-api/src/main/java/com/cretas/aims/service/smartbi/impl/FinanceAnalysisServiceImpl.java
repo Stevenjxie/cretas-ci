@@ -17,6 +17,8 @@ import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
 import com.cretas.aims.service.smartbi.FinanceAnalysisService;
+import com.cretas.aims.service.smartbi.CostStructureChart;
+import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.service.smartbi.MetricCalculatorService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -189,7 +191,6 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         // 获取关键图表
         List<ChartConfig> chartList = new ArrayList<>();
         chartList.add(getProfitTrendChart(factoryId, startDate, endDate, PERIOD_MONTH));
-        chartList.add(getCostStructureChart(factoryId, startDate, endDate));
         if (showLedger) chartList.add(getReceivableAgingChart(factoryId, endDate));
         Map<String, ChartConfig> charts = new LinkedHashMap<>();
         for (ChartConfig chart : chartList) {
@@ -493,37 +494,12 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
 
     // ==================== 成本结构分析 ====================
 
-    /** One summation for the chart and the dashboard block: material / labour / overhead over the latest upload. */
-    private record CostTotals(BigDecimal material, BigDecimal labor, BigDecimal overhead, int rows, int incompleteRows) {
-        BigDecimal total() {
-            return material.add(labor).add(overhead);
-        }
-    }
-
-    private CostTotals sumCostStructure(String factoryId, LocalDate startDate, LocalDate endDate) {
-        List<SmartBiFinanceData> costData = filterToLatestUpload(financeDataRepository.findByFactoryIdAndRecordTypeAndRecordDateBetween(
-                factoryId, RecordType.COST, startDate, endDate));
-
-        BigDecimal materialCost = BigDecimal.ZERO;
-        BigDecimal laborCost = BigDecimal.ZERO;
-        BigDecimal overheadCost = BigDecimal.ZERO;
-        int incompleteRows = 0;
-
-        // P0-1 Bug B: Excel 历史数据可能存负值 (Bug A)，所有成本项 .abs() 强制取正
-        for (SmartBiFinanceData data : costData) {
-            if (data.getMaterialCost() == null || data.getLaborCost() == null || data.getOverheadCost() == null) {
-                incompleteRows++;
-            }
-            materialCost = materialCost.add(data.getMaterialCost() != null ? data.getMaterialCost().abs() : BigDecimal.ZERO);
-            laborCost = laborCost.add(data.getLaborCost() != null ? data.getLaborCost().abs() : BigDecimal.ZERO);
-            overheadCost = overheadCost.add(data.getOverheadCost() != null ? data.getOverheadCost().abs() : BigDecimal.ZERO);
-        }
-        return new CostTotals(materialCost, laborCost, overheadCost, costData.size(), incompleteRows);
-    }
-
     /** Process-secret authority for the factory-wide production cost rollup (B694). Absent ⇒ fail closed. */
     @Autowired(required = false)
     private com.cretas.aims.service.processsecret.ProcessSecretAccessService processSecretAccess;
+
+    @Autowired(required = false)
+    private InsightPriceAccess insightPrices;
 
     static final String COST_STRUCTURE_RESOURCE_REF = "smartbi:dashboard-cost-structure";
 
@@ -547,12 +523,12 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         var summary = com.cretas.aims.dto.smartbi.CostStructureSummary.builder()
                 .startDate(startDate).endDate(endDate)
                 .basis(com.cretas.aims.service.finance.FinanceReportText.say("costStructure.basis"));
-        if (!protectedProductCostsVisible(factoryId)) {
-            return summary.available(false).unavailableReason(
-                    com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.processSecret")).build();
-        }
         Map<String, Object> data;
         try {
+            if (!protectedProductCostsVisible(factoryId)) {
+                return summary.available(false).unavailableReason(
+                        com.cretas.aims.service.finance.FinanceReportText.say("costStructure.unavailable.processSecret")).build();
+            }
             data = goldFinanceClient.fetchFactoryCostStructure(factoryId, startDate, endDate);
         } catch (Exception e) {
             log.warn("Gold cost-structure read failed: factoryId={} error={}", factoryId, e.getClass().getSimpleName());
@@ -632,34 +608,10 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
 
     @Override
     public ChartConfig getCostStructureChart(String factoryId, LocalDate startDate, LocalDate endDate) {
-        log.info("获取成本结构图: factoryId={}", factoryId);
-
-        CostTotals totals = sumCostStructure(factoryId, startDate, endDate);
-        BigDecimal materialCost = totals.material();
-        BigDecimal laborCost = totals.labor();
-        BigDecimal overheadCost = totals.overhead();
-        BigDecimal totalCost = totals.total();
-
-        // 构建饼图数据
-        List<Map<String, Object>> chartData = new ArrayList<>();
-        if (totalCost.compareTo(BigDecimal.ZERO) > 0) {
-            chartData.add(createPieDataItem(COST_CATEGORY_MATERIAL, materialCost, totalCost));
-            chartData.add(createPieDataItem(COST_CATEGORY_LABOR, laborCost, totalCost));
-            chartData.add(createPieDataItem(COST_CATEGORY_OVERHEAD, overheadCost, totalCost));
+        if (!InsightPriceAccess.costStructureAmountsVisible(factoryId, insightPrices)) {
+            return CostStructureChart.hidden();
         }
-
-        Map<String, Object> options = new LinkedHashMap<>();
-        options.put("showPercentage", true);
-        options.put("colors", Arrays.asList("#5470c6", "#91cc75", "#fac858"));
-
-        return ChartConfig.builder()
-                .chartType("PIE")
-                .title("成本结构分析")
-                .xAxisField("category")
-                .yAxisField("value")
-                .data(chartData)
-                .options(options)
-                .build();
+        return CostStructureChart.from(getCostStructureSummary(factoryId, startDate, endDate));
     }
 
     // ==================== 应收账款分析 ====================
@@ -1060,19 +1012,6 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         }
 
         return buckets;
-    }
-
-    /**
-     * 创建饼图数据项
-     */
-    private Map<String, Object> createPieDataItem(String category, BigDecimal value, BigDecimal total) {
-        Map<String, Object> item = new LinkedHashMap<>();
-        item.put("category", category);
-        item.put("value", value.setScale(DISPLAY_SCALE, ROUNDING_MODE));
-        item.put("percentage", total.compareTo(BigDecimal.ZERO) > 0
-                ? value.divide(total, SCALE, ROUNDING_MODE).multiply(new BigDecimal("100")).setScale(DISPLAY_SCALE, ROUNDING_MODE)
-                : BigDecimal.ZERO);
-        return item;
     }
 
     /**

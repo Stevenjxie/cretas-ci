@@ -544,6 +544,15 @@ public class SmartBIServiceImpl implements SmartBIService {
 
         // 7. 生成图表配置
         List<ChartConfig> charts = hasData ? generateChartConfig(intentResult, data) : List.of();
+        if (!hasData && intentResult.getIntent() == SmartBIIntent.QUERY_COST_ANALYSIS
+                && data instanceof ChartConfig chart && chart.getOptions() != null) {
+            charts = List.of(chart);
+            if (Boolean.TRUE.equals(chart.getOptions().get("amountsHidden"))) {
+                responseText = com.cretas.aims.service.smartbi.DashboardPriceProjection.hiddenNotice();
+            } else if (chart.getOptions().get("unavailableReason") instanceof String reason) {
+                responseText = reason;
+            }
+        }
 
         // 8. 生成后续问题建议
         List<String> followUpQuestions = generateFollowUpQuestions(intentResult);
@@ -1352,7 +1361,9 @@ public class SmartBIServiceImpl implements SmartBIService {
                 return regionService.getRegionRanking(factoryId, startDate, endDate);
 
             case QUERY_FINANCE_OVERVIEW:
-                return financeService.getFinanceOverview(factoryId, startDate, endDate);
+                var finance = financeService.getFinanceOverview(factoryId, startDate, endDate);
+                return finance == null ? null : com.cretas.aims.service.smartbi.CostStructureChart.attach(
+                        finance, financeService.getCostStructureChart(factoryId, startDate, endDate));
 
             case QUERY_PROFIT_ANALYSIS:
                 return financeService.getProfitMetrics(factoryId, startDate, endDate);

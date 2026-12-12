@@ -14,6 +14,8 @@ export interface CustomerDashboardChart {
   title?: string | null;
   xAxisField?: string | null;
   yAxisField?: string | null;
+  xaxisField?: string | null;
+  yaxisField?: string | null;
   seriesField?: string | null;
   data?: Array<Record<string, unknown>> | null;
 }

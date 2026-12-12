@@ -7,6 +7,8 @@ import com.cretas.aims.entity.smartbi.SmartBiFinanceData;
 import com.cretas.aims.entity.smartbi.enums.RecordType;
 import com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository;
 import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
+import com.cretas.aims.security.InsightPriceAccess;
+import com.cretas.aims.service.processsecret.ProcessSecretAccessService;
 import com.cretas.aims.service.smartbi.GoldDashboardBuilder;
 import com.cretas.aims.service.smartbi.MetricCalculatorService;
 import org.junit.jupiter.api.Test;
@@ -14,11 +16,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -40,6 +44,8 @@ class FinanceAnalysisServiceImplTest {
     @Mock private MetricCalculatorService metricCalculatorService;
     @Mock private GoldFinanceClient goldFinanceClient;
     @Mock private GoldDashboardBuilder goldDashboardBuilder;
+    @Mock private InsightPriceAccess insightPrices;
+    @Mock private ProcessSecretAccessService processSecretAccess;
 
     @InjectMocks
     private FinanceAnalysisServiceImpl service;
@@ -64,18 +70,6 @@ class FinanceAnalysisServiceImplTest {
         d.setRecordDate(LocalDate.of(2026, 4, 15));
         d.setActualAmount(amount);
         d.setCategory(category);
-        d.setUploadId(1L);
-        return d;
-    }
-
-    private SmartBiFinanceData costStructureRow(BigDecimal material, BigDecimal labor, BigDecimal overhead) {
-        SmartBiFinanceData d = new SmartBiFinanceData();
-        d.setRecordType(RecordType.COST);
-        d.setRecordDate(LocalDate.of(2026, 4, 15));
-        d.setMaterialCost(material);
-        d.setLaborCost(labor);
-        d.setOverheadCost(overhead);
-        d.setTotalCost(material.add(labor).add(overhead));
         d.setUploadId(1L);
         return d;
     }
@@ -148,27 +142,22 @@ class FinanceAnalysisServiceImplTest {
         assertEquals("N/A", grossMargin.getFormattedValue(), "formattedValue should be N/A when null");
     }
 
-    // ---------- Bug B: getCostStructureChart .abs() per component ----------
-
     @Test
-    void getCostStructureChart_negativeComponents_areAbsolutized() {
-        // Excel 历史 — material=-50, labor=-30, overhead=-20 (Bug A residue)
-        // 期望 totalCost = 100 (50+30+20), 不是 -100
-        when(financeDataRepository.findByFactoryIdAndRecordTypeAndRecordDateBetween(
-                anyString(), any(RecordType.class), any(), any()))
-                .thenReturn(List.of(costStructureRow(
-                        new BigDecimal("-50"), new BigDecimal("-30"), new BigDecimal("-20"))));
-
+    void getCostStructureChart_preservesGoldComponentsAndCombinesOverhead() throws Exception {
+        ReflectionTestUtils.setField(service, "insightPrices", insightPrices);
+        ReflectionTestUtils.setField(service, "processSecretAccess", processSecretAccess);
+        when(insightPrices.currentPriceAndFinanceColumns(FACTORY)).thenReturn(true);
+        when(processSecretAccess.protectedProductTypeIds(FACTORY)).thenReturn(Set.of());
+        var costs = Map.of("totalMaterialCost", 50, "totalLaborCost", 30,
+                "totalEquipmentCost", 15, "totalOtherCost", 5, "totalCost", 100);
+        when(goldFinanceClient.fetchFactoryCostStructure(FACTORY, START, END))
+                .thenReturn(Map.of("summary", costs, "rows", List.of(costs)));
         ChartConfig chart = service.getCostStructureChart(FACTORY, START, END);
-
         assertNotNull(chart);
         assertEquals(3, chart.getData().size(), "should have 3 cost categories");
-        // Each pie slice's "value" should be the |raw| component, not raw or 0
-        for (Map<String, Object> slice : chart.getData()) {
-            BigDecimal value = (BigDecimal) slice.get("value");
-            assertTrue(value.compareTo(BigDecimal.ZERO) > 0,
-                    "Each cost slice value must be positive after .abs(); got " + value + " for " + slice.get("name"));
-        }
+        assertEquals(List.of(new BigDecimal("50.00"), new BigDecimal("30.00"), new BigDecimal("20.00")),
+                chart.getData().stream().map(slice -> slice.get("value")).toList());
+        org.mockito.Mockito.verifyNoInteractions(financeDataRepository);
     }
 
     // ---------- Bug C: trendChart grossMargin > 100% capped to null ----------
