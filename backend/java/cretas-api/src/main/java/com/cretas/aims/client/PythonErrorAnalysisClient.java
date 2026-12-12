@@ -1,6 +1,6 @@
 package com.cretas.aims.client;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.PythonErrorAnalysisConfig;
 import com.cretas.aims.dto.python.ErrorAnalysisRequest;
@@ -43,8 +43,7 @@ public class PythonErrorAnalysisClient {
 
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String pythonInternalSecret = "";
 
     private final PythonErrorAnalysisConfig config;

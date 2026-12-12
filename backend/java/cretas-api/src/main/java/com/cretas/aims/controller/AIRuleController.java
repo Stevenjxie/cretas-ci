@@ -16,7 +16,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
@@ -50,8 +49,7 @@ import com.cretas.aims.util.ErrorSanitizer;
 @Tag(name = "AI Rules", description = "AI 辅助规则配置 API")
 public class AIRuleController {
 
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String pythonInternalSecret = "";
 
     private final RestTemplate restTemplate;

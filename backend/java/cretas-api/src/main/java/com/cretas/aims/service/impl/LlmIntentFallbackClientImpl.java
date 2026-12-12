@@ -129,8 +129,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String pythonInternalSecret = "";
 
     private final OkHttpClient httpClient;

@@ -1,6 +1,5 @@
 package com.cretas.aims.service;
 
-import org.springframework.beans.factory.annotation.Qualifier;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.BusinessRowScope;
@@ -251,8 +250,7 @@ public class AIEnterpriseService {
     @Autowired
     private com.cretas.aims.utils.JwtUtil jwtUtil;
 
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String pythonInternalSecret = "";
 
     @Value("${cretas.ai.service.url:http://localhost:8083}")

@@ -70,8 +70,7 @@ public class PythonLLMClient {
     @Autowired(required = false)
     private DashScopeFaultInjector dashScopeFaultInjector;
 
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String warehouseVisionInternalSecret;
 
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");

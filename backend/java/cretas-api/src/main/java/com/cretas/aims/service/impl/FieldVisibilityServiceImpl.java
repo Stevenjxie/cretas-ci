@@ -1,6 +1,5 @@
 package com.cretas.aims.service.impl;
 
-import org.springframework.beans.factory.annotation.Qualifier;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FieldCapabilityMapping;
 import com.cretas.aims.repository.FactoryRepository;
@@ -42,8 +41,7 @@ public class FieldVisibilityServiceImpl implements FieldVisibilityService {
     private String pythonServiceUrl;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String pythonInternalSecret = "";
 
     private final HttpClient httpClient = HttpClient.newBuilder().build();

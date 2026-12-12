@@ -1,6 +1,5 @@
 package com.cretas.aims.service;
 
-import org.springframework.beans.factory.annotation.Qualifier;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.PythonClassifierConfig;
 import com.cretas.aims.dto.ClassifierResult;
@@ -9,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import com.cretas.aims.config.PythonAiClientConfig;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -44,8 +44,7 @@ public class ClassifierIntentMatcher {
     @Autowired
     private PythonClassifierConfig config;
 
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String pythonInternalSecret = "";
 
     private RestTemplate restTemplate;

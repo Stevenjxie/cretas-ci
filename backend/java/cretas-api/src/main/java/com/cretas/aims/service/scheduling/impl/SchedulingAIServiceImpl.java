@@ -1,6 +1,5 @@
 package com.cretas.aims.service.scheduling.impl;
 
-import org.springframework.beans.factory.annotation.Qualifier;
 import com.cretas.aims.dto.scheduling.*;
 import com.cretas.aims.entity.*;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
@@ -15,10 +14,10 @@ import com.cretas.aims.service.PushNotificationService;
 import com.cretas.aims.service.scheduling.core.SchedulingAIService;
 import com.cretas.aims.service.scheduling.core.SchedulingPlanCrudService;
 import com.cretas.aims.service.scheduling.core.WorkerAssignmentService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -43,7 +42,6 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class SchedulingAIServiceImpl implements SchedulingAIService {
     private HttpEntity<Map<String, Object>> pythonRequest(Map<String, Object> body) {
         HttpHeaders headers = new HttpHeaders();
@@ -62,13 +60,10 @@ public class SchedulingAIServiceImpl implements SchedulingAIService {
     private final ProductionBatchRepository batchRepository;
     private final ProductionPlanRepository productionPlanRepository;
     private final DroolsRuleRepository droolsRuleRepository;
-    @Autowired
-    @Qualifier("pythonAiInternalSecret")
+    @Value("${cretas.python.internal-secret:}")
     private String pythonInternalSecret = "";
 
-    @Autowired
-    @Qualifier("pythonLegacyRestTemplate")
-    private RestTemplate restTemplate;
+    private final RestTemplate restTemplate;
     private final FeatureEngineeringService featureEngineeringService;
     private final NotificationService notificationService;
     private final PushNotificationService pushNotificationService;
@@ -95,6 +90,37 @@ public class SchedulingAIServiceImpl implements SchedulingAIService {
 
     @Value("${cretas.scheduling.auto-trigger.medium-risk-threshold:0.70}")
     private double mediumRiskThreshold;
+
+    public SchedulingAIServiceImpl(
+            SchedulingPlanRepository planRepository,
+            LineScheduleRepository scheduleRepository,
+            WorkerAssignmentRepository assignmentRepository,
+            ProductionLineRepository lineRepository,
+            SchedulingAlertRepository alertRepository,
+            SchedulingPredictionRepository predictionRepository,
+            UserRepository userRepository,
+            ProductionBatchRepository batchRepository,
+            ProductionPlanRepository productionPlanRepository,
+            DroolsRuleRepository droolsRuleRepository,
+            @Qualifier("pythonLegacyRestTemplate") RestTemplate restTemplate,
+            FeatureEngineeringService featureEngineeringService,
+            NotificationService notificationService,
+            PushNotificationService pushNotificationService) {
+        this.planRepository = planRepository;
+        this.scheduleRepository = scheduleRepository;
+        this.assignmentRepository = assignmentRepository;
+        this.lineRepository = lineRepository;
+        this.alertRepository = alertRepository;
+        this.predictionRepository = predictionRepository;
+        this.userRepository = userRepository;
+        this.batchRepository = batchRepository;
+        this.productionPlanRepository = productionPlanRepository;
+        this.droolsRuleRepository = droolsRuleRepository;
+        this.restTemplate = restTemplate;
+        this.featureEngineeringService = featureEngineeringService;
+        this.notificationService = notificationService;
+        this.pushNotificationService = pushNotificationService;
+    }
 
     // ==================== AI 排产 ====================
 
