@@ -71,6 +71,20 @@ _egress_platform_caller: _contextvars.ContextVar[bool] = _contextvars.ContextVar
     "llm_egress_platform_caller", default=False)
 
 
+def _check_destination(url: Any) -> None:
+    """Cover direct URLs (including workspace endpoints) independently of account labels."""
+    host = httpx.URL(url).host.lower().rstrip(".")
+    if (host == "aliyuncs.com" or host.endswith((".aliyuncs.com", ".aliyun.com"))
+            or "dashscope" in host or "bailian" in host):
+        from common.llm_router import require_aliyun
+        require_aliyun()
+
+
+async def _check_request(request: httpx.Request) -> None:
+    # httpx also invokes this on redirects and delegated request()/send() calls.
+    _check_destination(request.url)
+
+
 class _RedactingLLMClient:
     """P0 数据主权 — 共享 httpx 客户端的脱敏包装层。
 
@@ -88,6 +102,9 @@ class _RedactingLLMClient:
 
     def __init__(self, inner: httpx.AsyncClient) -> None:
         self._inner = inner
+        hooks = getattr(inner, "event_hooks", {}).get("request")
+        if hooks is not None and _check_request not in hooks:
+            hooks.append(_check_request)
 
     @staticmethod
     def _is_llm(url: Any, json_payload: Any) -> bool:
@@ -135,6 +152,7 @@ class _RedactingLLMClient:
         return await self._redact("/chat/completions", json_payload)
 
     async def post(self, url: Any, *, json: Any = None, **kwargs: Any):  # noqa: A002
+        _check_destination(url)
         json, tokens = await self._redact(url, json)
         check = _egress_authorized.get()
         if check is not None and not await check():
@@ -339,6 +357,7 @@ class _RedactingStream:
         self._status = None
 
     async def __aenter__(self):
+        _check_destination(self._url)
         payload, _tokens = await self._client._redact(self._url, self._json)
         from common.llm_metrics import begin_level_attempt, finish_level_attempt
         self._cm = self._client._inner.stream(self._method, self._url, json=payload, **self._kwargs)

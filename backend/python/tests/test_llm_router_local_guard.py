@@ -15,14 +15,14 @@ import pytest
 from common import llm_router
 from common.llm_router import SLOT
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 LOCAL = ("local_canada", "qwen3:8b")
 CLOUD = ("aliyun_a_vl", "kimi-k3.1-pro")
 
 
 @pytest.fixture(autouse=True)
-def _env(monkeypatch):
+def _env(monkeypatch, aliyun_enabled_offline):
     for d in (llm_router._CB_FAILURES, llm_router._CB_LAST_FAIL, llm_router._QUOTA_EXHAUSTED_UNTIL):
         d.clear()
     monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "lk")

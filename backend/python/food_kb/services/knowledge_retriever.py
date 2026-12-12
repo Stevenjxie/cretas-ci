@@ -16,6 +16,7 @@ from typing import Optional, List, Dict, Any
 import asyncpg
 import numpy as np
 
+from common.llm_router import AliyunDisabledError
 from .reranker import get_reranker
 from .query_rewriter import get_query_rewriter
 
@@ -357,7 +358,7 @@ class KnowledgeRetriever:
 
             return results
 
-        except FoodKnowledgeUnavailable:
+        except (AliyunDisabledError, FoodKnowledgeUnavailable):
             raise
         except Exception as e:
             if public_regulations_only:

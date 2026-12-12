@@ -20,7 +20,7 @@ model_event = re.compile(
 
 def configure_stage_models(app, router):
     settings = json.loads(Path(__file__).with_name("ask-models.json").read_text(encoding="utf-8"))
-    accounts = tuple(settings["accounts"])
+    accounts = tuple(settings["accounts"]) if router.aliyun_enabled() else ("local_canada",)
     banned = tuple(settings["banned"])
     if not hasattr(router, "stage_allowed_pairs"):
         raise RuntimeError("Stage cannot start: common.llm_router has no stage_allowed_pairs(); the router changed, update the stage guard")

@@ -30,6 +30,14 @@ from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__" and "--dry-run" not in sys.argv:
+    require_aliyun_script()
+
 import psycopg2
 import psycopg2.extras
 
@@ -301,6 +309,7 @@ def call_llm_batch(prompt: str, api_key: str) -> Optional[str]:
 
     for attempt in range(LLM_MAX_RETRIES + 1):
         try:
+            require_aliyun_script()
             resp = requests.post(
                 f"{DASHSCOPE_BASE_URL}/chat/completions",
                 headers=headers,

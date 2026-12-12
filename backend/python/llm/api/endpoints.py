@@ -34,7 +34,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from common.llm_client import EgressRedactionError, _egress_factory
-from common.llm_router import SLOT, LLMChainExhausted, call_chain, call_chain_stream, is_vision_request
+from common.llm_router import AliyunDisabledError, SLOT, LLMChainExhausted, call_chain, call_chain_stream, is_vision_request
 from common.llm_metrics import llm_caller_context
 from common.responses import ErrorCode, error_response
 
@@ -191,6 +191,13 @@ def _missing_visual_factory() -> JSONResponse:
     return _redaction_blocked(EgressRedactionError("NoEgressFactoryError"))
 
 
+def _provider_disabled(exc: AliyunDisabledError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content=error_response(str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
+    )
+
+
 @router.post("/chat", response_model=None)
 async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     """Synchronous chat passthrough — returns complete call_chain response."""
@@ -212,6 +219,8 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
                     timeout=VL_ATTEMPT_TIMEOUT_S, total_timeout=VL_TOTAL_TIMEOUT_S,
                 )
             return await call_chain(slot, payload)
+        except AliyunDisabledError as exc:
+            return _provider_disabled(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
         except LLMChainExhausted as exc:
@@ -283,6 +292,8 @@ async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     with llm_caller_context(req.caller or "llm_api.tool_call"), nullcontext() if visual else utterance_egress():
         try:
             return await call_chain(slot, payload)
+        except AliyunDisabledError as exc:
+            return _provider_disabled(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
         except LLMChainExhausted as exc:
@@ -310,6 +321,8 @@ async def intent_classify(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse
     with llm_caller_context(req.caller or "llm_api.intent_classify"), nullcontext() if visual else utterance_egress():
         try:
             return await call_chain(slot, payload)
+        except AliyunDisabledError as exc:
+            return _provider_disabled(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
 
@@ -359,6 +372,8 @@ async def vision(
             return await call_chain(parsed_slot, payload,
                                     timeout=VL_ATTEMPT_TIMEOUT_S,
                                     total_timeout=VL_TOTAL_TIMEOUT_S)
+        except AliyunDisabledError as exc:
+            return _provider_disabled(exc)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
         except LLMChainExhausted as exc:

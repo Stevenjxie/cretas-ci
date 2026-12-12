@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
 from prometheus_client import REGISTRY
 
 from ai import legacy_exit_metrics as em

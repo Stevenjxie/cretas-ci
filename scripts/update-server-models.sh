@@ -1,4 +1,9 @@
 #!/bin/bash
+if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    echo "Aliyun is switched off (LLM_ALIYUN_ENABLED != 1)" >&2
+    exit 2
+fi
+
 # 更新服务器上的模型配置到免费额度版本
 # 2026-03-05
 #

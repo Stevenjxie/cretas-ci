@@ -5,6 +5,7 @@ import com.joolun.common.core.domain.AjaxResult;
 import com.joolun.mall.entity.AiDemandRecord;
 import com.joolun.mall.entity.GoodsSpu;
 import com.joolun.mall.service.AiRecommendService;
+import com.joolun.mall.service.impl.AliyunModelAccess;
 import com.joolun.system.service.ISysConfigService;
 import com.joolun.weixin.entity.ThirdSession;
 import com.joolun.weixin.entity.WxUser;
@@ -109,6 +110,8 @@ public class AiChatApi {
             chatResult.put("sessionId", sessionId);
 
             return AjaxResult.success(chatResult);
+        } catch (AliyunModelAccess.Disabled e) {
+            return AjaxResult.error(e.getMessage()).put("success", false).put("message", e.getMessage());
         } catch (Exception e) {
             log.error("AI对话失败: message={}", message, e);
 
@@ -417,6 +420,8 @@ public class AiChatApi {
         try {
             Map<String, Object> analysis = aiRecommendService.getIndustryAnalysis(forceRefresh);
             return AjaxResult.success(analysis);
+        } catch (AliyunModelAccess.Disabled e) {
+            return AjaxResult.error(e.getMessage()).put("success", false).put("message", e.getMessage());
         } catch (Exception e) {
             log.error("获取行业分析失败", e);
             return AjaxResult.error("获取行业分析失败");

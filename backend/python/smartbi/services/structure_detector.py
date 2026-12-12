@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import openpyxl
 
+from common.llm_router import AliyunDisabledError
+
 logger = logging.getLogger(__name__)
 
 
@@ -454,6 +456,8 @@ class StructureDetector:
                 success=False,
                 error="文件不是有效的 xlsx 格式 (可能损坏/非 Excel/旧 .xls 格式). 请确认文件并重新上传.",
             )
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Structure detection failed: {e}", exc_info=True)
             return StructureDetectionResult(
@@ -1133,6 +1137,8 @@ Return JSON only:
 
                         return result
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.warning(f"LLM-VL detection failed: {e}")
 
@@ -1391,6 +1397,8 @@ Return JSON:
                 return None
             return choices[0].get("message", {}).get("content")
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"LLM-VL call failed: {e}")
             return None

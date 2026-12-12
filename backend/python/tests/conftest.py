@@ -544,6 +544,22 @@ def _isolated_analysis_cache_namespace():
 
 
 @pytest.fixture
+def aliyun_enabled_offline(monkeypatch):
+    """Exercise the reversible cloud policy with the existing fake providers only."""
+    import socket
+
+    connect = socket.socket.connect
+
+    def offline(sock, address):
+        if isinstance(address, tuple) and address[0] not in {"localhost", "::1", "127.0.0.1"}:
+            pytest.fail("provider contract tests must use fake transports")
+        return connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", offline)
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
+
+
+@pytest.fixture
 def egress_as_factory_request(monkeypatch):
     """路由 / 出口单测 (测的是换供应商、回退、校验, 不是保密名单) 按「本厂请求、本厂没有保密产品」跑。
 
