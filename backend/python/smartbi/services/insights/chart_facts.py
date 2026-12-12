@@ -304,8 +304,16 @@ def select_facts(facts: list[Fact], answer: dict | None) -> list[tuple[Fact, str
     return selected
 
 
-def render_selection(selected: list[tuple[ChartFact, str]], locale: str) -> str:
+@dataclass(frozen=True)
+class ChartOption:
+    id: str
+    description: str
+    direction: str = "neutral"
+
+
+def render_selection(selected: list[tuple[ChartFact, str]] | list[tuple[ChartOption, str]], locale: str) -> str:
     return " ".join(
-        (CONNECTORS.get(locale, "") if index and connector == "also" else "") + render_fact(fact, locale, prefix=index == 0)
+        (CONNECTORS.get(locale, "") if index and connector == "also" else "")
+        + (fact.description if isinstance(fact, ChartOption) else render_fact(fact, locale, prefix=index == 0))
         for index, (fact, connector) in enumerate(selected)
     )
