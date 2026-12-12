@@ -130,6 +130,13 @@ public interface FinanceAnalysisService {
      */
     ChartConfig getCostStructureChart(String factoryId, LocalDate startDate, LocalDate endDate);
 
+    /**
+     * 成本结构四个总额 (材料仅总额 / 人工 / 制造费用 / 总成本), 与 {@link #getCostStructureChart} 同一份汇总。
+     * 期间内没有可用成本记录时返回不可用及原因, 不给 0。
+     */
+    com.cretas.aims.dto.smartbi.CostStructureSummary getCostStructureSummary(
+            String factoryId, LocalDate startDate, LocalDate endDate);
+
     // ==================== 应收账款分析 ====================
 
     /**

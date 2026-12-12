@@ -454,7 +454,23 @@ public class SmartBIDashboardController {
         return insightPrices != null && insightPrices.currentPurchase(factoryId);
     }
 
+    /**
+     * B692 cost-structure block: the one decision for who sees its amounts. A platform reader sees them on the
+     * admitted customer-dashboard read of the path factory (Steve 2026-12-12); a factory reader needs the price
+     * permission and the finance-column read. Hidden ⇒ only period + amountsHidden + hiddenReason, never 0.
+     */
+    private CostStructureSummary projectCostStructure(String factoryId, CostStructureSummary costStructure) {
+        if (costStructure == null) return null;
+        // Factory reader: price permission AND the response mask's finance-column rule (R2 ruling 2026-12-12), so
+        // every reader whose amounts the mask would null gets the hidden flag instead of silent nulls.
+        boolean visible = InsightPriceAccess.platformDashboardReader().isPresent()
+                ? InsightPriceAccess.platformCustomerDashboardRead(factoryId)
+                : insightPrices != null && insightPrices.currentPriceAndFinanceColumns(factoryId);
+        return visible ? costStructure : costStructure.hideAmounts(DashboardPriceProjection.hiddenNotice());
+    }
+
     private UnifiedDashboardResponse projectUnified(String factoryId, UnifiedDashboardResponse dashboard) {
+        dashboard.setCostStructure(projectCostStructure(factoryId, dashboard.getCostStructure()));
         if (InsightPriceAccess.platformDashboardReader().isPresent()) {
             dashboard.setSales(projectPlatformDashboard(factoryId, dashboard.getSales()));
             // Purchase amounts are not part of the platform grant: the procurement section gets the same
@@ -724,6 +740,26 @@ public class SmartBIDashboardController {
                 }
                 catch (GoldReadException e) { throw e; }
                 catch (Exception e) { log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e)); }
+                finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
+            })),
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
+                if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
+                try {
+                    CostStructureSummary costStructure;
+                    try {
+                        costStructure = financeAnalysisService.getCostStructureSummary(factoryId, startDate, endDate);
+                    } catch (Exception e) {
+                        log.warn("Get cost structure failed: {}", ErrorSanitizer.sanitize(e));
+                        costStructure = null;
+                    }
+                    if (costStructure == null) {
+                        // A failed read is "unavailable", not 0.
+                        costStructure = CostStructureSummary.unavailable(com.cretas.aims.service.finance.FinanceReportText
+                                .say("costStructure.unavailable.readFailed"));
+                    }
+                    response.setCostStructure(costStructure.toBuilder()
+                            .period(period).startDate(startDate).endDate(endDate).build());
+                }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
             })),
             java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {

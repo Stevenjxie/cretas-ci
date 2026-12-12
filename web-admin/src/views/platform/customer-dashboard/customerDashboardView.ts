@@ -1,5 +1,6 @@
 import type {
   CustomerDashboardChart,
+  CustomerDashboardCostStructure,
   CustomerDashboardKpi,
   CustomerDashboardPayload,
   CustomerDashboardRanking,
@@ -40,10 +41,27 @@ export interface SectionView {
   rankings: RankingView[];
 }
 
+/** 成本结构四项，顺序固定；材料只有总额。 */
+export const COST_KEYS = ['material', 'labor', 'overhead', 'total'] as const;
+export type CostKey = typeof COST_KEYS[number];
+
+/**
+ * 成本结构一节的三种状态：
+ * value = 有数；hidden = 按权限不显示（数为 null，不当 0）；unavailable = 数据不全，显示后端给的原因。
+ */
+export interface CostStructureView {
+  state: 'value' | 'hidden' | 'unavailable';
+  basis: string;
+  reason: string;
+  rows: Array<{ key: CostKey; value: number | null }>;
+}
+
 export interface CustomerDashboardView {
   sections: SectionView[];
   /** 统一驾驶舱顶层的部门 / 区域排行。 */
   rankings: RankingView[];
+  /** 没有这一块（旧接口或读失败的整页）时为 null。 */
+  costStructure: CostStructureView | null;
 }
 
 function numberOrNull(value: unknown): number | null {
@@ -134,6 +152,29 @@ function toSectionView(key: SectionKey, section: CustomerDashboardSection | null
   return { key, kpis, charts, rankings };
 }
 
+export function toCostStructureView(
+  cost: CustomerDashboardCostStructure | null | undefined,
+): CostStructureView | null {
+  if (!cost) return null;
+  const values: Record<CostKey, number | null> = {
+    material: numberOrNull(cost.materialCost),
+    labor: numberOrNull(cost.laborCost),
+    overhead: numberOrNull(cost.overheadCost),
+    total: numberOrNull(cost.totalCost),
+  };
+  let state: CostStructureView['state'];
+  if (cost.amountsHidden) state = 'hidden';
+  else if (cost.available === false || COST_KEYS.some((key) => values[key] === null)) state = 'unavailable';
+  else state = 'value';
+  return {
+    state,
+    basis: cost.basis || '',
+    reason: state === 'unavailable' ? cost.unavailableReason || '' : '',
+    // 只取这四个数：响应里就算多出别的字段（单项、单价），这里也不会带上页面。
+    rows: COST_KEYS.map((key) => ({ key, value: state === 'value' ? values[key] : null })),
+  };
+}
+
 export function buildCustomerDashboardView(payload: CustomerDashboardPayload): CustomerDashboardView {
   const sections = SECTION_KEYS
     .map((key) => toSectionView(key, payload[key]))
@@ -142,5 +183,5 @@ export function buildCustomerDashboardView(payload: CustomerDashboardPayload): C
     toRankingView('department', payload.departmentRanking),
     toRankingView('region', payload.regionRanking),
   ].filter((ranking): ranking is RankingView => ranking !== null);
-  return { sections, rankings };
+  return { sections, rankings, costStructure: toCostStructureView(payload.costStructure) };
 }

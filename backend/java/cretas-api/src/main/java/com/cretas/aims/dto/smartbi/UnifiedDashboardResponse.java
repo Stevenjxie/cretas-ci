@@ -78,6 +78,11 @@ public class UnifiedDashboardResponse {
      */
     private DashboardResponse procurement;
 
+    /**
+     * 成本结构: 材料(仅总额) / 人工 / 制造费用 / 总成本 (B692)
+     */
+    private CostStructureSummary costStructure;
+
     // ==================== 部门与区域排名 ====================
 
     /**

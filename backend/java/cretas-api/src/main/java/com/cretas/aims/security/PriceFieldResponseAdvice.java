@@ -569,7 +569,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
 
         boolean canViewFinance;
         try {
-            canViewFinance = permissionService.hasPermission(currentUser, FINANCE_READ_PERMISSION);
+            canViewFinance = PriceVisibility.financeColumnsVisible(permissionService, currentUser);
         } catch (Exception e) {
             log.warn("PriceFieldResponseAdvice: permission check failed for userId={} (finance), defaulting fail-CLOSED (strip): {}",
                     currentUser.getId(), e.getMessage());
