@@ -90,9 +90,9 @@ def _token() -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def _patch_seams(monkeypatch, sales_rows):
+def _patch_seams(monkeypatch, sales_rows, finance_rows=None):
     async def fake_finance(_fid, _record_type, _s, _e):
-        return []
+        return (finance_rows or {}).get(_record_type, [])
 
     async def fake_sales(_fid, _s, _e):
         return sales_rows
@@ -191,6 +191,34 @@ def test_overview_keeps_chart_key_and_localizes_display_title(client, monkeypatc
     assert list(it) == list(zh)
     assert zh["利润趋势分析"]["title"] == "利润趋势分析"
     assert it["利润趋势分析"]["title"] == "Analisi dell'andamento degli utili"
+
+
+@pytest.mark.parametrize(("language", "cost_title", "aging_title"), [
+    ("it-IT", "Analisi della struttura dei costi", "Distribuzione dei crediti per anzianità"),
+    ("en-US", "Cost structure analysis", "Accounts receivable aging distribution"),
+])
+def test_overview_chart_titles_preserve_keys_and_values(client, monkeypatch, language, cost_title, aging_title):
+    _patch_seams(monkeypatch, _rows(), {
+        "COST": [{"material_cost": Decimal("125.50"), "labor_cost": Decimal("25")}],
+        "AR": [{"receivable_amount": Decimal("320"), "collection_amount": Decimal("20"), "aging_days": 42}],
+    })
+    monkeypatch.setenv("SMARTBI_GOLD_READ_PRIMARY_ENABLED", "false")
+    zh = _finance_response(client, "zh-CN", "overview")
+    localized = _finance_response(client, language, "overview")
+    keys = ["利润趋势分析", "成本结构分析", "应收账款账龄分布"]
+    assert list(zh["overview"]["charts"]) == list(localized["overview"]["charts"]) == keys
+    assert zh["costStructure"]["data"][0]["value"] == 125.5
+    assert zh["receivableAging"]["data"][1]["amount"] == 300
+    for field, key, title in (
+        ("costStructure", keys[1], cost_title),
+        ("receivableAging", keys[2], aging_title),
+    ):
+        assert zh[field]["title"] == key
+        assert zh["overview"]["charts"][key] == zh[field]
+        assert localized[field] == localized["overview"]["charts"][key] == {**zh[field], "title": title}
+    for result in (zh, localized):
+        assert [m["unit"] for m in result["profitMetrics"]] == ["元", "%", "元", "%", "%"]
+    assert [m["value"] for m in localized["profitMetrics"]] == [m["value"] for m in zh["profitMetrics"]]
 
 
 @pytest.mark.parametrize(("analysis_type", "expected_zh", "expected_it"), [
