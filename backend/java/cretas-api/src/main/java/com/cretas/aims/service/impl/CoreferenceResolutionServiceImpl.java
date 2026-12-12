@@ -1,6 +1,6 @@
 package com.cretas.aims.service.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.dto.clarification.ReferenceResult;
 import com.cretas.aims.dto.clarification.ReferenceResult.ResolvedItem;
 import com.cretas.aims.dto.clarification.ReferenceResult.ResolutionMethod;
@@ -38,7 +38,7 @@ import java.util.regex.Pattern;
 @Service
 public class CoreferenceResolutionServiceImpl implements CoreferenceResolutionService {
 
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final ObjectMapper objectMapper;
 
     /** 上下文 (槽位名、最近对话) 发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
@@ -67,7 +67,7 @@ public class CoreferenceResolutionServiceImpl implements CoreferenceResolutionSe
 
     @Autowired
     public CoreferenceResolutionServiceImpl(
-            @Autowired(required = false) DashScopeClient dashScopeClient,
+            @Autowired(required = false) RoutedLlmClient dashScopeClient,
             ObjectMapper objectMapper) {
         this.dashScopeClient = dashScopeClient;
         this.objectMapper = objectMapper;

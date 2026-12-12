@@ -1,6 +1,6 @@
 package com.cretas.aims.service.config.aiconfig;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.consent.LlmEgressGuard;
@@ -30,7 +30,7 @@ public class FactoryTradeCaliberRecognizer {
             目录：%s
             """;
 
-    private final DashScopeClient model;
+    private final RoutedLlmClient model;
     private final LlmEgressGuard egress;
     private final ObjectMapper mapper;
 

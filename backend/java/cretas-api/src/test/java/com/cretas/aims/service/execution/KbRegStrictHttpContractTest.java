@@ -1,6 +1,5 @@
 package com.cretas.aims.service.execution;
 
-import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.client.PythonLLMClient;
 import com.cretas.aims.ai.client.F006BossQuestionClient;
 import com.cretas.aims.ai.kbanswer.*;
@@ -267,7 +266,7 @@ class KbRegStrictHttpContractTest {
             ReflectionTestUtils.setField(h.sse, "kbAnswerPath", kb);
             ReflectionTestUtils.setField(h.sse, "f006BossQuestionClient",
                     new F006BossQuestionClient(url, "test", true, http, mapper));
-            var llm = new DashScopeClient(new PythonLLMClient(url, http, mapper));
+            var llm = new PythonLLMClient(url, http, mapper);
             ReflectionTestUtils.setField(h.sse, "dashScopeClient", llm);
             JwtUtil jwt = mock(JwtUtil.class);
             when(jwt.getUserIdFromToken("test")).thenReturn(1707L);

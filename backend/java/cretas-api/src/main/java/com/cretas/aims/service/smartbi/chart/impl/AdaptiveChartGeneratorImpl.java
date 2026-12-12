@@ -5,7 +5,7 @@ import com.cretas.aims.entity.smartbi.SmartBiExcelUpload;
 import com.cretas.aims.repository.smartbi.SmartBiExcelUploadRepository;
 import com.cretas.aims.service.smartbi.chart.*;
 import com.cretas.aims.service.smartbi.ChartTemplateService;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -40,7 +40,7 @@ public class AdaptiveChartGeneratorImpl implements AdaptiveChartGenerator {
     private final ChartFusionService fusionService;
     private final ChartTemplateService chartTemplateService;
     private final SmartBiExcelUploadRepository uploadRepository;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final ObjectMapper objectMapper;
 
     /** 发给模型前脱敏; 单测直接 new 本类时用默认实例。 */

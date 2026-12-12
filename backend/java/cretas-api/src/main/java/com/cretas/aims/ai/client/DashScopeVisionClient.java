@@ -29,6 +29,9 @@ import com.cretas.aims.util.ErrorSanitizer;
 @Component
 public class DashScopeVisionClient {
 
+    @org.springframework.beans.factory.annotation.Value(AliyunModelAccess.ENABLED)
+    private boolean aliyunEnabled;
+
     private final PythonLLMClient delegate;
     private final ObjectMapper objectMapper;
     private final OkHttpClient httpClient;
@@ -256,10 +259,11 @@ public class DashScopeVisionClient {
      * 检查视觉服务是否可用
      */
     public boolean isAvailable() {
-        return delegate.isAvailable();
+        return aliyunEnabled && delegate.isAvailable();
     }
 
     public void requireVisionFactory(String factoryId) {
+        AliyunModelAccess.requireEnabled(aliyunEnabled);
         delegate.requireVisionFactory(factoryId);
     }
 
@@ -295,6 +299,7 @@ public class DashScopeVisionClient {
     }
 
     public String analyzeImage(String factoryId, byte[] imageBytes, String contentType, String prompt) {
+        AliyunModelAccess.requireEnabled(aliyunEnabled);
         return delegate.visionChat(factoryId, imageBytes, contentType, prompt);
     }
 

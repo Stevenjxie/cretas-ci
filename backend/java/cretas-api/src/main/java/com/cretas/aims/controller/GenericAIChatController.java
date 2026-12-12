@@ -3,7 +3,8 @@ package com.cretas.aims.controller;
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.service.execution.ModelNameExitGate;
 import com.cretas.aims.i18n.RequestLocaleContext;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionRequest.ExtraBody;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
@@ -61,7 +62,7 @@ import com.cretas.aims.exception.BusinessException;
 public class GenericAIChatController {
 
     @Autowired
-    private DashScopeClient dashScopeClient;
+    private RoutedLlmClient dashScopeClient;
 
     @Autowired
     private DashScopeConfig dashScopeConfig;
@@ -118,7 +119,7 @@ public class GenericAIChatController {
                     }
                 }
             }
-            boolean enableThinking = DashScopeClient.shouldEnableThinking(lastUserMsg);
+            boolean enableThinking = PythonLLMClient.shouldEnableThinking(lastUserMsg);
 
             // P1: 智能模型路由 — 简单查询用快速模型，复杂查询用默认模型
             String model;
@@ -246,7 +247,7 @@ public class GenericAIChatController {
                         }
                     }
                 }
-                boolean enableThinking = DashScopeClient.shouldEnableThinking(lastUserMsg);
+                boolean enableThinking = PythonLLMClient.shouldEnableThinking(lastUserMsg);
 
                 String model;
                 if (request.getModel() != null) {

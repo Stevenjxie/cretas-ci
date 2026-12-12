@@ -1,6 +1,6 @@
 package com.cretas.aims.service.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.service.ComplexityTrainingService;
 import com.cretas.aims.service.EmbeddingClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,7 +36,7 @@ public class ComplexityTrainingServiceImpl implements ComplexityTrainingService 
     private static final int EPOCHS = 100;
 
     @Autowired
-    private DashScopeClient dashScopeClient;
+    private RoutedLlmClient dashScopeClient;
 
     @Autowired
     private EmbeddingClient embeddingClient;

@@ -55,7 +55,8 @@ import java.util.function.Consumer;
  */
 @Slf4j
 @Component
-public class PythonLLMClient {
+@org.springframework.context.annotation.Primary
+public class PythonLLMClient implements RoutedLlmClient {
 
     private final String baseUrl;
     private final OkHttpClient httpClient;
@@ -380,6 +381,11 @@ public class PythonLLMClient {
      */
     public String chat(String systemPrompt, String userInput) {
         return chatForSlot(buildSimpleRequest(systemPrompt, userInput, "chat", null, null), "chat");
+    }
+
+    @Override
+    public String chatForExtraction(String systemPrompt, String userInput) {
+        return chatForExtraction(systemPrompt, userInput, null);
     }
 
     public String chatForExtraction(String systemPrompt, String userInput, Double temperature) {
