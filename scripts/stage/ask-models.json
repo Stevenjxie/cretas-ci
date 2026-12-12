@@ -1,5 +1,5 @@
-{"accounts":["aliyun_a_vl","aliyun_c_vl"],
+{"accounts":["aliyun_a_vl","aliyun_b_vl","aliyun_c_vl"],
  "banned":["qwen3.8-flash","qwen3.7-flash"],
- "environment":["LLM_ALIYUN_A_API_KEY","LLM_ALIYUN_C_API_KEY","LLM_ALIYUN_C_DECISION_URL"],
+ "environment":["LLM_ALIYUN_A_API_KEY","LLM_ALIYUN_B_API_KEY","LLM_ALIYUN_C_API_KEY","LLM_ALIYUN_C_DECISION_URL"],
  "choiceEnvironment":["LLM_OPENAI_API_KEY","LLM_EGRESS_PROXY"],
  "decisionOptions":{"AI_DECISION_SPECIAL_OPTIONS":"1","AI_DECISION_CANDIDATES":"rerank"}}
