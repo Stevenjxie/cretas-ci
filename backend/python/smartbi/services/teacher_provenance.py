@@ -23,6 +23,7 @@ OTHER = "other"
 UNKNOWN = "unknown"
 
 _ANTHROPIC_MARKERS = ("claude", "anthropic", "fable", "opus", "sonnet", "haiku")
+_DENIED_MODEL_MARKER = "qwen38flash"  # Match even versioned and separator-normalized aliases.
 
 # Named non-Anthropic model families (lower-case prefixes) plus "no model" outputs.
 _OTHER_PREFIXES = (
@@ -194,7 +195,7 @@ def _valid_source(row, meta, proof, trust):
     if (teacher_provenance(row) != OTHER or proof["provider"] != "aliyun"
             or model != proof["pair"] or not isinstance(trust[kind], list)
             or model not in trust[kind] or not model.startswith(("aliyun_a/", "aliyun_c/"))
-            or "qwen38flash" in _normalized(model)):
+            or _DENIED_MODEL_MARKER in _normalized(model)):
         return False
     if kind == "aliyun_decision":
         return (row.get("task_type") == "decision" and "utterance" in row and "messages" not in row
