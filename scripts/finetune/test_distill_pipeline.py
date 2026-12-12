@@ -31,8 +31,21 @@ def raw_row(table, **kw):
     return base
 
 
+def assert_catalog_coverage(table):
+    from ai import factory_catalog as fc
+    labels = fc.training_catalog_labels(fc.get_catalog())
+    assert labels and sorted(table) == sorted(labels)
+
+
+def test_catalog_coverage_rejects_same_size_substitution(table):
+    changed = table.copy()
+    changed['NOT_A_CATALOG_LABEL'] = changed.pop('GATE_DIAGNOSE_BATCH')
+    with pytest.raises(AssertionError):
+        assert_catalog_coverage(changed)
+
+
 def test_table_read_write_from_tool_declarations(table):
-    assert len(table) == 266
+    assert_catalog_coverage(table)
     modes = {v['access_mode'] for v in table.values()}
     assert 'READ' in modes and 'WRITE' in modes
     # unresolved is never guessed into a bool
@@ -67,8 +80,9 @@ def test_report_separates_no_target_from_unresolved():
 def test_rubric_is_fresh_and_both_teachers_get_it(table, monkeypatch):
     import build_clarify_rubric as br
     assert br.main.__module__ == 'build_clarify_rubric'
-    monkeypatch.setattr(sys, 'argv', ['x', '--check'])
-    assert br.main() == 0, 'clarify_rubric.json is stale: rerun build_clarify_rubric.py'
+    for version in ('1', '3'):
+        monkeypatch.setattr(sys, 'argv', ['x', '--check', '--version', version])
+        assert br.main() == 0, f'stale rubric: rerun build_clarify_rubric.py --version {version}'
     rub = dp.load_rubric(Path(__file__).parent / 'clarify_rubric.json')
     assert rub['intents']['BATCH_FULL_TRACE']['must_ask'][0]['param'] == 'batchNumber'
     assert all(r['source'] for r in rub['rules'])

@@ -2,7 +2,7 @@
  "version": 3,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "d0be9d31ad51cfaaf670b3f525be14b6bb9a1213",
+ "source_head": "ed24da1893e08cceddc8fdc5fe2ad6fa6fec77c1",
  "purpose": "v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。",
  "rules": [
   {
@@ -38,7 +38,7 @@
    "rule": "用“这个/那个/它”指代，句子里没有具体业务名词，state 里也对不上任何对象，看不出要做哪件事：先问。必填参数缺了、又没有合理默认（不是时间、条数、范围这类能默认的）也先问。",
    "source": [
     "Steve 产品口径 8 问（2026-11-12，steve-policy-rules-20261112.md） 总原则“目标本身两可的，先问”",
-    "backend/python/ai/matcher/decision.py:38"
+    "backend/python/ai/matcher/decision.py:119"
    ],
    "brief": "只有“这个/那个”、无业务名词、state 对不上 → 问；必填参数缺且无合理默认 → 问"
   },
@@ -47,7 +47,7 @@
    "label": "NEED_CLARIFY",
    "rule": "state.pending_fields 不为空，当前句没有给出其中任何字段的值，也没有换任务或取消：继续追问该字段。",
    "source": [
-    "backend/python/ai/matcher/decision.py:38",
+    "backend/python/ai/matcher/decision.py:487",
     "scripts/finetune/distill_pipeline.py:33"
    ],
    "brief": "pending_fields 不为空、没回答也没换任务 → 继续追问"
@@ -114,10 +114,10 @@
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiredQueryTool.java:86"
     ],
     "MATERIAL_EXPIRING_ALERT": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:48"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:65"
     ],
     "MATERIAL_DISPOSAL_RECOMMENDATION": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:68"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:69"
     ]
    }
   },
@@ -180,13 +180,13 @@
    },
    "sources": {
     "SUPPLIER_RANKING": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:43"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:48"
     ],
     "PRODUCT_PRODUCT_SALES_RANKING": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:29"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:48"
     ],
     "CUSTOMER_PRIORITY_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:66"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:69"
     ]
    }
   },
@@ -210,13 +210,13 @@
    },
    "sources": {
     "MATERIAL_LOW_STOCK_ALERT": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialLowStockAlertTool.java:41"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialLowStockAlertTool.java:47"
     ],
     "STOCK_ALERT": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:62"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:72"
     ],
     "REPORT_INVENTORY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:42"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:43"
     ]
    }
   },
@@ -256,10 +256,10 @@
    },
    "sources": {
     "ATTENDANCE_TODAY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:46"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:53"
     ],
     "ATTENDANCE_STATUS": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:45"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:52"
     ],
     "ATTENDANCE_MONTHLY": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceMonthlyTool.java:45"
@@ -268,7 +268,7 @@
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceAnomalyTool.java:44"
     ],
     "ATTENDANCE_HISTORY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:49"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:56"
     ],
     "ATTENDANCE_STATS": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatsTool.java:43"
@@ -308,19 +308,19 @@
    },
    "sources": {
     "SHIPMENT_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:49"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:55"
     ],
     "SHIPMENT_STATS": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:44"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:51"
     ],
     "SPRINT10_SHIPMENT_PENDING_TODAY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentPendingTodayTool.java:23"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentPendingTodayTool.java:27"
     ],
     "SHIPMENT_CREATE": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/SalesCreateDeliveryTool.java:26"
     ],
     "SHIPMENT_CONFIRM_CREATE": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentConfirmCreateTool.java:63"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentConfirmCreateTool.java:67"
     ]
    }
   },
@@ -338,17 +338,17 @@
     "差多少/超了/偏差/差异 → REPORT_COST_VARIANCE",
     "毛利/赚多少/利润率（按产品） → SKU_GROSS_MARGIN",
     "工资/人工成本 → WAGE_COST_SUMMARY",
-    "成本多少（未限定） → COST_QUERY（Tool 声明为 WRITE，不可直出）"
+    "成本多少（未限定） → COST_QUERY"
    ],
    "access": {
     "REPORT_COST_VARIANCE": "READ",
     "SKU_GROSS_MARGIN": "READ",
     "WAGE_COST_SUMMARY": "READ",
-    "COST_QUERY": "WRITE"
+    "COST_QUERY": "READ"
    },
    "sources": {
     "REPORT_COST_VARIANCE": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:49"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:58"
     ],
     "SKU_GROSS_MARGIN": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:71"
@@ -357,7 +357,7 @@
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WageCostSummaryTool.java:53"
     ],
     "COST_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:34"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:66"
     ]
    }
   },
@@ -391,22 +391,22 @@
    },
    "sources": {
     "QUALITY_CHECK_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:57"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:64"
     ],
     "QUALITY_STATS": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:43"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:58"
     ],
     "QUALITY_CRITICAL_ITEMS": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCriticalItemsTool.java:42"
     ],
     "QUALITY_CHECK_SUMMARY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:76"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:83"
     ],
     "REPORT_QUALITY": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportQualityTool.java:42"
     ],
     "QUALITY_DEFECT_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:42"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:57"
     ]
    }
   },
@@ -439,22 +439,22 @@
    },
    "sources": {
     "TRACE_BATCH": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:42"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:51"
     ],
     "TRACE_FULL": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:42"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:46"
     ],
     "TRACE_PUBLIC": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TracePublicTool.java:47"
     ],
     "BATCH_FULL_TRACE": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:64"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:85"
     ],
     "LINEAGE_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:107"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:118"
     ],
     "BATCH_TRACE_BY_CUSTOMER": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:64"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:93"
     ]
    }
   },
@@ -481,16 +481,16 @@
    },
    "sources": {
     "ORDER_LIST": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:41"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:53"
     ],
     "ORDER_TODAY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderTodayTool.java:32"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderTodayTool.java:35"
     ],
     "ORDER_STATUS": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:43"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:53"
     ],
     "PURCHASE_ORDER_LIST": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:35"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:50"
     ]
    }
   },
@@ -521,19 +521,19 @@
    },
    "sources": {
     "PRODUCT_PRODUCT_SALES_RANKING": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:29"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:48"
     ],
     "REPORT_FINANCE": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:42"
     ],
     "INCOME_STATEMENT_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:50"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:57"
     ],
     "ACCOUNTS_RECEIVABLE_AGING": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:49"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:69"
     ],
     "CUSTOMER_REVENUE_TREND": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:64"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:65"
     ]
    }
   },
@@ -582,7 +582,7 @@
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/ColdChainAlertActiveTool.java:69"
     ],
     "INDICATOR_ALERT": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:82"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:83"
     ],
     "ALERT_ACKNOWLEDGE": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/alert/AlertAcknowledgeTool.java:30"
@@ -649,13 +649,13 @@
    },
    "sources": {
     "PRODUCTION_DEMAND_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:77"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:157"
     ],
     "PRODUCTION_DEMAND_ANALYSIS": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:77"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:157"
     ],
     "SHORTAGE_ANALYSIS": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:56"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:69"
     ]
    }
   },
@@ -794,13 +794,13 @@
    },
    "sources": {
     "INDICATOR_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:77"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:89"
     ],
     "SMART_INDICATOR_QUERY": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:77",
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:89",
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorComparisonTool.java:66",
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:82",
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:107"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:83",
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:118"
     ],
     "REPORT_KPI": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportKpiTool.java:42"
@@ -812,9 +812,9 @@
   }
  ],
  "stats": {
-  "read_intents": 173,
-  "with_must_ask": 42,
-  "with_defaults": 108,
+  "read_intents": 188,
+  "with_must_ask": 44,
+  "with_defaults": 117,
   "with_no_params": 23,
   "confusions": 18
  },
@@ -831,19 +831,19 @@
     {
      "param": "batchId",
      "description": "原料批次编号 (只在已经拿到时用, 通常直接说批次号即可), 与批次号二选一",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:51"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:52"
     },
     {
      "param": "batchNumber",
      "description": "原料批次号 (如 BAT-20260514-001), 与批次编号二选一",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:49"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:50"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:45"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:46"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:60"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/AbacaWeightSummaryTool.java:61"
    ]
   },
   "ACCOUNTS_RECEIVABLE_AGING": {
@@ -853,13 +853,20 @@
     "accounts_receivable_aging"
    ],
    "must_ask": [],
-   "defaults": [],
+   "defaults": [
+    {
+     "param": "view",
+     "description": "owed_ranking(默认)=客户欠款排名; aging=应收账龄分析; overdue=逾期应收与先催哪几张单(催收/逾期)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:77",
+     "default": "见描述"
+    }
+   ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:49"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:69"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:58"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:84"
    ],
    "confusions": [
     "C_MONEY_VIEW"
@@ -1350,25 +1357,25 @@
     {
      "param": "moduleCode",
      "description": "可选业务模块过滤 (PURCHASE_ORDER / SALES_ORDER / PAYMENT / INVOICE / PRICE_ADJUSTMENT). \"\n                        + \"不传则跨模块返全部待审.",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:97",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:98",
      "default": "见描述"
     },
     {
      "param": "page",
      "description": "页码 (1-based, 默认 1)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:102",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:104",
      "default": "见描述"
     },
     {
      "param": "size",
      "description": "每页数量 (默认 20, 上限 50)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:107",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:109",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:87"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workflow/ApprovalPendingQueryTool.java:88"
    ]
   },
   "ATTENDANCE_ANOMALY": {
@@ -1485,19 +1492,19 @@
     {
      "param": "page",
      "description": "页码，从1开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:81",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:89",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:90",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:98",
      "default": "10"
     },
     {
      "param": "userId",
      "description": "用户ID，不传则查询当前登录用户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:66",
      "default": "见描述"
     }
    ],
@@ -1505,19 +1512,19 @@
     {
      "param": "endDate",
      "description": "结束日期，格式：YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:73"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:81"
     },
     {
      "param": "startDate",
      "description": "开始日期，格式：YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:66"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:74"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:49"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:56"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:99"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceHistoryTool.java:107"
    ],
    "confusions": [
     "C_ATTENDANCE_SCOPE"
@@ -1649,22 +1656,22 @@
     {
      "param": "date",
      "description": "查询日期，格式：YYYY-MM-DD，默认今天",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:62",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:70",
      "default": "见描述"
     },
     {
      "param": "userId",
      "description": "用户ID，不传则查询当前登录用户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:55",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:62",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:45"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:52"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:71"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceStatusTool.java:79"
    ],
    "confusions": [
     "C_ATTENDANCE_SCOPE"
@@ -1681,16 +1688,16 @@
     {
      "param": "userId",
      "description": "用户ID，不传则查询当前登录用户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:56",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:63",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:46"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:53"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:65"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/AttendanceTodayTool.java:73"
    ],
    "confusions": [
     "C_ATTENDANCE_SCOPE"
@@ -1707,22 +1714,22 @@
     {
      "param": "month",
      "description": "月份 1-12 (可选, 默认本月)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:66",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:76",
      "default": "见描述"
     },
     {
      "param": "year",
      "description": "年份 (可选, 默认本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:69",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:50"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:59"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:74"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:84"
    ]
   },
   "BATCH_CONSUMPTION_QUERY": {
@@ -1737,19 +1744,19 @@
     {
      "param": "batchId",
      "description": "生产批次ID",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:39"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:40"
     },
     {
      "param": "batchNumber",
      "description": "生产批次号",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:38"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:39"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:34"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:37"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:46"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/BatchConsumptionQueryTool.java:52"
    ]
   },
   "BATCH_FULL_TRACE": {
@@ -1761,17 +1768,17 @@
    "must_ask": [
     {
      "param": "batchNumber",
-     "description": "批次号 (必填), e.g. B-20260518-A03",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:72"
+     "description": "要往回追溯的成品批次号 (必填)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:94"
     }
    ],
    "defaults": [],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:64"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:85"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:80"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:102"
    ],
    "confusions": [
     "C_TRACE"
@@ -1785,23 +1792,34 @@
    ],
    "must_ask": [
     {
-     "param": "customerId",
-     "description": "客户编号 (必填). 只知道客户名称时, 先按名称找到这个客户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:72"
-    },
-    {
      "param": "date",
-     "description": "投诉日期 ISO 格式 YYYY-MM-DD (必填)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:77"
+     "description": "出货日期 YYYY-MM-DD (必填). 用户只说月日时年份按今年",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:117"
     }
    ],
    "defaults": [],
-   "optional": [],
+   "optional": [
+    {
+     "param": "customerId",
+     "description": "客户编号 (可选). 已知编号时填; 只知道名称就填 customerName",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:101"
+    },
+    {
+     "param": "customerName",
+     "description": "客户名称 (可选, 模糊匹配). 句式「发给/卖给/给 X 的」里的 X 原样填这里, 问句里有就不要反问用户",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:107"
+    },
+    {
+     "param": "productName",
+     "description": "产品名称 (可选). 问句里提到产品就填, 只看该产品的出货",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:112"
+    }
+   ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:64"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:93"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:85"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:130"
    ],
    "confusions": [
     "C_TRACE"
@@ -1817,21 +1835,26 @@
    "defaults": [],
    "optional": [
     {
+     "param": "productName",
+     "description": "产品名称 (如「酱卤牛肉」, 可带「演示·」前缀或规格, 模糊匹配) — 取当前生效的 BOM 配方.",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:58"
+    },
+    {
      "param": "productTypeId",
      "description": "产品类型 — 取当前生效的 BOM 配方. 与配方编号二选一.",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:49"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:59"
     },
     {
      "param": "recipeId",
      "description": "BOM 配方编号 — 取配方详情. 与产品类型二选一.",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:50"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:60"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:39"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:44"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:60"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/bom/BomRecipeQueryTool.java:70"
    ]
   },
   "BUSINESS_LINK_QUERY": {
@@ -1872,28 +1895,28 @@
     {
      "param": "callType",
      "description": "可选 — 过滤通话类型. 默认 MISSED. 合法: MISSED / INCOMING / OUTGOING",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:84",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:85",
      "default": "MISSED"
     },
     {
      "param": "daysSince",
      "description": "查询多少天内通话 (默认 7, 上限 90)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:76",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:77",
      "default": "DEFAULT_DAYS_SINCE"
     },
     {
      "param": "limit",
      "description": "返回上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:92",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:93",
      "default": "DEFAULT_LIMIT"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:64"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:65"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:100"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:101"
    ]
   },
   "CAMERA_STREAMS": {
@@ -1928,35 +1951,35 @@
    "defaults": [
     {
      "param": "endMonth",
-     "description": "结束月 1-12 (可选, 默认 startMonth)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:76",
+     "description": "结束月 1-12 (可选, 默认与起始月相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:86",
      "default": "见描述"
     },
     {
      "param": "endYear",
-     "description": "结束年 (可选, 默认 startYear)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:69",
+     "description": "结束年 (可选, 默认与起始年相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:79",
      "default": "见描述"
     },
     {
      "param": "startMonth",
      "description": "起始月 1-12 (可选, 默认本月)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:64",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:74",
      "default": "见描述"
     },
     {
      "param": "startYear",
      "description": "起始年 (可选, 默认本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:57",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:67",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:48"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:57"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:84"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:94"
    ]
   },
   "COLD_CHAIN_ALERT_ACTIVE": {
@@ -2081,6 +2104,60 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/system/ContextContinueTool.java:58"
    ]
   },
+  "COST_QUERY": {
+   "name": "成本查询",
+   "family": "COST",
+   "tools": [
+    "report_cost_query"
+   ],
+   "must_ask": [],
+   "defaults": [
+    {
+     "param": "endDate",
+     "description": "结束日期 yyyy-MM-dd，默认今天；「上周」填上周日",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:71",
+     "default": "见描述"
+    },
+    {
+     "param": "productName",
+     "description": "产品名（可选，模糊匹配），不填则全部产品",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:72",
+     "default": "见描述"
+    },
+    {
+     "param": "startDate",
+     "description": "开始日期 yyyy-MM-dd，默认本月 1 号；「上周」填上周一，「本月」填 1 号",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:70",
+     "default": "见描述"
+    }
+   ],
+   "optional": [
+    {
+     "param": "compareTo",
+     "description": "对比基准: last_month=环比上月（用户说「和上月比」「比上个月」时填，上一期整体往前推一个月）；不填=上一个等长周期",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:74"
+    },
+    {
+     "param": "period",
+     "description": "快捷周期: last_week(上周) / this_week(本周) / this_month(本月) / last_month(上月)；与开始日期、结束日期同时给时以日期为准",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:73"
+    },
+    {
+     "param": "question",
+     "description": "用户的原问题（仅记录）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:75"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:66"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostQueryTool.java:81"
+   ],
+   "confusions": [
+    "C_COST_SCOPE"
+   ]
+  },
   "CUSTOMER_ACTIVE": {
    "name": "活跃客户",
    "family": "CUSTOMER",
@@ -2092,16 +2169,16 @@
     {
      "param": "limit",
      "description": "返回结果数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerActiveTool.java:53",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerActiveTool.java:61",
      "default": "50"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerActiveTool.java:40"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerActiveTool.java:48"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerActiveTool.java:62"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerActiveTool.java:70"
    ]
   },
   "CUSTOMER_BY_TYPE": {
@@ -2115,7 +2192,7 @@
     {
      "param": "limit",
      "description": "返回结果数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:69",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:77",
      "default": "50"
     }
    ],
@@ -2123,14 +2200,14 @@
     {
      "param": "type",
      "description": "客户类型，如：企业客户、个人客户、经销商、零售商等",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:60"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:68"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:40"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:48"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:78"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerByTypeTool.java:86"
    ]
   },
   "CUSTOMER_LIST": {
@@ -2144,13 +2221,13 @@
     {
      "param": "page",
      "description": "页码，从1开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:62",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:67",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:71",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:76",
      "default": "10"
     }
    ],
@@ -2158,14 +2235,14 @@
     {
      "param": "status",
      "description": "客户状态筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:54"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:59"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:44"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:49"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:80"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerListTool.java:85"
    ]
   },
   "CUSTOMER_PRIORITY_QUERY": {
@@ -2179,7 +2256,7 @@
     {
      "param": "limit",
      "description": "返回客户上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:88",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:91",
      "default": "DEFAULT_LIMIT"
     }
    ],
@@ -2187,14 +2264,14 @@
     {
      "param": "includeStages",
      "description": "可选 — 仅显示有指定商机阶段的客户. 留空 = 显示所有客户. \"\n                        + \"合法值: LEAD / QUALIFIED / DEMO / PROPOSAL / NEGOTIATE / VERBAL / CLOSED_WON / CLOSED_LOST",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:80"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:83"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:66"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:69"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:96"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:99"
    ],
    "confusions": [
     "C_RANKING_OBJECT"
@@ -2209,24 +2286,24 @@
    "must_ask": [
     {
      "param": "customerId",
-     "description": "客户ID，用于指定要查询的客户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:49"
+     "description": "明确指定的客户 ID 或客户全名；指代不明确时留空",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:63"
     }
    ],
    "defaults": [
     {
      "param": "limit",
      "description": "返回记录数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:58",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:72",
      "default": "50"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:39"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:53"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:67"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerPurchaseHistoryTool.java:75"
    ]
   },
   "CUSTOMER_QUALITY_STANDARD": {
@@ -2239,16 +2316,16 @@
     {
      "param": "customerId",
      "description": "客户编号 (必填)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:93"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:116"
     }
    ],
    "defaults": [],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:85"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:108"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:101"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:124"
    ]
   },
   "CUSTOMER_REVENUE_TREND": {
@@ -2262,7 +2339,7 @@
     {
      "param": "periodMonths",
      "description": "查最近多少个月 (默认 2, 上限 24)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:81",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:82",
      "default": "DEFAULT_PERIOD_MONTHS"
     }
    ],
@@ -2270,14 +2347,14 @@
     {
      "param": "customerId",
      "description": "可选 — 只看某一个客户时填客户编号. 留空 = 全厂汇总",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:73"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:74"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:64"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:65"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:89"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:90"
    ],
    "confusions": [
     "C_MONEY_VIEW"
@@ -2294,7 +2371,7 @@
     {
      "param": "limit",
      "description": "返回结果数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:77",
      "default": "20"
     }
    ],
@@ -2302,14 +2379,19 @@
     {
      "param": "keyword",
      "description": "搜索关键词，用于匹配客户名称",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:50"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:66"
+    },
+    {
+     "param": "listAll",
+     "description": "用户要列出全部客户、句子里没有任何客户名时为 true",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:68"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:40"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:56"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:68"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerSearchTool.java:87"
    ]
   },
   "CUSTOMER_STATS": {
@@ -2323,13 +2405,13 @@
     {
      "param": "includeRatingDistribution",
      "description": "是否包含客户评级分布统计",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:56",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:68",
      "default": "true"
     },
     {
      "param": "includeTypeDistribution",
      "description": "是否包含客户类型分布统计",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:63",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:75",
      "default": "true"
     }
    ],
@@ -2337,14 +2419,14 @@
     {
      "param": "customerId",
      "description": "客户ID，不指定则返回整体客户统计",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:49"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:61"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:39"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:51"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:72"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerStatsTool.java:84"
    ]
   },
   "CUSTOMER_TRACKING_RECENT_QUERY": {
@@ -2357,29 +2439,29 @@
     {
      "param": "customerId",
      "description": "客户编号, 必填. 只知道客户名称时, 先按名称找到这个客户.",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:80"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:81"
     }
    ],
    "defaults": [
     {
      "param": "daysBack",
      "description": "回看天数 (默认 30, 上限 365)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:96",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:97",
      "default": "DEFAULT_DAYS_BACK"
     },
     {
      "param": "limit",
      "description": "返回条数 (默认 5, 上限 50)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:88",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:89",
      "default": "DEFAULT_LIMIT"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:71"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:72"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:104"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/CustomerTrackingRecentQueryTool.java:105"
    ]
   },
   "DAILY_CUSTOMER_FOLLOWUP": {
@@ -2397,55 +2479,55 @@
     {
      "param": "limit",
      "description": "返回客户上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:88",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:91",
      "default": "DEFAULT_LIMIT"
     },
     {
      "param": "daysSince",
      "description": "查询多少天内的微信记录 (默认 7, 上限 90)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:78",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:79",
      "default": "DEFAULT_DAYS_SINCE"
     },
     {
      "param": "limit",
      "description": "返回上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:91",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:92",
      "default": "DEFAULT_LIMIT"
     },
     {
      "param": "callType",
      "description": "可选 — 过滤通话类型. 默认 MISSED. 合法: MISSED / INCOMING / OUTGOING",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:84",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:85",
      "default": "MISSED"
     },
     {
      "param": "daysSince",
      "description": "查询多少天内通话 (默认 7, 上限 90)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:76",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:77",
      "default": "DEFAULT_DAYS_SINCE"
     },
     {
      "param": "limit",
      "description": "返回上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:92",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:93",
      "default": "DEFAULT_LIMIT"
     },
     {
      "param": "limit",
      "description": "返回上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:91",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:92",
      "default": "DEFAULT_LIMIT"
     },
     {
      "param": "slaDays",
      "description": "SLA 天数阈值 (默认 21, 上限 365)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:78",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:79",
      "default": "DEFAULT_SLA_DAYS"
     },
     {
      "param": "periodMonths",
      "description": "查最近多少个月 (默认 2, 上限 24)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:81",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:82",
      "default": "DEFAULT_PERIOD_MONTHS"
     }
    ],
@@ -2453,37 +2535,37 @@
     {
      "param": "includeStages",
      "description": "可选 — 仅显示有指定商机阶段的客户. 留空 = 显示所有客户. \"\n                        + \"合法值: LEAD / QUALIFIED / DEMO / PROPOSAL / NEGOTIATE / VERBAL / CLOSED_WON / CLOSED_LOST",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:80"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:83"
     },
     {
      "param": "customerId",
      "description": "可选 — 仅查指定客户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:83"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:84"
     },
     {
      "param": "ownerId",
      "description": "可选 — 仅查指定业务员 User.id",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:83"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:84"
     },
     {
      "param": "customerId",
      "description": "可选 — 只看某一个客户时填客户编号. 留空 = 全厂汇总",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:73"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:74"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:66",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:66",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:64",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:66",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:64"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:69",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:67",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:65",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:67",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:65"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:96",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:99",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:100",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:99",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:89"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerPriorityQueryTool.java:99",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:100",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CallRecordFollowupPendingTool.java:101",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:100",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerRevenueTrendTool.java:90"
    ]
   },
   "EFFICIENCY_COMPARISON": {
@@ -2601,19 +2683,19 @@
     {
      "param": "invoiceId",
      "description": "开票记录ID (可选,优先级最高)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:51"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:55"
     },
     {
      "param": "salesOrderId",
      "description": "销售订单编号（可选，优先按发票编号查询）",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:50"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:54"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:46"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:50"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:58"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/finance/InvoiceStatusTool.java:62"
    ]
   },
   "FOOD_SAFETY_RECALL": {
@@ -2628,19 +2710,14 @@
    ],
    "must_ask": [
     {
-     "param": "customerId",
-     "description": "客户编号 (必填). 只知道客户名称时, 先按名称找到这个客户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:72"
-    },
-    {
      "param": "date",
-     "description": "投诉日期 ISO 格式 YYYY-MM-DD (必填)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:77"
+     "description": "出货日期 YYYY-MM-DD (必填). 用户只说月日时年份按今年",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:117"
     },
     {
      "param": "batchNumber",
-     "description": "批次号 (必填), e.g. B-20260518-A03",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:72"
+     "description": "要往回追溯的成品批次号 (必填)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:94"
     },
     {
      "param": "batchNumber",
@@ -2678,17 +2755,33 @@
      "default": "见描述"
     }
    ],
-   "optional": [],
+   "optional": [
+    {
+     "param": "customerId",
+     "description": "客户编号 (可选). 已知编号时填; 只知道名称就填 customerName",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:101"
+    },
+    {
+     "param": "customerName",
+     "description": "客户名称 (可选, 模糊匹配). 句式「发给/卖给/给 X 的」里的 X 原样填这里, 问句里有就不要反问用户",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:107"
+    },
+    {
+     "param": "productName",
+     "description": "产品名称 (可选). 问句里提到产品就填, 只看该产品的出货",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:112"
+    }
+   ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:64",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:64",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:93",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:85",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/HaccpCheckpointReviewTool.java:63",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/AdditiveComplianceCheckTool.java:74",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/RecallLossEstimateTool.java:83"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:85",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:80",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchTraceByCustomerDateTool.java:130",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/BatchFullTraceTool.java:102",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/HaccpCheckpointReviewTool.java:79",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/AdditiveComplianceCheckTool.java:104",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/RecallLossEstimateTool.java:105"
@@ -2854,6 +2947,34 @@
     "C_HACCP"
    ]
   },
+  "HR_EMPLOYEE_WORK_LOCATION_QUERY": {
+   "name": "查询员工所在车间及产线",
+   "family": "HR",
+   "tools": [
+    "employee_work_location_query"
+   ],
+   "must_ask": [
+    {
+     "param": "name",
+     "description": "员工姓名, 可只给姓加老/小 (如 张三 / 老张)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/EmployeeWorkLocationQueryTool.java:82"
+    }
+   ],
+   "defaults": [],
+   "optional": [
+    {
+     "param": "username",
+     "description": "账号 (候选里给的, 用来指定是哪一位)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/EmployeeWorkLocationQueryTool.java:84"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/EmployeeWorkLocationQueryTool.java:78"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/EmployeeWorkLocationQueryTool.java:92"
+   ]
+  },
   "HR_EXPENSE_REQUEST_QUERY": {
    "name": "报销申请查询",
    "family": "HR",
@@ -2976,6 +3097,28 @@
     "C_LEAVE"
    ]
   },
+  "HR_MY_WAGE_QUERY": {
+   "name": "查询本人工资和工资条",
+   "family": "HR",
+   "tools": [
+    "my_wage_query"
+   ],
+   "must_ask": [],
+   "defaults": [],
+   "optional": [
+    {
+     "param": "month",
+     "description": "月份 yyyy-MM, 不传 = 本月",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/MyWageQueryTool.java:72"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/MyWageQueryTool.java:68"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/MyWageQueryTool.java:81"
+   ]
+  },
   "HR_OVERTIME_REQUEST_QUERY": {
    "name": "加班调休申请查询",
    "family": "HR",
@@ -3026,35 +3169,35 @@
    "defaults": [
     {
      "param": "endMonth",
-     "description": "结束月 1-12 (可选, 默认 startMonth)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:78",
+     "description": "结束月 1-12 (可选, 默认与起始月相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:86",
      "default": "见描述"
     },
     {
      "param": "endYear",
-     "description": "结束年 (可选, 默认 startYear)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:71",
+     "description": "结束年 (可选, 默认与起始年相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:79",
      "default": "见描述"
     },
     {
      "param": "startMonth",
      "description": "起始月 1-12 (可选, 默认本月)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:66",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:74",
      "default": "见描述"
     },
     {
      "param": "startYear",
      "description": "起始年 (可选, 默认本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:67",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:50"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:57"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:86"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:94"
    ],
    "confusions": [
     "C_MONEY_VIEW"
@@ -3071,7 +3214,7 @@
     {
      "param": "min_severity",
      "description": "最低 severity 过滤. ALL (含 GREEN) / WARNING (YELLOW+) / ALERT (RED only)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:93",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:94",
      "default": "WARNING"
     }
    ],
@@ -3079,14 +3222,14 @@
     {
      "param": "category",
      "description": "可选: 仅扫描某分类 (FACTORY / RESTAURANT / QUALITY / FINANCE / INVENTORY / SALES / FOOD_SAFETY / AI)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:98"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:99"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:82"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:83"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:106"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:107"
    ],
    "confusions": [
     "C_ALERT_KIND"
@@ -3126,33 +3269,67 @@
    "must_ask": [
     {
      "param": "indicator_code",
-     "description": "指标编码 (大写下划线), 例: AVG_TICKET_PRICE / TABLE_TURNOVER / \" +\n                        \"RAW_WASTAGE_RATE / FACTORY_YIELD_RATE / FOOD_SAFETY_PASS_RATE / \" +\n                        \"FACTORY_PLAN_ACHIEVE_RATE / DISH_GROSS_MARGIN",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:89"
+     "description": "指标编码 (大写下划线), 例: B2B_AVG_ORDER_VALUE / B2B_TOTAL_REVENUE_MTD / \" +\n                        \"FACTORY_LU_YIELD_RATE / FACTORY_QUALITY_REJECT_RATE / FACTORY_LU_UNIT_COST。\" +\n                        \"只能用指标库里有的编码, 用户说的指标对不上就不要猜",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:101"
     }
    ],
    "defaults": [
     {
      "param": "period_end",
      "description": "趋势截止日期 (YYYY-MM-DD), 缺省取今天",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:101",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:113",
      "default": "见描述"
     },
     {
      "param": "period_start",
      "description": "趋势起始日期 (YYYY-MM-DD), 缺省取 30 天前",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:95",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:107",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:77"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:89"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:109"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:121"
    ],
    "confusions": [
     "C_INDICATOR"
+   ]
+  },
+  "INVENTORY_INBOUND_PERIOD_SUMMARY": {
+   "name": "期间入库流水汇总",
+   "family": "INVENTORY",
+   "tools": [
+    "inventory_inbound_summary"
+   ],
+   "must_ask": [],
+   "defaults": [
+    {
+     "param": "inboundType",
+     "description": "RAW=只看原料入库, FINISHED=只看成品入库, ALL=两者都给但分开合计（默认）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/InventoryInboundSummaryTool.java:54",
+     "default": "见描述"
+    }
+   ],
+   "optional": [
+    {
+     "param": "endDate",
+     "description": "入库时间结束（含）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/InventoryInboundSummaryTool.java:53"
+    },
+    {
+     "param": "startDate",
+     "description": "入库时间开始（含）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/InventoryInboundSummaryTool.java:52"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/InventoryInboundSummaryTool.java:46"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/InventoryInboundSummaryTool.java:59"
    ]
   },
   "LINEAGE_QUERY": {
@@ -3166,19 +3343,19 @@
     {
      "param": "batch_type",
      "description": "批次类型: PRODUCTION_BATCH (生产批次, 默认) / MATERIAL_BATCH (原料批次) / \"\n                + \"FINISHED_BATCH (成品批次) / SHIPMENT_RECORD (发货记录)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:124",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:135",
      "default": "DEFAULT_BATCH_TYPE"
     },
     {
      "param": "direction",
      "description": "查询方向: ANCESTORS (仅祖先/上游) / DESCENDANTS (仅后代/下游) / BOTH (默认)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:136",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:147",
      "default": "BOTH"
     },
     {
      "param": "max_depth",
      "description": "",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:145",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:156",
      "default": "DEFAULT_MAX_DEPTH"
     }
    ],
@@ -3186,19 +3363,19 @@
     {
      "param": "batch_id",
      "description": "批次内部编号 — 只在已经拿到编号时用; 用户说的批号请填到批次号里",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:129"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:140"
     },
     {
      "param": "batch_number",
      "description": "批次号 / 批号 (例: SL-DEMO-BATCH-V1, MB-20260915-001). 与 batch_id 二选一, 优先用这个",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:116"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:127"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:107"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:118"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:155"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:166"
    ],
    "confusions": [
     "C_TRACE"
@@ -3215,43 +3392,53 @@
     {
      "param": "page",
      "description": "页码，从1开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:119",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:138",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:128",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:147",
      "default": "10"
     }
    ],
    "optional": [
     {
      "param": "batchNumber",
-     "description": "批次号，支持模糊查询",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:100"
+     "description": "仅填写用户指定的实际批次号，支持模糊查询；原料名称即使包含编码也应填写 materialName，不要填在这里",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:113"
     },
     {
      "param": "endDate",
      "description": "入库日期结束（含），格式：YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:142"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:161"
+    },
+    {
+     "param": "materialName",
+     "description": "原料名称（包括含编码或连字符的完整原料名；用户说了哪种原料就填它，不要当作批次号；按本厂原料主数据解析后筛选）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:125"
     },
     {
      "param": "materialTypeId",
      "description": "原料类型ID，精确匹配",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:119"
+    },
+    {
+     "param": "queryScope",
+     "description": "ALL only when the user explicitly asks for all or gives no condition; otherwise FILTERED",
      "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:106"
     },
     {
      "param": "startDate",
      "description": "入库日期开始（含），格式：YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:135"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:154"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:90"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:99"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:156"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchQueryTool.java:175"
    ]
   },
   "MATERIAL_BATCH_WIP_QUERY": {
@@ -3276,6 +3463,35 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialBatchWipQueryTool.java:74"
    ]
   },
+  "MATERIAL_CATALOG_SEARCH": {
+   "name": "按名称或料号查询物料档案",
+   "family": "MATERIAL",
+   "tools": [
+    "material_catalog_search"
+   ],
+   "must_ask": [
+    {
+     "param": "keyword",
+     "description": "用户给出的物料名称或料号；保留原名称，不能替换成相似物料",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialCatalogSearchTool.java:29"
+    }
+   ],
+   "defaults": [
+    {
+     "param": "page",
+     "description": "",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialCatalogSearchTool.java:30",
+     "default": "1"
+    }
+   ],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialCatalogSearchTool.java:27"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialCatalogSearchTool.java:34"
+   ]
+  },
   "MATERIAL_DISPOSAL_RECOMMENDATION": {
    "name": "临期物料处置建议",
    "family": "MATERIAL",
@@ -3286,17 +3502,17 @@
    "defaults": [
     {
      "param": "daysToExpiry",
-     "description": "查询多少天内将过期的批次 (默认 7, 上限 30). 已过期批次 (剩余 <0 天) 永远包含",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:81",
+     "description": "没有指定到期日范围时，查询未来多少天将过期的批次，并包含历史已过期批次（默认 7 天，上限 30 天）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:82",
      "default": "DEFAULT_DAYS_TO_EXPIRY"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:68"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:69"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:89"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/MaterialDisposalRecommendationTool.java:91"
    ],
    "confusions": [
     "C_EXPIRED_VS_EXPIRING"
@@ -3332,16 +3548,16 @@
     {
      "param": "warningDays",
      "description": "预警天数，查询多少天内即将过期的批次。默认为7天。",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:61",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:78",
      "default": "DEFAULT_WARNING_DAYS"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:48"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:65"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:72"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialExpiringAlertTool.java:90"
    ],
    "confusions": [
     "C_EXPIRED_VS_EXPIRING"
@@ -3384,10 +3600,10 @@
    "defaults": [],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialLowStockAlertTool.java:41"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialLowStockAlertTool.java:47"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialLowStockAlertTool.java:56"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/MaterialLowStockAlertTool.java:64"
    ],
    "confusions": [
     "C_LOW_STOCK"
@@ -3455,61 +3671,61 @@
     {
      "param": "month",
      "description": "月份 1-12 (可选, 默认本月)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:66",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:76",
      "default": "见描述"
     },
     {
      "param": "year",
      "description": "年份 (可选, 默认本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:69",
      "default": "见描述"
     },
     {
      "param": "endMonth",
-     "description": "结束月 1-12 (可选, 默认 startMonth)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:78",
+     "description": "结束月 1-12 (可选, 默认与起始月相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:86",
      "default": "见描述"
     },
     {
      "param": "endYear",
-     "description": "结束年 (可选, 默认 startYear)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:71",
+     "description": "结束年 (可选, 默认与起始年相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:79",
      "default": "见描述"
     },
     {
      "param": "startMonth",
      "description": "起始月 1-12 (可选, 默认本月)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:66",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:74",
      "default": "见描述"
     },
     {
      "param": "startYear",
      "description": "起始年 (可选, 默认本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:67",
      "default": "见描述"
     },
     {
      "param": "endMonth",
-     "description": "结束月 1-12 (可选, 默认 startMonth)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:76",
+     "description": "结束月 1-12 (可选, 默认与起始月相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:86",
      "default": "见描述"
     },
     {
      "param": "endYear",
-     "description": "结束年 (可选, 默认 startYear)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:69",
+     "description": "结束年 (可选, 默认与起始年相同)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:79",
      "default": "见描述"
     },
     {
      "param": "startMonth",
      "description": "起始月 1-12 (可选, 默认本月)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:64",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:74",
      "default": "见描述"
     },
     {
      "param": "startYear",
      "description": "起始年 (可选, 默认本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:57",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:67",
      "default": "见描述"
     },
     {
@@ -3523,6 +3739,12 @@
      "description": "年份 (可选, 默认本年)",
      "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WageCostSummaryTool.java:62",
      "default": "见描述"
+    },
+    {
+     "param": "view",
+     "description": "owed_ranking(默认)=客户欠款排名; aging=应收账龄分析; overdue=逾期应收与先催哪几张单(催收/逾期)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:77",
+     "default": "见描述"
     }
    ],
    "optional": [
@@ -3534,23 +3756,23 @@
    ],
    "schema_source": [
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PeriodStatusQueryTool.java:53",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:50",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:50",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:48",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:59",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:57",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:57",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WageCostSummaryTool.java:53",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityFunnelStatsTool.java:53",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CommissionPendingTotalTool.java:56",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:49"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:69"
    ],
    "required_source": [
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PeriodStatusQueryTool.java:77",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:74",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:86",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:84",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/BalanceSheetQueryTool.java:84",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:94",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CashflowStatementQueryTool.java:94",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WageCostSummaryTool.java:77",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityFunnelStatsTool.java:70",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CommissionPendingTotalTool.java:65",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:58"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AccountsReceivableAgingTool.java:84"
    ]
   },
   "OPERATION_LOG_QUERY": {
@@ -3641,13 +3863,13 @@
     {
      "param": "limit",
      "description": "返回上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:91",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:92",
      "default": "DEFAULT_LIMIT"
     },
     {
      "param": "slaDays",
      "description": "SLA 天数阈值 (默认 21, 上限 365)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:78",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:79",
      "default": "DEFAULT_SLA_DAYS"
     }
    ],
@@ -3655,14 +3877,14 @@
     {
      "param": "ownerId",
      "description": "可选 — 仅查指定业务员 User.id",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:83"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:84"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:66"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:67"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:99"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/OpportunityStageAlertTool.java:100"
    ]
   },
   "ORDER_LIST": {
@@ -3676,13 +3898,13 @@
     {
      "param": "page",
      "description": "页码（从1开始）",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:43",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:55",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页数量",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:48",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:60",
      "default": "20"
     }
    ],
@@ -3690,24 +3912,29 @@
     {
      "param": "endDate",
      "description": "订单日期结束 (含), YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:61"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:73"
+    },
+    {
+     "param": "groupBy",
+     "description": "按客户汇总 (每个客户的订单数与金额, 按订单数排名); 用户说「按客户汇总 / 各客户下单 / 哪个客户下单最多」时填 customer",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:74"
     },
     {
      "param": "startDate",
      "description": "订单日期开始 (含), YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:60"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:72"
     },
     {
      "param": "status",
      "description": "销售订单状态，例如 DRAFT、CONFIRMED、PROCESSING、COMPLETED、CANCELLED",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:53"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:65"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:41"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:53"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:69"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderListTool.java:87"
    ],
    "confusions": [
     "C_ORDER_KIND"
@@ -3724,19 +3951,19 @@
     {
      "param": "page",
      "description": "",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:58",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:68",
      "default": "1"
     },
     {
      "param": "queryType",
      "description": "ORDER_STATUS、ORDER_DETAIL 或 ORDER_TODAY",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:48",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:58",
      "default": "ORDER_STATUS"
     },
     {
      "param": "size",
      "description": "",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:69",
      "default": "20"
     }
    ],
@@ -3744,19 +3971,19 @@
     {
      "param": "orderId",
      "description": "销售订单ID或订单编号",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:45"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:55"
     },
     {
      "param": "status",
      "description": "可选销售订单状态",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:52"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:62"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:43"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:53"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:67"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderQueryTool.java:77"
    ],
    "confusions": [
     "C_ORDER_KIND"
@@ -3772,10 +3999,10 @@
    "defaults": [],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderTodayTool.java:32"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderTodayTool.java:35"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderTodayTool.java:40"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/OrderTodayTool.java:43"
    ],
    "confusions": [
     "C_ORDER_KIND"
@@ -3852,27 +4079,27 @@
    "tools": [
     "price_history_query"
    ],
-   "must_ask": [
-    {
-     "param": "materialTypeId",
-     "description": "材料类型 ID (必填)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:82"
-    }
-   ],
+   "must_ask": [],
    "defaults": [
     {
      "param": "monthsBack",
      "description": "回看月数 (1-24, 默认 3)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:90",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:93",
      "default": "DEFAULT_MONTHS_BACK"
     }
    ],
-   "optional": [],
+   "optional": [
+    {
+     "param": "materialTypeId",
+     "description": "材料类型 ID (可选; 不填 = 按原料比较近期进价涨幅, 出涨幅排名)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:85"
+    }
+   ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:74"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:77"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:98"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/PriceHistoryQueryTool.java:101"
    ]
   },
   "PRINT_DOCUMENT": {
@@ -3989,6 +4216,29 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/processing/ProcessTaskSummaryTool.java:46"
    ]
   },
+  "PRODUCTION_BATCH_COUNT_QUERY": {
+   "name": "统计生产批次数",
+   "family": "PRODUCTION",
+   "tools": [
+    "production_batch_count"
+   ],
+   "must_ask": [],
+   "defaults": [
+    {
+     "param": "dateField",
+     "description": "统计日期口径：明确查询完工批次时选 completed（完工时间且状态已完工）；创建批次或未明确时选 created。",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionBatchCountTool.java:43",
+     "default": "created"
+    }
+   ],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionBatchCountTool.java:40"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionBatchCountTool.java:75"
+   ]
+  },
   "PRODUCTION_DELIVERY_WARN_QUERY": {
    "name": "交货预警查询",
    "family": "PRODUCTION",
@@ -4029,16 +4279,22 @@
     {
      "param": "maxRows",
      "description": "返回最多多少行 (默认 20)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:81",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:161",
+     "default": "见描述"
+    },
+    {
+     "param": "productNames",
+     "description": "只看这些产品 (取自上一轮回答里列出的产品名, 如「这三个产品」); 不传则看全部缺产产品",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:165",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:77"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:157"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:91"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:180"
    ],
    "confusions": [
     "C_SHORTAGE"
@@ -4055,19 +4311,64 @@
     {
      "param": "maxRows",
      "description": "返回最多多少行 (默认 20)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:81",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:161",
+     "default": "见描述"
+    },
+    {
+     "param": "productNames",
+     "description": "只看这些产品 (取自上一轮回答里列出的产品名, 如「这三个产品」); 不传则看全部缺产产品",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:165",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:77"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:157"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:91"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionDemandQueryTool.java:180"
    ],
    "confusions": [
     "C_SHORTAGE"
+   ]
+  },
+  "PRODUCTION_LINE_OUTPUT_RANK": {
+   "name": "实际产线产出排行",
+   "family": "PRODUCTION",
+   "tools": [
+    "production_line_output_rank"
+   ],
+   "must_ask": [],
+   "defaults": [
+    {
+     "param": "topN",
+     "description": "每种单位显示前几名，默认第一名，保留并列；明确要求前 N 名时填写 N",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionLineOutputRankTool.java:47",
+     "default": "1"
+    }
+   ],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionLineOutputRankTool.java:44"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionLineOutputRankTool.java:95"
+   ]
+  },
+  "PRODUCTION_PLAN_OPEN_LIST": {
+   "name": "未完成生产计划",
+   "family": "PRODUCTION",
+   "tools": [
+    "production_plan_open_list"
+   ],
+   "must_ask": [],
+   "defaults": [],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionPlanOpenListTool.java:36"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionPlanOpenListTool.java:56"
    ]
   },
   "PRODUCTION_PROGRESS_DASHBOARD": {
@@ -4081,20 +4382,20 @@
     {
      "param": "date",
      "description": "yyyy-MM-dd, 为空则当天",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionProgressDashboardTool.java:40",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionProgressDashboardTool.java:43",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionProgressDashboardTool.java:36"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionProgressDashboardTool.java:37"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionProgressDashboardTool.java:47"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/production/ProductionProgressDashboardTool.java:50"
    ]
   },
   "PRODUCT_PRODUCT_SALES_RANKING": {
-   "name": "产品销售排名",
+   "name": "产品销售数量及金额排行",
    "family": "PRODUCT",
    "tools": [
     "product_sales_ranking"
@@ -4103,19 +4404,19 @@
     {
      "param": "endDate",
      "description": "",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:32"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:51"
     },
     {
      "param": "startDate",
      "description": "",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:31"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:50"
     }
    ],
    "defaults": [
     {
      "param": "metric",
-     "description": "排序口径，目前只支持 amount (销售金额)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:35",
+     "description": "排序口径：amount 为销售金额；quantity 为销售数量或销量，各单位分别排名。用户明确指定数量时填写 quantity。",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:53",
      "default": "amount"
     }
    ],
@@ -4123,14 +4424,14 @@
     {
      "param": "limit",
      "description": "",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:33"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:52"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:29"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:48"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:44"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:60"
    ],
    "confusions": [
     "C_RANKING_OBJECT",
@@ -4208,31 +4509,68 @@
     {
      "param": "page",
      "description": "页码，从1开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:53",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:71",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:77",
      "default": "10"
     }
    ],
    "optional": [
     {
+     "param": "endDate",
+     "description": "下单日期结束（含）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:64"
+    },
+    {
+     "param": "startDate",
+     "description": "下单日期开始（含）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:63"
+    },
+    {
      "param": "status",
      "description": "采购订单状态筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:47"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:62"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:35"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:50"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:67"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderListTool.java:85"
    ],
    "confusions": [
     "C_ORDER_KIND"
+   ]
+  },
+  "PURCHASE_ORDER_PERIOD_SUMMARY": {
+   "name": "采购订单期间金额汇总",
+   "family": "PURCHASE",
+   "tools": [
+    "purchase_order_period_summary"
+   ],
+   "must_ask": [
+    {
+     "param": "startDate",
+     "description": "",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderPeriodSummaryTool.java:46"
+    },
+    {
+     "param": "endDate",
+     "description": "",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderPeriodSummaryTool.java:46"
+    }
+   ],
+   "defaults": [],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderPeriodSummaryTool.java:38"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/purchase/PurchaseOrderPeriodSummaryTool.java:46"
    ]
   },
   "QUALITY_CHECK_QUERY": {
@@ -4246,13 +4584,13 @@
     {
      "param": "page",
      "description": "页码，从1开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:100",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:107",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:109",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:116",
      "default": "10"
     }
    ],
@@ -4260,34 +4598,34 @@
     {
      "param": "batchId",
      "description": "生产批次ID，筛选特定批次的质检记录",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:67"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:74"
     },
     {
      "param": "checkType",
      "description": "质检类型筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:92"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:99"
     },
     {
      "param": "endDate",
      "description": "检验日期结束 (含), YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:79"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:86"
     },
     {
      "param": "startDate",
      "description": "检验日期开始 (含), YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:78"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:85"
     },
     {
      "param": "status",
      "description": "检验结果状态筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:75"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:82"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:57"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:64"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:123"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityCheckQueryTool.java:130"
    ],
    "confusions": [
     "C_QUALITY_VIEW"
@@ -4303,16 +4641,16 @@
     {
      "param": "batchNumber",
      "description": "批次号 (必填), e.g. B-20260518-A03",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:84"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:91"
     }
    ],
    "defaults": [],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:76"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:83"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:92"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:99"
    ],
    "confusions": [
     "C_QUALITY_VIEW"
@@ -4331,7 +4669,7 @@
     {
      "param": "batchNumber",
      "description": "批次号 (必填), e.g. B-20260518-A03",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:84"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:91"
     },
     {
      "param": "batchNumber",
@@ -4346,7 +4684,7 @@
     {
      "param": "customerId",
      "description": "客户编号 (必填)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:93"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:116"
     }
    ],
    "defaults": [
@@ -4365,16 +4703,16 @@
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:76",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:83",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/HaccpStatusQueryTool.java:64",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AdditiveComplianceCheckQualityTool.java:67",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:85"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:108"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:92",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/QualityCheckSummaryTool.java:99",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/HaccpStatusQueryTool.java:80",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/AdditiveComplianceCheckQualityTool.java:96",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:101"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/CustomerQualityStandardTool.java:124"
    ]
   },
   "QUALITY_CRITICAL_ITEMS": {
@@ -4407,13 +4745,13 @@
     {
      "param": "page",
      "description": "页码, 默认 1",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:55",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:70",
      "default": "见描述"
     },
     {
      "param": "size",
      "description": "每页, 默认 20, 最大 200",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:56",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:71",
      "default": "见描述"
     }
    ],
@@ -4421,29 +4759,29 @@
     {
      "param": "defectType",
      "description": "缺陷类型过滤 (可选)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:47"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:62"
     },
     {
      "param": "materialId",
      "description": "物料 ID 过滤 (可选)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:53"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:68"
     },
     {
      "param": "qualityInspectionId",
      "description": "关联质检记录 ID 过滤 (可选)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:51"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:66"
     },
     {
      "param": "status",
      "description": "状态过滤 (可选)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:44"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:59"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:42"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:57"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:66"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDefectQueryTool.java:81"
    ],
    "confusions": [
     "C_QUALITY_VIEW"
@@ -4459,16 +4797,16 @@
     {
      "param": "productionBatchId",
      "description": "生产批次ID",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDispositionEvaluateTool.java:56"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDispositionEvaluateTool.java:63"
     }
    ],
    "defaults": [],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDispositionEvaluateTool.java:47"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDispositionEvaluateTool.java:54"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDispositionEvaluateTool.java:65"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityDispositionEvaluateTool.java:72"
    ]
   },
   "QUALITY_RETURN_QUERY": {
@@ -4532,13 +4870,13 @@
     {
      "param": "includeDetails",
      "description": "是否包含检验员统计等详细数据",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:82",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:104",
      "default": "false"
     },
     {
      "param": "period",
      "description": "统计周期：today-今日，week-本周，month-本月，year-本年，custom-自定义",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:55",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:71",
      "default": "today"
     }
    ],
@@ -4546,24 +4884,29 @@
     {
      "param": "dateFrom",
      "description": "自定义查询开始日期，格式：yyyy-MM-dd（period=custom时使用）",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:62"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:78"
     },
     {
      "param": "dateTo",
      "description": "自定义查询结束日期，格式：yyyy-MM-dd（period=custom时使用）",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:69"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:97"
     },
     {
-     "param": "productTypeId",
-     "description": "产品类型ID，用于筛选特定产品的质检统计",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:75"
+     "param": "endDate",
+     "description": "结束日期",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:90"
+    },
+    {
+     "param": "startDate",
+     "description": "起始日期（用户说了时间范围时使用，优先于统计周期）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:85"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:43"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:58"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:95"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/quality/QualityStatsQueryTool.java:117"
    ],
    "confusions": [
     "C_QUALITY_VIEW"
@@ -4684,6 +5027,104 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportAnomalyTool.java:91"
    ]
   },
+  "REPORT_BATCH_YIELD_RANK": {
+   "name": "批次出成率排行",
+   "family": "REPORT",
+   "tools": [
+    "report_batch_yield_rank"
+   ],
+   "must_ask": [],
+   "defaults": [
+    {
+     "param": "endDate",
+     "description": "结束日期 yyyy-MM-dd，默认今天",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:86",
+     "default": "见描述"
+    },
+    {
+     "param": "limit",
+     "description": "返回前几名，默认 10，最多 30",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:90",
+     "default": "见描述"
+    },
+    {
+     "param": "order",
+     "description": "lowest=出成率最低在前(默认) / highest=最高在前",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:89",
+     "default": "见描述"
+    },
+    {
+     "param": "startDate",
+     "description": "开始日期 yyyy-MM-dd，默认最近 30 天",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:85",
+     "default": "见描述"
+    },
+    {
+     "param": "view",
+     "description": "batch=批次排行(默认) / loss_anomaly=损耗异常的批次工序 / process=某工序近期出成率 / process_compare=本期对比上期各工序出成率",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:91",
+     "default": "见描述"
+    }
+   ],
+   "optional": [
+    {
+     "param": "period",
+     "description": "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:87"
+    },
+    {
+     "param": "processName",
+     "description": "工序名（可选，模糊匹配，如 熟制杀菌）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:93"
+    },
+    {
+     "param": "productName",
+     "description": "产品名（可选，模糊匹配）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:88"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:81"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBatchYieldRankTool.java:99"
+   ]
+  },
+  "REPORT_BOM_COST_RANK": {
+   "name": "BOM成本排行",
+   "family": "REPORT",
+   "tools": [
+    "report_bom_cost_rank"
+   ],
+   "must_ask": [],
+   "defaults": [
+    {
+     "param": "limit",
+     "description": "返回前几名，默认 10，最多 30",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:59",
+     "default": "见描述"
+    },
+    {
+     "param": "order",
+     "description": "highest=成本最高在前(默认) / lowest=最低在前",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:58",
+     "default": "见描述"
+    },
+    {
+     "param": "productName",
+     "description": "产品名（可选）；有完全同名只看它，否则列出所有包含该名的产品；不填则排所有有 BOM 的产品",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:57",
+     "default": "见描述"
+    }
+   ],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:53"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:65"
+   ]
+  },
   "REPORT_COST_VARIANCE": {
    "name": "成本差异分析",
    "family": "REPORT",
@@ -4695,7 +5136,7 @@
     {
      "param": "period",
      "description": "时间周期：today(今日), week(本周), month(本月), quarter(本季度), year(本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:61",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:70",
      "default": "month"
     }
    ],
@@ -4703,29 +5144,34 @@
     {
      "param": "endDate",
      "description": "结束日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:75"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:84"
+    },
+    {
+     "param": "productName",
+     "description": "产品名（可选）；按本厂在用产品名完整匹配，没找到如实说明，不合计多个产品",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:96"
     },
     {
      "param": "productTypeId",
      "description": "产品类型ID，筛选特定产品的成本差异数据",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:81"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:90"
     },
     {
      "param": "startDate",
      "description": "开始日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:68"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:77"
     },
     {
      "param": "varianceThreshold",
      "description": "差异阈值百分比，只显示差异超过此阈值的数据（例如: 5 表示只显示差异超过5%的）",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:87"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:102"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:49"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:58"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:96"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportCostVarianceTool.java:111"
    ],
    "confusions": [
     "C_COST_SCOPE"
@@ -4857,7 +5303,7 @@
    ]
   },
   "REPORT_INVENTORY": {
-   "name": "库存报表",
+   "name": "库存汇总报表",
    "family": "REPORT",
    "tools": [
     "report_inventory"
@@ -4867,7 +5313,7 @@
     {
      "param": "period",
      "description": "时间周期：today(今日), week(本周), month(本月), quarter(本季度), year(本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:54",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:55",
      "default": "today"
     }
    ],
@@ -4875,29 +5321,29 @@
     {
      "param": "category",
      "description": "物料类别筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:81"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:82"
     },
     {
      "param": "endDate",
      "description": "结束日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:68"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:69"
     },
     {
      "param": "startDate",
      "description": "开始日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:61"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:62"
     },
     {
      "param": "warehouseId",
      "description": "仓库ID，筛选特定仓库的库存数据",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:74"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:75"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:42"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:43"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:94"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportInventoryTool.java:96"
    ],
    "confusions": [
     "C_LOW_STOCK"
@@ -4950,6 +5396,46 @@
     "C_INDICATOR"
    ]
   },
+  "REPORT_LABOR_COST_SHARE": {
+   "name": "人工成本占比",
+   "family": "REPORT",
+   "tools": [
+    "report_labor_cost_share"
+   ],
+   "must_ask": [],
+   "defaults": [
+    {
+     "param": "endDate",
+     "description": "结束日期 yyyy-MM-dd，默认今天",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportLaborCostShareTool.java:60",
+     "default": "见描述"
+    },
+    {
+     "param": "startDate",
+     "description": "开始日期 yyyy-MM-dd，默认本月 1 号",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportLaborCostShareTool.java:59",
+     "default": "见描述"
+    }
+   ],
+   "optional": [
+    {
+     "param": "period",
+     "description": "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportLaborCostShareTool.java:61"
+    },
+    {
+     "param": "productName",
+     "description": "产品名（可选）；按本厂在用产品名完整匹配，没找到如实说明，不合计多个产品",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportLaborCostShareTool.java:62"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportLaborCostShareTool.java:55"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportLaborCostShareTool.java:68"
+   ]
+  },
   "REPORT_PRODUCTION": {
    "name": "生产报表",
    "family": "REPORT",
@@ -4961,7 +5447,7 @@
     {
      "param": "period",
      "description": "时间周期：today(今日), week(本周), month(本月), quarter(本季度), year(本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:54",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:71",
      "default": "week"
     }
    ],
@@ -4969,24 +5455,19 @@
     {
      "param": "endDate",
      "description": "结束日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:68"
-    },
-    {
-     "param": "productionLineId",
-     "description": "生产线ID，筛选特定生产线的数据",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:74"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:85"
     },
     {
      "param": "startDate",
      "description": "开始日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:61"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:78"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:42"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:58"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:83"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:94"
    ]
   },
   "REPORT_QUALITY": {
@@ -5029,6 +5510,48 @@
    ],
    "confusions": [
     "C_QUALITY_VIEW"
+   ]
+  },
+  "REPORT_SALES_MARGIN_SUMMARY": {
+   "name": "销售额与毛利汇总",
+   "family": "REPORT",
+   "tools": [
+    "report_sales_margin_summary"
+   ],
+   "must_ask": [],
+   "defaults": [],
+   "optional": [
+    {
+     "param": "channel",
+     "description": "用户指定的单一实际销售渠道原值。与产品和客户来源是独立维度，未明确时省略",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:68"
+    },
+    {
+     "param": "channelRequested",
+     "description": "用户要求按销售渠道查询时为 true，渠道原值缺失时也填 true；全厂合计时省略",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:69"
+    },
+    {
+     "param": "endDate",
+     "description": "所查销售期间的截止日期（含），yyyy-MM-dd",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:66"
+    },
+    {
+     "param": "period",
+     "description": "快捷周期: last_week / this_week / this_month / last_month；与日期同时给时以日期为准",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:67"
+    },
+    {
+     "param": "startDate",
+     "description": "所查销售期间的起始日期（含），yyyy-MM-dd",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:65"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:60"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportSalesMarginSummaryTool.java:75"
    ]
   },
   "REPORT_TRENDS": {
@@ -5093,13 +5616,13 @@
     {
      "param": "page",
      "description": "页码，从1开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/returnorder/ReturnOrderListTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/returnorder/ReturnOrderListTool.java:60",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/returnorder/ReturnOrderListTool.java:65",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/returnorder/ReturnOrderListTool.java:66",
      "default": "10"
     }
    ],
@@ -5119,7 +5642,7 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/returnorder/ReturnOrderListTool.java:35"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/returnorder/ReturnOrderListTool.java:73"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/returnorder/ReturnOrderListTool.java:74"
    ]
   },
   "REUSABLE_CONTAINER_QUERY": {
@@ -5232,7 +5755,7 @@
     {
      "param": "deviceId",
      "description": "设备ID，必须是 IoT 电子秤设备的 ID",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:66"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:63"
     }
    ],
    "defaults": [],
@@ -5240,14 +5763,14 @@
     {
      "param": "deviceCode",
      "description": "设备编码，例如 SCALE-0001，可替代 deviceId 使用",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:72"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:69"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:56"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:53"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:75"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scale/ScaleDeviceDetailTool.java:72"
    ]
   },
   "SCALE_LIST_DEVICES": {
@@ -5334,6 +5857,43 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scheduling/SchedulingListTool.java:63"
    ]
   },
+  "SCHEDULING_RUSH_ORDER_ANALYSIS": {
+   "name": "急单影响分析",
+   "family": "SCHEDULING",
+   "tools": [
+    "scheduling_rush_order_impact"
+   ],
+   "must_ask": [],
+   "defaults": [],
+   "optional": [
+    {
+     "param": "deadline",
+     "description": "交期日期 yyyy-MM-dd; 用户说 '周五' 时换算成最近的周五。",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scheduling/RushOrderImpactTool.java:97"
+    },
+    {
+     "param": "productName",
+     "description": "急单的产品名称, 如 '酱牛肉'。只填用户说的名称, 不要猜。",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scheduling/RushOrderImpactTool.java:91"
+    },
+    {
+     "param": "quantity",
+     "description": "急单数量 (用户说的数字, 如 2)。",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scheduling/RushOrderImpactTool.java:93"
+    },
+    {
+     "param": "quantityUnit",
+     "description": "用户说的数量单位原文, 如 '吨' '公斤' '件'; 没说就不填。",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scheduling/RushOrderImpactTool.java:95"
+    }
+   ],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scheduling/RushOrderImpactTool.java:89"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/scheduling/RushOrderImpactTool.java:107"
+   ]
+  },
   "SHIPMENT_QUERY": {
    "name": "查询出货",
    "family": "SHIPMENT",
@@ -5345,13 +5905,13 @@
     {
      "param": "page",
      "description": "页码，从0开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:105",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:111",
      "default": "0"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:114",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:120",
      "default": "10"
     }
    ],
@@ -5359,49 +5919,49 @@
     {
      "param": "customerId",
      "description": "客户ID，筛选指定客户的出货单",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:67"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:73"
     },
     {
      "param": "dateFrom",
      "description": "查询开始日期，格式：yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:74"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:80"
     },
     {
      "param": "dateTo",
      "description": "查询结束日期，格式：yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:81"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:87"
     },
     {
      "param": "endDate",
      "description": "出货日期结束 (含), YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:85"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:91"
     },
     {
      "param": "shipmentId",
      "description": "出货单ID，用于精确查询单个出货单",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:97"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:103"
     },
     {
      "param": "shipmentNumber",
      "description": "出货单号，用于精确查询单个出货单",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:91"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:97"
     },
     {
      "param": "startDate",
      "description": "出货日期开始 (含), YYYY-MM-DD",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:84"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:90"
     },
     {
      "param": "status",
      "description": "出货单状态筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:61"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:67"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:49"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:55"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:123"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentQueryTool.java:129"
    ],
    "confusions": [
     "C_SHIPMENT"
@@ -5418,7 +5978,7 @@
     {
      "param": "period",
      "description": "统计时间周期",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:56",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:63",
      "default": "all"
     }
    ],
@@ -5426,14 +5986,14 @@
     {
      "param": "customerId",
      "description": "按客户ID筛选统计，可选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:62"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:69"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:44"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:51"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:71"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/ShipmentStatsQueryTool.java:78"
    ],
    "confusions": [
     "C_SHIPMENT"
@@ -5445,20 +6005,20 @@
    "tools": [
     "shortage_analyze"
    ],
-   "must_ask": [
+   "must_ask": [],
+   "defaults": [],
+   "optional": [
     {
      "param": "salesOrderId",
      "description": "销售订单编号或订单号。\"\n                + \"若用户只提了订单号 (如 'SO-001'), 必要时先按订单号找到订单再分析。",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:63"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:76"
     }
    ],
-   "defaults": [],
-   "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:56"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:69"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:73"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shortage/ShortageAnalysisTool.java:87"
    ],
    "confusions": [
     "C_SHORTAGE"
@@ -5485,6 +6045,12 @@
      "default": "见描述"
     },
     {
+     "param": "sortOrder",
+     "description": "排序方向(可选，默认 highest 毛利从高到低)。用户问'毛利最低/最差/末位/倒数/亏钱的产品'时填 lowest(从低到高)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:78",
+     "default": "见描述"
+    },
+    {
      "param": "startDate",
      "description": "实际销售毛利的起始日期 yyyy-MM-dd(可选，默认最近30天)",
      "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:76",
@@ -5496,7 +6062,7 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:71"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:84"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/SkuGrossMarginTool.java:86"
    ],
    "confusions": [
     "C_COST_SCOPE"
@@ -5514,8 +6080,8 @@
    "must_ask": [
     {
      "param": "indicator_code",
-     "description": "指标编码 (大写下划线), 例: AVG_TICKET_PRICE / TABLE_TURNOVER / \" +\n                        \"RAW_WASTAGE_RATE / FACTORY_YIELD_RATE / FOOD_SAFETY_PASS_RATE / \" +\n                        \"FACTORY_PLAN_ACHIEVE_RATE / DISH_GROSS_MARGIN",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:89"
+     "description": "指标编码 (大写下划线), 例: B2B_AVG_ORDER_VALUE / B2B_TOTAL_REVENUE_MTD / \" +\n                        \"FACTORY_LU_YIELD_RATE / FACTORY_QUALITY_REJECT_RATE / FACTORY_LU_UNIT_COST。\" +\n                        \"只能用指标库里有的编码, 用户说的指标对不上就不要猜",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:101"
     },
     {
      "param": "indicator_codes",
@@ -5527,37 +6093,37 @@
     {
      "param": "period_end",
      "description": "趋势截止日期 (YYYY-MM-DD), 缺省取今天",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:101",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:113",
      "default": "见描述"
     },
     {
      "param": "period_start",
      "description": "趋势起始日期 (YYYY-MM-DD), 缺省取 30 天前",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:95",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:107",
      "default": "见描述"
     },
     {
      "param": "min_severity",
      "description": "最低 severity 过滤. ALL (含 GREEN) / WARNING (YELLOW+) / ALERT (RED only)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:93",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:94",
      "default": "WARNING"
     },
     {
      "param": "batch_type",
      "description": "批次类型: PRODUCTION_BATCH (生产批次, 默认) / MATERIAL_BATCH (原料批次) / \"\n                + \"FINISHED_BATCH (成品批次) / SHIPMENT_RECORD (发货记录)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:124",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:135",
      "default": "DEFAULT_BATCH_TYPE"
     },
     {
      "param": "direction",
      "description": "查询方向: ANCESTORS (仅祖先/上游) / DESCENDANTS (仅后代/下游) / BOTH (默认)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:136",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:147",
      "default": "BOTH"
     },
     {
      "param": "max_depth",
      "description": "",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:145",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:156",
      "default": "DEFAULT_MAX_DEPTH"
     }
    ],
@@ -5565,30 +6131,30 @@
     {
      "param": "category",
      "description": "可选: 仅扫描某分类 (FACTORY / RESTAURANT / QUALITY / FINANCE / INVENTORY / SALES / FOOD_SAFETY / AI)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:98"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:99"
     },
     {
      "param": "batch_id",
      "description": "批次内部编号 — 只在已经拿到编号时用; 用户说的批号请填到批次号里",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:129"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:140"
     },
     {
      "param": "batch_number",
      "description": "批次号 / 批号 (例: SL-DEMO-BATCH-V1, MB-20260915-001). 与 batch_id 二选一, 优先用这个",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:116"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:127"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:77",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:89",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorComparisonTool.java:66",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:82",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:107"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:83",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:118"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:109",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorQueryTool.java:121",
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorComparisonTool.java:89",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:106",
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:155"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/indicator/IndicatorAlertTool.java:107",
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/lineage/LineageQueryTool.java:166"
    ],
    "confusions": [
     "C_INDICATOR"
@@ -5605,7 +6171,7 @@
     {
      "param": "ask",
      "description": "要看哪一段: profile(档案, 默认) / pedigree(父本母本+后代+同父兄弟) / \"\n                + \"offspring(后代) / siblings(同父兄弟) / downstream(去了哪: 原料批次→生产→成品→出货) / \"\n                + \"list(按 dna_status 列个体)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:111",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:113",
      "default": "profile"
     }
    ],
@@ -5613,24 +6179,24 @@
     {
      "param": "dna_status",
      "description": "DNA 比对状态: UNSAMPLED(未采样) / SAMPLED(已采样) / MATCHED(已比中) / \"\n                + \"MISMATCH(不匹配). 也接受中文. 只给这个参数时列出该状态的全部个体",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:102"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:104"
     },
     {
      "param": "individual_code",
      "description": "个体档案编码, 精确匹配 (例: SL-BULL-001). 与 tag_number 二选一",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:90"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:92"
     },
     {
      "param": "tag_number",
      "description": "耳标号, 精确匹配 (例: 110370281000001). 与 individual_code 二选一",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:95"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:97"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:81"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:83"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:120"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/source/SourceIndividualQueryTool.java:122"
    ]
   },
   "SPRINT10_SHIPMENT_PENDING_TODAY": {
@@ -5643,10 +6209,10 @@
    "defaults": [],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentPendingTodayTool.java:23"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentPendingTodayTool.java:27"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentPendingTodayTool.java:26"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/sales/ShipmentPendingTodayTool.java:31"
    ],
    "confusions": [
     "C_SHIPMENT"
@@ -5764,16 +6330,16 @@
     {
      "param": "materialCategory",
      "description": "可选 — 过滤指定品类 (e.g. '肉类' / '调料' / '包装'). 不填则返全部低库存.",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:71",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:81",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:62"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:72"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:79"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/StockAlertWorkdeskTool.java:89"
    ],
    "confusions": [
     "C_LOW_STOCK"
@@ -5790,16 +6356,16 @@
     {
      "param": "limit",
      "description": "返回结果数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierActiveTool.java:53",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierActiveTool.java:58",
      "default": "50"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierActiveTool.java:40"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierActiveTool.java:45"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierActiveTool.java:62"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierActiveTool.java:67"
    ]
   },
   "SUPPLIER_BY_CATEGORY": {
@@ -5813,7 +6379,7 @@
     {
      "param": "limit",
      "description": "返回结果数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:65",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:70",
      "default": "50"
     }
    ],
@@ -5821,19 +6387,19 @@
     {
      "param": "category",
      "description": "供应类别或原材料类型，如：肉类、蔬菜、调味料、包装材料等",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:50"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:55"
     },
     {
      "param": "materialType",
      "description": "原材料类型（与category同义）",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:56"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:61"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:40"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:45"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:74"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierByCategoryTool.java:79"
    ]
   },
   "SUPPLIER_CAN_ORDER_CHECK": {
@@ -5845,17 +6411,23 @@
    "must_ask": [
     {
      "param": "supplierId",
-     "description": "供应商编号 (必填)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java:94"
+     "description": "供应商编号, 或用户说的供应商完整名称 (原样保留「演示·」等前缀和分隔符); 与 supplierName 至少给一个",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java:98"
     }
    ],
    "defaults": [],
-   "optional": [],
+   "optional": [
+    {
+     "param": "supplierName",
+     "description": "供应商名称 (用户原话里的完整名称, 含「·」等分隔符和前缀, 不要删减)",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java:103"
+    }
+   ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java:86"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java:90"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java:102"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/foodsafety/SupplierCanOrderCheckTool.java:113"
    ]
   },
   "SUPPLIER_DELIVERY_ETA": {
@@ -5898,13 +6470,13 @@
     {
      "param": "page",
      "description": "页码，从1开始",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:64",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:69",
      "default": "1"
     },
     {
      "param": "size",
      "description": "每页记录数",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:73",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:78",
      "default": "10"
     }
    ],
@@ -5912,14 +6484,14 @@
     {
      "param": "status",
      "description": "供应商状态筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:56"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:61"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:44"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:49"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:82"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierListTool.java:87"
    ]
   },
   "SUPPLIER_PRICE_ALERT": {
@@ -6045,25 +6617,25 @@
     {
      "param": "includeRatingDistribution",
      "description": "是否包含评级分布统计",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:87",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:92",
      "default": "false"
     },
     {
      "param": "limit",
      "description": "返回排名数量，如TOP10、TOP20",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:72",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:77",
      "default": "10"
     },
     {
      "param": "order",
      "description": "排序方向，DESC为降序（默认），ASC为升序",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:63",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:68",
      "default": "DESC"
     },
     {
      "param": "sortBy",
      "description": "排序依据",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:55",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:60",
      "default": "RATING"
     }
    ],
@@ -6071,14 +6643,14 @@
     {
      "param": "minRating",
      "description": "最低评级筛选，只显示评级大于等于该值的供应商",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:80"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:85"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:43"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:48"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:96"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierRankingTool.java:101"
    ],
    "confusions": [
     "C_RANKING_OBJECT"
@@ -6095,7 +6667,7 @@
     {
      "param": "limit",
      "description": "返回结果数量限制",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:64",
      "default": "20"
     }
    ],
@@ -6103,14 +6675,14 @@
     {
      "param": "keyword",
      "description": "搜索关键词，用于匹配供应商名称",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:50"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:55"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:40"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:45"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:68"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/crm/SupplierSearchTool.java:73"
    ]
   },
   "SYSTEM_FEEDBACK": {
@@ -6263,17 +6835,23 @@
    "must_ask": [
     {
      "param": "batchNumber",
-     "description": "要溯源的批次号",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:52"
+     "description": "要溯源的生产批次号（销售单号不要填这里）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:61"
     }
    ],
    "defaults": [],
-   "optional": [],
+   "optional": [
+    {
+     "param": "salesOrderNo",
+     "description": "销售单号（如 SO-20261105-001）。用户说「追溯销售单/订单 XXX」时填这里，不要填到 batchNumber",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:67"
+    }
+   ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:42"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:51"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:61"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceBatchTool.java:80"
    ],
    "confusions": [
     "C_TRACE"
@@ -6304,17 +6882,23 @@
    "must_ask": [
     {
      "param": "batchNumber",
-     "description": "要完整溯源的批次号",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:52"
+     "description": "要完整溯源的生产批次号（销售单号不要填这里）",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:56"
     }
    ],
    "defaults": [],
-   "optional": [],
+   "optional": [
+    {
+     "param": "salesOrderNo",
+     "description": "销售单号（如 SO-20261105-001）。用户说「追溯销售单/订单 XXX」时填这里，不要填到 batchNumber",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:62"
+    }
+   ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:42"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:46"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:61"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/shipment/TraceFullTool.java:75"
    ],
    "confusions": [
     "C_TRACE"
@@ -6426,6 +7010,28 @@
     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WagePolicyQueryTool.java:67"
    ]
   },
+  "WAREHOUSE_FINISHED_GOODS_RECEIPT_STATUS": {
+   "name": "查询成品入库单状态",
+   "family": "WAREHOUSE",
+   "tools": [
+    "finished_goods_receipt_status"
+   ],
+   "must_ask": [
+    {
+     "param": "planNumber",
+     "description": "生产计划单号；没有明确单号时留空",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/FinishedGoodsReceiptStatusTool.java:40"
+    }
+   ],
+   "defaults": [],
+   "optional": [],
+   "schema_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/FinishedGoodsReceiptStatusTool.java:38"
+   ],
+   "required_source": [
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/material/FinishedGoodsReceiptStatusTool.java:44"
+   ]
+  },
   "WAREHOUSE_TODAY_RECEIVING_PENDING": {
    "name": "今日 PO 待收清单",
    "family": "WAREHOUSE",
@@ -6469,13 +7075,13 @@
     {
      "param": "daysSince",
      "description": "查询多少天内的微信记录 (默认 7, 上限 90)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:78",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:79",
      "default": "DEFAULT_DAYS_SINCE"
     },
     {
      "param": "limit",
      "description": "返回上限 (默认 50, 上限 200)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:91",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:92",
      "default": "DEFAULT_LIMIT"
     }
    ],
@@ -6483,14 +7089,14 @@
     {
      "param": "customerId",
      "description": "可选 — 仅查指定客户",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:83"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:84"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:66"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:67"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:99"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/WechatRecordRecentQueryTool.java:100"
    ]
   },
   "WORKFLOW_RULE_TEST": {

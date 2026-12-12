@@ -72,6 +72,8 @@ on:
       - main
     paths:
       - 'backend/python/**'
+      - 'scripts/finetune/**'
+      - 'backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/**'
       - 'ops/nginx-gw-47/**'
       - '.github/workflows/python-gate.yml'
       - 'scripts/ci/run-with-test-postgres.sh'
@@ -234,6 +236,10 @@ jobs:
           # 🔴 不装的后果实测过: 闸的「新增违规」那条会 skip(长得像绿),
           #    只有阳性对照会红。**闸不跑 = 没有闸。**
           python -m pip install pytest pytest-asyncio pytest-timeout flake8
+      - name: Offline finetune contracts
+        if: runner.environment == 'github-hosted'
+        working-directory: .
+        run: python -m pytest scripts/finetune -v --tb=short
       # 自建 runner (CI_RUNNER_ALL_MINI) 没有 services 容器: 本作业自己起一个只听 127.0.0.1 的临时 Redis,
       # 不落盘, pid/日志在 RUNNER_TEMP, 作业结束停掉。mini 上是 brew 的 redis (版本打进日志)。
       - name: Start job-local Redis (self-hosted)
