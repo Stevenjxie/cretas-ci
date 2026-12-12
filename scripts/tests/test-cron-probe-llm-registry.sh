@@ -46,7 +46,7 @@ printf 'LLM_X=1\n' > "$TMP/env.prod"
 ALERTS="$TMP/alerts"; LOG="$TMP/log"; RC=0
 run_it() {
     rm -f "$ALERTS" "$LOG" "$STUB/calls.log"
-    env -i LLM_ALIYUN_ENABLED="${PROBE_TEST_ENABLED-1}" PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" \
+    env -i LLM_ALIYUN_DECISION_ENABLED="${PROBE_TEST_DECISION-1}" LLM_ALIYUN_ENABLED="${PROBE_TEST_ENABLED-1}" PATH="$FAKEBIN" HOME="$TMP" STUB="$STUB" CRON_BIN_PATH="$FAKEBIN" \
         PROBE_LLM_PYDIR="$PYDIR" PROBE_LLM_ENV_FILE="$TMP/env.prod" PROBE_LLM_LOG="$LOG" PROBE_LLM_ALERTS="$ALERTS" \
         "$BASH_ABS" "$@" > "$TMP/out" 2>&1; RC=$?
     echo "    rc=$RC alerts: $( [ -f "$ALERTS" ] && head -c 160 "$ALERTS" | tr '\n' '|' || echo '<none>')"
@@ -121,7 +121,7 @@ assert_alert "reason=not-measured" "[10]"
 note_rc2 not-measured
 ok "显式 rc=2 ⇒ rc=2 not-measured"
 
-reset; PROBE_TEST_ENABLED=0 run_it "$SCRIPT"
+reset; PROBE_TEST_ENABLED=0 PROBE_TEST_DECISION=0 run_it "$SCRIPT"
 [ "$RC" = 0 ] && [ ! -f "$STUB/calls.log" ] || fail "[11] 关闭不应运行全量探针"
 [ "$(cat "$TMP/out")" = "DISABLED: aliyun off by decision 2026-12-12" ] || fail "[11] 停用通知不符"
 ok "关闭全量探针，rc=0 并明确告知"
@@ -131,6 +131,10 @@ reset; printf '1' > "$STUB/probed"; PROBE_TEST_ENABLED=0 run_it "$SCRIPT" --loca
 grep -q 'scripts.probe_llm_registry --local-only$' "$STUB/calls.log" || fail "[12] 缺少本地限制"
 grep -q '共探 1 个' "$LOG" || fail "[12] 缺少本地探针读数"
 ok "关闭时显式 --local-only 仍只跑一次本地检查"
+
+reset; PROBE_TEST_ENABLED=0 run_it "$SCRIPT"
+[ "$RC" = 0 ] && grep -q 'scripts.probe_llm_registry --decision-only$' "$STUB/calls.log" || fail "[13] 缺少决策探针"
+ok "仅决策层启用时保留决策探针"
 
 n=$(printf '%s' "$RC2" | wc -w | tr -d ' ')
 echo "READING: RC2_REASONS_CONSTRUCTED=$n [${RC2# }]"

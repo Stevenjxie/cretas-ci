@@ -1,4 +1,9 @@
 """Decision contracts frozen against bfb777588c. No real HTTP or credentials."""
+import ast
+import asyncio
+from collections import Counter
+import datetime
+import sys
 import importlib.util
 import json
 from pathlib import Path
@@ -106,13 +111,152 @@ async def test_no_generation_exemption(monkeypatch, egress_as_factory_request):
             ("qwen4-max", "decision"), ("decision-model-preview", "decision"), ("qwen4-max", None)]
 
 
-def test_generic_clients_cannot_claim_decision():
+def _slot_routes():
     from llm.api.endpoints import router
 
+    for route in router.routes:
+        params = route.dependant
+        for field in params.body_params + params.query_params:
+            if field.alias == "slot" or "slot" in getattr(field.type_, "model_fields", {}):
+                for method in route.methods:
+                    yield pytest.param(method, route.path, field in params.query_params,
+                                       id=f"{method} {route.path}")
+                break
+
+
+@pytest.mark.parametrize("method,path,query", list(_slot_routes()))
+def test_generic_clients_cannot_claim_decision(method, path, query, monkeypatch):
+    from llm.api import endpoints
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("generic request reached router")
+
+    monkeypatch.setattr(endpoints, "call_chain", forbidden)
+    monkeypatch.setattr(endpoints, "call_chain_stream", forbidden)
     app = FastAPI()
-    app.include_router(router, prefix="/api/llm")
+    app.include_router(endpoints.router, prefix="/api/llm")
+    url = "/api/llm" + path
+    content = app.openapi()["paths"][url][method.lower()].get("requestBody", {}).get("content", {})
+    slot = {"slot": "decision"}
+    kwargs = {}
+    if query:
+        kwargs["params"] = slot
+    elif "multipart/form-data" in content:
+        kwargs.update(data={**slot, "prompt": "test"}, files={"image": ("test.png", b"image", "image/png")})
+    else:
+        kwargs["json"] = {**slot, "messages": [{"role": "user", "content": "write a poem"}]}
     with TestClient(app) as client:
-        for path in ("chat", "chat-stream", "tool-call"):
-            response = client.post("/api/llm/" + path, json={
-                "slot": "decision", "messages": [{"role": "user", "content": "test"}]})
-            assert response.status_code == 400, response.text
+        response = client.request(method, url, **kwargs)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "决策模型仅供意图识别使用"
+
+
+def test_decision_source_allowlist():
+    # Only these modules can reference the privileged slot, workspace or wire grant.
+    root = Path(__file__).resolve().parents[1]
+    matcher = {"ai/matcher/decision.py", "ai/matcher/fallback_combo.py"}
+    probes = {"scripts/probe_llm_registry.py", "smartbi/scripts/minimal_safe_set_liveness.py"}
+    client = {"common/llm_client.py"}
+    guard = {"llm/api/endpoints.py"}
+    allowed = {
+        "DECISION": probes | guard | {"ai/matcher/decision.py", "common/llm_probe.py"},
+        "call_aliyun_decision_choice": matcher | {"smartbi/services/upload_auto_select.py"},
+        "decision_cloud_enabled": matcher | probes | guard | client,
+        "routed_send": client,
+        "_decision_target": client,
+        "_call_aliyun_decision_pair": set(),
+        "_ACTION_LOGPROB_CONTEXT": {"ai/matcher/fallback_combo.py"},
+        "_action_logprob_chain": set(),
+        "_cloud_enabled": set(),
+        "decision_pairs": probes | {"common/llm_probe.py"},
+    }
+    violations = []
+    for path in root.rglob("*.py"):
+        rel = path.relative_to(root)
+        if any(part in {"tests", "venv", "venv-current", ".venv", "site-packages"} for part in rel.parts):
+            continue
+        module = rel.as_posix()
+        if module == "common/llm_router.py":
+            continue
+        source = path.read_text(encoding="utf-8-sig")
+        if not any(token in source for token in (*allowed, "decision", "workspace")):
+            continue
+        for node in ast.walk(ast.parse(source, filename=module)):
+            if isinstance(node, ast.Attribute):
+                name = node.attr
+            elif isinstance(node, ast.Name):
+                name = node.id
+            elif isinstance(node, ast.alias):
+                name = node.name
+            elif isinstance(node, ast.Call):
+                func = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if func == "SLOT" and node.args and getattr(node.args[0], "value", None) == "decision":
+                    name = "DECISION"
+                elif func == "_refuse_reason" and any(
+                    kw.arg == "workspace" or (kw.arg == "fallback_slot" and
+                                               getattr(kw.value, "value", None) == "decision")
+                    for kw in node.keywords
+                ):
+                    name = "_cloud_enabled"
+                else:
+                    continue
+            else:
+                continue
+            if name in allowed and module not in allowed[name]:
+                violations.append(f"{module}:{node.lineno} {name}")
+    assert not violations, violations
+
+
+def test_decision_probe_budget(monkeypatch, tmp_path):
+    from common.llm_probe import decision_pairs
+    from scripts import probe_llm_registry as registry
+    from smartbi.scripts import minimal_safe_set_liveness as live
+
+    monkeypatch.setattr(r, "_today", lambda: datetime.date(2026, 12, 12))
+    monkeypatch.setattr(r, "_REGISTRY_AUDIT_DATE", datetime.date.today())
+    monkeypatch.setattr(r, "_provider_config", lambda a: (f"https://{a}.test", "offline"))
+    expected = {
+        ("aliyun_a_vl", "kimi-k3.1-pro"): 7,
+        ("aliyun_c_vl", "kimi-k3.1-pro"): 7,
+        ("aliyun_b_vl", "kimi-k3.1-pro"): 8,
+        ("aliyun_b_vl", "qwen4-max"): 8,
+        ("aliyun_b_vl", "deepseek-v4.1-flash-1017"): 8,
+    }
+    calls = Counter()
+
+    def respond(request):
+        calls[request.url.host.split(".")[0], json.loads(request.content)["model"]] += 1
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    transport = httpx.MockTransport(respond)
+    sync, async_client = httpx.Client, httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: async_client(transport=transport, **kw))
+    monkeypatch.setattr(httpx, "Client", lambda **kw: sync(transport=transport, **kw))
+    assert registry.main(decision_only=True) == 0
+    assert calls == expected
+
+    calls.clear()
+    wrapper = Path(__file__).resolve().parents[3] / "scripts/deploy/llm-router-billing-canary.sh"
+    script = wrapper.read_text(encoding="utf8").split("out=$(python - <<'PY'\n")[1].split("\nPY\n")[0]
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    with pytest.raises(SystemExit) as result:
+        exec(compile(script, str(wrapper), "exec"), {})
+    assert result.value.code == 0
+    assert calls == {pair: 1 for pair in expected}
+
+    calls.clear()
+
+    async def send(slot, payload, *, chain, timeout):
+        assert slot is SLOT.DECISION
+        pair, = r.SLOT_MODELS[slot]
+        assert chain == [pair[0]]
+        calls[pair] += 1
+        return {"choices": [{"message": {"content": "{}"}}]}
+
+    monkeypatch.setattr(r, "call_chain", send)
+    monkeypatch.setattr(sys, "argv", ["liveness", "--decision-only"])
+    monkeypatch.setenv("PROBE_OUT", str(tmp_path / "result.json"))
+    assert asyncio.run(live.main()) == 0
+    assert calls == {pair: 6 for pair in expected}
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "0")
+    assert decision_pairs(r._SAFE_MODELS) == []

@@ -84,14 +84,14 @@ def _parse_slot(slot_str: str) -> SLOT:
     return s
 
 
-def _request_slot(req: LLMRequest) -> SLOT:
-    slot = _parse_slot(req.slot)
+def _request_slot(req: Union[LLMRequest, str]) -> SLOT:
+    slot = _parse_slot(req if isinstance(req, str) else req.slot)
     if slot is SLOT.DECISION:
         # Generic chat/tool clients cannot grant themselves the matcher exemption.
         from aliyun_switch import aliyun_enabled, decision_cloud_enabled
         if not aliyun_enabled() and decision_cloud_enabled():
             raise HTTPException(status_code=400, detail="决策模型仅供意图识别使用")
-    if slot is SLOT.CHAT:
+    if slot is SLOT.CHAT and isinstance(req, LLMRequest):
         if req.caller == "llm.parameter_extraction":
             return SLOT.EXTRACTION
         for tool in req.tools or ():
@@ -318,7 +318,7 @@ async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
 @router.post("/intent-classify", response_model=None)
 async def intent_classify(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     """Intent classification — always uses temperature=0.1 for determinism."""
-    slot = _parse_slot(req.slot)
+    slot = _request_slot(req.slot)
     payload = _build_payload(req)
     # Override temperature regardless of what caller sent
     payload["temperature"] = 0.1
@@ -341,7 +341,7 @@ async def vision(
     slot: str = Form(default="vl"),
 ) -> Union[Dict[str, Any], JSONResponse]:
     """Multipart vision endpoint — encodes image to base64, calls SLOT.VL."""
-    parsed_slot = _parse_slot(slot)
+    parsed_slot = _request_slot(slot)
     if not _egress_factory():
         return _missing_visual_factory()
 

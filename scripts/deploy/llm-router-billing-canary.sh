@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 && "${LLM_ALIYUN_DECISION_ENABLED:-}" == 0 ]]; then
     echo "DISABLED: aliyun off by decision 2026-12-12"
     exit 0
 fi
@@ -68,7 +68,11 @@ import httpx
 # EgressRedactionError and prevents the instrument from starting.
 import common.llm_router as r
 
-pairs = [pair for pair in r._ALIYUN_FREE_QUOTA if r._refuse_reason(*pair) is None]
+from common.llm_probe import decision_pairs
+from aliyun_switch import aliyun_enabled
+
+pairs = ([pair for pair in r._ALIYUN_FREE_QUOTA if r._refuse_reason(*pair) is None]
+         if aliyun_enabled() else decision_pairs(r._ALIYUN_FREE_QUOTA))
 # 🔴 端点/密钥**只**从 router 自己的 _provider_config 取 (形态 D): 原来这里抄了一份 5 账号的
 #    CFG 表, 注册表换成 aistore/deepseek/zhipu 之后 `CFG[account]` 当场 KeyError。
 #    _provider_config 对未知账号返回 ("", "") —— base 空 = UNKNOWN-PROVIDER, key 空 = NO-KEY,
