@@ -208,7 +208,8 @@
               <!-- Sheet 信息 — extracted to analysis/SheetInfoStrip.vue (Item 1 phase 5) -->
               <SheetInfoStrip
                 :detected-data-type="sheet.detectedDataType"
-                :recommended-chart-type="sheet.flowResult?.chartNotice || sheet.flowResult?.recommendedChartType"
+                :recommended-chart-type="sheet.flowResult?.recommendedChartType"
+                :chart-notice="sheet.flowResult?.chartNotice"
                 :saved-rows="sheet.savedRows"
                 :description="getSheetDescription(sheet)"
               />

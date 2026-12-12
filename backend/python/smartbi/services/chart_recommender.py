@@ -12,6 +12,7 @@ Features:
 """
 import hashlib
 import logging
+import re
 from common.process_secret_harness import with_process_secret_harness
 from common.utils.json_parser import robust_json_parse
 import time
@@ -28,6 +29,17 @@ logger = logging.getLogger(__name__)
 
 NO_CHART_MESSAGE = "这组数据不适合画图，请查看原始表格。"
 SHARE_TYPES = {"pie", "pareto", "treemap"}
+
+
+def period_columns(measures: list[str]) -> list[str]:
+    """Order wide numeric headers like the Web monthly time-series strategy."""
+    periods = []
+    for name in measures:
+        match = re.fullmatch(r"(?:(\d{4})年)?(\d{1,2})月", name) or re.fullmatch(
+            r"(\d{4})-(\d{2})(?:-\d{2})?", name)
+        if match and 1 <= int(match[2]) <= 12:
+            periods.append((int(match[1] or 0), int(match[2]), name))
+    return [name for _, _, name in sorted(periods)]
 
 
 class ChartCategory(str, Enum):
@@ -114,7 +126,9 @@ class DataSummary:
 
     def choices(self) -> dict[str, list[str]]:
         """Ordered by default preference. Only proven sums may show shares."""
-        if not self.measures or self.row_count == 1:
+        if self.row_count == 1:
+            return {"line": ["月份"], "bar": ["月份"]} if len(period_columns(self.measures)) >= 2 else {}
+        if not self.measures:
             return {}
         choices = {}
         for name in self.time_columns:
@@ -940,6 +954,9 @@ class ChartRecommender:
         if isinstance(y, str):
             y = [y]
         measures = [m for m in summary.measures if m != x]
+        if summary.row_count == 1 and kind in ("line", "bar"):
+            # The builder transposes all periods, even if the model names only one.
+            y = period_columns(measures)
         if kind in SHARE_TYPES:
             measures = [m for m in measures if summary.share_safe(m)]
         if y is None or y == []:
@@ -954,7 +971,7 @@ class ChartRecommender:
                 return None
             if series not in axes or series == x:
                 series = next(axis for axis in axes if axis != x)
-        elif series not in summary.category_columns or series == x:
+        elif summary.row_count == 1 or series not in summary.category_columns or series == x:
             series = None
         reason = rec.get("reason")
         priority = rec.get("priority", 1)

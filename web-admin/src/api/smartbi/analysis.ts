@@ -1125,8 +1125,10 @@ function buildChartPlan(
   // ========== Phase 1: Core strategies requiring labelField ==========
 
   // Strategy 1: Monthly columns -> time series line chart
-  if (monthlyColumns.length >= 2 && labelField) {
-    const tsData = transposeForTimeSeries(cleanedData, monthlyColumns, labelField);
+  if (monthlyColumns.length >= 2 && (labelField || cleanedData.length === 1)) {
+    const tsData = labelField
+      ? transposeForTimeSeries(cleanedData, monthlyColumns, labelField)
+      : monthlyColumns.map(month => ({ 月份: month, 数值: cleanedData[0][month] }));
     if (tsData.length > 0) {
       const seriesKeys = Object.keys(tsData[0]).filter(k => k !== '月份');
       if (seriesKeys.length > 0) {
@@ -1572,10 +1574,10 @@ async function _doEnrichSheetAnalysis(
     const summaryRes = summarySettled.status === 'fulfilled'
       ? summarySettled.value
       : { success: false as const, columnTypes: {} as Record<string, string>, stats: {} as Record<string, unknown> };
-    const chartNotice = smartRecRes.success && smartRecRes.method === 'no_chart'
+    const noChartMessage = smartRecRes.success && smartRecRes.method === 'no_chart'
       ? smartRecRes.error : undefined;
     let recRes: Awaited<ReturnType<typeof recommendChart>>;
-    if (smartRecRes.success && (chartNotice || smartRecRes.recommendations?.length)) {
+    if (smartRecRes.success && (noChartMessage || smartRecRes.recommendations?.length)) {
       recRes = {
         success: true,
         recommendations: smartRecRes.recommendations,
@@ -1608,7 +1610,8 @@ async function _doEnrichSheetAnalysis(
         return !SUBTOTAL_SUMMARY_PATTERN.test(label);
       });
     }
-    const plans = chartNotice ? [] : buildChartPlan(cleanedData, recommendations, enhancedDataInfo, monthlyColumns, labelField, uploadId, displayNameMap);
+    const plans = noChartMessage && monthlyColumns.length < 2 ? [] :
+      buildChartPlan(cleanedData, recommendations, enhancedDataInfo, monthlyColumns, labelField, uploadId, displayNameMap);
     tick('detect+buildPlan', t0);
 
     // Notify KPI ready — user sees KPI cards within ~2-3s
@@ -1890,6 +1893,7 @@ async function _doEnrichSheetAnalysis(
 
     if (import.meta.env.DEV) console.table(timings);
 
+    const chartNotice = charts.length ? undefined : noChartMessage;
     const hasContent = !!(charts.length || aiAnalysis || chartNotice);
     const enrichResult: EnrichResult = {
       success: hasContent,

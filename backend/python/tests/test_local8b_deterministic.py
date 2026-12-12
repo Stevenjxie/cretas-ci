@@ -206,7 +206,7 @@ async def test_rules_no_key_or_transport_failure(monkeypatch, key):
     service = LLMFieldDetector()
     service._settings = SimpleNamespace(llm_api_key=key)
     fields = await service.detect_fields(["销售额", "日期", "类别", "空列"], [[3, "2026-01-01", "甲", None]])
-    assert transport.await_count == (2 if key else 0)
+    assert transport.await_count == (1 if key else 0)
     assert [(f.source, f.chart_role) for f in fields] == [
         ("rules", "measure"), ("rules", "time"), ("rules", "dimension"), ("unmapped", "tooltip")]
     assert fields[-1].description == "未识别"
@@ -237,6 +237,37 @@ def test_variety_and_fit():
     assert not {"scatter", "radar", "heatmap", "pie"} & summary.choices().keys()
     summary.columns[0]["additive"] = False
     assert "pareto" not in summary.choices()
+
+
+def test_wide_periods_and_legacy_heatmap_build(monkeypatch):
+    from services import chart_recommender
+    from smartbi.api.chart import router
+
+    service = chart_recommender.ChartRecommender()
+    service.settings = SimpleNamespace(llm_api_key=True)
+    monkeypatch.setattr(chart_recommender, "_recommender_instance", service)
+    transport = AsyncMock(return_value=reply('{"recommendations":[{"chart_type":"heatmap"}]}'))
+    monkeypatch.setattr(llm_router, "call_chain", transport)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        rows = [{"科目": "销售额", **{f"{m}月": m * 10 for m in range(12, 0, -1)}, "合计": 780}]
+        recs = client.post("/smart-recommend", json={"data": rows}).json()["data"]["recommendations"]
+        assert [r["chartType"] for r in recs] == ["line", "bar"]
+        for rec in recs:
+            config = client.post("/build", json={**rec, "data": rows}).json()["config"]
+            assert config["xAxis"]["data"] == [f"{m}月" for m in range(1, 13)]
+            assert config["series"][0]["data"] == list(range(10, 121, 10))
+        single = client.post("/smart-recommend", json={"data": [{"1月": 10, "合计": 10}]})
+        assert single.json()["data"]["method"] == "no_chart"
+        transport.assert_not_awaited()
+        rows = [{"地区": "东", "销售额": 10, "产品": "甲"}, {"地区": "西", "销售额": 20, "产品": "乙"}] * 30
+        rec = client.post("/smart-recommend", json={"data": rows}).json()["data"]["recommendations"][0]
+        assert rec["chartType"] == "heatmap" and rec.pop("seriesField") == "产品"
+        config = client.post("/build", json={**rec, "data": rows}).json()["config"]
+        assert config["yAxis"]["data"] == ["甲", "乙"]
+        assert config["series"][0]["data"] == [[0, 0, 10], [1, 1, 20]] * 30
+        transport.assert_awaited_once()
 
 
 def test_api_no_chart_and_budget_source(monkeypatch):

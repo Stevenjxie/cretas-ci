@@ -24,6 +24,7 @@ vi.mock('../python-service', () => ({
 }));
 
 import { enrichSheetAnalysis } from '../analysis';
+import { getUploadTableData } from '../upload';
 import { batchBuildCharts, recommendChart, smartRecommendChart } from '../python-service';
 import SheetInfoStrip from '@/views/smart-bi/analysis/SheetInfoStrip.vue';
 
@@ -81,8 +82,32 @@ it('shows the no-chart message in the sheet even when there is no AI insight', a
   expect(batchBuildCharts).not.toHaveBeenCalled();
   expect(h.save).not.toHaveBeenCalled();
   const wrapper = mount(SheetInfoStrip, {
-    props: { recommendedChartType: result.chartNotice, description: '', savedRows: 2 },
+    props: { chartNotice: result.chartNotice, recommendedChartType: 'bar', description: '', savedRows: 2 },
     global: { plugins: [ElementPlus] },
   });
   expect(wrapper.text()).toContain(message);
+  expect(wrapper.get('.el-tag--info').text()).toBe(message);
+  await wrapper.setProps({ chartNotice: undefined });
+  expect(wrapper.get('.el-tag--success').text()).toBe('bar');
+});
+
+it.each([true, false])('keeps the local 12-month line on no_chart (label=%s)', async hasLabel => {
+  const values = Array.from({ length: 12 }, (_, i) => (i + 1) * 10);
+  const row = { ...(hasLabel ? { 科目: '销售额' } : {}), ...Object.fromEntries(values.map((v, i) => [`${i + 1}月`, v])) };
+  vi.mocked(getUploadTableData).mockResolvedValueOnce({
+    success: true, data: { headers: Object.keys(row), data: [row], total: 1, page: 0, size: 50, totalPages: 1 },
+  });
+  vi.mocked(smartRecommendChart).mockResolvedValueOnce({
+    success: true, method: 'no_chart', recommendations: [], error: '请查看原始表格',
+  });
+  vi.mocked(batchBuildCharts).mockImplementationOnce(async plans => ({
+    success: true,
+    charts: plans.map(p => ({
+      success: true, chartType: p.chartType,
+      config: { series: [{ data: p.data.map(r => r[p.yFields[0]]) }] },
+    })),
+  }));
+  const result = await enrichSheetAnalysis(7005, true);
+  expect(result.charts?.find(c => c.chartType === 'line')?.config.series).toEqual([{ data: values }]);
+  expect(result.chartNotice).toBeUndefined();
 });

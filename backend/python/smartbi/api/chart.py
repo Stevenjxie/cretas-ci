@@ -555,7 +555,8 @@ async def smart_recommend_chart(request: SmartRecommendRequest):
                         "title": r.title,
                         "reason": r.reason,
                         "xField": r.x_axis,
-                        "yFields": r.y_axis or [],
+                        # Legacy clients forward yFields but discard seriesField.
+                        "yFields": [r.y_axis[0], r.series] if r.chart_type == "heatmap" and r.series else r.y_axis or [],
                         "seriesField": r.series,
                         "priority": r.priority,
                         "category": r.category,

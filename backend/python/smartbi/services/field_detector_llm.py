@@ -497,7 +497,7 @@ class LLMFieldDetector:
                     response = await call_chain(SLOT.MAPPER, payload)
                 except Exception as exc:
                     logger.warning("MAPPER unavailable (attempt %d, %s)", attempt + 1, type(exc).__name__)
-                    continue
+                    break
                 try:
                     content = response["choices"][0]["message"]["content"]
                     if not isinstance(content, str):
