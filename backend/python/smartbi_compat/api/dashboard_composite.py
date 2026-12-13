@@ -73,7 +73,7 @@ from smartbi_compat.api.analysis_inventory import _get_inventory_health
 from smartbi_compat.api.analysis_procurement import _get_procurement_overview
 from smartbi_compat.api.analysis_sales import _get_sales_overview
 from smartbi.services.dashboard_price_projection import price_projected_route, restrict
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.auth import AuthContext, verify_jwt_and_factory
 from smartbi_compat.date_range import DateRange
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
@@ -466,7 +466,7 @@ async def get_executive_dashboard(
     """
     range_ = _resolve_period(period)
     data = await _build_executive_dashboard(factory_id, period, range_)
-    return wrap_response(strip_price_for_role(data, auth.role))
+    return wrap_response(await strip_for_actor(data, auth))
 
 
 @router.get("/api/mobile/{factory_id}/smart-bi/dashboard/executive/custom")
@@ -487,7 +487,7 @@ async def get_executive_dashboard_custom_range(
     # mirror Java by emitting the literal "CUSTOM" placeholder used by
     # _build_empty_dashboard pre-existing Phase 2A primitives.
     data = await _build_executive_dashboard(factory_id, "CUSTOM", range_)
-    return wrap_response(strip_price_for_role(data, auth.role))
+    return wrap_response(await strip_for_actor(data, auth))
 
 
 @router.get("/api/mobile/{factory_id}/smart-bi/dashboard")
@@ -528,7 +528,7 @@ async def get_unified_dashboard(
         except Exception:
             purchase_allowed = False
     other = {key: value for key, value in data.items() if key != "procurement"}
-    other = strip_price_for_role(other, auth.role)
+    other = await strip_for_actor(other, auth)
     if not sales_allowed:
         other = restrict(other)
     if procurement is not None:

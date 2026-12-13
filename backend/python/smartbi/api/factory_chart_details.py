@@ -42,7 +42,7 @@ async def factory_details(payload: FactoryDetailsRequest, request: Request):
     factory, user = identity(request, payload.factory_id)
     role = getattr(request.state, 'role', None)
     owner = (factory, user, role)
-    can_price = _can_view_cost(role)
+    can_price = await _can_view_cost(request)
     try:
         requirement = await detail_store.finance_requirement_shared(payload.context_id, owner)
         if requirement:

@@ -34,7 +34,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
 from smartbi_compat.finance_locale import bind_request_language, say as _finance_say
@@ -3483,27 +3483,27 @@ async def get_finance_analysis(
 
     if not analysisType or analysisType == "overview":
         result = await _get_comprehensive_finance_analysis(auth.factory_id, range_)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
 
     if analysisType == "payable":
         result = await _get_payable_analysis(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
 
     if analysisType == "profit":
         result = await _get_profit_analysis(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
 
     if analysisType == "cost":
         result = await _get_cost_analysis(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
 
     if analysisType == "budget":
         result = await _get_budget_analysis(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
 
     if analysisType == "receivable":
         result = await _get_receivable_analysis(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
 
     return wrap_response(
         data=None,
@@ -3522,7 +3522,7 @@ async def get_budget_achievement(
 ) -> dict:
     """Java reference: SmartBIAnalysisController.getBudgetAchievementChart line 276-292."""
     result = await _get_budget_achievement_chart(auth.factory_id, year, metric)
-    return wrap_response(strip_price_for_role(result, auth.role))
+    return wrap_response(await strip_for_actor(result, auth))
 
 
 @router.get("/api/mobile/{factory_id}/smart-bi/analysis/finance/yoy-mom")
@@ -3557,7 +3557,7 @@ async def get_yoy_mom(
         result = await _get_yoy_mom_chart(
             auth.factory_id, periodType, startPeriod, endPeriod, metric
         )
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
     except (ValueError, HTTPException) as e:
         # HTTPException (e.g. 400 from missing endPeriod) — re-raise so FastAPI
         # uses its built-in handling. ValueError → mirror Java parse error.
@@ -3590,4 +3590,4 @@ async def get_category_comparison(
 ) -> dict:
     """Java reference: SmartBIAnalysisController.getCategoryStructureComparisonChart line 314-330."""
     result = await _get_category_comparison_chart(auth.factory_id, year, compareYear)
-    return wrap_response(strip_price_for_role(result, auth.role))
+    return wrap_response(await strip_for_actor(result, auth))

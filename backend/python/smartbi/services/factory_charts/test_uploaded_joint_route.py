@@ -1,5 +1,6 @@
 """Exercise the public route, real joint qualifier, engine and snapshot scope."""
 import pandas as pd
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
@@ -16,13 +17,14 @@ def app():
         request.state.factory_id = 'F006'
         request.state.user_id = 1309
         request.state.role = 'factory_super_admin'
+        request.state.auth_method = 'jwt'
         return await call_next(request)
     server.include_router(api.router)
     return server
 
 
 @pytest.fixture
-def uploaded(monkeypatch):
+def uploaded(monkeypatch, default_price_grants):
     p, q, c = _datasets()
     p.frame['产品'] = '产品A'
     frames = {1: p.frame.copy(), 2: q.frame.copy(), 3: c.frame.copy()}
@@ -91,7 +93,8 @@ async def test_related_upload_limit_and_cost_denial_happen_before_join(uploaded,
         response = await client.post('/factory-recommendations', json=request_body())
         assert response.status_code == 422
         calls.clear()
-        monkeypatch.setattr('smartbi.api.factory_production_gold._can_view_cost', lambda role: False)
+        from unittest.mock import AsyncMock
+        monkeypatch.setattr('smartbi.api.factory_production_gold._can_view_cost', AsyncMock(return_value=False))
         response = await client.post('/factory-recommendations', json=request_body())
         assert response.status_code == 403 and calls == []
 

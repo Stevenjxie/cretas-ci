@@ -12,6 +12,7 @@ from datetime import date
 os.environ.setdefault("JWT_SECRET", "factory-cost-summary-quality-test-secret-0123456789")
 
 import jwt as jwt_lib  # noqa: E402
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest  # noqa: E402
 
 FACTORY = "F006"
@@ -22,7 +23,7 @@ def _req():
                            os.environ["JWT_SECRET"], algorithm="HS256")
     from types import SimpleNamespace
     return SimpleNamespace(headers={"authorization": f"Bearer {token}"},
-                           state=SimpleNamespace(factory_id=FACTORY, role="factory_super_admin"))
+                           state=SimpleNamespace(factory_id=FACTORY, role="factory_super_admin", auth_method="jwt", user_id=42))
 
 
 def _fact(day, pid, unit, actual, cost, yield_rate, good="same"):
@@ -40,7 +41,7 @@ class _Row(dict):
 
 
 @pytest.fixture
-def patched(monkeypatch):
+def patched(monkeypatch, default_price_grants):
     from smartbi.api import factory_production_gold as g
     from smartbi.services.factory_charts import cost_scope
 

@@ -126,6 +126,11 @@ def insight_tier_scope(request, can_view_prices: bool, surface: str = "insight")
 TIERED_SURFACES = ("insight", "cross-sheet")
 
 
+async def can_view_prices(request) -> bool:
+    """General amount permission. Never persist a grant between requests."""
+    return await can_view_insight_prices_for_spec(request, "PRICE")
+
+
 async def can_view_insight_prices(request) -> bool:
     return await can_view_insight_prices_for_spec(request, "SALES_OR_FINANCE")
 
@@ -139,22 +144,28 @@ async def insight_price_grant_for_spec(request, spec: str):
     """True = allowed, False = Java answered no (or the caller has no identity), None = unknown.
 
     None covers a missing Java address/secret, timeouts, 5xx, a malformed body and
-    a PURCHASE answer that does not confirm the spec. A caller that records the
+    an explicit spec answer that does not confirm the spec. A caller that records the
     result (B335 answer history) must not store None as "denied".
     """
-    if spec not in {"SALES_OR_FINANCE", "PURCHASE"}:
-        return False
     state = request.state
     if getattr(state, "auth_method", None) not in {"internal", "jwt"}:
         return False
     factory = getattr(state, "factory_id", None)
     role = getattr(state, "role", None)
     user_id = parse_trusted_user_id(getattr(state, "user_id", None))
+    return await actor_price_grant(factory, user_id, role, spec)
+
+
+async def actor_price_grant(factory, user_id, role, spec):
+    """For authenticated request state and the separately verified SmartBI JWT aliases."""
+    if spec not in {"SALES_OR_FINANCE", "PURCHASE", "PRICE"}:
+        return False
     base = java_base_url()
     secret = os.getenv("INTERNAL_API_SECRET")
     if not (factory and role and user_id):
         return False
     if not (base and secret):
+        logger.warning("Insight price check unavailable: missing Java configuration (%s)", spec)
         return None
 
     targets = [base]
@@ -174,13 +185,15 @@ async def insight_price_grant_for_spec(request, spec: str):
                         continue
                     raise
                 response.raise_for_status()
-                if spec == "PURCHASE" and response.headers.get("X-Insight-Price-Spec") != "PURCHASE":
+                if spec != "SALES_OR_FINANCE" and response.headers.get("X-Insight-Price-Spec") != spec:
+                    logger.warning("Insight price check unavailable: unconfirmed spec (%s)", spec)
                     return None
                 body = response.json()
                 allowed = body["data"]["allowed"]
                 if body["success"] is not True or not isinstance(allowed, bool):
+                    logger.warning("Insight price check unavailable: invalid decision (%s)", spec)
                     return None
                 return allowed
-    except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, KeyError, ValueError, TypeError) as exc:
         logger.warning("Insight price check unavailable (%s); using restricted data", type(exc).__name__)
     return None

@@ -66,6 +66,7 @@ from decimal import Decimal
 
 import jwt
 import pytest
+from tests.price_defaults import default_price_grants  # noqa: F401
 
 # ── Test JWT secret (must be set before importing incentive_plan) ──
 os.environ.setdefault("JWT_SECRET", "phase-2b3-incentive-pilot-test-secret")
@@ -140,7 +141,7 @@ def _auth_header(token: str | None = None, **token_kwargs) -> dict:
 
 
 @pytest.fixture
-def client():
+def client(default_price_grants):
     """FastAPI TestClient with the incentive-plan router mounted.
 
     DB-pool patching is done per-test via ``monkeypatch.setattr`` on the

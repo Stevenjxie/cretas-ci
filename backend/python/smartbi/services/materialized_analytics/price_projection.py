@@ -15,7 +15,7 @@ from smartbi.services.dashboard_price_projection import HIDDEN_MARKER
 from smartbi.services.insight_price_visibility import (
     OPERATING_MEASURE, contains_amount, contains_amount_label, is_price_label,
 )
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, _is_money_key
+from smartbi_compat._rbac_strip import _is_money_key
 
 from .templates.registry import get_registry, load_all_templates
 
@@ -66,10 +66,10 @@ class TemplateView(NamedTuple):
     amounts_hidden: bool = False
 
 
-def template_prices_visible(request, configured: bool) -> bool:
-    # Gold applies both checks. A sales/finance read alone cannot release generic
-    # ECharts points, totals or narratives that the role's key-based strip misses.
-    return configured and getattr(request.state, "role", None) in PRICE_VIEW_ROLES
+async def template_prices_visible(request, configured: bool) -> bool:
+    # Module read and general amount visibility are independent permissions.
+    from smartbi.services.insight_price_visibility import can_view_prices
+    return configured and await can_view_prices(request)
 
 
 def _names_money(text: str) -> bool:

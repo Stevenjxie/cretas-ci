@@ -44,12 +44,12 @@ from smartbi.gold import (
     zone_efficiency,
 )
 from smartbi.gold.gold_read_cache import GoldReadCache, compute_cache_key
-from smartbi.services.insight_price_visibility import can_view_insight_prices
+from smartbi.services.insight_price_visibility import can_view_insight_prices, can_view_prices
 from smartbi.services.materialized_analytics.price_projection import restrict_stored_item, template_prices_visible
 from smartbi.services.materialized_analytics.action_rec_formatter import aggregation_for_measure
 from smartbi.services.materialized_analytics.compute.polars_backend import _META_LABELS
 from smartbi.tenant_ctx import INTERNAL_SENTINEL, get_factory_id, set_factory_id
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
+from smartbi_compat._rbac_strip import strip_prices
 from smartbi.services.dashboard_price_projection import platform_reader, price_projected_route, service_principal
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,11 @@ def _platform_customer_dashboard_read(request: Request) -> bool:
     return service_principal(request) and request.headers.get("x-smartbi-platform-dashboard") == "true"
 
 
+async def _gold_prices(request: Request) -> bool:
+    # The platform dashboard is admitted by verified middleware identity only.
+    return platform_reader(request) or await can_view_prices(request)
+
+
 def _strip_extras(node: Any) -> None:
     """Depth-first null of gold-specific money keys not caught by the shared regex."""
     if isinstance(node, dict):
@@ -124,16 +129,10 @@ def _strip_extras(node: Any) -> None:
             _strip_extras(item)
 
 
-def _apply_rbac_strip(result: Any, role: Optional[str]) -> Any:
-    """Mirror PR #435 pattern for the Gold layer.
-
-    Whitelisted roles (PRICE_VIEW_ROLES) get the raw payload; everyone else
-    gets monetary fields nulled in place. Returns the same ``result`` reference
-    for caller convenience.
-    """
-    if role and role in PRICE_VIEW_ROLES:
+def _apply_rbac_strip(result: Any, allowed: bool) -> Any:
+    if allowed is True:
         return result
-    strip_price_for_role(result, role)
+    strip_prices(result)
     _strip_extras(result)
     return result
 
@@ -265,12 +264,12 @@ async def get_finance_summary(
     start, end = _parse_range(start_date, end_date)
     pool = await get_pg_pool()
     role = _get_role(request)
-    # Role is in the cache key, so a cached payload is already RBAC-correct
-    # for this caller — we cache the POST-strip result and never re-strip.
     cacheable = fid != INTERNAL_SENTINEL
     cache = _get_cache(pool)
     dashboard_read = _platform_customer_dashboard_read(request)
-    cache_options = {"top_n_stores": top_n_stores}
+    # Reauthorize even on hits. Separate projected payloads from legacy role-only keys.
+    allowed = dashboard_read or await _gold_prices(request)
+    cache_options = {"top_n_stores": top_n_stores, "price_visible": allowed}
     if dashboard_read:
         cache_options["platform_customer_dashboard"] = True
     if platform_reader(request):
@@ -296,7 +295,7 @@ async def get_finance_summary(
         result = await finance_summary(
             pool, fid, (start, end), top_n_stores=top_n_stores,
         )
-        stripped = result if dashboard_read else _apply_rbac_strip(result, role)
+        stripped = _apply_rbac_strip(result, allowed)
         # An empty Gold range is not cached: nothing writes gold_read_cache.invalidate() when Gold
         # is (re)filled, so a cached empty summary hid newly loaded data for up to the 6h TTL
         # (LSMDEMO-SALES-TREND-1203: one-year range stayed empty after the backfill). Recomputing
@@ -327,7 +326,7 @@ async def get_daily_trend(
     pool = await get_pg_pool()
     try:
         result = await daily_trend(pool, fid, (start, end))
-        return result if _platform_customer_dashboard_read(request) else _apply_rbac_strip(result, _get_role(request))
+        return result if _platform_customer_dashboard_read(request) else _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("daily-trend failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -351,7 +350,7 @@ async def get_trend_bundle(
     pool = await get_pg_pool()
     try:
         result = await trend_bundle(pool, fid, (start, end))
-        return _apply_rbac_strip(result, _get_role(request))
+        return _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("trend-bundle failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -375,7 +374,7 @@ async def get_top_products(
     pool = await get_pg_pool()
     try:
         result = await top_products(pool, fid, (start, end), top_n=top_n, order=order)
-        return result if _platform_customer_dashboard_read(request) else _apply_rbac_strip(result, _get_role(request))
+        return result if _platform_customer_dashboard_read(request) else _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("top-products failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -396,7 +395,7 @@ async def get_channel_breakdown(
     pool = await get_pg_pool()
     try:
         result = await channel_breakdown(pool, fid, (start, end), top_n=top_n)
-        return _apply_rbac_strip(result, _get_role(request))
+        return _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("channel-breakdown failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -417,7 +416,7 @@ async def get_discount_breakdown(
     pool = await get_pg_pool()
     try:
         result = await discount_breakdown(pool, fid, (start, end), top_n=top_n)
-        return _apply_rbac_strip(result, _get_role(request))
+        return _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("discount-breakdown failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -440,7 +439,7 @@ async def get_order_type_mix(
     pool = await get_pg_pool()
     try:
         result = await order_type_mix(pool, fid, (start, end))
-        return _apply_rbac_strip(result, _get_role(request))
+        return _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("order-type-mix failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -465,7 +464,7 @@ async def get_peak_hours(
     pool = await get_pg_pool()
     try:
         result = await peak_hours(pool, fid, (start, end))
-        return _apply_rbac_strip(result, _get_role(request))
+        return _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("peak-hours failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -489,7 +488,7 @@ async def get_staff_ranking(
     pool = await get_pg_pool()
     try:
         result = await staff_ranking(pool, fid, (start, end), top_n=top_n)
-        return _apply_rbac_strip(result, _get_role(request))
+        return _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("staff-ranking failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -517,7 +516,7 @@ async def get_void_rate(
         rate_result = await void_rate(pool, fid, (start, end))
         audit_result = await void_audit(pool, fid, (start, end), top_n=top_n)
         combined = {**rate_result, **audit_result}
-        return _apply_rbac_strip(combined, _get_role(request))
+        return _apply_rbac_strip(combined, await _gold_prices(request))
     except Exception as e:
         logger.exception("void-rate failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")
@@ -612,8 +611,8 @@ async def _query_analysis_results_batch(
 async def _project_template_items(result: dict, request: Request) -> dict:
     """Apply the caller's current price access to the stored rows just read."""
     # Apply the generic strip first: its "amount" pattern also matches amountsHidden.
-    _apply_rbac_strip(result, _get_role(request))
-    if not template_prices_visible(request, await can_view_insight_prices(request)):
+    if not await template_prices_visible(request, await can_view_insight_prices(request)):
+        _apply_rbac_strip(result, False)
         result["items"] = [restrict_stored_item(item, request) for item in result["items"]]
     return result
 
@@ -793,7 +792,7 @@ async def get_kpi_summary(
     pool = await get_pg_pool()
     try:
         result = await kpi_summary(pool, fid, (start, end))
-        return _apply_rbac_strip(result, _get_role(request))
+        return _apply_rbac_strip(result, await _gold_prices(request))
     except Exception as e:
         logger.exception("kpi-summary failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Gold query failed: {e}")

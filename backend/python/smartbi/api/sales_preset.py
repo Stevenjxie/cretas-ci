@@ -10,7 +10,7 @@ Routes (all under /api/smartbi/{factory_id}/sales-preset/):
   GET /aging                                   应收账龄 (Sprint 5 stub)
   GET /collection-rate                         客户回款率 (Sprint 5 stub)
   GET /return-rate                             退货率 (Sprint 5 stub)
-  GET /gross-margin?startDate&endDate&order&limit         销售毛利率 by 产品 (active, PRICE_VIEW_ROLES only)
+  GET /gross-margin?startDate&endDate&order&limit         销售毛利率 by 产品 (active, general amount permission)
   GET /purchase-frequency                      客户购买频次 (Sprint 5 stub)
   GET /growth-rate?endMonth&months             月度增长率 MoM/YoY (active)
   GET /regional-comparison?startDate&endDate&level        区域销售对比 + 去年同期 (active)
@@ -531,7 +531,7 @@ async def return_rate(factory_id: str, request: Request):
 
 
 _GROSS_MARGIN_FORBIDDEN = (
-    "销售毛利率报表含成本数据, 需要价格查看权限 (工厂超管 / 财务经理 / 销售经理 / 采购经理等), "
+    "销售毛利率报表含成本数据, 需要价格查看权限, "
     "请联系管理员开通"
 )
 
@@ -649,12 +649,11 @@ async def gross_margin(
 ):
     """销售毛利率 by 产品: 折后未税收入 − 未税成本 (sales_order_items.cost_unit_price)。
 
-    含成本数据, 只对 PRICE_VIEW_ROLES 开放 (与 Java @PriceSensitive 同一份白名单)。
+    含成本数据, 需要通用金额权限。
     """
     caller = _enforce_factory_match(factory_id, request)
-    from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES
-    role = str(getattr(request.state, "role", "") or "").strip().lower()
-    if role not in PRICE_VIEW_ROLES:
+    from smartbi.services.insight_price_visibility import can_view_prices
+    if not await can_view_prices(request):
         raise HTTPException(403, detail=_GROSS_MARGIN_FORBIDDEN)
     if order not in ("desc", "asc"):
         raise HTTPException(400, detail="order must be desc or asc")

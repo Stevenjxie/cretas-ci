@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from smartbi.services.insight_price_visibility import can_view_insight_prices_for_spec
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_prices
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["SupplierPrice"])
@@ -43,7 +43,7 @@ def _require_internal_write(request: Request) -> None:
 async def _apply_rbac_strip(data: Any, request: Request) -> None:
     """Project monetary fields using the authenticated caller's configured purchase grant."""
     if data and not await can_view_insight_prices_for_spec(request, "PURCHASE"):
-        strip_price_for_role(data, None)
+        strip_prices(data)
 
 
 @router.post("/gold/supplier-price/batch-upsert")

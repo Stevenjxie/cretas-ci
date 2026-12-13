@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import date
 from types import SimpleNamespace
 
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 
 from smartbi.api import sales_preset
@@ -58,7 +59,7 @@ def db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _full_cost_authority(monkeypatch):
+def _full_cost_authority(monkeypatch, default_price_grants):
     """口径测试按「有权看全部产品成本」的账号跑 (工艺保密 FULL)。"""
     from smartbi.services.factory_charts import cost_authorization
 
@@ -75,7 +76,7 @@ def add_line(db, product, discount, cost, qty=2, price=100):
 
 
 def margin_rows():
-    request = SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="finance_manager"))
+    request = SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="finance_manager", user_id=42, auth_method="jwt"))
     data = asyncio.run(sales_preset.gross_margin("F006", request, "2026-09-01", "2026-09-30"))["data"]
     return {r["productTypeId"]: r for r in data["rank"]}
 

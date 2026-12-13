@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from smartbi.services.factory_charts import cost_scope as process_secret
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.api import analysis_production as factory_gold
 from smartbi_compat.api.analysis_finance import _decimal_to_number
 from smartbi_compat.auth import AuthContext
@@ -484,7 +484,7 @@ async def get_quality_analysis(
         factory_id, startDate, endDate, analysisType,
         cost_resolver=process_secret.CostScopeResolver(request, auth.factory_id),
     )
-    return wrap_response(strip_price_for_role(raw, auth.role))
+    return wrap_response(await strip_for_actor(raw, auth))
 
 
 

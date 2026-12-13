@@ -31,7 +31,7 @@ from fastapi import APIRouter, Depends
 
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
@@ -555,4 +555,4 @@ async def get_incentive_plan(
             message=f"Unsupported target type: {target_type}",
             success=False,
         )
-    return wrap_response(strip_price_for_role(plan, auth.role), message="操作成功")
+    return wrap_response(await strip_for_actor(plan, auth), message="操作成功")

@@ -837,7 +837,7 @@ async def answer(
             return respond(scope, period, message, "unavailable", subject_pending=require_subject)
         if metric in {"cost", "orders"}:
             from smartbi.api.factory_production_gold import _can_view_cost, process_secret
-            if not _can_view_cost(getattr(http_request.state, "role", None)):
+            if not await _can_view_cost(http_request):
                 return respond(scope, period, cost_denied_message(tr), "unavailable")
             access = await process_secret.resolve_cost_scope(http_request, factory_id, [])
             if not access.is_full:

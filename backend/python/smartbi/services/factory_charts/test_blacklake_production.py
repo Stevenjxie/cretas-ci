@@ -872,7 +872,7 @@ async def test_configured_period_guard_respects_cost_access(configured_totals, m
     app, _ = configured_totals
     cost_read = AsyncMock()
     access = AsyncMock(return_value=CostScope(FULL))
-    monkeypatch.setattr(factory_production_gold, "_can_view_cost", lambda _: can_view_cost)
+    monkeypatch.setattr(factory_production_gold, "_can_view_cost", AsyncMock(return_value=can_view_cost))
     monkeypatch.setattr(factory_production_gold.process_secret, "resolve_cost_scope", access)
     monkeypatch.setattr(external_production, "load_external_cost", cost_read)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

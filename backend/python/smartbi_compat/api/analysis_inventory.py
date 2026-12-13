@@ -35,7 +35,7 @@ from smartbi_compat.api.analysis_finance import (
 )
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.schema_compat import wrap_response
 from smartbi_compat.auth import AuthContext
 # Java HashMap iter-order helper for value-tied entries on Collectors.groupingBy
@@ -2049,18 +2049,18 @@ async def get_inventory_analysis(
     if analysisType == "turnover":
         result = await _get_turnover_mode(
             auth.factory_id, startDate, endDate, cost_resolver=cost_resolver)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
     if analysisType == "expiry":
         result = await _get_expiry_mode(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
     if analysisType == "aging":
         result = await _get_aging_mode(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
     if not analysisType or analysisType == "overview":
         # PR-B: default mode (getInventoryHealth + DashboardResponse wrapped)
         result = await _get_default_mode(
             auth.factory_id, startDate, endDate, cost_resolver=cost_resolver)
-        return wrap_response(strip_price_for_role(result, auth.role))
+        return wrap_response(await strip_for_actor(result, auth))
     # Unknown analysisType → 501
     return wrap_response(
         data=None,

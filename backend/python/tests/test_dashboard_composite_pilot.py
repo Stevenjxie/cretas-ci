@@ -24,6 +24,7 @@ from datetime import date
 from typing import Any
 
 import pytest
+from tests.price_defaults import default_price_grants  # noqa: F401
 
 from smartbi_compat.api import dashboard_composite as dc
 from smartbi_compat.date_range import DateRange
@@ -730,7 +731,7 @@ def _auth_header(token: str | None = None, **token_kwargs) -> dict:
 
 
 @pytest.fixture
-def endpoint_client(monkeypatch):
+def endpoint_client(monkeypatch, default_price_grants):
     """FastAPI TestClient with the 4 Phase 2A primitives stubbed.
 
     Sales primitive returns a single deterministic KPI so happy-path

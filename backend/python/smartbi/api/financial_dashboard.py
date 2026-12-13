@@ -242,7 +242,7 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
     if role not in ANALYTICS_READ_ROLES:
         raise HTTPException(403, '当前身份没有经营分析查看权限')
     request.check_months()
-    can_price = _can_view_cost(role)
+    can_price = await _can_view_cost(http_request)
     stock_ask = getattr(http_request.state, 'native_stock_question', None) if request.source == 'business' else None
     errors, extra_gaps = [], []
     window_records, window_excluded = None, []
@@ -1346,7 +1346,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     if 'cost' in objects:
         from smartbi.api.factory_production_gold import _can_view_cost
 
-        if not _can_view_cost(getattr(http_request.state, 'role', None)):
+        if not await _can_view_cost(http_request):
             objects.discard('cost')
     if stock_analysis or historical_stock:
         objects.difference_update({'inventory', 'production'})
@@ -1541,7 +1541,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         # from the rest, so a role without cost access gets the permission wording instead of "planning unavailable".
         from smartbi.api.factory_production_gold import _can_view_cost
         if (configured_blacklake_ask._metric(request.question) in {'cost', 'orders'}
-                and not _can_view_cost(getattr(http_request.state, 'role', None))):
+                and not await _can_view_cost(http_request)):
             tr = partial(blacklake_ask.localized_text, locale)
             denied = configured_blacklake_ask.cost_denied_message(tr)
             conversation.touch_context(context, request.question, [], scope=scope)
@@ -1939,8 +1939,7 @@ async def _load_data(request: FinancialDashboardRequest, factory_id: Optional[st
                 if auth_request is None:
                     raise DataSourceError(403, '无法验证上传制造成本授权')
                 from smartbi.api.factory_production_gold import _can_view_cost
-                role = getattr(getattr(auth_request, 'state', None), 'role', None)
-                if not _can_view_cost(role):
+                if not await _can_view_cost(auth_request):
                     low_cost_role = True
                     hidden_cost_keys = list(cost_keys)
                     rows = await conn.fetch(

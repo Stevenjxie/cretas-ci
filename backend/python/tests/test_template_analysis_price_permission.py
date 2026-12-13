@@ -85,7 +85,7 @@ def _rows(measure, narrated=True):
 
 @pytest.fixture
 async def entry(monkeypatch):
-    policy = SimpleNamespace(allowed=False, available=True, calls=[], rows=_rows("销售金额"))
+    policy = SimpleNamespace(price=None, echo=True, price_up=True, allowed=False, available=True, calls=[], rows=_rows("销售金额"))
     monkeypatch.setenv("JAVA_API_BASE_URL", "http://127.0.0.1:10010")
     monkeypatch.setenv("INTERNAL_API_SECRET", "synthetic-insight-test-internal-key")
 
@@ -94,6 +94,11 @@ async def entry(monkeypatch):
         params = dict(request.url.params)
         policy.calls.append(params)
         assert (params["factoryId"], params["userId"]) == (FACTORY, "42")
+        if params.get("spec") == "PRICE":
+            granted = policy.price if policy.price is not None else params["role"] in {"finance_manager", "factory_super_admin"}
+            return httpx.Response(200 if policy.price_up else 503,
+                                  headers={"X-Insight-Price-Spec": "PRICE" if policy.echo else "SALES_OR_FINANCE"},
+                                  json={"success": True, "data": {"allowed": granted}})
         return httpx.Response(200 if policy.available else 503,
                               json={"success": True, "data": {"allowed": policy.allowed}})
 
@@ -322,7 +327,34 @@ async def test_grant_revoke_and_outage_apply_immediately(entry, path):
     assert await _get(client, path) == hidden
     policy.available = True
     assert await _get(client, path, role="finance_manager") == visible
-    assert len(policy.calls) == 5 and policy.rows == before
+    assert len([c for c in policy.calls if "spec" not in c]) == 5 and policy.rows == before
+
+
+@pytest.mark.parametrize("path", [PATHS["batch"], PATHS["cached"]])
+@pytest.mark.parametrize("role,grant,visible", [
+    ("warehouse_manager", True, True), ("viewer", True, True),
+    ("finance_manager", False, False), ("factory_super_admin", None, True),
+])
+async def test_price_spec(entry, path, role, grant, visible, caplog):
+    client, policy = entry
+    policy.allowed, policy.price = True, grant
+    before = copy.deepcopy(policy.rows)
+    text = await _get(client, path, role)
+    assert (AI_TEXT["monthly_trend"] in text) is visible
+    assert any(v in text for v in _amounts(before)) is visible
+    assert {"factoryId": FACTORY, "userId": "42", "role": role, "spec": "PRICE"} in policy.calls
+    policy.price = False
+    denied = await _get(client, path, role)
+    assert not any(v in denied for v in _amounts(before))
+    policy.price, policy.echo = True, False
+    assert await _get(client, path, role) == denied
+    caplog.clear()
+    policy.echo, policy.price_up = True, False
+    assert await _get(client, path, role) == denied
+    assert "unavailable" in caplog.text
+    policy.price_up, policy.allowed = True, False
+    assert await _get(client, path, role) == denied
+    assert policy.rows == before
 
 
 async def test_internal_call_without_a_user_is_restricted(entry):

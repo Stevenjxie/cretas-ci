@@ -44,7 +44,7 @@ from sqlalchemy import text
 from smartbi_compat._java_compat import _format_decimal_half_up
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.alert_thresholds import ALERT_SEVERITY, load_thresholds
 from smartbi_compat.api.analysis_finance import _decimal_to_number
 from smartbi_compat.auth import AuthContext
@@ -139,7 +139,7 @@ async def list_query_templates(
     path-equals-token-factoryId, so the two are equivalent in practice.
     """
     rows = _query_templates(auth.factory_id)
-    return wrap_response(strip_price_for_role(rows, auth.role))
+    return wrap_response(await strip_for_actor(rows, auth))
 
 
 def _datasource_row_to_dict(row: Any) -> dict:
@@ -943,7 +943,7 @@ async def list_datasources(
     path-equals-token-factoryId, so the two are equivalent in practice.
     """
     rows = _query_datasources(auth.factory_id)
-    return wrap_response(strip_price_for_role(rows, auth.role))
+    return wrap_response(await strip_for_actor(rows, auth))
 
 
 @router.get("/api/mobile/{factory_id}/smart-bi/alerts")
@@ -969,7 +969,7 @@ async def get_alerts(
         alerts = _generate_department_alerts(auth.factory_id, range_)
     else:
         alerts = _generate_all_alerts(auth.factory_id, range_)
-    return wrap_response(strip_price_for_role(alerts, auth.role))
+    return wrap_response(await strip_for_actor(alerts, auth))
 
 
 @router.get("/api/mobile/{factory_id}/smart-bi/recommendations")
@@ -991,4 +991,4 @@ async def get_recommendations(
     """
     range_ = DateRange.by_period("month")
     recs = _generate_recommendations(auth.factory_id, range_, analysisType)
-    return wrap_response(strip_price_for_role(recs, auth.role))
+    return wrap_response(await strip_for_actor(recs, auth))

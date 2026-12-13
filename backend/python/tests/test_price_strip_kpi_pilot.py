@@ -1,6 +1,6 @@
 """Phase 2A RBAC price-strip helper + endpoint wire-up tests.
 
-Targets ``smartbi_compat._rbac_strip.strip_price_for_role`` and verifies the
+Targets ``smartbi_compat._rbac_strip.strip_for_actor`` and verifies the
 helper is correctly invoked by every SmartBI analysis / dashboard endpoint
 that returns monetary KPI cards or amount fields.
 
@@ -16,24 +16,32 @@ Spec
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 import jwt
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 
 # JWT secret must be set before auth import.
 os.environ.setdefault("JWT_SECRET", "price-strip-kpi-pilot-test-secret")
 
 from smartbi_compat._rbac_strip import (  # noqa: E402
-    PRICE_VIEW_ROLES,
     _is_money_key,
     _is_money_kpi_card,
-    strip_price_for_role,
+    strip_for_actor,
 )
-from smartbi_compat.auth import JWT_ALGORITHM  # noqa: E402
+from tests.price_defaults import PRICE_VIEW_ROLES
+
+
+from smartbi_compat.auth import AuthContext, JWT_ALGORITHM  # noqa: E402
+
+
+def strip_price_for_role(body, role):
+    return asyncio.run(strip_for_actor(body, AuthContext(42, "fixture", "F001", role)))
 
 # Phase 2B-final endpoint markers (see tests/conftest.py KNOWN_ENDPOINTS).
 # This file covers RBAC price-strip integration across every endpoint that
@@ -69,7 +77,7 @@ JWT_SECRET = "price-strip-kpi-pilot-test-secret"
 
 
 @pytest.fixture(autouse=True)
-def _jwt_env(monkeypatch):
+def _jwt_env(monkeypatch, default_price_grants):
     """Force ``JWT_SECRET`` to our value for the duration of each test —
     survives import-order collisions with sister ``test_analysis_*_pilot``
     files that set their own secret at module load."""

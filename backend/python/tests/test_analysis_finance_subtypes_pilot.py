@@ -41,6 +41,7 @@ from decimal import Decimal
 
 import jwt
 import pytest
+from tests.price_defaults import default_price_grants  # noqa: F401
 
 # Must be set before importing analysis_finance so verify_jwt_and_factory
 # (called at request time via _get_secret()) can find the secret.
@@ -107,7 +108,7 @@ def _auth_header(token: str | None = None, **token_kwargs) -> dict:
 
 
 @pytest.fixture
-def client():
+def client(default_price_grants):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 

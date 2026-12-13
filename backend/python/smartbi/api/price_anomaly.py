@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
-from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES, strip_price_for_role
+from smartbi_compat._rbac_strip import PURCHASE_PRICE_ROLES, strip_prices
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["PriceAnomaly"])
@@ -81,7 +81,7 @@ def _apply_rbac_strip(data: Any, role: Optional[str]) -> Any:
         return data
     if data is None:
         return data
-    strip_price_for_role(data, None)
+    strip_prices(data)
     _strip_extras(data)
     return data
 

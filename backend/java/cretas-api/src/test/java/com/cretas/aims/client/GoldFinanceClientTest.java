@@ -100,6 +100,10 @@ class GoldFinanceClientTest {
 
     @Test
     void fetchFinanceSummary_sendsRequiredQueryParamsAndHeaders() throws Exception {
+        var caller = new MockHttpServletRequest();
+        caller.setAttribute("userId", 42L);
+        caller.setAttribute("role", "warehouse_manager");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(caller));
         server.enqueue(new MockResponse().setResponseCode(200).setBody("{}"));
 
         client.fetchFinanceSummary(
@@ -109,6 +113,8 @@ class GoldFinanceClientTest {
                 10);
 
         RecordedRequest req = server.takeRequest();
+        assertEquals("42", req.getHeader("X-User-Id"));
+        assertEquals("warehouse_manager", req.getHeader("X-User-Role"));
         assertEquals("GET", req.getMethod());
         String path = req.getPath();
         assertTrue(path.startsWith("/api/smartbi/gold/finance-summary"), path);

@@ -119,7 +119,7 @@ async def route(monkeypatch):
     monkeypatch.setattr(external_production, 'load_external_cost', read_cost)
     monkeypatch.setattr(external_production, 'load_external_production_overview', AsyncMock(return_value=overview))
     monkeypatch.setattr(blacklake_cost, 'load_external_cost', read_cost)
-    monkeypatch.setattr(factory_production_gold, '_can_view_cost', lambda _: True)
+    monkeypatch.setattr(factory_production_gold, '_can_view_cost', AsyncMock(return_value=True))
     monkeypatch.setattr(factory_production_gold.process_secret, 'resolve_cost_scope',
                         AsyncMock(return_value=cost_scope.CostScope(cost_scope.FULL)))
     monkeypatch.setattr(cost_scope, 'resolve_cost_scope', AsyncMock(return_value=cost_scope.CostScope(cost_scope.FULL)))

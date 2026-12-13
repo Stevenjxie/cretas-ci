@@ -237,13 +237,13 @@ def test_negative_necessity_is_not_misclassified_as_a_confirmed_cause():
 
 
 def test_excel_weighted_statistics_are_calculated_and_hidden_from_non_price_roles():
-    from smartbi.services.alert_datasets import for_role
+    from smartbi.services.alert_datasets import _restricted
     rows=[{'工单号':code,'产品编码':'PRIVATE-P','产品名称':'PRIVATE-FOOD','单位':'kg',
            '成品良品量':quantity,'材料成本':material,'人工成本':0}
           for code,quantity,material in [('ONE',1,10),('TWO',9,18)]]
     report=analyze_dataset(rows,factory_id='A',source_type='excel',source_id='synthetic',dataset_kind='production_cost')
     assert float(report['analysisMetrics']['rankings'][0]['weightedUnitCost'])==2.8
-    assert 'analysisMetrics' not in for_role(report,'viewer')
+    assert 'analysisMetrics' not in _restricted(report)
     pack=build(report)
     assert any(f['kind']=='weighted_unit_cost' for f in pack['facts'])
     assert 'PRIVATE-' not in json.dumps(analyst.payload_for(pack,provider.facts_for(report),'qwen3.8:27b'))

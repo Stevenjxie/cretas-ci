@@ -40,7 +40,7 @@ from sqlalchemy import text
 from smartbi_compat.api.analysis import _query_sales_data, wrap_response
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.schema_compat import _java_isoformat
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
@@ -1773,4 +1773,4 @@ async def get_sales_analysis(
     # Factory branch — unchanged Phase 2A behavior.
     range_ = DateRange.custom(startDate, endDate)
     result = await _get_comprehensive_sales_analysis(auth.factory_id, range_)
-    return wrap_response(strip_price_for_role(result, auth.role))
+    return wrap_response(await strip_for_actor(result, auth))

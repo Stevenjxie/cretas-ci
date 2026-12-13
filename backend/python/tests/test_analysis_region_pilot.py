@@ -57,6 +57,7 @@ from decimal import Decimal
 from typing import Optional
 
 import jwt
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 
 os.environ.setdefault("JWT_SECRET", "phase-2b-region-pilot-test-secret")
@@ -67,7 +68,7 @@ from smartbi_compat.auth import JWT_ALGORITHM  # noqa: E402
 from smartbi_compat.date_range import DateRange  # noqa: E402
 
 # Phase 2B endpoint coverage marker (see conftest.py KNOWN_ENDPOINTS).
-pytestmark = [pytest.mark.api_endpoint("analysis_region")]
+pytestmark = [pytest.mark.usefixtures("default_price_grants"), pytest.mark.api_endpoint("analysis_region")]
 
 
 JWT_SECRET = "phase-2b-region-pilot-test-secret"

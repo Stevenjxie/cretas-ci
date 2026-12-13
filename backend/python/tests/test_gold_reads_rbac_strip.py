@@ -2,8 +2,7 @@
 
 Mirrors the PR #435 / PR #443 / PR #458 pattern used across
 ``smartbi_compat.api.analysis_*`` for Java→Python ported endpoints: the
-shared ``strip_price_for_role`` helper nulls monetary fields for roles
-outside ``PRICE_VIEW_ROLES``. PR #455 chat 2 E2E surfaced a ¥20.6M
+shared strip helper nulls monetary fields without a Java grant. PR #455 chat 2 E2E surfaced a ¥20.6M
 aggregate leak from ``/api/smartbi/gold/finance-summary`` to
 ``warehouse_mgr1`` because the Gold reads router predates the strip-
 helper convention.
@@ -37,7 +36,7 @@ from smartbi.api.gold_reads import (
     _strip_extras,
     router,
 )
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES
+from tests.price_defaults import PRICE_VIEW_ROLES
 
 
 # ============================================================
@@ -306,7 +305,7 @@ def test_privileged_roles_pass_through_finance_summary(role: str):
         "avg_bill_value": 16693.68,
         "top_stores": [{"store_id": 1, "store_name": "总店", "revenue": 8_000_000.0}],
     }
-    _apply_rbac_strip(body, role)
+    _apply_rbac_strip(body, role in PRICE_VIEW_ROLES)
     assert body["total_revenue"] == 20_600_000.0
     assert body["avg_bill_value"] == 16693.68
     assert body["top_stores"][0]["revenue"] == 8_000_000.0
@@ -374,14 +373,14 @@ def test_returns_same_reference_for_caller_convenience():
 @pytest.mark.parametrize("role", ["restaurant_manager", "restaurant_owner", "restaurant_purchaser", "restaurant_chef"])
 def test_retired_restaurant_roles_are_stripped(role):
     body = {"revenue": 50_000.0, "bill_count": 80}
-    _apply_rbac_strip(body, role)
+    _apply_rbac_strip(body, role in PRICE_VIEW_ROLES)
     assert body["revenue"] is None
     assert body["bill_count"] == 80
 
 
 def test_factory_finance_manager_keeps_money_after_role_cleanup():
     body = {"revenue": 50_000.0, "bill_count": 80}
-    _apply_rbac_strip(body, "finance_manager")
+    _apply_rbac_strip(body, True)
     assert body["revenue"] == 50_000.0
     assert body["bill_count"] == 80
 
@@ -434,6 +433,6 @@ def test_member_rfm_shape_factory_finance_manager_keeps_spend():
             {"r_score": 5, "f_score": 5, "m_score": 5, "member_count": 100, "avg_cum_spend": 8000.0},
         ],
     }
-    _apply_rbac_strip(body, "finance_manager")
+    _apply_rbac_strip(body, True)
     assert body["rfm_tier_distribution"][0]["total_cum_spend"] == 1_250_000.0
     assert body["rfm_scatter"][0]["avg_cum_spend"] == 8000.0

@@ -4,6 +4,7 @@ from datetime import date
 from types import SimpleNamespace
 
 import httpx
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 
 from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
@@ -33,7 +34,7 @@ SHARED_PAGE = detail_store.page_shared
 
 
 @pytest.fixture
-def finance_http(monkeypatch):
+def finance_http(monkeypatch, default_price_grants):
     responses = {}
     java_calls = []
     database_calls = []
@@ -392,11 +393,13 @@ async def test_cashflow_gap_falls_back_for_locale_without_copy(finance_http):
 
 
 @pytest.mark.asyncio
-async def test_stored_finance_upload_uses_full_scope_without_statement_amounts(finance_http):
+async def test_stored_finance_upload_uses_full_scope_without_statement_amounts(finance_http, monkeypatch):
     responses, java_calls, _ = finance_http
     responses['Bearer owner'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
     request = SimpleNamespace(headers={'authorization': 'Bearer owner'},
                               state=SimpleNamespace(role='factory_super_admin', factory_id='F006'))
     report = {'source': {'type': 'finance', 'uploadId': 42}, 'items': [{'sourceRefs': [{'rowNumber': 1}]}]}
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(alert_datasets, 'can_view_prices', AsyncMock(return_value=True))
     assert await alert_datasets.for_request(report, request, stored=True) == report
     assert java_calls == ['Bearer owner']

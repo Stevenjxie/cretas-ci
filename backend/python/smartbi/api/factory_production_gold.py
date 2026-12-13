@@ -9,9 +9,9 @@ Endpoints (registered under /api/smartbi/factory prefix in main.py):
     GET /factory/product-cost-compare — per-product cost comparison
 
 RBAC:
-    Cost fields (all NUMERIC cost columns) visible only to PRICE_VIEW_ROLES.
+    Cost fields (all NUMERIC cost columns) require general amount access.
     Non-price roles get cost fields stripped to null (belt-and-suspenders via
-    strip_price_for_role + explicit cost-key sweep, same pattern as
+    strip_prices + explicit cost-key sweep, same pattern as
     restaurant_cost_card.py).
 
 RLS:
@@ -43,7 +43,8 @@ from smartbi.services.external_production import (
 from smartbi.services.dashboard_price_projection import service_principal
 from smartbi.services.factory_charts import cost_scope as process_secret
 from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
+from smartbi_compat._rbac_strip import strip_prices
+from smartbi.services.insight_price_visibility import can_view_prices as _can_view_cost
 from smartbi_compat.finance_locale import request_language, say
 
 logger = logging.getLogger(__name__)
@@ -67,10 +68,6 @@ def _get_role(request: Request) -> Optional[str]:
     return getattr(request.state, "role", None)
 
 
-def _can_view_cost(role: Optional[str]) -> bool:
-    return bool(role and role in PRICE_VIEW_ROLES)
-
-
 def _strip_cost_fields(node: Any) -> None:
     """Depth-first null of cost money keys the shared regex misses."""
     if isinstance(node, dict):
@@ -84,11 +81,11 @@ def _strip_cost_fields(node: Any) -> None:
             _strip_cost_fields(item)
 
 
-def _apply_rbac(data: Any, role: Optional[str]) -> Any:
+def _apply_rbac(data: Any, allowed: bool) -> Any:
     """Apply RBAC cost stripping if role is not price-view-capable."""
-    if _can_view_cost(role):
+    if allowed is True:
         return data
-    strip_price_for_role(data, role)
+    strip_prices(data)
     _strip_cost_fields(data)
     return data
 
@@ -399,7 +396,7 @@ async def external_cost_denial(request: Request, tenant: str, role: Optional[str
     kind is 'role', 'scope' (authorization does not cover every work order) or 'unavailable'
     (authorization could not be checked). The cost page and the ask flow share this decision.
     """
-    if not _can_view_cost(role):
+    if not await _can_view_cost(request):
         return "role", COST_ROLE_DENIED
     if data.work_orders or data.issues:
         # Blacklake's product codes are not Cretas product IDs. Until a
@@ -470,7 +467,6 @@ async def cost_structure(
     if not factory_id:
         return {"success": False, "data": None, "message": "missing factory context"}
 
-    role = _get_role(request)
     # B694: the Java customer dashboard reads this as a verified service principal (internal secret, no user
     # identity). Java has already decided process-secret access for the reader and projects the amounts per
     # reader (SmartBIDashboardController.projectCostStructure), so the service read gets the factory-wide
@@ -510,7 +506,8 @@ async def cost_structure(
             if len(by_unit) != 1:
                 item["totalActualQty"] = None
     cost_scope = None
-    if not service_read and _can_view_cost(role):
+    allowed = service_read or await _can_view_cost(request)
+    if not service_read and allowed:
         # Rebuild per-day costs BEFORE the summary so the summary is the sum of
         # the caller's visible (allowed-products-only) days.
         cost_scope = await _scope_rollup_costs(
@@ -554,7 +551,7 @@ async def cost_structure(
     if cost_scope is not None:
         data["costScope"] = cost_scope
     if not service_read:
-        _apply_rbac(data, role)
+        _apply_rbac(data, allowed)
     return {"success": True, "data": data, "message": ""}
 
 
@@ -575,7 +572,6 @@ async def yield_trend(
     if not factory_id:
         return {"success": False, "data": None, "message": "missing factory context"}
 
-    role = _get_role(request)
 
     if productTypeId:
         rows, err = await _query_gold(factory_id, startDate, endDate, product_type_id=productTypeId)
@@ -611,7 +607,8 @@ async def yield_trend(
     ]
 
     data = {"trend": trend, "productTypeId": productTypeId}
-    if _can_view_cost(role):
+    allowed = await _can_view_cost(request)
+    if allowed:
         if productTypeId:
             scope = await process_secret.resolve_cost_scope(request, factory_id, [productTypeId])
             if not scope.allows(productTypeId):
@@ -623,7 +620,7 @@ async def yield_trend(
                 request, factory_id, startDate, endDate, trend, ("totalCost",))
             if cost_scope is not None:
                 data["costScope"] = cost_scope
-    _apply_rbac(data, role)
+    _apply_rbac(data, allowed)
     return {"success": True, "data": data, "message": ""}
 
 
@@ -657,7 +654,6 @@ async def product_cost_compare(
     if not factory_id:
         return {"success": False, "data": None, "message": "missing factory context"}
 
-    role = _get_role(request)
 
     rows, err = await _query_fact_product_rows(factory_id, startDate, endDate)
     if err:
@@ -756,7 +752,8 @@ async def product_cost_compare(
         })
 
     hidden: List[dict] = []
-    if _can_view_cost(role):
+    allowed = await _can_view_cost(request)
+    if allowed:
         scope = await process_secret.resolve_cost_scope(
             request, factory_id, [p["productTypeId"] for p in products])
         if not scope.is_full:
@@ -777,7 +774,7 @@ async def product_cost_compare(
     products = products + hidden
 
     data = {"products": products}
-    _apply_rbac(data, role)
+    _apply_rbac(data, allowed)
     return {"success": True, "data": data, "message": ""}
 
 
@@ -824,7 +821,6 @@ async def process_cost(
     if not factory_id:
         return {"success": False, "data": None, "message": "missing factory context"}
 
-    role = _get_role(request)
 
     from smartbi.config import get_pg_pool
     pool = await get_pg_pool()
@@ -911,7 +907,8 @@ async def process_cost(
 
     hidden_count = 0
     cost_scope = None
-    if _can_view_cost(role):
+    allowed = await _can_view_cost(request)
+    if allowed:
         product_ids = [r["product_type_id"] for r in rows]
         scope = await process_secret.resolve_cost_scope(request, factory_id, product_ids)
         if not scope.is_full:
@@ -946,7 +943,7 @@ async def process_cost(
     data = {"reports": reports, "meta": meta}
     if cost_scope is not None:
         data["costScope"] = cost_scope
-    _apply_rbac(data, role)
+    _apply_rbac(data, allowed)
     return {"success": True, "data": data, "message": ""}
 
 

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
-from smartbi_compat._rbac_strip import strip_price_for_role
+from smartbi_compat._rbac_strip import strip_for_actor
 from smartbi_compat.api.analysis_finance import _decimal_to_number
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
@@ -606,7 +606,7 @@ async def get_production_analysis(
     raw = await _factory_production_dispatch(
         factory_id, startDate, endDate, analysisType
     )
-    return wrap_response(strip_price_for_role(raw, auth.role))
+    return wrap_response(await strip_for_actor(raw, auth))
 
 
 

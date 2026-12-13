@@ -28,6 +28,7 @@ from types import SimpleNamespace
 os.environ.setdefault("JWT_SECRET", "process-secret-cost-exits-test-secret-0123456789")
 
 import jwt as jwt_lib  # noqa: E402
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest  # noqa: E402
 
 from smartbi.services.factory_charts import cost_authorization, cost_scope  # noqa: E402
@@ -60,7 +61,7 @@ class _Java:
 
 
 @pytest.fixture
-def java(monkeypatch):
+def java(monkeypatch, default_price_grants):
     def install(**kwargs):
         fake = _Java(**kwargs)
         monkeypatch.setattr(cost_authorization, "authorize_batches", fake.authorize_batches)
@@ -70,7 +71,7 @@ def java(monkeypatch):
 
 def _req(role="factory_super_admin"):
     return SimpleNamespace(
-        state=SimpleNamespace(factory_id=FACTORY, user_id=42, role=role),
+        state=SimpleNamespace(factory_id=FACTORY, user_id=42, role=role, auth_method="jwt"),
         headers={"authorization": "Bearer caller-token"},
     )
 

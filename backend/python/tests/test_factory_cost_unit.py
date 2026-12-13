@@ -2,6 +2,7 @@
 from datetime import date
 from types import SimpleNamespace
 
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 
 
@@ -35,7 +36,7 @@ def test_empty_production_endpoint_localizes_message(monkeypatch, endpoint, data
 
 
 def _request():
-    return SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="factory_super_admin"))
+    return SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="factory_super_admin", auth_method="jwt", user_id=42))
 
 
 def _fact(pid, unit, qty, cost):
@@ -57,7 +58,7 @@ def _fact(pid, unit, qty, cost):
 
 
 @pytest.mark.asyncio
-async def test_product_compare_keeps_mixed_units_and_cost_per_source_unit(monkeypatch):
+async def test_product_compare_keeps_mixed_units_and_cost_per_source_unit(monkeypatch, default_price_grants):
     from smartbi.api import factory_production_gold as gold
 
     rows = [_fact("BEEF", "盒", 100, 1622), _fact("BEEF", "kg", 20, 400)]

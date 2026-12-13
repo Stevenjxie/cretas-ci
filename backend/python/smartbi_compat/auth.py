@@ -34,6 +34,7 @@ class AuthContext:
     username: str
     factory_id: str
     role: str
+    verified_platform_actor: bool = False
 
 
 async def verify_jwt_and_factory(
@@ -63,4 +64,8 @@ async def verify_jwt_and_factory(
         username=payload.get("username") or "",
         factory_id=factory_id,
         role=role,
+        verified_platform_actor=(
+            getattr(request.state, "auth_method", None) == "jwt"
+            and getattr(request.state, "verified_platform_actor", False) is True
+        ),
     )

@@ -11,6 +11,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 from fastapi import HTTPException
 
@@ -53,7 +54,7 @@ class _FakePool:
 
 def _req(role: str | None = "finance_manager", factory_id: str = "F1") -> Any:
     """路由只读 request.state.factory_id / role (由 JWT 中间件写入)。"""
-    return SimpleNamespace(state=SimpleNamespace(factory_id=factory_id, role=role))
+    return SimpleNamespace(state=SimpleNamespace(factory_id=factory_id, role=role, user_id=42, auth_method="jwt"))
 
 
 @pytest.fixture
@@ -75,7 +76,7 @@ def _run(coro):
 
 
 @pytest.fixture(autouse=True)
-def _full_cost_authority(monkeypatch):
+def _full_cost_authority(monkeypatch, default_price_grants):
     """毛利率口径测试按「有权看全部产品成本」的账号跑 (工艺保密 FULL)。
 
     保密产品的隐藏/汇总规则另由 tests/test_process_secret_cost_exits.py 覆盖。

@@ -1,13 +1,9 @@
 """Read existing, tenant-owned SmartBI records; never read a connector's secrets."""
 from copy import deepcopy
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES
+from .insight_price_visibility import can_view_prices
 from .dataset_alerts import analyze_dataset, MAX_ROWS
 
-def can_view_details(role):
-    return role in PRICE_VIEW_ROLES
-
-def for_role(report,role):
-    if can_view_details(role):return report
+def _restricted(report):
     masked=deepcopy(report)
     masked['items']=[]
     masked.pop('analysisMetrics',None)
@@ -21,13 +17,12 @@ def for_role(report,role):
     return masked
 
 async def for_request(report,request,*,stored=False):
-    role=getattr(request.state,'role',None)
-    if not can_view_details(role):return for_role(report,role)
+    if not await can_view_prices(request):return _restricted(report)
     if stored and (report.get('source') or {}).get('type') in ('finance','sales'):
         from smartbi.services.factory_charts.finance_auth import full_factory_finance_access
         factory=getattr(request.state,'factory_id',None)
         if not await full_factory_finance_access(request,str(factory)):
-            masked=for_role(report,None)
+            masked=_restricted(report)
             masked['ai']={'status':'restricted','message':'财务数据范围授权尚未确认，暂不展示数据派生结论'}
             return masked
     # A client already supplies its own inline data. Stored factory records
@@ -39,7 +34,7 @@ async def for_request(report,request,*,stored=False):
         factory=getattr(request.state,'factory_id',None)
         authority=await resolve_cost_scope(request,str(factory),[])
         if not authority.is_full:
-            masked=for_role(report,None)
+            masked=_restricted(report)
             masked['items']=[]
             masked['summary'].update(alerts=0,byType={},byFamily={})
             masked['analysisStatus']='restricted'

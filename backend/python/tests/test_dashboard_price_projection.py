@@ -28,7 +28,7 @@ from smartbi_compat.api import (
     analysis, analysis_department, analysis_drilldown, analysis_finance, analysis_inventory, analysis_procurement,
     analysis_production, analysis_quality, analysis_region, analysis_sales, dashboard_composite, incentive_plan,
 )
-from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES
+from tests.price_defaults import PRICE_VIEW_ROLES
 from smartbi_compat.auth import PRIVILEGED_ROLES
 from tests.test_chart_insight_answer_cache import FACTORY, SECRET, headers
 
@@ -93,7 +93,7 @@ class _Pool:
 
 @pytest.fixture
 async def entry(monkeypatch):
-    policy = SimpleNamespace(allowed=False, purchase_allowed=False, purchase_ack=True, available=True, calls=0,
+    policy = SimpleNamespace(price=None, price_calls=0, allowed=False, purchase_allowed=False, purchase_ack=True, available=True, calls=0,
                              identity={"factoryId": FACTORY, "userId": "42", "role": ROLE})
     monkeypatch.setenv("JAVA_API_BASE_URL", "http://127.0.0.1:10010")
     monkeypatch.setenv("INTERNAL_API_SECRET", INTERNAL)
@@ -101,6 +101,13 @@ async def entry(monkeypatch):
 
     def check(request):
         assert request.url.path == "/api/internal/permissions/insight-price-view"
+        if request.url.params.get("spec") == "PRICE":
+            policy.price_calls += 1
+            if request.url.params["factoryId"] == PLATFORM_NAMESPACE and policy.identity["factoryId"] != PLATFORM_NAMESPACE:
+                return httpx.Response(403)
+            assert dict(request.url.params) == {**policy.identity, "spec": "PRICE"}
+            return httpx.Response(200, headers={"X-Insight-Price-Spec": "PRICE"},
+                                  json={"success": True, "data": {"allowed": policy.price if policy.price is not None else policy.identity["role"] in PRICE_VIEW_ROLES}})
         policy.calls += 1
         params = dict(request.url.params)
         spec = params.pop("spec", "SALES_OR_FINANCE")
@@ -314,11 +321,38 @@ async def test_platform_and_factory_gold_cache_stays_separate_in_both_orders(ent
     assert priced.json()["grandTotal"] == 98765 and "amountsHidden" not in priced.text
 
 
+async def test_gold_cache_rechecks_price_on_every_hit(entry):
+    client, policy, monkeypatch = entry
+    _, path, dates = GOLD_ROUTES[0]
+    rows = {}
+    hits = []
+
+    class Cache:
+        async def get(self, factory, key):
+            if (factory, key) in rows:
+                hits.append(key)
+                return copy.deepcopy(rows[factory, key])
+
+        async def put(self, factory, key, value):
+            rows[factory, key] = copy.deepcopy(value)
+
+    monkeypatch.setattr(gold_reads, "_get_cache", lambda _pool: Cache())
+    policy.allowed = True
+    for granted in (True, False, True, False):
+        policy.price = granted
+        response = await client.get(path, params=dates, headers=headers(role=ROLE))
+        assert response.status_code == 200
+        value = response.json()["kpiCards"][0]["value"]
+        assert value == ("7833.47" if granted else None)
+    assert policy.price_calls == 4 and len(rows) == 2 and len(set(hits)) == 2
+
+
 async def test_platform_dashboard_can_still_get_customer_gold_facts_over_the_existing_service_read(entry):
     client, policy, _ = entry
     _, path, args = GOLD_ROUTES[0]
     response = await client.get(path, params={**args, "factory_id": FACTORY}, headers={
         "X-Internal-Secret": INTERNAL, "X-Factory-Id": FACTORY, "X-User-Role": PLATFORM_ROLE,
+        "X-SmartBI-Platform-Dashboard": "true",
     })
     assert response.status_code == 200 and response.json()["grandTotal"] == 98765
     assert "amountsHidden" not in response.text and policy.calls == 0
@@ -641,8 +675,11 @@ async def test_java_dashboard_sources_are_whole_for_its_service_call_only(entry)
     monkeypatch.setattr(gold_reads, "top_products", data)
     dates = {"start_date": "2026-11-01", "end_date": "2026-11-05"}
     for name in ("finance-summary", "daily-trend", "top-products"):
-        response = await client.get(f"/api/smartbi/gold/{name}", params=dates, headers=SERVICE)
+        response = await client.get(f"/api/smartbi/gold/{name}", params=dates, headers={
+            **SERVICE, "X-SmartBI-Platform-Dashboard": "true"})
         assert response.status_code == 200 and response.json() == json.loads(json.dumps(facts())), name
+        anonymous = await client.get(f"/api/smartbi/gold/{name}", params=dates, headers=SERVICE)
+        assert anonymous.json()["kpiCards"][0]["value"] is None
         person = await client.get(f"/api/smartbi/gold/{name}", params=dates, headers={**SERVICE, "X-User-Id": "42"})
         assert person.json()["amountsHidden"] is True, name
     assert policy.calls == 3

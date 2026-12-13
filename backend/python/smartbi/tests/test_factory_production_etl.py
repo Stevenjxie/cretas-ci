@@ -429,7 +429,7 @@ class TestRbacCostStripping:
 
     def test_price_role_sees_costs(self):
         from smartbi.api.factory_production_gold import _apply_rbac
-        from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES
+        from tests.price_defaults import PRICE_VIEW_ROLES
         role = next(iter(PRICE_VIEW_ROLES))  # pick one price-view role
 
         data = {
@@ -437,7 +437,7 @@ class TestRbacCostStripping:
             "totalLaborCost": 480.0,
             "totalCost": 1980.0,
         }
-        _apply_rbac(data, role)
+        _apply_rbac(data, role in PRICE_VIEW_ROLES)
         # Cost fields must be visible
         assert data["totalMaterialCost"] == 1500.0
         assert data["totalCost"] == 1980.0

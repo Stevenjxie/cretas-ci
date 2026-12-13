@@ -26,7 +26,7 @@ from smartbi_compat.api.analysis_finance import (  # noqa: E402
 )
 from smartbi_compat._rbac_role import require_analytics_read  # noqa: E402
 from smartbi.services.dashboard_price_projection import price_projected_route  # noqa: E402
-from smartbi_compat._rbac_strip import strip_price_for_role  # noqa: E402
+from smartbi_compat._rbac_strip import strip_for_actor  # noqa: E402
 from smartbi_compat.auth import AuthContext  # noqa: E402
 from smartbi_compat.schema_compat import wrap_response  # noqa: E402
 
@@ -693,4 +693,4 @@ async def get_department_analysis(
     code in prod.
     """
     result = await _get_department_analysis(factory_id, startDate, endDate)
-    return wrap_response(strip_price_for_role(result, auth.role))
+    return wrap_response(await strip_for_actor(result, auth))

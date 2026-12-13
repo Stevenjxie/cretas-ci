@@ -135,7 +135,10 @@ def cost_ask(blacklake_app, monkeypatch):
                      _report("2026-11-18", "B", "乙产品", "成品入库", "KG", 5, 0)]
     monkeypatch.setattr(external_production, "load_external_production", AsyncMock(
         side_effect=lambda *_, **__: external_production.ExternalProduction(SNAPSHOT, state.reports)))
-    monkeypatch.setattr(factory_production_gold, "_can_view_cost", lambda _: state.can_view)
+    async def can_view(_request):
+        return state.can_view
+
+    monkeypatch.setattr(factory_production_gold, "_can_view_cost", can_view)
     monkeypatch.setattr(factory_production_gold.process_secret, "resolve_cost_scope",
                         AsyncMock(side_effect=lambda *_: state.scope))
     monkeypatch.setattr("common.llm_router.call_chain", AsyncMock(return_value=None))

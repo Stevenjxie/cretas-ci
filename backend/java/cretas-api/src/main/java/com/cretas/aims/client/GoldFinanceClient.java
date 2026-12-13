@@ -109,6 +109,13 @@ public class GoldFinanceClient {
         return currentRequestAttribute("userId");
     }
 
+    private void forwardFactoryUser(Request.Builder request) {
+        String id = currentUserId();
+        if (id != null && !id.isBlank()) {
+            request.header("X-User-Id", id);
+        }
+    }
+
     private String currentRequestAttribute(String attributeName) {
         try {
             var attrs = RequestContextHolder.getRequestAttributes();
@@ -134,6 +141,8 @@ public class GoldFinanceClient {
             }
             if (InsightPriceAccess.platformCustomerDashboardRead(factoryId)) {
                 request.header("X-SmartBI-Platform-Dashboard", "true");
+            } else {
+                forwardFactoryUser(request);
             }
         }
         return request.build();
@@ -376,6 +385,7 @@ public class GoldFinanceClient {
         Request.Builder reqBuilder = new Request.Builder().url(url).get();
         if (!internalSecret.isEmpty()) {
             reqBuilder.addHeader("X-Internal-Secret", internalSecret);
+            forwardFactoryUser(reqBuilder);
             reqBuilder.addHeader("X-Factory-Id", factoryId);
             // Forward the request user's role so Python RBAC money-strip respects
             // price-view permission (else revenue fields get nulled).
@@ -531,6 +541,7 @@ public class GoldFinanceClient {
         Request.Builder reqBuilder = new Request.Builder().url(url).get();
         if (!internalSecret.isEmpty()) {
             reqBuilder.addHeader("X-Internal-Secret", internalSecret);
+            forwardFactoryUser(reqBuilder);
             reqBuilder.addHeader("X-Factory-Id", factoryId);
             // Forward the request user's role so Python RBAC money-strip respects
             // price-view permission (else revenue fields get nulled).
@@ -601,6 +612,7 @@ public class GoldFinanceClient {
         Request.Builder reqBuilder = new Request.Builder().url(url).get();
         if (!internalSecret.isEmpty()) {
             reqBuilder.addHeader("X-Internal-Secret", internalSecret);
+            forwardFactoryUser(reqBuilder);
             reqBuilder.addHeader("X-Factory-Id", factoryId);
             String userRole = currentUserRole();
             if (userRole != null && !userRole.isEmpty()) {
@@ -668,6 +680,7 @@ public class GoldFinanceClient {
         Request.Builder reqBuilder = new Request.Builder().url(url).get();
         if (!internalSecret.isEmpty()) {
             reqBuilder.addHeader("X-Internal-Secret", internalSecret);
+            forwardFactoryUser(reqBuilder);
             reqBuilder.addHeader("X-Factory-Id", factoryId);
             // Forward the request user's role so Python RBAC money-strip respects
             // price-view permission (else revenue fields get nulled).
@@ -804,6 +817,7 @@ public class GoldFinanceClient {
         Request.Builder reqBuilder = new Request.Builder().url(url).get();
         if (!internalSecret.isEmpty()) {
             reqBuilder.addHeader("X-Internal-Secret", internalSecret);
+            forwardFactoryUser(reqBuilder);
             reqBuilder.addHeader("X-Factory-Id", factoryId);
             // Forward the request user's role so Python RBAC money-strip respects
             // price-view permission (else revenue/amount fields get nulled).

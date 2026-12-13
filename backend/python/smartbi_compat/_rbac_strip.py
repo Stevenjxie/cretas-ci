@@ -1,25 +1,4 @@
-"""RBAC price-strip helper for SmartBI analysis responses.
-
-Mirrors the Java ``PriceFieldResponseAdvice`` (PR #423) + the role white-list in
-``PermissionServiceImpl.PRICE_VIEW_ROLES`` for endpoints that have moved fully
-to the Python side (T6.5 Phase C — Java handlers deleted, Python is the sole
-server). Java's ``@PriceSensitive`` annotation cannot reach Python responses
-through Jackson reflection, so the strip happens here on the Python dict
-before the standard envelope is applied.
-
-Behavior
---------
-* Role in ``PRICE_VIEW_ROLES`` → response passes through unchanged.
-* Role not in the white-list (or missing) → response is walked depth-first;
-  every leaf-valued key whose name matches the money pattern is set to
-  ``None``; every "money KPI card" (identified by its ``key``/``title``/
-  ``unit`` etc.) has its ``value`` / ``rawValue`` / ``change`` / ``targetValue``
-  fields nulled.
-
-White-list mirrors Java
------------------------
-The Java role set in ``PermissionServiceImpl.java:254-313`` is the source of
-truth — keep ``PRICE_VIEW_ROLES`` below in sync if Java changes.
+"""Strip money fields and KPI values unless Java confirms the general amount grant.
 
 Idempotent
 ----------
@@ -36,26 +15,7 @@ out of ``_decimal_to_number``'s territory (see Rule 4 in
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
-
-# ──────────────────────────────────────────────────────────────────────────
-# Role white-list — mirror of Java PermissionServiceImpl.PRICE_VIEW_ROLES
-# (backend/java/cretas-api/.../service/impl/PermissionServiceImpl.java:303-320)
-# Keep in sync when Java PRICE_VIEW_ROLES changes.
-# ──────────────────────────────────────────────────────────────────────────
-PRICE_VIEW_ROLES: frozenset[str] = frozenset({
-    "factory_super_admin",
-    "platform_admin",
-    "procurement_manager",
-    "finance_manager",
-    "sales_manager",
-    "dispatcher",
-    "production_manager",
-    # Backward-compatibility aliases (Java line 246-247 / 276-277)
-    "permission_admin",
-    "department_admin",
-})
-
+from typing import Any
 
 # 与 Java procurement:purchase_price:view 默认一致；工厂放宽或按人授权暂不同步（只会更严，不会泄露）。
 PURCHASE_PRICE_ROLES = frozenset({"procurement_manager", "factory_super_admin", "platform_admin"})
@@ -178,42 +138,17 @@ def _walk(node: Any) -> None:
     # at this level; the parent dict/list visit nulls money-keyed leaves.
 
 
-def strip_price_for_role(body: Any, role: Optional[str]) -> Any:
-    """Mutate ``body`` in place, removing monetary content for roles outside
-    :data:`PRICE_VIEW_ROLES`. Returns the same ``body`` for caller convenience.
-
-    Parameters
-    ----------
-    body
-        The response payload (dict, list, or primitive) to strip. The standard
-        envelope from :func:`smartbi_compat.schema_compat.wrap_response` is NOT
-        the right argument — pass the inner ``data`` payload so envelope keys
-        (``code`` / ``message`` / ``timestamp`` / …) survive untouched.
-    role
-        JWT role string. ``None`` / empty / unknown roles are treated as
-        ineligible (strip applied).
-
-    Returns
-    -------
-    The same ``body`` reference, after in-place mutation when applicable.
-
-    Notes
-    -----
-    * Decimals, dates, and other non-container leaves are not introspected.
-    * Stripped values become ``None`` (Rule 4: never ``0`` / ``""`` — keep the
-      missing-vs-zero distinction).
-    * The walk is idempotent: a second pass over a stripped payload is a
-      no-op because every sensitive key has already been set to ``None``.
-    """
-    if role and role in PRICE_VIEW_ROLES:
-        return body
-    if body is None:
-        return body
+def strip_prices(body: Any) -> Any:
+    """Mask the response data in place, before wrapping the response envelope."""
     _walk(body)
     return body
 
 
-__all__ = [
-    "PRICE_VIEW_ROLES",
-    "strip_price_for_role",
-]
+async def strip_for_actor(body: Any, auth) -> Any:
+    """Alias routes use verify_jwt_and_factory rather than middleware state."""
+    from smartbi.services.insight_price_visibility import actor_price_grant
+    if auth.verified_platform_actor:
+        return body
+    if await actor_price_grant(auth.factory_id, auth.user_id, auth.role, "PRICE") is True:
+        return body
+    return strip_prices(body)

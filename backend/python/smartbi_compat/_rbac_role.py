@@ -6,7 +6,7 @@ that moved to Python after T6.5 Phase C. PR #470 caught ``warehouse_mgr1``
 fields from 6 ``/analysis/*`` endpoints because the layered protection was
 
   ``verify_jwt_and_factory`` (JWT + cross-factory only)
-   → ``strip_price_for_role`` (incomplete: misses ``rankings[*].value`` /
+   → ``strip_for_actor`` (incomplete: misses ``rankings[*].value`` /
      ``charts.data[*]`` / ``formattedValue`` per audit §3)
 
 i.e. only the latter checked the role, and it had gaps. This module adds a

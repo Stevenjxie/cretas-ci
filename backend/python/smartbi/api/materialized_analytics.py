@@ -107,7 +107,7 @@ async def get_cached_analytics(upload_id: int, request: Request) -> Dict[str, An
         raise HTTPException(status_code=403, detail="cross-tenant access denied")
 
     results = await load_materialization_results(pool, upload_id, factory_id=user_factory)
-    if not template_prices_visible(request, await can_view_insight_prices(request)):
+    if not await template_prices_visible(request, await can_view_insight_prices(request)):
         results = [restrict_cached_result(result, request) for result in results]
     return {
         "success": True,

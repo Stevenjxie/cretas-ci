@@ -35,6 +35,7 @@ import os
 from typing import Optional
 
 import jwt
+from tests.price_defaults import default_price_grants  # noqa: F401
 import pytest
 
 os.environ.setdefault("JWT_SECRET", "r6-sister-sweep-test-secret")
@@ -42,7 +43,7 @@ _JWT_SECRET = "r6-sister-sweep-test-secret"
 
 from smartbi_compat.auth import JWT_ALGORITHM  # noqa: E402
 
-pytestmark = [pytest.mark.api_endpoint("r6_rbac_strip_sister_sweep")]
+pytestmark = [pytest.mark.usefixtures("default_price_grants"), pytest.mark.api_endpoint("r6_rbac_strip_sister_sweep")]
 
 
 # ============================================================
