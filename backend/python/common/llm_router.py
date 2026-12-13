@@ -2792,12 +2792,12 @@ def _insights_stream_total() -> float:
     return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", 240.0)
 
 
-def insights_nonstream_timeout(default: float) -> float:
+def text_analysis_timeout(default: float) -> float:
     # Canada took 105s end to end for 1,797 generated tokens. Keep room
     # for the rest of the request inside the mobile client's 120s timeout.
     if not _requires_27b(SLOT.INSIGHTS):
         return default
-    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", 110.0)
+    return 110.0
 
 
 def insights_stream_timeout(default: float) -> float:
@@ -2806,15 +2806,23 @@ def insights_stream_timeout(default: float) -> float:
     return min(_local_27b_attempt_budget(SLOT.INSIGHTS, 0, stream=True), _insights_stream_total())
 
 
-def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float, *, stream: bool = False) -> float:
+def _local_27b_attempt_budget(
+    slot: SLOT, chain_elapsed: float, *, stream: bool = False, explicit_timeout: bool = False,
+) -> float:
     if _requires_27b(slot):
         if stream and slot is SLOT.INSIGHTS:
             # Leave 30s for failover after a full first attempt by default.
             chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", 90.0)
             return max(0.0, min(_insights_stream_hop(), chain - chain_elapsed))
         if slot is SLOT.INSIGHTS:
-            chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", 115.0)
-            return max(0.0, min(insights_nonstream_timeout(30.0), chain - chain_elapsed))
+            if explicit_timeout:
+                hop = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_MAX_HOP_S", 110.0)
+                chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", 115.0)
+            else:
+                # Upload parsing relies on fast failover when no timeout was requested.
+                hop = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", 12.0)
+                chain = 26.0
+            return max(0.0, min(hop, chain - chain_elapsed))
         # CHAT allows 15s for concurrent requests. After a full first hop
         # at most 11s remain for failover under the shared 26s deadline.
         hop = _positive_seconds("LLM_LOCAL_27B_CHAT_TIMEOUT_S", 15.0)
@@ -3439,6 +3447,7 @@ async def _call_chain_attempts(
         for message in payload.get("messages", [])
     )
     is_factory_chart_plan = slot is SLOT.CHART and chart_background is not None
+    explicit_timeout = timeout is not None
     if is_factory_chart_plan:
         if chart_background:
             if level_chain is None:
@@ -3455,7 +3464,7 @@ async def _call_chain_attempts(
         timeout = attempt_limit if timeout is None else min(timeout, attempt_limit)
         total_timeout = chain_limit if total_timeout is None or total_timeout <= 0 else min(total_timeout, chain_limit)
     elif timeout is None:
-        timeout = insights_nonstream_timeout(30.0) if slot is SLOT.INSIGHTS else 30.0
+        timeout = 30.0
     if chain is not None:
         # Optional account-filter override (legacy callers pass account names).
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
@@ -3513,7 +3522,9 @@ async def _call_chain_attempts(
                 continue
             attempt_27b = None
             if account == _AURORA_ACCOUNT or (account, model) == _LOCAL_27B_PAIR:
-                attempt_27b = _local_27b_attempt_budget(slot, now - chain_started)
+                attempt_27b = _local_27b_attempt_budget(
+                    slot, now - chain_started, explicit_timeout=explicit_timeout,
+                )
                 if attempt_27b <= 0:
                     logger.info("[llm_router] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
                     errors.append(f"{account}/{model}: skipped_27b_late")

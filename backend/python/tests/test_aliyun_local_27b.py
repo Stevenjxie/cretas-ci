@@ -21,6 +21,7 @@ BUSY = "AI 正忙，请稍后再试"
 @pytest.fixture
 def nodes(monkeypatch, canada_27b, egress_as_factory_request):
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_MAX_HOP_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", raising=False)
@@ -84,7 +85,7 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
     outcomes.update({1: failure, 2: failure})
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    expected = 15.0 if slot == "chat" else (60.0 if path == "chat-stream" else 110.0)
+    expected = 15.0 if slot == "chat" else (60.0 if path == "chat-stream" else 12.0)
     assert outcomes["timeouts"] == [expected] * 2
     if path != "chat-stream":
         assert response.status_code == 503
@@ -128,12 +129,37 @@ def test_27b_hop_override(nodes, slot, path, monkeypatch):
     assert outcomes["timeouts"] == [10.5, 10.5]
     assert len(hits) == 2
     selected = r.SLOT(slot)
-    deadline = 26 if slot == "chat" else 115
+    deadline = 26
     assert r._local_27b_attempt_budget(selected, deadline - 2) == 2
     assert r._local_27b_attempt_budget(selected, deadline) == 0
     monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "nan")
-    assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 110)
+    assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 12)
     assert r._local_27b_attempt_budget(selected, 15) == deadline - 15
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout,expected", [
+    pytest.param(None, 12, id="no-timeout"),
+    (30, 30), (60, 60), (150, 110),
+])
+async def test_insights_nonstream_timeout(nodes, timeout, expected):
+    _, _, outcomes = nodes
+    outcomes[1] = "ok"
+    kwargs = {} if timeout is None else {"timeout": timeout}
+    await r.call_chain(r.SLOT.INSIGHTS, {"messages": [{"role": "user", "content": "hi"}]}, **kwargs)
+    assert outcomes["timeouts"] == [expected]
+
+
+def test_insights_nonstream_limits(nodes, monkeypatch):
+    slot = r.SLOT.INSIGHTS
+    assert r._local_27b_attempt_budget(slot, 110, explicit_timeout=True) == 5
+    assert r._local_27b_attempt_budget(slot, 115, explicit_timeout=True) == 0
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_MAX_HOP_S", "40")
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", "45")
+    assert r._local_27b_attempt_budget(slot, 0, explicit_timeout=True) == 40
+    assert r._local_27b_attempt_budget(slot, 40, explicit_timeout=True) == 5
+    assert r._local_27b_attempt_budget(slot, 0) == 12
+    assert r._local_27b_attempt_budget(slot, 26) == 0
 
 
 @pytest.mark.asyncio
@@ -195,7 +221,7 @@ def test_stream_budget(nodes, monkeypatch):
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 42, stream=True) == 0
     assert r._local_27b_attempt_budget(r.SLOT.CHAT, 26, stream=True) == 0
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", "26")
-    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26) == 0
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26, explicit_timeout=True) == 0
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "nan")
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", "inf")
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 0, stream=True) == 60

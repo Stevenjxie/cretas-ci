@@ -25,7 +25,7 @@ import httpx
 from config import get_settings  # noqa: F401  -- kept for _get_active_model legacy callers
 from common.llm_router import (
     LocalModelBusy, SLOT, call_chain, call_chain_stream,
-    insights_nonstream_timeout, insights_stream_timeout,
+    insights_stream_timeout, text_analysis_timeout,
 )
 from common.llm_client import EgressRedactionError
 from common.llm_metrics import llm_caller_context
@@ -399,7 +399,7 @@ async def generate_text_analysis(
         async with llm_rate_limit():
             with llm_caller_context("insight_text_analysis"):
                 result = await call_chain(
-                    SLOT.INSIGHTS, payload, timeout=insights_nonstream_timeout(LLM_TIMEOUT_BASE),
+                    SLOT.INSIGHTS, payload, timeout=text_analysis_timeout(LLM_TIMEOUT_BASE),
                 )
         return result["choices"][0]["message"]["content"]
     except (EgressRedactionError, LocalModelBusy):
