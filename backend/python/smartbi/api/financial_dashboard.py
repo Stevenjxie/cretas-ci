@@ -318,7 +318,7 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
             can_ar = finance_access.full_scope and await insight_price_visibility.can_view_insight_prices_for_spec(
                 http_request, "AR_AP")
             extra_data, extra_errors, more_gaps = await finance_sources.load(
-                factory_id, request, finance_access, can_view_receivables=can_ar,
+                factory_id, request, finance_access, can_view_receivables=can_ar, can_view_prices=can_price,
                 locale=request_ai_locale(http_request))
             datasets.extend(extra_data)
             errors.extend(extra_errors)

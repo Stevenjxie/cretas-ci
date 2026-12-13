@@ -29,9 +29,9 @@ WHERE factory_id=$1 AND deleted_at IS NULL AND transaction_type='AR_INVOICE'
  AND payment_status IN ('UNPAID','PARTIALLY_PAID') AND outstanding_amount>0
 ORDER BY id LIMIT 10001
 """
-HISTORY_SQL = """
+_HISTORY_QUERY = """
 SELECT (make_date(p.year,p.month,1)+INTERVAL '1 month'-INTERVAL '1 day')::date AS "日期", s.material_type_id AS "原料", s.unit AS "单位",
-       s.closing_qty AS "库存数量"
+       s.closing_qty AS "库存数量"{amount_column}
 FROM inventory_ledger_snapshots s
 JOIN accounting_periods p ON p.id=s.accounting_period_id AND p.factory_id=s.factory_id AND p.deleted_at IS NULL
 WHERE s.factory_id=$1 AND s.deleted_at IS NULL AND s.snapshot_type='PERIOD_CLOSE' AND p.status='CLOSED'
@@ -39,6 +39,8 @@ WHERE s.factory_id=$1 AND s.deleted_at IS NULL AND s.snapshot_type='PERIOD_CLOSE
  AND ($3::date IS NULL OR make_date(p.year,p.month,1) <= $3)
 ORDER BY p.year,p.month,s.material_type_id,s.id LIMIT 10001
 """
+HISTORY_SQL = _HISTORY_QUERY.format(amount_column='')
+HISTORY_AMOUNT_SQL = _HISTORY_QUERY.format(amount_column=', s.closing_amount AS "期末库存金额"')
 
 
 def _decimal(value):
@@ -118,11 +120,12 @@ _RECEIVABLES_GAPS = {
 }
 
 
-async def load(factory_id, request, access: FinanceAccess, *, can_view_receivables=False, locale='zh-CN'):
+async def load(factory_id, request, access: FinanceAccess, *, can_view_receivables=False,
+               can_view_prices=False, locale='zh-CN'):
     start,end=dates(request)
     datasets,errors,gaps=[],[],[]
-    full_scope = can_view_receivables and access.full_scope
-    specs=[('historical-inventory','已关账期间库存快照',HISTORY_SQL,[factory_id,start,end])]
+    history_sql = HISTORY_AMOUNT_SQL if can_view_prices and access.full_scope else HISTORY_SQL
+    specs=[('historical-inventory','已关账期间库存快照',history_sql,[factory_id,start,end])]
     if access.statement_amounts:
         specs.append(('cashflow','已过账现金凭证 · 单一可核对活动分类',CASH_SQL,[factory_id,start,end]))
     else:
@@ -134,7 +137,7 @@ async def load(factory_id, request, access: FinanceAccess, *, can_view_receivabl
             gaps.append({'id': 'cashflow.permissions', 'title': title, 'missing': [permission]})
     ar_title, ar_permission, ar_unavailable, history_title, history_gap = _RECEIVABLES_GAPS.get(
         locale, _RECEIVABLES_GAPS['zh-CN'])
-    if full_scope:
+    if can_view_receivables and access.full_scope:
         if (end is None or end>=date.today()) and (start is None or start<=date.today()):
             specs.append(('receivables',f'应收未核销余额 · 截至{date.today()}',AR_SQL,[factory_id]))
         else:
@@ -160,8 +163,6 @@ async def load(factory_id, request, access: FinanceAccess, *, can_view_receivabl
             if name=='cashflow':
                 rows=cash_rows(rows)
             frame=pd.DataFrame([dict(row) for row in rows])
-            if not full_scope:
-                frame=frame.drop(columns=['期末库存金额'],errors='ignore')
             datasets.append(Dataset(frame,name+' · '+title,currency='CNY'))
         except ValueError:
             gaps.append({'id':name+'.accounting','title':title,'missing':['完整且可对账的来源明细；现金流跨活动分摊、未知科目或超过明细上限须先核对，不静默舍弃']})
