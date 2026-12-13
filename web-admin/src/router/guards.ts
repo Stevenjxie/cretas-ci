@@ -60,6 +60,7 @@ export function hasAnyWebBusinessModule(perm: WebAccessPermissionView): boolean 
 export const ROLE_PATH_WHITELIST: Record<string, string[]> = {
   finance_manager: [
     '/procurement/orders',
+    '/sales/reports/product-rank',
     '/production/batches',
     '/warehouse/inventory-query',
     '/warehouse/materials',
