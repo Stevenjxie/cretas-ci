@@ -25,7 +25,7 @@ from smartbi.services.teacher_provenance import verified_teacher
 from tests.analysis_cache_fixtures import MemoryCache
 from tests.distill_fixtures import issuer  # noqa: F401
 
-PAIR = ("local_canada", "test-27b")
+PAIR = ("local_canada", "qwen3.5:27b")
 AURORA = ("local_aurora_27b", "aurora-test-27b")
 QUERY = "客户：虚构商行，电话13812345678，金额9876元，如何跟进？"
 ANSWER = "建议核实客户：虚构商行，确认金额9876元及电话13812345678后再联系。"
@@ -117,7 +117,7 @@ def entry(db, monkeypatch, egress_as_factory_request):
         async def post(self, url, **kwargs):
             state.calls += 1
             msg = {"content": state.answer, "tool_calls": state.tools}
-            return httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": state.reason}]},
+            return httpx.Response(200, json={**getattr(state, "metadata", {}), "choices": [{"message": msg, "finish_reason": state.reason}]},
                                   request=httpx.Request("POST", url))
 
     async def grant(request):
@@ -402,7 +402,9 @@ def test_wrong_connection_scope(entry, db, monkeypatch):
 @pytest.mark.parametrize("pair", [PAIR, AURORA], ids=["canada", "aurora"])
 def test_default_off_local_27b_stages_one(entry, monkeypatch, pair):
     assert not router.aliyun_enabled()
-    monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [])
+    # Restoring a dynamic mapping item after changing the node config can pin a stale override.
+    monkeypatch.setattr(router.SLOT_MODELS, "overrides", {})
+    router.SLOT_MODELS[router.SLOT.INSIGHTS] = []
     if pair == AURORA:
         monkeypatch.setenv("LLM_LOCAL_AURORA_27B_MODEL", AURORA[1])
         monkeypatch.setattr(router, "_Q1_LOCAL_27B", [])
@@ -411,6 +413,25 @@ def test_default_off_local_27b_stages_one(entry, monkeypatch, pair):
     row, = entry.rows()
     assert row["factory_id"] == "F006"
     assert row["student_served_by"] == "/".join(pair)
+
+
+async def test_cloud_snapshot_keeps_served_by(entry, monkeypatch):
+    entry.metadata = {"model": "gpt-4o-2024-08-06"}
+    monkeypatch.setattr(router, "_request_chain", lambda slot, level_chain: [("openai", "gpt-4o")])
+    holder = router.begin_served_capture()
+    result = await router.call_chain(router.SLOT.REASONING, {"messages": [{"role": "user", "content": "hello"}]})
+    assert entry.calls == 1 and result["model"] == entry.metadata["model"]
+    assert holder["served_by"] == "openai/gpt-4o"
+
+
+@pytest.mark.parametrize("reported, expected", [
+    (PAIR[1], 1), ("QWEN3.5:27B ", 1), (" qwen3.5:27b:latest ", 1), ("", 1), ("different-27b", 0),
+])
+def test_reported_model(entry, caplog, reported, expected):
+    entry.metadata = {"model": reported}
+    assert entry.post().json()["answer"] == ANSWER
+    assert entry.calls == 1 and len(entry.rows()) == expected
+    assert ("model mismatch" in caplog.text) == (expected == 0)
 
 
 def test_aurora_student_requires_configured_model(entry, monkeypatch):
@@ -533,15 +554,63 @@ def test_capture_failure_identical(entry, monkeypatch, caplog):
     assert QUERY not in caplog.text
 
 
-def test_stream_busy_before_first_chunk(entry, monkeypatch):
-    monkeypatch.setattr(router, "_Q1_LOCAL_27B", [])
+@pytest.mark.parametrize("exc, message", [
+    (router.LocalModelBusy("insights", ["local_busy"]), "AI 正忙，请稍后再试"),
+    (router.LLMChainExhausted("insights", ["failed"]), "AI对话处理失败，请稍后重试"),
+    (TimeoutError(), "AI对话处理失败，请稍后重试"),
+    (None, "AI 服务暂时不可用，请联系管理员。"),
+], ids=["busy", "exhausted", "timeout", "unconfigured"])
+def test_stream_before_first_chunk(entry, monkeypatch, exc, message):
+    if exc is None:
+        monkeypatch.setattr(router, "_Q1_LOCAL_27B", [])
+    else:
+        async def fail(*args, **kwargs):
+            raise exc
+            yield
+        monkeypatch.setattr(chat, "_stream_llm_response", fail)
     response = entry.post(stream=True, turn_id=None)
     done, = [json.loads(event.split("data: ", 1)[1]) for event in response.text.split("\n\n")
              if event.startswith("event: done")]
     assert done["success"] is False
-    assert done["answer"] == done["error"] == "AI 正忙，请稍后再试"
+    assert done["answer"] == done["error"] == message
     assert "暂无可分析的数据" not in response.text
     assert not entry.rows() and not entry.legacy
+
+
+def test_direct_timeout(entry, monkeypatch):
+    async def fail(self, text):
+        raise TimeoutError()
+
+    monkeypatch.setattr(chat.InsightGenerator, "generate_text_analysis", fail)
+    body = entry.post().json()
+    assert body["success"] is False
+    assert body["answer"] == body["error"] == "AI对话处理失败，请稍后重试"
+    assert not entry.rows() and not entry.legacy
+
+
+@pytest.mark.parametrize("locale, expected", [
+    ("en-US", "contact your administrator"),
+    ("it-IT", "Contatta l’amministratore"),
+])
+def test_unconfigured_locale(entry, monkeypatch, locale, expected):
+    monkeypatch.setattr(router, "_Q1_LOCAL_27B", [])
+    response = entry.post(stream=True, turn_id=None, headers={"Accept-Language": locale})
+    assert "event: error" in response.text and expected in response.text
+    assert not entry.calls and not entry.rows()
+
+
+def test_direct_no_data(entry):
+    body = entry.post(query="", turn_id=None).json()
+    assert body["success"] is True and "暂无可分析的数据" in body["answer"]
+    assert not entry.calls and not entry.rows()
+
+
+def test_stream_no_data(entry):
+    response = entry.post(query="", stream=True, turn_id=None)
+    done, = [json.loads(event.split("data: ", 1)[1]) for event in response.text.split("\n\n")
+             if event.startswith("event: done")]
+    assert done["success"] is True and "暂无可分析的数据" in done["answer"]
+    assert not entry.calls and not entry.rows()
 
 
 def test_stream(entry, monkeypatch):

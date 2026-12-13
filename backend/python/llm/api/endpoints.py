@@ -203,7 +203,7 @@ def _missing_visual_factory() -> JSONResponse:
 def _unavailable(exc: Union[AliyunDisabledError, LocalModelBusy]) -> JSONResponse:
     if isinstance(exc, LocalModelBusy):
         return JSONResponse(status_code=503, content=error_response(
-            str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "local_busy", "slot": exc.slot}))
+            str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": exc.reason, "slot": exc.slot}))
     return JSONResponse(
         status_code=503,
         content=error_response(exc.user_message, ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "provider_disabled"}),
@@ -266,7 +266,7 @@ async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]
         except AliyunDisabledError as exc:
             yield f"data: {json.dumps({'type': 'error', 'message': exc.user_message}, ensure_ascii=False)}\n\n"
         except LocalModelBusy as exc:
-            yield f"data: {json.dumps({'type': 'error', 'message': str(exc), 'reason': 'local_busy'}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc), 'reason': exc.reason}, ensure_ascii=False)}\n\n"
         except RuntimeError as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"

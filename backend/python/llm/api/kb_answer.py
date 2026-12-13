@@ -44,8 +44,8 @@ async def kb_answer(body: KbQuestion, request: Request):
         async with asyncio.timeout(service.TOTAL_TIMEOUT_S):
             result = await service.answer_question(body.question, service.food_kb_retrieve, chat)
         reason = result.reason
-    except LocalModelBusy:
-        reason = "local_busy"
+    except LocalModelBusy as exc:
+        reason = exc.reason
         raise
     except shadow_gate.ShadowSkipped as exc:
         reason = "shadow_skipped"
