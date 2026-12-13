@@ -1972,6 +1972,8 @@
   "common.bizHub.trend.emptyProduction": "No output records yet",
   "common.bizHub.trend.emptyQuality": "No pass-rate data (no completed batches)",
   "common.bizHub.trend.emptyCost": "No cost data (cost was not filled in during production reporting)",
+  "common.bizHub.trend.dailyOutput": "Daily output",
+  "common.bizHub.trend.dailyCost": "Daily cost",
   "common.bizHub.indicator.periodAll": "All history",
   "common.bizHub.indicator.periodAllLabel": "All history (up to {date})",
   "common.bizHub.cost.lastYear": "Last year",

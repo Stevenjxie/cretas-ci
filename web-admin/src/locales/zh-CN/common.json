@@ -1972,6 +1972,8 @@
   "common.bizHub.trend.emptyProduction": "暂无产量记录",
   "common.bizHub.trend.emptyQuality": "暂无合格率数据（没有已完成的批次）",
   "common.bizHub.trend.emptyCost": "暂无成本数据（报工未填写成本）",
+  "common.bizHub.trend.dailyOutput": "日产量",
+  "common.bizHub.trend.dailyCost": "日成本",
   "common.bizHub.indicator.periodAll": "全部历史",
   "common.bizHub.indicator.periodAllLabel": "全部历史（截至 {date}）",
   "common.bizHub.cost.lastYear": "近一年",

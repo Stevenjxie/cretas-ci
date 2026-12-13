@@ -1972,6 +1972,8 @@
   "common.bizHub.trend.emptyProduction": "Nessuna registrazione di produzione",
   "common.bizHub.trend.emptyQuality": "Nessun dato sul tasso di conformità (nessun lotto completato)",
   "common.bizHub.trend.emptyCost": "Nessun dato di costo (costo non inserito nella registrazione della produzione)",
+  "common.bizHub.trend.dailyOutput": "Produzione giornaliera",
+  "common.bizHub.trend.dailyCost": "Costo giornaliero",
   "common.bizHub.indicator.periodAll": "Tutto lo storico",
   "common.bizHub.indicator.periodAllLabel": "Tutto lo storico (fino al {date})",
   "common.bizHub.cost.lastYear": "Ultimo anno",
