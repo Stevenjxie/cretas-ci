@@ -78,8 +78,7 @@ class LeaveRequestSubmitToolTest {
         assertEquals(ToolExecutor.RiskLevel.MEDIUM, submitTool.getRiskLevel());
         assertTrue(submitTool.supportsPreview());
         assertTrue(submitTool.getDescription().contains("请假"));
-        assertEquals(3, submitTool.getRequiredParameters().size());
-        assertTrue(submitTool.getRequiredParameters().contains("leaveType"));
+        assertEquals(2, submitTool.getRequiredParameters().size());
         assertTrue(submitTool.getRequiredParameters().contains("startDate"));
         assertTrue(submitTool.getRequiredParameters().contains("endDate"));
     }
@@ -129,8 +128,7 @@ class LeaveRequestSubmitToolTest {
         assertEquals("年假", result.get("leaveTypeName"));
 
         // R1: preview does NOT call create/submit
-        verify(leaveRequestService, never()).create(any(), any(), any(), any(), any(), any(), any());
-        verify(leaveRequestService, never()).submit(any(), any(), any());
+        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -213,13 +211,6 @@ class LeaveRequestSubmitToolTest {
         LocalDate start = LocalDate.of(2026, 6, 1);
         LocalDate end = LocalDate.of(2026, 6, 2);  // 2 days = 16h
 
-        LeaveRequest draft = LeaveRequest.builder()
-                .id("LR-001").factoryId(FACTORY_ID).userId(USER_ID)
-                .leaveType(LeaveType.ANNUAL)
-                .startDate(start).endDate(end)
-                .durationHours(new BigDecimal("16"))
-                .status(HrRequestStatus.DRAFT)
-                .build();
         LeaveRequest submitted = LeaveRequest.builder()
                 .id("LR-001").factoryId(FACTORY_ID).userId(USER_ID)
                 .leaveType(LeaveType.ANNUAL)
@@ -229,10 +220,9 @@ class LeaveRequestSubmitToolTest {
                 .submittedAt(LocalDateTime.now())
                 .build();
 
-        when(leaveRequestService.create(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
+        when(leaveRequestService.createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
                 eq(start), eq(end), any(BigDecimal.class), any()))
-                .thenReturn(draft);
-        when(leaveRequestService.submit(FACTORY_ID, USER_ID, "LR-001")).thenReturn(submitted);
+                .thenReturn(submitted);
 
         Map<String, Object> params = new HashMap<>();
         params.put("leaveType", "ANNUAL");
@@ -242,10 +232,8 @@ class LeaveRequestSubmitToolTest {
 
         Map<String, Object> result = invokeDoExecute(submitTool, FACTORY_ID, params, ctx());
 
-        // Both calls invoked
-        verify(leaveRequestService).create(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
+        verify(leaveRequestService).createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
                 eq(start), eq(end), any(BigDecimal.class), eq("私事"));
-        verify(leaveRequestService).submit(FACTORY_ID, USER_ID, "LR-001");
 
         String msg = result.get("message").toString();
         // R2 context: id + user + type + date range + duration + status
@@ -270,11 +258,6 @@ class LeaveRequestSubmitToolTest {
         LocalDate start = LocalDate.of(2026, 6, 1);
         LocalDate end = LocalDate.of(2026, 6, 1);  // 1 day
 
-        LeaveRequest draft = LeaveRequest.builder().id("LR-002").factoryId(FACTORY_ID)
-                .userId(USER_ID).leaveType(LeaveType.SICK)
-                .startDate(start).endDate(end)
-                .durationHours(new BigDecimal("8"))
-                .status(HrRequestStatus.DRAFT).build();
         LeaveRequest approved = LeaveRequest.builder().id("LR-002").factoryId(FACTORY_ID)
                 .userId(USER_ID).leaveType(LeaveType.SICK)
                 .startDate(start).endDate(end)
@@ -282,9 +265,8 @@ class LeaveRequestSubmitToolTest {
                 .status(HrRequestStatus.APPROVED)
                 .submittedAt(LocalDateTime.now()).build();
 
-        when(leaveRequestService.create(any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(draft);
-        when(leaveRequestService.submit(any(), any(), eq("LR-002"))).thenReturn(approved);
+        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(approved);
 
         Map<String, Object> params = new HashMap<>();
         params.put("leaveType", "SICK");
@@ -304,7 +286,7 @@ class LeaveRequestSubmitToolTest {
         LocalDate start = LocalDate.of(2026, 6, 1);
         LocalDate end = LocalDate.of(2026, 6, 3);
 
-        when(leaveRequestService.create(any(), any(), any(), any(), any(), any(), any()))
+        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new BusinessException(409,
                         "您在 2026-06-01 ~ 2026-06-05 期间已有请假申请 (LR-EXIST, 状态=SUBMITTED), 请先撤回或修改原申请"));
 
@@ -324,8 +306,7 @@ class LeaveRequestSubmitToolTest {
         assertNotNull(result.get("actionHint"));
         assertTrue(result.get("actionHint").toString().contains("查看现有申请"));
 
-        // submit NOT called because create threw
-        verify(leaveRequestService, never()).submit(any(), any(), any());
+        verify(leaveRequestService).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -385,6 +366,96 @@ class LeaveRequestSubmitToolTest {
         assertTrue(message.contains("年假"),
                 "Expected message to list 年假 as valid option, got: " + message);
         assertFalse(message.contains("ANNUAL"), "枚举码不给一线看: " + message);
+    }
+
+    // ─────────── B452: who may file for whom ───────────
+
+    private static final Long OTHER_ID = 2002L;
+
+    private Map<String, Object> behalfParams() {
+        Map<String, Object> params = new HashMap<>();
+        params.put("leaveType", "PERSONAL");
+        params.put("startDate", "2026-06-10");
+        params.put("endDate", "2026-06-10");
+        params.put("applicantUserId", OTHER_ID);
+        params.put("applicantScope", "OTHER");
+        return params;
+    }
+
+    @Test
+    @DisplayName("UT-LV-12: any-of gate keeps hr:read next to the frontline self code and hr:read_write")
+    void requiredPermissionsKeepHrReadForExistingSelfSubmitters() {
+        assertEquals(java.util.Set.of("hr:read", "hr:leave_submit_self", "hr:read_write"),
+                submitTool.getRequiredPermissions());
+    }
+
+    @Test
+    @DisplayName("UT-LV-13: frontline cannot file for someone else, even if the factory gave the role hr:read_write")
+    void frontlineCannotFileForOthers() {
+        for (String role : com.cretas.aims.service.intent.FrontlineAiWriteGrantService.FRONTLINE_ROLES.keySet()) {
+            for (boolean hrReadWrite : new boolean[] {false, true}) {
+                var actor = Map.<String, Object>of("factoryId", FACTORY_ID, "userId", USER_ID,
+                        "userRole", role, "permissions", hrReadWrite ? java.util.Set.of("hr:read_write") : java.util.Set.of());
+                BusinessException preview = assertThrows(BusinessException.class,
+                        () -> invokeDoPreview(submitTool, FACTORY_ID, behalfParams(), actor), role);
+                assertEquals(403, preview.getCode().intValue(), role);
+                assertTrue(preview.getMessage().contains("只能为本人"), preview.getMessage());
+                BusinessException execute = assertThrows(BusinessException.class,
+                        () -> invokeDoExecute(submitTool, FACTORY_ID, behalfParams(), actor), role);
+                assertEquals(403, execute.getCode().intValue(), role);
+            }
+        }
+        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("UT-LV-14: HR read-only non-frontline (dispatcher / workshop supervisor) files own leave, not others'")
+    void hrReadOnlyNonFrontlineFilesOwnLeaveButNotForOthers() throws Exception {
+        for (String role : new String[] {"dispatcher", "workshop_supervisor"}) {
+            var actor = Map.<String, Object>of("factoryId", FACTORY_ID, "userId", USER_ID, "userRole", role);
+            BusinessException denied = assertThrows(BusinessException.class,
+                    () -> invokeDoPreview(submitTool, FACTORY_ID, behalfParams(), actor), role);
+            assertEquals(403, denied.getCode().intValue(), role);
+            assertThrows(BusinessException.class,
+                    () -> invokeDoExecute(submitTool, FACTORY_ID, behalfParams(), actor), role);
+        }
+        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
+
+        // own leave: no delegation check at all, the record is written for the logged-in person
+        Map<String, Object> own = behalfParams();
+        own.remove("applicantUserId");
+        own.put("applicantScope", "SELF");
+        Map<String, Object> preview = invokeDoPreview(submitTool, FACTORY_ID, own, ctx());
+        assertEquals("PREVIEW", preview.get("status"));
+        assertEquals(USER_ID, preview.get("userId"));
+        when(leaveRequestService.createAndSubmit(eq(FACTORY_ID), eq(USER_ID), any(), any(), any(), any(), any()))
+                .thenReturn(LeaveRequest.builder().id("LR-OWN").factoryId(FACTORY_ID).userId(USER_ID)
+                        .leaveType(LeaveType.PERSONAL).startDate(LocalDate.of(2026, 6, 10)).endDate(LocalDate.of(2026, 6, 10))
+                        .durationHours(new BigDecimal("8")).status(HrRequestStatus.SUBMITTED).build());
+        invokeDoExecute(submitTool, FACTORY_ID, own, ctx());
+        verify(leaveRequestService).createAndSubmit(eq(FACTORY_ID), eq(USER_ID), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("UT-LV-15: HR writers cannot delegate in preview or execution")
+    void hrWriterCannotFileForAnotherEmployee() {
+        var actor = Map.<String, Object>of("factoryId", FACTORY_ID, "userId", USER_ID, "userRole", "hr_admin",
+                "permissions", java.util.Set.of("hr:read_write"));
+        for (String field : java.util.List.of("applicantUserId", "applicantName", "applicantScope")) {
+            var params = behalfParams();
+            params.remove("applicantUserId");
+            params.put("applicantScope", "SELF");
+            params.put(field, switch (field) {
+                case "applicantName" -> "张三";
+                case "applicantUserId" -> OTHER_ID;
+                default -> "OTHER";
+            });
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> invokeDoPreview(submitTool, FACTORY_ID, params, actor)).getCode().intValue(), field);
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> invokeDoExecute(submitTool, FACTORY_ID, params, actor)).getCode().intValue(), field);
+        }
+        verifyNoInteractions(leaveRequestService, leaveBalanceService);
     }
 
     // ─────────── Helpers ───────────
