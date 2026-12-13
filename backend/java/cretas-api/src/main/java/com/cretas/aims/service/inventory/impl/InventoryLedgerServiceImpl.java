@@ -626,6 +626,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         // 期末金额 (诚实 null 当无价格时)
         BigDecimal closingAmount = null;
         BigDecimal movingAvgUnitPrice = null;
+        BigDecimal outboundAmount = null;
 
         boolean amountKnown = !opening.unknown() && !inboundValuation.unknown();
         if (amountKnown && (inboundAmount != null || openingAmount != null)) {
@@ -634,7 +635,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             BigDecimal adjAmount = nvl(adjustAmount);
             BigDecimal openAmt = nvl(openingAmount);
             // 出库金额: 按移动均价 (期初均价 * 出库量) 估算
-            BigDecimal avgPrice = (openAmt.add(inAmount).compareTo(ZERO) > 0
+            BigDecimal avgPrice = (openAmt.add(inAmount).compareTo(ZERO) >= 0
                     && nvl(openingQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
                     ? openAmt.add(inAmount)
                     .divide(nvl(openingQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
@@ -650,13 +651,11 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 if (closingBeforeSample.compareTo(ZERO) > 0) {
                     movingAvgUnitPrice = closingAmount.divide(closingBeforeSample, PRICE_SCALE, RoundingMode.HALF_UP);
                 }
+                // 库存耗尽时没有期末均价，沿用扣减时的均价。缺少计价依据时保留 null。
+                outboundAmount = totalOut.multiply(movingAvgUnitPrice != null ? movingAvgUnitPrice : avgPrice)
+                        .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
             }
         }
-
-        BigDecimal outboundAmount = amountKnown && (inboundAmount != null || openingAmount != null)
-                ? totalOut.multiply(movingAvgUnitPrice != null ? movingAvgUnitPrice : ZERO)
-                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP)
-                : null;
 
         return InventoryLedgerLineDTO.builder()
                 .materialTypeId(mt.getId())
@@ -813,7 +812,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     ? nvl(profitAmount).subtract(nvl(lossAmount))
                     : ZERO;
             // 移动均价估算 (同 buildLine 出库金额估算口径): (期初金额+入库金额) / (期初数量+入库数量)
-            BigDecimal avgPrice = (baseAmt.add(inAmt).compareTo(ZERO) > 0
+            BigDecimal avgPrice = (baseAmt.add(inAmt).compareTo(ZERO) >= 0
                     && nvl(baseQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
                     ? baseAmt.add(inAmt)
                     .divide(nvl(baseQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)

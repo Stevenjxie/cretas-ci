@@ -682,6 +682,53 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
+    void depletedStockUsesIssuePriceAndNeverInventsZeroForMissingPrice() {
+        LocalDate day = transferDay.minusDays(15);
+        Long owner = material.getCreatedBy();
+        var stock = batch("DEPLETED", SOURCE, day, "5", "5", owner);
+        stock.setSourceDocType("OPENING");
+        stock.setUnitPrice(new BigDecimal("4"));
+        consumption(stock, "5", "RAW_MATERIAL", day.atTime(8, 0), day.atTime(9, 0), owner);
+        em.flush();
+        var priced = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(priced.getClosingQty()).isZero();
+        assertThat(priced.getMovingAvgUnitPrice()).isNull();
+        assertThat(priced.getOutboundAmount()).isEqualByComparingTo("20.00");
+        stock.setUnitPrice(null);
+        em.flush();
+        var unknown = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(unknown.getOutboundAmount()).isNull();
+        assertThat(unknown.isAmountUnknown()).isTrue();
+    }
+
+    @Test
+    void zeroPricedGiftStaysKnownOnReceiptAndThroughSnapshotGap() {
+        LocalDate first = transferDay.withDayOfMonth(1).plusMonths(2);
+        LocalDate closed = first.minusMonths(1);
+        var period = AccountingPeriod.builder().factoryId(FACTORY).year(closed.getYear())
+                .month(closed.getMonthValue()).status(AccountingPeriod.Status.CLOSED).build();
+        em.persist(period);
+        em.persist(InventoryLedgerSnapshot.builder().factoryId(FACTORY).accountingPeriodId(period.getId())
+                .materialTypeId(MATERIAL).unit("kg").closingQty(BigDecimal.ZERO).closingAmount(BigDecimal.ZERO).build());
+        var gift = newBatch("FREE-ZERO", SOURCE, first, "1", "0", material.getCreatedBy());
+        gift.setSourceDocType("FREE_GIFT");
+        gift.setOriginalReceiptQuantity(BigDecimal.ONE);
+        gift.setUnitPrice(BigDecimal.ZERO);
+        em.persist(gift);
+        em.flush();
+        var receipt = ledger.getLedger(FACTORY, first, first, MATERIAL).get(0);
+        assertThat(receipt.getInboundAmount()).isZero();
+        assertThat(receipt.getClosingAmount()).isEqualByComparingTo("0.00");
+        assertThat(receipt.getMovingAvgUnitPrice()).isZero();
+        assertThat(receipt.isAmountUnknown()).isFalse();
+        var next = ledger.getLedger(FACTORY, first.plusDays(1), first.plusDays(1), MATERIAL).get(0);
+        assertThat(next.getOpeningQty()).isEqualByComparingTo("1");
+        assertThat(next.getOpeningAmount()).isEqualByComparingTo("0.00");
+        assertThat(next.getClosingAmount()).isEqualByComparingTo("0.00");
+        assertThat(next.isAmountUnknown()).isFalse();
+    }
+
+    @Test
     void rollsClosedSnapshotThroughPostedEventsBeforeTheRequestedDay() {
         LocalDate day = transferDay.withDayOfMonth(1).plusMonths(2).plusDays(8);
         LocalDate closedMonth = day.minusMonths(1);
