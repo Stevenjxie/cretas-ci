@@ -33,7 +33,8 @@ from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from smartbi_compat._rbac_role import require_analytics_read
-from smartbi.services.dashboard_price_projection import price_projected_route
+from smartbi.services.dashboard_price_projection import platform_reader, price_projected_route
+from smartbi.services import insight_price_visibility
 from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
@@ -1849,7 +1850,13 @@ def _build_empty_dashboard_response() -> dict:
     )
 
 
-async def _get_finance_overview(factory_id: str, range_: DateRange) -> dict:
+async def ledger_visible(request: Request, *, dashboard: bool = False) -> bool:
+    if platform_reader(request):
+        return dashboard
+    return await insight_price_visibility.can_view_insight_prices_for_spec(request, "AR_AP")
+
+
+async def _get_finance_overview(factory_id: str, range_: DateRange, *, show_ledger: bool) -> dict:
     """3-state mirror of Java FinanceAnalysisServiceImpl.getFinanceOverview
     (line 111-189). Branching gated by SMARTBI_GOLD_READ_PRIMARY_ENABLED.
 
@@ -1884,11 +1891,11 @@ async def _get_finance_overview(factory_id: str, range_: DateRange) -> dict:
                 factory_id, str(e),
             )
 
-    return await _build_finance_overview_legacy(factory_id, range_)
+    return await _build_finance_overview_legacy(factory_id, range_, show_ledger=show_ledger)
 
 
 async def _build_finance_overview_legacy(
-    factory_id: str, range_: DateRange
+    factory_id: str, range_: DateRange, *, show_ledger: bool
 ) -> dict:
     """Java FinanceAnalysisServiceImpl.getFinanceOverview legacy path
     (line 149-189). Reused by 3-state dispatcher when flag=false OR
@@ -1904,7 +1911,7 @@ async def _build_finance_overview_legacy(
       182-189  build DashboardResponse
     """
     profit_metrics = await _get_profit_metrics(factory_id, range_)
-    receivable_metrics = await _get_receivable_metrics(factory_id, range_.end_date)
+    receivable_metrics = await _get_receivable_metrics(factory_id, range_.end_date) if show_ledger else []
     metric_results = profit_metrics + receivable_metrics
     kpi_cards = _convert_metrics_to_kpi_cards(metric_results)
 
@@ -1915,18 +1922,17 @@ async def _build_finance_overview_legacy(
         # Legacy map keys are part of the API contract. Only titles are display text.
         "利润趋势分析": profit_trend,
         "成本结构分析": await _get_cost_structure_chart(factory_id, range_.start_date, range_.end_date),
-        "应收账款账龄分布": await _get_receivable_aging_chart(factory_id, range_.end_date),
     }
+    if show_ledger:
+        charts["应收账款账龄分布"] = await _get_receivable_aging_chart(factory_id, range_.end_date)
 
-    overdue_rankings = await _get_overdue_customer_ranking(
-        factory_id, range_.end_date
-    )
+    overdue_rankings = await _get_overdue_customer_ranking(factory_id, range_.end_date) if show_ledger else []
     rankings = {"overdue_customers": overdue_rankings}
 
     ai_insights = _generate_finance_insights(metric_results, overdue_rankings)
     suggestions = _generate_finance_suggestions(metric_results, overdue_rankings)
 
-    return _new_dashboard_response_dict(
+    result = _new_dashboard_response_dict(
         kpi_cards=kpi_cards,
         charts=charts,
         rankings=rankings,
@@ -1934,6 +1940,9 @@ async def _build_finance_overview_legacy(
         suggestions=suggestions,
         last_updated=_utc_now_iso(),
     )
+    if not show_ledger:
+        result["arApAmountNotice"] = _finance_say("AR_AP_DENIED")
+    return result
 
 
 async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
@@ -2991,16 +3000,16 @@ async def _get_payable_aging_chart(factory_id: str, end_date: date) -> dict:
 # ============================================================
 
 
-async def _get_comprehensive_finance_analysis(factory_id: str, range_: DateRange) -> dict:
+async def _get_comprehensive_finance_analysis(factory_id: str, range_: DateRange, *, show_ledger: bool) -> dict:
     """Java reference: SmartBIServiceImpl.getComprehensiveAnalysis line 600-605 + 612-613.
 
     A.5 recorded F999 Jackson key order (NOT Java put-order):
       [overview, costStructure, dateRange, generatedAt, profitMetrics, receivableAging]
     """
-    overview = await _get_finance_overview(factory_id, range_)
+    overview = await _get_finance_overview(factory_id, range_, show_ledger=show_ledger)
     profit_metrics = await _get_profit_metrics(factory_id, range_)
     cost_structure = await _get_cost_structure_chart(factory_id, range_.start_date, range_.end_date)
-    receivable_aging = await _get_receivable_aging_chart(factory_id, range_.end_date)
+    receivable_aging = await _get_receivable_aging_chart(factory_id, range_.end_date) if show_ledger else None
 
     return {
         "overview":         overview,
@@ -3480,12 +3489,15 @@ async def get_finance_analysis(
     range_ = DateRange.custom(startDate, endDate)
 
     if not analysisType or analysisType == "overview":
-        result = await _get_comprehensive_finance_analysis(auth.factory_id, range_)
+        result = await _get_comprehensive_finance_analysis(auth.factory_id, range_, show_ledger=await ledger_visible(request))
         return wrap_response(strip_price_for_role(result, auth.role))
 
-    if analysisType == "payable":
-        result = await _get_payable_analysis(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
+    if analysisType in {"receivable", "payable"}:
+        if not await ledger_visible(request):
+            return wrap_response({"amountsHidden": True, "metrics": None, "agingChart": None,
+                                  "arApAmountNotice": _finance_say("AR_AP_DENIED")})
+        read = _get_receivable_analysis if analysisType == "receivable" else _get_payable_analysis
+        return wrap_response(await read(auth.factory_id, startDate, endDate))
 
     if analysisType == "profit":
         result = await _get_profit_analysis(auth.factory_id, startDate, endDate)
@@ -3497,10 +3509,6 @@ async def get_finance_analysis(
 
     if analysisType == "budget":
         result = await _get_budget_analysis(auth.factory_id, startDate, endDate)
-        return wrap_response(strip_price_for_role(result, auth.role))
-
-    if analysisType == "receivable":
-        result = await _get_receivable_analysis(auth.factory_id, startDate, endDate)
         return wrap_response(strip_price_for_role(result, auth.role))
 
     return wrap_response(

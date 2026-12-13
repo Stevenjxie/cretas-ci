@@ -27,9 +27,9 @@ public record ToolReadAccess(String factoryId, AuthenticatedActor actor, ToolPri
     public List<Object> fingerprint() {
         var identity = actor == null ? List.of() : List.of(actor.type().name(), actor.id(),
                 Objects.toString(actor.factoryId(), ""), Objects.toString(actor.role(), ""));
-        return List.of("tool-read-v3", Objects.toString(factoryId, ""), identity,
+        return List.of("tool-read-v4", Objects.toString(factoryId, ""), identity,
                 price == null ? List.of() : price.cacheFingerprint(),
-                ledger.scope().name(), ledger.owners().stream().distinct().sorted().toList(), ledger.reportAmountGrant());
+                ledger.scope().name(), ledger.owners().stream().distinct().sorted().toList());
     }
 
     public ArApAmountAccess.Binding bind() {

@@ -93,7 +93,7 @@ class _Pool:
 
 @pytest.fixture
 async def entry(monkeypatch):
-    policy = SimpleNamespace(allowed=False, purchase_allowed=False, purchase_ack=True, available=True, calls=0,
+    policy = SimpleNamespace(allowed=False, purchase_allowed=False, purchase_ack=True, available=True, calls=0, ledger_calls=0, ledger_ack=True,
                              identity={"factoryId": FACTORY, "userId": "42", "role": ROLE})
     monkeypatch.setenv("JAVA_API_BASE_URL", "http://127.0.0.1:10010")
     monkeypatch.setenv("INTERNAL_API_SECRET", INTERNAL)
@@ -101,10 +101,15 @@ async def entry(monkeypatch):
 
     def check(request):
         assert request.url.path == "/api/internal/permissions/insight-price-view"
-        policy.calls += 1
         params = dict(request.url.params)
         spec = params.pop("spec", "SALES_OR_FINANCE")
         assert params == policy.identity  # the signed identity
+        if spec == "AR_AP":
+            policy.ledger_calls += 1
+            return httpx.Response(200 if policy.available else 503,
+                                  headers={"X-Insight-Price-Spec": spec} if policy.ledger_ack else {},
+                                  json={"success": True, "data": {"allowed": policy.allowed}})
+        policy.calls += 1
         return httpx.Response(200 if policy.available else 503,
                               headers={"X-Insight-Price-Spec": "PURCHASE"} if spec == "PURCHASE" and policy.purchase_ack else {},
                               json={"success": True, "data": {"allowed": policy.purchase_allowed if spec == "PURCHASE" else policy.allowed}})
@@ -458,6 +463,7 @@ async def test_grant_revoke_and_outage_decide_every_dashboard_read(entry, route)
     policy.allowed, policy.available = True, False
     assert_clean((await call(client, route)).text)
     assert policy.calls == 4
+    assert policy.ledger_calls == (4 if route[1] in {f"{BASE}/dashboard", f"{BASE}/analysis/finance"} else 0)
 
 
 @pytest.mark.parametrize("role,sales,purchase,available", [
@@ -523,6 +529,22 @@ async def test_factory_token_with_platform_shape_still_needs_java_purchase_decis
     assert_clean(json.dumps(data["sales"]))
     assert_clean(json.dumps(data["procurement"]))
     assert data["amountsHidden"] is True
+
+
+async def test_dashboard_requires_acknowledged_ledger_grant_and_rechecks_every_read(entry):
+    client, policy, monkeypatch = entry
+    seen = []
+
+    async def composite(*_args, show_ledger, **_kwargs):
+        seen.append(show_ledger)
+        return {"finance": {"balance": 83112 if show_ledger else None}}
+
+    monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
+    for policy.allowed, policy.ledger_ack in [(True, False), (True, True), (False, True)]:
+        result = await call(client, ("GET", f"{BASE}/dashboard", {}))
+        assert ("83112" in result.text) == (policy.allowed and policy.ledger_ack)
+    assert seen == [False, True, False]
+    assert policy.ledger_calls == 3
 
 
 async def test_purchase_denied_when_old_java_does_not_acknowledge_spec(entry):

@@ -145,6 +145,18 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.security.ArApAmountAccess arApAmounts;
 
+    private boolean showsLedger(String factoryId) {
+        return com.cretas.aims.security.ArApAmountAccess.currentOrDenied(arApAmounts, factoryId).wholeFactory();
+    }
+
+    // Individual metrics can be requested directly by SmartBI, outside the overview.
+    private void requireLedger(String factoryId) {
+        if (!showsLedger(factoryId)) {
+            throw new com.cretas.aims.exception.BusinessException(403,
+                    com.cretas.aims.security.ArApAmountAccess.deniedMessage());
+        }
+    }
+
     @Override
     public DashboardResponse getFinanceOverview(String factoryId, LocalDate startDate, LocalDate endDate) {
         log.info("获取财务概览: factoryId={}, startDate={}, endDate={}", factoryId, startDate, endDate);
@@ -184,7 +196,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         // 获取核心KPI指标
         List<MetricResult> metricResults = new ArrayList<>();
         metricResults.addAll(getProfitMetrics(factoryId, startDate, endDate));
-        boolean showLedger = arApAmounts != null && arApAmounts.current(factoryId).wholeFactory();
+        boolean showLedger = showsLedger(factoryId);
         if (showLedger) metricResults.addAll(getReceivableMetrics(factoryId, endDate));
         List<KPICard> kpiCards = convertToKPICards(metricResults);
 
@@ -618,6 +630,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
 
     @Override
     public ChartConfig getReceivableAgingChart(String factoryId, LocalDate date) {
+        requireLedger(factoryId);
         log.info("获取应收账龄分布图: factoryId={}, date={}", factoryId, date);
 
         // 获取截止日期前的应收数据
@@ -659,6 +672,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
 
     @Override
     public List<MetricResult> getReceivableMetrics(String factoryId, LocalDate date) {
+        requireLedger(factoryId);
         log.info("获取应收指标: factoryId={}, date={}", factoryId, date);
 
         List<SmartBiFinanceData> arData = filterToLatestUpload(financeDataRepository.findByFactoryIdAndRecordTypeAndRecordDateBetween(
@@ -766,6 +780,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
 
     @Override
     public List<RankingItem> getOverdueCustomerRanking(String factoryId, LocalDate date) {
+        requireLedger(factoryId);
         log.info("获取逾期客户排名: factoryId={}, date={}", factoryId, date);
 
         List<SmartBiFinanceData> arData = filterToLatestUpload(financeDataRepository.findByFactoryIdAndRecordTypeAndRecordDateBetween(

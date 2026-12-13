@@ -50,6 +50,13 @@ async def factory_details(payload: FactoryDetailsRequest, request: Request):
                 factory_finance_access, permission_unavailable_message,
             )
 
+            if requirement == 'receivables':
+                from smartbi.services import insight_price_visibility
+                from smartbi_compat.finance_locale import say
+                can_price = await insight_price_visibility.can_view_insight_prices_for_spec(request, "AR_AP")
+                if not can_price:
+                    raise details.DetailError(403, say('AR_AP_DENIED', request_ai_locale(request)))
+                requirement = 'full_scope'
             statement_detail = requirement == 'statement_amounts'
             if not (statement_detail or can_price):
                 raise details.DetailError(403, '当前身份没有该财务详情查看权限')

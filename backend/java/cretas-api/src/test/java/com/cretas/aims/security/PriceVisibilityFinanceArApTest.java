@@ -38,11 +38,11 @@ class PriceVisibilityFinanceArApTest {
     }
 
     @Test
-    void financeReadDoesNotRequirePurchasePriceAndGrantsCounterpartyAmounts() {
+    void financeReadAloneDoesNotGrantAmounts() {
         when(permissions.hasPermission(any(User.class), anyString())).thenReturn(false);
         when(permissions.hasFreshFinanceRead(user)).thenReturn(true);
 
-        assertThat(visibility.canViewFinanceArApAmounts(user)).isTrue();
-        assertThat(visibility.canViewArApAmounts(user, true)).isTrue();
+        assertThat(visibility.canViewFinanceArApAmounts(user)).isFalse();
+        assertThat(visibility.canViewArApAmounts(user, true)).isFalse();
     }
 }

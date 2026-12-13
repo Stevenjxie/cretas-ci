@@ -381,12 +381,12 @@ def test_alerts_finance_aging_red_over_90_days(monkeypatch):
     monkeypatch.setattr(
         analysis,
         "_query_finance_data",
-        lambda fid, rng: [
+        lambda fid, rng, *, show_ledger: [
             _finance_row(customer="客户A", receivable=10000, aging=120),
         ],
     )
     rng = DateRange(date(2026, 5, 1), date(2026, 5, 31))
-    alerts = analysis._generate_finance_alerts("F001", rng)
+    alerts = analysis._generate_finance_alerts("F001", rng, show_ledger=True)
     aging_alerts = [a for a in alerts if a["metric"] == "账龄天数"]
     assert len(aging_alerts) == 1
     a = aging_alerts[0]
@@ -403,12 +403,12 @@ def test_alerts_finance_no_alerts_when_aging_below_yellow(monkeypatch):
     monkeypatch.setattr(
         analysis,
         "_query_finance_data",
-        lambda fid, rng: [
+        lambda fid, rng, *, show_ledger: [
             _finance_row(customer="客户A", receivable=10000, aging=30),
         ],
     )
     rng = DateRange(date(2026, 5, 1), date(2026, 5, 31))
-    alerts = analysis._generate_finance_alerts("F001", rng)
+    alerts = analysis._generate_finance_alerts("F001", rng, show_ledger=True)
     aging_alerts = [a for a in alerts if a["metric"] == "账龄天数"]
     assert aging_alerts == []
 
@@ -418,12 +418,12 @@ def test_alerts_finance_skips_zero_receivable_rule1(monkeypatch):
     monkeypatch.setattr(
         analysis,
         "_query_finance_data",
-        lambda fid, rng: [
+        lambda fid, rng, *, show_ledger: [
             _finance_row(customer="ZeroBalance", receivable=0, aging=120),
         ],
     )
     rng = DateRange(date(2026, 5, 1), date(2026, 5, 31))
-    alerts = analysis._generate_finance_alerts("F001", rng)
+    alerts = analysis._generate_finance_alerts("F001", rng, show_ledger=True)
     assert [a for a in alerts if a["metric"] == "账龄天数"] == []
 
 
@@ -452,13 +452,13 @@ def test_alerts_all_branch_sorts_by_severity_desc(monkeypatch):
     monkeypatch.setattr(
         analysis,
         "_query_finance_data",
-        lambda fid, rng: [
+        lambda fid, rng, *, show_ledger: [
             _finance_row(customer="C", receivable=10000, aging=75),  # yellow
         ],
     )
     monkeypatch.setattr(analysis, "_query_department_data", lambda fid, rng: [])
     rng = DateRange(date(2026, 5, 1), date(2026, 5, 31))
-    alerts = analysis._generate_all_alerts("F001", rng)
+    alerts = analysis._generate_all_alerts("F001", rng, show_ledger=True)
     levels = [a["level"] for a in alerts]
     # RED must come before YELLOW
     assert levels[0] == "RED"
@@ -466,11 +466,38 @@ def test_alerts_all_branch_sorts_by_severity_desc(monkeypatch):
         assert levels.index("RED") < levels.index("YELLOW")
 
 
+@pytest.mark.parametrize("suffix", ["", "?category=finance"])
+def test_alerts_ar_ap_revocation_hides_messages_and_total(test_client, monkeypatch, suffix):
+    from smartbi.services import insight_price_visibility
+
+    allowed = True
+
+    async def grant(request, spec):
+        return allowed if spec == "AR_AP" else True
+
+    monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices_for_spec", grant)
+    monkeypatch.setattr(analysis, "_query_sales_data", lambda *_: [])
+    monkeypatch.setattr(analysis, "_query_department_data", lambda *_: [])
+    monkeypatch.setattr(analysis, "_query_finance_data", lambda *args, **kwargs: [
+        _finance_row(customer="QA", receivable=91357913, aging=120, budget=100, actual=200)])
+    url = "/api/mobile/F001/smart-bi/alerts" + suffix
+    headers = _auth_header(role="department_admin")
+    visible = test_client.get(url, headers=headers).json()["data"]
+    assert any(item["value"] == 91357913 for item in visible)
+    assert any("91357913" in item["message"] for item in visible)
+    allowed = False
+    hidden = test_client.get(url, headers=headers)
+    assert "91357913" not in hidden.text
+    body = hidden.json()
+    assert body["amountsHidden"] and body["receivableAmount"] is None and body["arApAmountNotice"]
+    assert len(body["data"]) == 1 and "预算" in body["data"][0]["message"]
+
+
 def test_alerts_endpoint_returns_envelope(test_client, monkeypatch):
     """Endpoint default (no category) wraps _generate_all_alerts in envelope."""
     fake_alerts = [{"id": "a-1", "level": "RED", "category": "sales"}]
     monkeypatch.setattr(
-        analysis, "_generate_all_alerts", lambda fid, rng: fake_alerts
+        analysis, "_generate_all_alerts", lambda fid, rng, *, show_ledger: fake_alerts
     )
     r = test_client.get(
         "/api/mobile/F001/smart-bi/alerts",

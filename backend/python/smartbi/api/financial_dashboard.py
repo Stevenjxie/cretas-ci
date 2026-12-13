@@ -315,7 +315,7 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
             from smartbi.services.factory_charts.finance_auth import factory_finance_access
             finance_access = await factory_finance_access(http_request, factory_id)
             extra_data, extra_errors, more_gaps = await finance_sources.load(
-                factory_id, request, finance_access, can_view_receivables=can_price,
+                factory_id, request, finance_access, auth_request=http_request, can_view_prices=can_price,
                 locale=request_ai_locale(http_request))
             datasets.extend(extra_data)
             errors.extend(extra_errors)
@@ -355,6 +355,11 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
     stock_read_at = native_period.read_at() if request.include_current_stock else None
     material_stock = bool(stock_ask and native_period.material_stock_listing(stock_ask.question))
     subject_options = {'material_stock': True} if material_stock else {}
+    ar_mask = {}
+    if any(gap.get('id') in {'finance.permissions', 'finance.unavailable'} for gap in extra_gaps):
+        from smartbi_compat.finance_locale import say
+        ar_mask = {'amountsHidden': True, 'receivableAmount': None,
+                   'arApAmountNotice': say('AR_AP_DENIED', request_ai_locale(http_request))}
     subjects = engine.analysis_subjects(datasets, can_price, **subject_options)
     scoped_datasets, subject_gap, scope_label = engine.scope_datasets(
         datasets, request, subjects, can_price, **subject_options)
@@ -546,6 +551,7 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
         **({'sourceReads': [production_read]} if production_read else {}),
         **({'currentStock': stock_readings} if stock_readings is not None else {}),
         'unavailable': gaps + extra_gaps,
+        **ar_mask,
         'sourceErrors': errors,
     }})
 
@@ -634,6 +640,7 @@ def _analysis_response(data: dict[str, Any], *, factory_id: str, source: str,
         'selectedIds': selected_ids,
         'recommendations': recommendations,
         'catalog': catalog,
+        **{key: data[key] for key in ('amountsHidden', 'receivableAmount', 'arApAmountNotice') if key in data},
         'facts': facts,
         'limitations': limitations,
         'sourceErrors': data.get('sourceErrors') or [],

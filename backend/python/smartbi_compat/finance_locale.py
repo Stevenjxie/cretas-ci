@@ -13,6 +13,7 @@ from common.locale import ACCEPT_LANGUAGE, DEFAULT_LANGUAGE, resolve_locale
 
 _TEXTS: dict[str, dict[str, str]] = {
     "zh-CN": {
+        "AR_AP_DENIED": "没有查看往来金额的权限",
         "GROSS_PROFIT": "销售收入减去销售成本",
         "GROSS_MARGIN": "毛利额占销售收入的比例",
         "NET_PROFIT": "毛利减去各项费用后的利润",
@@ -58,6 +59,7 @@ _TEXTS: dict[str, dict[str, str]] = {
         "BUDGET_REMAINING_DESC": "剩余可用预算额度",
     },
     "en-US": {
+        "AR_AP_DENIED": "You do not have permission to view receivable, payable, or advance balances.",
         "GROSS_PROFIT": "Sales revenue minus cost of sales",
         "GROSS_MARGIN": "Gross profit as a share of sales revenue",
         "NET_PROFIT": "Profit after expenses are deducted from gross profit",
@@ -103,6 +105,7 @@ _TEXTS: dict[str, dict[str, str]] = {
         "BUDGET_REMAINING_DESC": "Remaining available budget",
     },
     "it-IT": {
+        "AR_AP_DENIED": "Non hai il permesso di visualizzare gli importi di crediti, debiti o anticipi.",
         "GROSS_PROFIT": "Ricavi di vendita meno costo del venduto",
         "GROSS_MARGIN": "Margine lordo in percentuale dei ricavi di vendita",
         "NET_PROFIT": "Utile dopo la detrazione delle spese dal margine lordo",

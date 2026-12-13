@@ -153,7 +153,7 @@ async def test_owner_and_expiry_metadata_are_checked_before_snapshot_rows(monkey
 @pytest.mark.parametrize('source,expected', [
     ('production · auth-fixture', 'full_scope'),
     ('cashflow · existing snapshot', 'statement_amounts'),
-    ('receivables · existing snapshot', 'full_scope'),
+    ('receivables · existing snapshot', 'receivables'),
     ('historical-inventory · existing snapshot', 'full_scope'),
 ])
 async def test_finance_requirement_shared_is_metadata_only_and_never_calls_cost_rpc(monkeypatch, source, expected):
