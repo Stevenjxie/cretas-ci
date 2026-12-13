@@ -147,7 +147,7 @@ public class ShortageCaseActionController {
         return ApiResponse.success(chk.getDetail(), OutcomeCheckView.of(chk));
     }
 
-    @RequirePermission({"procurement:read_write", "production:read_write"})
+    @RequirePermission(value = {"procurement:read_write", "production:read_write"}, shortageDecision = true)
     @PostMapping("/decision")
     @Operation(summary = "取消 / 转人工 / 关闭", description = "原因必填; 关闭只在缺口已解决时允许")
     public ApiResponse<ShortageCase.Stage> decide(@PathVariable String factoryId, @PathVariable String caseId,

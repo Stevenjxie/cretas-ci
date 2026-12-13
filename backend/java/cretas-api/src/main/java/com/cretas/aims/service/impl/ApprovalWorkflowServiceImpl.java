@@ -9,6 +9,7 @@ import com.cretas.aims.exception.EntityNotFoundException;
 import com.cretas.aims.repository.config.ApprovalWorkflowRepository;
 import com.cretas.aims.repository.workflow.ApprovalWorkflowInstanceRepository;
 import com.cretas.aims.service.ApprovalWorkflowService;
+import com.cretas.aims.service.shortage.ShortageDecisionPolicy;
 import com.cretas.aims.service.workflow.DecisionTypeMetadata;
 import com.cretas.aims.service.workflow.DecisionTypeMetadataRegistry;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -43,6 +44,9 @@ public class ApprovalWorkflowServiceImpl implements ApprovalWorkflowService {
 
     @Autowired
     private DecisionTypeMetadataRegistry decisionTypeMetadataRegistry;
+
+    @Autowired
+    private ShortageDecisionPolicy shortageDecisionPolicy;
 
     private static final Set<String> VALID_NODE_TYPES = Set.of(
             "start", "approval", "condition", "parallel", "join", "notify", "end");
@@ -122,6 +126,9 @@ public class ApprovalWorkflowServiceImpl implements ApprovalWorkflowService {
         if (partial.getPriority() != null) existing.setPriority(partial.getPriority());
         if (partial.getEnabled() != null) existing.setEnabled(partial.getEnabled());
 
+        if (Boolean.TRUE.equals(existing.getEnabled()) && "published".equals(existing.getPublishStatus())) {
+            validateShortageSigner(existing);
+        }
         // 结构校验 (在合并后)
         Map<String, Object> validation = validateGraph(existing);
         if (!(Boolean) validation.get("valid")) {
@@ -256,6 +263,7 @@ public class ApprovalWorkflowServiceImpl implements ApprovalWorkflowService {
         }
         assertBusinessRuntimeWired(workflow);
 
+        validateShortageSigner(workflow);
         // 发布前再次校验
         Map<String, Object> validation = validateGraph(workflow);
         if (!(Boolean) validation.get("valid")) {
@@ -312,6 +320,7 @@ public class ApprovalWorkflowServiceImpl implements ApprovalWorkflowService {
                         .withCode("OA_WORKFLOW_NOT_PUBLISHED")
                         .withHint("请先完成校验并发布该草稿");
             }
+            validateShortageSigner(workflow);
             assertPurchaseApprovalRolesForActivation(workflow);
             boolean otherActive = workflowRepository
                     .findActiveByDecisionType(factoryId, workflow.getDecisionType())
@@ -326,6 +335,12 @@ public class ApprovalWorkflowServiceImpl implements ApprovalWorkflowService {
 
         workflow.setEnabled(enabled);
         return workflowRepository.save(workflow);
+    }
+
+    private void validateShortageSigner(ApprovalWorkflow workflow) {
+        if (workflow.getDecisionType() == DecisionType.SHORTAGE_DECISION) {
+            shortageDecisionPolicy.requireSigner(workflow);
+        }
     }
 
     private void assertBusinessRuntimeWired(ApprovalWorkflow workflow) {

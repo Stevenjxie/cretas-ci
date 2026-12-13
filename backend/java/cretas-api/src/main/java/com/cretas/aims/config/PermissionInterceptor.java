@@ -7,6 +7,8 @@ import com.cretas.aims.permission.PermissionModuleCatalog;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.shortage.ShortageDecisionPolicy;
+import org.springframework.web.servlet.HandlerMapping;
 import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.i18n.SupportedLocale;
@@ -33,6 +35,9 @@ import java.util.Optional;
  */
 @Component
 public class PermissionInterceptor implements HandlerInterceptor {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ShortageDecisionPolicy shortageDecisionPolicy;
 
     private final PermissionService permissionService;
     private final UserRepository userRepository;
@@ -71,6 +76,17 @@ public class PermissionInterceptor implements HandlerInterceptor {
         }
 
         var typed = com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null);
+        if (annotation.shortageDecision()) {
+            Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
+            String factoryId = variables instanceof Map<?, ?> path && path.get("factoryId") instanceof String id
+                    ? id : null;
+            var access = shortageDecisionPolicy.access(factoryId, typed);
+            if (access == ShortageDecisionPolicy.Access.ALLOW) return true;
+            if (access != ShortageDecisionPolicy.Access.LEGACY) {
+                sendError(response, HttpServletResponse.SC_FORBIDDEN, ErrorMessages.text("shortage.decision.denied"));
+                return false;
+            }
+        }
         if (typed != null && typed.isPlatformAdmin()) {
             if (typed.hasFactoryBypass()) return true;
             sendError(response, HttpServletResponse.SC_FORBIDDEN, ErrorMessages.text("guard.permissionPlatformDenied"));

@@ -67,7 +67,11 @@ class DecisionTypeMetadataRegistryTest {
             assertNotNull(m.getDescription(), dt + " description null");
             assertNotNull(m.getCategory(), dt + " category null");
             assertNotNull(m.getDefaultApproverRoles(), dt + " approverRoles null");
-            if (dt == DecisionType.PRODUCTION_REPORT_CORRECTION_APPROVAL) {
+            if (dt == DecisionType.SHORTAGE_DECISION) {
+                assertTrue(m.getDefaultApproverRoles().isEmpty(), "缺料决定只允许本厂点名单签，禁止默认角色");
+                assertEquals("SHORTAGE_DECISION", m.getModuleCode());
+                assertTrue(m.isWired());
+            } else if (dt == DecisionType.PRODUCTION_REPORT_CORRECTION_APPROVAL) {
                 assertTrue(m.getDefaultApproverRoles().isEmpty(),
                         "报工修正的审批人必须完全由 OA 工作流配置，不得在代码里写死角色");
             } else {
