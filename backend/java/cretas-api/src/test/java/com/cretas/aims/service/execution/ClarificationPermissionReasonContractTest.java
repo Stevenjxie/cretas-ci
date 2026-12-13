@@ -38,7 +38,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>这里用<b>真实</b>的权限链 (ToolRbacEnforcer → ToolRbacGuard, 权限码只来自账号的权限配置) 和真实的
  * SKU 毛利率工具门 (finance:read | finance:read_write)。全被权限滤掉 ⇒ PERMISSION_DENIED + 与执行期一字不差的拒答;
- * 确实没有候选 ⇒ 澄清 + 可问的示例; 有一个能用 ⇒ 照常列选项 (阴性对照)。
+ * 确实没有候选 ⇒ 澄清 + 可问的示例; 只读首选可用 ⇒ 照常列选项 (阴性对照)。
  */
 @DisplayName("澄清候选全被权限滤掉: 说清缺什么权限 (与执行期拒答一致); 确实没有候选: 给可问的示例")
 class ClarificationPermissionReasonContractTest {
@@ -141,17 +141,23 @@ class ClarificationPermissionReasonContractTest {
     }
 
     @Test
-    @DisplayName("阴性对照: 同样的候选, 有财务查看的账号照常出选项; 有一个能用的候选时也不报权限")
-    void controls_financeHolderGetsChoices_andOneUsableCandidateMeansNormalClarification() {
+    @DisplayName("READ 首选可用时保留选项，首选被拒时不拿次选替代")
+    void controls_financeHolderGetsChoices_andUsableFirstChoiceMeansNormalClarification() {
         ClarificationCandidateService.Clarification finance = service(Set.of("finance:read"))
                 .clarify(match("SKU_GROSS_MARGIN", "REPORT_SALES_MARGIN_SUMMARY"), FACTORY, USER, ROLE, "READ");
         assertThat(finance.status()).isEqualTo("NEED_CLARIFICATION");
         assertThat(codes(finance)).containsExactly("SELECT_INTENT", "SELECT_INTENT", "REPHRASE");
 
         ClarificationCandidateService.Clarification mixed = service(Set.of("sales:read"))
-                .clarify(match("SKU_GROSS_MARGIN", "PRODUCTION_STATUS_QUERY"), FACTORY, USER, ROLE, "READ");
+                .clarify(match("PRODUCTION_STATUS_QUERY", "SKU_GROSS_MARGIN"), FACTORY, USER, ROLE, "READ");
         assertThat(mixed.status()).isEqualTo("NEED_CLARIFICATION");
         assertThat(mixed.message()).contains("生产进度查询").doesNotContain("需要的权限");
+
+        var denied = service(Set.of("sales:read"))
+                .clarify(match("SKU_GROSS_MARGIN", "PRODUCTION_STATUS_QUERY"), FACTORY, USER, ROLE, "READ");
+        assertThat(denied.status()).isEqualTo("PERMISSION_DENIED");
+        assertThat(denied.message()).contains("财务管理（查看）").doesNotContain("生产进度查询");
+        assertThat(codes(denied)).containsExactly("REPHRASE");
     }
 
     @Test
