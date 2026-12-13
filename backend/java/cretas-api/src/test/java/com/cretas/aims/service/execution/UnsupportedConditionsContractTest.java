@@ -160,7 +160,9 @@ class UnsupportedConditionsContractTest {
     @Test void previewRefusesGroundedConditionAndStripsEmptyMarker() throws Exception {
         var mapper = new ObjectMapper();
         var llm = mock(DashScopeClient.class);
-        var dispatch = new ToolDispatchService(mock(ToolRegistry.class), mapper, llm,
+        var registry = mock(ToolRegistry.class);
+        when(registry.isToolEnabledForFactory("F006", "report_production")).thenReturn(true);
+        var dispatch = new ToolDispatchService(registry, mapper, llm,
                 mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
                 mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));

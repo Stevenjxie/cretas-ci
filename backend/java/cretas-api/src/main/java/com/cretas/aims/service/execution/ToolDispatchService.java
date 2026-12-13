@@ -602,9 +602,8 @@ public class ToolDispatchService {
             // Request identity must be checked before parameter extraction or cache lookup.
             // A cached supplier result is subject to the same boundary as a fresh Tool call.
             // 身份门 + 功能开关与澄清候选共用一份判定 (ToolExecutionAdmission), 候选不许比这里放得宽。
-            IntentExecuteResponse admissionRefused = admissionRefusalResponse(tool, intent, factoryId, userId);
-            if (admissionRefused != null) {
-                return admissionRefused;
+            if (ToolExecutionAdmission.supplierIdentityRefused(tool, intent, factoryId, userId)) {
+                return admissionRefusalResponse(tool, intent, factoryId, ToolExecutionAdmission.Refusal.SUPPLIER_IDENTITY);
             }
 
             IntentExecuteResponse frontlineDenied = frontlineWriteDenied(tool, factoryId, intent, userRole);
@@ -695,6 +694,10 @@ public class ToolDispatchService {
                             .formattedText(rbac.getMessage())
                             .executedAt(LocalDateTime.now())
                             .build();
+                }
+                // Preview checks its data scope in executeToolPreviewBody before reading the switch.
+                if (ToolExecutionAdmission.toolDisabled(toolRegistry, factoryId, tool.getToolName())) {
+                    return admissionRefusalResponse(tool, intent, factoryId, ToolExecutionAdmission.Refusal.TOOL_DISABLED);
                 }
             }
 
@@ -1576,19 +1579,13 @@ public class ToolDispatchService {
     }
 
     /**
-     * 身份门 + 功能开关 (与澄清候选共用一份判定 {@link ToolExecutionAdmission}) 的回复; null = 放行。
+     * 身份门 + 功能开关 (与澄清候选共用一份判定 {@link ToolExecutionAdmission}) 的拒绝回复。
      * 执行出口与预览出口都用这一份。
      */
     private IntentExecuteResponse admissionRefusalResponse(ToolExecutor tool, AIIntentConfig intent,
-                                                           String factoryId, Long userId) {
-        java.util.Optional<ToolExecutionAdmission.Refusal> refused =
-                ToolExecutionAdmission.refusal(toolRegistry, tool, intent, factoryId, userId);
-        if (refused.isEmpty()) {
-            return null;
-        }
+                                                           String factoryId, ToolExecutionAdmission.Refusal admission) {
         // 任何拒绝都不往下执行: switch 表达式对枚举必须穷举 —— 以后新增一种 Refusal 而这里没写,
         // 编译就过不去 (不会落空放行; 候选侧按 isPresent 一律不出) (#1769 终审第 2 条)。
-        ToolExecutionAdmission.Refusal admission = refused.get();
         return switch (admission) {
             case SUPPLIER_IDENTITY -> IntentExecuteResponse.builder()
                 .intentRecognized(true)
@@ -1607,7 +1604,7 @@ public class ToolDispatchService {
                 // and cross-factory cases (e.g. F999 not configured → tool not enabled).
                 String disabledMsg = String.format(
                         "「%s」功能当前在工厂 %s 不可用。可能原因: 1. 该功能已被工厂管理员在功能配置中关闭;"
-                        + " 2. 当前工厂 (%s) 未开通此模块或工厂编号不存在; 3. 您的角色暂无此功能权限。"
+                        + " 2. 当前工厂 (%s) 未开通此模块或工厂编号不存在。"
                         + "建议: 联系工厂管理员在「功能配置」中开启, 或确认已切换到正确的工厂。",
                         intent.getIntentName(), factoryId, factoryId);
                 yield IntentExecuteResponse.builder()
@@ -1697,9 +1694,8 @@ public class ToolDispatchService {
                                                      IntentExecuteRequest request,
                                                      AIIntentConfig intent,
                                                      Long userId, String userRole) {
-        IntentExecuteResponse admissionRefused = admissionRefusalResponse(tool, intent, factoryId, userId);
-        if (admissionRefused != null) {
-            return admissionRefused;
+        if (ToolExecutionAdmission.supplierIdentityRefused(tool, intent, factoryId, userId)) {
+            return admissionRefusalResponse(tool, intent, factoryId, ToolExecutionAdmission.Refusal.SUPPLIER_IDENTITY);
         }
         IntentExecuteResponse frontlineDenied = frontlineWriteDenied(tool, factoryId, intent, userRole);
         if (frontlineDenied != null) {
@@ -1743,6 +1739,9 @@ public class ToolDispatchService {
         IntentExecuteResponse scopeDenied = factoryWideWriteDeniedResponse(tool, factoryId, intent, userId, userRole);
         if (scopeDenied != null) {
             return scopeDenied;
+        }
+        if (ToolExecutionAdmission.toolDisabled(toolRegistry, factoryId, tool.getToolName())) {
+            return admissionRefusalResponse(tool, intent, factoryId, ToolExecutionAdmission.Refusal.TOOL_DISABLED);
         }
         try {
             Map<String, Object> params = TrustedExecutionContext.merge(
