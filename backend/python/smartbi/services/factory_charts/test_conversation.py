@@ -847,6 +847,7 @@ async def test_selected_upload_nine_questions_keep_the_source_after_pending_subj
 
     monkeypatch.setattr("smartbi.config.get_pg_pool", load_pool)
     monkeypatch.setattr(chat, "can_view_insight_prices", configured_price_grant)
+    monkeypatch.setattr(api, "can_view_upload_prices", configured_price_grant)
 
     async def authorized_upload(request, factory_id, http_request):
         reads.append((request.upload_id, factory_id, http_request.state.factory_id))
