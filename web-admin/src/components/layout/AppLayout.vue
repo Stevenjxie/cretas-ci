@@ -25,6 +25,7 @@ import F006NativeToolbar from './F006NativeToolbar.vue';
 import { nativePlayback, restoreNativeDemo } from '@/demo/f006NativeRuntime';
 import { serializeSandboxLifecycle } from '@/demo/f006SandboxLifecycle';
 import GlobalAiControl from './GlobalAiControl.vue';
+import FactoryConfigAssistant from './FactoryConfigAssistant.vue';
 import { pageAgentState } from '@/ai/pageAgentRuntime';
 import { isTourFrame } from '@/demo/tour/frame';
 
@@ -243,6 +244,11 @@ function pinDraggedReference(event: DragEvent): void {
       </div>
     </div>
 
+    <FactoryConfigAssistant
+      v-if="!isReferenceFrame && !tourFrame && sandboxReady && !sandboxSession && !authStore.isPlatform && authStore.factoryId && authStore.user?.id"
+      :key="workspaceScope"
+      :factory-id="authStore.factoryId"
+    />
     <!-- Sprint 4 W1 C-INLINE-CS-1: 在线客服浮动入口 (固定右下角)。没配置客服地址时不显示：
          否则客户点开只看到「客服系统尚未配置」和环境变量名，还挡住页面右下角。 -->
     <InlineCustomerService v-if="!isReferenceFrame && customerServiceUrl.trim()" :service-url="customerServiceUrl" />

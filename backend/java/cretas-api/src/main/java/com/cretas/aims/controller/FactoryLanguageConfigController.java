@@ -51,6 +51,7 @@ public class FactoryLanguageConfigController {
     public ApiResponse<FactoryLanguageConfigService.Preview> preview(
             @PathVariable String factoryId, @RequestBody String request) {
         var body = readFields(request, "targetLanguage", "utterance");
+        service.requireIsolatedEntry();
         var result = service.preview(factoryId, body.get("targetLanguage").textValue(),
                 body.get("utterance").textValue());
         return ApiResponse.success(result.plan().display().message(), result);

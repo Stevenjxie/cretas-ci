@@ -43,6 +43,7 @@ public class FactoryTradeCaliberConfigController {
     public ApiResponse<FactoryTradeCaliberConfigService.Preview> preview(
             @PathVariable String factoryId, @RequestBody JsonNode body) {
         requireFields(body, "key", "value", "utterance");
+        service.requireIsolatedEntry();
         return ApiResponse.success(service.preview(factoryId, body.get("key").textValue(),
                 body.get("value").textValue(), body.get("utterance").textValue()));
     }
