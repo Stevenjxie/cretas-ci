@@ -98,6 +98,7 @@ from common.llm_anthropic import to_messages_request as _anthropic_request
 # ⛔ 模块级 import: 放在函数里的话, import 失败会被那个 `except Exception:
 #    logger.debug(...)` 吞掉 —— 记账**静默停摆**而没有任何信号。
 #    llm_budget 不 import llm_router, 无循环依赖。
+from common.ai_failures import MESSAGES, failure_text
 from common.llm_budget import record_local
 
 logger = logging.getLogger(__name__)
@@ -1153,8 +1154,8 @@ ALIYUN_DISABLED_MESSAGE = "图片识别暂不可用：已停用云端模型，�
 
 class AliyunDisabledError(DirectCallRefused):
     def __init__(self, message: str):
-        self.user_message = message
-        super().__init__(f"{message} (provider_disabled)")
+        self.user_message = failure_text("vision") if message == ALIYUN_DISABLED_MESSAGE else message
+        super().__init__(f"{self.user_message} (provider_disabled)")
 
 
 def require_aliyun(message: str = ALIYUN_DISABLED_MESSAGE) -> None:
@@ -3194,21 +3195,17 @@ class LLMChainExhausted(RuntimeError):
 
 
 class LocalModelBusy(LLMChainExhausted):
-    UNAVAILABLE = {
-        "zh-CN": "AI 服务暂时不可用，请联系管理员。",
-        "en-US": "The AI service is temporarily unavailable. Please contact your administrator.",
-        "it-IT": "Il servizio AI è temporaneamente non disponibile. Contatta l’amministratore.",
-    }
+    UNAVAILABLE = MESSAGES["local_unavailable"]
 
     def __init__(self, slot, errors, *, reason="local_busy"):
         super().__init__(slot, errors)
         self.reason = reason
-        self.args = (self.message_for("zh-CN"),)
+        self.args = (self.message_for(None),)
 
     def message_for(self, locale):
         if self.reason == "local_unavailable":
-            return self.UNAVAILABLE.get(locale, self.UNAVAILABLE["zh-CN"])
-        return "AI 正忙，请稍后再试"
+            return failure_text("local_unavailable", locale)
+        return failure_text("busy", locale)
 
 
 def _exhausted(slot, errors, *, empty_chain=False):

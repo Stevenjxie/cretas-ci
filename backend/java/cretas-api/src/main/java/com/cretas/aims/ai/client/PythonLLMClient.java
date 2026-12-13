@@ -780,7 +780,7 @@ public class PythonLLMClient implements RoutedLlmClient {
 
     private static void checkLocalModelReason(String reason) {
         if ("local_busy".equals(reason)) {
-            throw new BusinessException(503, "AI 正忙，请稍后再试").withCode("LOCAL_MODEL_BUSY");
+            throw new BusinessException(503, ErrorMessages.text("ai.failure.busy")).withCode("LOCAL_MODEL_BUSY");
         }
         if ("local_unavailable".equals(reason)) {
             String message = switch (RequestLocaleContext.currentLanguage()) {

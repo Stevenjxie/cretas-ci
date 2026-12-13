@@ -1220,6 +1220,24 @@ class PlatformFactoryAiAnalysisContractTest {
         assertNoModel();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "en-US,The AI service is temporarily unavailable. Please try again later.",
+            "it-IT,Il servizio AI è temporaneamente non disponibile. Riprova più tardi."
+    })
+    void modelFailureUsesRequestLanguage(String locale, String expected) throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(500));
+        mvc.perform(post("/api/platform/factories/" + F1 + ROUTE)
+                        .header("Authorization", "Bearer " + superAdminToken())
+                        .header("Accept-Language", locale)
+                        .contentType(MediaType.APPLICATION_JSON).content(body("")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("AI_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value(expected));
+        verifyNoInteractions(results);
+    }
+
     @Test
     void aModelFailureIsAClearFailureNotAnEmptySuccess() throws Exception {
         server.enqueue(new MockResponse().setResponseCode(500));

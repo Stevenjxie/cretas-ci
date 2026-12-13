@@ -12,6 +12,7 @@ These endpoints are called by the Java backend's SmartBIIntentService.
 
 Part of SmartBI Phase 6: AI Chat Deep Integration.
 """
+from common.ai_failures import failure_text
 import asyncio
 import hashlib
 from contextlib import AsyncExitStack, aclosing, contextmanager
@@ -101,7 +102,7 @@ def _stream_failure_message(err: BaseException) -> str:
         return str(err)
     if isinstance(err, EgressRedactionError):
         return egress_refusal_message(err)
-    return "AI对话处理失败，请稍后重试"
+    return failure_text("chat")
 
 
 
@@ -1013,7 +1014,7 @@ async def drill_down(
         logger.error(f"Drill-down failed: {e}", exc_info=True)
         return DrillDownResponse(
             success=False,
-            error="AI对话处理失败，请稍后重试",
+            error=failure_text("chat"),
             processing_time_ms=int((time.time() - start_time) * 1000)
         )
 
@@ -1100,7 +1101,7 @@ async def benchmark(
         logger.error(f"Benchmark failed: {e}", exc_info=True)
         return BenchmarkResponse(
             success=False,
-            error="AI对话处理失败，请稍后重试",
+            error=failure_text("chat"),
             processing_time_ms=int((time.time() - start_time) * 1000)
         )
 
@@ -1237,7 +1238,7 @@ async def root_cause(
         logger.error(f"Root cause analysis failed: {e}", exc_info=True)
         return RootCauseResponse(
             success=False,
-            error="AI对话处理失败，请稍后重试",
+            error=failure_text("chat"),
             kpi=request.kpi,
             processing_time_ms=int((time.time() - start_time) * 1000)
         )
@@ -2247,7 +2248,7 @@ async def _general_analysis(
         logger.error(f"General analysis failed: {e}", exc_info=True)
         return GeneralAnalysisResponse(
             success=False,
-            error="AI对话处理失败，请稍后重试",
+            error=failure_text("chat"),
             processing_time_ms=int((time.time() - start_time) * 1000)
         )
 
@@ -6091,7 +6092,7 @@ async def multi_dimension_analysis(
         logger.error(f"Multi-dimension analysis failed: {e}", exc_info=True)
         return MultiDimensionResponse(
             success=False,
-            error="AI对话处理失败，请稍后重试",
+            error=failure_text("chat"),
             processing_time_ms=int((time.time() - start_time) * 1000)
         )
 

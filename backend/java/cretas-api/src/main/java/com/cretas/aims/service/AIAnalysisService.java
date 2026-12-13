@@ -3,6 +3,7 @@ package com.cretas.aims.service;
 import com.cretas.aims.client.PythonAnalysisIdentity;
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.service.smartbi.VersionedAiResultCache;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.cretas.aims.ai.client.PythonLLMClient;
@@ -250,7 +251,8 @@ public class AIAnalysisService {
             log.error("AI成本分析提示词构建失败: factoryId={}, batchId={}", factoryId, batchId);
             Map<String, Object> errorResult = new HashMap<>();
             errorResult.put("success", false);
-            errorResult.put("error", "AI服务暂时不可用，请稍后重试");
+            errorResult.put("errorCode", "AI_UNAVAILABLE");
+            errorResult.put("error", ErrorMessages.text("ai.failure.unavailable"));
             return errorResult;
         }
 
@@ -803,7 +805,8 @@ public class AIAnalysisService {
             // 返回友好的错误信息
             Map<String, Object> errorResult = new HashMap<>();
             errorResult.put("success", false);
-            errorResult.put("error", "AI服务暂时不可用，请稍后重试");
+            errorResult.put("errorCode", "AI_UNAVAILABLE");
+            errorResult.put("error", ErrorMessages.text("ai.failure.unavailable"));
             return errorResult;
         }
     }
