@@ -3,6 +3,8 @@ package com.cretas.aims.ai.tool.impl.processing;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.service.ProcessingService;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -21,6 +23,9 @@ import java.util.*;
 @Slf4j
 @Component
 public class ProcessingBatchDetailTool extends AbstractBusinessTool {
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Autowired
     private ProcessingService processingService;
@@ -116,14 +121,19 @@ public class ProcessingBatchDetailTool extends AbstractBusinessTool {
         result.put("equipment", equipment);
 
         // 成本数据
-        Map<String, Object> costData = new HashMap<>();
-        costData.put("materialCost", batch.getMaterialCost());
-        costData.put("laborCost", batch.getLaborCost());
-        costData.put("equipmentCost", batch.getEquipmentCost());
-        costData.put("otherCost", batch.getOtherCost());
-        costData.put("totalCost", batch.getTotalCost());
-        costData.put("unitCost", batch.getUnitCost());
-        result.put("costData", costData);
+        boolean masked = OperationalCostVisibility.masked(priceMaskResolver);
+        if (!masked) {
+            Map<String, Object> costData = new HashMap<>();
+            costData.put("materialCost", batch.getMaterialCost());
+            costData.put("laborCost", batch.getLaborCost());
+            costData.put("equipmentCost", batch.getEquipmentCost());
+            costData.put("otherCost", batch.getOtherCost());
+            costData.put("totalCost", batch.getTotalCost());
+            costData.put("unitCost", batch.getUnitCost());
+            result.put("costData", costData);
+            // Free-form notes may include invoice amounts.
+            result.put("notes", batch.getNotes());
+        }
 
         // 质量指标
         Map<String, Object> qualityMetrics = new HashMap<>();
@@ -133,7 +143,6 @@ public class ProcessingBatchDetailTool extends AbstractBusinessTool {
 
         // 其他信息
         result.put("productionPlanId", batch.getProductionPlanId());
-        result.put("notes", batch.getNotes());
         result.put("photoRequired", batch.getPhotoRequired());
         result.put("sopConfigId", batch.getSopConfigId());
 
@@ -143,7 +152,7 @@ public class ProcessingBatchDetailTool extends AbstractBusinessTool {
                 batch.getProductName(),
                 batch.getStatus() != null ? batch.getStatus().getDescription() : "未知",
                 batch.getPlannedQuantity(),
-                batch.getUnit()));
+                batch.getUnit()) + (masked ? " " + OperationalCostVisibility.notice() : ""));
 
         log.info("获取生产批次详情完成 - 批次ID: {}, 批次号: {}", batch.getId(), batch.getBatchNumber());
 
