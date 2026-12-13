@@ -1715,6 +1715,17 @@ export function buildHarness(): Promise<Harness> {
     for (const role of allFactoryRoles) {
       for (const ft of FACTORY_TYPES) mk(role, ft, false);
     }
+    // 保留本地默认拒绝的对照，另覆盖财务经理可访问库存但无仓储权限的批次入口。
+    const financeInventory = mk('finance_manager', 'FACTORY', false, 'finance_manager@FACTORY:inventory-GRANT');
+    financeInventory.applyUserModuleAccess([{
+      moduleCode: 'inventory',
+      displayName: '库存管理',
+      category: '库存',
+      permissionModule: 'inventory',
+      roleDefaultAllowed: false,
+      override: 'GRANT',
+      effectiveAllowed: true,
+    }]);
     // 账号级拒绝应收模块时，仍可进入使用 finance 主模块守卫的财务页面。
     const financeArDenied = mk('finance_manager', 'FACTORY', false, 'finance_manager@FACTORY:finance_ar-DENY');
     financeArDenied.applyUserModuleAccess([{

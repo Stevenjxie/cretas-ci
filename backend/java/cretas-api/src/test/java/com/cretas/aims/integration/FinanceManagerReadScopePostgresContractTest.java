@@ -14,6 +14,7 @@ import com.cretas.aims.config.PermissionInterceptor;
 import com.cretas.aims.config.PriceSensitiveContextFilter;
 import com.cretas.aims.controller.MaterialBatchController;
 import com.cretas.aims.controller.inventory.PurchaseController;
+import com.cretas.aims.controller.inventory.PurchaseRequisitionController;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Factory;
@@ -32,6 +33,7 @@ import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.intent.catalog.ProductSalesRankingService;
 import com.cretas.aims.service.inventory.PurchaseService;
+import com.cretas.aims.service.inventory.PurchaseRequisitionService;
 import com.cretas.aims.service.inventory.impl.PurchaseOrderPdfServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
@@ -211,6 +213,16 @@ class FinanceManagerReadScopePostgresContractTest {
         buyer.setRoleCode("procurement_manager");
         var priced = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
                 users.save(buyer).getId(), FACTORY, buyer.getRoleCode());
+        User viewer = new User();
+        viewer.setUsername("viewer");
+        viewer.setPasswordHash("test-only");
+        viewer.setFactoryId(FACTORY);
+        viewer.setRoleCode("viewer");
+        var reader = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
+                users.save(viewer).getId(), FACTORY, viewer.getRoleCode());
+        checkRequisitions(mvc, priced, 200);
+        checkRequisitions(mvc, actor, 403);
+        checkRequisitions(mvc, reader, 403);
         var visible = mvc.perform(as(priced, get(ORDERS + "/PO-411/pdf"))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
         assertThat(pdfText(visible)).contains("873.21");
@@ -313,6 +325,27 @@ class FinanceManagerReadScopePostgresContractTest {
         finally { reader.close(); }
     }
 
+    private void checkRequisitions(MockMvc mvc, AuthenticatedActor actor, int expectedWriteStatus) throws Exception {
+        String path = BASE + "/purchase-requisitions";
+        String draft = path + "/PR-411";
+        for (String url : List.of(path, draft, draft + "/approval-history")) {
+            mvc.perform(as(actor, get(url))).andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
+        }
+        String body = """
+                {"requestedItems":[{"materialTypeId":"M1","materialName":"原料","quantity":1,"unit":"kg"}]}
+                """;
+        var statuses = new LinkedHashMap<String, Integer>();
+        for (var request : List.of(post(path).contentType("application/json").content(body),
+                post(draft + "/submit"), post(draft + "/reopen"),
+                put(draft).contentType("application/json").content(body), delete(draft))) {
+            var result = mvc.perform(as(actor, request)).andReturn();
+            statuses.put(result.getRequest().getMethod() + " " + result.getRequest().getRequestURI(),
+                    result.getResponse().getStatus());
+        }
+        assertThat(statuses.values()).as("requisition writes for user %s", actor.id()).hasSize(5)
+                .containsOnly(expectedWriteStatus);
+    }
+
     private MockMvc mvc() {
         var mobile = mock(MobileService.class);
         when(mobile.getUserFromToken(startsWith("fixture-"))).thenAnswer(call -> {
@@ -342,6 +375,7 @@ class FinanceManagerReadScopePostgresContractTest {
         var json = new ObjectMapper().findAndRegisterModules().registerModule(new SimpleModule()
                 .setSerializerModifier(new PriceSensitiveSerializerModifier()));
         return MockMvcBuilders.standaloneSetup(new PurchaseController(purchases, pdf, mobile, permissions, users, null, null),
+                        new PurchaseRequisitionController(mock(PurchaseRequisitionService.class), mobile),
                         new MaterialBatchController(batches, mobile, new PriceMaskResolver(mobile, users, permissions), null))
                 .addFilters(new PriceSensitiveContextFilter()).addInterceptors(interceptor)
                 .setControllerAdvice(advice, new GlobalExceptionHandler())
