@@ -102,6 +102,10 @@ async def entry(monkeypatch):
                         lambda **kwargs: AsyncClient(transport=transport, **kwargs))
 
     class Connection:
+        async def fetchval(self, sql, *args):
+            assert "smart_bi_dynamic_data" in sql and args[:2] == (FACTORY, UPLOAD)
+            return 4000
+
         async def __aenter__(self):
             return self
 
@@ -167,6 +171,45 @@ def _items(text):
                                    row["insights"]) for row in body["items"]}
 
 
+@pytest.mark.parametrize("path", [PATHS["batch"] + "&dashboard_facts=true", PATHS["cached"]])
+async def test_template_viewer_with_sales_read_but_no_price_role(entry, path):
+    client, policy = entry
+    policy.allowed = True  # SALES_OR_FINANCE can be true even for a non-price role.
+    trend, rank = _rows("营业收入")[0], _rows("销售额")[1]
+    policy.rows = [trend, rank, *_rows("销售额")[2:4]]
+    for row, values, field in [(trend, [100, 80], "series"), (rank, [2000, 1600, 400], "top_rows")]:
+        chart = json.loads(row["chart_configs"])[0]
+        chart["series"][0]["data"] = values
+        chart["xAxis"]["data"] = chart["xAxis"]["data"][:len(values)]
+        result = json.loads(row["analysis_result"])
+        result["data"][field] = [dict(point, total=value)
+                                 for point, value in zip(result["data"][field], values)]
+        row["chart_configs"], row["analysis_result"] = json.dumps([chart]), json.dumps(result)
+    rank["kpi_values"] = json.dumps({"top_value": 2000, "top_label": "产品甲"})
+    trend["kpi_values"] = json.dumps({"peak_value": 100, "trough_value": 80})
+    before = copy.deepcopy(policy.rows)
+    visible = _items(await _get(client, path, role="finance_manager"))
+    hidden_text = await _get(client, path)
+    hidden = _items(hidden_text)
+    body = json.loads(hidden_text)
+    for code, values, field, key in [
+        ("monthly_trend", [100, 80], "series", "peak_value"),
+        ("top_n_by_dim", [2000, 1600, 400], "top_rows", "top_value"),
+    ]:
+        assert visible[code][1][0]["series"][0]["data"] == values
+        assert visible[code][2][key] == values[0]
+        data, charts, kpis, texts = hidden[code]
+        assert charts[0]["series"][0]["data"] == [None] * len(values)
+        assert data[field] == [{"total": None}] * len(values)
+        assert kpis[key] is None and texts == [price_projection.AMOUNTS_HIDDEN["zh-CN"]]
+    assert all(row["amountsHidden"] is True for row in body.get("items", body.get("results")))
+    assert hidden["top_n_by_dim"][2]["top_label"] == "产品甲"
+    assert "full_total" not in hidden["top_n_by_dim"][0]
+    assert sum(p["value"] for p in hidden["category_distribution"][1][0]["series"][0]["data"]) == pytest.approx(100, abs=.1)
+    assert not any(text in hidden_text for text in AI_TEXT.values())
+    assert policy.rows == before
+
+
 def _amounts(rows):
     """Every fractional value the templates computed from the money column, as served."""
     found = set()
@@ -202,7 +245,8 @@ async def test_hidden_tier_full_text_has_no_amount_or_narrative(entry, path):
     for text in (*AI_TEXT.values(), "88765", "88,765", "八万八", "1万1", "3千3"):
         assert text not in hidden
     for _data, _charts, kpis, texts in _items(hidden).values():
-        assert not {"top_value", "peak_value", "trough_value", "total_revenue", "mean", "max"} & set(kpis)
+        for key in ("top_value", "peak_value", "trough_value", "total_revenue", "mean", "max"):
+            assert kpis.get(key) is None
         assert texts in ([price_projection.AMOUNTS_HIDDEN["zh-CN"]], [price_projection.ITEM_HIDDEN["zh-CN"]])
         assert "当前权限下不显示金额类分析" in texts[0] and "暂无" not in texts[0] and "上传" not in texts[0]
     body = json.loads(hidden)
@@ -222,9 +266,17 @@ async def test_hidden_tier_keeps_counts_shares_and_dates(entry, path):
     }
     for code, keys in expected.items():
         data, charts, kpis, texts = items[code]
-        assert kpis == {key: stored[code][key] for key in keys}
-        assert data == {} and texts == [price_projection.AMOUNTS_HIDDEN["zh-CN"]]
-        assert bool(charts) == (code == "category_distribution")
+        expected_kpis = {key: stored[code][key] for key in keys}
+        expected_kpis.update({key: None for key in ("peak_value", "trough_value", "total_revenue", "top_value")
+                              if key in stored[code]})
+        assert kpis == expected_kpis
+        assert texts == [price_projection.AMOUNTS_HIDDEN["zh-CN"]]
+        if code in ("monthly_trend", "top_n_by_dim"):
+            field = "series" if code == "monthly_trend" else "top_rows"
+            assert data[field] and data == {field: [{"total": None}] * len(data[field])}
+            assert charts == [{"series": [{"data": [None] * len(data[field])}]}]
+        else:
+            assert data == {} and bool(charts) == (code == "category_distribution")
     pie = items["category_distribution"][1][0]
     assert sum(row["value"] for row in pie["series"][0]["data"]) == pytest.approx(100, abs=0.1)
     # The stored anomaly row does not name its column, and retired codes have no known shape.
@@ -347,7 +399,11 @@ async def test_amounts_inside_dimension_labels_are_dropped(entry, label):
         items = _items(await _get(client, PATHS["batch"]))
         for code in ("top_n_by_dim", "category_distribution"):
             data, charts, kpis, _texts = items[code]
-            assert data == {} and charts == [] and "top_label" not in kpis and "top_share_pct" in kpis
+            if code == "top_n_by_dim":
+                assert data["top_rows"] and data == {"top_rows": [{"total": None}] * len(data["top_rows"])}
+            else:
+                assert data == {}
+            assert charts == [] and "top_label" not in kpis and "top_share_pct" in kpis
 
 
 async def test_file_name_with_an_amount_is_not_returned(entry):
