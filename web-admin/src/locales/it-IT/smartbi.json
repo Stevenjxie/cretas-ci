@@ -1,4 +1,6 @@
 {
+  "smartbi.upload.analysisFailed": "Analisi non riuscita. Riprova.",
+  "smartbi.upload.fileNotSaved": "Il file non è stato salvato, quindi non è possibile leggere tutti i dati per l’analisi. Carica di nuovo il file oppure salvalo e aprilo in «Analisi intelligente dei dati».",
   "smartbi.dashboard.title": "Cruscotto aziendale",
   "smartbi.dashboard.subtitle": "Analisi intelligenti per la gestione aziendale",
   "smartbi.dashboard.refresh": "Aggiorna dati",

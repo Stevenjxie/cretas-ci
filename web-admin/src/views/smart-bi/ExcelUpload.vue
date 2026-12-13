@@ -6,6 +6,7 @@
  */
 import { ref, computed, reactive, nextTick, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { useT } from '@/i18n-pilot/useT';
 import { useAuthStore } from '@/store/modules/auth';
 import {
   uploadAndAnalyze,
@@ -46,6 +47,7 @@ import echarts from '@/utils/echarts';
 import SheetInfoStrip from './analysis/SheetInfoStrip.vue';
 import { PRICE_MASKED_TEXT, previewCell } from '@/utils/priceMask';
 
+const { t } = useT();
 const router = useRouter();
 const rootRef = ref<HTMLDivElement>();
 
@@ -636,7 +638,7 @@ async function viewAnalysis() {
       const result = await enrichSheetAnalysis(id, false, undefined, active);
       if (!active()) return;
       if (!result.success) {
-        ElMessage.error(result.error || '分析失败，请重试');
+        ElMessage.error(result.error || t('smartbi.upload.analysisFailed'));
         return;
       }
       analysisResult.value = { success: true, answer: result.aiAnalysis };
@@ -646,7 +648,7 @@ async function viewAnalysis() {
         ? result.charts.map(chart => ({ title: chart.title, option: chart.config }))
         : result.chartConfig && !result.chartNotice ? [{ option: result.chartConfig }] : [];
     } catch (error) {
-      if (active()) ElMessage.error(error instanceof Error ? error.message : '分析失败，请重试');
+      if (active()) ElMessage.error(error instanceof Error ? error.message : t('smartbi.upload.analysisFailed'));
       return;
     } finally {
       if (epoch === analysisEpoch) analyzing.value = false;
@@ -1213,7 +1215,7 @@ function isPriceHeader(header: string): boolean {
         <!-- 无分析结果时的提示 -->
         <div v-if="!analysisResult?.success && !kpiData.length" class="no-analysis">
           <el-icon :size="48" color="#909399"><DataAnalysis /></el-icon>
-          <p>文件尚未保存，无法读取完整数据进行分析。请重新上传或保存后从智能数据分析查看。</p>
+          <p>{{ t('smartbi.upload.fileNotSaved') }}</p>
         </div>
 
         <div class="step-actions">

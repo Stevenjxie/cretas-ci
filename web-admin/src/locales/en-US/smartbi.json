@@ -1,4 +1,6 @@
 {
+  "smartbi.upload.analysisFailed": "Analysis failed. Please try again.",
+  "smartbi.upload.fileNotSaved": "The file hasn’t been saved, so the full dataset is unavailable for analysis. Upload the file again or save it and view it in Smart data analytics.",
   "smartbi.dashboard.title": "Business dashboard",
   "smartbi.dashboard.subtitle": "Intelligent analytics for business operations",
   "smartbi.dashboard.refresh": "Refresh data",
