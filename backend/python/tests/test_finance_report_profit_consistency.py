@@ -116,8 +116,8 @@ def _patch_seams(monkeypatch, sales_rows, finance_rows=None):
         "smartbi_compat.api.analysis_finance._query_finance_sales_fallback", fake_sales)
 
 
-def _get_profit(client):
-    resp = client.get(_PATH, headers={"Authorization": f"Bearer {_token()}"})
+def _get_profit(client, path=_PATH):
+    resp = client.get(path, headers={"Authorization": f"Bearer {_token()}"})
     assert resp.status_code == 200, resp.text[:300]
     data = resp.json()["data"]
     return {m["metricCode"]: m for m in data["metrics"]}, data["trendChart"]["data"]
@@ -139,6 +139,9 @@ def test_f006_sales_without_cost_revenue_is_real_and_margin_not_faked(client, mo
     assert metrics["GROSS_PROFIT"]["value"] is None
     assert metrics["GROSS_MARGIN"]["value"] is None
     assert metrics["ROI"]["value"] is None
+    for code in ("GROSS_PROFIT", "GROSS_MARGIN", "ROI"):
+        assert metrics[code]["description"] == "所选期间缺少收入或成本数据，无法计算"
+        assert metrics[code]["formattedValue"] == "N/A"
     # 缺数不是「毛利率偏低」: 不能触发 RED 告警/洞察
     assert metrics["GROSS_MARGIN"]["alertLevel"] != "RED"
 
@@ -220,13 +223,50 @@ def test_finance_data_revenue_without_cost_records_is_missing():
         100000, None, None, None)
 
 
-def test_no_data_at_all_keeps_java_golden_zero_metrics():
-    """完全无数据 (F999 空态) 保持 Java golden 的 5 个 0 指标, 不改 parity 契约; 页面在
-    趋势点为空时自己把四张卡片都显示为「—」。"""
-    m = _metrics([])
-    assert m["GROSS_PROFIT"]["value"] == 0
-    assert m["GROSS_MARGIN"]["value"] == 0
-    assert m["ROI"]["value"] == 0
+@pytest.mark.parametrize("start,end", [("2026-12-01", "2026-12-13"), ("2035-01-01", "2035-01-10")])
+def test_empty_period_has_no_profit_values(client, monkeypatch, start, end):
+    _patch_seams(monkeypatch, [])
+    path = f"/api/mobile/F006/smart-bi/analysis/finance?startDate={start}&endDate={end}&analysisType=profit"
+    metrics, points = _get_profit(client, path)
+    assert points == []
+    assert set(metrics) == {"GROSS_PROFIT", "GROSS_MARGIN", "ROI", "NET_PROFIT", "NET_MARGIN"}
+    for metric in metrics.values():
+        assert metric["value"] is None
+        assert metric["formattedValue"] == "N/A"
+        assert metric["description"] == "所选期间暂无数据"
+        assert metric["alertLevel"] != "RED"
+    assert not mod._generate_finance_insights(list(metrics.values()), [])
+    assert mod._generate_finance_suggestions(list(metrics.values()), []) == ["所选期间暂无数据"]
+
+
+def test_break_even_is_a_real_zero(client, monkeypatch):
+    _patch_seams(monkeypatch, [{"amount": Decimal("100"), "cost": Decimal("100"),
+                               "order_date": date(2026, 11, 3)}])
+    metrics, (point,) = _get_profit(client)
+    assert point["grossProfit"] == point["grossMargin"] == 0
+    for code in ("GROSS_PROFIT", "GROSS_MARGIN", "ROI"):
+        assert metrics[code]["value"] == 0
+        assert metrics[code]["formattedValue"] == ("0.00" if code == "GROSS_PROFIT" else "0.00%")
+
+
+def test_cost_only_cannot_establish_profit(client, monkeypatch):
+    _patch_seams(monkeypatch, [], {"COST": [_cost(11, "50")]})
+    metrics, (point,) = _get_profit(client)
+    assert point["revenue"] is None and point["cost"] == 50
+    for metric in metrics.values():
+        assert metric["value"] is None
+        assert "缺少" in metric["description"]
+
+
+@pytest.mark.parametrize("net", [None, 0])
+def test_finance_net_profit_requires_a_record(client, monkeypatch, net):
+    revenue = [_rev(11, "100")]
+    if net is not None:
+        revenue.append({**_rev(11, str(net)), "category": "净利润"})
+    _patch_seams(monkeypatch, [], {"REVENUE": revenue, "COST": [_cost(11, "60")]})
+    metrics, (point,) = _get_profit(client)
+    assert point["grossProfit"] == 40
+    assert point["netProfit"] == metrics["NET_PROFIT"]["value"] == metrics["NET_MARGIN"]["value"] == net
 
 
 # ---------------------------------------------------------------- 复审 M1: 按上传批次判断「没录成本」

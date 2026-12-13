@@ -71,6 +71,52 @@ async function mountWith(resp: unknown, shippedProfit = noShipment, shippedError
 
 beforeEach(() => { mocks.get.mockReset(); });
 
+describe('FinanceAnalysis composite profit', () => {
+  const codes = ['GROSS_PROFIT', 'GROSS_MARGIN', 'NET_PROFIT', 'NET_MARGIN'];
+  const overview = {
+    kpiCards: codes.map(key => ({ key, rawValue: null, value: 'N/A' })),
+  };
+
+  it.each(['overview', 'profitMetrics'])('empty period via %s shows dashes', async source => {
+    const profitMetrics = codes.map(metricCode => ({
+      metricCode, value: null, formattedValue: 'N/A', description: '所选期间暂无数据',
+    }));
+    const data = source === 'overview' ? { overview } : { overview: { kpiCards: [] }, profitMetrics };
+    const w = await mountWith({ success: true, data });
+    for (const name of ['gross', 'net']) {
+      expect(w.get(`[data-testid="fa-${name}-profit"]`).text()).toBe('—');
+      if (source === 'profitMetrics') {
+        expect(w.get(`[data-testid="fa-${name}-profit-why"]`).text()).toContain('所选期间暂无数据');
+      }
+    }
+    expect(w.text()).not.toContain('NaN');
+    w.unmount();
+  });
+
+  it('real zero in profitMetrics replaces unavailable overview cards', async () => {
+    const profitMetrics = codes.map(metricCode => ({ metricCode, value: 0 }));
+    const w = await mountWith({ success: true, data: { overview, profitMetrics } });
+    for (const name of ['gross', 'net']) {
+      expect(w.get(`[data-testid="fa-${name}-profit"]`).text()).toBe('0元');
+    }
+    expect(w.text()).toContain('毛利率 0.0%');
+    expect(w.text()).toContain('净利率 0.0%');
+    expect(w.text()).not.toContain('所选期间没有财务数据');
+    w.unmount();
+  });
+
+  it('keeps a known amount when only the margin is unavailable', async () => {
+    const kpiCards = [
+      { key: 'GROSS_PROFIT', rawValue: 0, value: '0.00' },
+      { key: 'GROSS_MARGIN', rawValue: null, value: 'N/A' },
+    ];
+    const w = await mountWith({ success: true, data: { overview: { kpiCards } } });
+    expect(w.get('[data-testid="fa-gross-profit"]').text()).toBe('0元');
+    expect(w.text()).toContain('毛利率 —');
+    w.unmount();
+  });
+});
+
 describe('FinanceAnalysis 无权查看毛利', () => {
   it('系统毛利 403 ⇒ 利润卡写「无权查看」不是 0, 预警不说「经营状况良好」', async () => {
     const w = await mountWith(fixture, noShipment, new ApiError('forbidden', 'FORBIDDEN', 403));
