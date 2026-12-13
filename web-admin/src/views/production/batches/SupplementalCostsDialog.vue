@@ -157,11 +157,11 @@ async function submit(): Promise<void> {
     const equipment = parseAmount(equipmentInput.value);
     const other = parseAmount(otherInput.value);
     if (Number.isNaN(equipment) || Number.isNaN(other)) {
-      errorMessage.value = '费用必须是大于等于 0 的有效金额。';
+      errorMessage.value = t('production.batches_supplementalcostsdialog.text_d4df523b5171');
       return;
     }
     if (equipment == null && other == null) {
-      errorMessage.value = '请至少填写设备成本或其他成本；确认无费用请填 0。';
+      errorMessage.value = t('production.batches_supplementalcostsdialog.text_31df620f337d');
       return;
     }
     const params: Record<string, number> = {};
@@ -176,7 +176,7 @@ async function submit(): Promise<void> {
       );
       if (!isCurrent()) return;
       if (!response.success) {
-        errorMessage.value = response.message || '成本补录失败';
+        errorMessage.value = response.message || t('production.batches_supplementalcostsdialog.text_13c175d0f415');
         return;
       }
       if (response.data?.settledCostsRecalculated === true) {
@@ -192,7 +192,7 @@ async function submit(): Promise<void> {
     const recalculation = await recalculateSettledPlanCosts(factoryId, productionPlanId);
     if (!isCurrent()) return;
     if (!recalculation.success || !recalculation.data) {
-      errorMessage.value = `费用已保存，重新核算失败：${recalculation.message || '服务未返回结果'}`;
+      errorMessage.value = t('production.batches_supplementalcostsdialog.text_eb0b719a3578', [recalculation.message || t('production.batches_supplementalcostsdialog.text_517137cb13a2')]);
       return;
     }
 
@@ -205,10 +205,10 @@ async function submit(): Promise<void> {
       message?: string;
       response?: { data?: { message?: string } };
     };
-    const message = failure.response?.data?.message || failure.message || '服务暂时不可用';
+    const message = failure.response?.data?.message || failure.message || t('production.batches_supplementalcostsdialog.text_7f361b6e895f');
     errorMessage.value = stage === 'recalculate'
-      ? `费用已保存，重新核算失败：${message}`
-      : `${savedParamsKey.value !== null ? '新金额保存失败，原费用仍待核算' : '成本补录失败'}：${message}`;
+      ? t('production.batches_supplementalcostsdialog.text_eb0b719a3578', [message])
+      : `${savedParamsKey.value !== null ? t('production.batches_supplementalcostsdialog.text_03611b197416') : t('production.batches_supplementalcostsdialog.text_13c175d0f415')}：${message}`;
   } finally {
     saving.value = false;
   }

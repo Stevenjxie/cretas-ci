@@ -1,5 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type { FullTraceResponse, LineageDepthGroup, LineageNode, ShipmentInfo } from '@/api/traceability';
-import { qualityStatusLabel, shipmentStatusLabel, nodeTypeLabel, inspectionNodeTitle, formatQueryTime, UNNAMED_NODE_TEXT } from './traceDisplay';
+import { qualityStatusLabel, shipmentStatusLabel, nodeTypeLabel, inspectionNodeTitle, formatQueryTime, unnamedNodeText } from './traceDisplay';
 
 /**
  * 溯源 DAG 的纯函数组装 —— 只用现有 `getFullTrace` 返回的数据, 不碰后端契约。
@@ -56,8 +58,8 @@ export interface TraceGraph {
   columns: string[];
 }
 
-export const MISSING = '未记录';
-const UNRECORDED_CONNECTION = '具体连线未记录';
+export const missingText = () => t('traceability.traceability_tracegraph.text_7450cc5b16e2');
+const unrecordedConnection = () => t('traceability.traceability_tracegraph.text_150371e079ba');
 
 /**
  * 追溯线图的版式与字号 (默认视图要直接读得出来, 1440 宽演示截图可读)。
@@ -80,13 +82,13 @@ export function dagFitZoom(viewportSize: number, graphSize: number): number {
 }
 
 function qty(quantity?: number | null, unit?: string | null): string {
-  if (quantity == null) return MISSING;
+  if (quantity == null) return missingText();
   const displayUnit = unit?.trim();
   if (displayUnit?.toLowerCase() === 'kg') return `${quantity.toFixed(2)} kg`;
   return `${quantity}${displayUnit ? ` ${displayUnit}` : ''}`;
 }
 function text(value?: string | null): string {
-  return value && value.trim() ? value : MISSING;
+  return value && value.trim() ? value : missingText();
 }
 
 function lineageNodeKey(node: LineageNode, depth: number, index: number): string {
@@ -167,23 +169,23 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
   // —— 上游 (远 → 近) ——
   const hopOneIds: string[] = [];
   for (const group of ancestors) {
-    const col = newColumn(group.depth === 1 ? '原料批次' : `上游 ${group.depth} 跳`);
+    const col = newColumn(group.depth === 1 ? t('traceability.traceability_tracegraph.text_89c47ef5e018') : t('traceability.traceability_tracegraph.text_1b13f11edcc3', [group.depth]));
     group.nodes.forEach((node, i) => {
       const id = `up:${lineageNodeKey(node, group.depth, i)}`;
       const unresolved = node.resolved === false;
       const linked = group.depth === 1;
       const lines = [
-        { label: '名称', value: unresolved ? MISSING : text(node.name) },
-        { label: '数量', value: qty(node.quantity, node.unit) },
+        { label: t('traceability.traceability_tracegraph.text_d44e9b3d3b31'), value: unresolved ? missingText() : text(node.name) },
+        { label: t('traceability.traceability_tracegraph.text_5e29d121dda0'), value: qty(node.quantity, node.unit) },
       ];
-      if (node.supplierName !== undefined) lines.push({ label: '供应商', value: text(node.supplierName) });
+      if (node.supplierName !== undefined) lines.push({ label: t('traceability.traceability_tracegraph.text_033ed5945254'), value: text(node.supplierName) });
       nodes.push({
         id,
         kind: 'upstream',
         column: col,
-        title: node.batchNumber || UNNAMED_NODE_TEXT,
+        title: node.batchNumber || unnamedNodeText(),
         lines,
-        statusText: unresolved ? '批次已查不到' : linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · ${UNRECORDED_CONNECTION}`,
+        statusText: unresolved ? t('traceability.traceability_tracegraph.text_4a9b1a611a29') : linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · ${unrecordedConnection()}`,
         tone: lineageTone(node),
         linked,
         target: node.sourceIndividual?.id ? { type: 'individual', id: node.sourceIndividual.id } : undefined,
@@ -193,20 +195,20 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
   }
   // 没有多跳血缘时退回一跳 materials 列表。
   if (ancestors.length === 0 && trace.materials.length > 0) {
-    const col = newColumn('原料批次');
+    const col = newColumn(t('traceability.traceability_tracegraph.text_89c47ef5e018'));
     trace.materials.forEach((m, i) => {
       const id = `up:mat:${m.batchNumber || i}`;
       nodes.push({
         id,
         kind: 'upstream',
         column: col,
-        title: m.batchNumber || UNNAMED_NODE_TEXT,
+        title: m.batchNumber || unnamedNodeText(),
         lines: [
-          { label: '名称', value: text(m.materialName) },
-          { label: '数量', value: qty(m.quantity, m.unit) },
-          { label: '供应商', value: text(m.supplierName) },
+          { label: t('traceability.traceability_tracegraph.text_d44e9b3d3b31'), value: text(m.materialName) },
+          { label: t('traceability.traceability_tracegraph.text_5e29d121dda0'), value: qty(m.quantity, m.unit) },
+          { label: t('traceability.traceability_tracegraph.text_033ed5945254'), value: text(m.supplierName) },
         ],
-        statusText: '原料批次',
+        statusText: t('traceability.traceability_tracegraph.text_89c47ef5e018'),
         tone: 'neutral',
         linked: true,
       });
@@ -217,24 +219,24 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
   // —— 工序 ——
   let prevIds = hopOneIds;
   stages.forEach((stage, i) => {
-    const col = newColumn(i === 0 ? '工序' : '');
+    const col = newColumn(i === 0 ? t('traceability.traceability_tracegraph.text_648cd106a0b7') : '');
     const id = `stage:${i}`;
     nodes.push({
       id,
       kind: 'stage',
       column: col,
-      title: `第${stage.stageOrder ?? i + 1}道 · ${stage.stageName || stage.stageType || MISSING}`,
+      title: t('traceability.traceability_tracegraph.text_d5d9cef70210', [stage.stageOrder ?? i + 1, stage.stageName || stage.stageType || missingText()]),
       lines: [
-        { label: '操作员', value: text(stage.operatorName) },
+        { label: t('traceability.traceability_tracegraph.text_454ed9f387d4'), value: text(stage.operatorName) },
         {
-          label: '投入→产出',
+          label: t('traceability.traceability_tracegraph.text_15b4f312eb51'),
           value:
             stage.inputWeight != null && stage.outputWeight != null
               ? `${qty(stage.inputWeight, stage.inputUnit)} → ${qty(stage.outputWeight, stage.outputUnit)}`
-              : MISSING,
+              : missingText(),
         },
       ],
-      statusText: '加工',
+      statusText: t('traceability.traceability_tracegraph.text_c55c5b03e585'),
       tone: 'neutral',
       linked: true,
     });
@@ -243,7 +245,7 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
   });
 
   // —— 本批次 ——
-  const rootCol = newColumn('本批次');
+  const rootCol = newColumn(t('traceability.traceability_tracegraph.text_0b44f5887dc3'));
   const p = trace.production;
   const rootId = 'root';
   nodes.push({
@@ -252,10 +254,10 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
     column: rootCol,
     title: p.batchNumber,
     lines: [
-      { label: '产品', value: text(p.productName) },
-      { label: '数量', value: qty(p.quantity, p.unit) },
+      { label: t('traceability.traceability_tracegraph.text_aea82737cc01'), value: text(p.productName) },
+      { label: t('traceability.traceability_tracegraph.text_5e29d121dda0'), value: qty(p.quantity, p.unit) },
     ],
-    statusText: qualityStatusLabel(p.qualityStatus) || MISSING,
+    statusText: qualityStatusLabel(p.qualityStatus) || missingText(),
     tone: toneOfQuality(p.qualityStatus),
     linked: true,
     target: { type: 'batch-evidence' },
@@ -267,7 +269,7 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
     group.nodes.some(node => node.nodeType !== 'SHIPMENT_RECORD'),
   );
   if (hasPost) {
-    const col = newColumn(inspections.length > 0 ? '质检' : '下游批次');
+    const col = newColumn(inspections.length > 0 ? t('traceability.traceability_tracegraph.text_8a4bd8a4a5a9') : t('traceability.traceability_tracegraph.text_a8a9d6f9a545'));
     inspections.forEach((q, i) => {
       const id = `qc:${q.inspectionId || i}`;
       nodes.push({
@@ -277,12 +279,12 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
         // 后端没有给检验单业务编号, inspectionId 是内部 ID, ⛔ 不截一段当编号显示: 标题 = 「质检 + 结论」, 批次号放要点行。
         title: inspectionNodeTitle(q.result),
         lines: [
-          { label: '批次', value: text(p.batchNumber) },
-          { label: '检验日期', value: text(formatQueryTime(q.inspectionDate)) },
-          { label: '检验员', value: text(q.inspectorName) },
-          { label: '抽检合格率', value: q.passRate != null ? `${q.passRate}%` : MISSING },
+          { label: t('traceability.traceability_tracegraph.text_620226469b1a'), value: text(p.batchNumber) },
+          { label: t('traceability.traceability_tracegraph.text_6512eaafcc4d'), value: text(formatQueryTime(q.inspectionDate)) },
+          { label: t('traceability.traceability_tracegraph.text_d264b078ab42'), value: text(q.inspectorName) },
+          { label: t('traceability.traceability_tracegraph.text_0e152f6ab5d4'), value: q.passRate != null ? `${q.passRate}%` : missingText() },
         ],
-        statusText: qualityStatusLabel(q.result) || '待定',
+        statusText: qualityStatusLabel(q.result) || t('traceability.traceability_tracegraph.text_63ec276c6386'),
         tone: toneOfQuality(q.result),
         linked: true,
         target: { type: 'quality' },
@@ -298,12 +300,12 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
           id,
           kind: 'downstream',
           column: col,
-          title: node.batchNumber || UNNAMED_NODE_TEXT,
+          title: node.batchNumber || unnamedNodeText(),
           lines: [
-            { label: '名称', value: node.resolved === false ? MISSING : text(node.name) },
-            { label: '数量', value: qty(node.quantity, node.unit) },
+            { label: t('traceability.traceability_tracegraph.text_d44e9b3d3b31'), value: node.resolved === false ? missingText() : text(node.name) },
+            { label: t('traceability.traceability_tracegraph.text_5e29d121dda0'), value: qty(node.quantity, node.unit) },
           ],
-          statusText: linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · ${UNRECORDED_CONNECTION}`,
+          statusText: linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · ${unrecordedConnection()}`,
           tone: lineageTone(node),
           linked,
           target: node.batchNumber ? { type: 'trace-batch', batchNumber: node.batchNumber } : undefined,
@@ -315,8 +317,8 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
 
   // —— 出货 → 客户 ——
   if (shipments.length > 0) {
-    const shipCol = newColumn('出货');
-    const custCol = newColumn('客户');
+    const shipCol = newColumn(t('traceability.traceability_tracegraph.text_23068a5d80ce'));
+    const custCol = newColumn(t('traceability.traceability_tracegraph.text_ad4af312dbc2'));
     const customerIds = new Map<string, string>();
     shipments.forEach((s, i) => {
       const id = `ship:${s.shipmentNumber || (s.lineageKey ? `lineage:${s.lineageKey}` : i)}`;
@@ -325,12 +327,12 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
         id,
         kind: 'shipment',
         column: shipCol,
-        title: s.shipmentNumber || UNNAMED_NODE_TEXT,
+        title: s.shipmentNumber || unnamedNodeText(),
         lines: [
-          { label: '数量', value: qty(s.quantity, s.unit) },
-          { label: '物流单号', value: text(s.trackingNumber) },
+          { label: t('traceability.traceability_tracegraph.text_5e29d121dda0'), value: qty(s.quantity, s.unit) },
+          { label: t('traceability.traceability_tracegraph.text_a01f8e0ecaf7'), value: text(s.trackingNumber) },
         ],
-        statusText: linked ? shipmentStatusLabel(s.status) : UNRECORDED_CONNECTION,
+        statusText: linked ? shipmentStatusLabel(s.status) : unrecordedConnection(),
         tone: s.resolved === false || s.status?.toLowerCase() === 'returned' ? 'danger' : s.status?.toLowerCase() === 'pending' ? 'warning' : 'neutral',
         linked,
       });
@@ -345,9 +347,9 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
           id: cid,
           kind: 'customer',
           column: custCol,
-          title: cname || MISSING,
-          lines: [{ label: '客户', value: cname || MISSING }],
-          statusText: '客户',
+          title: cname || missingText(),
+          lines: [{ label: t('traceability.traceability_tracegraph.text_ad4af312dbc2'), value: cname || missingText() }],
+          statusText: t('traceability.traceability_tracegraph.text_ad4af312dbc2'),
           tone: 'neutral',
           linked: true,
         });

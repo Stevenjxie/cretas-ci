@@ -17,7 +17,7 @@ import { computed } from 'vue';
 import { ArrowRight } from '@element-plus/icons-vue';
 import type { LineageNode } from '@/api/traceability';
 import {
-  UNNAMED_NODE_TEXT,
+  unnamedNodeText,
   dnaStatusLabel,
   dnaStatusTag,
   joinPresent,
@@ -43,7 +43,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{ (e: 'open-individual', id: string): void }>();
 
-const title = computed(() => props.node.batchNumber || UNNAMED_NODE_TEXT);
+const title = computed(() => props.node.batchNumber || unnamedNodeText());
 const unresolved = computed(() => props.node.resolved === false);
 const individual = computed(() => props.node.sourceIndividual ?? null);
 /** 这一行能不能点进「个体抽屉」—— 只看后端给没给个体主键。 */

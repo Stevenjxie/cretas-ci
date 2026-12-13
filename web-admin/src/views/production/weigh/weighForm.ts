@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 迁移 P5 称重报工表单（纯函数，前端字段旁提示；服务端 WeighingEntryRules 同口径兜底）。
  *
@@ -73,26 +75,26 @@ export function checkWeigh(d: WeighDraft, now: Date): WeighCheck {
   const warnings: WeighCheck['warnings'] = {};
 
   const input = num(d.inputKg);
-  if (input === null) errors.inputKg = '请填投入重量';
-  else if (input === 'bad') errors.inputKg = '投入重量不是数字';
-  else if (input <= 0) errors.inputKg = '投入重量要大于 0';
+  if (input === null) errors.inputKg = t('production.weigh_weighform.text_659968010261');
+  else if (input === 'bad') errors.inputKg = t('production.weigh_weighform.text_968eed33c148');
+  else if (input <= 0) errors.inputKg = t('production.weigh_weighform.text_bf0ced832db4');
 
   const gross = num(d.goodGrossKg);
-  if (gross === null) errors.goodGrossKg = '请填良品毛重（含容器）';
-  else if (gross === 'bad') errors.goodGrossKg = '良品毛重不是数字';
-  else if (gross < 0) errors.goodGrossKg = '良品毛重不能是负数';
+  if (gross === null) errors.goodGrossKg = t('production.weigh_weighform.text_7eb62d756c84');
+  else if (gross === 'bad') errors.goodGrossKg = t('production.weigh_weighform.text_e0d228ad489f');
+  else if (gross < 0) errors.goodGrossKg = t('production.weigh_weighform.text_58bc7ca17048');
 
   const tare = num(d.tareKg);
-  if (tare === 'bad') errors.tareKg = '皮重不是数字';
-  else if (tare !== null && tare < 0) errors.tareKg = '皮重不能是负数';
-  else if (tare !== null && decimals(d.tareKg) > 2) errors.tareKg = '皮重最多 2 位小数（记到 0.01 kg）';
+  if (tare === 'bad') errors.tareKg = t('production.weigh_weighform.text_e160b943e5c3');
+  else if (tare !== null && tare < 0) errors.tareKg = t('production.weigh_weighform.text_f0996bd2a3d8');
+  else if (tare !== null && decimals(d.tareKg) > 2) errors.tareKg = t('production.weigh_weighform.text_f38ff46be14e');
   else if (tare !== null && typeof gross === 'number' && tare > gross) {
-    errors.tareKg = `皮重 ${tare} kg 大于良品毛重 ${gross} kg，请核对`;
+    errors.tareKg = t('production.weigh_weighform.text_504df37a2378', [tare, gross]);
   }
 
   const defect = num(d.defectKg);
-  if (defect === 'bad') errors.defectKg = '不良重量不是数字';
-  else if (defect !== null && defect < 0) errors.defectKg = '不良重量不能是负数';
+  if (defect === 'bad') errors.defectKg = t('production.weigh_weighform.text_c5cf6f7ba664');
+  else if (defect !== null && defect < 0) errors.defectKg = t('production.weigh_weighform.text_9beddb8f11f3');
 
   let netKg: number | null = null;
   if (typeof gross === 'number' && gross >= 0 && !errors.tareKg) netKg = r2(gross - (typeof tare === 'number' ? tare : 0));
@@ -100,22 +102,22 @@ export function checkWeigh(d: WeighDraft, now: Date): WeighCheck {
   if (netKg !== null && typeof input === 'number' && input > 0) {
     yieldRate = netKg / input;
     if (yieldRate >= 1) {
-      warnings.goodGrossKg = `出成率 ${(yieldRate * 100).toFixed(2)}%，达到或超过 100%，保存后会标为「数据疑点 · 找谁核」`;
+      warnings.goodGrossKg = t('production.weigh_weighform.text_631e81e3c78c', [(yieldRate * 100).toFixed(2)]);
     }
   }
 
   const s = at(d.date, d.start);
   let e = at(d.date, d.end);
-  if (!d.date) errors.date = '请选报工日期';
-  if (s === null) errors.start = '请填开始时间';
-  if (e === null) errors.end = '请填结束时间';
+  if (!d.date) errors.date = t('production.weigh_weighform.text_f98987db63a3');
+  if (s === null) errors.start = t('production.weigh_weighform.text_8dd57cb6cace');
+  if (e === null) errors.end = t('production.weigh_weighform.text_7c32f9389415');
   if (s !== null && e !== null) {
-    if (d.start === d.end) warnings.end = '开始和结束时间相同，保存后会标为「数据疑点 · 找谁核」';
+    if (d.start === d.end) warnings.end = t('production.weigh_weighform.text_7d3f39e66d5c');
     else if (e < s) e += 24 * 3600 * 1000;
   }
   const limit = now.getTime() + FUTURE_TOLERANCE_MS;
-  if (s !== null && s > limit) errors.start = '时间晚于现在（超过 5 分钟），请改成已经发生的时间';
-  if (e !== null && e > limit) errors.end = '时间晚于现在（超过 5 分钟），请改成已经发生的时间';
+  if (s !== null && s > limit) errors.start = t('production.weigh_weighform.text_86d708c551e8');
+  if (e !== null && e > limit) errors.end = t('production.weigh_weighform.text_86d708c551e8');
 
   return { errors, warnings, netKg, yieldRate, ok: Object.keys(errors).length === 0 };
 }

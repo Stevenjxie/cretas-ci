@@ -78,7 +78,7 @@ async function load(id: string) {
   const sequence = ++requestSequence;
   const factoryId = props.factoryId;
   if (!factoryId) {
-    error.value = '当前账号没有工厂信息，无法读取个体档案';
+    error.value = t('traceability.traceability_individualdrawer.text_c6e417ad1525');
     detail.value = null;
     loading.value = false;
     return;
@@ -92,10 +92,10 @@ async function load(id: string) {
     if (res.success && res.data) {
       detail.value = res.data;
     } else {
-      error.value = res.message || '个体档案读取失败';
+      error.value = res.message || t('traceability.traceability_individualdrawer.text_95f7403cdd7b');
     }
   } catch (e) {
-    if (sequence === requestSequence) error.value = String((e as Error)?.message || '个体档案读取失败');
+    if (sequence === requestSequence) error.value = String((e as Error)?.message || t('traceability.traceability_individualdrawer.text_95f7403cdd7b'));
   } finally {
     if (sequence === requestSequence) loading.value = false;
   }
@@ -126,7 +126,7 @@ function goEdit() {
 
 const individual = computed(() => detail.value?.individual ?? null);
 /** 编码只在标题栏念一次 —— 正文首行是耳标 (现场认牛靠它), ⛔ 不把同一个编码再排一遍。 */
-const title = computed(() => individual.value?.individualCode || '个体档案');
+const title = computed(() => individual.value?.individualCode || t('traceability.traceability_individualdrawer.text_bd2ab71e8c0a'));
 /** 「品种 · 来源场」—— 与来源链行上点进来的那一段是同一句, 点的是什么看到的就是什么。 */
 const originLine = computed(() =>
   individual.value ? joinPresent([individual.value.breed, individual.value.originFarm]) : null
@@ -144,7 +144,7 @@ function tagTail(tagNumber?: string | null): string | null {
 
 function summaryLine(s: SourceIndividualSummary): string | null {
   const tail = tagTail(s.tagNumber);
-  return joinPresent([tail ? `耳标末四位 ${tail}` : null, s.species, s.breed, s.sex]);
+  return joinPresent([tail ? t('traceability.traceability_individualdrawer.text_192f752409fb', [tail]) : null, s.species, s.breed, s.sex]);
 }
 
 const hasDownstream = computed(() => {
@@ -171,7 +171,7 @@ function historicalBatchNode(batch: SourceIndividualPreviouslyLinkedBatch): Line
   return {
     nodeType: 'MATERIAL_BATCH',
     nodeId: batch.batchId,
-    batchNumber: batch.batchNumber || `批次 ID ${batch.batchId}`,
+    batchNumber: batch.batchNumber || t('traceability.traceability_individualdrawer.text_af01f3bcf9b8', [batch.batchId]),
   };
 }
 
@@ -241,8 +241,8 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
       <section class="drawer-section">
         <h4 class="section-title">{{ t('traceability.individualdrawer.text_7b988d4c764a') }}</h4>
         <template v-for="parent in [
-          { key: 'sire', label: '父本', summary: detail.sire, registeredId: individual.sireIndividualId },
-          { key: 'dam', label: '母本', summary: detail.dam, registeredId: individual.damIndividualId },
+          { key: 'sire', label: t('traceability.traceability_individualdrawer.text_38c8d3058150'), summary: detail.sire, registeredId: individual.sireIndividualId },
+          { key: 'dam', label: t('traceability.traceability_individualdrawer.text_871c89b7b1b3'), summary: detail.dam, registeredId: individual.damIndividualId },
         ]" :key="parent.key">
           <div
             v-if="parent.summary"
@@ -282,7 +282,7 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
       <section class="drawer-section">
         <h4 class="section-title">{{ t('traceability.individualdrawer.text_ed940fccfaeb') }}</h4>
         <el-timeline class="whereabouts">
-          <el-timeline-item type="primary" placement="top" timestamp="当前挂载的原料批次" data-testid="drawer-batches">
+          <el-timeline-item type="primary" placement="top" :timestamp="t('traceability.traceability_individualdrawer.text_827e3689a27f')" data-testid="drawer-batches">
             <p v-if="detail.batches.length === 0" class="muted" data-testid="drawer-batches-empty">
               {{ t('traceability.individualdrawer.text_72b9ace9d74a') }}
             </p>
@@ -315,7 +315,7 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
             type="info"
             hollow
             placement="top"
-            timestamp="曾挂载"
+            :timestamp="t('traceability.traceability_individualdrawer.text_1219af4ac6bb')"
             data-testid="drawer-previously-linked"
           >
             <LineageNodeRow
@@ -326,7 +326,7 @@ const historicalGroups = computed(() => downstreamGroups(detail.value?.previousl
             >
               <div>{{ t('traceability.individualdrawer.text_8b348ad01977') }}{{ formatDateTime(batch.unlinkedAt) }}</div>
               <div>{{ t('traceability.individualdrawer.text_b9fbb8ede4cb') }}{{ batch.reason || t('traceability.individualdrawer.text_727ad2e101c8') }}</div>
-              <div>{{ t('traceability.individualdrawer.text_b0a12efde7fd') }}{{ batch.operatorId != null ? `用户 #${batch.operatorId}` : t('traceability.individualdrawer.text_727ad2e101c8') }}</div>
+              <div>{{ t('traceability.individualdrawer.text_b0a12efde7fd') }}{{ batch.operatorId != null ? t('traceability.traceability_individualdrawer.text_e3a6cf0ab4ef', [batch.operatorId]) : t('traceability.individualdrawer.text_727ad2e101c8') }}</div>
             </LineageNodeRow>
             <div v-for="group in historicalGroups" :key="group.key">
               <p class="meta">{{ t('traceability.individualdrawer.text_bdff49cd053a') }}{{ group.label }}</p>

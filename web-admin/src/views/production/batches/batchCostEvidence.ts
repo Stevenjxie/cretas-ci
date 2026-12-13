@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { isAnyProcessSecretHidden } from '@/utils/processSecretField';
 
 export interface BatchCostEvidence {
@@ -27,28 +29,36 @@ const amountKeys = ['rawMaterialCost', 'laborCost', 'seasoningCost', 'packagingC
   'semiFeedCost', 'totalCost', 'perBoxCost', 'knownCostSubtotal', 'knownPerBoxCost', 'byproductCredit', 'sellablePerBoxCost'] as const;
 export function readBatchCostEvidence(value: unknown, batchNumber: string): BatchCostEvidence | null {
   if (value == null) return null;
-  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('成本返回结构无效');
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error(t('production.batches_batchcostevidence.text_f07e21456f65'));
   const row = value as Record<string, unknown>;
-  if (typeof row.hasData !== 'boolean') throw new Error('成本数据状态不明确');
-  if (row.hasData && row.finishedBatchNumber !== batchNumber) throw new Error('成本来源批次与当前批次不一致');
+  if (typeof row.hasData !== 'boolean') throw new Error(t('production.batches_batchcostevidence.text_d2c07ef05047'));
+  if (row.hasData && row.finishedBatchNumber !== batchNumber) throw new Error(t('production.batches_batchcostevidence.text_a2ba61e1b8a1'));
   if (amountKeys.some(key => row[key] != null && (typeof row[key] !== 'number' || !Number.isFinite(row[key])))) {
-    throw new Error('成本金额格式无效');
+    throw new Error(t('production.batches_batchcostevidence.text_ee894358d57d'));
   }
   if (row.missingCostItems != null && (!Array.isArray(row.missingCostItems) || row.missingCostItems.some(v => typeof v !== 'string'))) {
-    throw new Error('待补成本资料格式无效');
+    throw new Error(t('production.batches_batchcostevidence.text_da7f8abcb340'));
   }
   return row as unknown as BatchCostEvidence;
 }
 const missingLabels: Record<string, string> = {
-  EQUIPMENT_COST: '设备成本', OTHER_COST: '其他成本', LABOR_COST_UNKNOWN: '人工成本未知',
-  LABOR_TIME_DETAIL_MISSING: '人工工时段（金额已计入）', LABOR_RATE_OR_TIME: '人工工时或费率',
-  PINNED_BOM_SNAPSHOT_MISSING: '生产时的配方快照', SEMI_FINISHED_OR_FINISHED_FEED_PRICE: '半成品/成品投料单价',
-  RAW_MATERIAL_PRICE: '原料单价', PACKAGING_PRICE: '包材单价', SEASONING_PRICE: '调料单价',
-  NO_COST_COLLECTED: '尚未归集成本', BOM_VERSION_MIXED: '生产配方版本待核对',
-  ESTIMATED_AUX_RATIO_MISSING: '辅料配比缺失', ESTIMATED_AUX_PRICE_MISSING: '辅料单价缺失',
+  get EQUIPMENT_COST() { return t('production.batches_batchcostevidence.text_8334d00ff0c7'); },
+  get OTHER_COST() { return t('production.batches_batchcostevidence.text_d91321cafd0f'); },
+  get LABOR_COST_UNKNOWN() { return t('production.batches_batchcostevidence.text_def32eb1f74c'); },
+  get LABOR_TIME_DETAIL_MISSING() { return t('production.batches_batchcostevidence.text_c91e102ab27f'); },
+  get LABOR_RATE_OR_TIME() { return t('production.batches_batchcostevidence.text_ba3b03b4a162'); },
+  get PINNED_BOM_SNAPSHOT_MISSING() { return t('production.batches_batchcostevidence.text_780d9f2148cd'); },
+  get SEMI_FINISHED_OR_FINISHED_FEED_PRICE() { return t('production.batches_batchcostevidence.text_f5c781f3f5ba'); },
+  get RAW_MATERIAL_PRICE() { return t('production.batches_batchcostevidence.text_61ef4434dba1'); },
+  get PACKAGING_PRICE() { return t('production.batches_batchcostevidence.text_409087ab0d1a'); },
+  get SEASONING_PRICE() { return t('production.batches_batchcostevidence.text_d013d0f227ac'); },
+  get NO_COST_COLLECTED() { return t('production.batches_batchcostevidence.text_3b5226c87827'); },
+  get BOM_VERSION_MIXED() { return t('production.batches_batchcostevidence.text_bc7628b8b298'); },
+  get ESTIMATED_AUX_RATIO_MISSING() { return t('production.batches_batchcostevidence.text_fe72e5af6f12'); },
+  get ESTIMATED_AUX_PRICE_MISSING() { return t('production.batches_batchcostevidence.text_05b6801fafdf'); },
 };
 export function missingBatchCostLabels(items?: string[] | null): string[] {
-  return [...new Set((items || []).map(item => missingLabels[item.split(':')[0] || ''] || '其他成本资料待核对'))];
+  return [...new Set((items || []).map(item => missingLabels[item.split(':')[0] || ''] || t('production.batches_batchcostevidence.text_404381ea539e')))];
 }
 export function batchCostState(data: BatchCostEvidence | null, loading: boolean, error: string) {
   if (loading) return 'LOADING';

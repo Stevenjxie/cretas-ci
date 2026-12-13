@@ -74,26 +74,26 @@ const selectedProductTypeId = ref<string | null>(null);
 // 数据
 // ============================================================================
 
-const columns: TableColumn<LaborEfficiencyCompareDTO>[] = [
-  { accessorKey: 'batchNumber', header: '批次号' },
-  { accessorKey: 'productName', header: '产品' },
-  { id: 'quotedKg', header: '报价人工/kg' },
-  { id: 'actualKg', header: '实际人工/kg' },
-  { id: 'quotedBox', header: '报价人工/箱' },
-  { id: 'actualBox', header: '实际人工/箱' },
-  { id: 'variance', header: '偏差率' },
-  { id: 'status', header: '状态' },
-  { id: 'steps', header: '工序' },
-];
-const stepColumns: TableColumn<LaborVarianceItemDTO>[] = [
-  { accessorKey: 'processName', header: '工序' },
-  { id: 'workMinutes', header: '工时' },
-  { id: 'workers', header: '人数' },
-  { id: 'laborCost', header: '工序人工成本' },
-  { id: 'perBox', header: '每箱人工成本' },
-  { id: 'rate', header: '达成率' },
-  { id: 'alert', header: '达成状态' },
-];
+const columns = computed<TableColumn<LaborEfficiencyCompareDTO>[]>(() => [
+  { accessorKey: 'batchNumber', header: t('production.labor_efficiency_index.text_cb5386f1a98a') },
+  { accessorKey: 'productName', header: t('production.labor_efficiency_index.text_aea82737cc01') },
+  { id: 'quotedKg', header: t('production.labor_efficiency_index.text_e619a30cbb6c') },
+  { id: 'actualKg', header: t('production.labor_efficiency_index.text_4e9907de649d') },
+  { id: 'quotedBox', header: t('production.labor_efficiency_index.text_654efe184fa7') },
+  { id: 'actualBox', header: t('production.labor_efficiency_index.text_10bde8c2be43') },
+  { id: 'variance', header: t('production.labor_efficiency_index.text_f28678b638a5') },
+  { id: 'status', header: t('production.labor_efficiency_index.text_6320b4a8722a') },
+  { id: 'steps', header: t('production.labor_efficiency_index.text_648cd106a0b7') },
+]);
+const stepColumns = computed<TableColumn<LaborVarianceItemDTO>[]>(() => [
+  { accessorKey: 'processName', header: t('production.labor_efficiency_index.text_648cd106a0b7') },
+  { id: 'workMinutes', header: t('production.labor_efficiency_index.text_b24c8b905cb4') },
+  { id: 'workers', header: t('production.labor_efficiency_index.text_389485a87c70') },
+  { id: 'laborCost', header: t('production.labor_efficiency_index.text_99e3cc8f800c') },
+  { id: 'perBox', header: t('production.labor_efficiency_index.text_97d24a4af43f') },
+  { id: 'rate', header: t('production.labor_efficiency_index.text_49e919c691e4') },
+  { id: 'alert', header: t('production.labor_efficiency_index.text_79726cb252da') },
+]);
 const compareRows = ref<LaborEfficiencyCompareDTO[]>([]);
 const loading = ref(false);
 // 「问 AI」上下文：分清没加载 / 加载失败 / 真的没有批次；区间与产品按上次查询记录
@@ -120,11 +120,11 @@ async function loadData() {
     if (res.success && res.data) {
       compareRows.value = res.data;
     } else {
-      compareError.value = res.message || '加载失败';
-      ElMessage({ message: res.message || '加载失败', type: 'error', duration: 0, showClose: true });
+      compareError.value = res.message || t('production.labor_efficiency_index.text_d1d044826a45');
+      ElMessage({ message: res.message || t('production.labor_efficiency_index.text_d1d044826a45'), type: 'error', duration: 0, showClose: true });
     }
   } catch {
-    compareError.value = '网络错误';
+    compareError.value = t('production.labor_efficiency_index.text_88c035ff99b6');
     ElMessage({ message: t('production.labor_efficiency_index.message_fa8326d4a0e5'), type: 'error', duration: 0, showClose: true });
   } finally {
     loading.value = false;
@@ -132,7 +132,7 @@ async function loadData() {
   }
 }
 
-usePageAiContexts('人效对比分析', computed(() => buildLaborEfficiencyAiContexts({
+usePageAiContexts(t('production.labor_efficiency_index.text_32dfbc049b12'), computed(() => buildLaborEfficiencyAiContexts({
   rows: compareRows.value,
   startDate: queriedScope.value.startDate,
   endDate: queriedScope.value.endDate,
@@ -161,7 +161,7 @@ function fmtPct(v: number | null | undefined): string {
 
 function fmtMin(minutes: number | null | undefined): string {
   if (minutes == null) return '—';
-  if (minutes < 60) return `${minutes} 分`;
+  if (minutes < 60) return t('production.labor_efficiency_index.text_90b42904a41d', [minutes]);
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m > 0 ? `${h}h${m}m` : `${h}h`;
@@ -180,9 +180,9 @@ function varianceStatusType(status: string): 'success' | 'warning' | 'danger' | 
 function varianceStatusLabel(status: string): string {
   switch (status) {
     case 'OK':
-    case 'NORMAL': return '正常';
-    case 'WARNING': return '预警';
-    case 'CRITICAL': return '严重超支';
+    case 'NORMAL': return t('production.labor_efficiency_index.text_296de0e31f8c');
+    case 'WARNING': return t('production.labor_efficiency_index.text_75d5781e08db');
+    case 'CRITICAL': return t('production.labor_efficiency_index.text_ba837262a52e');
     default: return status;
   }
 }
@@ -195,8 +195,8 @@ function varianceRateClass(varianceRate: number | null, status: string): string 
 }
 
 function achievementAlertLabel(alert: string | null): string {
-  if (alert === 'BELOW_ALERT') return '低于标准';
-  if (alert === 'ABOVE_ALERT') return '高于标准';
+  if (alert === 'BELOW_ALERT') return t('production.labor_efficiency_index.text_f4f84f7045e5');
+  if (alert === 'ABOVE_ALERT') return t('production.labor_efficiency_index.text_112fb60c0db8');
   return '—';
 }
 
@@ -279,7 +279,7 @@ onMounted(async () => {
         </template>
         <template #steps-cell="{ row }">
           <UButton v-if="row.original.stepDetails && row.original.stepDetails.length > 0" size="xs" variant="link" color="neutral" @click="toggleExpand(row.original)">
-            {{ expandedRows.has(row.original.batchNumber) ? t('production.labor_efficiency_index.text_afd4b783536b') : `${row.original.stepDetails.length} 道` }}
+            {{ expandedRows.has(row.original.batchNumber) ? t('production.labor_efficiency_index.text_afd4b783536b') : t('production.labor_efficiency_index.text_1234800ac457', [row.original.stepDetails.length]) }}
           </UButton>
           <span v-else class="text-muted">—</span>
         </template>

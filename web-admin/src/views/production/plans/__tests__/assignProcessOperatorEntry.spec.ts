@@ -1,3 +1,4 @@
+import { zhText } from '@/__tests__/helpers/i18nSource';
 import { describe, expect, it } from 'vitest';
 import {
   ASSIGN_OPERATOR_FOCUS_QUERY_KEY,
@@ -51,7 +52,7 @@ describe('finishedGoodsBatchCandidates', () => {
   });
 
   it('阳性对照: PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP 与空结果搭配使用时文案存在', () => {
-    expect(PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP).toBe('计划尚未生成成品批次');
+    expect(zhText(PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP)).toBe('计划尚未生成成品批次');
   });
 });
 
