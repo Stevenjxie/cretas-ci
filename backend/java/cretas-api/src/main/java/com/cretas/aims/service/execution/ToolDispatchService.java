@@ -3164,7 +3164,7 @@ public class ToolDispatchService {
                                 throw new CustomerParameterExtractionException();
                             }
                             if (strictCustomer && Boolean.TRUE.equals(raw.get("listAll"))
-                                    && !java.util.Objects.equals(redacted.text(1), userInput)) {
+                                    && !redacted.unchangedExceptPhones(1, userInput)) {
                                 throw new CustomerParameterExtractionException();
                             }
                             if (strictCustomer && (!(raw.get("keyword") instanceof String kw) || kw.isBlank())

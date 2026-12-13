@@ -279,6 +279,41 @@ class CustomerSearchExtractionContractTest {
     }
 
     @Test
+    void listAllWithOnlyPhoneRedactedUsesScopedListing() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var guard = com.cretas.aims.service.consent.LlmEgressGuard.standalone();
+        ReflectionTestUtils.setField(h.toolDispatch, "llmEgressGuard", guard);
+        var model = llm(h);
+        stubToolCalls(model, "{\"listAll\":true}");
+        var service = filteringService();
+        String input = "列出本厂所有客户，联系电话：13800138000";
+        String sent = guard.texts("test", "F006", "", input).text(1);
+        assertThat(sent).contains("[电话").doesNotContain("13800138000");
+        var data = run(h.toolDispatch, tool(service), input);
+        assertThat(data.path("count").asInt()).isEqualTo(2);
+        verify(model).chatWithTools(anyString(), eq(sent), anyList(), any());
+        verify(service).searchCustomersInActorScope("F006", null);
+    }
+
+    @Test
+    void listAllWithCompanyAndPhoneRedactedStillRefuses() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var guard = com.cretas.aims.service.consent.LlmEgressGuard.standalone();
+        ReflectionTestUtils.setField(h.toolDispatch, "llmEgressGuard", guard);
+        var model = llm(h);
+        stubToolCalls(model, "{\"listAll\":true}");
+        var service = filteringService();
+        String input = "查询客户：海桐食品有限公司，联系电话：13800138000";
+        String sent = guard.texts("test", "F006", "", input).text(1);
+        assertThat(sent).contains("[电话").doesNotContain("海桐", "13800138000");
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput(input).build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+        verify(model).chatWithTools(anyString(), eq(sent), anyList(), any());
+        verifyNoInteractions(service);
+    }
+
+    @Test
     void redactedCompanyKeywordRestoresAndFindsCustomer() throws Exception {
         redactedCompanyExtraction(false);
     }
