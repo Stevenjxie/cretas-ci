@@ -69,7 +69,9 @@ class IncompleteHistoricalCostContractTest {
         assertThat(result.isCostComplete()).isFalse();
         assertThat(result.groups()).hasSize(2);
         var valid = result.groups().getFirst();
-        assertThat(valid.isCostComplete()).isTrue();
+        assertThat(valid.isCostComplete()).isFalse();
+        assertThat(valid.hasUnassignedOrders()).isTrue();
+        assertThat(valid.orders().getFirst().isCostComplete()).isTrue();
         assertThat(valid.weightedUnitCost()).isEqualByComparingTo("2");
         assertThat(valid.orders().getFirst().orderId()).isEqualTo("good");
         var unknown = result.groups().getLast();
@@ -81,7 +83,7 @@ class IncompleteHistoricalCostContractTest {
         assertThat(bad.orderId()).isEqualTo("bad");
         assertThat(bad.isCostComplete()).isFalse();
         assertThat(bad.unitCost()).isNull();
-        assertThat(bad.ineligibleReason()).contains("SFI-1", conflict.getActionHint());
+        assertThat(bad.ineligibleReason()).isEqualTo(conflict.getActionHint());
     }
 
     @Test void multiSkuSummariesKeepOutputAndOnlyInvalidateAffectedPlan() {

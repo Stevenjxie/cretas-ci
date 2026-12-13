@@ -36,16 +36,16 @@ public class OrderCostSummaryService {
     private static final int MAX_ORDERS = 200;
 
     /** Only aggregate reads may turn this historical settlement conflict into an unavailable cost. */
-    public record CostRead(OrderCostBreakdownDTO breakdown, String reason) {
+    public record CostRead(OrderCostBreakdownDTO breakdown, String reason, String actionHint) {
         public static CostRead forSummary(Supplier<OrderCostBreakdownDTO> read) {
             try {
-                return new CostRead(read.get(), null);
+                return new CostRead(read.get(), null, null);
             } catch (BusinessException ex) {
                 if (!Integer.valueOf(409).equals(ex.getCode())
                         || !"SETTLEMENT_MANUAL_SEMI_COST_BATCH_MISSING".equals(ex.getErrorCode())) {
                     throw ex;
                 }
-                return new CostRead(null, ex.getMessage() + "。" + ex.getActionHint());
+                return new CostRead(null, ex.getMessage() + "。" + ex.getActionHint(), ex.getActionHint());
             }
         }
     }
@@ -67,7 +67,7 @@ public class OrderCostSummaryService {
                 rows.add(OrderCostSummaryRowDTO.builder()
                         .orderId(so.getId()).orderNumber(so.getOrderNumber()).orderDate(so.getOrderDate())
                         .costComplete(false).calculationStatus("PARTIAL")
-                        .missingCostItems(List.of(read.reason())).build());
+                        .missingCostItems(List.of(maskPrice ? read.actionHint() : read.reason())).build());
                 continue;
             }
             OrderCostBreakdownDTO cb = read.breakdown();
