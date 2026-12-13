@@ -56,6 +56,10 @@ const FACTORY_ASSEMBLY_ROLES = ['platform_admin'];
 // 财务主管专用菜单 - 简化版
 // WS4: 财务看板/财务分析/销售分析 合并为单一「经营分析」hub (财务/销售/趋势/KPI tab)。
 export const financeManagerMenu: MenuItem[] = [
+  { path: '/procurement/orders', title: '采购订单', icon: 'Tickets', module: 'procurement' },
+  { path: '/production/batches', title: '生产批次', icon: 'Operation', module: 'production' },
+  { path: '/warehouse/inventory-query', title: '库存查询', icon: 'Box', module: 'inventory' },
+  { path: '/warehouse/materials', title: '物料批次', icon: 'Box', module: 'inventory' },
   { path: COST_SUMMARY_PATH, title: costSummaryTitle, icon: 'Tickets', module: 'analytics' },
   { path: COST_PRODUCT_PATH, title: productCostTitle, icon: 'Tickets', module: 'analytics' },
   { path: '/analytics/ai-reports', title: 'AI经营报告', icon: 'Document', module: 'analytics', hideForFactoryTypes: ['RESTAURANT', 'LOGISTICS'] },
