@@ -5,6 +5,7 @@ import com.cretas.aims.dto.yield.OrderCostSummaryRowDTO;
 import com.cretas.aims.dto.yield.OrderYieldSummaryDTO;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.inventory.SalesOrder;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * 成本汇总页 (对标客户 M67 Excel「汇总页」): 给工厂在某下单日期区间内的每张订单一行成本汇总。
@@ -33,6 +35,21 @@ public class OrderCostSummaryService {
     /** 单次汇总最多 200 张订单, 防止区间过大拖垮 (超出在日志告警, 不静默截断)。 */
     private static final int MAX_ORDERS = 200;
 
+    /** Only aggregate reads may turn this historical settlement conflict into an unavailable cost. */
+    public record CostRead(OrderCostBreakdownDTO breakdown, String reason, String actionHint) {
+        public static CostRead forSummary(Supplier<OrderCostBreakdownDTO> read) {
+            try {
+                return new CostRead(read.get(), null, null);
+            } catch (BusinessException ex) {
+                if (!Integer.valueOf(409).equals(ex.getCode())
+                        || !"SETTLEMENT_MANUAL_SEMI_COST_BATCH_MISSING".equals(ex.getErrorCode())) {
+                    throw ex;
+                }
+                return new CostRead(null, ex.getMessage() + "。" + ex.getActionHint(), ex.getActionHint());
+            }
+        }
+    }
+
     public List<OrderCostSummaryRowDTO> summarize(String factoryId, LocalDate startDate, LocalDate endDate, boolean maskPrice) {
         List<SalesOrder> orders = salesOrderRepository.findByFactoryIdAndDateRange(factoryId, startDate, endDate);
         if (orders.size() > MAX_ORDERS) {
@@ -45,7 +62,15 @@ public class OrderCostSummaryService {
             if (so.getId() == null) {
                 continue;
             }
-            OrderCostBreakdownDTO cb = orderCostBreakdownService.compute(factoryId, so.getId(), maskPrice);
+            CostRead read = CostRead.forSummary(() -> orderCostBreakdownService.compute(factoryId, so.getId(), maskPrice));
+            if (read.reason() != null) {
+                rows.add(OrderCostSummaryRowDTO.builder()
+                        .orderId(so.getId()).orderNumber(so.getOrderNumber()).orderDate(so.getOrderDate())
+                        .costComplete(false).calculationStatus("PARTIAL")
+                        .missingCostItems(List.of(maskPrice ? read.actionHint() : read.reason())).build());
+                continue;
+            }
+            OrderCostBreakdownDTO cb = read.breakdown();
             if (cb == null || !cb.isHasData()) {
                 continue;   // 该订单无生产批次 → 不进汇总 (诚实, 不造 0 行)
             }
@@ -70,6 +95,7 @@ public class OrderCostSummaryService {
                     .knownCostSubtotal(cb.getKnownCostSubtotal())
                     .knownPerBoxCost(cb.getKnownPerBoxCost())
                     .calculationStatus(cb.getCalculationStatus())
+                    .costComplete(cb.isCostComplete())
                     .missingCostItems(cb.getMissingCostItems())
                     .build());
         }

@@ -30,6 +30,28 @@ beforeEach(() => {
   setActivePinia(createPinia()); vi.clearAllMocks(); vi.mocked(getProductProductionMetrics).mockResolvedValue(fixture()); });
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); });
 
+it.each(['mixed', 'complete', 'masked', 'page-only'])('shows product and result cost status: %s', async mode => {
+  const data = fixture();
+  data.costComplete = mode === 'complete';
+  data.products[0]!.costComplete = true;
+  if (mode === 'page-only') data.costNote = 'Period P1';
+  if (mode === 'mixed' || mode === 'masked') Object.assign(data.products[1]!, {
+    totalCost: null, unitCost: null, costComplete: false, costMasked: mode === 'masked',
+    missingCostItems: ['LABOR_COST_UNKNOWN'], costNote: 'Batch B2',
+  });
+  vi.mocked(getProductProductionMetrics).mockResolvedValue(data);
+  const wrapper = render(); await flushPromises();
+  expect(wrapper.text()).toContain('200');
+  if (mode === 'mixed') {
+    expect(wrapper.get('.el-alert').text()).toContain('成本不完整 · 人工成本未知 · Batch B2');
+    expect(wrapper.get('.el-table').text()).toContain('成本不完整 · 人工成本未知 · Batch B2');
+  } else if (mode === 'page-only') expect(wrapper.get('.el-alert').text()).toContain('Period P1');
+  else {
+    expect(wrapper.text()).not.toMatch(/成本不完整|Batch B2/);
+    expect(wrapper.text()).toContain(mode === 'masked' ? '权限隐藏' : '300');
+  }
+});
+
 it('shows distinct product results using the requested period and opens the exact boxed batch trace', async () => {
   const wrapper = render(); await flushPromises();
   expect(getProductProductionMetrics).toHaveBeenCalledWith('F-TEST', ['2026-10-16', '2026-10-16']);

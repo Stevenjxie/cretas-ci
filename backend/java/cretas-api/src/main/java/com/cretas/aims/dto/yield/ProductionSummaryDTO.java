@@ -35,6 +35,7 @@ public class ProductionSummaryDTO {
      */
     private String yieldNote;
     private BigDecimal totalCost;
+    public boolean isCostComplete() { return totalCost != null; }
     /** 总成本为 null 且不是脱敏时的原因（哪个批次、缺什么）。⛔ 不要在前端把 null 画成 ¥0。 */
     private String costNote;
     private boolean priceMasked;

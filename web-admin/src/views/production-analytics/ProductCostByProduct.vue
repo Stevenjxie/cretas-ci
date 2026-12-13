@@ -11,6 +11,7 @@
     <template v-else-if="result">
       <p>{{ result.basisLabel }} · {{ t('production.productCost.orderCount', { count: result.totalOrders }) }}</p>
       <el-alert v-if="result.truncated" :title="t('production.productCost.truncated', { count: result.includedOrders })" type="warning" :closable="false" show-icon />
+      <el-alert v-if="pageWarning" :title="pageWarning" type="warning" :closable="false" show-icon />
       <el-table v-if="result.groups.length" :data="result.groups" border stripe scrollbar-always-on>
         <el-table-column type="expand">
           <template #default="{ row }">
@@ -25,7 +26,12 @@
             <p v-for="(signal, i) in row.signals" :key="i">{{ codeLabel('signal', signal.code) }} · {{ signal.orderNumber || '' }} {{ signal.value == null ? '' : `${(signal.value * 100).toFixed(1)}%` }} {{ signal.detail || '' }}</p>
           </template>
         </el-table-column>
-        <el-table-column prop="productName" :label="t('production.productCost.product')" min-width="180" />
+        <el-table-column prop="productName" :label="t('production.productCost.product')" min-width="180">
+          <template #default="{ row }">
+            {{ row.productName }}
+            <div v-if="groupWarning(row)" class="cost-warning">{{ groupWarning(row) }}</div>
+          </template>
+        </el-table-column>
         <el-table-column prop="unit" :label="t('production.productCost.unit')" min-width="100" />
         <el-table-column :label="t('production.productCost.material')" min-width="140"><template #default="{ row }">{{ cell(row.sumMaterialCost, row) }}</template></el-table-column>
         <el-table-column :label="t('production.productCost.labor')" min-width="140"><template #default="{ row }">{{ cell(row.sumLaborCost, row) }}</template></el-table-column>
@@ -45,12 +51,13 @@ import { get } from '@/api/request';
 import { useAuthStore } from '@/store/modules/auth';
 import { toDateString } from '@/utils/dateFormat';
 import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
+import { costReasons, incompleteCost, type CostStatus } from './costSummaryTotal';
 import { productCostCell, type CostMask } from './productCost';
 
 interface Order { orderNumber: string; materialCost: number | null; laborCost: number | null; outputQuantity: number | null; unitCost: number | null; ineligibleReason: string | null }
 interface Signal { code: string; orderNumber: string | null; value: number | null; detail: string | null }
-interface Group extends CostMask { productName: string; unit: string; sumMaterialCost: number | null; sumLaborCost: number | null; sumOutputQuantity: number | null; weightedUnitCost: number | null; eligibleCount: number; orders: Order[]; signals: Signal[] }
-interface Result extends CostMask { basisLabel: string; totalOrders: number; includedOrders: number; truncated: boolean; groups: Group[] }
+interface Group extends CostMask, CostStatus { productName: string; unit: string; sumMaterialCost: number | null; sumLaborCost: number | null; sumOutputQuantity: number | null; weightedUnitCost: number | null; eligibleCount: number; orders: Order[]; signals: Signal[] }
+interface Result extends CostMask, CostStatus { basisLabel: string; totalOrders: number; includedOrders: number; truncated: boolean; groups: Group[] }
 const { t } = useT();
 const auth = useAuthStore();
 const end = new Date();
@@ -65,7 +72,36 @@ const codeLabel = (kind: string, code: string | null) => {
   const label = t(key);
   return label === key ? code : label;
 };
-usePageAiContexts(computed(() => t('production.productCost.title')), computed(() => [{ key: 'product-cost', title: t('production.productCost.title'), dataScope: range.value.join(' - '), dataSummary: result.value ? result.value.groups.map(g => `${g.productName}: ${cell(g.weightedUnitCost, g)}`).join('; ') : error.value || t('production.productCost.empty') }]));
+function groupReasons(group: Group) {
+  return [...costReasons(group), ...group.orders.filter(o => o.ineligibleReason).map(o => codeLabel('reason', o.ineligibleReason))];
+}
+function incompleteGroup(group: Group) {
+  return !result.value?.priceMasked && !group.priceMasked && !group.secretMasked && group.costComplete === false;
+}
+function groupWarning(group: Group) {
+  return incompleteGroup(group) ? incompleteCost({}, groupReasons(group)) : '';
+}
+const pageWarning = computed(() => {
+  const page = result.value;
+  if (!page?.groups.length || page.priceMasked) return '';
+  const warnings = page.groups.filter(incompleteGroup);
+  if (!warnings.length && (page.costComplete !== false || page.groups.some(g => g.secretMasked || g.priceMasked))) return '';
+  return incompleteCost(page, warnings.flatMap(groupReasons));
+});
+const dataSummary = computed(() => {
+  const page = result.value;
+  if (!page) return error.value || t('production.productCost.empty');
+  const lines = page.groups.map(group => {
+    const warning = groupWarning(group);
+    return `${group.productName}: ${cell(group.weightedUnitCost, group)}${warning ? ' · costComplete=false · ' + warning : ''}`;
+  });
+  if (page.truncated) lines.unshift(t('production.productCost.truncated', { count: page.includedOrders }));
+  if (pageWarning.value) lines.unshift('costComplete=false · ' + pageWarning.value);
+  return lines.join('; ');
+});
+usePageAiContexts(computed(() => t('production.productCost.title')), computed(() => [{
+  key: 'product-cost', title: t('production.productCost.title'), dataScope: range.value.join(' - '), dataSummary: dataSummary.value,
+}]));
 async function load() {
   if (!auth.factoryId || !range.value) return;
   loading.value = true; error.value = ''; result.value = null;
@@ -80,6 +116,7 @@ onMounted(load);
 </script>
 
 <style scoped>
+.cost-warning { color: var(--cs-warning); }
 .page { padding: 16px; }
 .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -8534,14 +8534,16 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     /**
      * B662 L10: the manual OUT lines of one semi-finished batch are charged on exactly one process-sheet row.
      * Order cost reads rows by production batch, so a row without a batch would hide the whole amount there
-     * while plan variance still counts it. Prefer the first replaced row that has a production batch; only
-     * when no such row exists does the first replaced row carry it (that plan has no row order cost can read).
+     * while plan variance still counts it. Only formal batches enter order cost (CLERK_WIP is excluded).
      */
-    private Map<String, ProcessSheetRow> manualLedgerCarriers(List<ProcessSheetRow> rows, Set<String> manualBatches) {
+    private Map<String, ProcessSheetRow> manualLedgerCarriers(String factoryId, String planId,
+                                                             List<ProcessSheetRow> rows, Set<String> manualBatches) {
         Map<String, ProcessSheetRow> carriers = new HashMap<>();
         if (manualBatches.isEmpty()) {
             return carriers;
         }
+        Set<Long> costBatchIds = productionBatchRepository.findByFactoryIdAndProductionPlanId(factoryId, planId)
+                .stream().map(ProductionBatch::getId).filter(Objects::nonNull).collect(Collectors.toSet());
         List<ProductionSettlementPrefillResponse.Issue> ignore = new ArrayList<>();
         for (ProcessSheetRow row : rows) {
             if (!isUsableProcessSheetRow(row)) {
@@ -8557,10 +8559,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                         || !manualBatches.contains(ref.getSourceBatchNumber())) {
                     continue;
                 }
-                ProcessSheetRow current = carriers.get(ref.getSourceBatchNumber());
-                if (current == null || current.getBatchId() == null && row.getBatchId() != null) {
-                    carriers.put(ref.getSourceBatchNumber(), row);
-                }
+                carriers.putIfAbsent(ref.getSourceBatchNumber(), costBatchIds.contains(row.getBatchId()) ? row : null);
+            }
+        }
+        for (var entry : carriers.entrySet()) {
+            if (entry.getValue() == null) {
+                throw com.cretas.aims.service.wip.SemiFeedSnapshots.missingCostBatch(entry.getKey());
             }
         }
         return carriers;
@@ -8608,7 +8612,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             }
         }
         Map<String, ProcessSheetRow> manualLedgerCarrierByBatch =
-                manualLedgerCarriers(rows, manualLedgerRefsByBatch.keySet());
+                manualLedgerCarriers(factoryId, plan.getId(), rows, manualLedgerRefsByBatch.keySet());
         Set<String> linkedManualBatches = new HashSet<>();
         BigDecimal sfiOut = BigDecimal.ZERO;
         BigDecimal fgOut = BigDecimal.ZERO;

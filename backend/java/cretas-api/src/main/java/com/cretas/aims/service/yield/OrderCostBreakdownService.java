@@ -156,6 +156,7 @@ public class OrderCostBreakdownService {
             return empty(orderId, maskPrice);
         }
         List<ProductionBatch> batches = batchRepository.findByFactoryIdAndProductionPlanIdIn(factoryId, planIds);
+        checkManualCostCoverage(factoryId, planIds, batches);
         if (batches.isEmpty()) {
             return empty(orderId, maskPrice);
         }
@@ -174,6 +175,7 @@ public class OrderCostBreakdownService {
      */
     public OrderCostBreakdownDTO computeByPlan(String factoryId, String planId, boolean maskPrice) {
         List<ProductionBatch> batches = batchRepository.findByFactoryIdAndProductionPlanId(factoryId, planId);
+        checkManualCostCoverage(factoryId, List.of(planId), batches);
         if (batches == null || batches.isEmpty()) {
             if (pendingProductionCost != null && !pendingProductionCost.findPendingPlans(factoryId, List.of(planId)).isEmpty()) {
                 return pendingBreakdown(planId, maskPrice, 1);
@@ -181,6 +183,41 @@ public class OrderCostBreakdownService {
             return empty(planId, maskPrice);
         }
         return computeForBatches(factoryId, planId, batches, maskPrice);
+    }
+
+    // Historical settlements may carry all OUT refs on a row omitted by the batch query.
+    // Only check whole plans: a single-batch view intentionally omits sibling batches.
+    private void checkManualCostCoverage(String factoryId, List<String> planIds, List<ProductionBatch> batches) {
+        if (processSheetRowRepository == null || objectMapper == null) {
+            return;
+        }
+        Map<String, Set<Long>> costBatches = new LinkedHashMap<>();
+        if (batches != null) {
+            for (ProductionBatch batch : batches) {
+                if (batch.getId() != null) {
+                    costBatches.computeIfAbsent(batch.getProductionPlanId(), ignored -> new LinkedHashSet<>())
+                            .add(batch.getId());
+                }
+            }
+        }
+        for (String planId : planIds) {
+            for (var row : processSheetRowRepository.findByFactoryIdAndPlanId(factoryId, planId)) {
+                if (row.getInterimSettledAt() == null || (row.getBatchId() != null
+                        && costBatches.getOrDefault(planId, Set.of()).contains(row.getBatchId()))) {
+                    continue;
+                }
+                var request = parseRowPayload(row.getRowPayload());
+                if (request == null || request.getUpstreamSources() == null) {
+                    continue;
+                }
+                for (var ref : request.getUpstreamSources()) {
+                    if (ref != null && ref.getManualSemiFeedLedgerRefs() != null
+                            && !ref.getManualSemiFeedLedgerRefs().isEmpty()) {
+                        throw SemiFeedSnapshots.missingCostBatch(ref.getSourceBatchNumber());
+                    }
+                }
+            }
+        }
     }
 
     /**

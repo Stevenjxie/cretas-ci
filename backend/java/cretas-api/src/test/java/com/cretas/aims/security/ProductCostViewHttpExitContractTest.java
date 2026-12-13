@@ -15,6 +15,7 @@ import com.cretas.aims.service.processsecret.ProcessSecretAccessService.Outcome;
 import com.cretas.aims.service.processsecret.ProcessSecretCostMask;
 import com.cretas.aims.service.processsecret.ProcessSecretTestHooks;
 import com.cretas.aims.service.yield.OrderCostBreakdownService;
+import com.cretas.aims.service.wip.SemiFeedSnapshots;
 import com.cretas.aims.service.yield.costview.ProductCostViewService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,6 +55,7 @@ class ProductCostViewHttpExitContractTest {
     static final String PLAIN = "PLAIN";
 
     ProcessSecretAccessService access;
+    OrderCostBreakdownService breakdown;
     MockMvc mvc;
     volatile boolean priceMasked = false;
 
@@ -72,7 +74,7 @@ class ProductCostViewHttpExitContractTest {
 
         SalesOrderRepository orders = mock(SalesOrderRepository.class);
         when(orders.findByFactoryIdAndDateRange(anyString(), any(), any())).thenReturn(List.of(so("o1"), so("o2")));
-        OrderCostBreakdownService breakdown = mock(OrderCostBreakdownService.class);
+        breakdown = mock(OrderCostBreakdownService.class);
         // 生产形状: maskPrice=true 时上游 maskCosts 把金额置 null
         when(breakdown.compute(anyString(), eq("o1"), anyBoolean())).thenAnswer(inv ->
                 (Boolean) inv.getArgument(2) ? maskedCb("o1", SECRET) : cb("o1", SECRET));
@@ -125,7 +127,7 @@ class ProductCostViewHttpExitContractTest {
         String body = mvc.perform(get("/api/mobile/F-A/production/cost-summary/by-product")
                         .param("startDate", "2026-11-01").param("endDate", "2026-11-18")
                         .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
-                .andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         return new ObjectMapper().readTree(body).get("data");
     }
 
@@ -134,6 +136,25 @@ class ProductCostViewHttpExitContractTest {
             if (product.equals(g.get("productTypeId").asText())) return g;
         }
         throw new AssertionError("group not found: " + product + " in " + data);
+    }
+
+    @Test
+    void unassignedOrderKeepsHintWithoutUpstreamIdentityOrFalseGroupCompleteness() throws Exception {
+        var conflict = SemiFeedSnapshots.missingCostBatch("SFI-PRIVATE");
+        when(breakdown.compute(eq(F), eq("o1"), anyBoolean())).thenThrow(conflict);
+        for (boolean masked : List.of(false, true)) {
+            priceMasked = masked;
+            JsonNode data = call(user(5), Outcome.DENY);
+            assertEquals(masked, data.get("priceMasked").booleanValue());
+            assertEquals(false, data.get("costComplete").booleanValue());
+            assertEquals(false, group(data, PLAIN).get("costComplete").booleanValue());
+            JsonNode bad = data.get("groups").get(1).get("orders").get(0);
+            assertEquals("o1", bad.get("orderId").asText());
+            assertEquals(false, bad.get("costComplete").booleanValue());
+            assertEquals(conflict.getActionHint(), bad.get("ineligibleReason").asText());
+            assertTrue(bad.get("unitCost").isNull());
+            assertTrue(!data.toString().contains("SFI-PRIVATE"));
+        }
     }
 
     @Test
