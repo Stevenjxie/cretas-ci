@@ -532,18 +532,7 @@ async function runUploadAsync(rawFile: File, region?: TableRegion) {
     }
 
     // Phase C: build parseResult from status response.
-    type AsyncStatusPayload = typeof final & {
-      headers?: string[];
-      previewData?: Record<string, unknown>[];
-      maskedColumns?: string[];
-    };
-    const payload = final as AsyncStatusPayload;
-    const headers: string[] = payload.headers || [];
-    const previewData: Record<string, unknown>[] = payload.previewData || [];
-    const fmappings = (payload.fieldMappings as Array<{
-      originalColumn: string;
-      standardField: string;
-    }> | null) || [];
+    const { headers = [], previewData = [], fieldMappings: fmappings = [] } = final;
 
     parseResult.value = {
       totalRows: final.rowCount || 0,
@@ -552,7 +541,7 @@ async function runUploadAsync(rawFile: File, region?: TableRegion) {
       headers,
       sampleData: previewData as Record<string, string>[],
       errors: [],
-      maskedColumns: payload.maskedColumns || [],
+      maskedColumns: final.maskedColumns || [],
     };
     parsedData.value = previewData;
     parsedFields.value = fmappings.map((m) => ({

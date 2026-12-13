@@ -5,7 +5,9 @@ Without price permission (or when the check fails, or for a platform account) ev
 previewData comes back null and is listed in maskedColumns (never 0); quantity / product columns stay.
 An upload of another factory is 404 and returns no row at all.
 """
+import json
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -56,11 +58,12 @@ class _Query:
 
     def all(self):
         self.db.row_reads += 1
-        return [(dict(row),) for row in ROWS] if self.filters == {"upload_id": self.db.upload.id} else []
+        return [(dict(row),) for row in self.db.rows] if self.filters == {"upload_id": self.db.upload.id} else []
 
 
 class _Db:
     def __init__(self):
+        self.rows = ROWS
         self.upload = SimpleNamespace(
             id=91, factory_id=FACTORY, upload_status="COMPLETED", file_name="orders.xlsx",
             row_count=2, column_count=4, created_at=datetime(2026, 12, 10), updated_at=None,
@@ -105,6 +108,33 @@ async def _status(entry, upload_id=91):
     return await entry.client.get(f"/api/smartbi/excel/auto-parse-status/{upload_id}")
 
 
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_streamed_sales_preview(entry, allowed):
+    # B654 stage workbook and stream-worker JSONB, including digit-bearing product names.
+    rows = [{"日期": f"2026-12-0{i}", "产品名称": f"QA-STAGE-1213-{i}", "销售数量": 10 * i,
+             "销售收入": 120 * i, "销售成本": 60 * i} for i in range(1, 4)]
+    upload = entry.db.upload
+    entry.db.rows = rows
+    upload.row_count, upload.column_count = len(rows), len(rows[0])
+    upload.context_info = {"headers": list(rows[0]), "streamPersist": True}
+    upload.field_mappings = {"日期": "time_period", "产品名称": "产品名称", "销售成本": "cost",
+                             "销售收入": "revenue", "销售数量": "sales_quantity"}
+    entry.policy.allowed = allowed
+    response = await _status(entry)
+    assert response.status_code == 200
+    body = response.json()
+    # The mounted Web regression consumes this same route response.
+    assert body["previewData"] == (rows if allowed else [dict(row, 销售收入=None, 销售成本=None) for row in rows])
+    assert [(m["originalColumn"], m["standardField"]) for m in body["fieldMappings"]] == [
+        (key, upload.field_mappings[key]) for key in rows[0]
+    ]
+    if allowed:
+        assert "maskedColumns" not in body and "priceRestricted" not in body
+    else:
+        assert set(body["maskedColumns"]) == {"销售收入", "销售成本"}
+        assert body == json.loads((Path(__file__).parent / "fixtures/excel_async_viewer.json").read_text("utf-8"))
+
+
 def _assert_masked(body, text):
     assert body["priceRestricted"] is True
     assert set(body["maskedColumns"]) == {"销售额", "成本"}
@@ -124,6 +154,16 @@ async def test_price_visible_user_sees_amounts(entry):
     assert body["previewData"][1]["成本"] == 41234.56
     assert "maskedColumns" not in body and "priceRestricted" not in body
     assert entry.policy.calls == 1
+
+
+@pytest.mark.parametrize("unsafe", [
+    "USD-120", "PRICE-120", "QA-USD-120", "QA_COST_120", "成本120", "120.50", "120",
+])
+async def test_one_unsafe_product_masks_whole_column(entry, unsafe):
+    entry.db.rows = [{"产品名称": "QA-STAGE-1213-1"}, {"产品名称": unsafe}]
+    body = (await _status(entry)).json()
+    assert body["maskedColumns"] == ["产品名称"]
+    assert body["previewData"] == [{"产品名称": None}, {"产品名称": None}]
 
 
 async def test_user_without_price_permission_gets_amounts_masked(entry):
