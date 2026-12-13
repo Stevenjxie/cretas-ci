@@ -30,6 +30,10 @@ describe('isPathAllowedForRole —— 角色路径白名单 (403 的第一道闸
       expect(isPathAllowedForRole('procurement_manager', '/procurement/orders')).toBe(true);
     });
 
+    it.each(['viewer', 'cashier', 'warehouse_manager'])('%s 的销售排行仍由模块闸裁决', role => {
+      expect(isPathAllowedForRole(role, '/sales/reports/product-rank')).toBe(true);
+    });
+
     it('⚠️ 所以采购主管的 403 来自**模块闸**, 不是本闸 —— 两道都要判', () => {
       // 这条用例本身不断言权限, 它记录的是「本闸放行 ≠ 进得去」这个事实,
       // 免得下一个人看到上面全是 true 就以为采购主管能进财务页。
@@ -50,7 +54,8 @@ describe('isPathAllowedForRole —— 角色路径白名单 (403 的第一道闸
       store.setRole('finance_manager');
       store.dbPermissions = { ...store.currentPermissions, procurement: 'r', production: 'r', sales: 'r', inventory: 'r', warehouse: '-' };
       for (const path of ['/procurement/orders', '/procurement/orders/PO-1', '/production/batches',
-        '/production/batches/B-1', '/warehouse/materials', '/warehouse/inventory-query']) {
+        '/production/batches/B-1', '/warehouse/materials', '/warehouse/inventory-query',
+        '/sales/reports/product-rank']) {
         expect(isPathAllowedForRole('finance_manager', path), path).toBe(true);
       }
       for (const module of ['procurement', 'production', 'sales', 'inventory']) {
@@ -63,7 +68,8 @@ describe('isPathAllowedForRole —— 角色路径白名单 (403 的第一道闸
 
     it('白名单外的路径一律拦下', () => {
       for (const path of ['/procurement/ai-purchase', '/production/plans', '/warehouse/shipments',
-        '/warehouse/material-types', '/warehouse/unordered-inbound-applications']) {
+        '/warehouse/material-types', '/warehouse/unordered-inbound-applications',
+        '/sales/orders/new', '/sales/reports/salesperson-performance']) {
         expect(isPathAllowedForRole('finance_manager', path), path).toBe(false);
       }
       expect(isPathAllowedForRole('finance_manager', '/system/users')).toBe(false);
