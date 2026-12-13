@@ -116,7 +116,7 @@ onMounted(() => loadData());
       </div>
 
       <CompatTable :data="tableData" border stripe>
-        <template #empty><ListEmptyExplain empty-title="还没有已转样品库的记录" empty-hint="研发样品评审通过并转入样品库后，会出现在这里；先在「研发样品管理」里推进样品。" /></template>
+        <template #empty><ListEmptyExplain :empty-title="t('rd.converted.noTransfersToTheSampleLibrary')" :empty-hint="t('rd.converted.approvedSamplesAppearHereOnceTransferred')" /></template>
         <CompatTableColumn prop="sampleCode" :label="t('rd.converted_list.label_83412a7aea0b')" width="180" />
         <CompatTableColumn prop="name" :label="t('rd.converted_list.label_4198a6b3c066')" min-width="140" />
         <CompatTableColumn prop="customerName" :label="t('rd.converted_list.label_27375b325d9d')" min-width="120" show-overflow-tooltip />

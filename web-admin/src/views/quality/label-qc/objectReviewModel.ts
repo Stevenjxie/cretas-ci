@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type {
   LabelQcBoundingBox,
   LabelQcObjectReviewItem,
@@ -299,10 +301,10 @@ export function markObjectCorrected(item: { decision: 'CONFIRMED' | 'CORRECTED' 
 export function validateTrayObjectDraft(tray: LabelQcTrayObjectDraft): string | null {
   const whiteCount = tray.labels.filter((label) => label.type === 'WHITE_LABEL').length;
   const colorCount = tray.labels.filter((label) => label.type === 'COLOR_LABEL').length;
-  if (tray.whitePresence === 'PRESENT' && whiteCount === 0) return `盒子 ${tray.trayIndex + 1} 选择了“有白标”，请补画白标框`;
-  if (tray.whitePresence === 'MISSING' && whiteCount > 0) return `盒子 ${tray.trayIndex + 1} 选择了“缺白标”，请先删掉白标框`;
-  if (tray.colorPresence === 'PRESENT' && colorCount === 0) return `盒子 ${tray.trayIndex + 1} 选择了“有彩标”，请补画彩标框`;
-  if (tray.colorPresence === 'MISSING' && colorCount > 0) return `盒子 ${tray.trayIndex + 1} 选择了“缺彩标”，请先删掉彩标框`;
+  if (tray.whitePresence === 'PRESENT' && whiteCount === 0) return t('quality.labelReview.trayHasAWhiteLabelDraw', { v0: tray.trayIndex + 1 });
+  if (tray.whitePresence === 'MISSING' && whiteCount > 0) return t('quality.labelReview.trayHasNoWhiteLabelRemove', { v0: tray.trayIndex + 1 });
+  if (tray.colorPresence === 'PRESENT' && colorCount === 0) return t('quality.labelReview.trayHasAColorLabelDraw', { v0: tray.trayIndex + 1 });
+  if (tray.colorPresence === 'MISSING' && colorCount > 0) return t('quality.labelReview.trayHasNoColorLabelRemove', { v0: tray.trayIndex + 1 });
   return null;
 }
 

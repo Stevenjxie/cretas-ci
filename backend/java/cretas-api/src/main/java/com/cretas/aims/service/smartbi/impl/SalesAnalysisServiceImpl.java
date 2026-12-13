@@ -7,6 +7,8 @@ import com.cretas.aims.dto.smartbi.KPICard;
 import com.cretas.aims.dto.smartbi.MetricResult;
 import com.cretas.aims.dto.smartbi.RankingItem;
 import com.cretas.aims.entity.smartbi.SmartBiSalesData;
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
@@ -850,18 +852,19 @@ public class SalesAnalysisServiceImpl implements SalesAnalysisService {
      * 不回退旧表 / 上传数据, 否则趋势与 Gold 来源的其它图表口径不一致。
      */
     static DashboardResponse buildGoldEmptyDashboard(LocalDate startDate, LocalDate endDate) {
+        String language = RequestLocaleContext.currentLanguage();
+        String action = OutputMessages.render("gold-dashboard", language, "empty.action");
         return DashboardResponse.builder()
                 .kpiCards(Collections.emptyList())
                 .charts(Collections.emptyMap())
                 .rankings(Collections.emptyMap())
                 .aiInsights(Collections.singletonList(AIInsight.builder()
                         .level("YELLOW")
-                        .category("数据来源")
-                        .message(String.format("Gold 日汇总（agg_daily）无本厂 %s 至 %s 的销售数据，本页按 Gold 读取，未使用旧销售表或上传数据",
-                                startDate, endDate))
-                        .actionSuggestion("请确认本厂销售数据已同步进 Gold 日汇总，或调整时间范围")
+                        .category(OutputMessages.render("gold-dashboard", language, "empty.title"))
+                        .message(OutputMessages.render("gold-dashboard", language, "empty.body", startDate, endDate))
+                        .actionSuggestion(action)
                         .build()))
-                .suggestions(Collections.singletonList("本厂该区间在 Gold 日汇总中没有销售数据"))
+                .suggestions(Collections.singletonList(action))
                 .lastUpdated(LocalDateTime.now())
                 .build();
     }

@@ -2,6 +2,7 @@
 import { CompatAlert, CompatButton, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatInput, CompatRadio, CompatRadioGroup, CompatTabPane, CompatTable, CompatTableColumn, CompatTabs, CompatTag } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
+import { translateUnitLabel } from '@/i18n/unitLabels';
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 
@@ -29,7 +30,6 @@ import {
   decideQcRelease,
   listQcPending,
   listQcReleaseRecords,
-  QC_RELEASE_TARGET_LABELS,
   type QcPendingItem,
   type QcReleaseDecision,
   type QcReleaseRecord,
@@ -45,6 +45,12 @@ const timeoutTabRef = ref<InstanceType<typeof ProcessTimeoutEventsTab> | null>(n
 const timeoutCount = ref(0);
 const loading = ref(false);
 const loadError = ref<string | null>(null);
+const QC_RELEASE_TARGET_LABELS = {
+  get SEMI_FINISHED() { return t('quality.release.semi'); },
+  get WIP_MATERIAL_BATCH() { return t('quality.release.wip'); },
+  get FINISHED_GOODS() { return t('quality.release.finished'); },
+  get RAW_MATERIAL_BATCH() { return t('quality.release.raw'); },
+};
 const pending = ref<QcPendingItem[]>([]);
 const records = ref<QcReleaseRecord[]>([]);
 const recordsLoading = ref(false);
@@ -56,16 +62,16 @@ const decision = ref<QcReleaseDecision>('RELEASED');
 const conclusion = ref('');
 
 function blockedWhat(item: QcPendingItem): string {
-  if (item.targetType === 'FINISHED_GOODS') return '不能分配、不能发货';
-  if (item.targetType === 'RAW_MATERIAL_BATCH') return '原料不能领用投产';
-  return '下道工序不能领用';
+  if (item.targetType === 'FINISHED_GOODS') return t('quality.release.allocationAndShipmentBlocked');
+  if (item.targetType === 'RAW_MATERIAL_BATCH') return t('quality.release.materialCannotBeIssuedToProduction');
+  return t('quality.release.nextProcessCannotUseThisBatch');
 }
 
 /** 放行之后这批能做什么 (对话框提示和成功提示共用) */
 function afterRelease(item: QcPendingItem): string {
-  if (item.targetType === 'FINISHED_GOODS') return '分配发货';
-  if (item.targetType === 'RAW_MATERIAL_BATCH') return '领用投产';
-  return '被下道领用';
+  if (item.targetType === 'FINISHED_GOODS') return t('quality.release.allocateAndShip');
+  if (item.targetType === 'RAW_MATERIAL_BATCH') return t('quality.release.issueToProduction');
+  return t('quality.release.issueToTheNextProcess');
 }
 
 function tagType(item: QcPendingItem): 'success' | 'warning' | 'info' {
@@ -75,7 +81,7 @@ function tagType(item: QcPendingItem): 'success' | 'warning' | 'info' {
 }
 
 function qty(item: { quantity: number | null; unit: string | null }): string {
-  return item.quantity == null ? '—' : `${Number(item.quantity)} ${item.unit ?? ''}`;
+  return item.quantity == null ? '—' : `${Number(item.quantity)} ${translateUnitLabel(item.unit ?? '')}`;
 }
 
 async function loadPending() {
@@ -85,10 +91,10 @@ async function loadPending() {
   try {
     const res = await listQcPending(factoryId.value);
     pending.value = res.success && Array.isArray(res.data) ? res.data : [];
-    if (!res.success) loadError.value = res.message || '待检清单加载失败';
+    if (!res.success) loadError.value = res.message || t('quality.release.failedToLoadPendingInspections');
   } catch (e) {
-    loadError.value = '待检清单加载失败，请点「刷新」重试';
-    handleCatchError(e, '待检清单加载失败');
+    loadError.value = t('quality.release.failedToLoadPendingInspectionsSelect');
+    handleCatchError(e, t('quality.release.failedToLoadPendingInspections'));
   } finally {
     loading.value = false;
   }
@@ -101,7 +107,7 @@ async function loadRecords() {
     const res = await listQcReleaseRecords(factoryId.value);
     records.value = res.success && Array.isArray(res.data) ? res.data : [];
   } catch (e) {
-    handleCatchError(e, '放行记录加载失败');
+    handleCatchError(e, t('quality.release.failedToLoadReleaseRecords'));
   } finally {
     recordsLoading.value = false;
   }
@@ -115,9 +121,9 @@ function openDecision(item: QcPendingItem) {
 }
 
 // 防呆 Rule 3: 常用结论一点即填 (仍可补充文字), 不逼质检员每次手打
-const RELEASE_PRESETS = ['感官检验合格', '理化指标合格', '微生物检验合格', '中心温度复测合格'];
-const REJECT_PRESETS = ['感官异常（异味/变色）', '理化指标超标', '微生物超标', '发现异物', 'CCP 偏离未能纠正'];
-const conclusionPresets = computed(() => (decision.value === 'RELEASED' ? RELEASE_PRESETS : REJECT_PRESETS));
+const RELEASE_PRESETS = computed(() => [t('quality.release.sensoryInspectionPassed'), t('quality.release.physicalAndChemicalTestsPassed'), t('quality.release.microbiologicalInspectionPassed'), t('quality.release.coreTemperatureRecheckPassed')]);
+const REJECT_PRESETS = computed(() => [t('quality.release.abnormalOdorOrColor'), t('quality.release.physicalOrChemicalLimitsExceeded'), t('quality.release.microbialLimitsExceeded'), t('quality.release.foreignObjectFound'), t('quality.release.uncorrectedCCPDeviation')]);
+const conclusionPresets = computed(() => (decision.value === 'RELEASED' ? RELEASE_PRESETS.value : REJECT_PRESETS.value));
 function applyPreset(text: string) {
   const cur = conclusion.value.trim();
   if (cur.includes(text)) return;
@@ -127,11 +133,11 @@ function applyPreset(text: string) {
 const releaseBlocked = computed(() => (current.value?.openDeviationCount ?? 0) > 0);
 
 const submitDisabledReason = computed(() => {
-  if (!current.value) return '未选择批次';
+  if (!current.value) return t('quality.release.noBatchSelected');
   if (decision.value === 'RELEASED' && releaseBlocked.value) {
-    return `还有 ${current.value.openDeviationCount} 条未处理的 CCP 偏离，不能放行`;
+    return t('quality.release.releaseBlockedByUnresolvedCCPDeviations', { v0: current.value.openDeviationCount });
   }
-  if (!conclusion.value.trim()) return '请填写检验结论';
+  if (!conclusion.value.trim()) return t('quality.release.enterTheInspectionResult');
   return null;
 });
 
@@ -147,14 +153,14 @@ async function submitDecision() {
     });
     if (res.success) {
       ElMessage.success(decision.value === 'RELEASED'
-        ? `已放行 ${current.value.batchNumber ?? ''}，现在可以${afterRelease(current.value)}`
-        : `已判定不合格 ${current.value.batchNumber ?? ''}`);
+        ? t('quality.release.releasedYouCanNow', { v0: current.value.batchNumber ?? '', v1: afterRelease(current.value) })
+        : t('quality.release.rejected', { v0: current.value.batchNumber ?? '' }));
       dialogVisible.value = false;
       await Promise.all([loadPending(), loadRecords()]);
     }
   } catch (e) {
     // 拦截器已弹常驻提示 (后端原话 + 下一步); 对话框保持打开, 让质检员看着提示改
-    handleCatchError(e, '提交失败，请重试');
+    handleCatchError(e, t('quality.release.submissionFailedTryAgain'));
     await loadPending();
   } finally {
     submitting.value = false;
@@ -184,11 +190,11 @@ onMounted(() => {
     </div>
 
     <CompatTabs data-tour="quality.release" v-model="activeTab">
-      <CompatTabPane :label="`待检 (${pending.length})`" name="pending">
+      <CompatTabPane :label="t('quality.release.pendingInspection', { v0: pending.length })" name="pending">
         <CompatAlert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="mb" />
         <CompatTable class="cs-table" v-loading="loading" :data="pending" stripe data-testid="qc-pending-table"
           data-tour="quality.pending-data" :data-tour-data="loading || loadError ? 'loading' : pending.length ? 'ready' : 'empty'">
-          <template #empty><ListEmptyExplain empty-title="没有待检批次" empty-hint="批次入库或完工后需要质检放行的会出现在这里；没有待检批次说明都已处理。" /></template>
+          <template #empty><ListEmptyExplain :empty-title="t('quality.release.noBatchesAwaitingInspection')" :empty-hint="t('quality.release.batchesRequiringReleaseAppearHereAfter')" /></template>
           <CompatTableColumn :label="t('quality.release_index.label_b81375e09f24')" width="110">
             <template #default="{ row }">
               <CompatTag :type="tagType(row)">{{ row.formLabel }}</CompatTag>
@@ -228,7 +234,7 @@ onMounted(() => {
       <CompatTabPane name="records">
         <template #label><span data-tour="quality.release-records" data-tour-action="read-only-tab">{{ t('quality.release_index.label_749b6929ce12') }}</span></template>
         <CompatTable class="cs-table" v-loading="recordsLoading" :data="records" stripe>
-          <template #empty><ListEmptyExplain empty-title="还没有放行记录" empty-hint="批次质检放行或拒绝后会在这里留下记录。" /></template>
+          <template #empty><ListEmptyExplain :empty-title="t('quality.release.noReleaseRecordsYet')" :empty-hint="t('quality.release.batchReleasesAndRejectionsWillAppear')" /></template>
           <CompatTableColumn :label="t('quality.release_index.label_14163a5df29f')" width="100">
             <template #default="{ row }">
               <CompatTag :type="row.decision === 'RELEASED' ? 'success' : 'danger'">
@@ -245,13 +251,13 @@ onMounted(() => {
           </CompatTableColumn>
           <CompatTableColumn prop="conclusion" :label="t('quality.release_index.label_119c9d520e25')" min-width="220" show-overflow-tooltip />
           <CompatTableColumn :label="t('quality.release_index.label_019642cb1e00')" width="120">
-            <template #default="{ row }">{{ row.releasedByName || `用户 ${row.releasedBy}` }}</template>
+            <template #default="{ row }">{{ row.releasedByName || t('quality.release.user', { v0: row.releasedBy }) }}</template>
           </CompatTableColumn>
           <CompatTableColumn prop="releasedAt" :label="t('quality.release_index.label_073227a10d19')" min-width="170" />
         </CompatTable>
       </CompatTabPane>
 
-      <CompatTabPane :label="`超时处置 (${timeoutCount})`" name="timeout">
+      <CompatTabPane :label="t('quality.release.overdue', { v0: timeoutCount })" name="timeout">
         <ProcessTimeoutEventsTab ref="timeoutTabRef" :factory-id="factoryId" @count="timeoutCount = $event" />
       </CompatTabPane>
     </CompatTabs>
@@ -269,7 +275,7 @@ onMounted(() => {
           :closable="false"
           show-icon
           class="mb"
-          :title="`这批还有 ${current.openDeviationCount} 条未处理的 CCP 偏离，不能放行`"
+          :title="t('quality.release.thisBatchCannotBeReleasedUntil', { v0: current.openDeviationCount })"
           :description="t('quality.release_index.description_130c2faee3f4')"
         />
         <CompatForm label-position="top">

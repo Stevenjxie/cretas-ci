@@ -1,29 +1,29 @@
 <template>
   <div class="region-editor" data-testid="photo-region-editor">
     <div class="region-toolbar">
-      <label for="region-label">要标记的位置</label>
+      <label for="region-label">{{ t('quality.vision.areaToMark') }}</label>
       <select id="region-label" :value="activeLabel" :disabled="disabled || !labels.length" @change="onLabelChange">
         <option v-for="label in labels" :key="label.id" :value="label.id">{{ label.name }}</option>
       </select>
     </div>
-    <div class="region-toolbar" aria-label="照片查看工具">
-      <button type="button" class="touch-button" :disabled="zoom <= 1 || !imageSrc" @click="setZoom(zoom / 1.25)">缩小</button>
+    <div class="region-toolbar" :aria-label="t('quality.vision.photoViewerTools')">
+      <button type="button" class="touch-button" :disabled="zoom <= 1 || !imageSrc" @click="setZoom(zoom / 1.25)">{{ t('quality.vision.zoomOut') }}</button>
       <span class="zoom-value" aria-live="polite">{{ Math.round(zoom * 100) }}%</span>
-      <button type="button" class="touch-button" :disabled="zoom >= 6 || !imageSrc" @click="setZoom(zoom * 1.25)">放大</button>
-      <button type="button" class="touch-button" :disabled="!imageSrc" @click="resetZoom">适应画面</button>
+      <button type="button" class="touch-button" :disabled="zoom >= 6 || !imageSrc" @click="setZoom(zoom * 1.25)">{{ t('quality.vision.zoomIn') }}</button>
+      <button type="button" class="touch-button" :disabled="!imageSrc" @click="resetZoom">{{ t('quality.vision.fitToView') }}</button>
     </div>
-    <div class="region-toolbar" aria-label="照片标注工具">
-      <button type="button" class="touch-button" :class="{ active: drawMode === 'add' }" :disabled="disabled || !imageSrc" @click="drawMode = 'add'">新增框</button>
-      <button type="button" class="touch-button" :class="{ active: drawMode === 'replace' }" :disabled="disabled || !selectedBox" @click="drawMode = 'replace'">重新拉框</button>
-      <button type="button" class="touch-button" :disabled="disabled || !selectedBox" @click="removeSelected">删除选中框</button>
-      <button type="button" class="touch-button" :disabled="disabled || !undoCount" @click="undo">撤销</button>
-      <button type="button" class="touch-button" :disabled="disabled || !boxes.length" @click="commit([])">清除框</button>
+    <div class="region-toolbar" :aria-label="t('quality.vision.photoAnnotationTools')">
+      <button type="button" class="touch-button" :class="{ active: drawMode === 'add' }" :disabled="disabled || !imageSrc" @click="drawMode = 'add'">{{ t('quality.vision.addBox') }}</button>
+      <button type="button" class="touch-button" :class="{ active: drawMode === 'replace' }" :disabled="disabled || !selectedBox" @click="drawMode = 'replace'">{{ t('quality.vision.redrawBox') }}</button>
+      <button type="button" class="touch-button" :disabled="disabled || !selectedBox" @click="removeSelected">{{ t('quality.vision.deleteSelectedBox') }}</button>
+      <button type="button" class="touch-button" :disabled="disabled || !undoCount" @click="undo">{{ t('quality.vision.undo') }}</button>
+      <button type="button" class="touch-button" :disabled="disabled || !boxes.length" @click="commit([])">{{ t('quality.vision.clearBoxes') }}</button>
     </div>
     <div ref="viewport" class="region-viewport" @wheel.prevent="wheelZoom">
       <div ref="stage" class="region-stage" :class="{ disabled }" :style="{ width: (zoom * 100) + '%' }">
-        <img v-if="imageSrc" :src="imageSrc" alt="待审核照片" draggable="false" />
-        <div v-else class="region-empty">正在读取照片</div>
-        <svg v-if="imageSrc" viewBox="0 0 1 1" preserveAspectRatio="none" tabindex="0" role="group" aria-label="照片标注区域"
+        <img v-if="imageSrc" :src="imageSrc" :alt="t('quality.vision.photoForReview')" draggable="false" />
+        <div v-else class="region-empty">{{ t('quality.vision.loadingPhoto') }}</div>
+        <svg v-if="imageSrc" viewBox="0 0 1 1" preserveAspectRatio="none" tabindex="0" role="group" :aria-label="t('quality.vision.photoAnnotationArea')"
           @pointerdown="beginDraw" @pointermove="moveDraw" @pointerup="finishDraw" @pointercancel="cancelDraw" @keydown="onKeydown">
           <rect v-for="(box, index) in displayBoxes" :key="box.label + '-' + index" :x="Math.min(box.x0, box.x1)" :y="Math.min(box.y0, box.y1)"
             :width="Math.abs(box.x1 - box.x0)" :height="Math.abs(box.y1 - box.y0)" class="region-box" :class="{ selected: selectedIndex === index }" />
@@ -31,17 +31,19 @@
         </svg>
       </div>
     </div>
-    <p v-if="drawMode === 'replace'" class="region-help">拖出新的区域后才替换旧框；未画完不会删除旧框。</p>
-    <p v-else class="region-help">{{ disabled ? '当前照片只读，可放大查看。' : '拖空白处新增框；拖框内移动，拖四角调整。画错可撤销，滚轮可放大。' }}</p>
-    <div v-if="boxes.length" class="region-list" aria-label="已标记区域">
+    <p v-if="drawMode === 'replace'" class="region-help">{{ t('quality.vision.theOldBoxStaysUntilYou') }}</p>
+    <p v-else class="region-help">{{ disabled ? t('quality.vision.readOnlyPhotoZoomInTo') : t('quality.vision.dragEmptySpaceToAddA') }}</p>
+    <div v-if="boxes.length" class="region-list" :aria-label="t('quality.vision.markedAreas')">
       <button v-for="(box, index) in boxes" :key="index" type="button" class="region-chip" :aria-pressed="selectedIndex === index" @click="selectBox(index)">
-        区域 {{ index + 1 }} · {{ labels.find(label => label.id === box.label)?.name || '检查区域' }}
+        {{ t('quality.vision.region', { number: index + 1, name: labels.find(label => label.id === box.label)?.name || t('quality.vision.inspectionArea') }) }}
       </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed, nextTick, ref, watch } from 'vue';
 import type { VisionPhotoBox } from '@/api/visionPreparation';
 import { clamp, hitBox, moveBox, resizeBox, normaliseBox, zoomAnchor, createBoxHistory, type BoxCoordinates } from './boxEditorCore.js';

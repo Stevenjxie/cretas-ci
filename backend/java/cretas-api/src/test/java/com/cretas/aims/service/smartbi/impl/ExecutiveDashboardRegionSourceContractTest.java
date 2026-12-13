@@ -24,7 +24,10 @@ import com.cretas.aims.service.smartbi.SmartBIIntentService;
 import com.cretas.aims.service.smartbi.SmartBIPromptService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -141,8 +144,14 @@ class ExecutiveDashboardRegionSourceContractTest {
     }
 
     /** Has Gold rows (agg_daily 2026-08-08..11-05) but none in the requested range: honest empty, no fallback. */
-    @Test
-    void goldFactoryWithNoRowsInRangeStaysEmptyAndNamesTheEmptySource() throws Exception {
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN,销售数据,没有销售数据,调整日期范围",
+            "en-US,Sales data,No sales data,Change the date range",
+            "it-IT,Dati di vendita,Nessun dato di vendita,Modifica il periodo"
+    })
+    void goldFactoryWithNoRowsInRangeStaysEmptyAndNamesTheEmptySource(
+            String language, String category, String empty, String action) throws Exception {
         LocalDate from = LocalDate.of(2025, 1, 1);
         LocalDate to = LocalDate.of(2025, 3, 31);
         GoldFinanceClient client = mock(GoldFinanceClient.class);
@@ -150,15 +159,24 @@ class ExecutiveDashboardRegionSourceContractTest {
         when(client.fetchFinanceSummary(eq(FACTORY), any(), any(), anyInt()))
                 .thenReturn(Map.of("total_revenue", 0.0, "bill_count", 0, "store_count", 0));
 
-        DashboardResponse resp = dashboard(goldPrimarySales(new GoldDashboardBuilder(client)))
-                .getExecutiveDashboardForRange(FACTORY, from, to);
+        DashboardResponse resp;
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            resp = dashboard(goldPrimarySales(new GoldDashboardBuilder(client)))
+                    .getExecutiveDashboardForRange(FACTORY, from, to);
+        }
 
         assertFalse(resp.getRankings().containsKey("region"), "no legacy/upload ranking under Gold-primary: " + resp.getRankings());
         assertTrue(resp.getCharts().isEmpty() || !resp.getCharts().containsKey("sales_trend"));
         assertTrue(resp.getKpiCards().isEmpty());
-        List<String> messages = resp.getAiInsights().stream().map(AIInsight::getMessage).toList();
-        assertTrue(messages.stream().anyMatch(m -> m.contains("Gold 日汇总（agg_daily）无本厂 " + from + " 至 " + to)),
-                "empty state must name the empty source: " + messages);
+        AIInsight insight = resp.getAiInsights().get(0);
+        assertEquals(category, insight.getCategory());
+        assertTrue(insight.getMessage().contains(empty));
+        assertTrue(insight.getMessage().contains(from.toString()) && insight.getMessage().contains(to.toString()));
+        assertTrue(insight.getActionSuggestion().contains(action));
+        assertEquals(List.of(insight.getActionSuggestion()), resp.getSuggestions());
+        String visible = String.join(" ", insight.getCategory(), insight.getMessage(), insight.getActionSuggestion());
+        assertFalse(visible.contains("Gold") || visible.contains("agg_daily"), visible);
+        if (!language.equals("zh-CN")) assertFalse(visible.matches("(?s).*\\p{IsHan}.*"), visible);
         verify(region, never()).getRegionRanking(anyString(), any(), any());
         verify(legacyRows, never()).findKpiSummary(anyString(), any(), any());
         verify(legacyRows, never()).findDailySalesTrend(anyString(), any(), any());
@@ -202,7 +220,8 @@ class ExecutiveDashboardRegionSourceContractTest {
         List<RankingItem> ranking = resp.getRankings().get("region");
         assertEquals(5, ranking.size(), "3 legacy regions + 2 upload regions: " + ranking);
         assertEquals(new BigDecimal("2064361.76"), GoldDashboardRegionInsightsContractTest.sum(ranking));
-        assertFalse(resp.getAiInsights().stream().anyMatch(i -> String.valueOf(i.getMessage()).contains("Gold 日汇总")),
+        assertFalse(resp.getAiInsights().stream().anyMatch(i -> "销售数据".equals(i.getCategory())
+                && String.valueOf(i.getMessage()).contains("没有销售数据")),
                 "no Gold empty-state message for a factory that is not on Gold: " + resp.getAiInsights());
         verify(client, never()).fetchFinanceSummary(anyString(), any(), any(), anyInt());
     }

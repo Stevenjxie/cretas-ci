@@ -978,7 +978,6 @@ function formatCurrency(v?: number): string {
           <div class="gold-kpi-title">
             <el-icon color="#67C23A"><TrendCharts /></el-icon>
             <span>实时 KPI 看板</span>
-            <el-tag size="small" type="success">Gold · agg_daily</el-tag>
             <el-tag v-if="goldKpiFallbackLabel" size="small" type="warning" effect="plain">
               所选区间无数据,已显示 {{ goldKpiFallbackLabel }}
             </el-tag>

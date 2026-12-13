@@ -9,6 +9,7 @@ import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -33,6 +34,14 @@ public final class ErrorMessages {
     /** Text in the language of the current request, falling back to zh-CN when none is bound. */
     public static String text(String key, String... params) {
         return textIn(RequestLocaleContext.currentLanguage(), key, params);
+    }
+
+    /** Unrecognized roles must never expose an internal identifier in a denial. */
+    public static String roleLabel(String role) {
+        String language = RequestLocaleContext.currentLanguage();
+        String key = "guard.roleLabel." + role.trim().toLowerCase(Locale.ROOT);
+        String label = template(language, key);
+        return label == null || label.isBlank() ? textIn(language, "guard.roleLabel.unknown") : label;
     }
 
     /** Choose one language for a rejection before writing its header, message and optional hints. */

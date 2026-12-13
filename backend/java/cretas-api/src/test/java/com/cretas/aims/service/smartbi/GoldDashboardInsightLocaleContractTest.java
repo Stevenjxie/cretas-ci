@@ -46,6 +46,12 @@ class GoldDashboardInsightLocaleContractTest {
 
         assertThat(OutputMessages.keys("gold-dashboard", language))
                 .containsExactlyInAnyOrderElementsOf(OutputMessages.keys("gold-dashboard", "zh-CN"));
+        assertThat(OutputMessages.render("gold-dashboard", language, "coverage.body", 3, 2, start, end))
+                .contains(start.toString(), end.toString()).doesNotContain("Gold", "agg_daily");
+        for (String key : List.of("gold.emptyPeriod", "gold.noCoverage")) {
+            assertThat(OutputMessages.template("chat-read", language, key))
+                    .isNotBlank().doesNotContain("Gold", "agg_daily");
+        }
         assertThat(insights).extracting(AIInsight::getCategory).containsExactly(variation, monthly, region);
         assertThat(insights.get(0).getMessage()).contains(start.toString(), end.toString(), formattedPeak);
         assertThat(insights.get(1).getMessage()).contains("2026-11", "2026-12", formattedPeak);
