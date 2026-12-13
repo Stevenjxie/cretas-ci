@@ -135,7 +135,7 @@ describe('DashboardFinance', () => {
   it('shows dashes and the note, not 0.0', async () => {
     const w = await show(DashboardFinance, { amountsHidden: true, metrics: [], trendChart: {} });
     expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
-    expect(w.findAll('.stat-value').map(v => v.text())).toEqual(['--', '--', '--', '--']);
+    expect(w.findAll('.stat-value').map(v => v.text())).toEqual(['—', '—', '—', '—']);
     expect(w.get('.revenue-overview').text()).toContain('当前权限下不显示金额');
     expect(w.text()).not.toContain('暂无本月收支数据');
   });
