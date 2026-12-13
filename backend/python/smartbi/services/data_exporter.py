@@ -931,7 +931,8 @@ class BatchExporter:
         self,
         file_bytes: bytes,
         source_filename: str = "workbook",
-        max_rows_per_md: int = 500
+        max_rows_per_md: int = 500,
+        *, project_sheet=None,
     ) -> BatchExportResult:
         """
         Export all sheets from Excel file.
@@ -957,6 +958,10 @@ class BatchExporter:
 
             # Parse sheet
             data = await self._exporter.from_excel(file_bytes, sheet_index=idx)
+
+            # Apply the HTTP view before generating any of the three formats.
+            if project_sheet is not None:
+                project_sheet(data)
 
             # Generate safe filename
             safe_name = self._make_safe_filename(idx, sheet_name)
