@@ -531,7 +531,8 @@ public class ReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             @Parameter(description = "开始日期，默认30天前") LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            @Parameter(description = "结束日期，默认今天") LocalDate endDate) {
+            @Parameter(description = "结束日期，默认今天") LocalDate endDate,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         log.info("获取成本差异报表: factoryId={}, startDate={}, endDate={}", factoryId, startDate, endDate);
 
         // 默认日期范围：近30天
@@ -543,7 +544,19 @@ public class ReportController {
         }
 
         CostVarianceReportDTO report = reportService.getCostVarianceReport(factoryId, startDate, endDate);
+        if (report != null && (report.isAmountsHidden() || maskVarianceCosts(authorization))) {
+            return ApiResponse.success(report.withoutAmounts());
+        }
         return ApiResponse.success(report);
+    }
+
+    private boolean maskVarianceCosts(String authorization) {
+        try {
+            return priceMaskResolver.shouldMaskOperationalCost(authorization);
+        } catch (RuntimeException unavailable) {
+            log.warn("Cost variance permission unavailable, masking costs");
+            return true;
+        }
     }
 
     /**
