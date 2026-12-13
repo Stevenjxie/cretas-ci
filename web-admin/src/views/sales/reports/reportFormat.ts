@@ -66,13 +66,14 @@ interface ReportAmounts {
   unpaid?: number | null;
   prevMonthAmountWithTax?: number | null;
   lastYearAmountWithTax?: number | null;
-  costedRevenue?: number | null;
 }
+// costedRevenue/cost/margin are not listed: gross-margin nulls them for cost secrecy
+// (scope.is_unavailable) while revenue stays priced, so they cannot signal price masking.
 
 export function missingAmount(row: ReportAmounts): boolean {
   return row.revenue === null || row.taxableAmount === null || row.totalAmountWithTax === null
     || row.taxAmount === null || row.paid === null || row.unpaid === null
-    || row.prevMonthAmountWithTax === null || row.lastYearAmountWithTax === null || row.costedRevenue === null;
+    || row.prevMonthAmountWithTax === null || row.lastYearAmountWithTax === null;
 }
 
 export function useReportAmounts(hidden: () => boolean) {

@@ -113,3 +113,21 @@ for (const [name, component, retained, cells] of cases) {
     });
   });
 }
+
+// Cost secrecy (sales_preset.py gross_margin scope.is_unavailable) nulls only the cost
+// columns. A reader with price access must still see revenue, not the price notice.
+describe('gross cost scope', () => {
+  it('keeps revenue when only cost columns are unavailable', async () => {
+    const data = reports(false).gross;
+    const costless = { costedRevenue: null, cost: null, grossProfit: null, marginRate: null, costCoverage: null };
+    fetchReport.mockResolvedValueOnce({ success: true, message: 'ok', data: { ...data,
+      summary: { ...data.summary, ...costless, costScope: { hidden: true } },
+      rank: data.rank.map(row => ({ ...row, ...costless })) } });
+    const wrapper = mount(Gross as never, { global: { stubs, directives: { loading: {} } } });
+    await flushPromises();
+    const text = wrapper.text();
+    wrapper.unmount();
+    expect(text).toContain('¥ 98,765.00');
+    expect(text).not.toContain('权限下不显示金额');
+  });
+});
