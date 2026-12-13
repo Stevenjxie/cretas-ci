@@ -323,7 +323,12 @@ public class FrontlineAiWriteGrantService {
                 granted.add(role);
             }
         }
+        String description = intent.getDescription();
+        if (LEAVE_SUBMIT_INTENT.equals(intent.getIntentCode())) {
+            String note = "AI 请假仅限本人，一线岗位默认开放。将 HR 模块权限设为无不会停用此功能，请按岗位在此关闭。";
+            description = description == null || description.isBlank() ? note : description + " " + note;
+        }
         return new GrantItem(intent.getIntentCode(), intent.getIntentName(), intent.getIntentCategory(),
-                intent.getSensitivityLevel(), intent.getDescription(), defaults, granted);
+                intent.getSensitivityLevel(), description, defaults, granted);
     }
 }
