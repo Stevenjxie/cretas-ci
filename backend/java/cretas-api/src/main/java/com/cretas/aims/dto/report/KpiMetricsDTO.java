@@ -27,7 +27,7 @@ import java.time.LocalDateTime;
  * @since 2026-01-14
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class KpiMetricsDTO {
@@ -109,6 +109,9 @@ public class KpiMetricsDTO {
     private BigDecimal customerComplaintRate;
 
     // ========== 成本指标 ==========
+
+    /** 区分权限遮盖与尚无成本数据。 */
+    private boolean amountsHidden;
 
     /**
      * 单位成本 (元)

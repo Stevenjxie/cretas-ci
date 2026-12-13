@@ -44,6 +44,15 @@ describe('FactoryKpiPanel', () => {
     authMock.mockClear()
   })
 
+  it('hides all cost readings when marked hidden', async () => {
+    getMock.mockResolvedValue({ success: true, data: { ...fixture.data, amountsHidden: true } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(wrapper.text()).toContain('按权限不显示')
+    expect(wrapper.text()).not.toMatch(/¥|62%|暂无成本数据/)
+    expect(wrapper.find('.cost-line').exists()).toBe(false)
+  })
+
   it('loads the real factory endpoint and renders all nested KPI groups without flattening/null coercion', async () => {
     getMock.mockResolvedValue(fixture)
     ratesMock.mockResolvedValue({ success: true, data: [{ unit: 'kg', rate: 97.42 }, { unit: 'box', rate: 0 }] })

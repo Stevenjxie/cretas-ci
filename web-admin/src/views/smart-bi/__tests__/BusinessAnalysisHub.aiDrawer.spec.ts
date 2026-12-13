@@ -98,6 +98,14 @@ beforeEach(() => {
 afterEach(() => { w?.unmount(); w = null; document.body.innerHTML = ''; });
 
 describe('经营分析 AI 分析抽屉', () => {
+  it.each([null, 0.82])('honors amountsHidden even with a stale cost %s', async unitCost => {
+    h.api.getFactoryKpi.mockResolvedValue({ amountsHidden: true, unitCost, bomVarianceRate: 12.36, avgCycleTime: 2 });
+    const hub = await mountHub();
+    expect(hub.text()).toContain('单位成本 按权限不显示');
+    expect(hub.text()).toContain('平均生产周期 2 分钟');
+    expect(hub.text()).not.toMatch(/0\.82|12\.36|单位成本 0|暂无成本数据/);
+  });
+
   it('默认收起: 不再有固定右栏, 面板还没渲染, 看板在', async () => {
     const hub = await mountHub();
     expect(hub.find('.bah-side').exists()).toBe(false);

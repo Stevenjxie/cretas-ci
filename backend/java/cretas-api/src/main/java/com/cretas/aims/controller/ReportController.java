@@ -576,7 +576,8 @@ public class ReportController {
     public ApiResponse<KpiMetricsDTO> getKpiMetrics(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            @Parameter(description = "指标日期，默认今天") LocalDate date) {
+            @Parameter(description = "指标日期，默认今天") LocalDate date,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         log.info("获取完整KPI指标: factoryId={}, date={}", factoryId, date);
 
         if (date == null) {
@@ -584,7 +585,27 @@ public class ReportController {
         }
 
         KpiMetricsDTO metrics = reportService.getKpiMetricsDTO(factoryId, date);
+        if (metrics != null && (metrics.isAmountsHidden() || maskKpiCosts(authorization))) {
+            // 服务按工厂、日期和工艺保密范围缓存，不能在共享实例上清除字段。
+            var masked = metrics.toBuilder().amountsHidden(true)
+                    .unitCost(null).materialCostRatio(null).laborCostRatio(null)
+                    .overheadCostRatio(null).scrapLossRate(null).bomVarianceRate(null);
+            // 综合评分包含 BOM 成本差异分，避免由其余公开指标反推。
+            if (metrics.getBomVarianceRate() != null) {
+                masked.overallScore(null).scoreGrade(null).periodChange(null);
+            }
+            return ApiResponse.success(masked.build());
+        }
         return ApiResponse.success(metrics);
+    }
+
+    private boolean maskKpiCosts(String authorization) {
+        try {
+            return priceMaskResolver.shouldMaskOperationalCost(authorization);
+        } catch (RuntimeException unavailable) {
+            log.warn("KPI cost permission unavailable, masking costs");
+            return true;
+        }
     }
 
     /**
