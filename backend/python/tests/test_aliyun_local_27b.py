@@ -17,6 +17,7 @@ BUSY = "AI 正忙，请稍后再试"
 
 @pytest.fixture
 def nodes(monkeypatch, canada_27b, egress_as_factory_request):
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_ALIYUN_ENABLED", raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("LLM_LOCAL_CANADA_BASE_URL", "http://127.0.0.1:11437/v1")
@@ -32,6 +33,7 @@ def nodes(monkeypatch, canada_27b, egress_as_factory_request):
     hits = []
 
     def send(req):
+        outcomes.setdefault("bodies", []).append(json.loads(req.content))
         hits.append((req.url.port, json.loads(req.content)["model"]))
         outcomes.setdefault("timeouts", []).append(req.extensions["timeout"]["read"])
         if outcomes.get(len(hits)) == "empty":
@@ -75,7 +77,8 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
     outcomes.update({1: failure, 2: failure})
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    assert outcomes["timeouts"] == [15.0 if slot == "chat" else 12.0] * 2
+    expected = 15.0 if slot == "chat" else (25.0 if path == "chat-stream" else 12.0)
+    assert outcomes["timeouts"] == [expected] * 2
     if path != "chat-stream":
         assert response.status_code == 503
         assert response.json()["success"] is False
@@ -112,7 +115,8 @@ def test_legacy_report_reasoning_only(nodes, monkeypatch):
 @pytest.mark.parametrize("path", ["chat", "chat-stream"])
 def test_27b_hop_override(nodes, slot, path, monkeypatch):
     api, hits, outcomes = nodes
-    monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "10.5")
+    key = "INSIGHTS_STREAM" if (slot, path) == ("insights", "chat-stream") else slot.upper()
+    monkeypatch.setenv(f"LLM_LOCAL_27B_{key}_TIMEOUT_S", "10.5")
     assert BUSY in ask(api, slot, path).text
     assert outcomes["timeouts"] == [10.5, 10.5]
     assert len(hits) == 2
@@ -122,6 +126,54 @@ def test_27b_hop_override(nodes, slot, path, monkeypatch):
     monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "nan")
     assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 12)
     assert r._local_27b_attempt_budget(selected, 15) == 11
+
+
+@pytest.mark.parametrize("path", ["chat", "chat-stream"])
+def test_local_thinking(nodes, monkeypatch, path):
+    api, hits, outcomes = nodes
+    assert BUSY in ask(api, "insights", path).text
+    assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
+    canada, aurora = outcomes["bodies"]
+    assert canada["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in aurora
+    payload = {"enable_thinking": False, "enable_search": False, "thinking_budget": 10}
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, *CANADA, payload) == {"reasoning_effort": "none"}
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, *AURORA, payload) == {}
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, "openai", "gpt-4o", payload) == {}
+    assert "reasoning_effort" not in r._apply_slot_params(r.SLOT.INSIGHTS, *r._LOCAL_PAIR, {})
+    monkeypatch.setitem(r._SLOT_PARAMS, r.SLOT.INSIGHTS, {})
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, *CANADA, payload) == {}
+
+
+def test_stream_budget(nodes, monkeypatch):
+    api, hits, outcomes = nodes
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "21")
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", "11")
+    monkeypatch.delenv("LLM_LOCAL_27B_CHAT_TIMEOUT_S", raising=False)
+    outcomes.update({2: "ok", 3: "ok"})
+    assert BUSY in ask(api, "insights", "chat-stream").text
+    assert "local answer" in ask(api, "insights").text
+    assert "local answer" in ask(api).text
+    assert BUSY in ask(api, "chat", "chat-stream").text
+    assert outcomes["timeouts"] == [21, 11, 15, 15]
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 24, stream=True) == 2
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "nan")
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 0, stream=True) == 25
+
+
+def test_stream_breaker(nodes, monkeypatch):
+    api, hits, outcomes = nodes
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    outcomes.update({1: "timeout", 2: "timeout", 3: "ok", 4: "ok"})
+    for _ in range(3):
+        assert BUSY in ask(api, "insights", "chat-stream").text
+    assert len(hits) == 2
+    assert "local answer" in ask(api).text
+    assert "local answer" in ask(api, "insights").text
+    assert BUSY in ask(api, "insights", "chat-stream").text
+    assert hits == [(11437, CANADA[1])] * 4
+    assert not r._local_inflight
 
 
 def test_timeouts(nodes):

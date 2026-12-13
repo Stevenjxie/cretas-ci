@@ -2400,6 +2400,13 @@ def _apply_slot_params(slot: SLOT, account: str, model: str,
     if "enable_thinking" in prof and is_aliyun and model not in _THINKING_ONLY:
         p["enable_thinking"] = prof["enable_thinking"]
         p.setdefault("enable_search", False)  # web-search off (latency/nondeterminism)
+    if (account, model) == _LOCAL_27B_PAIR or account == _AURORA_ACCOUNT:
+        for key in _DASHSCOPE_ONLY_FIELDS:
+            p.pop(key, None)
+        # Canada proxy defaults to none. Make the slot authoritative even if
+        # the caller supplied a different effort. Aurora's API is unverified.
+        if (account, model) == _LOCAL_27B_PAIR and prof.get("enable_thinking") is False:
+            p["reasoning_effort"] = "none"  # Ollama OpenAI-compatible endpoint
     # json_object only when the prompt already mentions "json" (else 400) — avoids
     # breaking callers whose CHART/MAPPER prompt lacks the keyword.
     if prof.get("json") and _payload_mentions_json(p):
@@ -2762,12 +2769,17 @@ _CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
 
 
-def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
+def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float, *, stream: bool = False) -> float:
     if _requires_27b(slot):
         # CHAT allows 15s for concurrent requests. After a full first hop
         # at most 11s remain for failover under the shared 26s deadline.
         default = 15.0 if slot is SLOT.CHAT else 12.0
         key = f"LLM_LOCAL_27B_{slot.name}_TIMEOUT_S"
+        if stream and slot is SLOT.INSIGHTS:
+            # Canada 27B, uncached small/medium prompts: first content in
+            # 22.16/22.45s with reasoning off. Leave ~2.5s for variance.
+            default = 25.0
+            key = "LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S"
         try:
             hop = float(os.getenv(key, default))
         except ValueError:
@@ -4392,7 +4404,7 @@ async def _call_chain_stream_attempts(
             continue
         attempt_27b = None
         if account == _AURORA_ACCOUNT or (account, model) == _LOCAL_27B_PAIR:
-            attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started)
+            attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started, stream=True)
             if attempt_27b <= 0:
                 logger.info("[llm_router_stream] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
                 errors.append(f"{account}/{model}: skipped_27b_late")
@@ -4409,7 +4421,12 @@ async def _call_chain_stream_attempts(
             )
             errors.append(f"{account}/{model}: {_refuse}")
             continue
-        cb_key = f"{account}/{model}"  # CB per (account,model), see call_chain
+        quota_key = f"{account}/{model}"
+        # Long INSIGHTS prefill failures must not trip CHAT (including
+        # streaming CHAT) or non-stream calls. Quota remains model-wide.
+        cb_key = quota_key
+        if attempt_27b is not None and slot is SLOT.INSIGHTS:
+            cb_key = f"{quota_key}/insights-stream"
 
         # Circuit breaker — skip this (account,model) if in cooldown after CB_THRESHOLD fails
         if _cb_should_skip(cb_key):
@@ -4422,7 +4439,7 @@ async def _call_chain_stream_attempts(
 
         # Quota-exhaustion skip — see call_chain. Skip a known-exhausted model
         # for QUOTA_SKIP_TTL instead of re-probing it every request.
-        if _quota_should_skip(cb_key):
+        if _quota_should_skip(quota_key):
             logger.info(
                 f"[llm_router_stream] slot={slot.value} skipping {account}/{model} "
                 f"(quota-exhausted, re-probe after TTL)"
@@ -4494,9 +4511,9 @@ async def _call_chain_stream_attempts(
                     async with asyncio.timeout_at(first_content_deadline):
                         body_text = (await resp.aread()).decode("utf-8", errors="replace")
                     _cb_record_failure(cb_key)
-                    fails = _CB_FAILURES.get(account, 0)
+                    fails = _CB_FAILURES.get(cb_key, 0)
                     if _is_quota_exhausted(resp.status_code, body_text):
-                        _quota_record_exhausted(cb_key)
+                        _quota_record_exhausted(quota_key)
                         logger.warning(
                             f"[llm_router_stream] slot={slot.value} {account}/{model} "
                             f"quota exhausted (status={resp.status_code}, "
@@ -4660,7 +4677,7 @@ async def _call_chain_stream_attempts(
                     mark_level_stream_incomplete()
                     _cb_record_failure(cb_key)
                     if stream_error_text and _is_quota_exhausted(200, stream_error_text):
-                        _quota_record_exhausted(cb_key)
+                        _quota_record_exhausted(quota_key)
                         errors.append(f"{account}/{model}: quota_error_body")
                     else:
                         errors.append(
@@ -4674,7 +4691,7 @@ async def _call_chain_stream_attempts(
                     continue
                 # Successful stream — record CB success and return
                 _cb_record_success(cb_key)
-                _quota_record_success(cb_key)
+                _quota_record_success(quota_key)
                 normal = (is_complete_finish_reason(finish_reason)
                           and (not is_anthropic or protocol_done)
                           and not stream_error_text)
@@ -4700,7 +4717,7 @@ async def _call_chain_stream_attempts(
                     yield {"type": "delta", "text": rest}
                 return
             _cb_record_failure(cb_key)
-            fails = _CB_FAILURES.get(account, 0)
+            fails = _CB_FAILURES.get(cb_key, 0)
             logger.warning(
                 f"[llm_router_stream] {account}/{model} pre-stream timeout, "
                 f"falling back (cb_fails={fails}/{CB_THRESHOLD})"
@@ -4722,7 +4739,7 @@ async def _call_chain_stream_attempts(
                     yield {"type": "delta", "text": rest}
                 return
             _cb_record_failure(cb_key)
-            fails = _CB_FAILURES.get(account, 0)
+            fails = _CB_FAILURES.get(cb_key, 0)
             logger.warning(
                 f"[llm_router_stream] {account}/{model} pre-stream exception "
                 f"(cb_fails={fails}/{CB_THRESHOLD}): {e}"
