@@ -436,6 +436,33 @@ class FactoryConfigAssistantEntryPostgresContractTest {
     }
 
     @Test
+    void cancellationAndUnknownContractsRespectAccessBeforeRouting() throws Exception {
+        Fixture f = fixture(true);
+        Account readOnly = account(f.factory(), "permission_admin");
+        moduleConfigs.saveAndFlush(FactoryModuleConfig.builder().factoryId(f.factory()).moduleCode("system")
+                .roleModuleOverride(Map.of("permission_admin", Map.of("system", "r"))).build());
+        String header = "X-Cretas-Confirmation-Token";
+        for (Contract contract : Contract.values()) {
+            modelReturns(contract.modelArguments);
+            String token = execute(f.admin(), f.factory(), contract.sentence, 200)
+                    .at("/data/confirmableAction/confirmToken").asText();
+            assertThat(token).isNotBlank();
+            for (String route : List.of("/confirm", "/cancel", "/receipts/" + UUID.randomUUID() + "/undo")) {
+                String url = assistant(f.factory()) + "/unknown" + route;
+                assertThat(call(readOnly, post(url).header(header, token), null, 403)
+                        .path("message").asText()).isEqualTo(DENIED);
+                assertThat(call(f.admin(), post(url).header(header, token), null, 404)
+                        .path("message").asText()).isEqualTo("未找到此工厂配置合同");
+            }
+            String path = "/" + contract.path + "/cancel";
+            call(f.admin(), post(assistant(f.other()) + path).header(header, token), null, 403);
+            assertThat(call(f.admin(), post(assistant(f.factory()) + path).header(header, token), null, 200)
+                    .at("/data/cancelled").booleanValue()).isTrue();
+            assertThat(consumer(contract, f.factory())).isEqualTo(contract.before);
+        }
+    }
+
+    @Test
     void readOnlyAdminIsRefusedOnAllThreeContractsBeforeTheSentenceReachesTheModel() throws Exception {
         Fixture f = fixture(true);
         Account readOnly = account(f.factory(), "permission_admin");
@@ -538,6 +565,9 @@ class FactoryConfigAssistantEntryPostgresContractTest {
 
             assertSwitchedOffPreview(f, contract);
             assertThat(confirm(f.admin(), f.factory(), contract, token, 404).path("message").asText())
+                    .isEqualTo(SWITCHED_OFF);
+            assertThat(call(f.admin(), post(assistant(f.factory()) + "/" + contract.path + "/cancel")
+                    .header("X-Cretas-Confirmation-Token", token), null, 404).path("message").asText())
                     .isEqualTo(SWITCHED_OFF);
             assertThat(call(f.admin(), post(assistant(f.factory()) + "/" + contract.path + "/receipts/"
                     + UUID.randomUUID() + "/undo"), null, 404).path("message").asText()).isEqualTo(SWITCHED_OFF);
