@@ -69,7 +69,9 @@ import static org.mockito.Mockito.mock;
 @ActiveProfiles("test")
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
-@Import({WarehouseLedgerTestConfiguration.class, InterimSettleReversalServiceImpl.class})
+@Import({WarehouseLedgerTestConfiguration.class, InterimSettleReversalServiceImpl.class,
+        com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl.class,
+        com.cretas.aims.service.reversal.ReversalConsumptionCleanupService.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class WarehouseInventoryLedgerPostgresContractTest {
     private static final String FACTORY = "F006";
@@ -87,6 +89,8 @@ class WarehouseInventoryLedgerPostgresContractTest {
     @Autowired InterimSettleReversalService reversalService;
     @MockBean WipInventoryService wipInventoryService;
     @MockBean FinishedGoodsFeedService finishedGoodsFeedService;
+    @MockBean com.cretas.aims.service.NotificationService notificationService;
+    @Autowired com.cretas.aims.service.reversal.ReportReversalService reportReversal;
 
     private InventoryLedgerController controller;
     private RawMaterialType material;
@@ -871,6 +875,115 @@ class WarehouseInventoryLedgerPostgresContractTest {
         var last = ledger.getLedger(FACTORY, day.plusDays(2), day.plusDays(2), MATERIAL).get(0);
         assertThat(last.getOutboundProductionQty()).isEqualByComparingTo("1");
         assertThat(last.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,5,1", "false,6,0"})
+    void reversalPreservesBothPostingPeriodsAndRestoresOnlyInThird(boolean reportFirst, String firstQty, String secondQty) {
+        var third = today.withDayOfMonth(1);
+        var first = third.minusMonths(2);
+        var second = third.minusMonths(1);
+        var stock = batch("REV-RAW", SOURCE, first.minusDays(1), "10", "6", material.getCreatedBy());
+        var settlement = formalSettlement((reportFirst ? second : first).atTime(10, 0));
+        formalLine(settlement, stock, "2");
+        formalLine(settlement, stock, "4");
+        var stamp = (reportFirst ? first : second).atTime(9, 0);
+        var production = ProductionBatch.builder().factoryId(FACTORY).batchNumber("REV-PRODUCTION")
+                .productTypeId("SKU-A").productionPlanId(settlement.getProductionPlanId()).quantity(BigDecimal.TEN)
+                .unit("kg").status(ProductionBatchStatus.IN_PROGRESS).build();
+        em.persist(production);
+        var row = processRow(production.getId(), settlement.getProductionPlanId());
+        for (String qty : List.of("2", "3")) {
+            consumption(stock, qty, "PACKAGING", stamp, stamp, material.getCreatedBy())
+                    .setProductionBatchId(production.getId());
+        }
+        em.flush();
+        var before1 = ledger.getLedger(FACTORY, first, second.minusDays(1), MATERIAL).get(0);
+        var before2 = ledger.getLedger(FACTORY, second, third.minusDays(1), MATERIAL).get(0);
+        assertThat(before1.getOutboundProductionQty()).isEqualByComparingTo(firstQty);
+        assertThat(before2.getOutboundProductionQty()).isEqualByComparingTo(secondQty);
+        var postings = InventoryLedgerServiceImpl.capturePostings(em, FACTORY, settlement.getId());
+        row.setDeletedAt(LocalDateTime.now());
+        var target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(reportReversal);
+        Boolean restored = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target,
+                "restoreSettlementConsumption", FACTORY, settlement.getProductionPlanId(), production.getId(),
+                1L, material.getCreatedBy(), List.of(), true, null, new java.util.HashMap<>(), postings);
+        assertThat(restored).isTrue();
+        em.flush();
+        em.clear();
+        assertThat(jdbc.queryForList("""
+                SELECT net_posted_qty FROM material_settlement_reversals
+                WHERE factory_id = ? AND production_plan_id = ? AND settlement_id = ? ORDER BY detail_id
+                """, BigDecimal.class, FACTORY, settlement.getProductionPlanId(), settlement.getId()))
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal(reportFirst ? "0" : "2"), new BigDecimal(reportFirst ? "1" : "4"));
+        var after1 = ledger.getLedger(FACTORY, first, second.minusDays(1), MATERIAL).get(0);
+        var after2 = ledger.getLedger(FACTORY, second, third.minusDays(1), MATERIAL).get(0);
+        assertThat(after1.getOutboundProductionQty()).isEqualByComparingTo(firstQty);
+        assertThat(after2.getOutboundProductionQty()).isEqualByComparingTo(secondQty);
+        assertThat(after1.getOpeningQty()).isEqualByComparingTo(before1.getOpeningQty());
+        assertThat(after1.getClosingQty()).isEqualByComparingTo(before1.getClosingQty());
+        assertThat(after2.getOpeningQty()).isEqualByComparingTo(before2.getOpeningQty());
+        assertThat(after2.getClosingQty()).isEqualByComparingTo(before2.getClosingQty());
+        var reversal = ledger.getLedger(FACTORY, third, today, MATERIAL).get(0);
+        assertThat(reversal.getOpeningQty()).isEqualByComparingTo(before2.getClosingQty());
+        assertThat(reversal.getOutboundProductionQty()).isEqualByComparingTo("-6");
+        assertThat(reversal.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+        jdbc.update("UPDATE material_settlement_reversals SET detail_id = -detail_id WHERE factory_id = ?", FACTORY);
+        assertThatThrownBy(() -> ledger.getLedger(FACTORY, first, today, MATERIAL))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("明细关联");
+    }
+
+    @Test
+    void migrationLeavesLegacyRowsUnlinkedAndLedgerRefusesThem() {
+        em.flush();
+        jdbc.execute("DROP TABLE settlement_reversal_report_coverage");
+        jdbc.execute("ALTER TABLE material_settlement_reversals DROP COLUMN production_plan_id, DROP COLUMN settlement_id,"
+                + " DROP COLUMN detail_id, DROP COLUMN net_posted_qty, DROP COLUMN interim");
+        jdbc.update("""
+                INSERT INTO material_settlement_reversals
+                    (id,factory_id,material_type_id,batch_id,posted_at,reversed_at,posted_qty,restored_qty)
+                VALUES ('legacy',?,?, 'LEDGER-A',now(),now(),1,1)
+                """, FACTORY, MATERIAL);
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource("db/flyway/V20261213_675__settlement_reversal_ledger_links.sql"))
+                .execute(jdbc.getDataSource());
+        assertThat(jdbc.queryForObject("SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_process_sheet_rows_factory_batch'",
+                String.class)).contains("(factory_id, batch_id)");
+        assertThatThrownBy(() -> ledger.getLedger(FACTORY, today, today, MATERIAL))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("legacy");
+    }
+
+    @Test
+    void ambiguousProcessPlanDoesNotDeductCoverageAndSameStampReportsUseIdOrder() {
+        var day = transferDay.plusDays(2);
+        var stamp = day.atTime(10, 0);
+        var stock = batch("TIE", SOURCE, day.minusDays(1), "10", "7", material.getCreatedBy());
+        var settlement = formalSettlement(stamp);
+        formalLine(settlement, stock, "3");
+        processRow(987L, settlement.getProductionPlanId());
+        processRow(987L, "OTHER-PLAN");
+        consumption(stock, "2", "PACKAGING", stamp, stamp, material.getCreatedBy()).setProductionBatchId(987L);
+        for (String qty : List.of("2", "3")) {
+            consumption(stock, qty, "PACKAGING", stamp, stamp, material.getCreatedBy())
+                    .setProductionPlanId(settlement.getProductionPlanId());
+        }
+        em.flush();
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("7");
+        assertThat(line.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    private ProcessSheetRow processRow(Long batchId, String planId) {
+        var row = new ProcessSheetRow();
+        row.setFactoryId(FACTORY);
+        row.setPlanId(planId);
+        row.setProcessCode("raw");
+        row.setClientRowId("row-" + planId);
+        row.setBatchId(batchId);
+        row.setRowPayload("{}");
+        em.persist(row);
+        return row;
     }
 
     private ProductionSettlement formalSettlement(LocalDateTime postedAt) {

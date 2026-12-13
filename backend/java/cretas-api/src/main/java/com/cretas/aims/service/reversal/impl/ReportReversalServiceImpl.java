@@ -44,6 +44,8 @@ import com.cretas.aims.repository.inventory.FinishedGoodsAdjustmentLogRepository
 import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
 import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.service.NotificationService;
+import com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl;
+import com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl.Posting;
 import com.cretas.aims.service.processentry.ProcessSheetOutputGroup;
 import com.cretas.aims.service.reversal.ReportReversalService;
 import com.cretas.aims.service.reversal.ReversalConsumptionCleanupService;
@@ -754,6 +756,10 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         restoreReworkConsumedAtSubmit(factoryId, batchId, log_, revertedTxnIds);
 
         // ①.1 软删除逐道录入物化行。取消计划的兜底门禁会读取这些行，必须与 YIELD 报工同进退。
+        // Capture before removal of the only process row that may identify a stamped report's plan.
+        Map<Long, Posting> postings = settlementScope == null || settlementScope.settlement().getSettledAt() == null
+                ? Map.of() : InventoryLedgerServiceImpl.capturePostings(entityManager, factoryId,
+                        settlementScope.settlement().getId());
         List<ProcessSheetRow> reversedRows = softDeleteProcessSheetRows(factoryId, batchId, log_.getPlanId(), now);
 
         // ①.2 作废这一批物化出来的在制物料批 (WIP-CLK-*): 行和报工都没了, 它们留着就是一批
@@ -912,7 +918,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         // 让原料/半成品库存归还且允许重新结单。同一 @Transactional, 禁 fail-soft。
         boolean settlementRestored = restoreSettlementConsumption(
                 factoryId, log_.getPlanId(), batchId, logId, reversalOperatorId(log_), settlementStockFeeds,
-                settlementOwnsPlanFeeds, log_, givenBackByMaterialBatch);
+                settlementOwnsPlanFeeds, log_, givenBackByMaterialBatch, postings);
         for (Long settlementSemiWipId : settlementSemiWipIds) {
             SemiFinishedInventory restored = wipRepo.findByIdForUpdate(settlementSemiWipId)
                     .orElseThrow(() -> malformedWipTransaction(ErrorMessages.text("reportReversal.stockMissingAfterSettlementRestore"), "WIP_NOT_FOUND"));
@@ -2546,7 +2552,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                                                  List<com.cretas.aims.service.production.SettlementStockFeedDetail.Entry> stockFeeds,
                                                  boolean settlementOwnsPlanFeeds,
                                                  ReportReversalLog reversalLog,
-                                                 Map<String, BigDecimal> givenBackByMaterialBatch) {
+                                                 Map<String, BigDecimal> givenBackByMaterialBatch,
+                                                 Map<Long, Posting> postings) {
         if (materialBatchRepository == null
                 || productionSettlementRepository == null
                 || productionSettlementConsumptionRepository == null) {
@@ -2603,7 +2610,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 }
             } else {
                 if (restoreMaterialBatchConsumption(factoryId, line.getMaterialBatchId(), qty,
-                        givenBackByMaterialBatch, settlement.getSettledAt(), now)) {
+                        givenBackByMaterialBatch, settlement.getSettledAt(), now, line, postings.get(line.getId()))) {
                     restoredMaterial++;
                 } else {
                     throw new BusinessException(409, ErrorMessages.text("reportReversal.restoreRawConsumptionFailed",
@@ -2892,7 +2899,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 continue;
             }
             if (!restoreMaterialBatchConsumption(factoryId, slice.materialBatchId(), slice.storageQuantity(),
-                    givenBackByMaterialBatch, null, null)) {
+                    givenBackByMaterialBatch, null, null, null, null)) {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementWipRestoreFailed",
                         "stock", String.valueOf(slice.materialBatchId()),
                         "quantity", String.valueOf(slice.storageQuantity())))
@@ -3309,7 +3316,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
      */
     private boolean restoreMaterialBatchConsumption(String factoryId, String materialBatchId, BigDecimal qty,
                                                     Map<String, BigDecimal> givenBackByMaterialBatch,
-                                                    LocalDateTime postedAt, LocalDateTime reversedAt) {
+                                                    LocalDateTime postedAt, LocalDateTime reversedAt,
+                                                    ProductionSettlementConsumption line, Posting posting) {
         if (materialBatchId == null) {
             log.warn("[SP2] restoreMaterialBatchConsumption: 消耗行缺 materialBatchId, 跳过 (qty={})", qty);
             return false;
@@ -3334,8 +3342,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         BigDecimal restored = used.subtract(newUsed);
         if (postedAt != null && batch.getMaterialTypeId() != null && batch.getProductTypeId() == null
                 && batch.getByproductSourceReportId() == null) {
+            if (posting == null || posting.net() == null) {
+                throw new IllegalStateException("结算撤回缺少明细净入账量 " + line.getId());
+            }
             entityManager.persist(new MaterialSettlementReversal(factoryId, batch.getMaterialTypeId(), materialBatchId,
-                    postedAt, reversedAt, qty, restored));
+                    postedAt, reversedAt, qty, restored, line.getProductionPlanId(), line.getSettlementId(),
+                    line.getId(), posting.net(), posting.coverage()));
         }
         if (givenBackByMaterialBatch != null && restored.signum() > 0) {
             givenBackByMaterialBatch.merge(materialBatchId, restored, BigDecimal::add);
