@@ -27,6 +27,45 @@ import java.util.List;
 @AllArgsConstructor
 public class CostVarianceReportDTO {
 
+    /** 金额受权限限制，与没有独立标准成本区分。 */
+    private boolean amountsHidden;
+
+    /** 仅复制非金额字段。服务缓存跨角色共享，异常名单、差异方向、瀑布图也会透露成本。 */
+    public CostVarianceReportDTO withoutAmounts() {
+        return builder().amountsHidden(true)
+                .factoryId(factoryId).startDate(startDate).endDate(endDate)
+                .comparable(comparable).comparabilityReason(comparabilityReason).standardCostBasis(standardCostBasis)
+                .processSecretNote(processSecretNote).productCount(productCount).batchCount(batchCount)
+                .comparedPlanCount(comparedPlanCount).incomparablePlanCount(incomparablePlanCount)
+                .reworkStatus(reworkStatus).reworkSummary(reworkSummary)
+                .planVariances(planVariances == null ? null : planVariances.stream()
+                        .map(CostVarianceReportDTO::planSummaryWithoutAmounts).toList())
+                .productVariances(productVariances == null ? null : productVariances.stream()
+                        .map(p -> ProductCostVariance.builder()
+                                .productTypeId(p.getProductTypeId()).productName(p.getProductName())
+                                .productCategory(p.getProductCategory()).quantity(p.getQuantity())
+                                .batchCount(p.getBatchCount()).comparable(p.getComparable())
+                                .comparabilityReason(p.getComparabilityReason()).build()).toList())
+                .dailyTrend(dailyTrend == null ? null : dailyTrend.stream()
+                        .map(d -> DailyCostTrend.builder().date(d.getDate()).batchCount(d.getBatchCount()).build())
+                        .toList())
+                .build();
+    }
+
+    // 期间摘要不返回逐项明细、成本分摊和可能含金额的 recoveredMaterialNote。
+    private static PlanCostVarianceDTO planSummaryWithoutAmounts(PlanCostVarianceDTO p) {
+        return PlanCostVarianceDTO.builder().priceMasked(true).reworkPriceMasked(true)
+                .planId(p.getPlanId()).planNumber(p.getPlanNumber()).planStatus(p.getPlanStatus())
+                .productTypeId(p.getProductTypeId()).productName(p.getProductName())
+                .comparable(p.isComparable()).comparabilityReason(p.getComparabilityReason())
+                .snapshotCapturedAt(p.getSnapshotCapturedAt()).pinnedBomRecipeIds(p.getPinnedBomRecipeIds())
+                .outputQuantity(p.getOutputQuantity()).outputUnit(p.getOutputUnit()).outputKg(p.getOutputKg())
+                .reworkStatus(p.getReworkStatus()).reworkQuantityText(p.getReworkQuantityText())
+                .reworkOutputQuantityText(p.getReworkOutputQuantityText())
+                .comparableItemCount(p.getComparableItemCount()).incomparableItemCount(p.getIncomparableItemCount())
+                .customerSuppliedItemCount(p.getCustomerSuppliedItemCount()).build();
+    }
+
     /**
      * 不可比较时的统一说法。前端 / AI 工具照这句显示，⛔ 不要各写各的。
      */
