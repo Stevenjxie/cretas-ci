@@ -1710,15 +1710,24 @@ class QcSampleConsumptionPostgresContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"MISSING", "OTHER-PLAN"})
+    @ValueSource(strings = {"MISSING", "OTHER-PLAN", "BOTH_MISSING"})
     void depletedGoodsWithMissingOrMismatchedPlanStayIsolated(String stockPlan) {
-        goods("FG-LEGACY", FACTORY, "2", "kg", "MISSING".equals(stockPlan) ? null : stockPlan);
+        // 完工自动入库可直接从无计划生产批次写成品血缘。没有这条边时，同产品也不能登记。
+        if ("BOTH_MISSING".equals(stockPlan)) {
+            assertThat(outside.update("UPDATE production_batches SET production_plan_id = NULL WHERE id = ?", BATCH))
+                    .isEqualTo(1);
+        }
+        goods("FG-LEGACY", FACTORY, "2", "kg", "OTHER-PLAN".equals(stockPlan) ? stockPlan : null);
+        assertRejected("QC_SAMPLE_SOURCE_UNRELATED", () -> deductGoods("legacy-goods", "FG-LEGACY", "2"));
+        assertThat(count("qc_sample_consumptions")).isZero();
+        assertThat(goodsState("FG-LEGACY")).isEqualTo("2.0000|0.0000|0.0000|AVAILABLE");
         edge(FACTORY, BATCH, "FG-LEGACY");
         View sample = deductGoods("legacy-goods", "FG-LEGACY", "2");
         assertThat(goodsState("FG-LEGACY")).endsWith("|DEPLETED");
         var returned = service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR);
         assertThat(returned.status()).isEqualTo(Status.REVERSED);
-        assertThat(JSON.valueToTree(returned).path("stockActionHint").asText()).contains("成品报损");
+        assertThat(JSON.valueToTree(returned).path("stockActionHint").asText())
+                .contains("缺少可核对的生产计划", "退样已隔离", "成品报损", "FG-LEGACY", "提交处置审批");
         assertThat(goodsState("FG-LEGACY")).isEqualTo("2.0000|0.0000|0.0000|DEFECTIVE");
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).isEmpty();
         assertThat(disposals.getEligibleFinishedGoods(FACTORY)).extracting(DisposalRecordService.EligibleFinishedGoodsBatch::id)
