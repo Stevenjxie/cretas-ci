@@ -101,7 +101,8 @@ class ChartInsightRequest(BaseModel):
         return [float(value) if value is not None else None for value in parsed]
 
 
-_DISPLAY_METRIC_RE = re.compile(r"^[0-9A-Za-z_一-鿿()（）%/· -]{1,40}$")
+# Include accented Italian vowels (e.g. conformità) without admitting extra punctuation.
+_DISPLAY_METRIC_RE = re.compile(r"^[0-9A-Za-zÀÈÉÌÒÓÙàèéìòóù_一-鿿()（）%/· -]{1,40}$")
 
 
 def _display_metric(raw: str) -> str:
