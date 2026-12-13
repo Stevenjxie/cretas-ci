@@ -163,6 +163,37 @@ async def test_blacklake_query_replays_source_for_actor_without_price(chart_endp
     provider.assert_not_awaited()
 
 
+@pytest.mark.parametrize("locale,metric,low,flat,missing", [
+    ("zh-CN", "销售额（元）", "等 5 天并列最低", "各日持平", "指标名缺失"),
+    ("en-US", "Sales（元）", "and others (5 days in total) tied for lowest", "All days were equal", "Metric name missing"),
+    ("it-IT", "Vendite（元）", "e altri (5 giorni in totale) sono a pari merito con il valore più basso",
+     "Valore invariato ogni giorno", "Nome della metrica mancante"),
+], ids=["zh", "en", "it"])
+@pytest.mark.parametrize("case", ["ties", "flat", "missing"])
+async def test_b289_sales_trend_sentence(chart_endpoint, locale, metric, low, flat, missing, case):
+    client, policy, provider, *_ = chart_endpoint
+    values = [1422.46] * 5 + [1702.6] * 18 if case == "ties" else [1702.6] * 18
+    labels = [f"2026-08-{i+1:02}" for i in range(len(values))]
+    body = payload(dataset_id=None, rules_only=True, chart_type="LINE", x_dim="time", y_metric="other",
+                   domain="restaurant", aggregation="unknown", data_pattern="source-required",
+                   series_values=values, series_labels=labels, series_metric="" if case == "missing" else metric)
+    body.pop("data_version")
+    auth = {**headers(), "Accept-Language": locale}
+    answer = await client.post(PATH, json=body, headers=auth)
+    finding = answer.json()["data"]["finding"]
+    assert finding.startswith((missing if case == "missing" else metric) + " · ")
+    assert ("1.702,60" if locale == "it-IT" else "1,702.60") in finding
+    if case == "ties":
+        assert low in finding and "18" in finding
+        assert [label for label in labels if label in finding] == labels[:3] + labels[5:8]
+    else:
+        assert flat in finding and "2026-" not in finding
+    policy.return_value = False
+    denied = await client.post(PATH, json=body, headers=auth)
+    assert denied.json()["code"] == "PERMISSION_DENIED" and denied.json()["data"] is None
+    provider.assert_not_awaited()
+
+
 async def test_b484_unverified_yield_trend_rules_path_leads_with_low_days(chart_endpoint):
     """B484: 良品率趋势 (来源未核实, 有「当天无报工」空点) 的图下文字: 指标名是「良品率」不是「指标」,
     先说最低日和明显偏低的日期, 不再只剩「10-31为 99.50」。"""
