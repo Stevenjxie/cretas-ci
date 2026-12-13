@@ -18,7 +18,7 @@ REVIEW = DB / "migrations/V20261213_02__smart_bi_student_reviews.sql"
 
 
 @pytest.fixture
-def db():
+def db(monkeypatch):
     dsn = os.getenv("SMARTBI_PG_DSN")
     if not dsn:
         pytest.skip("requires disposable test PostgreSQL")
@@ -28,6 +28,10 @@ def db():
     conn = psycopg2.connect(dsn)
     conn.autocommit = True
     cur = conn.cursor()
+    cur.execute("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user")
+    if cur.fetchone() != (True,):
+        conn.close()
+        pytest.fail("SMARTBI_PG_DSN must use a superuser or BYPASSRLS role for admin controls")
     cur.execute(f"CREATE SCHEMA {schema}; SET search_path TO {schema}")
     try:
         cur.execute(f"""
@@ -54,7 +58,8 @@ def db():
 
         def call(*args, admin=False):
             target = dsn + "?search_path=" + schema + ("" if admin else "&role=smartbi_user")
-            return cli.main(["--dsn", target, *args])
+            monkeypatch.setenv("SMARTBI_PG_DSN", target)
+            return cli.main(list(args))
 
         yield SimpleNamespace(cur=cur, call=call, old=seed("F006", 150), fresh=seed("F006", 2),
                               expired=seed("F006", 180), other=seed("F007", 151))
@@ -113,16 +118,17 @@ def test_list(db, admin, capsys, caplog):
     assert json.loads(capsys.readouterr().out)["sample_id"] == db.old
 
 
-def test_stats_approve_then_reject(db, caplog, capsys):
-    assert db.call("--stats") == 0
+@pytest.mark.parametrize("admin", [False, True])
+def test_stats_approve_then_reject(db, caplog, capsys, admin):
+    assert db.call("--stats", admin=admin) == 0
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert rows == [dict(factory_id=f, live=n, unreviewed=n, reviewed=0, older_than_6d=1)
                     for f, n in (("F006", 2), ("F007", 1))]
     assert "factory=F006 unreviewed_older_than_6d=1" in caplog.text
     caplog.clear()
     for sample, rc in [(db.other, 1), (db.expired, 1), (db.old, 0), (db.old, 1)]:
-        assert db.call("--factory", "F006", "--approve", sample, "--by", "reviewer") == rc
-    assert db.call("--factory", "F006", "--stats") == 0
+        assert db.call("--factory", "F006", "--approve", sample, "--by", "reviewer", admin=admin) == rc
+    assert db.call("--factory", "F006", "--stats", admin=admin) == 0
     assert json.loads(capsys.readouterr().out) == dict(
         factory_id="F006", live=2, reviewed=1, unreviewed=1, older_than_6d=0)
     assert "older_than_6d" not in caplog.text
@@ -133,9 +139,32 @@ def test_stats_approve_then_reject(db, caplog, capsys):
 
 @pytest.mark.parametrize("factory", ["F008", "F009", "missing"])
 def test_consent_required(db, factory, capsys):
+    assert db.call("--factory", "F006", "--list", "--limit", "200") == 0
+    assert [json.loads(line)["sample_id"] for line in capsys.readouterr().out.splitlines()] == [db.old, db.fresh]
     assert reject(db, factory) == 2
     assert db.call("--factory", factory, "--list") == 2
     assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("options", [["--limit", "0"], ["--limit", "201"], ["--dsn", "secret-marker"]])
+def test_usage_error(options, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--factory", "F006", "--list", *options])
+    assert exc.value.code == 3
+    assert "secret-marker" not in capsys.readouterr().err
+
+
+def test_reviewer_id(db, capsys):
+    for invalid in ("a" * 65, "sample text", "a\nb", "样本"):
+        with pytest.raises(SystemExit) as exc:
+            db.call("--factory", "F006", "--approve", db.old, "--by", invalid)
+        assert exc.value.code == 3
+        assert invalid not in capsys.readouterr().err
+        with pytest.raises(psycopg2.errors.CheckViolation) as violation:
+            db.cur.execute("INSERT INTO smart_bi_student_reviews(factory_id,sample_id,reviewed_by,reason) "
+                           "VALUES ('F006',%s,%s,'approved')", (db.old, invalid))
+        assert violation.value.diag.constraint_name == "student_review_reviewer_id"
+    assert db.call("--factory", "F006", "--approve", db.old, "--by", "A_1-" + "x" * 60) == 0
 
 
 def test_connection_failure(monkeypatch):

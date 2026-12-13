@@ -1,9 +1,16 @@
-"""Review staged samples. --list stdout is reviewer-only. Never log or redirect it."""
+"""Review staged samples. --list stdout is reviewer-only. Never log or redirect it.
+Set SMARTBI_PG_DSN to override the app database environment.
+Exit codes: 0 success, 1 operation failed, 2 measurement failed, 3 invalid usage.
+All-factory --stats emits one factory at a time. If consent is withdrawn mid-run,
+exit 2 can leave partial results on stdout. Discard them and retry.
+"""
 import argparse
 import asyncio
 import json
 import logging
+import os
 from pathlib import Path
+import re
 import sys
 from uuid import UUID
 
@@ -103,7 +110,7 @@ async def _pool(dsn):
 
 async def run(args):
     try:
-        pool = await _pool(args.dsn)
+        pool = await _pool(os.getenv("SMARTBI_PG_DSN"))
         if pool is None:
             raise MeasurementFailed
         try:
@@ -132,27 +139,35 @@ async def run(args):
     return 0
 
 
+class ReviewParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse can echo credentials or pasted text in its error messages.
+        self.print_usage(sys.stderr)
+        self.exit(3, "Invalid review arguments. See --help.\n")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ReviewParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--factory", type=str.strip)
-    parser.add_argument("--dsn", help="optional asyncpg DSN, defaults to app DB env")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--list", action="store_true")
     action.add_argument("--stats", action="store_true")
     action.add_argument("--reject", type=UUID)
     action.add_argument("--approve", type=UUID)
-    parser.add_argument("--limit", type=int)
-    parser.add_argument("--by", type=str.strip)
+    parser.add_argument("--limit", type=int, help="list 1 to 200 rows (default 20)")
+    parser.add_argument("--by", help="reviewer ID, 1-64 ASCII letters, digits, underscores or hyphens")
     parser.add_argument("--reason", choices=("name", "uncertain", "other"))
     args = parser.parse_args(argv)
     if not args.factory and (not args.stats or args.factory is not None):
         parser.error("--factory required except for all-factory --stats")
+    if args.by is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.by):
+        parser.error("invalid reviewer ID")
     if bool(args.reject or args.approve) != bool(args.by):
         parser.error("provide --by only and always for a decision")
     if bool(args.reject) != bool(args.reason):
         parser.error("--reason required only for --reject")
-    if args.limit is not None and (not args.list or args.limit < 1):
-        parser.error("--limit requires --list and a positive integer")
+    if args.limit is not None and (not args.list or not 1 <= args.limit <= 200):
+        parser.error("--limit requires --list and an integer from 1 to 200")
     args.limit = args.limit or 20
     return asyncio.run(run(args))
 
