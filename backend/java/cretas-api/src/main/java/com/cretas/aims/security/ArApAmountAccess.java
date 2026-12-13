@@ -31,20 +31,16 @@ public class ArApAmountAccess {
      * It is neither {@link Decision#visible()} nor {@link Decision#wholeFactory()}, so every reader
      * that does not ask {@link Decision#rowsOnly()} keeps treating it as denied.
      */
-    public enum Scope { DENIED, OWNERS, FACTORY, ROWS_ONLY }
+    public enum Scope { DENIED, OWNERS, FACTORY, ROWS_ONLY, OWNER_ROWS_ONLY }
+    private enum Purpose { LEDGER, COUNTERPARTY_READ, COUNTERPARTY_ENTRY, AGING_ROWS }
 
-    public record Decision(String factoryId, AuthenticatedActor actor, Scope scope, List<Long> owners,
-                           boolean reportAmountGrant) {
-        public Decision(String factoryId, AuthenticatedActor actor, Scope scope, List<Long> owners) {
-            this(factoryId, actor, scope, owners, false);
-        }
-
+    public record Decision(String factoryId, AuthenticatedActor actor, Scope scope, List<Long> owners) {
         public Decision {
             owners = List.copyOf(owners);
         }
 
         public boolean visible() { return scope == Scope.OWNERS || scope == Scope.FACTORY; }
-        public boolean rowsOnly() { return scope == Scope.ROWS_ONLY; }
+        public boolean rowsOnly() { return scope == Scope.ROWS_ONLY || scope == Scope.OWNER_ROWS_ONLY; }
         public boolean wholeFactory() { return scope == Scope.FACTORY; }
 
         public List<Long> requireOwners(String targetFactory) {
@@ -62,13 +58,15 @@ public class ArApAmountAccess {
         return decision == null ? denied(factoryId, null) : decision;
     }
 
+    /** Legacy mutation and bank-account gates only. Balance reads use counterpartyReadOrDenied. */
     public static Decision counterpartyOrDenied(ArApAmountAccess access, String factoryId) {
         return access == null ? denied(factoryId, null) : access.currentCounterparty(factoryId);
     }
 
     /** Read projection only. Counterparty write gates retain their existing authority. */
     public static Decision counterpartyReadOrDenied(ArApAmountAccess access, String factoryId) {
-        Decision decision = counterpartyOrDenied(access, factoryId);
+        Decision decision = access == null ? null : access.refreshForActor(factoryId,
+                AuthenticatedActor.fromCurrentExecution().orElse(null), Purpose.COUNTERPARTY_READ);
         if (decision == null || decision.actor() == null || decision.actor().isPlatformAdmin()) {
             return denied(factoryId, decision == null ? null : decision.actor());
         }
@@ -106,8 +104,8 @@ public class ArApAmountAccess {
         return new Decision(factoryId, actor, Scope.FACTORY, List.of());
     }
 
-    /** Master-data balances are factory-wide snapshots and require whole-factory scope. */
-    public boolean canViewCounterpartyBalance(String factoryId) {
+    /** Entry only. Amounts still require counterpartyReadOrDenied, including on credit status. */
+    public boolean canEnterCreditStatus(String factoryId) {
         return currentCounterparty(factoryId).wholeFactory();
     }
 
@@ -115,7 +113,7 @@ public class ArApAmountAccess {
         // Inside an HTTP request this is exactly the request actor; on an AI tool worker it is the
         // gateway's trusted actor (SEC-CUSTSTATS-1201), so customer_stats gets the web's decision.
         var actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
-        return refreshForActor(factoryId, actor, true);
+        return refreshForActor(factoryId, actor, Purpose.COUNTERPARTY_ENTRY);
     }
 
     public static boolean canViewCounterpartyLedger(Decision decision, BusinessRowScope rowScope) {
@@ -148,16 +146,24 @@ public class ArApAmountAccess {
 
     /** Read current permissions even inside an SSE worker's captured scope. */
     public Decision refreshForActor(String factoryId, AuthenticatedActor actor) {
-        return refreshForActor(factoryId, actor, false);
+        return refreshForActor(factoryId, actor, Purpose.LEDGER);
     }
 
-    private Decision refreshForActor(String factoryId, AuthenticatedActor actor, boolean counterpartyView) {
+    /** Only the aging page may request scoped non-monetary rows after amount denial. */
+    public Decision currentAgingRows(String factoryId) {
+        if (WORKER.get() != null) return denied(factoryId, null);
+        var actor = AuthenticatedActor.fromCurrentRequest().orElse(null);
+        if (actor != null && actor.isPlatformAdmin()) return currentRowsOnly(factoryId);
+        return refreshForActor(factoryId, actor, Purpose.AGING_ROWS);
+    }
+
+    private Decision refreshForActor(String factoryId, AuthenticatedActor actor, Purpose purpose) {
         var denied = denied(factoryId, actor);
         if (actor == null || factoryId == null || factoryId.isBlank()) return denied;
         if (actor.isPlatformAdmin()) {
             // Counterparty authority is also the established balance-write gate. Report/ledger
             // reads must not inherit that authority for a cross-factory platform actor.
-            return counterpartyView && actor.hasFactoryBypass()
+            return purpose == Purpose.COUNTERPARTY_ENTRY && actor.hasFactoryBypass()
                     ? new Decision(factoryId, actor, Scope.FACTORY, List.of()) : denied;
         }
         if (!factoryId.equals(actor.factoryId())) return denied;
@@ -166,12 +172,20 @@ public class ArApAmountAccess {
                     .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
                     .filter(u -> actor.role() != null && actor.role().equalsIgnoreCase(u.getRoleCode()))
                     .orElse(null);
-            if (user == null || !prices.canViewArApAmounts(user, counterpartyView)) return denied;
+            if (user == null) return denied;
+            boolean allowed = switch (purpose) {
+                case COUNTERPARTY_ENTRY -> prices.canAccessCounterparty(user);
+                case AGING_ROWS -> prices.canReadLedgerRows(user);
+                case LEDGER, COUNTERPARTY_READ -> prices.canViewArApAmounts(user, purpose == Purpose.COUNTERPARTY_READ);
+            };
+            if (!allowed) return denied;
             var scope = scopes.resolveForLedger(user);
-            // Carry the grant with the same actor and owner snapshot through asynchronous report reads.
-            boolean reportGrant = !counterpartyView && prices.hasReportAmountGrant(user);
-            if (scope.getScope() == DataScope.ALL) return new Decision(factoryId, actor, Scope.FACTORY, List.of(), reportGrant);
-            return new Decision(factoryId, actor, Scope.OWNERS, scopes.resolveLedgerOwners(scope), reportGrant);
+            boolean rows = purpose == Purpose.AGING_ROWS;
+            if (scope.getScope() == DataScope.ALL) {
+                return new Decision(factoryId, actor, rows ? Scope.ROWS_ONLY : Scope.FACTORY, List.of());
+            }
+            return new Decision(factoryId, actor, rows ? Scope.OWNER_ROWS_ONLY : Scope.OWNERS,
+                    scopes.resolveLedgerOwners(scope));
         } catch (RuntimeException failure) {
             log.warn("AR/AP access could not be resolved for factory {}", factoryId, failure);
             return denied;

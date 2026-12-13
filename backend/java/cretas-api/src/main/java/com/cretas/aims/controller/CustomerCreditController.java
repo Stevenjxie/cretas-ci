@@ -51,7 +51,7 @@ public class CustomerCreditController {
             @Parameter(description = "可选: 拟下单金额, 用于预判是否超额", example = "5000.00")
             @RequestParam(required = false) BigDecimal requestedAmount) {
 
-        if (!arApAmountAccess.canViewCounterpartyBalance(factoryId)) {
+        if (!arApAmountAccess.canEnterCreditStatus(factoryId)) {
             throw new BusinessException(403, ArApAmountAccess.deniedMessage());
         }
         BigDecimal req = requestedAmount != null ? requestedAmount : BigDecimal.ZERO;
@@ -62,6 +62,9 @@ public class CustomerCreditController {
             Map<String, Object> masked = new LinkedHashMap<>();
             masked.put("customerId", dto.getCustomerId());
             masked.put("customerName", dto.getCustomerName());
+            masked.put("creditLimit", null);
+            masked.put("used", null);
+            masked.put("available", null);
             masked.put("arApAmountNotice", ArApAmountAccess.deniedMessage());
             return ApiResponse.success("查询成功", masked);
         }

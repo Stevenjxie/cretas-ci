@@ -148,11 +148,11 @@ class CounterpartyArApAmountAccessContractTest {
     }
 
     @Test
-    void financeReadSeesCustomerAndSupplierBalancesWithoutArApGrant() throws Exception {
+    void financeReadAloneCannotSeeCustomerOrSupplierBalances() throws Exception {
         var finance = actor(5L, "finance_manager");
         revokeSupplementalRoles();
-        call(finance, CUSTOMERS).andExpect(status().isOk()).andExpect(jsonPath("$.data.currentBalance").value(42));
-        call(finance, SUPPLIERS).andExpect(status().isOk()).andExpect(jsonPath("$.data.currentBalance").value(78));
+        assertHiddenBalances(call(finance, CUSTOMERS).andExpect(status().isOk()), "currentBalance");
+        assertHiddenBalances(call(finance, SUPPLIERS).andExpect(status().isOk()), "currentBalance");
     }
 
     @Test

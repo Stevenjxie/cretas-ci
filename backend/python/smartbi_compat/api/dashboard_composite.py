@@ -68,7 +68,8 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from smartbi.services.factory_charts import cost_scope as process_secret
 
-from smartbi_compat.api.analysis_finance import _get_finance_overview
+from smartbi_compat.api.analysis_finance import _get_finance_overview, ledger_visible
+from smartbi_compat.finance_locale import bind_request_language
 from smartbi_compat.api.analysis_inventory import _get_inventory_health
 from smartbi_compat.api.analysis_procurement import _get_procurement_overview
 from smartbi_compat.api.analysis_sales import _get_sales_overview
@@ -242,11 +243,11 @@ async def _fetch_sales_safe(
 
 
 async def _fetch_finance_safe(
-    factory_id: str, period: str, range_: DateRange
+    factory_id: str, period: str, range_: DateRange, *, show_ledger: bool = False
 ) -> dict:
     """Finance sub-dashboard — graceful degradation per Java line 376-380."""
     try:
-        return await _get_finance_overview(factory_id, range_)
+        return await _get_finance_overview(factory_id, range_, show_ledger=show_ledger)
     except asyncio.CancelledError:
         raise
     except Exception as e:
@@ -375,7 +376,7 @@ async def _build_executive_dashboard(
 
 
 async def _build_unified_dashboard(
-    factory_id: str, period: str, range_: DateRange, cost_resolver=None
+    factory_id: str, period: str, range_: DateRange, cost_resolver=None, *, show_ledger: bool = False
 ) -> dict:
     """4-primitive parallel composite — pilot scope.
 
@@ -391,7 +392,7 @@ async def _build_unified_dashboard(
     layer. This keeps the gather semantics simple.
     """
     sales_task = _fetch_sales_safe(factory_id, period, range_)
-    finance_task = _fetch_finance_safe(factory_id, period, range_)
+    finance_task = _fetch_finance_safe(factory_id, period, range_, show_ledger=show_ledger)
     inventory_task = _fetch_inventory_safe(factory_id, period, range_, cost_resolver=cost_resolver)
     procurement_task = _fetch_procurement_safe(factory_id, period, range_)
 
@@ -508,8 +509,9 @@ async def get_unified_dashboard(
     return empty lists per pilot HOLD list in module docstring.
     """
     range_ = _resolve_period(period)
+    bind_request_language(request)
     data = await _build_unified_dashboard(
-        factory_id, period, range_,
+        factory_id, period, range_, show_ledger=await ledger_visible(request, dashboard=True),
         cost_resolver=process_secret.CostScopeResolver(request, auth.factory_id),
     )
     from smartbi.services import insight_price_visibility

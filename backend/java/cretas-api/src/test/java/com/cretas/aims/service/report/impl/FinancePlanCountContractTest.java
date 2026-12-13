@@ -148,7 +148,7 @@ class FinancePlanCountContractTest {
     void financeEndpointLocalizesCountAndLedgerNotes() throws Exception {
         var service = service(Set.of(), 10, 10, 2, new BigDecimal("2000"));
         var access = mock(ArApAmountAccess.class);
-        var decision = new ArApAmountAccess.Decision(FACTORY, owner(), ArApAmountAccess.Scope.FACTORY, List.of(), true);
+        var decision = new ArApAmountAccess.Decision(FACTORY, owner(), ArApAmountAccess.Scope.FACTORY, List.of());
         when(access.current(FACTORY)).thenReturn(decision);
         var ledger = mock(ArApService.class);
         when(ledger.getFinanceRecordOverview(FACTORY, decision))

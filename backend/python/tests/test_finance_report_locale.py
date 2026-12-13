@@ -74,6 +74,40 @@ def _priced_caller(monkeypatch):
 
     monkeypatch.setattr(dashboard_price_projection, "amounts_visible", visible)
 
+    async def ledger(_request, spec):
+        assert spec == "AR_AP"
+        return True
+
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", ledger)
+
+
+@pytest.mark.parametrize("view", ["overview", "receivable", "payable"])
+def test_finance_revoked_even_with_general_price_access(client, monkeypatch, view):
+    async def denied(_request, spec):
+        assert spec == "AR_AP"
+        return False
+
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", denied)
+    monkeypatch.setenv("SMARTBI_GOLD_READ_PRIMARY_ENABLED", "false")
+    _patch_seams(monkeypatch, _rows(), {
+        "AR": [{"receivable_amount": Decimal("83112.27"), "aging_days": 42}],
+    })
+
+    async def payables(*_args):
+        return [{"payable_amount": Decimal("83112.27"), "payment_amount": Decimal("0"), "aging_days": 42}]
+
+    monkeypatch.setattr(mod, "_query_finance_payable_data", payables)
+    result = _finance_response(client, "zh-CN", view)
+    assert "83112" not in str(result)
+    if view == "overview":
+        assert result["receivableAging"] is None
+        assert result["profitMetrics"]
+        result = result["overview"]
+    else:
+        assert result["amountsHidden"] is True
+        assert result["metrics"] is None
+    assert result["arApAmountNotice"] == "没有查看往来金额的权限"
+
 
 @pytest.fixture
 def client():
