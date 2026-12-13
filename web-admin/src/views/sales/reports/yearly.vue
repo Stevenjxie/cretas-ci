@@ -2,15 +2,18 @@
 import { CompatAlert, CompatInputNumber, CompatTable, CompatTableColumn } from '@/components/compat';
 
 import { ref, onMounted, computed } from 'vue';
-import { money, reportErrorText } from './reportFormat';
+import { missingAmount, money, reportErrorText } from './reportFormat';
 import { i18n } from '@/i18n';
 import { fetchYearlyReport, type YearlyReport } from '@/api/salesPreset';
 
 const { t } = i18n.global;
 
-const data = ref<(YearlyReport & { amountsHidden?: boolean }) | null>(null);
+const data = ref<YearlyReport | null>(null);
 /** 后端按价格权限去掉了金额: 金额不显示, 计数照常 */
-const amountsHidden = computed(() => data.value?.amountsHidden === true);
+const amountsHidden = computed(() => {
+  const report = data.value;
+  return !!report && (report.amountsHidden === true || missingAmount(report) || report.monthly.some(missingAmount));
+});
 const loading = ref(false);
 const error = ref<string | null>(null);
 const selectedYear = ref<number>(new Date().getFullYear());
@@ -56,7 +59,11 @@ onMounted(load);
     <div v-loading="loading" v-if="data" class="kpi-grid">
       <UCard><div class="label">年份</div><div class="value">{{ data.year }}</div></UCard>
       <UCard><div class="label">订单数</div><div class="value">{{ data.orderCount }}</div></UCard>
-      <template v-if="!amountsHidden">
+      <UCard v-if="amountsHidden" class="kpi">
+        <div class="label">{{ t('common.dashboard.procurement.amountsHidden') }}</div>
+        <div class="value">—</div>
+      </UCard>
+      <template v-else>
       <UCard><div class="label">含税销售额</div><div class="value primary">{{ money(data.totalAmountWithTax) }}</div></UCard>
       <UCard><div class="label">未税金额</div><div class="value">{{ money(data.taxableAmount) }}</div></UCard>
       <UCard><div class="label">税额</div><div class="value">{{ money(data.taxAmount) }}</div></UCard>
