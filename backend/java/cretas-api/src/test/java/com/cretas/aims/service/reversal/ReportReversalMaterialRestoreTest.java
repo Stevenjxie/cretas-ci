@@ -188,6 +188,13 @@ class ReportReversalMaterialRestoreTest {
         batch.setId("MB-1");
         batch.setFactoryId(FACTORY_ID);
         batch.setMaterialTypeId("RAW-MATERIAL-1");
+        EntityManager em = (EntityManager) ReflectionTestUtils.getField(service, "entityManager");
+        @SuppressWarnings("unchecked")
+        jakarta.persistence.TypedQuery<Object[]> posting = mock(jakarta.persistence.TypedQuery.class,
+                org.mockito.Mockito.RETURNS_SELF);
+        when(em.createQuery(anyString(), eq(Object[].class))).thenReturn(posting);
+        when(posting.getResultList()).thenReturn(List.<Object[]>of(new Object[]{1L, "MB-1", new BigDecimal("30.00")}))
+                .thenReturn(List.of());
         batch.setReceiptQuantity(new BigDecimal("100.00"));
         batch.setUsedQuantity(new BigDecimal("30.00"));
         batch.setReservedQuantity(BigDecimal.ZERO);
@@ -205,6 +212,8 @@ class ReportReversalMaterialRestoreTest {
         verify(materialBatchRepository, atLeastOnce()).save(batch);
         var reversal = org.mockito.ArgumentCaptor.forClass(com.cretas.aims.entity.inventory.MaterialSettlementReversal.class);
         verify((EntityManager) ReflectionTestUtils.getField(service, "entityManager")).persist(reversal.capture());
+        assertThat(reversal.getValue()).extracting("productionPlanId", "settlementId", "detailId", "netPostedQty")
+                .containsExactly(PLAN_ID, SETTLEMENT_ID, 1L, new BigDecimal("30.00"));
         assertThat(reversal.getValue()).extracting("factoryId", "materialTypeId", "batchId", "postedAt",
                 "postedQty", "restoredQty").containsExactly(FACTORY_ID, "RAW-MATERIAL-1", "MB-1", settledAt,
                 new BigDecimal("30.00"), new BigDecimal("30.00"));
