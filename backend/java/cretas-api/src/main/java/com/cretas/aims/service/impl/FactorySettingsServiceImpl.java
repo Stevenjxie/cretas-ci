@@ -187,7 +187,7 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
         settingsRepository.save(settings);
 
         log.info("更新生产设置成功: factoryId={}", factoryId);
-        return prodSettings;
+        return parseJsonField(settings.getProductionSettings(), FactorySettingsDTO.ProductionSettings.class);
     }
 
     @Override
@@ -199,7 +199,28 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
     private void mergeProductionSettings(FactorySettings settings, FactorySettingsDTO.ProductionSettings incoming) {
         QcSampleConsumptionPolicy.validate(incoming == null ? null : incoming.getQcSampleConsumptionByType());
         String previous = settings.getProductionSettings();
-        String updated = ShippedRevenueBasisSettings.preserveOnUpdate(settings.getFactoryId(), previous, toJsonString(incoming));
+        // Merge into the stored document so extension keys survive a typed settings PUT.
+        var merged = objectMapper.createObjectNode();
+        try {
+            var document = StringUtils.hasText(previous) ? objectMapper.readTree(previous)
+                    : objectMapper.valueToTree(createDefaultObject(FactorySettingsDTO.ProductionSettings.class));
+            if (document instanceof com.fasterxml.jackson.databind.node.ObjectNode object) {
+                merged = object;
+            }
+        } catch (com.fasterxml.jackson.core.JsonParseException malformed) {
+            // Legacy saves can repair broken JSON. There are no reliable sibling keys to merge.
+            log.warn("Repairing malformed production settings for factory={}", settings.getFactoryId());
+        } catch (com.fasterxml.jackson.core.exc.StreamConstraintsException tooLarge) {
+            throw new BusinessException(409, "生产设置超出读取限制，无法局部更新")
+                    .withHint("请联系管理员检查生产设置的大小和嵌套层级，精简后再保存");
+        } catch (JsonProcessingException ex) {
+            throw new BusinessException(409, "生产设置格式异常，无法局部更新")
+                    .withHint("请联系管理员核对生产设置格式，修复后再保存");
+        }
+        // This key belongs to the dedicated settings endpoint. Only restore a known valid basis below.
+        merged.remove(ShippedRevenueBasisSettings.KEY);
+        incoming.applyTo(merged, objectMapper);
+        String updated = ShippedRevenueBasisSettings.preserveOnUpdate(settings.getFactoryId(), previous, merged.toString());
         updated = QcSampleConsumptionPolicy.preserveOnUpdate(previous, updated);
         updated = TradeCaliberSettings.preserveOnUpdate(previous, updated);
         settings.setProductionSettings(ImportReconTolerance.preserveOnUpdate(previous, updated));

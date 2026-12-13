@@ -20,10 +20,11 @@ import org.hibernate.annotations.Where;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@ToString(exclude = {"factory", "createdBy", "conversions", "productionPlans"})
+@ToString(exclude = {"factory", "createdBy", "conversions", "productionPlans", "notes"})
 @AllArgsConstructor
 @NoArgsConstructor
-@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
+// Raw template/SKU responses have no per-actor projection. Only expose notes via the checked DTO.
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler", "notes"})
 @Entity
 @Table(name = "product_types",
        uniqueConstraints = {
