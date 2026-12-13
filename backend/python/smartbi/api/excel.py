@@ -360,11 +360,19 @@ async def _project_export_preview(request, response):
     structural = ("sheet", "header_rows", "data_start_row", "row_count", "column_count")
     response.metadata = {k: v for k, v in (response.metadata or {}).items() if k in structural}
     if isinstance(response, ExportWithValidationResponse):
-        response.fix_log = None
+        from smartbi.services.dashboard_price_projection import safe_text
+
+        if response.fix_log:
+            response.fix_log = [entry for entry in response.fix_log if safe_text(entry)]
         if response.validation:
-            response.validation.issues = []
+            response.validation.issues = [
+                issue for issue in response.validation.issues
+                if safe_text(issue.message) and not issue.details
+            ]
             response.validation.summary = {}
-            response.validation.llm_review = None
+            review = response.validation.llm_review
+            if review and not safe_text(review):
+                response.validation.llm_review = None
     return response
 
 
