@@ -2769,23 +2769,34 @@ _CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
 
 
+def _positive_seconds(key: str, default: float) -> float:
+    try:
+        value = float(os.getenv(key, default))
+    except ValueError:
+        return default
+    return value if 0 < value < float("inf") else default
+
+
+def _insights_stream_hop() -> float:
+    # Canada proxy: 29.4s to first content at ~3k tokens, before queueing.
+    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", 60.0)
+
+
+def insights_stream_timeout(default: float) -> float:
+    return _insights_stream_hop() if _requires_27b(SLOT.INSIGHTS) else default
+
+
 def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float, *, stream: bool = False) -> float:
     if _requires_27b(slot):
+        if stream and slot is SLOT.INSIGHTS:
+            # Leave 30s for failover after a full first attempt by default.
+            chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", 90.0)
+            return max(0.0, min(_insights_stream_hop(), chain - chain_elapsed))
         # CHAT allows 15s for concurrent requests. After a full first hop
         # at most 11s remain for failover under the shared 26s deadline.
         default = 15.0 if slot is SLOT.CHAT else 12.0
         key = f"LLM_LOCAL_27B_{slot.name}_TIMEOUT_S"
-        if stream and slot is SLOT.INSIGHTS:
-            # Canada 27B, uncached small/medium prompts: first content in
-            # 22.16/22.45s with reasoning off. Leave ~2.5s for variance.
-            default = 25.0
-            key = "LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S"
-        try:
-            hop = float(os.getenv(key, default))
-        except ValueError:
-            hop = default
-        if not 0 < hop < float("inf"):
-            hop = default
+        hop = _positive_seconds(key, default)
         return max(0.0, min(hop, 26.0 - chain_elapsed))
     if slot is SLOT.INSIGHTS:
         # Not interactive: callers allow 30-60s per hop. Same cap as the 8B hop, no late skip.
@@ -4316,12 +4327,14 @@ async def call_chain_stream(
     slot: SLOT,
     payload: Dict[str, Any],
     chain: Optional[List[str]] = None,
-    timeout: float = 45.0,
+    timeout: Optional[float] = None,
     *,
     include_completion: bool = False,
 ) -> AsyncIterator[Dict[str, Any]]:
     """见 ``_call_chain_stream_attempts``; 与 ``call_chain`` 一样先查好保密产品名, 查不了就不发。"""
     _check_request_policy(slot, payload, chain)
+    if timeout is None:
+        timeout = insights_stream_timeout(45.0) if slot is SLOT.INSIGHTS else 45.0
     names_token = await prefetch_names_for_request()
     try:
         async for event in _call_chain_stream_attempts(

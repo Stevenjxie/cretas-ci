@@ -1,4 +1,5 @@
 """Operating reports share CHAT; SmartBI synthesis shares INSIGHTS."""
+import asyncio
 import datetime
 import json
 
@@ -18,6 +19,7 @@ BUSY = "AI 正忙，请稍后再试"
 @pytest.fixture
 def nodes(monkeypatch, canada_27b, egress_as_factory_request):
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_ALIYUN_ENABLED", raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("LLM_LOCAL_CANADA_BASE_URL", "http://127.0.0.1:11437/v1")
@@ -77,7 +79,7 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
     outcomes.update({1: failure, 2: failure})
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    expected = 15.0 if slot == "chat" else (25.0 if path == "chat-stream" else 12.0)
+    expected = 15.0 if slot == "chat" else (60.0 if path == "chat-stream" else 12.0)
     assert outcomes["timeouts"] == [expected] * 2
     if path != "chat-stream":
         assert response.status_code == 503
@@ -157,9 +159,54 @@ def test_stream_budget(nodes, monkeypatch):
     assert "local answer" in ask(api).text
     assert BUSY in ask(api, "chat", "chat-stream").text
     assert outcomes["timeouts"] == [21, 11, 15, 15]
-    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 24, stream=True) == 2
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", "42")
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 40, stream=True) == 2
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 42, stream=True) == 0
+    assert r._local_27b_attempt_budget(r.SLOT.CHAT, 26, stream=True) == 0
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26) == 0
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "nan")
-    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 0, stream=True) == 25
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", "inf")
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 0, stream=True) == 60
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 60, stream=True) == 30
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
+    assert r.insights_stream_timeout(30) == 30
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slot,delay", [(r.SLOT.INSIGHTS, 40), (r.SLOT.CHAT, 20)])
+async def test_stream_first_content_deadline(nodes, monkeypatch, slot, delay):
+    from services.insights import llm_client
+
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    monkeypatch.delenv("LLM_LOCAL_27B_CHAT_TIMEOUT_S", raising=False)
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+    reads = []
+
+    class DelayedContent(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal now
+            reads.append(delay)
+            now += delay
+            # Allow the real asyncio.timeout_at timer and cancellation to run.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            yield b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
+            yield b'data: [DONE]\n\n'
+
+    def send(req):
+        return httpx.Response(200, stream=DelayedContent())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        if slot is r.SLOT.INSIGHTS:
+            assert [s async for s in llm_client.call_llm_stream("report")] == ["answer"]
+        else:
+            with pytest.raises(r.LocalModelBusy):
+                _ = [e async for e in r.call_chain_stream(slot, {"messages": []})]
+    assert reads == [delay]
+    assert not r._local_inflight
 
 
 def test_stream_breaker(nodes, monkeypatch):

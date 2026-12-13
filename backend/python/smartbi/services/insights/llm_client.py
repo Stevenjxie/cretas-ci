@@ -23,7 +23,7 @@ from typing import Optional, AsyncGenerator
 import httpx
 
 from config import get_settings  # noqa: F401  -- kept for _get_active_model legacy callers
-from common.llm_router import LocalModelBusy, call_chain, call_chain_stream, SLOT
+from common.llm_router import LocalModelBusy, call_chain, call_chain_stream, insights_stream_timeout, SLOT
 from common.llm_client import EgressRedactionError
 from common.llm_metrics import llm_caller_context
 from common.utils.llm_limiter import llm_rate_limit, get_semaphore
@@ -240,7 +240,7 @@ async def call_llm_stream(
     _set_llm_caller("insight_generator")
     try:
         async for event in call_chain_stream(
-            SLOT.INSIGHTS, payload, timeout=LLM_TIMEOUT_STREAM,
+            SLOT.INSIGHTS, payload, timeout=insights_stream_timeout(LLM_TIMEOUT_STREAM),
             **({"include_completion": True} if completion is not None else {}),
         ):
             if event.get("type") == "delta":
