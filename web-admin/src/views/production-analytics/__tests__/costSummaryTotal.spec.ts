@@ -12,6 +12,13 @@ const secretRow = {
 };
 
 describe('成本汇总: 工艺保密隐藏的成本', () => {
+  it('does not invent a zero when every cost is unknown', () => {
+    const missing = { totalCost: null, knownCostSubtotal: null, costComplete: false, costNote: 'B2' };
+    expect(costSummaryTotal([missing], money)).toBe('—（含 1 单待补成本，B2）');
+    expect(costSummaryTotal([{ totalCost: 0 }, missing], money)).toBe('¥0.00（含 1 单待补成本，B2）');
+    expect(costSummaryTotal([{ totalCost: 20 }, { totalCost: null }], money)).toBe('¥20.00（含 1 单待补成本）');
+  });
+
   it('合计不把已保密的行当 0 悄悄加进去, 而是标出不含几单', () => {
     expect(costSummaryTotal([{ totalCost: 100 }, secretRow, { totalCost: 50 }], money))
       .toBe('¥150.00（不含 1 单已保密）');

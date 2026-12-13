@@ -2,6 +2,9 @@ import { get } from './request';
 import type { ActualFlowPeriod } from '@/views/indicator-center/actualFlowPeriod';
 
 export interface ProductProductionResult {
+  costComplete?: boolean;
+  missingCostItems?: string[] | null;
+  costNote?: string | null;
   productTypeId: string | null;
   productName: string;
   batchCount: number;
@@ -13,6 +16,9 @@ export interface ProductProductionResult {
   costMasked: boolean;
 }
 export interface ProductProductionMetrics {
+  costComplete?: boolean;
+  missingCostItems?: string[] | null;
+  costNote?: string | null;
   periodStart: string;
   periodEnd: string;
   sourceVersion: string;

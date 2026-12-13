@@ -5,6 +5,7 @@ import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.processsecret.ProcessSecretCostMask;
 import com.cretas.aims.service.yield.OrderCostBreakdownService;
+import com.cretas.aims.service.yield.OrderCostSummaryService.CostRead;
 import com.cretas.aims.service.yield.costview.ByproductAnalysisPolicyService.Policy;
 import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Reason;
 import lombok.RequiredArgsConstructor;
@@ -76,6 +77,9 @@ public class ProductCostViewService {
     public record ByProductResult(String basis, String basisLabel, int totalOrders, int includedOrders,
                                   boolean truncated, boolean priceMasked,
                                   List<ProductUnitCostAggregator.Group> groups) {
+        public boolean isCostComplete() {
+            return !truncated && !groups.isEmpty() && groups.stream().allMatch(ProductUnitCostAggregator.Group::isCostComplete);
+        }
     }
 
     public ByProductResult byProduct(String factoryId, LocalDate start, LocalDate end, boolean maskPrice) {
@@ -84,13 +88,28 @@ public class ProductCostViewService {
         boolean truncated = total > MAX_ORDERS;
         if (truncated) orders = orders.subList(0, MAX_ORDERS);
         List<ProductUnitCostAggregator.OrderPoint> points = new ArrayList<>();
+        List<ProductUnitCostAggregator.OrderLine> unavailable = new ArrayList<>();
         for (SalesOrder so : orders) {
             if (so.getId() == null) continue;
-            OrderCostBreakdownDTO cb = breakdownService.compute(factoryId, so.getId(), maskPrice);
+            CostRead read = CostRead.forSummary(() -> breakdownService.compute(factoryId, so.getId(), maskPrice));
+            if (read.reason() != null) {
+                unavailable.add(new ProductUnitCostAggregator.OrderLine(so.getId(), so.getOrderNumber(),
+                        null, null, null, null, read.actionHint()));
+                continue;
+            }
+            OrderCostBreakdownDTO cb = read.breakdown();
             if (cb == null || !cb.isHasData()) continue;
             points.add(toPoint(cb, maskPrice));
         }
         List<ProductUnitCostAggregator.Group> groups = ProductUnitCostAggregator.aggregate(points);
+        // No breakdown means no reliable product or unit. Keep the orders visible outside weighted totals.
+        if (!unavailable.isEmpty()) {
+            // Any named group could also contain the unassigned orders. Its numbers cover known orders only.
+            groups.replaceAll(ProductUnitCostAggregator.Group::withUnassignedOrders);
+            groups.add(new ProductUnitCostAggregator.Group(null, "成本待核对", null,
+                    ProductUnitCostAggregator.BASIS, ProductUnitCostAggregator.BASIS_LABEL,
+                    null, null, null, null, 0, maskPrice, false, unavailable, List.of(), true));
+        }
 
         // 工艺保密: 无权者看不到保密产品的任何金额 (与 /cost-breakdown 同一把尺: ProcessSecretCostMask)
         Set<String> ids = new LinkedHashSet<>();

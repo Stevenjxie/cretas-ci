@@ -5,6 +5,7 @@ const { ElMessage } = useCompatMessages();
 
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
+import { incompleteCost } from '@/views/production-analytics/costSummaryTotal'
 import { ref, watch } from 'vue'
 
 import { getProductionSummary } from '@/api/productionPlan'
@@ -184,10 +185,10 @@ function hasProcessData(): boolean {
               <UBadge variant="soft" v-if="summary.priceMasked" color="info" size="sm" style="margin-left: 8px;">{{ t('production.production_summary_dialog.text_d17e65093d0e') }}</UBadge>
               <!-- 2026-09-02: 后端不再把「成本未知」折成 ¥0, 这里把原因说出来, 别让「—」看起来像还没算 -->
               <span
-                v-else-if="summary.totalCost == null && summary.costNote"
+                v-else-if="summary.costComplete === false || (summary.totalCost == null && (summary.costNote || summary.missingCostItems?.length))"
                 data-testid="summary-cost-note"
                 style="margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--cs-warning);"
-              >{{ summary.costNote }}</span>
+              >{{ incompleteCost(summary) }}</span>
             </CompatDescriptionsItem>
           </CompatDescriptions>
 

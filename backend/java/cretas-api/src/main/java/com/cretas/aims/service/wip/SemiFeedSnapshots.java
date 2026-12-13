@@ -42,6 +42,13 @@ public final class SemiFeedSnapshots {
                 .withSeverity("BLOCKING");
     }
 
+    public static BusinessException missingCostBatch(String batchNo) {
+        return new BusinessException(409, "半成品 " + batchNo + " 的手工领用未关联正式生产批次，无法计入订单成本")
+                .withCode("SETTLEMENT_MANUAL_SEMI_COST_BATCH_MISSING")
+                .withHint("请核对逐道投料记录，关联本计划的正式生产批次后重新结单")
+                .withHintTarget("半成品领用");
+    }
+
     public record ManualCost(BigDecimal quantity, BigDecimal amount) {
     }
 
@@ -58,7 +65,10 @@ public final class SemiFeedSnapshots {
             var out = ledger.findByFactoryIdAndSourceRefAndTxnType(
                     factoryId, sourceRef, SemiFinishedInventoryTransaction.TxnType.OUT)
                     .filter(txn -> txn.getQuantity() != null && txn.getQuantity().signum() < 0)
-                    .orElseThrow(SemiFeedSnapshots::missing);
+                    .orElseThrow(() -> new BusinessException(409, "手工领用缺少有效的半成品出库流水，无法计算成本")
+                            .withCode("SFI_REVERSE_SNAPSHOT_REQUIRED")
+                            .withHint("请联系管理员核对手工领用的出库流水，确认出库数量大于 0")
+                            .withSeverity("BLOCKING"));
             BigDecimal drawn = out.getQuantity().negate();
             quantity = quantity.add(drawn);
             amount = amount == null || out.getUnitCostAtTxn() == null
