@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from common.smartbi_analysis_cache import AnalysisScope, is_revoked, request_scope
 
 from smartbi.database.connection import get_db_context, is_postgres_enabled
-from smartbi.database.models import SmartBiPgAnalysisResult, SmartBiPgExcelUpload
+from smartbi.database.models import SmartBiPgAnalysisResult, SmartBiPgExcelUpload, SmartBiPgFieldDefinition
 from smartbi.services import dashboard_price_projection as price_projection
 from smartbi.services.insight_price_visibility import contains_amount, redact_amounts
 
@@ -120,28 +120,32 @@ _SHARED = ("charts", "chartConfig", "kpiSummary", "financialMetrics")
 def _redacted(node: Any) -> Any:
     """Text written without price access: a count stays, an explicit amount is masked."""
     if isinstance(node, dict):
-        return {key: None if price_projection.names_money(key) and isinstance(value, (int, float)) else _redacted(value)
+        return {key: None if price_projection.names_money(key) else _redacted(value)
                 for key, value in node.items()}
     if isinstance(node, list):
         return [_redacted(item) for item in node]
     return redact_amounts(node) if isinstance(node, str) and contains_amount(node) else node
 
 
-def _restricted_ai(shared: Dict[str, Any], own: Dict[str, Any]) -> Dict[str, Any]:
+def _restricted_ai(own: Dict[str, Any]) -> Dict[str, Any]:
     if own:
         return {**own, **{key: _redacted(own[key]) for key in ("aiAnalysis", "structuredAI") if key in own}}
-    texts = json.dumps([shared.get("aiAnalysis"), shared.get("structuredAI")], ensure_ascii=False)
-    return shared if price_projection.safe_text(texts) else {}
+    # A priced narrative can contain bare figures with no currency label. Never reuse it across tiers.
+    return {}
 
 
-def _restricted_result(result: Dict[str, Any]) -> Dict[str, Any]:
+def _restricted_result(result: Dict[str, Any], monetary_names: set[str], scope: Optional[AnalysisScope]) -> Dict[str, Any]:
     """A copy for a caller without price access; the stored document is not touched."""
-    saved = result.get(_RESTRICTED_VIEW) or {}
+    # Unscoped legacy browser projections cannot be attributed to this role.
+    saved = (result.get(_RESTRICTED_VIEW) or {}).get(scope.prefix, {}) if scope else {}
     charts = result.get("charts") or saved.get("charts")
-    kept = [chart for chart in charts if price_projection.operating_chart(chart)] if charts else charts
+    summary = price_projection.restrict_summary(result.get("kpiSummary") or saved.get("kpiSummary"), monetary_names)
+    blocked = monetary_names.union(name.strip() for name in (summary or {}).get("maskedColumns", [])
+                                   if isinstance(name, str))
+    kept = [chart for chart in charts if price_projection.operating_chart(chart, blocked=blocked)] if charts else charts
     return {
         "charts": kept,
-        "kpiSummary": price_projection.restrict_summary(result.get("kpiSummary") or saved.get("kpiSummary")),
+        "kpiSummary": summary,
         "chartConfig": price_projection.first_chart_config(kept),
     }
 
@@ -177,6 +181,12 @@ async def get_analysis_cache(upload_id: int, request: Request):
             row = rows[0]
             result = dict(row.analysis_result or {})
             cached_at = row.created_at.isoformat() if row.created_at else None
+            field = SmartBiPgFieldDefinition
+            monetary_names = price_projection.monetary_fields(db.query(
+                field.original_name, field.standard_name, field.field_type, field.semantic_type, field.format_pattern,
+            ).join(SmartBiPgExcelUpload, field.upload_id == SmartBiPgExcelUpload.id).filter(
+                field.upload_id == upload_id, SmartBiPgExcelUpload.factory_id == factory_id,
+            ).all())
 
         platform = price_projection.platform_reader(request)
         # A platform reader may see the existing chart facts, but does not adopt a factory role's AI cache scope.
@@ -193,12 +203,13 @@ async def get_analysis_cache(upload_id: int, request: Request):
             missing = bool(result.get("aiAnalysis") or result.get("structuredAI") or result.get("aiCacheToken"))
         # B150 选 A / Steve 12-09: a platform account sees uploaded-table amounts masked, the same as the
         # row data (Java InsightPriceAccess) and quick-summary. Only the dashboard keeps its platform exception.
+        request.state.upload_price_scope = True
         visible = False if platform else await price_projection.amounts_visible(request)
         if not visible:
-            ai = _restricted_ai(ai, own)
+            ai = _restricted_ai(own)
             # Text left out for its amounts is not finished work for this caller: it still needs its own.
             missing = not ai and (missing or bool(scoped_ai))
-            result = {**_restricted_result(result), "_partial": result.get("_partial")}
+            result = {**_restricted_result(result, monetary_names, scope), "_partial": result.get("_partial")}
         token = ai.get("aiCacheToken")
         invalidated = bool(token) and (
             token == ai.get("revokedToken") or await is_revoked(scope, token)
@@ -254,6 +265,7 @@ async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: R
         if body.financialMetrics:
             payload["financialMetrics"] = body.financialMetrics
 
+        request.state.upload_price_scope = True
         visible = await price_projection.amounts_visible(request)
         with get_db_context() as db:
             _require_own_upload(db, upload_id, factory_id, lock=True)
@@ -268,8 +280,10 @@ async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: R
                 # what this caller built is kept apart for the next caller like it.
                 view = {key: payload[key] for key in ("charts", "kpiSummary") if key in payload}
                 payload = {**previous}
-                if view and not payload.get("charts"):
-                    payload[_RESTRICTED_VIEW] = {**(previous.get(_RESTRICTED_VIEW) or {}), **view}
+                if view and scope and not payload.get("charts"):
+                    views = dict(previous.get(_RESTRICTED_VIEW) or {})
+                    views[scope.prefix] = {**views.get(scope.prefix, {}), **view}
+                    payload[_RESTRICTED_VIEW] = views
                 if not any(payload.get(key) for key in _SHARED):
                     payload["_partial"] = True
             tier = scope.prefix + ("" if visible else _HIDDEN_TIER) if scope else None

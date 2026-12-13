@@ -78,12 +78,20 @@ public class InsightPriceAccess {
     public boolean currentPriceAndFinanceColumns(String factoryId) {
         try {
             var identity = PythonAnalysisIdentity.forFactory(factoryId);
-            if (identity.userId() == null) return false;
-            return users.findByIdAndFactoryId(Long.valueOf(identity.userId()), factoryId)
-                    .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && identity.role().equalsIgnoreCase(user.getRoleCode()))
+            return identity.userId() != null && checkPriceAndFinanceColumns(
+                    factoryId, Long.valueOf(identity.userId()), identity.role());
+        } catch (IOException | RuntimeException denied) {
+            return false;
+        }
+    }
+
+    public boolean checkPriceAndFinanceColumns(String factoryId, Long userId, String role) {
+        try {
+            return users.findByIdAndFactoryId(userId, factoryId)
+                    .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && role.equalsIgnoreCase(user.getRoleCode()))
                     .map(user -> prices.canView(user, PriceSensitive.SALES_OR_FINANCE)
                             && prices.canViewFinanceColumns(user)).orElse(false);
-        } catch (IOException | RuntimeException denied) {
+        } catch (RuntimeException denied) {
             return false;
         }
     }

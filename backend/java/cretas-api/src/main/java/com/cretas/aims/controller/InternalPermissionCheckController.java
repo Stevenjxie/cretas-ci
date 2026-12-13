@@ -73,6 +73,11 @@ public class InternalPermissionCheckController {
             return ResponseEntity.ok().header("X-Insight-Price-Spec", spec)
                     .body(ApiResponse.success(Map.of("allowed", allowed)));
         }
+        if ("UPLOAD".equals(spec)) {
+            return ResponseEntity.ok().header("X-Insight-Price-Spec", spec)
+                    .body(ApiResponse.success(Map.of("allowed",
+                            insightPrices.checkPriceAndFinanceColumns(factoryId, userId, role))));
+        }
         String permission = switch (spec == null ? "SALES_OR_FINANCE" : spec) {
             case "SALES_OR_FINANCE" -> PriceSensitive.SALES_OR_FINANCE;
             case "PURCHASE" -> PriceSensitive.PURCHASE;

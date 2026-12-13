@@ -79,7 +79,8 @@ class SmartBIUploadDataPriceMaskContractTest {
                 mock(SmartBIUploadFlowService.class), mock(PythonSmartBIClient.class), mock(PythonSmartBIConfig.class),
                 mapper, analysis, uploads);
         InsightPriceAccess insight = mock(InsightPriceAccess.class);
-        when(insight.current("F006")).thenReturn(insightAllows);
+        when(insight.current("F006")).thenReturn(true); // Both F006 readers pass the module read gate.
+        when(insight.currentPriceAndFinanceColumns("F006")).thenReturn(insightAllows);
         ReflectionTestUtils.setField(controller, "insightPrices", insight);
 
         when(uploads.findById(9L)).thenReturn(Optional.of(
@@ -149,10 +150,73 @@ class SmartBIUploadDataPriceMaskContractTest {
     }
 
     @Test
+    void legacyAndNewRowsUseTheFinanceColumnGateEvenWithModuleRead() throws Exception {
+        for (boolean visible : List.of(false, true)) {
+            for (boolean legacy : List.of(false, true)) {
+                MockMvc client = mvc(visible, visible);
+                storedRow.clear();
+                storedRow.putAll(Map.of("材料成本", 800, "人工成本", 250, "设备成本", 150, "其他成本", 50,
+                        "总成本", 1250, "销售单价", 81.48, "销售金额", 81.48, "销售数量", 1));
+                when(analysis.getFieldDefinitions(9L)).thenReturn(legacy ? List.of() :
+                        storedRow.keySet().stream().map(SmartBIUploadDataPriceMaskContractTest::field).toList());
+                ResultActions result = fetch(client)
+                        .andExpect(jsonPath("$.data.priceRestricted").value(!visible))
+                        .andExpect(jsonPath("$.data.data[0].销售数量").value(1));
+                for (String key : storedRow.keySet()) {
+                    if (key.equals("销售数量")) continue;
+                    if (visible) result.andExpect(jsonPath("$.data.data[0]." + key).value(storedRow.get(key)));
+                    else result.andExpect(jsonPath("$.data.data[0]." + key).value(org.hamcrest.Matchers.nullValue()))
+                            .andExpect(jsonPath("$.data.maskedColumns", org.hamcrest.Matchers.hasItem(key)));
+                }
+            }
+        }
+    }
+
+    @Test
+    void uploadSpecRequiresBothGrantsAndMatchingActor() throws Exception {
+        var users = mock(UserRepository.class);
+        var permissions = mock(PermissionService.class);
+        var user = new User();
+        user.setId(9L);
+        user.setFactoryId("F006");
+        user.setRoleCode("viewer");
+        user.setIsActive(true);
+        when(users.findByIdAndFactoryId(9L, "F006")).thenReturn(Optional.of(user));
+        var access = new InsightPriceAccess(users, new com.cretas.aims.security.PriceVisibility(permissions));
+        var controller = new InternalPermissionCheckController(permissions, users);
+        ReflectionTestUtils.setField(controller, "insightPrices", access);
+        var client = MockMvcBuilders.standaloneSetup(controller).build();
+        for (boolean module : List.of(true, false)) {
+            when(permissions.hasConfiguredPermission(eq(user), eq("sales:read"), anySet())).thenReturn(module);
+            assertThat(access.check("F006", 9L, "viewer")).isEqualTo(module);
+            for (boolean finance : List.of(false, true)) {
+                when(permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(finance);
+                client.perform(get("/api/internal/permissions/insight-price-view")
+                                .param("factoryId", "F006").param("userId", "9")
+                                .param("role", "viewer").param("spec", "UPLOAD"))
+                        .andExpect(status().isOk()).andExpect(header().string("X-Insight-Price-Spec", "UPLOAD"))
+                        .andExpect(jsonPath("$.data.allowed").value(module && finance));
+                assertThat(access.checkPriceAndFinanceColumns("F006", 9L, "finance_manager")).isFalse();
+            }
+        }
+    }
+
+    @Test
+    void monetaryFieldDefinitionOverridesAQuantityAlias() throws Exception {
+        MockMvc client = mvc(false, false);
+        var quantity = field("数量");
+        quantity.setFormatPattern("0.00元");
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(quantity));
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", org.hamcrest.Matchers.hasItem("数量")))
+                .andExpect(jsonPath("$.data.data[0].数量").value(org.hamcrest.Matchers.nullValue()));
+        assertThat(storedRow).containsEntry("数量", 120);
+    }
+
+    @Test
     void insightCheckFailureFailsClosed() throws Exception {
         mvc(true, true); // stubs uploads/analysis
         InsightPriceAccess broken = mock(InsightPriceAccess.class);
-        when(broken.current("F006")).thenThrow(new IllegalStateException("boom"));
+        when(broken.currentPriceAndFinanceColumns("F006")).thenThrow(new IllegalStateException("boom"));
         SmartBIUploadController controller = new SmartBIUploadController(mock(ExcelDynamicParserService.class),
                 mock(SmartBIUploadFlowService.class), mock(PythonSmartBIClient.class), mock(PythonSmartBIConfig.class),
                 new ObjectMapper(), analysis, uploads);

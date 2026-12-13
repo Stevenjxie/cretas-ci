@@ -226,6 +226,8 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
     # ------------------------------------------------------------------
     from smartbi.services.insights.chart_insight_service import ChartInsightContext
 
+    if body.dataset_id is not None:
+        request.state.upload_price_scope = True
     server_permission_tier = await _derive_permission_tier(request)
     locale = request_ai_locale(request)
     stack = [(part.name, part.values) for part in body.stack_series] if body.projected_stack else []
@@ -417,13 +419,16 @@ async def analysis_feedback(request: Request, body: AnalysisFeedbackRequest):
         if not removed:
             # B149/B150/B648: insight and cross-sheet entries live in price-tiered scopes.
             # Only the caller's own tier is searched (fail closed: no grant -> hidden tier).
+            # Feedback can omit upload_id. Look up the same tier as the generating surface.
+            request.state.upload_price_scope = True
             can_view_prices = await can_view_insight_prices(request)
+            request.state.upload_price_scope = False
             for surface in TIERED_SURFACES:
                 removed = await invalidate(
                     insight_tier_scope(request, can_view_prices, surface), body.cache_token)
                 if removed:
                     break
-            if not removed and can_view_prices:
+            if not removed and (can_view_prices or await can_view_insight_prices(request)):
                 removed = await invalidate(financial_chart_scope(request), body.cache_token)
     except AnalysisCacheUnavailable:
         return JSONResponse(status_code=503, content={"success": False, "code": "CACHE_UNAVAILABLE"})

@@ -159,6 +159,7 @@ def _assert_masked(col) -> None:
 async def test_quick_summary_hidden_tier_keeps_amount_columns_masked_with_null_stats(entry, monkeypatch, shape):
     async def owns(upload_id, factory_id):
         assert upload_id == 77 and factory_id == FACTORY
+        return set()
 
     async def load(upload_id, limit=50000, *, factory_id=None):
         assert upload_id == 77
@@ -268,7 +269,8 @@ async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch)
         await conn.execute("""
             CREATE TEMP TABLE smart_bi_pg_excel_uploads (id bigint PRIMARY KEY, factory_id text);
             CREATE TEMP TABLE smart_bi_dynamic_data (id bigint PRIMARY KEY, upload_id bigint, row_data jsonb);
-            CREATE TEMP TABLE smart_bi_pg_field_definitions (upload_id bigint, original_name text, agg_strategy text);
+            CREATE TEMP TABLE smart_bi_pg_field_definitions (upload_id bigint, original_name text, agg_strategy text,
+                standard_name text, field_type text, semantic_type text, format_pattern text);
         """)
         await conn.executemany("INSERT INTO smart_bi_pg_excel_uploads VALUES ($1, $2)",
                                [(77, FACTORY), (78, "F_FOREIGN_CONTRACT")])
@@ -301,6 +303,10 @@ async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch)
         assert valid.status_code == 200
         assert _column(valid.json(), "数量")["sum"] == 1200
         _assert_masked(_column(valid.json(), "销售额"))
+        await conn.execute("UPDATE smart_bi_pg_field_definitions SET semantic_type='currency' WHERE upload_id=77")
+        conflict = await entry.client.post("/api/insight/quick-summary", json={"upload_id": 77})
+        assert conflict.json()["amountsHidden"] is True
+        _assert_masked(_column(conflict.json(), "数量"))
         invalid = await entry.client.post("/api/insight/quick-summary", json={"upload_id": 78})
         assert invalid.status_code == 404
         assert invalid.json() == {"detail": "Upload not found"}

@@ -1702,6 +1702,8 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
 async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     factory_id = _require_trusted_factory_id(http_request)
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
+    if upload_id is not None or request.data:
+        http_request.state.upload_price_scope = True
     if request.source_scope and upload_id is None:
         raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
     locale = request_ai_locale(http_request)
@@ -2280,6 +2282,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
         request.sheet_id,
         trusted_factory_id,
     )
+    if validated_upload_id is not None or request.auto_select_upload or request.data:
+        http_request.state.upload_price_scope = True
     if request.source_scope and validated_upload_id is None:
         raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
     if request.chart_context and await can_view_insight_prices(http_request):

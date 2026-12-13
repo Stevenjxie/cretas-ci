@@ -683,12 +683,22 @@ public class SmartBIUploadController {
                     .collect(java.util.stream.Collectors.toList());
 
             List<String> maskedColumns = List.of();
-            if (uploadAmountsVisible(factoryId)) {
-                // 已按 insight-price-view 判定可见: 通知 PriceFieldResponseAdvice 不再用另一套 (finance:read_write) 判定改写本响应的金额列。
+            if (storedAmountsVisible(factoryId)) {
+                // UPLOAD has already checked both price and finance-column access.
                 markUploadAmountsVisible();
             } else {
-                maskedColumns = maskedColumns(headers, rows);
+                var monetary = fields.stream().filter(SmartBIUploadController::monetaryDefinition)
+                        .map(DynamicAnalysisService.FieldDefinitionDTO::getOriginalName)
+                        .filter(java.util.Objects::nonNull).map(String::strip).collect(java.util.stream.Collectors.toSet());
+                var hidden = new java.util.LinkedHashSet<>(maskedColumns(headers, rows));
+                hidden.addAll(monetary);
+                maskedColumns = new java.util.ArrayList<>(hidden);
                 rows = keepOperatingCells(rows);
+                for (var row : rows) {
+                    if (row != null && !monetary.isEmpty()) {
+                        row.replaceAll((name, value) -> name != null && monetary.contains(name.strip()) ? null : value);
+                    }
+                }
             }
 
             TableDataResponse response = TableDataResponse.builder()
@@ -709,7 +719,25 @@ public class SmartBIUploadController {
         }
     }
 
-    /** 与 Python can_view_insight_prices 同一判定 (Java 端 /internal/.../insight-price-view 用的 InsightPriceAccess); 任何异常按不可见。 */
+    // Metadata can veto an operating alias. Missing or stale classifications never grant access.
+    private static boolean monetaryDefinition(DynamicAnalysisService.FieldDefinitionDTO field) {
+        return java.util.stream.Stream.of(field.getStandardName(), field.getSemanticType(),
+                        field.getFieldType(), field.getFormatPattern())
+                .filter(java.util.Objects::nonNull)
+                .anyMatch(hint -> com.cretas.aims.security.PriceFieldResponseAdvice.looksLikeMoneyKey(hint)
+                        || hint.matches("(?i).*(?:currency|monetary|[元￥¥$€£]|CNY|RMB|USD|EUR).*"));
+    }
+
+    /** Same UPLOAD check as Python's analysis cache and quick summary. */
+    private boolean storedAmountsVisible(String factoryId) {
+        try {
+            return insightPrices != null && insightPrices.currentPriceAndFinanceColumns(factoryId);
+        } catch (RuntimeException denied) {
+            log.warn("Stored upload price check failed for factory {}, masking", factoryId);
+            return false;
+        }
+    }
+
     private boolean uploadAmountsVisible(String factoryId) {
         try {
             return insightPrices != null && insightPrices.current(factoryId);
