@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.persistence.EntityManager;
+import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Query;
 import java.io.OutputStream;
@@ -83,17 +84,6 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     THEN COALESCE(c.consumedAt, c.consumptionTime)
                   ELSE COALESCE(c.interimSettledAt, c.consumedAt) END)
             """.formatted(REPORT_SOURCES);
-    private static final String IS_FORMAL_SETTLEMENT_REPORT = """
-            (c.sourceType IN %s AND EXISTS (
-                SELECT s.id FROM ProductionSettlement s
-                WHERE s.factoryId = c.factoryId AND s.settledAt = c.interimSettledAt AND s.deletedAt IS NULL
-                  AND NOT EXISTS (SELECT p.id FROM ProductionPlan p WHERE p.id = s.productionPlanId
-                    AND p.factoryId = s.factoryId AND p.sourceType = 'SAFETY_STOCK')
-                  AND (s.productionPlanId = c.productionPlanId
-                    OR EXISTS (SELECT r.id FROM ProcessSheetRow r WHERE r.factoryId = s.factoryId
-                      AND r.planId = s.productionPlanId AND r.batchId = c.productionBatchId))
-            ))
-            """.formatted(REPORT_SOURCES);
     private static final String IS_PAIRED_RETURN = """
             (c.sourceType = 'MATERIAL_RETURN' AND EXISTS (
                 SELECT i.id FROM FactoryMaterialRequisitionItem i JOIN i.requisition r, MaterialBatch w
@@ -106,15 +96,124 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             """;
     private static final String PRODUCTION_POSTING = """
             (c.sourceType IS NULL OR
-             (c.sourceType NOT IN ('TRANSFER_OUT', 'TRANSFER_IN') AND NOT %s AND NOT %s))
-            """.formatted(IS_PAIRED_RETURN, IS_FORMAL_SETTLEMENT_REPORT);
-    // 普通结单可能改用其他批次或录入不同数量，以真正修改批次的明细为准。
+             (c.sourceType NOT IN ('TRANSFER_OUT', 'TRANSFER_IN') AND NOT %s))
+            """.formatted(IS_PAIRED_RETURN);
     private static final String FORMAL_SETTLEMENT_LINES = """
             FROM ProductionSettlementConsumption l, ProductionSettlement s
             WHERE l.settlementId = s.id AND l.factoryId = s.factoryId AND l.productionPlanId = s.productionPlanId
               AND l.sourceType <> 'SEMI_FINISHED' AND l.quantity > 0
               AND l.deletedAt IS NULL AND s.deletedAt IS NULL
             """;
+
+    // 非末道报工可能没有计划号。仅在工序批能唯一确定计划时补关联。
+    private static final String REPORT_PLAN = """
+            COALESCE(%1$s.productionPlanId, (SELECT MIN(pr.planId) FROM ProcessSheetRow pr
+                WHERE pr.factoryId = %1$s.factoryId AND pr.batchId = %1$s.productionBatchId
+                GROUP BY pr.batchId HAVING COUNT(DISTINCT pr.planId) = 1))
+            """;
+    // 已撤回周期的报工不能再次抵扣重结。清戳后重新盖戳的同一行属于新周期。
+    private static final String CURRENT_REPORT = """
+            NOT EXISTS (SELECT old.id FROM MaterialSettlementReversal old
+                WHERE old.factoryId = %1$s.factoryId AND old.batchId = %1$s.batchId
+                  AND old.consumptionId = %1$s.id AND %1$s.interimSettledAt = old.postedAt)
+            """;
+    // 同厂、同计划、同原料批的正式明细按报工戳和 ID 顺序抵扣一次。
+    // 盖戳可能跨月，覆盖量不能按查询窗口重置。期初反推和当期出库共用此表达式。
+    private static final String LIVE_COVERED_REPORT_QTY = """
+            CASE WHEN c.sourceType IN %1$s AND c.interimSettledAt IS NOT NULL AND c.quantity > 0
+            THEN (SELECT LEAST(c.quantity, GREATEST(0BD, COALESCE(SUM(l.quantity), 0BD) - COALESCE((
+                    SELECT SUM(prev.quantity) FROM MaterialConsumption prev
+                    WHERE prev.factoryId = c.factoryId AND prev.batchId = c.batchId
+                      AND (prev.materialTypeId IS NULL OR prev.materialTypeId = :mid)
+                      AND prev.sourceType IN %1$s AND prev.quantity > 0 AND prev.deletedAt IS NULL
+                      AND (prev.interimSettledAt < c.interimSettledAt
+                        OR (prev.interimSettledAt = c.interimSettledAt AND prev.id < c.id))
+                      AND %2$s = %3$s AND %5$s
+                ), 0BD)))
+                %4$s
+                  AND s.factoryId = c.factoryId AND s.productionPlanId = %3$s
+                  AND l.materialBatchId = c.batchId AND s.settledAt <= c.interimSettledAt
+                  AND EXISTS (SELECT mb.id FROM MaterialBatch mb WHERE mb.id = l.materialBatchId
+                    AND mb.factoryId = l.factoryId AND mb.materialTypeId = :mid
+                    AND mb.productTypeId IS NULL AND mb.byproductSourceReportId IS NULL)
+                  AND NOT EXISTS (SELECT p.id FROM ProductionPlan p WHERE p.id = s.productionPlanId
+                    AND p.factoryId = s.factoryId AND p.sourceType = 'SAFETY_STOCK'))
+            ELSE 0BD END
+            """.formatted(REPORT_SOURCES, REPORT_PLAN.formatted("prev"), REPORT_PLAN.formatted("c"),
+                    FORMAL_SETTLEMENT_LINES, CURRENT_REPORT.formatted("prev"));
+
+    // 撤回可能同时删除工序行。按原报工 ID 取当时实际覆盖量，重结后的新戳不使用旧覆盖。
+    private static final String COVERED_REPORT_QTY = """
+            COALESCE((SELECT ar.coveredQty FROM MaterialSettlementReversal ar
+                WHERE ar.factoryId = c.factoryId AND ar.materialTypeId = :mid AND ar.batchId = c.batchId
+                  AND ar.consumptionId = c.id AND c.interimSettledAt = ar.postedAt),
+                %s)
+            """.formatted(LIVE_COVERED_REPORT_QTY);
+
+    // 先报工后结单时不改写已过账期间。两路各自累计，后到的一路只计超过对方的部分。
+    // 同戳由正式明细优先，故这里严格小于；同次结单拆行时按明细 ID 分摊。
+    private static final String NET_FORMAL_QTY = """
+            l.quantity - LEAST(l.quantity, GREATEST(0BD, COALESCE((
+                SELECT SUM(mc.quantity) FROM MaterialConsumption mc
+                WHERE mc.factoryId = l.factoryId AND mc.batchId = l.materialBatchId
+                  AND (mc.materialTypeId IS NULL OR mc.materialTypeId = :mid)
+                  AND mc.sourceType IN %s AND mc.quantity > 0 AND mc.deletedAt IS NULL
+                  AND mc.interimSettledAt < s.settledAt AND %s = l.productionPlanId AND %s
+                  AND NOT EXISTS (SELECT p.id FROM ProductionPlan p WHERE p.id = s.productionPlanId
+                    AND p.factoryId = s.factoryId AND p.sourceType = 'SAFETY_STOCK')
+            ), 0BD) - COALESCE((
+                SELECT SUM(pl.quantity) FROM ProductionSettlementConsumption pl, ProductionSettlement ps
+                WHERE pl.factoryId = l.factoryId AND pl.materialBatchId = l.materialBatchId
+                  AND pl.productionPlanId = l.productionPlanId AND pl.settlementId = ps.id
+                  AND ps.factoryId = pl.factoryId AND ps.productionPlanId = pl.productionPlanId
+                  AND pl.sourceType <> 'SEMI_FINISHED' AND pl.quantity > 0
+                  AND pl.deletedAt IS NULL AND ps.deletedAt IS NULL
+                  AND (ps.settledAt < s.settledAt OR (ps.settledAt = s.settledAt AND pl.id < l.id))
+            ), 0BD)))
+            """.formatted(REPORT_SOURCES, REPORT_PLAN.formatted("mc"), CURRENT_REPORT.formatted("mc"));
+
+    public record Postings(Map<Long, BigDecimal> details, Map<Integer, MaterialSettlementReversal> reports) {}
+
+    /** Read while the settlement and process rows are still live. Each report is archived once per batch. */
+    public static Postings capturePostings(EntityManager em, String factoryId, String settlementId,
+                                           Long batchId, LocalDateTime reversedAt) {
+        var postings = new Postings(new HashMap<>(), new HashMap<>());
+        var details = em.createQuery("""
+                SELECT l.id, l.materialBatchId, %s
+                FROM ProductionSettlementConsumption l, ProductionSettlement s, MaterialBatch raw
+                WHERE s.factoryId = :fid AND s.id = :sid AND l.settlementId = s.id
+                  AND l.factoryId = s.factoryId AND l.productionPlanId = s.productionPlanId
+                  AND l.sourceType <> 'SEMI_FINISHED' AND l.quantity > 0
+                  AND raw.factoryId = s.factoryId AND raw.id = l.materialBatchId
+                  AND raw.productTypeId IS NULL AND raw.byproductSourceReportId IS NULL
+                ORDER BY l.id
+                """.formatted(NET_FORMAL_QTY.replace(":mid", "raw.materialTypeId")), Object[].class)
+                .setParameter("fid", factoryId).setParameter("sid", settlementId).getResultList();
+        for (Object[] row : details) {
+            postings.details().put((Long) row[0], (BigDecimal) row[2]);
+        }
+        var reports = em.createQuery("""
+                SELECT c.id, c.batchId, %s, raw.materialTypeId, c.interimSettledAt, c.quantity, origin.productionPlanId
+                FROM MaterialConsumption c, MaterialBatch raw, ProductionSettlement origin
+                WHERE origin.factoryId = :fid AND origin.id = :sid AND c.factoryId = origin.factoryId
+                  AND raw.factoryId = c.factoryId AND raw.id = c.batchId
+                  AND (c.materialTypeId IS NULL OR c.materialTypeId = raw.materialTypeId)
+                  AND c.sourceType IN %s AND c.quantity > 0 AND c.interimSettledAt IS NOT NULL
+                  AND (%s = origin.productionPlanId OR
+                      (c.productionBatchId = :batch AND c.productionPlanId IS NULL AND %s IS NULL))
+                  AND %s
+                """.formatted(LIVE_COVERED_REPORT_QTY.replace(":mid", "raw.materialTypeId"),
+                        REPORT_SOURCES, REPORT_PLAN.formatted("c"), REPORT_PLAN.formatted("c"),
+                        CURRENT_REPORT.formatted("c")), Object[].class)
+                .setParameter("fid", factoryId).setParameter("sid", settlementId)
+                .setParameter("batch", batchId).getResultList();
+        for (Object[] row : reports) {
+            postings.reports().put((Integer) row[0], MaterialSettlementReversal.report(factoryId, (String) row[3],
+                    (String) row[1], (LocalDateTime) row[4], reversedAt, (BigDecimal) row[5], (String) row[6],
+                    settlementId, (Integer) row[0], (BigDecimal) row[2]));
+        }
+        return postings;
+    }
 
     // 需求单的分配记录连接源批和生产仓批。委外单已经逐笔保存双方批次 ID。
     private static final String INTERNAL_MOVEMENTS = """
@@ -543,10 +642,41 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         return OutputMessages.render("export", RequestLocaleContext.currentLanguage(), "ledger." + key);
     }
 
+    // Native SQL intentionally reads soft-deleted source rows hidden by Hibernate @Where.
+    private void validateReversalLinks(String factoryId, String materialId, String warehouseId) {
+        var query = em.createNativeQuery("""
+                SELECT r.id FROM material_settlement_reversals r
+                WHERE r.factory_id = :fid AND r.material_type_id = :mid
+                  AND (r.interim IS NULL OR r.net_posted_qty IS NULL
+                    OR (r.interim = false AND NOT EXISTS (
+                      SELECT 1 FROM production_settlements s
+                      WHERE s.id = r.settlement_id AND s.factory_id = r.factory_id
+                        AND s.production_plan_id = r.production_plan_id AND s.deleted_at IS NOT NULL
+                        AND ((r.consumption_id IS NULL AND EXISTS (
+                            SELECT 1 FROM production_settlement_consumptions d
+                            WHERE d.id = r.detail_id AND d.settlement_id = s.id AND d.factory_id = s.factory_id
+                              AND d.production_plan_id = r.production_plan_id AND d.material_batch_id = r.batch_id
+                              AND d.deleted_at IS NOT NULL))
+                          OR (r.detail_id IS NULL AND r.covered_qty IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM material_consumptions c WHERE c.id = r.consumption_id
+                              AND c.factory_id = r.factory_id AND c.batch_id = r.batch_id)))
+                  )))
+                """ + (warehouseId == null ? "" : """
+                  AND EXISTS (SELECT 1 FROM material_batches b WHERE b.factory_id = r.factory_id
+                      AND b.id = r.batch_id AND b.warehouse_id = :warehouseId)
+                """)).setParameter("fid", factoryId).setParameter("mid", materialId);
+        if (warehouseId != null) query.setParameter("warehouseId", warehouseId);
+        var invalid = query.setMaxResults(1).getResultList();
+        if (!invalid.isEmpty()) {
+            throw new IllegalStateException("结算撤回缺少有效计划、结算、明细关联或净入账量，无法重建台账 " + invalid.get(0));
+        }
+    }
+
     private InventoryLedgerLineDTO buildLine(String factoryId, RawMaterialType mt,
                                               LocalDate start, LocalDate end,
                                               InventoryLedgerSnapshot openingSnap,
                                               InventoryLedgerService.LedgerReadMode readMode, String warehouseId) {
+        validateReversalLinks(factoryId, mt.getId(), warehouseId);
         // === 期初 (2026-07 修复: 滚算至 start 前一天真实结存, 不透传可能过期的快照) ===
         OpeningBalance opening;
         if (warehouseId == null) {
@@ -607,6 +737,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         // 期末金额 (诚实 null 当无价格时)
         BigDecimal closingAmount = null;
         BigDecimal movingAvgUnitPrice = null;
+        BigDecimal outboundAmount = null;
 
         boolean amountKnown = !opening.unknown() && !inboundValuation.unknown();
         if (amountKnown && (inboundAmount != null || openingAmount != null)) {
@@ -615,7 +746,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             BigDecimal adjAmount = nvl(adjustAmount);
             BigDecimal openAmt = nvl(openingAmount);
             // 出库金额: 按移动均价 (期初均价 * 出库量) 估算
-            BigDecimal avgPrice = (openAmt.add(inAmount).compareTo(ZERO) > 0
+            BigDecimal avgPrice = (openAmt.add(inAmount).compareTo(ZERO) >= 0
                     && nvl(openingQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
                     ? openAmt.add(inAmount)
                     .divide(nvl(openingQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
@@ -631,13 +762,11 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 if (closingBeforeSample.compareTo(ZERO) > 0) {
                     movingAvgUnitPrice = closingAmount.divide(closingBeforeSample, PRICE_SCALE, RoundingMode.HALF_UP);
                 }
+                // 库存耗尽时没有期末均价，沿用扣减时的均价。缺少计价依据时保留 null。
+                outboundAmount = totalOut.multiply(movingAvgUnitPrice != null ? movingAvgUnitPrice : avgPrice)
+                        .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
             }
         }
-
-        BigDecimal outboundAmount = amountKnown && (inboundAmount != null || openingAmount != null)
-                ? totalOut.multiply(movingAvgUnitPrice != null ? movingAvgUnitPrice : ZERO)
-                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP)
-                : null;
 
         return InventoryLedgerLineDTO.builder()
                 .materialTypeId(mt.getId())
@@ -794,7 +923,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     ? nvl(profitAmount).subtract(nvl(lossAmount))
                     : ZERO;
             // 移动均价估算 (同 buildLine 出库金额估算口径): (期初金额+入库金额) / (期初数量+入库数量)
-            BigDecimal avgPrice = (baseAmt.add(inAmt).compareTo(ZERO) > 0
+            BigDecimal avgPrice = (baseAmt.add(inAmt).compareTo(ZERO) >= 0
                     && nvl(baseQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
                     ? baseAmt.add(inAmt)
                     .divide(nvl(baseQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
@@ -825,7 +954,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private BigDecimal aggregateBatchQtyBefore(String factoryId, String materialTypeId, LocalDate before, String warehouseId) {
         List<Object> result = scopedQuery("""
                 SELECT COALESCE(SUM(b.receiptQuantity - b.usedQuantity + COALESCE((
-                    SELECT SUM(c.quantity) FROM MaterialConsumption c
+                    SELECT SUM(c.quantity - (%s)) FROM MaterialConsumption c
                     WHERE c.factoryId = b.factoryId AND c.batchId = b.id
                       AND ((c.sourceType = 'TRANSFER_OUT'
                             AND COALESCE(c.consumedAt, c.consumptionTime) >= :beforeTime)
@@ -833,13 +962,13 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                             AND %s >= :beforeTime))
                       AND c.deletedAt IS NULL
                 ), 0) + COALESCE((
-                    SELECT SUM(l.quantity) %s
+                    SELECT SUM(%s) %s
                       AND s.factoryId = b.factoryId AND l.materialBatchId = b.id
                       AND b.productTypeId IS NULL AND b.byproductSourceReportId IS NULL
                       AND s.settledAt >= :beforeTime
                 ), 0) + COALESCE((
                     SELECT SUM(
-                        CASE WHEN r.postedAt >= :beforeTime THEN r.postedQty ELSE 0 END
+                        CASE WHEN r.postedAt >= :beforeTime THEN r.netPostedQty ELSE 0 END
                         - CASE WHEN r.reversedAt >= :beforeTime THEN r.restoredQty ELSE 0 END)
                     FROM MaterialSettlementReversal r
                     WHERE r.factoryId = b.factoryId AND r.materialTypeId = b.materialTypeId AND r.batchId = b.id
@@ -869,7 +998,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 FROM MaterialBatch b
                 WHERE b.factoryId = :fid AND b.materialTypeId = :mid
                   AND b.receiptDate < :before AND b.deletedAt IS NULL
-                """.formatted(PRODUCTION_POSTING, POSTED_AT, FORMAL_SETTLEMENT_LINES), warehouseId,
+                """.formatted(COVERED_REPORT_QTY, PRODUCTION_POSTING, POSTED_AT, NET_FORMAL_QTY,
+                        FORMAL_SETTLEMENT_LINES), warehouseId,
                         "b.warehouseId = :warehouseId")
                 .setParameter("fid", factoryId)
                 .setParameter("mid", materialTypeId)
@@ -1033,7 +1163,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     """
                     SELECT COALESCE(SUM(c.quantity), 0) + COALESCE((
                         SELECT SUM(
-                            CASE WHEN r.postedAt >= :start AND r.postedAt < :end THEN r.postedQty ELSE 0 END
+                            CASE WHEN r.postedAt >= :start AND r.postedAt < :end
+                                 THEN r.netPostedQty ELSE 0 END
                             - CASE WHEN r.reversedAt >= :start AND r.reversedAt < :end THEN r.restoredQty ELSE 0 END)
                         FROM MaterialSettlementReversal r
                         WHERE r.factoryId = :fid AND r.materialTypeId = :mid
@@ -1041,14 +1172,14 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     """ + (warehouseId == null ? "" : """
                           AND EXISTS (SELECT rb.id FROM MaterialBatch rb
                             WHERE rb.id = r.batchId AND rb.factoryId = r.factoryId AND rb.warehouseId = :warehouseId)
-                    """) + "), 0) + COALESCE((SELECT SUM(l.quantity) " + FORMAL_SETTLEMENT_LINES + """
+                    """) + "), 0) + COALESCE((SELECT SUM(" + NET_FORMAL_QTY + ") " + FORMAL_SETTLEMENT_LINES + """
                           AND s.factoryId = :fid AND s.settledAt >= :start AND s.settledAt < :end
                           AND EXISTS (SELECT b.id FROM MaterialBatch b
                             WHERE b.id = l.materialBatchId AND b.factoryId = s.factoryId
                               AND b.materialTypeId = :mid AND b.productTypeId IS NULL
                               AND b.byproductSourceReportId IS NULL
                     """ + (warehouseId == null ? "" : " AND b.warehouseId = :warehouseId") + ")), 0) " +
-                    "FROM MaterialConsumption c " +
+                    "- COALESCE(SUM(" + COVERED_REPORT_QTY + "), 0) FROM MaterialConsumption c " +
                     "WHERE c.factoryId = :fid AND (c.materialTypeId = :mid OR (c.materialTypeId IS NULL AND EXISTS "
                     + "(SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId AND b.materialTypeId = :mid))) "
                     + " AND " + PRODUCTION_POSTING
