@@ -16,6 +16,7 @@ vi.mock('@/store/modules/permission', () => ({
 }));
 vi.mock('@/api/smartbi', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/smartbi')>(),
+  getUploadTableData: vi.fn(async () => ({ success: true, data: { data: [{ 数量: 2 }] } })),
   getUploadHistory: h.history, enrichSheetAnalysis: h.enrich, checkPythonHealth: h.health,
 }));
 vi.mock('@/api/smartbi/factoryGold', async importOriginal => ({
@@ -43,13 +44,40 @@ beforeEach(() => {
   h.enrich.mockReset().mockResolvedValue({ success: true });
   h.health.mockReset().mockResolvedValue({ success: true, data: { available: true } });
 });
-afterEach(() => { page?.unmount(); page = undefined; vi.restoreAllMocks(); });
+afterEach(() => { page?.unmount(); page = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function mountParent() {
   page = shallowMount(SmartBIAnalysis, { global: { plugins: [ElementPlus] } });
   await flushPromises();
   return page;
 }
+
+it('shows the completed result and opens a visible upload area from 上传新文件', async () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} });
+  h.route!.query = { tab: 'analysis' };
+  h.history.mockResolvedValue({ success: true, data: [
+    { id: 5274, fileName: '报表.xlsx', sheetName: '生产', rowCount: 2, createdAt: '2026-10-27T00:00:00Z', status: 'COMPLETED' },
+  ] });
+  h.enrich.mockResolvedValue({ success: true, aiAnalysis: '分析完成' });
+  page = shallowMount(SmartBIAnalysis, {
+    attachTo: document.body,
+    global: {
+      plugins: [ElementPlus],
+      stubs: { ElTabs: false, ElTabPane: false, ElCard: false, ElButton: false },
+    },
+  });
+  await flushPromises();
+  expect(h.enrich.mock.calls[0]?.[0]).toBe(5274);
+  expect(page.get('.result-section').isVisible()).toBe(true);
+  await page.findAll('button').find(button => button.text().includes('上传新文件'))!.trigger('click');
+  expect(page.get('.upload-section').isVisible()).toBe(true);
+  expect(page.find('.result-section').exists()).toBe(false);
+  page.getComponent({ name: 'UploadSwitcher' }).vm.$emit('change', 0);
+  await flushPromises();
+  expect(h.enrich).toHaveBeenCalledTimes(2);
+  expect(page.get('.result-section').isVisible()).toBe(true);
+  expect(page.find('.upload-section').exists()).toBe(false);
+});
 
 describe('factory question mode in the real SmartBIAnalysis parent', () => {
   it.each(['FACTORY', 'RESTAURANT'])('does not start hidden upload workspace for explicit question view in %s', async factoryType => {
