@@ -81,7 +81,10 @@ def finance_http(monkeypatch):
                 {'单据ID': 'ar1', '客户': 'QA', '未收金额': 48, '到期日': today, '截至日': today,
                  '核销状态': 'UNPAID', '币种': 'CNY', '原始应收金额': 48, '已核销金额': 0},
             ],
-            finance_sources.HISTORY_SQL: [],
+            'FROM inventory_ledger_snapshots': responses.get('history', []),
+            's.closing_qty AS "库存数量", s.closing_amount AS "期末库存金额"': [
+                {**row, '期末库存金额': 73591.25} for row in responses.get('history', [])
+            ],
         }, database_calls)
 
     monkeypatch.setenv('JAVA_API_BASE_URL', 'http://127.0.0.1:11010')
@@ -160,8 +163,8 @@ async def test_cashflow_source_requires_full_scope_and_every_net_amount(finance_
         cash = cards_for(result, 'cashflow')
         sql = [statement for method, statement, _ in database_calls if method == 'fetch']
         assert java_calls == ['Bearer owner']
-        assert finance_sources.HISTORY_SQL in sql
         full_scope = case in {'allowed', 'masked'} or case.startswith(('missing:', 'null:'))
+        assert (finance_sources.HISTORY_AMOUNT_SQL if full_scope else finance_sources.HISTORY_SQL) in sql
         assert (finance_sources.AR_SQL in sql) is full_scope
         assert bool(cards_for(result, 'receivables')) is full_scope
         if case == 'allowed':
@@ -259,6 +262,8 @@ async def test_ar_ap_factory_analysis_and_snapshot(monkeypatch, finance_http, ro
 
         if grant:
             data = await ask()
+            if role == 'viewer':
+                assert any(sql == finance_sources.HISTORY_SQL for _, sql, _ in calls)
             card = cards_for(data, 'receivables')[0]
             payload = {'context_id': card['detailContext']['id']}
             detail = await client.post('/factory-details', json=payload)
@@ -273,6 +278,33 @@ async def test_ar_ap_factory_analysis_and_snapshot(monkeypatch, finance_http, ro
         assert all(item['sourceKey'] != 'receivables' for item in hidden['catalog'])
         assert hidden['amountsHidden'] is True and hidden['receivableAmount'] is None
         assert hidden['arApAmountNotice'] == '没有查看往来金额的权限'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('role,restricted,visible', [
+    ('department_admin', False, True),
+    ('viewer', False, False),
+    ('department_admin', True, False),
+])
+async def test_inventory_amount_independent_of_ar_ap(finance_http, role, restricted, visible):
+    responses, _, calls = finance_http
+    responses['Bearer owner'] = 200, {**MASKED_CASH_FLOW_DTO, 'scopeApplied': restricted}, {}
+    responses['AR_AP'] = False
+    responses['history'] = [{'日期': date.today(), '原料': 'QA', '单位': 'kg', '库存数量': 12}]
+    async with caller(role=role) as client:
+        data = await recommendations(client)
+        assert data['amountsHidden'] is True and data['receivableAmount'] is None
+        assert not any(sql == finance_sources.AR_SQL for _, sql, _ in calls)
+        [history] = [sql for method, sql, _ in calls if method == 'fetch' and 'inventory_ledger_snapshots' in sql]
+        [card] = cards_for(data, 'historical-inventory')
+        detail = await client.post('/factory-details', json={'context_id': card['detailContext']['id']})
+        if visible:
+            assert detail.status_code == 200, detail.text
+            assert detail.json()['data']['rows'][0]['期末库存金额'] == 73591.25
+        else:
+            assert detail.status_code == 403 and 'data' not in detail.json()
+            assert '73591.25' not in json.dumps(data)
+        assert ('closing_amount' in history) is visible
 
 
 @pytest.mark.asyncio
