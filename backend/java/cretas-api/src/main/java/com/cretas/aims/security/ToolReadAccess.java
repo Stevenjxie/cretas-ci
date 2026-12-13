@@ -29,7 +29,7 @@ public record ToolReadAccess(String factoryId, AuthenticatedActor actor, ToolPri
                 Objects.toString(actor.factoryId(), ""), Objects.toString(actor.role(), ""));
         return List.of("tool-read-v3", Objects.toString(factoryId, ""), identity,
                 price == null ? List.of() : price.cacheFingerprint(),
-                ledger.scope().name(), ledger.owners().stream().distinct().sorted().toList());
+                ledger.scope().name(), ledger.owners().stream().distinct().sorted().toList(), ledger.reportAmountGrant());
     }
 
     public ArApAmountAccess.Binding bind() {

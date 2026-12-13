@@ -96,6 +96,7 @@ class PlatformFinanceDashboardAgingRealEntryContractTest {
         when(users.findByIdAndFactoryId(42L, FACTORY)).thenReturn(Optional.of(user));
         when(permissions.hasAnyPermission(eq(user), any(String[].class))).thenReturn(true);
         when(permissions.hasFreshFinanceRead(user)).thenReturn(true);
+        when(permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(true);
         var scopes = mock(DataScopeResolver.class);
         var scope = mock(DataScopeContext.class);
         when(scope.getScope()).thenReturn(DataScope.ALL);
@@ -236,8 +237,8 @@ class PlatformFinanceDashboardAgingRealEntryContractTest {
         // Same platform token, same access object, right after the dashboard call: reports stay masked.
         JsonNode report = data("reports/finance", platform);
         assertThat(report.path("reportMarker").asText()).isEqualTo("served");
-        assertThat(report.has("accountsReceivable")).isFalse();
-        assertThat(report.has("accountsPayable")).isFalse();
+        assertThat(report.path("accountsReceivable").isNull()).isTrue();
+        assertThat(report.path("accountsPayable").isNull()).isTrue();
         assertThat(report.toString()).doesNotContain(AMOUNT);
         assertThat(report.path(ArApReportProjection.NOTICE).asText()).isNotBlank();
         // Positive control for that exit: factory finance reads the amount through the same route.
