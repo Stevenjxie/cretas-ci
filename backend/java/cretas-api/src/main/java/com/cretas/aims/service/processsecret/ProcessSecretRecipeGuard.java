@@ -17,6 +17,7 @@ import java.util.Optional;
  * 取不到按无权处理 (受保护产品 fail-closed, 未受保护产品不受影响)。
  */
 @Component
+@lombok.extern.slf4j.Slf4j
 public class ProcessSecretRecipeGuard {
 
     private final BomRecipeRepository recipeRepository;
@@ -122,6 +123,20 @@ public class ProcessSecretRecipeGuard {
         boolean recorded = accessService.audit(factoryId, productTypeId, actor, action,
                 decision.permitted() ? "ALLOW" : "DENY", decision.reason(), resourceRef);
         return decision.permitted() && recorded;
+    }
+
+    /** A hidden optional field is ignored during an ordinary product edit. No disclosure is requested here. */
+    public boolean permitsNotesUpdate(String factoryId, String productTypeId) {
+        if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()) return false;
+        try {
+            AuthenticatedActor actor = currentActor();
+            if (actor == null || !accessService.decide(actor, factoryId, productTypeId,
+                    ProcessSecretAction.VIEW_FULL).permitted()) return false;
+            return permitsProduct(factoryId, productTypeId, ProcessSecretAction.EDIT, "product-type:notes");
+        } catch (RuntimeException unavailable) {
+            log.warn("Product notes unchanged: policy unavailable for factory={}, product={}", factoryId, productTypeId);
+            return false;
+        }
     }
 
     /**
