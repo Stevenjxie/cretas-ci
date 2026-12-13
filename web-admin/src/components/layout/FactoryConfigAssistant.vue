@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import request from '@/api/request';
+import { useT } from '@/i18n-pilot/useT';
 import { setFactoryLocale } from '@/i18n/preferences';
 
+const { t } = useT();
 const props = defineProps<{ factoryId: string }>();
 type Contract = 'shortage' | 'trade-calibers' | 'language';
 type Value = boolean | string;
@@ -48,7 +50,7 @@ async function run(action: () => Promise<void>): Promise<void> {
     await action();
   } catch (error) {
     if (!abort.signal.aborted) {
-      message.value = error instanceof Error ? error.message : '暂时无法核对操作结果，请稍后重试。';
+      message.value = error instanceof Error ? error.message : t('common.factoryConfigAssistant.unverified');
     }
   } finally {
     busy.value = false;
@@ -81,7 +83,7 @@ function confirm(): Promise<void> {
   return run(async () => {
     if (Date.parse(action.expiresAt) <= Date.now()) {
       card.value = undefined;
-      message.value = '预览已过期，请重新预览。';
+      message.value = t('common.factoryConfigAssistant.retryPreview');
       return;
     }
     const response = await request.post<Readback>(endpoint + '/' + target.configurationContract + '/confirm',
@@ -101,14 +103,14 @@ function cancel(): Promise<void> {
   return run(async () => {
     if (Date.parse(action.expiresAt) <= Date.now()) {
       card.value = undefined;
-      message.value = '预览已过期。';
+      message.value = t('common.factoryConfigAssistant.expired');
       return;
     }
     const response = await request.post<{ cancelled: boolean }>(endpoint + '/' + target.configurationContract + '/cancel',
       undefined, { headers: { 'X-Cretas-Confirmation-Token': action.confirmToken }, signal: abort.signal });
     if (!abort.signal.aborted) {
       card.value = undefined;
-      message.value = response.data.cancelled ? '预览已取消。' : '预览已经结束，请核对操作结果。';
+      message.value = response.data.cancelled ? t('common.factoryConfigAssistant.cancelled') : t('common.factoryConfigAssistant.ended');
     }
   });
 }
@@ -125,36 +127,36 @@ function undo(): Promise<void> {
 }
 
 function display(value: Value | undefined): string | undefined {
-  if (typeof value === 'boolean') return value ? '开启' : '关闭';
+  if (typeof value === 'boolean') return value ? t('common.factoryConfigAssistant.enabled') : t('common.factoryConfigAssistant.disabled');
   return value;
 }
 </script>
 
 <template>
   <template v-if="enabled">
-    <el-button class="config-assistant-launch" type="primary" @click="open = true">AI 配置助手</el-button>
-    <el-drawer v-model="open" title="AI 配置助手" size="min(420px, 100vw)" :close-on-click-modal="false">
+    <el-button class="config-assistant-launch" type="primary" @click="open = true">{{ t('common.factoryConfigAssistant.title') }}</el-button>
+    <el-drawer v-model="open" :title="t('common.factoryConfigAssistant.title')" size="min(420px, 100vw)" :close-on-click-modal="false">
       <form class="config-assistant-form" @submit.prevent="preview">
-        <label for="factory-config-utterance">要修改什么设置？</label>
+        <label for="factory-config-utterance">{{ t('common.factoryConfigAssistant.prompt') }}</label>
         <el-input id="factory-config-utterance" v-model="input" type="textarea" :maxlength="1000"
-          :disabled="busy" placeholder="缺料开工、交易口径或工厂默认语言" />
-        <el-button native-type="submit" :loading="busy" :disabled="!input.trim()">预览</el-button>
+          :disabled="busy" :placeholder="t('common.factoryConfigAssistant.examples')" />
+        <el-button native-type="submit" :loading="busy" :disabled="!input.trim()">{{ t('common.factoryConfigAssistant.preview') }}</el-button>
       </form>
       <p v-if="message" role="status">{{ message }}</p>
-      <section v-if="card?.confirmableAction" aria-label="配置变更预览">
+      <section v-if="card?.confirmableAction" :aria-label="t('common.factoryConfigAssistant.changePreview')">
         <dl>
           <template v-for="(value, label) in card.confirmableAction.newValues" :key="label">
             <dt>{{ label }}</dt>
-            <dd>当前 {{ display(card.confirmableAction.currentValues[label]) }}</dd>
-            <dd>确认后 {{ display(value) }}</dd>
+            <dd>{{ t('common.factoryConfigAssistant.current') }} {{ display(card.confirmableAction.currentValues[label]) }}</dd>
+            <dd>{{ t('common.factoryConfigAssistant.afterConfirmation') }} {{ display(value) }}</dd>
           </template>
         </dl>
-        <el-button type="primary" :loading="busy" @click="confirm">确认变更</el-button>
-        <el-button :disabled="busy" @click="cancel">取消</el-button>
+        <el-button type="primary" :loading="busy" @click="confirm">{{ t('common.factoryConfigAssistant.confirm') }}</el-button>
+        <el-button :disabled="busy" @click="cancel">{{ t('common.action.cancel') }}</el-button>
       </section>
-      <section v-else-if="receipt" aria-label="已读回的工厂设置">
+      <section v-else-if="receipt" :aria-label="t('common.factoryConfigAssistant.readback')">
         <p>{{ receipt.label }} · {{ display(receipt.current) }}</p>
-        <el-button v-if="!receipt.undoOf" :loading="busy" @click="undo">预览撤销</el-button>
+        <el-button v-if="!receipt.undoOf" :loading="busy" @click="undo">{{ t('common.factoryConfigAssistant.undoPreview') }}</el-button>
       </section>
     </el-drawer>
   </template>
