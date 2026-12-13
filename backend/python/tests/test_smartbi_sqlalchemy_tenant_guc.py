@@ -501,7 +501,7 @@ def migrated_rls():
                         # Verify the guards and idempotency using a missing optional table
                         # inside a transaction, then restore the full schema for runtime checks.
                         cur.execute("BEGIN; DROP TABLE gold_read_cache")
-                        cur.execute(next(MIGRATIONS.glob("V20261211_01__*.sql")).read_text(encoding="utf-8"))
+                        cur.execute(next(MIGRATIONS.glob("V20261213_03__*.sql")).read_text(encoding="utf-8"))
                         cur.execute("ROLLBACK")
                         # Historical migrations include data seeds. Use controlled
                         # rows for the visibility assertions in this scratch DB.
