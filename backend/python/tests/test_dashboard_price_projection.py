@@ -656,8 +656,11 @@ def presets(monkeypatch):
         async def execute(self, *_a):
             return None
 
-        async def fetch(self, *_a):
-            return [{"sp_key": "1", "salesperson_id": 1, "salesperson_name": "DEMO工厂", "order_count": 4,
+        async def fetch(self, sql, *_a):
+            if "product_type_id" in sql:
+                return [{"product_type_id": "p1", "product_name": "海盐 500g", "total_qty": 8,
+                         "unit": "袋", "order_count": 4, "total_amount": 98765, "tax_amount": 123}]
+            return [{"sp_key": "1", "salesperson_id": 1, "salesperson_name": "李明", "order_count": 4,
                      "customer_count": 2, "total_amount": 98765, "tax_amount": 0, "paid": 55555,
                      "order_date": date(2026, 11, 2), "customer_id": "c1", "address": "上海市浦东新区"}]
 
@@ -673,6 +676,25 @@ def presets(monkeypatch):
         return Reports()
 
     monkeypatch.setattr(sales_preset, "_get_pool", reports)
+
+
+@pytest.mark.parametrize("role,grant", [
+    ("finance_manager", True), ("viewer", False), ("viewer", None), ("viewer", "false"),
+    ("viewer", True),
+])
+async def test_product_rank_checks_configured_price(entry, presets, role, grant):
+    client, policy, _ = entry
+    policy.identity["role"] = role
+    policy.allowed = True
+    policy.generic_price = grant
+    route = ("GET", f"/api/smartbi/{FACTORY}/sales-preset/product-rank", {"limit": 20})
+    data = (await call(client, route, **headers(role=role))).json()["data"]
+    expected = {"revenue": 98765, "taxableAmount": 98765, "taxAmount": 123, "totalAmountWithTax": 98888}
+    assert data["rank"] == [{"rank": 1, "productTypeId": "p1", "productName": "海盐 500g",
+                             "totalQty": 8, "unit": "袋", "orderCount": 4,
+                             **(expected if grant is True else dict.fromkeys(expected))}]
+    assert data.get("amountsHidden", False) is (grant is not True)
+    assert policy.calls == policy.generic_calls == 1
 
 
 async def test_sales_report_keeps_order_count_only(entry, presets):
@@ -734,6 +756,9 @@ async def test_operating_report_source_is_complete_for_the_scheduler_and_cut_for
     ):
         hidden = await read(attempt)
         assert hidden.status_code == 200 and hidden.json()["data"]["amountsHidden"] is True, attempt
+        if name == "salesperson-performance":
+            row = hidden.json()["data"]["rank"][0]
+            assert row["salespersonName"] == "李明" and row["rank"] == 1 and row["share"] is None
         assert_clean(hidden.text)
     for attempt in ({}, {"X-Internal-Secret": "guess", "X-Factory-Id": FACTORY}, {"X-Internal-Secret": "", "X-User-Id": "42"},
                     {"X-Factory-Id": FACTORY, "X-User-Role": "finance_manager"}):
