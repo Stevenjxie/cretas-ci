@@ -951,16 +951,16 @@ public class SseStreamingService {
                         && Long.valueOf(1L).equals(matchResult.getTimingMs().get("purposeConfirmationOnly"))) {
                     // Only a grounded, cited KB answer may precede this model-requested
                     // clarification. No hit or any failure leaves the original choices intact.
-                    boolean[] kbCannotConfirm = {false};
+                    KbFallback[] fallback = {KbFallback.DISABLED};
                     if (!negationVetoWrite && !"off".equalsIgnoreCase(kbAbstain)
                             && Long.valueOf(1L).equals(matchResult.getTimingMs().get("kbClarificationNoneWinner"))
                             && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
                             && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
-                                    userInput, matchResult.getQuestionType(), startTime, new boolean[]{false}, false, true, kbCannotConfirm)) {
+                                    userInput, matchResult.getQuestionType(), startTime, new boolean[]{false}, false, true, fallback)) {
                         return;
                     }
                     streamClarification(emitter, matchResult, factoryId, userId, userRole, request.getMode(),
-                            userInput, trustedFactoryActor, kbCannotConfirm[0], startTime);
+                            userInput, trustedFactoryActor, fallback[0], startTime);
                 } else {
                     boolean[] kbAttempted = {false};
                     if (matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
@@ -994,16 +994,16 @@ public class SseStreamingService {
                         if (abstained && !"off".equalsIgnoreCase(kbAbstain) && kbAnswerPath != null && !kbAttempted[0]) {
                             String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
                             var mode = kbAnswerPath.mode(factoryId, entry);
-                            boolean[] kbCannotConfirm = {false};
+                            KbFallback[] fallback = {KbFallback.DISABLED};
                             if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.ON
                                     && strictKbAnswered(emitter, factoryId, userId, userRole, request.getSessionId(),
                                             userInput, matchResult.getQuestionType(), startTime, kbAttempted, true, true,
-                                            kbCannotConfirm)) return;
+                                            fallback)) return;
                             // The JSON client can otherwise send this unresolved turn to general analysis.
                             if (emitter instanceof StreamTurnCollector.CollectingEmitter
-                                    && kbClarificationNoticeEnabled && kbCannotConfirm[0]) {
+                                    && kbClarificationNoticeEnabled && fallback[0] == KbFallback.CANNOT_CONFIRM) {
                                 streamClarification(emitter, matchResult, factoryId, userId, userRole, request.getMode(),
-                                        userInput, trustedFactoryActor, true, startTime);
+                                        userInput, trustedFactoryActor, fallback[0], startTime);
                                 return;
                             }
                             if (mode == com.cretas.aims.ai.kbanswer.KbAnswerMode.SHADOW) {
@@ -2477,17 +2477,19 @@ public class SseStreamingService {
      * 流式生成对话回复
      */
     /** Strict ON check precedes all early GENERAL routing; false means explicit no-hit or disabled. */
+    private enum KbFallback { DISABLED, NO_HITS, CANNOT_CONFIRM, FAILED }
+
     private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
                                      String sessionId, String userInput, QuestionType questionType,
                                      long startTime, boolean[] kbAttempted, boolean forceOn, boolean abstained) throws IOException {
         return strictKbAnswered(emitter, factoryId, userId, userRole, sessionId, userInput, questionType,
-                startTime, kbAttempted, forceOn, abstained, new boolean[]{false});
+                startTime, kbAttempted, forceOn, abstained, new KbFallback[]{KbFallback.DISABLED});
     }
 
     private boolean strictKbAnswered(SseEmitter emitter, String factoryId, Long userId, String userRole,
                                      String sessionId, String userInput, QuestionType questionType,
                                      long startTime, boolean[] kbAttempted, boolean forceOn, boolean abstained,
-                                     boolean[] kbCannotConfirm) throws IOException {
+                                     KbFallback[] fallback) throws IOException {
         if ((!abstained && questionType != QuestionType.GENERAL_QUESTION) || kbAnswerPath == null) return false;
         String entry = StreamTurnCollector.standaloneTurnOnCurrentThread() ? "execute" : "stream";
         if (!forceOn && kbAnswerPath.mode(factoryId, entry) != com.cretas.aims.ai.kbanswer.KbAnswerMode.ON) return false;
@@ -2496,6 +2498,7 @@ public class SseStreamingService {
         var answer = redacted.refused() ? java.util.Optional.<com.cretas.aims.ai.kbanswer.KbAnswerClient.Result>empty()
                 : kbAnswerPath.ask(factoryId, userId, userRole, redacted.text(0));
         if (answer.isPresent() && !answer.get().hit() && "no_hits".equals(answer.get().reason())) {
+            fallback[0] = KbFallback.NO_HITS;
             if (abstained) log.info("intent_kb_on_abstain corr={} factory={} outcome=no_hits", org.slf4j.MDC.get("correlationId"), factoryId);
             return false;
         }
@@ -2506,7 +2509,7 @@ public class SseStreamingService {
                 org.slf4j.MDC.get("correlationId"), factoryId, supported ? "grounded"
                         : redacted.refused() ? "refused" : result == null ? "error" : "cannot_confirm");
         if (abstained && !supported) {
-            kbCannotConfirm[0] = result != null && !redacted.refused();
+            fallback[0] = result != null && !redacted.refused() ? KbFallback.CANNOT_CONFIRM : KbFallback.FAILED;
             return false;
         }
         String content = supported ? redacted.restore(result.answer())
@@ -3216,9 +3219,9 @@ public class SseStreamingService {
 
     private void streamClarification(
             SseEmitter emitter, IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
-            String mode, String userInput, boolean trustedFactoryActor, boolean kbCannotConfirm, long startTime)
+            String mode, String userInput, boolean trustedFactoryActor, KbFallback fallback, long startTime)
             throws IOException {
-        if (kbClarificationNoticeEnabled && kbCannotConfirm) {
+        if (kbClarificationNoticeEnabled && fallback == KbFallback.CANNOT_CONFIRM) {
             // B643: 走到这里的前提是决策模型自己判了「以上都不是」(NONE 居首) 且知识库检索到相关条目
             // 但给不出依据。排在 NONE 后面的业务候选按模型自己的结论就不是用户要的, 不再附上, 只说明
             // 没有依据。kbOutcome 是结构化终态, Web 据此不再续接上传分析。
@@ -3235,7 +3238,8 @@ public class SseStreamingService {
             return;
         }
         IntentExecuteResponse clarification = buildClarificationResponseForStream(
-                matchResult, factoryId, userId, userRole, mode);
+                matchResult, factoryId, userId, userRole, mode,
+                !"READ".equalsIgnoreCase(mode) || fallback == KbFallback.DISABLED || fallback == KbFallback.NO_HITS);
         if (trustedFactoryActor) {
             clarification = ClarificationCandidateService.attachChoiceSession(
                     conversationService, clarification, factoryId, userId, userInput);
@@ -3245,13 +3249,19 @@ public class SseStreamingService {
 
     private IntentExecuteResponse buildClarificationResponseForStream(
             IntentMatchResult matchResult, String factoryId, Long userId, String userRole, String mode) {
+        return buildClarificationResponseForStream(matchResult, factoryId, userId, userRole, mode, true);
+    }
+
+    private IntentExecuteResponse buildClarificationResponseForStream(
+            IntentMatchResult matchResult, String factoryId, Long userId, String userRole, String mode,
+            boolean reportPermissionDenial) {
         AIIntentConfig matchedIntent = matchResult.getBestMatch();
         // 与普通入口同一份: 全被权限滤掉 ⇒ PERMISSION_DENIED + 标准拒答; 确实没有 ⇒ 澄清 + 可问的示例
         ClarificationCandidateService.Clarification clarification =
                 clarificationCandidateService == null
                         ? ClarificationCandidateService.rephraseOnlyClarification()
                         : clarificationCandidateService.clarify(
-                                matchResult, factoryId, userId, userRole, mode);
+                                matchResult, factoryId, userId, userRole, mode, reportPermissionDenial);
         List<IntentExecuteResponse.SuggestedAction> candidateActions = clarification.actions();
         String clarificationMessage = clarification.message();
         return IntentExecuteResponse.builder()
