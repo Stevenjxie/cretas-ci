@@ -521,6 +521,11 @@ class JWTAuthMiddleware:
                     if enrolled:
                         scope.setdefault("state", {})["ai_verified_factory"] = factory_id
                     if (enrolled and route_template(scope) in ROUTES) or path.startswith("/api/insight/") or path in {
+                        "/api/excel/detect-regions",
+                        "/api/excel/detect-header",
+                        "/api/excel/preview",
+                        "/api/excel/auto-parse",
+                        "/api/excel/smart-parse",
                         "/api/excel/analyze-structure",
                         "/api/excel/smart-analyze",
                         "/api/excel/analyze-workbook",

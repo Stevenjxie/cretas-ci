@@ -36,6 +36,8 @@ from services.schema_cache import get_schema_cache
 from services.table_classifier import TableClassifier
 
 logger = logging.getLogger(__name__)
+from smartbi.api.excel_async import _masked_preview, _preview_amounts_visible
+
 router = APIRouter()
 
 MAX_UPLOAD_SIZE = 300 * 1024 * 1024  # 300MB
@@ -186,6 +188,7 @@ class MultiHeaderDetectionResponse(BaseModel):
     isMultiHeader: bool = False
     recommendedHeaderRows: int = 1
     previewRows: Optional[List[list]] = None
+    maskedColumns: List[str] = []
     error: Optional[str] = None
 
 
@@ -197,7 +200,8 @@ class TableRegionDTO(BaseModel):
     headerRow: int
     previewCols: List[str] = []
     sampleRows: int = 0
-    previewData: List[List[str]] = []
+    previewData: List[List[Optional[str]]] = []
+    maskedColumns: List[str] = []
 
 
 class DetectRegionsResponse(BaseModel):
@@ -335,8 +339,38 @@ async def get_sheet_names(file: UploadFile = File(...)):
         return SheetNamesResponse(success=False, error="Excel处理失败，请检查文件格式后重试")
 
 
+def _masked_matrix(headers, rows):
+    """Adapt positional cells without collapsing duplicate or missing headers."""
+    names = [str(name or "").strip() for name in headers]
+    names.extend([""] * (max(map(len, rows), default=0) - len(names)))
+    # One entry per physical column keeps both occurrences of a repeated name
+    # in the check. A rejected cell masks every occurrence across all rows.
+    cells = [{names[i]: value} for row in rows for i, value in enumerate(row)]
+    _, masked = _masked_preview(cells)
+    hidden = set(masked)
+    return [[None if names[i] in hidden else v for i, v in enumerate(row)] for row in rows], masked
+
+
+async def _project_export_preview(request, response):
+    if await _preview_amounts_visible(request):
+        return response
+    response.preview_rows, response.maskedColumns = _masked_preview(response.preview_rows or [])
+    # The exporter can infer period/title from an entire data row. Validation
+    # messages and fix logs may also quote cells, even at preview_rows_count=0.
+    structural = ("sheet", "header_rows", "data_start_row", "row_count", "column_count")
+    response.metadata = {k: v for k, v in (response.metadata or {}).items() if k in structural}
+    if isinstance(response, ExportWithValidationResponse):
+        response.fix_log = None
+        if response.validation:
+            response.validation.issues = []
+            response.validation.summary = {}
+            response.validation.llm_review = None
+    return response
+
+
 @router.post("/detect-header", response_model=MultiHeaderDetectionResponse)
 async def detect_multi_header(
+    request: Request,
     file: UploadFile = File(...),
     sheet_name: Optional[str] = Form(None),
     sheet_index: Optional[int] = Form(None),
@@ -363,6 +397,12 @@ async def detect_multi_header(
             sheet = 0
 
         result = excel_parser.detect_multi_header(content, sheet)
+        preview = result.get("previewRows")
+        if preview and not await _preview_amounts_visible(request):
+            # Only the first row is originalHeaders. A guessed second header
+            # can be a data row, so check it like every other sample.
+            rows, masked = _masked_matrix(preview[0], preview[1:])
+            result.update(previewRows=[preview[0], *rows], maskedColumns=masked)
 
         return MultiHeaderDetectionResponse(**result)
 
@@ -378,6 +418,7 @@ async def detect_table_regions(
     sheetIndex: Optional[int] = Form(None),
     sheet_name: Optional[str] = Form(None),
     min_blank_separator: int = Form(2),
+    request: Request = None,
 ):
     """
     Bug #25b (2026-04-18): Detect multiple independent table regions in one sheet.
@@ -430,18 +471,20 @@ async def detect_table_regions(
                 min_blank_separator=min_blank_separator,
             )
 
-        region_dtos = [
-            TableRegionDTO(
+        visible = request is not None and await _preview_amounts_visible(request)
+        region_dtos = []
+        for r in regions:
+            rows, masked = (r.preview_data, []) if visible else _masked_matrix(r.preview_cols, r.preview_data)
+            region_dtos.append(TableRegionDTO(
                 index=r.index,
                 startRow=r.start_row,
                 endRow=r.end_row,
                 headerRow=r.header_row,
                 previewCols=r.preview_cols,
                 sampleRows=r.sample_rows,
-                previewData=r.preview_data,
-            )
-            for r in regions
-        ]
+                previewData=rows,
+                maskedColumns=masked,
+            ))
 
         return DetectRegionsResponse(
             success=True,
@@ -462,6 +505,7 @@ async def detect_table_regions(
 
 @router.post("/preview")
 async def preview_excel(
+    request: Request,
     file: UploadFile = File(...),
     sheet_name: Optional[str] = Form(None),
     sheet_index: Optional[int] = Form(None),
@@ -493,7 +537,11 @@ async def preview_excel(
 
         if result.get("success"):
             preview_rows = result["rows"][:rows]
+            masked = []
+            if not await _preview_amounts_visible(request):
+                preview_rows, masked = _masked_matrix(result["headers"], preview_rows)
             return {
+                "maskedColumns": masked,
                 "success": True,
                 "headers": result["headers"],
                 "rows": preview_rows,
@@ -613,6 +661,7 @@ class AutoParseResponse(BaseModel):
     fieldMappings: Optional[List[Dict[str, Any]]] = None  # camelCase for Java
     dataFeatures: Optional[List[Dict[str, Any]]] = None  # Java expects this
     previewData: Optional[List[Dict[str, Any]]] = None  # camelCase for Java
+    maskedColumns: List[str] = []
     missingRequiredFields: Optional[List[str]] = None  # Java expects this
     status: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None  # ParseMetadata
@@ -669,6 +718,7 @@ async def auto_parse_excel(
     selected_region_end: Optional[int] = Form(None),
     selectedRegionStart: Optional[int] = Form(None),  # Java alias
     selectedRegionEnd: Optional[int] = Form(None),  # Java alias
+    request: Request = None,
 ):
     """
     Zero-Code Excel Auto-Parse
@@ -1653,8 +1703,14 @@ async def auto_parse_excel(
                 f"(总计/合计/注：/etc) of {before_n} preview rows"
             )
 
+        visible = request is not None and await _preview_amounts_visible(request)
+        masked = []
+        if not visible:
+            preview_data, masked = _masked_preview(preview_data)
+
         return AutoParseResponse(
             # Core Java-compatible fields
+            maskedColumns=masked,
             success=True,
             errorMessage=None,
             headers=extracted.headers,
@@ -1687,19 +1743,19 @@ async def auto_parse_excel(
             unmappedFields=mapping_result.unmapped_fields,
             originalHeaders=extracted.original_headers,
             dataTypes=extracted.data_types,
-            statistics=extracted.statistics if calculate_stats else None,
+            statistics=extracted.statistics if calculate_stats and visible else None,
             context=ContextResponse(
                 notes=extracted.context.notes if extracted.context else [],
                 explanations=extracted.context.explanations if extracted.context else [],
                 definitions=extracted.context.definitions if extracted.context else {},
                 source_rows=extracted.context.source_rows if extracted.context else [],
                 metadata=extracted.context.to_dict().get("metadata") if extracted.context else None
-            ) if extracted.context and extracted.context.has_content() else None,
+            ) if visible and extracted.context and extracted.context.has_content() else None,
             detectionMethod=structure_result.method,
             confidence=min(structure_result.confidence, mapping_result.confidence),
             cacheKey=cache_key,
             processingTimeMs=processing_time,
-            notes=notes,
+            notes=notes if visible else [],
             recommendedCharts=recommended_charts
         )
 
@@ -2445,6 +2501,7 @@ class SmartParseResponse(BaseModel):
     row_count: Optional[int] = None
     column_count: Optional[int] = None
     preview_rows: Optional[List[Dict[str, Any]]] = None
+    maskedColumns: List[str] = []
     error: Optional[str] = None
 
 
@@ -2531,6 +2588,7 @@ async def match_parse_rule(
 
 @router.post("/smart-parse", response_model=SmartParseResponse)
 async def smart_parse_excel(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(0),
     force_llm: bool = Form(False),
@@ -2586,8 +2644,7 @@ async def smart_parse_excel(
 
         # 3. 构建响应
         preview = data.rows[:preview_rows_count] if data.rows else []
-
-        return SmartParseResponse(
+        return await _project_export_preview(request, SmartParseResponse(
             success=True,
             rule_used=rule.name,
             rule_type="builtin" if rule.name in ["profit_statement", "sales_data", "generic_table"] else "custom",
@@ -2597,7 +2654,7 @@ async def smart_parse_excel(
             row_count=data.row_count,
             column_count=data.column_count,
             preview_rows=preview
-        )
+        ))
 
     except AliyunDisabledError:
         raise
@@ -2641,6 +2698,7 @@ class ExportWithValidationResponse(BaseModel):
     row_count: Optional[int] = None
     column_count: Optional[int] = None
     preview_rows: Optional[List[Dict[str, Any]]] = None
+    maskedColumns: List[str] = []
     # 验证结果
     validation: Optional[ValidationResultModel] = None
     # 修复记录（如果启用）
@@ -2755,8 +2813,7 @@ async def export_with_validation(
         )
 
         preview = data.rows[:preview_rows_count] if data.rows else []
-
-        return ExportWithValidationResponse(
+        return await _project_export_preview(request, ExportWithValidationResponse(
             success=True,
             metadata=data.metadata,
             columns=[c.to_dict() for c in data.columns],
@@ -2766,7 +2823,7 @@ async def export_with_validation(
             validation=validation_model,
             processing_time_ms=processing_time,
             **(llm_client.cache_fields if llm_client else {}),
-        )
+        ))
 
     except AliyunDisabledError:
         raise
@@ -2907,8 +2964,7 @@ async def export_with_validation_and_fix(
         # 获取预览行
         rows = exported.get("rows", [])
         preview = rows[:preview_rows_count] if rows else []
-
-        return ExportWithValidationResponse(
+        return await _project_export_preview(request, ExportWithValidationResponse(
             success=True,
             metadata=exported.get("metadata"),
             columns=exported.get("columns"),
@@ -2919,7 +2975,7 @@ async def export_with_validation_and_fix(
             fix_log=fix_log if fix_log else None,
             processing_time_ms=processing_time,
             **(llm_client.cache_fields if llm_client else {}),
-        )
+        ))
 
     except AliyunDisabledError:
         raise
