@@ -193,8 +193,14 @@ public class ReportTrendsTool extends AbstractBusinessTool {
         for (String key : List.of("productionTrend", "qualityTrend", "materialTrend", "equipmentTrend", "orderTrend", "trendData")) {
             if ("trendData".equals(key) && !"PRODUCTION".equalsIgnoreCase(metric)) continue;
             if (source.get(key) instanceof List<?> rows) {
+                boolean keepValue = "productionTrend".equals(key) || "qualityTrend".equals(key)
+                        || "trendData".equals(key); // Only PRODUCTION reaches here for trendData.
                 result.put(key, rows.stream().filter(Map.class::isInstance)
-                        .map(row -> select(row, "date", "value", "output", "passRate", "yieldRate", "orderCount", "quantity"))
+                        .map(row -> {
+                            var point = select(row, "date", "value", "output", "passRate", "yieldRate", "orderCount", "quantity");
+                            if (!keepValue) point.remove("value");
+                            return point;
+                        })
                         .toList());
             }
         }

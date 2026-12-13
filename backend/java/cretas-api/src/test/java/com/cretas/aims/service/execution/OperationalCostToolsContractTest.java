@@ -1,5 +1,9 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.tool.impl.report.ReportProductionTool;
+import com.cretas.aims.ai.tool.impl.report.ReportProductionWeeklyComparisonTool;
+import com.cretas.aims.ai.tool.impl.report.ReportFinanceTool;
+import com.cretas.aims.ai.tool.impl.sales.PaymentStatusTool;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
@@ -103,6 +107,8 @@ class OperationalCostToolsContractTest {
     private final ToolCallRedundancyService redundancy = mock(ToolCallRedundancyService.class);
     private final PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
     private ToolDispatchService dispatch;
+    private final ToolRegistry registry = mock(ToolRegistry.class);
+    private PriceMaskResolver resolver;
     private final MobileService mobile = mock(MobileService.class);
 
     @BeforeEach
@@ -144,11 +150,14 @@ class OperationalCostToolsContractTest {
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
         ReflectionTestUtils.setField(advice, "objectMapper", mapper);
-        PriceMaskResolver resolver = new PriceMaskResolver(mobile, users, permissions);
+        resolver = new PriceMaskResolver(mobile, users, permissions);
         ReflectionTestUtils.setField(trends, "reportService", reports);
         when(reports.getTrendsDashboard(eq(F), anyString(), anyString(), anyInt())).thenReturn(Map.of(
-                "productionTrend", List.of(Map.of("output", 82, "unitCost", 31.41)),
-                "qualityTrend", List.of(Map.of("passRate", 93)),
+                "productionTrend", List.of(Map.of("output", 82, "value", 82, "unitCost", 31.41)),
+                "qualityTrend", List.of(Map.of("passRate", 93, "value", 93)),
+                "materialTrend", List.of(Map.of("quantity", 4, "value", 861.21)),
+                "equipmentTrend", List.of(Map.of("date", "2026-02-01", "value", 862.21)),
+                "orderTrend", List.of(Map.of("orderCount", 3, "value", 863.21)),
                 "costTrend", List.of(Map.of("value", 83.17, "totalCost", 83.17))));
         when(reports.getPeriodComparisonReport(eq(F), any(), any(), any(), any())).thenAnswer(inv ->
                 new HashMap<>(Map.of("period1", new HashMap<>(Map.of("output", 80, "orderCount", 7, "cost", 100)),
@@ -177,7 +186,7 @@ class OperationalCostToolsContractTest {
         ReflectionTestUtils.setField(bom, "aiContextService", contexts);
         ReflectionTestUtils.setField(bom, "llmCostScope", scope);
 
-        ToolRegistry registry = mock(ToolRegistry.class);
+
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
         dispatch = new ToolDispatchService(registry, mapper, mock(DashScopeClient.class),
                 redundancy, mock(SelfCorrectionService.class),
@@ -203,6 +212,7 @@ class OperationalCostToolsContractTest {
         var visible = call(trends, "finance_manager", Map.of());
         assertThat(visible.getStatus()).isEqualTo("SUCCESS");
         assertThat(mapper.writeValueAsString(visible.getResultData())).contains("100", "147.81", "47.81", "83.17");
+        assertThat(mapper.writeValueAsString(visible.getResultData())).contains("861.21", "862.21", "863.21");
         assertThat(new ResultFormatterServiceImpl().format(visible)).contains("100", "147.81", "47.81%");
         bind("viewer");
         hiddenTrends("viewer");
@@ -234,6 +244,11 @@ class OperationalCostToolsContractTest {
         assertThat(data.at("/comparison/period2/cost").isMissingNode()).isTrue();
         assertThat(data.at("/comparison/period1/orderCount").asInt()).isEqualTo(7);
         assertThat(data.at("/data/qualityTrend/0/passRate").asInt()).isEqualTo(93);
+        assertThat(data.at("/data/productionTrend/0/value").asInt()).isEqualTo(82);
+        assertThat(data.at("/data/qualityTrend/0/value").asInt()).isEqualTo(93);
+        assertThat(data.at("/data/materialTrend/0/quantity").asInt()).isEqualTo(4);
+        assertThat(data.at("/data/orderTrend/0/orderCount").asInt()).isEqualTo(3);
+        assertThat(payload + display).doesNotContain("861.21", "862.21", "863.21");
         assertThat(data.at("/data/productionTrend/0/output").asInt()).isEqualTo(82);
     }
 
@@ -371,5 +386,103 @@ class OperationalCostToolsContractTest {
             case "product" -> "Widget";
             default -> "excludedProtectedProductCount";
         });
+    }
+
+    @Test
+    void trendsDeclareCost() {
+        assertThat(com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionRegistry.resolve(trends)
+                .orElseThrow().fields()).extracting(Enum::name).contains("COST");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"production", "weekly", "finance", "payment", "reportPayment"})
+    void reportVisibility(String key) throws Exception {
+        levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
+        when(reports.getProductionReport(eq(F), any(), any())).thenReturn(Map.of("totalOutput", 82, "totalCost", 771.21));
+        when(reports.getTrendAnalysisReport(eq(F), eq("cost"), anyInt())).thenReturn(Map.of("type", "cost",
+                "trendData", List.of(Map.of("date", "2026-01-01", "value", 771.21))));
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(Map.of(
+                "planCount", 8, "totalCost", 771.21, "materialCost", 772.21, "laborCost", 773.21,
+                "equipmentCost", 774.21, "otherCost", 775.21, "avgCostPerPlan", 776.21,
+                "totalProfit", 777.21, "profitMargin", 78.21));
+        ToolExecutor tool = switch (key) {
+            case "production" -> new ReportProductionTool();
+            case "weekly" -> new ReportProductionWeeklyComparisonTool();
+            case "finance" -> new ReportFinanceTool();
+            case "reportPayment" -> new com.cretas.aims.ai.tool.impl.report.ReportPaymentStatusTool();
+            default -> new PaymentStatusTool();
+        };
+        Map<String, Object> params = key.equals("weekly") ? Map.of("type", "cost") : Map.of();
+        if (key.equals("production")) ReflectionTestUtils.setField(tool, "clock", java.time.Clock.systemUTC());
+        ReflectionTestUtils.setField(tool, "reportService", reports);
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
+        for (String role : ROLES) {
+            bind(role);
+            var response = call(tool, role, params);
+            String tree = mapper.writeValueAsString(response.getResultData());
+            String display = new ResultFormatterServiceImpl().format(response);
+            assertThat(tree).as(key).contains(switch (key) {
+                case "production" -> "totalOutput";
+                case "weekly" -> "production_weekly_comparison";
+                default -> "planCount";
+            });
+            assertThat(response.getStatus()).isEqualTo("SUCCESS");
+            if (role.equals("finance_manager")) {
+                assertThat(tree).contains("771.21");
+                if (key.equals("finance")) assertThat(display).contains("777.21", "78.21%", "772.21");
+            } else {
+                assertThat(tree + display).doesNotContain("771.21", "772.21", "773.21", "774.21",
+                        "775.21", "776.21", "777.21", "78.21", "totalCost", "totalProfit", "profitMargin");
+            }
+        }
+        verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"finance_manager", "viewer", "anonymous"})
+    void streamedCost(String scenario) throws Exception {
+        String role = scenario.equals("anonymous") ? "finance_manager" : scenario;
+        levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
+        if (!scenario.equals("anonymous")) bind(role, false);
+        var intents = mock(com.cretas.aims.service.AIIntentService.class);
+        var intent = AIIntentConfig.builder().intentCode("REPORT_TRENDS").intentName("趋势")
+                .toolName("report_trends").intentCategory("REPORT").isActive(true).build();
+        when(intents.getIntentByCode(F, "REPORT_TRENDS")).thenReturn(Optional.of(intent));
+        when(intents.hasPermission("REPORT_TRENDS", role)).thenReturn(true);
+        when(registry.getExecutor("report_trends")).thenReturn(Optional.of(trends));
+        ReflectionTestUtils.setField(trends, "priceView", advice);
+        ReflectionTestUtils.setField(trends, "objectMapper", mapper);
+        var sse = spy(new SseStreamingService(intents, null, new com.cretas.aims.config.IntentKnowledgeBase(),
+                null, mapper, registry, dispatch, null, mock(DashScopeClient.class), new com.cretas.aims.config.DashScopeConfig()));
+        ReflectionTestUtils.setField(sse, "writeConversationAdmission", mock(WriteConversationAdmission.class));
+        var factories = mock(com.cretas.aims.repository.FactoryRepository.class);
+        var factoryRow = new com.cretas.aims.entity.Factory();
+        factoryRow.setId(F);
+        factoryRow.setType(com.cretas.aims.entity.enums.FactoryType.FACTORY);
+        when(factories.findById(F)).thenReturn(Optional.of(factoryRow));
+        ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy",
+                new com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy(factories,
+                        new com.cretas.aims.ai.capability.FactoryCapabilityPackSelector(
+                                new com.cretas.aims.ai.capability.FactoryCapabilityPackRegistry()), false));
+        var domain = mock(BusinessTypeGate.class);
+        when(domain.resolveDomain(F)).thenReturn("FACTORY");
+        ReflectionTestUtils.setField(sse, "businessTypeGate", domain);
+        ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());
+        var result = new java.util.concurrent.CompletableFuture<String>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            String event = inv.getArgument(1);
+            if ("result".equals(event) || "error".equals(event)) result.complete(mapper.writeValueAsString(inv.getArgument(2)));
+            return null;
+        }).when(sse).sendSseEvent(any(), anyString(), any());
+        try {
+            sse.executeStream(F, IntentExecuteRequest.builder().intentCode("REPORT_TRENDS").userInput("趋势")
+                    .context(new HashMap<>()).build(), idOf.get(role), role);
+            String json = result.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(json).contains("SUCCESS", "productionTrend");
+            if (scenario.equals("finance_manager")) assertThat(json).contains("83.17");
+            else assertThat(json).doesNotContain("83.17", "costTrend");
+        } finally {
+            sse.destroy();
+        }
     }
 }

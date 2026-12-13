@@ -1,5 +1,7 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +26,9 @@ public class ReportProductionWeeklyComparisonTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Override
     public String getToolName() {
@@ -72,6 +77,11 @@ public class ReportProductionWeeklyComparisonTool extends AbstractBusinessTool {
 
         String type = getString(params, "type", "production");
         Integer period = getInteger(params, "period", 30);
+
+        if ("cost".equalsIgnoreCase(type) && OperationalCostVisibility.masked(priceMaskResolver)) {
+            return Map.of("reportType", "production_weekly_comparison", "type", type, "period", period,
+                    "data", Map.of(), "message", OperationalCostVisibility.notice());
+        }
 
         Map<String, Object> trends = reportService.getTrendAnalysisReport(factoryId, type, period);
 
