@@ -135,6 +135,17 @@ public class DecisionTypeMetadataRegistry {
                 .build());
 
         // ============================================
+        // 缺料直接执行一次决定，以原有动作台账留痕。
+        register(DecisionTypeMetadata.builder()
+                .decisionType(DecisionType.SHORTAGE_DECISION)
+                .chineseName("缺料决定")
+                .description("由本厂一名指定人员单签，执行取消、转人工或关闭")
+                .category(Category.PRODUCTION)
+                .defaultApproverRoles(List.of())
+                .moduleCode("SHORTAGE_DECISION")
+                .wired(true)
+                .build());
+
         // 质检 / 物料 类 (5)
         // ============================================
         register(DecisionTypeMetadata.builder()
