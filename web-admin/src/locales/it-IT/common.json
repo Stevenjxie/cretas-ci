@@ -1,5 +1,5 @@
 {
-  "common.factoryConfigAssistant.title": "Assistente IA per la configurazione",
+  "common.factoryConfigAssistant.title": "Assistente AI per la configurazione",
   "common.factoryConfigAssistant.prompt": "Quale impostazione vuoi modificare?",
   "common.factoryConfigAssistant.examples": "Avvio della produzione con materiali insufficienti, regole per le transazioni o lingua predefinita dello stabilimento",
   "common.factoryConfigAssistant.preview": "Anteprima",
