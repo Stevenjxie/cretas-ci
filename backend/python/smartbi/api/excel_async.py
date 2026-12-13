@@ -140,13 +140,21 @@ async def auto_parse_async(
     """
     # Authenticate before file validation, filesystem access, or DB checks.
     authenticated_factory_id = getattr(request.state, "factory_id", None)
-    if not authenticated_factory_id:
+    if not authenticated_factory_id or not authenticated_factory_id.strip():
         raise HTTPException(status_code=401, detail="Authenticated tenant identity required")
+    if authenticated_factory_id.strip().upper() == "PLATFORM":
+        raise HTTPException(status_code=403, detail="Factory identity required for upload")
 
-    supplied_factory_ids = [value for value in (factory_id, factoryId) if value]
-    if not supplied_factory_ids:
-        raise HTTPException(status_code=400, detail="factory_id is required")
-    if any(value != authenticated_factory_id for value in supplied_factory_ids):
+    # The web uploader may send an empty field. Nonempty IDs are assertions
+    # only. FastAPI binds the last scalar, so check repeats in its cached form.
+    form = await request.form()
+    supplied_factory_ids = [
+        *(form.getlist("factory_id") or [factory_id]),
+        *(form.getlist("factoryId") or [factoryId]),
+        *request.query_params.getlist("factory_id"),
+        *request.query_params.getlist("factoryId"),
+    ]
+    if any(value and value != authenticated_factory_id for value in supplied_factory_ids):
         raise HTTPException(status_code=403, detail="Authenticated tenant does not match request tenant")
 
     # Normalize aliases only after checking both against trusted middleware state.
