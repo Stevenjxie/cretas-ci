@@ -31,13 +31,46 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from smartbi.api._revenue_report_helpers import _enforce_factory_match
+from smartbi.api.factory_overview import _sales_amounts_visible
 from smartbi.services.dashboard_price_projection import price_projected_route
 
 logger = logging.getLogger(__name__)
 
+
+async def _visible(request: Request) -> bool:
+    # Every handler has already matched this tenant to the authenticated factory.
+    return await _sales_amounts_visible(request, request.path_params["factory_id"])
+
+
+# Ranked rows remain useful without amounts. New measures (including derived rates) default to null.
+_OPERATING_FIELDS = {
+    "date", "yearMonth", "year", "month", "startDate", "endDate", "endMonth", "isPartial",
+    "lastYearStartDate", "lastYearEndDate", "level", "order", "rank", "region", "label",
+    "customerId", "customerName", "productTypeId", "productName", "salespersonId", "salespersonName",
+    "totalQty", "unit", "orderCount", "customerCount", "assignedOrderCount", "productCount",
+    "costedProductCount", "lineCount", "costedLineCount", "zeroCostLineCount", "missingPriceLineCount",
+}
+
+
+def _restricted_sales(data):
+    def mask(value, key=""):
+        if key in {"processSecret", "costScope"}:
+            return value  # Preserve the existing cost authorization notices.
+        if isinstance(value, dict):
+            return {name: mask(item, name) for name, item in value.items()}
+        if isinstance(value, list):
+            return [mask(item) for item in value]
+        return value if key in _OPERATING_FIELDS else None
+
+    if not isinstance(data, dict):
+        return None
+    return {**mask(data), "amountsHidden": True}
+
+
 # The operating report is built for the whole factory by a service call and cut per reader in Java
 # (OperatingReportProjection), so its two sources are read in full there. No other preset has such a reader.
 router = APIRouter(prefix="/api/smartbi/{factory_id}/sales-preset", route_class=price_projected_route(
+    visibility=_visible, restricted_data=_restricted_sales,
     service_reads=("/salesperson-performance", "/regional-comparison")))
 
 

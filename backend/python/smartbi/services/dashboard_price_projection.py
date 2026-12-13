@@ -14,7 +14,7 @@ import json
 import logging
 import re
 import unicodedata
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Awaitable, Callable, Optional, Sequence
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
@@ -429,11 +429,14 @@ def service_principal(request: Request) -> bool:
 
 def price_projected_route(
     mode: str = "dashboard", *, service_reads: Sequence[str] = (), skip: Sequence[str] = (),
+    visibility: Optional[Callable[[Request], Awaitable[bool]]] = None,
+    restricted_data: Optional[Callable[[Any], Any]] = None,
 ) -> type[APIRoute]:
     """Route class whose successful JSON responses lose amounts for callers without price access.
 
     ``service_reads`` lists the path suffixes a ``service_principal`` reads in full, because the Java reader cuts
     what it shows per reader; ``skip`` lists path suffixes that carry their own projection.
+    A router may supply its own reader check and projection for a fixed data schema.
     """
 
     class PriceProjectedRoute(APIRoute):
@@ -449,9 +452,13 @@ def price_projected_route(
                 trusted = service_readable and service_principal(request)
                 if trusted or response.status_code >= 300 or not isinstance(response, JSONResponse):
                     return response
-                if platform_reader(request) or await amounts_visible(request):
+                if platform_reader(request) or await (visibility or amounts_visible)(request):
                     return response
-                body = _project_body(json.loads(response.body), mode)
+                body = json.loads(response.body)
+                if restricted_data and isinstance(body, dict) and "success" in body and "data" in body:
+                    body["data"] = restricted_data(body["data"])
+                else:
+                    body = _project_body(body, mode)
                 headers = {k: v for k, v in response.headers.items()
                            if k.lower() not in {"content-length", "content-type", "etag"}}
                 return JSONResponse(body, status_code=response.status_code, headers=headers,
