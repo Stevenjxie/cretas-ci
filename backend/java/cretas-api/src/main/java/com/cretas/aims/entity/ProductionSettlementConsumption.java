@@ -65,13 +65,13 @@ public class ProductionSettlementConsumption extends BaseEntity {
     @Column(name = "batch_number", length = 100)
     private String batchNumber;
 
-    @Column(name = "quantity", nullable = false, precision = 12, scale = 2)
+    @Column(name = "quantity", nullable = false, precision = 18, scale = 6)
     private BigDecimal quantity;
 
     @Column(name = "unit", length = 20)
     private String unit;
 
-    @Column(name = "available_before", precision = 12, scale = 2)
+    @Column(name = "available_before", precision = 18, scale = 6)
     private BigDecimal availableBefore;
 
     @Column(name = "warehouse_id", length = 64)

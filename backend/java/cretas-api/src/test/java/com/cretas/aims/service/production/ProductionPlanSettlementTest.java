@@ -987,9 +987,12 @@ class ProductionPlanSettlementTest {
                 "raw-node-FG-A", "wrong-port"));
     }
 
-    @Test
-    @DisplayName("工艺单原料被本计划整批预留时, 结单预填仍保留该行")
-    void getSettlementPrefill_processSheetIncludesOwnReservation() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "5,kg,5", "1234.5678,g,1.234568", "1234.5645,g,1.234565", "0.0004,g,0"
+    })
+    @DisplayName("工艺单原料整批预留仍保留该行，换算到库存单位后按六位四舍五入")
+    void getSettlementPrefill_processSheetIncludesOwnReservation(String quantity, String unit, String expected) {
         ProductionPlan plan = workflowPlanWithTwoOutputs();
         stubWorkflowPinnedBom("bom-a", "FG-A", "terminal-a", "RM-1");
         stubWorkflowPinnedBom("bom-b", "FG-B", "terminal-b", "RM-B");
@@ -999,8 +1002,10 @@ class ProductionPlanSettlementTest {
         batch.setReservedQuantity(new BigDecimal("5"));
         when(materialBatchRepository.findByIdAndFactoryId("MB-1", FACTORY_ID))
                 .thenReturn(Optional.of(batch));
-        when(workshopReservationService.reservedByPlanOnBatch(FACTORY_ID, PLAN_ID, "MB-1"))
-                .thenReturn(new BigDecimal("5"));
+        if (!"0".equals(expected)) {
+            when(workshopReservationService.reservedByPlanOnBatch(FACTORY_ID, PLAN_ID, "MB-1"))
+                    .thenReturn(new BigDecimal("5"));
+        }
 
         ProcessSheetRow row = feedRow("FG-A-001", "1", false, false);
         row.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
@@ -1008,9 +1013,9 @@ class ProductionPlanSettlementTest {
                 {"clientRowId":"own-reservation","processCode":"pack-a","processOrder":2,
                  "productTypeId":"FG-A","batchNumber":"FG-A-001","outputQuantity":1,
                  "outputUnit":"box","unit":"box","materialNodeId":"terminal-a","workflowPortId":"terminal-port-a",
-                 "rawMaterialInputs":[{"materialBatchId":"MB-1","quantity":5,"unit":"kg",
+                 "rawMaterialInputs":[{"materialBatchId":"MB-1","quantity":%s,"unit":"%s",
                    "materialNodeId":"raw-node-FG-A","workflowPortId":"raw-port-FG-A"}]}
-                """);
+                """.formatted(quantity, unit));
         when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID))
                 .thenReturn(Optional.of(plan));
         when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID))
@@ -1020,8 +1025,14 @@ class ProductionPlanSettlementTest {
 
         ProductionSettlementPrefillResponse response = service.getSettlementPrefill(FACTORY_ID, PLAN_ID);
 
+        if ("0".equals(expected)) {
+            assertTrue(response.getPrefill().getRawMaterialConsumptions().isEmpty());
+            assertTrue(response.getAudit().getIssues().stream()
+                    .anyMatch(issue -> "RAW_BATCH_QUANTITY_TOO_SMALL".equals(issue.getCode())));
+            return;
+        }
         assertEquals(1, response.getPrefill().getRawMaterialConsumptions().size());
-        assertEquals(new BigDecimal("5"),
+        assertEquals(new BigDecimal(expected),
                 response.getPrefill().getRawMaterialConsumptions().get(0).getQuantity());
         assertTrue(response.getAudit().getIssues().stream()
                 .noneMatch(issue -> "RAW_BATCH_INSUFFICIENT".equals(issue.getCode())));
