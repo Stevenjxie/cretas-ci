@@ -107,9 +107,13 @@ public class ProductionSummaryService {
                     .distinct().limit(2).count() > 1;
             if (multipleSkus) {
                 // Shared input edges belong to the plan cost pool, not each output batch.
-                var breakdown = orderCostBreakdownService.computeByPlan(factoryId, planId, false);
+                var read = OrderCostSummaryService.CostRead.forSummary(
+                        () -> orderCostBreakdownService.computeByPlan(factoryId, planId, false));
+                var breakdown = read.breakdown();
                 totalCost = breakdown == null ? null : breakdown.getTotalCost();
-                costNote = totalCost == null ? "计划成本尚未完整归集，请在成本明细中核对缺项" : null;
+                if (totalCost == null) {
+                    costNote = read.reason() != null ? read.reason() : "计划成本尚未完整归集，请在成本明细中核对缺项";
+                }
             } else {
             // 🔴 2026-09-02: 原来 nz(cb.getTotalCost()) 把「成本未知」折成 0 相加, 小吃吧线屏幕上
             //    写着「总成本 ¥0」而 cost-breakdown 明明说 costComplete=false。改为任一批次未知 ⇒ 总成本 null + 说明。

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.indicator.strategy.impl;
 
+import com.cretas.aims.service.wip.SemiFeedSnapshots;
 import com.cretas.aims.dto.yield.BatchYieldDTO;
 import com.cretas.aims.dto.yield.OrderCostBreakdownDTO;
 import com.cretas.aims.service.unit.*;
@@ -266,6 +267,36 @@ class FactoryActualProductionMetricsContractTest {
                 new MultiOutputActualMetricsService(), process);
         ReflectionTestUtils.setField(joint, "entityManager", em);
         return new JointFixture(joint, completed, lines, process, cost, List.of(a,b), outputLines);
+    }
+
+    @Test void missingJointCostKeepsYieldAndLaterProductsButInvalidatesFactoryCost() {
+        var f = jointFixture();
+        var conflict = SemiFeedSnapshots.missingCostBatch("SFI-1");
+        when(costing.computeByPlan("FA", "P", false)).thenThrow(conflict);
+        Object[] good = java.util.Arrays.copyOf(row(3L, "C", "9", "8", "kg", "1"), 15);
+        good[12] = "sku-c";
+        good[14] = "P2";
+        when(reporting.getYield("FA", 3L)).thenReturn(a);
+        when(costing.computeByBatch("FA", "C", false)).thenReturn(ca);
+        when(f.completed.getResultList()).thenReturn(List.of(f.batches.getFirst(), f.batches.getLast(), good));
+        LocalDate day = LocalDate.now();
+        var result = f.metrics.byProduct("FA", day, day, false);
+        assertThat(result.isCostComplete()).isFalse();
+        assertThat(result.getProducts()).hasSize(3);
+        for (var bad : result.getProducts().subList(0, 2)) {
+            assertThat(bad.isCostComplete()).isFalse();
+            assertThat(bad.getTotalCost()).isNull();
+            assertThat(bad.getUnitCost()).isNull();
+            assertThat(bad.getYieldRate()).isPositive();
+            assertThat(bad.getMissingCostItems()).singleElement().asString()
+                    .contains("SFI-1", conflict.getActionHint());
+        }
+        var last = result.getProducts().getLast();
+        assertThat(last.isCostComplete()).isTrue();
+        assertThat(last.getTotalCost()).isEqualByComparingTo("100");
+        assertThat(last.getUnitCost()).isEqualByComparingTo("12.5");
+        assertThat(f.metrics.compute("FA", day, day, TOTAL_COST)).isNull();
+        assertThat(f.metrics.compute("FA", day, day, UNIT_COST)).isNull();
     }
 
     @Test void jointAdapterReadsPersistedProductWeightsAndAllocatedCostPerOutput() {

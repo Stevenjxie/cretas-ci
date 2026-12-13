@@ -38,12 +38,15 @@ public final class ProductUnitCostAggregator {
 
     public record OrderLine(String orderId, String orderNumber, BigDecimal materialCost, BigDecimal laborCost,
                             BigDecimal outputQuantity, BigDecimal unitCost, String ineligibleReason) {
+        public boolean isCostComplete() { return unitCost != null && ineligibleReason == null; }
     }
 
     public record Group(String productTypeId, String productName, String unit, String basis, String basisLabel,
                         BigDecimal sumMaterialCost, BigDecimal sumLaborCost, BigDecimal sumOutputQuantity,
                         BigDecimal weightedUnitCost, int eligibleCount, boolean priceMasked, boolean secretMasked,
                         List<OrderLine> orders, List<CostSignalEvaluator.Signal> signals) {
+
+        public boolean isCostComplete() { return weightedUnitCost != null && eligibleCount == orders.size(); }
 
         /** 工艺保密: 无权者看不到该产品的任何金额, 只留单号和「已保密」标记。 */
         public Group maskedForSecret() {
