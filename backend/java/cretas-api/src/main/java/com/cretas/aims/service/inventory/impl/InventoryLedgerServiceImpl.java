@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.persistence.EntityManager;
+import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Query;
 import java.io.OutputStream;
@@ -112,9 +113,9 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             """;
     // 已撤回周期的报工不能再次抵扣重结。清戳后重新盖戳的同一行属于新周期。
     private static final String CURRENT_REPORT = """
-            NOT EXISTS (SELECT old.id FROM MaterialSettlementReversal old JOIN old.coverage archived
+            NOT EXISTS (SELECT old.id FROM MaterialSettlementReversal old
                 WHERE old.factoryId = %1$s.factoryId AND old.batchId = %1$s.batchId
-                  AND KEY(archived) = %1$s.id AND %1$s.interimSettledAt < old.reversedAt)
+                  AND old.consumptionId = %1$s.id AND %1$s.interimSettledAt = old.postedAt)
             """;
     // 同厂、同计划、同原料批的正式明细按报工戳和 ID 顺序抵扣一次。
     // 盖戳可能跨月，覆盖量不能按查询窗口重置。期初反推和当期出库共用此表达式。
@@ -143,9 +144,9 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     // 撤回可能同时删除工序行。按原报工 ID 取当时实际覆盖量，重结后的新戳不使用旧覆盖。
     private static final String COVERED_REPORT_QTY = """
-            COALESCE((SELECT MAX(VALUE(cv)) FROM MaterialSettlementReversal ar JOIN ar.coverage cv
+            COALESCE((SELECT ar.coveredQty FROM MaterialSettlementReversal ar
                 WHERE ar.factoryId = c.factoryId AND ar.materialTypeId = :mid AND ar.batchId = c.batchId
-                  AND KEY(cv) = c.id AND c.interimSettledAt < ar.reversedAt),
+                  AND ar.consumptionId = c.id AND c.interimSettledAt = ar.postedAt),
                 %s)
             """.formatted(LIVE_COVERED_REPORT_QTY);
 
@@ -171,12 +172,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             ), 0BD)))
             """.formatted(REPORT_SOURCES, REPORT_PLAN.formatted("mc"), CURRENT_REPORT.formatted("mc"));
 
-    public record Posting(BigDecimal net, Map<Integer, BigDecimal> coverage) {}
+    public record Postings(Map<Long, BigDecimal> details, Map<Integer, MaterialSettlementReversal> reports) {}
 
     /** Read while the settlement and process rows are still live. Each report is archived once per batch. */
-    public static Map<Long, Posting> capturePostings(EntityManager em, String factoryId, String settlementId) {
-        var postings = new HashMap<Long, Posting>();
-        var firstByBatch = new HashMap<String, Long>();
+    public static Postings capturePostings(EntityManager em, String factoryId, String settlementId,
+                                           Long batchId, LocalDateTime reversedAt) {
+        var postings = new Postings(new HashMap<>(), new HashMap<>());
         var details = em.createQuery("""
                 SELECT l.id, l.materialBatchId, %s
                 FROM ProductionSettlementConsumption l, ProductionSettlement s, MaterialBatch raw
@@ -189,24 +190,27 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 """.formatted(NET_FORMAL_QTY.replace(":mid", "raw.materialTypeId")), Object[].class)
                 .setParameter("fid", factoryId).setParameter("sid", settlementId).getResultList();
         for (Object[] row : details) {
-            postings.put((Long) row[0], new Posting((BigDecimal) row[2], new HashMap<>()));
-            firstByBatch.putIfAbsent((String) row[1], (Long) row[0]);
+            postings.details().put((Long) row[0], (BigDecimal) row[2]);
         }
-        if (postings.isEmpty()) return postings;
         var reports = em.createQuery("""
-                SELECT c.id, c.batchId, %s
+                SELECT c.id, c.batchId, %s, raw.materialTypeId, c.interimSettledAt, c.quantity, origin.productionPlanId
                 FROM MaterialConsumption c, MaterialBatch raw, ProductionSettlement origin
                 WHERE origin.factoryId = :fid AND origin.id = :sid AND c.factoryId = origin.factoryId
-                  AND raw.factoryId = c.factoryId AND raw.id = c.batchId AND c.batchId IN :batches
+                  AND raw.factoryId = c.factoryId AND raw.id = c.batchId
                   AND (c.materialTypeId IS NULL OR c.materialTypeId = raw.materialTypeId)
                   AND c.sourceType IN %s AND c.quantity > 0 AND c.interimSettledAt IS NOT NULL
-                  AND %s = origin.productionPlanId AND %s
+                  AND (%s = origin.productionPlanId OR
+                      (c.productionBatchId = :batch AND c.productionPlanId IS NULL AND %s IS NULL))
+                  AND %s
                 """.formatted(LIVE_COVERED_REPORT_QTY.replace(":mid", "raw.materialTypeId"),
-                        REPORT_SOURCES, REPORT_PLAN.formatted("c"), CURRENT_REPORT.formatted("c")), Object[].class)
+                        REPORT_SOURCES, REPORT_PLAN.formatted("c"), REPORT_PLAN.formatted("c"),
+                        CURRENT_REPORT.formatted("c")), Object[].class)
                 .setParameter("fid", factoryId).setParameter("sid", settlementId)
-                .setParameter("batches", firstByBatch.keySet()).getResultList();
+                .setParameter("batch", batchId).getResultList();
         for (Object[] row : reports) {
-            postings.get(firstByBatch.get(row[1])).coverage().put((Integer) row[0], (BigDecimal) row[2]);
+            postings.reports().put((Integer) row[0], MaterialSettlementReversal.report(factoryId, (String) row[3],
+                    (String) row[1], (LocalDateTime) row[4], reversedAt, (BigDecimal) row[5], (String) row[6],
+                    settlementId, (Integer) row[0], (BigDecimal) row[2]));
         }
         return postings;
     }
@@ -643,13 +647,19 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         var query = em.createNativeQuery("""
                 SELECT r.id FROM material_settlement_reversals r
                 WHERE r.factory_id = :fid AND r.material_type_id = :mid
-                  AND (r.interim IS NULL OR r.net_posted_qty IS NULL OR r.unstamped_report_qty IS NULL
+                  AND (r.interim IS NULL OR r.net_posted_qty IS NULL
                     OR (r.interim = false AND NOT EXISTS (
-                      SELECT 1 FROM production_settlement_consumptions d
-                      JOIN production_settlements s ON s.id = d.settlement_id AND s.factory_id = d.factory_id
-                      WHERE d.id = r.detail_id AND s.id = r.settlement_id AND s.factory_id = r.factory_id
-                        AND d.production_plan_id = r.production_plan_id AND s.production_plan_id = r.production_plan_id
-                        AND d.material_batch_id = r.batch_id AND d.deleted_at IS NOT NULL AND s.deleted_at IS NOT NULL
+                      SELECT 1 FROM production_settlements s
+                      WHERE s.id = r.settlement_id AND s.factory_id = r.factory_id
+                        AND s.production_plan_id = r.production_plan_id AND s.deleted_at IS NOT NULL
+                        AND ((r.consumption_id IS NULL AND EXISTS (
+                            SELECT 1 FROM production_settlement_consumptions d
+                            WHERE d.id = r.detail_id AND d.settlement_id = s.id AND d.factory_id = s.factory_id
+                              AND d.production_plan_id = r.production_plan_id AND d.material_batch_id = r.batch_id
+                              AND d.deleted_at IS NOT NULL))
+                          OR (r.detail_id IS NULL AND r.covered_qty IS NOT NULL AND EXISTS (
+                            SELECT 1 FROM material_consumptions c WHERE c.id = r.consumption_id
+                              AND c.factory_id = r.factory_id AND c.batch_id = r.batch_id)))
                   )))
                 """ + (warehouseId == null ? "" : """
                   AND EXISTS (SELECT 1 FROM material_batches b WHERE b.factory_id = r.factory_id
@@ -958,7 +968,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                       AND s.settledAt >= :beforeTime
                 ), 0) + COALESCE((
                     SELECT SUM(
-                        CASE WHEN r.postedAt >= :beforeTime THEN r.netPostedQty + r.unstampedReportQty ELSE 0 END
+                        CASE WHEN r.postedAt >= :beforeTime THEN r.netPostedQty ELSE 0 END
                         - CASE WHEN r.reversedAt >= :beforeTime THEN r.restoredQty ELSE 0 END)
                     FROM MaterialSettlementReversal r
                     WHERE r.factoryId = b.factoryId AND r.materialTypeId = b.materialTypeId AND r.batchId = b.id
@@ -1154,7 +1164,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     SELECT COALESCE(SUM(c.quantity), 0) + COALESCE((
                         SELECT SUM(
                             CASE WHEN r.postedAt >= :start AND r.postedAt < :end
-                                 THEN r.netPostedQty + r.unstampedReportQty ELSE 0 END
+                                 THEN r.netPostedQty ELSE 0 END
                             - CASE WHEN r.reversedAt >= :start AND r.reversedAt < :end THEN r.restoredQty ELSE 0 END)
                         FROM MaterialSettlementReversal r
                         WHERE r.factoryId = :fid AND r.materialTypeId = :mid

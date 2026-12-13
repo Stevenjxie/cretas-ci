@@ -45,7 +45,7 @@ import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
 import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl;
-import com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl.Posting;
+import com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl.Postings;
 import com.cretas.aims.service.processentry.ProcessSheetOutputGroup;
 import com.cretas.aims.service.reversal.ReportReversalService;
 import com.cretas.aims.service.reversal.ReversalConsumptionCleanupService;
@@ -757,9 +757,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
 
         // ①.1 软删除逐道录入物化行。取消计划的兜底门禁会读取这些行，必须与 YIELD 报工同进退。
         // Capture before removal of the only process row that may identify a stamped report's plan.
-        Map<Long, Posting> postings = settlementScope == null || settlementScope.settlement().getSettledAt() == null
-                ? Map.of() : InventoryLedgerServiceImpl.capturePostings(entityManager, factoryId,
-                        settlementScope.settlement().getId());
+        Postings postings = settlementScope == null || settlementScope.settlement().getSettledAt() == null
+                ? new Postings(Map.of(), Map.of()) : InventoryLedgerServiceImpl.capturePostings(entityManager,
+                        factoryId, settlementScope.settlement().getId(), batchId, now);
         List<ProcessSheetRow> reversedRows = softDeleteProcessSheetRows(factoryId, batchId, log_.getPlanId(), now);
 
         // ①.2 作废这一批物化出来的在制物料批 (WIP-CLK-*): 行和报工都没了, 它们留着就是一批
@@ -2553,7 +2553,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                                                  boolean settlementOwnsPlanFeeds,
                                                  ReportReversalLog reversalLog,
                                                  Map<String, BigDecimal> givenBackByMaterialBatch,
-                                                 Map<Long, Posting> postings) {
+                                                 Postings postings) {
         if (materialBatchRepository == null
                 || productionSettlementRepository == null
                 || productionSettlementConsumptionRepository == null) {
@@ -2589,7 +2589,6 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             materialBatchRepository.findByIdAndFactoryIdForUpdate(lockId, factoryId);
         }
         int restoredMaterial = 0;
-        Map<Integer, MaterialSettlementReversal> reportArchives = new HashMap<>();
         int restoredSemi = 0;
         // fail-closed (修2): repo 已注入 (走到这里说明顶部未注入跳过分支没触发) → 每一笔应恢复的消耗
         //   都必须成功, 任一返回 false (批次缺失 / 工厂不匹配 / 数量异常) → 抛 BusinessException 整体回滚,
@@ -2611,8 +2610,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 }
             } else {
                 if (restoreMaterialBatchConsumption(factoryId, line.getMaterialBatchId(), qty,
-                        givenBackByMaterialBatch, settlement.getSettledAt(), now, line, postings.get(line.getId()),
-                        reportArchives)) {
+                        givenBackByMaterialBatch, settlement.getSettledAt(), now, line, postings.details().get(line.getId()))) {
                     restoredMaterial++;
                 } else {
                     throw new BusinessException(409, ErrorMessages.text("reportReversal.restoreRawConsumptionFailed",
@@ -2628,8 +2626,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         //     下一次小结会把这些投料再扣一次。小结的戳只归撤销小结清。
         int restoredFeeds = restoreSettlementStockFeeds(factoryId, stockFeeds, reversalLogId, operatorId, reversalLog);
         int unstamped = settlementOwnsPlanFeeds
-                ? unstampSettledFacts(factoryId, planId, reversedBatchId, settlement.getSettledAt(), now, reportArchives)
+                ? unstampSettledFacts(factoryId, planId, reversedBatchId, settlement.getSettledAt(), now, postings.reports())
                 : 0;
+        for (var report : postings.reports().values()) {
+            entityManager.persist(report);
+        }
 
         // 全部恢复成功后才软删消耗行 (防重新结单时重复回扣 / 重复统计)
         for (ProductionSettlementConsumption line : lines) {
@@ -2862,9 +2863,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     .findByFactoryIdAndProductionBatchIdInAndInterimSettledAt(
                             factoryId, new ArrayList<>(planBatchIds), settledAt)).orElse(List.of());
             for (com.cretas.aims.entity.MaterialConsumption consumption : stamped) {
-                var archive = reportArchives.get(consumption.getId());
+                var archive = reportArchives.isEmpty() ? null : reportArchives.get(consumption.getId());
                 if (archive != null) {
-                    archive.preserveUnstampedReport(consumption.getId(), consumption.getQuantity());
+                    archive.preserveUnstampedReport();
                 }
                 consumption.setInterimSettledAt(null);
             }
@@ -2906,7 +2907,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 continue;
             }
             if (!restoreMaterialBatchConsumption(factoryId, slice.materialBatchId(), slice.storageQuantity(),
-                    givenBackByMaterialBatch, null, null, null, null, Map.of())) {
+                    givenBackByMaterialBatch, null, null, null, null)) {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementWipRestoreFailed",
                         "stock", String.valueOf(slice.materialBatchId()),
                         "quantity", String.valueOf(slice.storageQuantity())))
@@ -3324,8 +3325,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     private boolean restoreMaterialBatchConsumption(String factoryId, String materialBatchId, BigDecimal qty,
                                                     Map<String, BigDecimal> givenBackByMaterialBatch,
                                                     LocalDateTime postedAt, LocalDateTime reversedAt,
-                                                    ProductionSettlementConsumption line, Posting posting,
-                                                    Map<Integer, MaterialSettlementReversal> reportArchives) {
+                                                    ProductionSettlementConsumption line, BigDecimal netPostedQty) {
         if (materialBatchId == null) {
             log.warn("[SP2] restoreMaterialBatchConsumption: 消耗行缺 materialBatchId, 跳过 (qty={})", qty);
             return false;
@@ -3350,14 +3350,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         BigDecimal restored = used.subtract(newUsed);
         if (postedAt != null && batch.getMaterialTypeId() != null && batch.getProductTypeId() == null
                 && batch.getByproductSourceReportId() == null) {
-            if (posting == null || posting.net() == null) {
+            if (netPostedQty == null) {
                 throw new IllegalStateException("结算撤回缺少明细净入账量 " + line.getId());
             }
             var archive = new MaterialSettlementReversal(factoryId, batch.getMaterialTypeId(), materialBatchId,
                     postedAt, reversedAt, qty, restored, line.getProductionPlanId(), line.getSettlementId(),
-                    line.getId(), posting.net(), posting.coverage());
+                    line.getId(), netPostedQty);
             entityManager.persist(archive);
-            posting.coverage().keySet().forEach(id -> reportArchives.put(id, archive));
         }
         if (givenBackByMaterialBatch != null && restored.signum() > 0) {
             givenBackByMaterialBatch.merge(materialBatchId, restored, BigDecimal::add);

@@ -878,14 +878,17 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"REPORT,5,1", "FORMAL,6,0", "TIE,0,8"})
+    @CsvSource({"REPORT,5,1", "FORMAL,6,0", "TIE,0,8", "SWAP,0,11", "AMBIGUOUS,6,5"})
     void reversalPreservesBothPostingPeriodsAndRestoresOnlyInThird(String order, String firstQty, String secondQty) {
         boolean reportFirst = order.equals("REPORT");
-        boolean tie = order.equals("TIE");
+        boolean swap = order.equals("SWAP");
+        boolean tie = order.equals("TIE") || swap;
         var third = today.withDayOfMonth(1);
         var first = third.minusMonths(2);
         var second = third.minusMonths(1);
-        var stock = batch("REV-RAW", SOURCE, first.minusDays(1), "20", tie ? "8" : "6", material.getCreatedBy());
+        var stock = batch("REV-RAW", SOURCE, first.minusDays(1), "20",
+                order.equals("TIE") ? "8" : order.equals("AMBIGUOUS") ? "11" : "6", material.getCreatedBy());
+        var reported = swap ? batch("ORIGINAL", SOURCE, first.minusDays(1), "10", "5", material.getCreatedBy()) : stock;
         var settlement = formalSettlement((reportFirst || tie ? second : first).atTime(10, 0));
         formalLine(settlement, stock, "2");
         formalLine(settlement, stock, "4");
@@ -895,8 +898,9 @@ class WarehouseInventoryLedgerPostgresContractTest {
                 .unit("kg").status(ProductionBatchStatus.IN_PROGRESS).build();
         em.persist(production);
         processRow(production.getId(), settlement.getProductionPlanId());
-        for (String qty : List.of("2", tie ? "6" : "3")) {
-            var report = consumption(stock, qty, "PACKAGING", stamp, stamp, material.getCreatedBy());
+        if (order.equals("AMBIGUOUS")) processRow(production.getId(), "OTHER-PLAN");
+        for (String qty : List.of("2", order.equals("TIE") ? "6" : "3")) {
+            var report = consumption(reported, qty, "PACKAGING", stamp, stamp, material.getCreatedBy());
             report.setProductionBatchId(production.getId());
             if (reportFirst) report.setProductionPlanId(settlement.getProductionPlanId());
         }
@@ -917,7 +921,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
         em.clear();
         assertThat(jdbc.queryForList("""
                 SELECT net_posted_qty FROM material_settlement_reversals
-                WHERE factory_id = ? AND production_plan_id = ? AND settlement_id = ? ORDER BY detail_id
+                WHERE factory_id = ? AND production_plan_id = ? AND settlement_id = ? AND detail_id IS NOT NULL ORDER BY detail_id
                 """, BigDecimal.class, FACTORY, settlement.getProductionPlanId(), settlement.getId()))
                 .usingElementComparator(BigDecimal::compareTo)
                 .containsExactly(new BigDecimal(reportFirst ? "0" : "2"), new BigDecimal(reportFirst ? "1" : "4"));
@@ -958,9 +962,8 @@ class WarehouseInventoryLedgerPostgresContractTest {
     @Test
     void migrationLeavesLegacyRowsUnlinkedAndLedgerRefusesThem() {
         em.flush();
-        jdbc.execute("DROP TABLE settlement_reversal_report_coverage");
         jdbc.execute("ALTER TABLE material_settlement_reversals DROP COLUMN production_plan_id, DROP COLUMN settlement_id,"
-                + " DROP COLUMN detail_id, DROP COLUMN net_posted_qty, DROP COLUMN unstamped_report_qty, DROP COLUMN interim");
+                + " DROP COLUMN detail_id, DROP COLUMN net_posted_qty, DROP COLUMN consumption_id, DROP COLUMN covered_qty, DROP COLUMN interim");
         jdbc.update("""
                 INSERT INTO material_settlement_reversals
                     (id,factory_id,material_type_id,batch_id,posted_at,reversed_at,posted_qty,restored_qty)
@@ -997,11 +1000,11 @@ class WarehouseInventoryLedgerPostgresContractTest {
             ids.add(report.getId());
         }
         em.flush();
-        var coverage = InventoryLedgerServiceImpl.capturePostings(em, FACTORY, settlement.getId())
-                .values().iterator().next().coverage();
-        assertThat(coverage).containsOnlyKeys(ids);
-        assertThat(coverage.get(ids.get(0))).isEqualByComparingTo("2");
-        assertThat(coverage.get(ids.get(1))).isEqualByComparingTo("1");
+        var coverage = InventoryLedgerServiceImpl.capturePostings(em, FACTORY, settlement.getId(),
+                production.getId(), LocalDateTime.now()).reports();
+        assertThat(coverage).hasSize(3);
+        assertThat(coverage.get(ids.get(0)).getCoveredQty()).isEqualByComparingTo("2");
+        assertThat(coverage.get(ids.get(1)).getCoveredQty()).isEqualByComparingTo("1");
         var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
         assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("7");
         assertThat(line.getClosingQty()).isEqualByComparingTo(physicalBalance(null));

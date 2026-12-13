@@ -6,12 +6,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import lombok.AccessLevel;
-import jakarta.persistence.CollectionTable;
-import jakarta.persistence.ElementCollection;
-import jakarta.persistence.JoinColumn;
-import jakarta.persistence.MapKeyColumn;
-import java.util.HashMap;
-import java.util.Map;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
@@ -50,19 +44,13 @@ public class MaterialSettlementReversal {
     private Long detailId;
     @Column(name = "net_posted_qty", precision = 18, scale = 6)
     private BigDecimal netPostedQty;
-    @Column(name = "unstamped_report_qty", precision = 18, scale = 6)
-    private BigDecimal unstampedReportQty = BigDecimal.ZERO;
-
-    public void preserveUnstampedReport(Integer reportId, BigDecimal quantity) {
-        unstampedReportQty = unstampedReportQty.add(quantity.subtract(coverage.get(reportId)));
-    }
+    @Column(name = "consumption_id")
+    private Integer consumptionId;
+    @lombok.Getter
+    @Column(name = "covered_qty", precision = 18, scale = 6)
+    private BigDecimal coveredQty;
     @Column(name = "interim")
     private Boolean interim;
-    @ElementCollection
-    @CollectionTable(name = "settlement_reversal_report_coverage", joinColumns = @JoinColumn(name = "reversal_id"))
-    @MapKeyColumn(name = "consumption_id")
-    @Column(name = "covered_qty", nullable = false, precision = 18, scale = 6)
-    private Map<Integer, BigDecimal> coverage = new HashMap<>();
 
     /** Interim settlement undo has no formal detail. Existing database rows retain a null discriminator. */
     public MaterialSettlementReversal(String factoryId, String materialTypeId, String batchId,
@@ -83,14 +71,27 @@ public class MaterialSettlementReversal {
     public MaterialSettlementReversal(String factoryId, String materialTypeId, String batchId,
                                       LocalDateTime postedAt, LocalDateTime reversedAt,
                                       BigDecimal postedQty, BigDecimal restoredQty, String planId,
-                                      String settlementId, Long detailId, BigDecimal netPostedQty,
-                                      Map<Integer, BigDecimal> coverage) {
+                                      String settlementId, Long detailId, BigDecimal netPostedQty) {
         this(factoryId, materialTypeId, batchId, postedAt, reversedAt, postedQty, restoredQty);
         this.interim = false;
         this.productionPlanId = planId;
         this.settlementId = settlementId;
         this.detailId = detailId;
         this.netPostedQty = netPostedQty;
-        this.coverage.putAll(coverage);
+    }
+
+    /** A surviving stamp still posts on the report itself. Only replay its net when the stamp is cleared. */
+    public static MaterialSettlementReversal report(String factoryId, String materialId, String batchId,
+            LocalDateTime stamp, LocalDateTime reversedAt, BigDecimal quantity, String planId,
+            String settlementId, Integer consumptionId, BigDecimal coveredQty) {
+        var row = new MaterialSettlementReversal(factoryId, materialId, batchId, stamp, reversedAt,
+                quantity, BigDecimal.ZERO, planId, settlementId, null, BigDecimal.ZERO);
+        row.consumptionId = consumptionId;
+        row.coveredQty = coveredQty;
+        return row;
+    }
+
+    public void preserveUnstampedReport() {
+        netPostedQty = postedQty.subtract(coveredQty);
     }
 }
