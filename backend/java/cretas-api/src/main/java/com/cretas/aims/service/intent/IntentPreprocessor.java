@@ -72,6 +72,10 @@ public class IntentPreprocessor {
             "看", "看看", "查", "查看", "查一下", "一下"
     );
 
+    public static boolean isStopWord(String word) {
+        return STOP_WORDS.contains(word);
+    }
+
     /**
      * 需要保留的时间词
      */
@@ -270,7 +274,7 @@ public class IntentPreprocessor {
         }
 
         // 检查是否为停用词
-        if (STOP_WORDS.contains(cleaned)) {
+        if (isStopWord(cleaned)) {
             return;
         }
 

@@ -1,6 +1,7 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.service.entity.FactoryEntityResolver;
+import com.cretas.aims.service.intent.IntentPreprocessor;
 
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -3019,7 +3020,10 @@ public class ToolDispatchService {
     private static boolean customerKeywordGrounded(String keyword, String userInput) {
         if (userInput == null) return false;
         String key = FactoryEntityResolver.fullKey(keyword);
-        return key != null && key.codePointCount(0, key.length()) >= 2 && FactoryEntityResolver.fullKey(userInput).contains(key);
+        if (key.isEmpty() || !FactoryEntityResolver.fullKey(userInput).contains(key)) return false;
+        // 单字姓名也可检索，但不能把原话中的助词或通配符当作客户名。
+        return key.codePointCount(0, key.length()) > 1
+                || (Character.isLetter(key.codePointAt(0)) && !IntentPreprocessor.isStopWord(key));
     }
 
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
@@ -3182,7 +3186,7 @@ public class ToolDispatchService {
                                 throw new CustomerParameterExtractionException();
                             }
                             if (strictCustomer && Boolean.TRUE.equals(raw.get("listAll"))
-                                    && !java.util.Objects.equals(redacted.text(1), userInput)) {
+                                    && !redacted.unchangedExceptPhones(1, userInput)) {
                                 throw new CustomerParameterExtractionException();
                             }
                             if (strictCustomer && (!(raw.get("keyword") instanceof String kw) || kw.isBlank())
