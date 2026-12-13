@@ -15,6 +15,10 @@ public class ProductProductionMetricsResponse {
     private String sourceVersion;
     private List<ProductResult> products;
 
+    public boolean isCostComplete() {
+        return products != null && !products.isEmpty() && products.stream().allMatch(ProductResult::isCostComplete);
+    }
+
     @Data
     @Builder
     public static class ProductResult {
@@ -26,6 +30,8 @@ public class ProductProductionMetricsResponse {
         private BigDecimal goodOutputRate;
         private BigDecimal totalCost;
         private BigDecimal unitCost;
+        private List<String> missingCostItems;
+        public boolean isCostComplete() { return totalCost != null && unitCost != null; }
         private boolean costMasked;
     }
 }

@@ -55,6 +55,7 @@ public class OrderCostSummaryRowDTO {
     private BigDecimal knownPerBoxCost;
     /** COMPLETE = 成本已采集齐; PARTIAL = 尚缺 {@link #missingCostItems} 列出的项。 */
     private String calculationStatus;
+    private boolean costComplete;
     /**
      * 尚缺的成本项 (如 EQUIPMENT_COST / OTHER_COST / LABOR_RATE_OR_TIME:process-2)。
      * 页面据此告诉客户"差什么"—— 在此之前客户只看到一个"—", 无从判断是自己少录了还是系统坏了。

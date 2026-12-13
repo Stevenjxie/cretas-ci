@@ -10,6 +10,7 @@ import com.cretas.aims.service.unit.UnitConversionResult;
 import com.cretas.aims.service.unit.UnitUsageScene;
 import com.cretas.aims.service.unit.UnitDimension;
 import com.cretas.aims.service.yield.OrderCostBreakdownService;
+import com.cretas.aims.service.yield.OrderCostSummaryService.CostRead;
 import com.cretas.aims.service.yield.YieldReportService;
 import com.cretas.aims.service.yield.ProductionSummaryService;
 import com.cretas.aims.service.indicator.MultiOutputActualMetricsService;
@@ -101,13 +102,15 @@ public class FactoryActualProductionMetrics {
         for (Map.Entry<String, List<Object[]>> group : groups.entrySet()) {
             List<Object[]> batches = group.getValue();
             String name = (String) batches.getFirst()[13];
+            List<String> missing = new ArrayList<>();
+            BigDecimal total = maskCost ? null : aggregate(factoryId, batches, Metric.TOTAL_COST, rows, missing);
+            BigDecimal unit = total == null ? null : aggregate(factoryId, batches, Metric.UNIT_COST, rows, missing);
             products.add(ProductResult.builder().productTypeId(group.getKey())
                     .productName(name == null || name.isBlank() ? "成品资料待补全" : name)
                     .batchCount(batches.size()).batchNumbers(batches.stream().map(r -> (String) r[1]).toList())
-                    .yieldRate(aggregate(factoryId, batches, Metric.YIELD_RATE, rows))
-                    .goodOutputRate(aggregate(factoryId, batches, Metric.GOOD_OUTPUT_RATE, rows))
-                    .totalCost(maskCost ? null : aggregate(factoryId, batches, Metric.TOTAL_COST, rows))
-                    .unitCost(maskCost ? null : aggregate(factoryId, batches, Metric.UNIT_COST, rows))
+                    .yieldRate(aggregate(factoryId, batches, Metric.YIELD_RATE, rows, missing))
+                    .goodOutputRate(aggregate(factoryId, batches, Metric.GOOD_OUTPUT_RATE, rows, missing))
+                    .totalCost(missing.isEmpty() ? total : null).unitCost(unit).missingCostItems(missing)
                     .costMasked(maskCost).build());
         }
         return ProductProductionMetricsResponse.builder().periodStart(start).periodEnd(end)
@@ -140,13 +143,14 @@ public class FactoryActualProductionMetrics {
     }
 
     BigDecimal aggregate(String factoryId, List<?> rows, Metric metric) {
-        return aggregate(factoryId, rows, metric, rows);
+        return aggregate(factoryId, rows, metric, rows, new ArrayList<>());
     }
 
-    private BigDecimal aggregate(String factoryId, List<?> rows, Metric metric, List<?> evidenceRows) {
+    private BigDecimal aggregate(String factoryId, List<?> rows, Metric metric, List<?> evidenceRows,
+                                 List<String> missing) {
         if (rows.isEmpty()) return null;
         if (rows.stream().map(r -> (Object[]) r).anyMatch(r -> ((Number) r[10]).longValue() > 1)) {
-            return aggregateJointPlans(factoryId, rows, evidenceRows, metric);
+            return aggregateJointPlans(factoryId, rows, evidenceRows, metric, missing);
         }
         BigDecimal inputKg = BigDecimal.ZERO, outputKg = BigDecimal.ZERO;
         BigDecimal inspectedKg = BigDecimal.ZERO, totalCost = BigDecimal.ZERO;
@@ -217,7 +221,8 @@ public class FactoryActualProductionMetrics {
     }
 
     /** Deduplicates shared plan input/cost and uses the persisted finished weight snapshot. */
-    private BigDecimal aggregateJointPlans(String factoryId, List<?> rows, List<?> evidenceRows, Metric metric) {
+    private BigDecimal aggregateJointPlans(String factoryId, List<?> rows, List<?> evidenceRows, Metric metric,
+                                           List<String> missing) {
         if (productionSummaryService == null) return null;
         boolean needsCost = metric == Metric.UNIT_COST || metric == Metric.TOTAL_COST;
         Map<String, List<Object[]>> byPlan = new LinkedHashMap<>();
@@ -235,7 +240,15 @@ public class FactoryActualProductionMetrics {
                     || summary.getTotalFinishedWeight() == null
                     || summary.getTotalFinishedWeight().signum() <= 0
                     || (metric == Metric.YIELD_RATE && summary.getYieldNote() != null)) return null;
-            var cost = needsCost ? costBreakdownService.computeByPlan(factoryId, entry.getKey(), false) : null;
+            OrderCostBreakdownDTO cost = null;
+            if (needsCost) {
+                CostRead read = CostRead.forSummary(() -> costBreakdownService.computeByPlan(factoryId, entry.getKey(), false));
+                if (read.reason() != null) {
+                    missing.add(entry.getKey() + "：" + read.reason());
+                    return null;
+                }
+                cost = read.breakdown();
+            }
             if (needsCost && (cost == null || !cost.isHasData() || !cost.isCostComplete()
                     || cost.isPriceMasked() || !"COMPLETE".equals(cost.getCalculationStatus())
                     || cost.getTotalCost() == null || cost.getTotalCost().signum() < 0

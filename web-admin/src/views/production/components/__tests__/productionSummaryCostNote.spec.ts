@@ -40,6 +40,17 @@ async function mountWith(summary: Record<string, unknown>) {
 describe('ProductionSummaryDialog 总成本未知时的说明', () => {
   beforeEach(() => { document.body.innerHTML = ''; getProductionSummary.mockReset(); });
 
+  it.each([false, true])('honours the plan result for two batches: complete=%s', async costComplete => {
+    const w = await mountWith({ totalCost: costComplete ? 25 : 20, priceMasked: false, costComplete,
+      batches: ['A1', 'B2'].map(batchNumber => ({ batchNumber, produced: 10, remaining: 0, status: 'COMPLETED', cumulativeYieldRate: 90 })),
+      missingCostItems: costComplete ? [] : ['LABOR_COST_UNKNOWN'], costNote: costComplete ? null : 'Batch B2' });
+    expect(document.body.textContent).toContain(costComplete ? '¥ 25.00' : '¥ 20.00');
+    const note = document.body.querySelector('[data-testid="summary-cost-note"]');
+    if (costComplete) expect(note).toBeNull();
+    else expect(note?.textContent).toContain('成本不完整 · 人工成本未知 · Batch B2');
+    w.unmount();
+  });
+
   it('totalCost 为 null 且有 costNote → 显示原因, 且不显示 ¥0', async () => {
     const w = await mountWith({ totalCost: null, priceMasked: false,
       costNote: '成本不完整: 批次 CLK-B-2 成本未知（缺 SEMI_FINISHED_OR_FINISHED_FEED_PRICE）' });

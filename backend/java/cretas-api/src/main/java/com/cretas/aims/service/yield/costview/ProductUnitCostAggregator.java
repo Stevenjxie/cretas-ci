@@ -38,12 +38,22 @@ public final class ProductUnitCostAggregator {
 
     public record OrderLine(String orderId, String orderNumber, BigDecimal materialCost, BigDecimal laborCost,
                             BigDecimal outputQuantity, BigDecimal unitCost, String ineligibleReason) {
+        public boolean isCostComplete() { return unitCost != null && ineligibleReason == null; }
     }
 
     public record Group(String productTypeId, String productName, String unit, String basis, String basisLabel,
                         BigDecimal sumMaterialCost, BigDecimal sumLaborCost, BigDecimal sumOutputQuantity,
                         BigDecimal weightedUnitCost, int eligibleCount, boolean priceMasked, boolean secretMasked,
-                        List<OrderLine> orders, List<CostSignalEvaluator.Signal> signals) {
+                        List<OrderLine> orders, List<CostSignalEvaluator.Signal> signals, boolean hasUnassignedOrders) {
+
+        public boolean isCostComplete() {
+            return !hasUnassignedOrders && weightedUnitCost != null && eligibleCount == orders.size();
+        }
+
+        public Group withUnassignedOrders() {
+            return new Group(productTypeId, productName, unit, basis, basisLabel, sumMaterialCost, sumLaborCost,
+                    sumOutputQuantity, weightedUnitCost, eligibleCount, priceMasked, secretMasked, orders, signals, true);
+        }
 
         /** 工艺保密: 无权者看不到该产品的任何金额, 只留单号和「已保密」标记。 */
         public Group maskedForSecret() {
@@ -53,7 +63,7 @@ public final class ProductUnitCostAggregator {
             }
             // 信号代码 (材料占比低/人工占比高/离散) 本身就是配比的粗粒度信息, 保密产品被遮后一并不给
             return new Group(productTypeId, productName, unit, basis, basisLabel, null, null, null, null,
-                    eligibleCount, priceMasked, true, lines, List.of());
+                    eligibleCount, priceMasked, true, lines, List.of(), hasUnassignedOrders);
         }
     }
 
@@ -101,7 +111,7 @@ public final class ProductUnitCostAggregator {
             out.add(new Group(first.productTypeId(), first.productName(), first.unit(), BASIS, BASIS_LABEL,
                     any ? sm : null, any ? sl : null, any ? sg : null,
                     any ? sm.add(sl).divide(sg, SCALE, RoundingMode.HALF_UP) : null,
-                    eligible, masked, false, lines, CostSignalEvaluator.evaluate(samples)));
+                    eligible, masked, false, lines, CostSignalEvaluator.evaluate(samples), false));
         }
         return out;
     }

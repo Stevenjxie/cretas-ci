@@ -296,10 +296,11 @@ describe('buildM67CostSummaryAiContexts', () => {
     { orderNumber: 'SO-2', productName: '鸡块', overallYieldRate: null, totalCost: null, knownCostSubtotal: 300 },
   ];
   it('summarizes orders with yield and cost and the order-date range', () => {
-    const [ctx] = buildM67CostSummaryAiContexts({ rows, range: ['2026-10-28', '2026-11-27'], loading: false, error: '', masked: true });
+    const [ctx] = buildM67CostSummaryAiContexts({ rows, range: ['2026-10-28', '2026-11-27'], loading: false, error: '', masked: false });
     expect(ctx.dataSummary).toContain('SO-1 牛肉丸：出成率 82.0%，总成本 ¥1,200.50');
     expect(ctx.dataSummary).toContain('SO-2 鸡块：出成率 —，已知成本 ¥300.00（待补）');
-    expect(ctx.dataSummary).toContain('合计总成本 ¥1,500.50（含待补）');
+    expect(ctx.dataSummary).toContain('costComplete=false · 已知成本小计 ¥1,500.50（含待补）');
+    expect(ctx.dataSummary).not.toContain('合计总成本');
     expect(ctx.dataScope).toBe('下单日 2026-10-28 至 2026-11-27');
   });
   it('rows without any visible cost carry no amount', () => {

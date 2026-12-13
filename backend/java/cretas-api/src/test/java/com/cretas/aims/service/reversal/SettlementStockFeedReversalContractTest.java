@@ -259,6 +259,7 @@ class SettlementStockFeedReversalContractTest {
         var before = JSON.readTree(survivor.getRowPayload()).path("upstreamSources");
         assertThat(before.get(0).path("manualSemiFeedLedgerRefs").size()).as("阳性对照: 撤回前标记在").isEqualTo(1);
         assertThat(before.get(1).path("manualSemiFeedLedgerRefs").isArray()).isTrue();
+        assertThat(before.get(1).path("manualSemiFeedLedgerRefs").size()).isZero();
         when(rowRepo.findByFactoryIdAndPlanIdAndInterimSettledAt(F, PLAN, SETTLED_AT)).thenReturn(List.of(survivor));
 
         reversal.executeReversal(LOG, F);
@@ -267,6 +268,8 @@ class SettlementStockFeedReversalContractTest {
         var refs = JSON.readTree(survivor.getRowPayload()).path("upstreamSources");
         assertThat(refs.get(0).has("manualSemiFeedLedgerRefs")).as("挂流水的引用清掉手工替换标记").isFalse();
         assertThat(refs.get(1).has("manualSemiFeedLedgerRefs")).as("空标记同样清掉").isFalse();
+        assertThat(refs).hasSize(2);
+        assertThat(refs.get(0).path("sourceBatchNumber").asText()).isEqualTo("SRC");
         assertThat(settlement.getDeletedAt()).isNotNull();
     }
 

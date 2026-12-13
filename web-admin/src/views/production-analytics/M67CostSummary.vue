@@ -36,13 +36,8 @@
       <el-table-column prop="totalCost" label="总成本" min-width="170" align="right" fixed="right">
         <template #default="{ row }">
           <b>{{ totalCostCell(row) }}</b>
-          <el-tooltip v-if="!isAnyProcessSecretHidden(row, ['totalCost', 'knownCostSubtotal']) && row.totalCost == null && row.knownCostSubtotal != null" placement="top">
-            <template #content>
-              <div>此金额只含已录入的成本项，尚未包含：</div>
-              <div v-for="label in missingCostLabels(row)" :key="label">· {{ label }}</div>
-              <div>补录后总成本会自动变完整。</div>
-            </template>
-            <el-tag type="warning" size="small" effect="plain" class="cost-partial-tag">待补</el-tag>
+          <el-tooltip v-if="needsCost(row)" :content="incompleteCost(row)" placement="top">
+            <el-tag type="warning" size="small" effect="plain" class="cost-partial-tag">{{ t('production.costStatus.pending') }}</el-tag>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -82,26 +77,40 @@ import { canonicalUnitCode } from '@/utils/unitPricing';
 import { localizedUnit } from '@/utils/localizedUnit';
 import { toDateString } from '@/utils/dateFormat';
 import { PROCESS_SECRET_LABEL, isAnyProcessSecretHidden, isProcessSecretHidden, secretAwareCell } from '@/utils/processSecretField';
-import { costSummaryTotal } from './costSummaryTotal';
+import { usePermissionStore } from '@/store/modules/permission';
+import { useT } from '@/i18n-pilot/useT';
+import { costSummaryTotal, needsCost, incompleteCost, type CostSummaryRow } from './costSummaryTotal';
 import { costMoney } from './costMoney';
 import { usePageAiContexts } from '@/views/smart-bi/components/analysis/pageAiChat';
 import { buildM67CostSummaryAiContexts } from './m67CostSummaryAiContexts';
 
-interface Row {
+interface Row extends CostSummaryRow {
   orderId: string; orderNumber?: string; orderDate?: string; productTypeId?: string; productName?: string; skuCode?: string;
   skuUnit?: string; skuQuantity?: number; outputQuantity?: number; boxCount?: number; overallYieldRate?: number;
-  rawMaterialCost?: number; laborCost?: number; seasoningCost?: number; packagingCost?: number; totalCost?: number;
+  rawMaterialCost?: number; laborCost?: number; seasoningCost?: number; packagingCost?: number;
   // ⛔ costPerKg / perKgCost 已删: 后端无此字段, 留着只会让人以为「有数据就会显示」。
   costPerSkuUnit?: number; perSkuUnitCost?: number; perBoxCost?: number;
-  knownCostSubtotal?: number; knownPerBoxCost?: number;
-  calculationStatus?: string; missingCostItems?: string[];
+  knownPerBoxCost?: number;
+  calculationStatus?: string;
 }
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
 const loading = ref(false);
 const error = ref('');
-const rows = ref<Row[]>([]);
-const masked = ref(false);
+const source = ref<Row[]>([]);
+const { t } = useT();
+const permissions = usePermissionStore();
+const masked = computed(() => !permissions.canViewPrice);
+const maskRow = (row: Row): Row => ({
+  ...row, priceMasked: true, totalCost: null, knownCostSubtotal: null,
+  rawMaterialCost: undefined, laborCost: undefined, seasoningCost: undefined, packagingCost: undefined,
+  costPerSkuUnit: undefined, perSkuUnitCost: undefined, perBoxCost: undefined, knownPerBoxCost: undefined,
+});
+function visibleRows(): Row[] {
+  if (masked.value) return source.value.map(maskRow);
+  return source.value.map(row => row.priceMasked ? maskRow(row) : row);
+}
+const rows = computed(visibleRows);
 
 function defaultRange(): [string, string] {
   const end = new Date();
@@ -138,21 +147,6 @@ const perSkuUnit = (row: Row) => {
   return value == null || !unit ? '—' : `¥${value}/${localizedUnit(unit)}`;
 };
 
-/** 把后端 missingCostItems 的机器码翻成一线看得懂的中文 (冒号后是定位信息, 去掉)。 */
-const MISSING_COST_LABELS: Record<string, string> = {
-  EQUIPMENT_COST: '设备成本',
-  OTHER_COST: '其他成本',
-  LABOR_COST_UNKNOWN: '人工成本未知',
-  LABOR_TIME_DETAIL_MISSING: '人工工时段(金额已计入)',
-  // 历史码: 2026-08-25 拆成上面两个后不再产出, 保留是为了读旧数据不显示成原始码。
-  LABOR_RATE_OR_TIME: '人工工时或费率',
-  PINNED_BOM_SNAPSHOT_MISSING: 'BOM 配方快照',
-  SEMI_FINISHED_OR_FINISHED_FEED_PRICE: '半成品/成品投料单价',
-};
-const missingCostLabels = (row: Row): string[] => {
-  const codes = (row.missingCostItems || []).map((item) => String(item).split(':')[0]);
-  return [...new Set(codes)].map((code) => MISSING_COST_LABELS[code] || code);
-};
 const yieldClass = (y?: number | null) => (y == null ? '' : (y * 100 < 50 ? 'y-low' : (y * 100 > 130 ? 'y-high' : 'y-ok')));
 
 function summary({ columns, data }: { columns: Array<{ property?: string }>; data: Row[] }) {
@@ -171,8 +165,7 @@ async function load() {
   try {
     const resp = await get<Row[]>(`/${factoryId.value}/production/cost-summary?startDate=${range.value[0]}&endDate=${range.value[1]}`);
     if (resp.success && Array.isArray(resp.data)) {
-      rows.value = resp.data;
-      masked.value = resp.data.some(r => r.totalCost == null);
+      source.value = resp.data;
     } else {
       error.value = resp.message || '加载失败';
     }
