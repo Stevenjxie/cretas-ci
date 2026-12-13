@@ -79,8 +79,9 @@ class PlanCreateLocksSalesOrderContractTest {
                     assertThat(e.getMessage()).contains("无法排产");
                 });
         InOrder o = inOrder(orders);
-        o.verify(orders).findById("SO-1");
         o.verify(orders).lockStatusForUpdate("SO-1", F);
+        o.verify(orders).findById("SO-1");
+        org.mockito.Mockito.verify(orders).lockStatusForUpdate("SO-1", F);
     }
 
     @Test
@@ -92,8 +93,7 @@ class PlanCreateLocksSalesOrderContractTest {
         } catch (BusinessException e) {
             assertThat(e.getMessage()).doesNotContain("无法排产");
         }
-        // 预先按 id 排序锁一次 + 读状态时再锁一次 (同事务重入), 所以至少一次
-        org.mockito.Mockito.verify(orders, org.mockito.Mockito.atLeastOnce()).lockStatusForUpdate("SO-1", F);
+        org.mockito.Mockito.verify(orders).lockStatusForUpdate("SO-1", F);
     }
 
     @Test
