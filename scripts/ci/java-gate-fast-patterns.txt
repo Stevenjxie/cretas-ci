@@ -91,3 +91,8 @@ SupplyChainOrchestratorP4UnitConversionTest
 StockAlertWorkdeskToolTest
 # B695: 财务分析回归纳入 PR 快检。
 FinanceAnalysisServiceImplTest
+# B452: 预览权限与令牌签发回归走 PR 快速门禁。
+ToolDispatchDailyWritePreviewTest
+LeaveRequestSubmitPreviewEntryTest
+LeaveRequestSubmitToolTest
+FrontlineAiWriteGrantServiceTest

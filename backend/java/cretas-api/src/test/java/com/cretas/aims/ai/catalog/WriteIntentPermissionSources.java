@@ -34,12 +34,13 @@ import static org.mockito.Mockito.withSettings;
  *       {@link ToolAccessModes#resolve} 为 WRITE (工具未注册也按写, fail-closed), 或意图码命中
  *       {@link WriteGuardService#hasWriteSuffix} —— 得出「写意图」全集;</li>
  *   <li><b>迁移层</b>: {@code db/flyway} 里带标记 {@value #MARKER} 的迁移, 其中每个 {@code ('意图码', '权限码')}
- *       元组就是迁移跑完后该意图的 required_permission (迁移只补空值; 版本号大的覆盖小的)。</li>
+ *       元组就是标准意图配置迁移后的 required_permission (通常只补空值; 新版本优先)。</li>
  * </ol>
  */
 public final class WriteIntentPermissionSources {
 
     public static final String MARKER = "-- @write-intent-required-permission";
+    static final String REPLACE_STANDARD_HR_LEAVE = MARKER + " replace-standard-hr-leave";
     private static final Pattern TUPLE = Pattern.compile("\\(\\s*'([A-Z0-9_]+)'\\s*,\\s*'([^']*)'\\s*\\)");
     private static final Pattern VERSION = Pattern.compile("^V(\\d+)_(\\d+)__");
 
