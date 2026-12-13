@@ -97,7 +97,7 @@ let originalWindow: DateWindow | null = null;
 
 async function fetchSummary(w: DateWindow): Promise<LaborAchievementSummaryDTO[]> {
   const res = await getLaborAchievementSummary(factoryId.value, w.start, w.end, selectedProductTypeId.value || null);
-  if (!res.success || !res.data) throw new Error(res.message || '加载失败');
+  if (!res.success || !res.data) throw new Error(res.message || t('production.labor_efficiency_dashboard.text_d1d044826a45'));
   return res.data;
 }
 
@@ -114,7 +114,7 @@ async function loadData(opts: { fallback?: boolean } = {}) {
     const original: DateWindow = { start: dateRange.value[0], end: dateRange.value[1] };
     if (opts.fallback) {
       const outcome = await resolveWindowWithFallback({
-        original, windowLabel: '最近 30 天', fetchWindow: fetchSummary,
+        original, windowLabel: t('production.labor_efficiency_dashboard.text_c5f1c28c0d5f'), fetchWindow: fetchSummary,
         hasData: (rows) => rows.some((r) => (r.batchCount ?? 0) > 0),
       });
       summaryList.value = outcome.data;
@@ -131,7 +131,7 @@ async function loadData(opts: { fallback?: boolean } = {}) {
     renderCharts();
   } catch (e) {
     summaryList.value = [];
-    ElMessage({ message: e instanceof Error && e.message ? e.message : '加载失败', type: 'error', duration: 0, showClose: true });
+    ElMessage({ message: e instanceof Error && e.message ? e.message : t('production.labor_efficiency_dashboard.text_d1d044826a45'), type: 'error', duration: 0, showClose: true });
   } finally {
     loading.value = false;
   }
@@ -180,25 +180,25 @@ async function renderCharts() {
 
   // Chart 1: Per-product achievement rate bar chart
   if (achievementChartRef.value && perProductRows.value.length > 0) {
-    const chart = ec.init(achievementChartRef.value);
+    const chart = ec.getInstanceByDom(achievementChartRef.value) ?? ec.init(achievementChartRef.value);
     const names = perProductRows.value.map(r => r.productName);
     const rates = perProductRows.value.map(r => r.achievementRatePct ?? null);
     const colors = perProductRows.value.map(r => alertColor(r.achievementAlert));
 
     chart.setOption({
-      title: { text: '各产品达成率对比', left: 0, textStyle: { fontSize: 14, color: '#303133' } },
+      title: { text: t('production.labor_efficiency_dashboard.text_6062f12de596'), left: 0, textStyle: { fontSize: 14, color: '#303133' } },
       tooltip: {
         trigger: 'axis',
         formatter: (params: any) => {
           const p = params[0];
-          return `${p.name}<br/>达成率: ${p.value != null ? p.value.toFixed(2) + '%' : '未配置'}`;
+          return t('production.labor_efficiency_dashboard.text_09c16d550163', [p.name, p.value != null ? p.value.toFixed(2) + '%' : t('production.labor_efficiency_dashboard.text_80a57e03f071')]);
         },
       },
       grid: { left: 40, right: 20, bottom: 40, top: 50, containLabel: true },
       xAxis: { type: 'category', data: names, axisLabel: { rotate: 30, fontSize: 12 } },
       yAxis: {
         type: 'value',
-        name: '达成率 %',
+        name: t('production.labor_efficiency_dashboard.text_1ce454155cd1'),
         axisLabel: { formatter: '{value}%' },
         splitLine: { lineStyle: { type: 'dashed' } },
       },
@@ -219,7 +219,7 @@ async function renderCharts() {
       ],
       // Reference lines: 75% (BELOW threshold) and 150% (ABOVE threshold)
       markLine: {
-        data: [{ yAxis: 75, name: '低效预警 75%' }, { yAxis: 150, name: '超时预警 150%' }],
+        data: [{ yAxis: 75, name: t('production.labor_efficiency_dashboard.text_e3828cbe5091') }, { yAxis: 150, name: t('production.labor_efficiency_dashboard.text_c105ec73842d') }],
       },
     });
   }
@@ -227,14 +227,14 @@ async function renderCharts() {
   // Chart 2: Batch-level trend for the first summary row (or overall row)
   const trendSource = trendSourceRow.value;
   if (batchTrendChartRef.value && trendSource?.batchItems?.length) {
-    const chart = ec.init(batchTrendChartRef.value);
+    const chart = ec.getInstanceByDom(batchTrendChartRef.value) ?? ec.init(batchTrendChartRef.value);
     const items = trendSource.batchItems.slice(0, BATCH_CHART_CAP); // cap display at 30 batches
     const batchNums = items.map(b => b.batchNumber);
     const rates = items.map(b => b.achievementRatePct ?? null);
 
     chart.setOption({
       title: {
-        text: `批次达成率趋势 — ${trendSource.productName}`,
+        text: t('production.labor_efficiency_dashboard.text_aabdf3ba4488', [trendSource.productName]),
         left: 0,
         textStyle: { fontSize: 14, color: '#303133' },
       },
@@ -242,7 +242,7 @@ async function renderCharts() {
         trigger: 'axis',
         formatter: (params: any) => {
           const p = params[0];
-          return `${p.name}<br/>达成率: ${p.value != null ? p.value.toFixed(2) + '%' : '未配置'}`;
+          return t('production.labor_efficiency_dashboard.text_09c16d550163', [p.name, p.value != null ? p.value.toFixed(2) + '%' : t('production.labor_efficiency_dashboard.text_80a57e03f071')]);
         },
       },
       grid: { left: 40, right: 20, bottom: 50, top: 50, containLabel: true },
@@ -253,7 +253,7 @@ async function renderCharts() {
       },
       yAxis: {
         type: 'value',
-        name: '达成率 %',
+        name: t('production.labor_efficiency_dashboard.text_1ce454155cd1'),
         axisLabel: { formatter: '{value}%' },
         splitLine: { lineStyle: { type: 'dashed' } },
       },
@@ -304,7 +304,7 @@ async function openStepBreakdown(batchId: number, batchNumber: string) {
       await nextTick();
       renderStepChart();
     } else {
-      ElMessage({ message: res.message || '加载失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.labor_efficiency_dashboard.text_d1d044826a45'), type: 'error', duration: 0, showClose: true });
     }
   } catch {
     ElMessage({ message: t('production.labor_efficiency_dashboard.message_88c035ff99b6'), type: 'error', duration: 0, showClose: true });
@@ -316,22 +316,22 @@ async function openStepBreakdown(batchId: number, batchNumber: string) {
 async function renderStepChart() {
   if (!stepChartRef.value || !currentStepBreakdown.value?.steps?.length) return;
   const ec = await loadECharts();
-  const chart = ec.init(stepChartRef.value);
+  const chart = ec.getInstanceByDom(stepChartRef.value) ?? ec.init(stepChartRef.value);
   const steps = currentStepBreakdown.value.steps;
   const names = steps.map(s => s.processName);
   const actual = steps.map(s => s.actualWorkMinutes ?? null);
   const planned = steps.map(s => s.plannedWorkMinutes ?? null);
 
   chart.setOption({
-    title: { text: '逐工序工时对比', left: 0, textStyle: { fontSize: 13 } },
+    title: { text: t('production.labor_efficiency_dashboard.text_9915ace9eb59'), left: 0, textStyle: { fontSize: 13 } },
     legend: { right: 0, top: 0 },
     tooltip: { trigger: 'axis' },
     grid: { left: 40, right: 20, bottom: 40, top: 50, containLabel: true },
     xAxis: { type: 'category', data: names },
-    yAxis: { type: 'value', name: '工时(分钟)', axisLabel: { formatter: '{value}min' } },
+    yAxis: { type: 'value', name: t('production.labor_efficiency_dashboard.text_79dd8662d4e2'), axisLabel: { formatter: '{value}min' } },
     series: [
       {
-        name: '实际工时',
+        name: t('production.labor_efficiency_dashboard.text_fc0846a50434'),
         type: 'bar',
         data: actual,
         itemStyle: { color: '#5470c6' },
@@ -339,7 +339,7 @@ async function renderStepChart() {
         barMaxWidth: 40,
       },
       {
-        name: '计划工时',
+        name: t('production.labor_efficiency_dashboard.text_4a3042cbe3d0'),
         type: 'bar',
         data: planned,
         itemStyle: { color: '#91cc75' },
@@ -356,7 +356,7 @@ async function renderStepChart() {
 
 function fmtMin(minutes: number | null | undefined): string {
   if (minutes == null) return '—';
-  if (minutes < 60) return `${minutes} 分`;
+  if (minutes < 60) return t('production.labor_efficiency_dashboard.text_90b42904a41d', [minutes]);
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m > 0 ? `${h}h${m}m` : `${h}h`;
@@ -375,9 +375,9 @@ function alertTagType(alert: LaborAchievementAlert | null): string {
 }
 
 function alertLabel(alert: LaborAchievementAlert | null): string {
-  if (alert === 'ABOVE_ALERT') return '超时预警';
-  if (alert === 'BELOW_ALERT') return '低效预警';
-  if (alert === 'OK') return '正常';
+  if (alert === 'ABOVE_ALERT') return t('production.labor_efficiency_dashboard.text_788e8e3c20f1');
+  if (alert === 'BELOW_ALERT') return t('production.labor_efficiency_dashboard.text_8fccd12bc511');
+  if (alert === 'OK') return t('production.labor_efficiency_dashboard.text_296de0e31f8c');
   return '—';
 }
 
@@ -397,6 +397,11 @@ function achievementRateClass(rate: number | null, alert: LaborAchievementAlert 
 // ============================================================================
 // 初始化
 // ============================================================================
+
+watch(() => t('production.labor_efficiency_dashboard.text_6062f12de596'), () => {
+  if (summaryList.value.length) void renderCharts();
+  if (stepChartRef.value) void renderStepChart();
+});
 
 onMounted(async () => {
   await loadProductTypes();
@@ -427,7 +432,7 @@ onMounted(async () => {
           <CompatDatePicker
             v-model="dateRange"
             type="daterange"
-            range-separator="至"
+            :range-separator="t('production.labor_efficiency_dashboard.text_65edbf9f1c67')"
             :start-placeholder="t('production.labor_efficiency_dashboard.start_placeholder_760506491eef')"
             :end-placeholder="t('production.labor_efficiency_dashboard.end_placeholder_895cd52fbbb6')"
             value-format="YYYY-MM-DD"

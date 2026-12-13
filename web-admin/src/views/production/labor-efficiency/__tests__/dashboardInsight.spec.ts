@@ -10,7 +10,7 @@ vi.mock('@/api/laborEfficiency', () => ({
 }));
 vi.mock('@/api/request', () => ({ get: vi.fn(async () => ({ success: true, data: [] })) }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
-vi.mock('echarts', () => ({ init: () => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }) }));
+vi.mock('echarts', () => ({ getInstanceByDom: () => undefined, init: () => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }) }));
 
 import { ElTable, ElTableColumn, ElTag } from 'element-plus';
 import Dashboard from '../dashboard.vue';

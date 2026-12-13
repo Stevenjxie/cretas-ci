@@ -288,9 +288,9 @@ class InterceptorErrorLocaleMvcContractTest {
     @ParameterizedTest
     @EnumSource(Language.class)
     void downstreamGuardsUseTheResolvedLocale(Language language) throws Exception {
-        reply(bearer(get(FACTORY + "/role")), language, 403, "当前角色无权访问此接口，需要: dispatcher",
-                "Your current role cannot access this endpoint. Required roles: dispatcher",
-                "Il tuo ruolo attuale non può accedere a questo endpoint. Ruoli richiesti: dispatcher")
+        reply(bearer(get(FACTORY + "/role")), language, 403, "当前角色无权访问此接口，需要: 生产调度员",
+                "Your current role cannot access this endpoint. Required roles: Production scheduler",
+                "Il tuo ruolo attuale non può accedere a questo endpoint. Ruoli richiesti: Addetto alla pianificazione della produzione")
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"))
                 .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
         reply(bearer(get(FACTORY + "/module")), language, 403,
@@ -308,6 +308,17 @@ class InterceptorErrorLocaleMvcContractTest {
                 "Demo mode is read-only. Feel free to browse all data 🙂",
                 "La modalità demo è di sola lettura. Puoi consultare tutti i dati 🙂")
                 .andExpect(jsonPath("$.severity").value("info"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void inspectionDenialUsesRoleLabels(Language language) throws Exception {
+        reply(bearer(get(FACTORY + "/inspection")), language, 403,
+                "当前角色无权访问此接口，需要: 质检员 / 质量主管 / 工厂总管理员",
+                "Your current role cannot access this endpoint. Required roles: Quality inspector / Quality lead / Lead factory administrator",
+                "Il tuo ruolo attuale non può accedere a questo endpoint. Ruoli richiesti: Addetto al controllo qualità / Responsabile qualità / Amministratore principale dello stabilimento")
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
     }
 
     @ParameterizedTest
@@ -434,7 +445,7 @@ class InterceptorErrorLocaleMvcContractTest {
         mvc.perform(bearer(get(FACTORY + "/role")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"))
-                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: dispatcher"))
+                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: 生产调度员"))
                 .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, "zh-CN"))
                 .andExpect(header().string(HttpHeaders.VARY, HttpHeaders.ACCEPT_LANGUAGE));
         assertThat(output.getOut()).containsPattern("(?m)^.*WARN.*Unable to resolve request language preferences.*zh-CN");
@@ -499,6 +510,10 @@ class InterceptorErrorLocaleMvcContractTest {
 
         @PostMapping(FACTORY)
         String write() { return "ok"; }
+
+        @RequireRole({"quality_inspector", "quality_manager", "factory_super_admin"})
+        @GetMapping(FACTORY + "/inspection")
+        String inspection() { return "ok"; }
 
         @RequireRole("dispatcher")
         @GetMapping(FACTORY + "/role")

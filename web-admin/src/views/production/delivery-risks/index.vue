@@ -36,25 +36,25 @@ const factoryId = computed(() => authStore.factoryId || '');
 // 与后端写接口的 @RequirePermission 同一份口径
 const canWrite = computed(() => permissionStore.canWrite('production') || permissionStore.canWrite('sales'));
 
-const LEVEL_LABEL: Record<RiskLevel, string> = { RISK: '有风险', UNKNOWN: '无法判断', OK: '正常' };
+const LEVEL_LABEL: Record<RiskLevel, string> = { get RISK() { return t('production.delivery_risks_index.text_45bc4a2fbada'); }, get UNKNOWN() { return t('production.delivery_risks_index.text_bb02f3f67bb3'); }, get OK() { return t('production.delivery_risks_index.text_296de0e31f8c'); } };
 const LEVEL_TAG: Record<RiskLevel, 'danger' | 'warning' | 'success'> = { RISK: 'danger', UNKNOWN: 'warning', OK: 'success' };
-const ROLE_LABEL: Record<string, string> = { production_manager: '生产', procurement_manager: '采购' };
+const ROLE_LABEL: Record<string, string> = { get production_manager() { return t('production.delivery_risks_index.text_76ab7d3b41f2'); }, get procurement_manager() { return t('production.delivery_risks_index.text_6e098153a586'); } };
 
-const scanColumns: TableColumn<ScanResult['orders'][number]>[] = [
-  { accessorKey: 'orderNumber', header: '订单' },
-  { id: 'due', header: '交期' },
-  { id: 'level', header: '结论' },
-  { id: 'note', header: '说明' },
-];
-const caseColumns: TableColumn<DeliveryRiskCase>[] = [
-  { id: 'order', header: '订单' },
-  { id: 'customer', header: '客户' },
-  { id: 'due', header: '交期' },
-  { id: 'level', header: '当前结论' },
-  { accessorKey: 'stageLabel', header: '阶段' },
-  { id: 'owner', header: '负责人' },
-  { id: 'assessed', header: '最近评估' },
-];
+const scanColumns = computed<TableColumn<ScanResult['orders'][number]>[]>(() => [
+  { accessorKey: 'orderNumber', header: t('production.delivery_risks_index.text_3d5436ea23d2') },
+  { id: 'due', header: t('production.delivery_risks_index.text_7d0e25d161e5') },
+  { id: 'level', header: t('production.delivery_risks_index.text_14163a5df29f') },
+  { id: 'note', header: t('production.delivery_risks_index.text_4262c45dc797') },
+]);
+const caseColumns = computed<TableColumn<DeliveryRiskCase>[]>(() => [
+  { id: 'order', header: t('production.delivery_risks_index.text_3d5436ea23d2') },
+  { id: 'customer', header: t('production.delivery_risks_index.text_ad4af312dbc2') },
+  { id: 'due', header: t('production.delivery_risks_index.text_7d0e25d161e5') },
+  { id: 'level', header: t('production.delivery_risks_index.text_ea40e5451f61') },
+  { accessorKey: 'stageLabel', header: t('production.delivery_risks_index.text_59eb8d03efea') },
+  { id: 'owner', header: t('production.delivery_risks_index.text_a525346277ed') },
+  { id: 'assessed', header: t('production.delivery_risks_index.text_aba1e5d23b59') },
+]);
 function onSelect(_: Event, r: { original: DeliveryRiskCase }) {
   openDetail(r.original);
 }
@@ -96,7 +96,7 @@ async function load() {
     }
   } catch (e) {
     loadFailed.value = true;
-    ElMessage.error(errorText(e, '交付风险加载失败，请稍后重试'));
+    ElMessage.error(errorText(e, t('production.delivery_risks_index.text_acdb109582f1')));
   } finally {
     loading.value = false;
   }
@@ -113,7 +113,7 @@ async function runScan() {
       ElMessage.error(res.message || t('production.delivery_risks_index.message_b1ca0741b05c'));
     }
   } catch (e) {
-    ElMessage.error(errorText(e, '扫描失败，请稍后重试'));
+    ElMessage.error(errorText(e, t('production.delivery_risks_index.text_805fd2b7f565')));
   } finally {
     scanning.value = false;
   }
@@ -134,7 +134,7 @@ async function openDetail(row: DeliveryRiskCase) {
     } else ElMessage.error(d.message || t('production.delivery_risks_index.message_19a7ca44a09a'));
     assignees.value = a.success ? a.data ?? [] : [];
   } catch (e) {
-    ElMessage.error(errorText(e, '详情加载失败'));
+    ElMessage.error(errorText(e, t('production.delivery_risks_index.text_19a7ca44a09a')));
   }
 }
 
@@ -151,14 +151,14 @@ async function act(run: () => Promise<{ success: boolean; message?: string }>, d
       ElMessage.error(res.message || t('production.delivery_risks_index.message_0c3b4cf7aa25'));
     }
   } catch (e) {
-    ElMessage.error(errorText(e, '操作失败，请稍后重试'));
+    ElMessage.error(errorText(e, t('production.delivery_risks_index.text_b10d00fcbb77')));
   } finally {
     busy.value = false;
   }
 }
-const assign = () => act(() => assignDeliveryRisk(factoryId.value, detail.value!.case.id, ownerUserId.value!, task.value), '已指派');
-const recheck = () => act(() => recheckDeliveryRisk(factoryId.value, detail.value!.case.id), '已按当前数据复核');
-const finish = (d: 'CLOSE' | 'CANCEL') => act(() => finishDeliveryRisk(factoryId.value, detail.value!.case.id, d, result.value), d === 'CLOSE' ? '已关闭' : '已取消');
+const assign = () => act(() => assignDeliveryRisk(factoryId.value, detail.value!.case.id, ownerUserId.value!, task.value), t('production.delivery_risks_index.text_d96a3d56cf77'));
+const recheck = () => act(() => recheckDeliveryRisk(factoryId.value, detail.value!.case.id), t('production.delivery_risks_index.text_f23cad25494d'));
+const finish = (d: 'CLOSE' | 'CANCEL') => act(() => finishDeliveryRisk(factoryId.value, detail.value!.case.id, d, result.value), d === 'CLOSE' ? t('production.delivery_risks_index.text_6744b4c6a9aa') : t('production.delivery_risks_index.text_a37778f17c5f'));
 
 onMounted(load);
 </script>
@@ -201,7 +201,7 @@ onMounted(load);
           <UBadge v-if="row.original.riskLevel" :color="badgeColor(LEVEL_TAG[row.original.riskLevel as RiskLevel])" variant="soft">{{ LEVEL_LABEL[row.original.riskLevel as RiskLevel] }}</UBadge>
           <span v-else>{{ t('production.delivery_risks_index.text_4d8c1c5b4283') }}</span>
         </template>
-        <template #owner-cell="{ row }">{{ row.original.ownerName ?? `待指派（${ROLE_LABEL[row.original.ownerRole] ?? row.original.ownerRole}）` }}</template>
+        <template #owner-cell="{ row }">{{ row.original.ownerName ?? t('production.delivery_risks_index.text_902634283f6c', [ROLE_LABEL[row.original.ownerRole] ?? row.original.ownerRole]) }}</template>
         <template #assessed-cell="{ row }">{{ time(row.original.assessedAt) }}</template>
       </UTable>
     </section>
@@ -209,7 +209,7 @@ onMounted(load);
     <USlideover
       :open="detailVisible"
       side="right"
-      :title="detail ? `交付风险 ${detail.case.orderNumber ?? ''}` : t('production.delivery_risks_index.title_549b9ed2803e')"
+      :title="detail ? t('production.delivery_risks_index.text_4f46fdd25853', [detail.case.orderNumber ?? '']) : t('production.delivery_risks_index.title_549b9ed2803e')"
       :description="t('production.delivery_risks_index.description_9fd8604d2c7c')"
       :ui="{ content: 'cs-slide', description: 'sr-only' }"
       @update:open="(o: boolean) => (detailVisible = o)"

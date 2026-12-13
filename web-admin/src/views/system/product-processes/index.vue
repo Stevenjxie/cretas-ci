@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -92,8 +94,8 @@ const selectedOwnerIsRaw = computed(() =>
   rawMaterials.value.some((material) => material.id === selectedProductId.value));
 
 function workflowAnchorLabel(option: WorkflowOwnerOption): string {
-  if (rawMaterials.value.some((material) => material.id === option.id)) return '原料';
-  return '成品';
+  if (rawMaterials.value.some((material) => material.id === option.id)) return t('production.product_processes.text_e63280c7ebcc');
+  return t('production.product_processes.text_55bf161cae0a');
 }
 
 // #2: 统一选择器支持名称、编码和拼音首字母搜索。
@@ -163,14 +165,14 @@ async function confirmCopyChain() {
       {}
     );
     if (res.success) {
-      ElMessage.success(`已复制 ${res.data?.copiedCount ?? 0} 道工序`);
+      ElMessage.success(t('production.product_processes.text_27aa44b5035f', [res.data?.copiedCount ?? 0]));
       copyChainDialogVisible.value = false;
       await loadLinkedProcesses();
     } else {
-      ElMessage.error(res.message || '复制失败');
+      ElMessage.error(res.message || t('production.product_processes.text_753d8bb0da99'));
     }
   } catch (e) {
-    handleCatchError(e, '复制工序链失败');
+    handleCatchError(e, t('production.product_processes.text_19814cadb639'));
   } finally {
     copyChainLoading.value = false;
   }
@@ -225,9 +227,9 @@ function markDirty(op: PendingOp) {
 async function guardUnsaved(): Promise<boolean> {
   if (!dirty.value) return true;
   try {
-    await ElMessageBox.confirm('有未保存改动，确定放弃？', '提示', {
-      confirmButtonText: '放弃改动',
-      cancelButtonText: '继续编辑',
+    await ElMessageBox.confirm(t('production.product_processes.text_4376a3a0479f'), t('production.product_processes.text_f56c6c82203b'), {
+      confirmButtonText: t('production.product_processes.text_9d14d6e3fdb6'),
+      cancelButtonText: t('production.product_processes.text_fd4b9e3b6c68'),
       type: 'warning',
     });
     return true;
@@ -358,10 +360,10 @@ async function handleSave() {
       await batchSortProductWorkProcesses(factoryId.value, sortItems);
     }
 
-    ElMessage.success('保存成功');
+    ElMessage.success(t('production.product_processes.text_e05ddf992cc5'));
     await loadLinkedProcesses(); // reload to sync draft
   } catch (e) {
-    handleCatchError(e, '保存失败');
+    handleCatchError(e, t('production.product_processes.text_6309a3bb5ba4'));
   } finally {
     saving.value = false;
   }
@@ -433,7 +435,7 @@ async function loadProducts() {
       }
     }
   } catch (e) {
-    handleCatchError(e, '加载产品列表失败');
+    handleCatchError(e, t('production.product_processes.text_aa26f5dae8a3'));
   } finally {
     productsLoading.value = false;
   }
@@ -460,7 +462,7 @@ function applyRouteProductSelection(value: unknown, suppressReload = false): boo
   const preferredRaw = rawMaterials.value.find((material) => material.id === preferredProductId);
   const preferred = preferredProduct || preferredRaw;
   if (!preferred || (Array.isArray(value) && value.length !== 1)) {
-    routeOwnerError.value = '链接指定的归属对象不可用，请重新选择成品或原料';
+    routeOwnerError.value = t('production.product_processes.text_31e028dd20fb');
     if (selectedProductId.value) {
       suppressNextWatch = suppressReload;
       selectedProductId.value = '';
@@ -499,7 +501,7 @@ async function loadOperators() {
       operators.value = Array.isArray(res.data) ? res.data : [];
     }
   } catch (e) {
-    ElMessage.warning('小组长列表加载失败，请刷新后重试');
+    ElMessage.warning(t('production.product_processes.text_0661af6f7528'));
   }
 }
 
@@ -512,7 +514,7 @@ async function loadLinkedProcesses() {
       linkedProcesses.value = Array.isArray(res.data) ? res.data : [];
     }
   } catch (e) {
-    handleCatchError(e, '加载关联工序失败');
+    handleCatchError(e, t('production.product_processes.text_41271cd6f2c8'));
   } finally {
     linkedLoading.value = false;
     resetDraftToServer(); // sync draft to fresh server state
@@ -526,7 +528,7 @@ async function applyRouteRecommendationDraft() {
   try {
     const res = await getProductWorkProcessRecommendation(factoryId.value, selectedProductId.value, 5);
     if (!res.success || !res.data || res.data.recommendations.length === 0) {
-      ElMessage.warning(res.message || res.data?.message || '暂未生成推荐工序，请手动配置');
+      ElMessage.warning(res.message || res.data?.message || t('production.product_processes.text_a965a78222df'));
       return;
     }
 
@@ -546,17 +548,17 @@ async function applyRouteRecommendationDraft() {
       addedCount++;
     }
 
-    const skippedSuffix = skippedCount > 0 ? `（${skippedCount} 道推荐工序在工序库中不存在已跳过）` : '';
-    recommendationNotice.value = `${res.data.notice}：已预填 ${addedCount} 道推荐工序，请检查顺序和责任小组长后再保存。${skippedSuffix}`;
+    const skippedSuffix = skippedCount > 0 ? t('production.product_processes.text_a11343331a58', [skippedCount]) : '';
+    recommendationNotice.value = t('production.product_processes.text_933cc8035526', [res.data.notice, addedCount, skippedSuffix]);
     if (addedCount > 0) {
-      ElMessage.success(`已预填 ${addedCount} 道 AI 推荐工序，请核对后保存`);
+      ElMessage.success(t('production.product_processes.text_c3b6c5124693', [addedCount]));
     } else if (skippedCount > 0) {
-      ElMessage.warning(`推荐工序在工序库中均不存在（${skippedCount} 道已跳过），请手动配置`);
+      ElMessage.warning(t('production.product_processes.text_370a433bf12c', [skippedCount]));
     } else {
-      ElMessage.info('推荐工序已在当前草稿/配置中，无需重复添加');
+      ElMessage.info(t('production.product_processes.text_b793793e0916'));
     }
   } catch (e) {
-    handleCatchError(e, '加载推荐工序失败');
+    handleCatchError(e, t('production.product_processes.text_166de0cc40dc'));
   }
 }
 
@@ -646,7 +648,7 @@ async function loadProducingWorkflows(productTypeId: string) {
   } catch (e) {
     if (generation !== producingGeneration) return;
     // 反查失败不能伪装成「没有图产出它」—— 那是假数据。留空 checked 标记, 空态不显示。
-    handleCatchError(e, '反查产出该成品的工艺图失败');
+    handleCatchError(e, t('production.product_processes.text_ca20082e6503'));
   } finally {
     if (generation === producingGeneration) producingLoading.value = false;
   }
@@ -780,7 +782,7 @@ function normalizeAIDraftStep(value: unknown): AIDraftStep | null {
 function handleApplyAIDraft(payload: Record<string, unknown>): void {
   const rawDraft = payload.draft;
   if (!Array.isArray(rawDraft)) {
-    ElMessage.warning('AI 草稿格式不正确，请重新生成');
+    ElMessage.warning(t('production.product_processes.text_b082458626fe'));
     return;
   }
 
@@ -839,9 +841,9 @@ function handleApplyAIDraft(payload: Record<string, unknown>): void {
   }
 
   if (missingNames.length > 0) {
-    ElMessage.warning(`以下工序未在本厂工序库找到，请先去工序管理新建：${[...new Set(missingNames)].join('、')}`);
+    ElMessage.warning(t('production.product_processes.text_ef5aeda95da1', [[...new Set(missingNames)].join('、')]));
   } else {
-    ElMessage.success('AI 草稿已应用，请检查后点击保存');
+    ElMessage.success(t('production.product_processes.text_dd789914889a'));
   }
 }
 
@@ -1141,11 +1143,11 @@ async function saveCostConfig() {
     if (costForm.value.auxUnitPrice != null) payload.auxUnitPrice = costForm.value.auxUnitPrice;
     if (costForm.value.auxBasis) payload.auxBasis = costForm.value.auxBasis;
     await updateProductWorkProcess(factoryId.value, costEditId.value, payload as Partial<ProductWorkProcessItem>);
-    ElMessage.success('成本配置已保存 (报工将自动继承)');
+    ElMessage.success(t('production.product_processes.text_4098f83e703c'));
     costDialogVisible.value = false;
     await loadLinkedProcesses();
   } catch (e) {
-    handleCatchError(e, '保存成本配置失败');
+    handleCatchError(e, t('production.product_processes.text_bd1fc4fca29e'));
   } finally {
     costSaving.value = false;
   }
@@ -1181,7 +1183,7 @@ async function onCustomFieldsSaved() {
     <el-card>
       <div class="toolbar">
         <div class="toolbar-left">
-          <h2 style="margin: 0">Workflow 配置</h2>
+          <h2 style="margin: 0">{{ t('production.product_processes.text_3a875beb0493') }}</h2>
           <el-tag type="info">{{ factoryId }}</el-tag>
           <!-- SOP 全程称这个下拉框为「归属对象」(成品归属主路线 / 原料归属分流路线), 但界面上原本
                只有 placeholder 没有标签, 照 SOP 操作的人根本找不到它 (客户 2026-07-28 反馈
@@ -1192,10 +1194,10 @@ async function onCustomFieldsSaved() {
                「系统研判：原料分流」与这里的「成品 · 拓扑成品C」在同一屏上打架。
                真正说明这张图做什么的是画布顶部的「本图产出：…」。 -->
           <span class="toolbar-field-label toolbar-field-label--secondary">
-            存放位置（归属对象）
+            {{ t('production.product_processes.text_ad5201a21a40') }}
             <el-tooltip
               placement="bottom"
-              content="只决定这张工艺图存放在哪个成品/原料下面。一张图可以产出多个成品，实际产出以画布顶部「本图产出」为准。"
+              :content="t('production.product_processes.text_5a3295e96d20')"
             >
               <el-icon class="toolbar-field-hint-icon"><QuestionFilled /></el-icon>
             </el-tooltip>
@@ -1210,13 +1212,13 @@ async function onCustomFieldsSaved() {
           -->
           <div v-if="canvasTopologyType === 'JOINT_PRODUCTION'" class="joint-anchor-note"
                data-testid="joint-production-anchor">
-            <el-tag type="warning" effect="plain">联产</el-tag>
-            <span>不归属单一对象 —— 这张图 N 进 M 出，实际产出以画布顶部「本图产出」为准。</span>
+            <el-tag type="warning" effect="plain">{{ t('production.product_processes.text_c1c2d9f5df74') }}</el-tag>
+            <span>{{ t('production.product_processes.text_7cde0b691fe2') }}</span>
           </div>
           <el-select
             v-else
             v-model="selectedProductId"
-            placeholder="选择本条工艺存放在哪个成品或原料下（支持拼音首字母搜索）"
+            :placeholder="t('production.product_processes.text_a39a390c4b97')"
             filterable
             style="width: 360px"
             :loading="productsLoading"
@@ -1231,7 +1233,7 @@ async function onCustomFieldsSaved() {
               :value="p.id"
             />
           </el-select>
-          <span class="workflow-mode-hint">无需选择模式，发布时由画布自动识别</span>
+          <span class="workflow-mode-hint">{{ t('production.product_processes.text_b6a1ff646cf1') }}</span>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" @click="handleRefresh" />
@@ -1249,16 +1251,16 @@ async function onCustomFieldsSaved() {
         show-icon
       >
         <template #title>
-          还有 {{ producingElsewhere.length }} 张已启用的工艺图会产出「{{ selectedProductName }}」
+          {{ t('production.product_processes.text_83eec76b3911') }} {{ producingElsewhere.length }} {{ t('production.product_processes.text_4ad29298162b') }}{{ selectedProductName }}」
         </template>
         <div
           v-for="entry in producingElsewhere"
           :key="entry.workflowId"
           class="produced-by-row"
         >
-          <span class="produced-by-outputs">产出：{{ producingOutputSummary(entry) }}</span>
-          <span class="produced-by-anchor">存放在「{{ entry.ownerProductName }}」下</span>
-          <el-button link type="primary" @click="openProducingWorkflow(entry)">打开这张图</el-button>
+          <span class="produced-by-outputs">{{ t('production.product_processes.text_59e9fbe34333') }}{{ producingOutputSummary(entry) }}</span>
+          <span class="produced-by-anchor">{{ t('production.product_processes.text_21a824be8e2d') }}{{ entry.ownerProductName }}{{ t('production.product_processes.text_ed10f87155e1') }}</span>
+          <el-button link type="primary" @click="openProducingWorkflow(entry)">{{ t('production.product_processes.text_05c19a50b003') }}</el-button>
         </div>
       </el-alert>
 
@@ -1271,10 +1273,10 @@ async function onCustomFieldsSaved() {
         type="warning"
         :closable="false"
         show-icon
-        title="目前没有任何已启用的工艺图产出这个成品"
+        :title="t('production.product_processes.text_0e03ec030729')"
       >
         <div class="produced-by-row">
-          在下面的画布里画出它的工序与产出并发布，就会有图产出它。
+          {{ t('production.product_processes.text_e0435a87f0de') }}
         </div>
       </el-alert>
     </el-card>
@@ -1310,19 +1312,19 @@ async function onCustomFieldsSaved() {
       <el-collapse-item name="legacy">
         <template #title>
           <div class="legacy-title">
-            <span>兼容列表 · 现有报工运行时仍按这里的线性工序链执行</span>
-            <el-tag size="small" type="info">核对 / 兼容维护</el-tag>
+            <span>{{ t('production.product_processes.text_d522b0a6707d') }}</span>
+            <el-tag size="small" type="info">{{ t('production.product_processes.text_ea75dff157ee') }}</el-tag>
           </div>
         </template>
     <div class="content-layout">
       <!-- 左：产品选择 (fixed 280px) -->
       <el-card class="product-panel">
         <template #header>
-          <span style="font-weight: 600">选择产品</span>
+          <span style="font-weight: 600">{{ t('production.product_processes.text_8c2224e3daf9') }}</span>
         </template>
         <el-select
           v-model="selectedProductId"
-          placeholder="选择产品"
+          :placeholder="t('production.product_processes.text_8c2224e3daf9')"
           filterable
           style="width: 100%; margin-bottom: 12px"
           :loading="productsLoading"
@@ -1334,7 +1336,7 @@ async function onCustomFieldsSaved() {
         <div v-if="selectedProductId" class="product-info">
           <el-tag>{{ selectedProductName }}</el-tag>
           <el-text type="info" size="small" style="margin-top: 8px; display: block">
-            已配 {{ draftLinked.length }} 道工序
+            {{ t('production.product_processes.text_008ecfa121ff') }} {{ draftLinked.length }} {{ t('production.product_processes.text_46b393e3d684') }}
           </el-text>
         </div>
 
@@ -1345,14 +1347,14 @@ async function onCustomFieldsSaved() {
         <template #header>
           <div class="card-header">
             <div class="panel-titles">
-              <span class="panel-title-left">工序流程（按顺序执行）</span>
-              <span class="panel-title-right" v-if="selectedProductId && canWrite">可添加的工序</span>
+              <span class="panel-title-left">{{ t('production.product_processes.text_92f01ae3499b') }}</span>
+              <span class="panel-title-right" v-if="selectedProductId && canWrite">{{ t('production.product_processes.text_8c0dd6e200de') }}</span>
             </div>
           </div>
         </template>
 
         <div v-if="!selectedProductId" class="no-product-hint">
-          <el-empty description="请在左侧选择产品" :image-size="80" />
+          <el-empty :description="t('production.product_processes.text_1ec9825f57e1')" :image-size="80" />
         </div>
 
         <template v-else>
@@ -1370,7 +1372,7 @@ async function onCustomFieldsSaved() {
           <!-- ───── LEFT column: 工序链 (C1 drag + C4 draft) ───── -->
           <div class="chain-column">
             <div v-if="draftLinked.length === 0" class="empty-state">
-              <el-empty description="暂无工序，请从右侧添加" :image-size="60" />
+              <el-empty :description="t('production.product_processes.text_8975f01d5b10')" :image-size="60" />
             </div>
 
             <div
@@ -1389,69 +1391,69 @@ async function onCustomFieldsSaved() {
               @dragend="onDragEnd"
             >
               <!-- Drag handle hint -->
-              <div class="drag-handle" v-if="canWrite" title="拖拽排序">⠿</div>
+              <div class="drag-handle" v-if="canWrite" :title="t('production.product_processes.text_f1aa7326f38b')">⠿</div>
 
               <div class="step-number">{{ index + 1 }}</div>
               <div class="step-info">
                 <div class="step-name">
                   {{ item.processName || item.workProcessId }}
-                  <el-tag v-if="item.isPending" size="small" type="warning" style="margin-left: 6px">待保存</el-tag>
+                  <el-tag v-if="item.isPending" size="small" type="warning" style="margin-left: 6px">{{ t('production.product_processes.text_75b554d94fb4') }}</el-tag>
                 </div>
                 <div class="step-meta">
                   <el-tag v-if="item.processCategory" size="small" type="info">{{ item.processCategory }}</el-tag>
-                  <span class="step-unit">单位: {{ item.unitOverride || item.defaultUnit || '-' }}</span>
+                  <span class="step-unit">{{ t('production.product_processes.text_43791c715566') }} {{ item.unitOverride || item.defaultUnit || '-' }}</span>
                   <!-- Wave2 可配置报工粒度: 是否需报工 (默认勾选=逐道报; 取消=该工序免报) -->
                   <span class="step-reporting" v-if="canWrite">
                     <el-switch
                       :model-value="item.reportingRequired !== false"
                       size="small"
                       inline-prompt
-                      active-text="报工"
-                      inactive-text="免报"
+                      :active-text="t('production.product_processes.text_ffadae4a5588')"
+                      :inactive-text="t('production.product_processes.text_357b363a8d2e')"
                       @change="(val: boolean) => handleReportingRequiredChange(item, val)"
                     />
                     <el-tooltip
-                      content="开启=该工序需报工(逐道); 关闭=免报, 仅保留工序配置不生成报工任务 (适合中间工序, 只在领料/产出两点报工)"
+                      :content="t('production.product_processes.text_770aba23d4d6')"
                       placement="top"
                     >
                       <el-icon class="reporting-hint"><QuestionFilled /></el-icon>
                     </el-tooltip>
                   </span>
-                  <el-tag v-else-if="item.reportingRequired === false" size="small" type="warning">免报</el-tag>
+                  <el-tag v-else-if="item.reportingRequired === false" size="small" type="warning">{{ t('production.product_processes.text_357b363a8d2e') }}</el-tag>
                   <!-- 张权 R4 半成品注入工序: 开启后该工序逐道录入可从库里选已有半成品/成品直接投料 -->
                   <span class="step-injection" v-if="canWrite">
                     <el-switch
                       :model-value="item.allowSemiFinishedInjection === true"
                       size="small"
                       inline-prompt
-                      active-text="半成品注入"
-                      inactive-text="普通工序"
+                      :active-text="t('production.product_processes.text_af4c8afcf762')"
+                      :inactive-text="t('production.product_processes.text_3debd53fecd7')"
                       @change="(val: boolean) => handleInjectionChange(item, val)"
                     />
                     <el-tooltip placement="top">
                       <template #content>
-                        开启后, 此工序录入时可从仓库选已有的半成品/成品直接作为投料来源<br />
-                        (跳过前面的工序, 从这一道接着生产)。<br />
-                        用途: 生产第二个产品时不用重配前段工序, 直接从中段用已有半成品/成品接上。
+                        {{ t('production.product_processes.text_fd59501c3ba6') }}<br />
+                        {{ t('production.product_processes.text_504adebee52f') }}<br />
+                        {{ t('production.product_processes.text_aa9713b6dc9b') }}
                       </template>
                       <el-icon class="reporting-hint"><QuestionFilled /></el-icon>
                     </el-tooltip>
                   </span>
-                  <el-tag v-else-if="item.allowSemiFinishedInjection === true" size="small" type="success">半成品注入</el-tag>
+                  <el-tag v-else-if="item.allowSemiFinishedInjection === true" size="small" type="success">{{ t('production.product_processes.text_af4c8afcf762') }}</el-tag>
                   <!-- 多上游混批: 开启后本道报工可添加多个上游来源批, 关闭后只允许单一上游批次 -->
                   <span class="step-injection" v-if="canWrite">
                     <el-switch
                       :model-value="item.allowMultipleUpstreamSources === true"
                       size="small"
                       inline-prompt
-                      active-text="混批"
-                      inactive-text="单批"
+                      :active-text="t('production.product_processes.text_fd370509ba3c')"
+                      :inactive-text="t('production.product_processes.text_d1085fb77bc4')"
                       @change="(val: boolean) => handleMultipleUpstreamSourcesChange(item, val)"
                     />
                     <el-tooltip placement="top">
                       <template #content>
-                        开启后, 此工序报工时可选择多个上游批次并分别填写投料量。<br />
-                        关闭后, 此工序只走单一上游批次, 适合不需要混批追溯的简单工序。
+                        {{ t('production.product_processes.text_0fca2db70c5e') }}<br />
+                        {{ t('production.product_processes.text_71ce28435159') }}
                       </template>
                       <el-icon class="reporting-hint"><QuestionFilled /></el-icon>
                     </el-tooltip>
@@ -1462,26 +1464,26 @@ async function onCustomFieldsSaved() {
                       :model-value="item.allowFinishedGoodsSource === true"
                       size="small"
                       inline-prompt
-                      active-text="成品源"
-                      inactive-text="禁成品"
+                      :active-text="t('production.product_processes.text_c2370827c4d1')"
+                      :inactive-text="t('production.product_processes.text_92be9e0f7c65')"
                       @change="(val: boolean) => handleFinishedGoodsSourceChange(item, val)"
                     />
                     <el-tooltip
-                      content="开启后，报工来源批次可额外选择同产品族成品库存；默认关闭，避免把成品仓库存混入普通生产来源。"
+                      :content="t('production.product_processes.text_422e6804bafd')"
                       placement="top"
                     >
                       <el-icon class="reporting-hint"><QuestionFilled /></el-icon>
                     </el-tooltip>
                   </span>
                   <template v-else>
-                    <el-tag v-if="item.allowMultipleUpstreamSources === true" size="small" type="success">混批</el-tag>
-                    <el-tag v-if="item.allowFinishedGoodsSource === true" size="small" type="warning">成品源</el-tag>
+                    <el-tag v-if="item.allowMultipleUpstreamSources === true" size="small" type="success">{{ t('production.product_processes.text_fd370509ba3c') }}</el-tag>
+                    <el-tag v-if="item.allowFinishedGoodsSource === true" size="small" type="warning">{{ t('production.product_processes.text_c2370827c4d1') }}</el-tag>
                   </template>
                   <!-- G2 自定义字段: 已配置且至少 1 个启用项时显示提示 (Rule 1: 预先显示边界); 与读写模式无关, 始终展示汇总 -->
                   <el-tag
                     v-if="Array.isArray(item.customFieldSchema) && item.customFieldSchema.some((f: any) => f.enabled !== false)"
                     size="small" type="success">
-                    自定义字段×{{ item.customFieldSchema.filter((f: any) => f.enabled !== false).length }}
+                    {{ t('production.product_processes.text_77fa575e2174') }}{{ item.customFieldSchema.filter((f: any) => f.enabled !== false).length }}
                   </el-tag>
                 </div>
 
@@ -1492,7 +1494,7 @@ async function onCustomFieldsSaved() {
                     multiple
                     collapse-tags
                     collapse-tags-tooltip
-                    placeholder="设置负责人（可多选）"
+                    :placeholder="t('production.product_processes.text_6368d7bc05b9')"
                     clearable
                     filterable
                     :filter-method="(q: string) => { operatorFilterQuery[item.draftKey] = q }"
@@ -1510,21 +1512,21 @@ async function onCustomFieldsSaved() {
                 </div>
                 <div class="step-leader-readonly" v-else-if="item.responsibleWorkerId || (item.assigneeWorkerIds && item.assigneeWorkerIds.length > 0)">
                   <el-text type="info" size="small">
-                    负责人: {{ responsibleLabel(item) }}
+                    {{ t('production.product_processes.text_a1bee1c3eaad') }} {{ responsibleLabel(item) }}
                   </el-text>
                 </div>
               </div>
 
               <div class="step-actions" v-if="canWrite">
-                <el-button text size="small" v-if="!item.isPending" @click="openCostConfig(item)" title="成本配置 (报工自动继承)">成本</el-button>
-                <el-button text size="small" v-if="!item.isPending" @click="openCustomFieldConfig(item)" title="自定义字段 (波美度/添加剂量/备注等, 逐工序电子表格自动显示)">字段</el-button>
-                <el-button text size="small" :disabled="index === 0" @click="handleMoveUp(index)" title="上移">
+                <el-button text size="small" v-if="!item.isPending" @click="openCostConfig(item)" :title="t('production.product_processes.text_7dc2c480abc4')">{{ t('production.product_processes.text_639de58eb608') }}</el-button>
+                <el-button text size="small" v-if="!item.isPending" @click="openCustomFieldConfig(item)" :title="t('production.product_processes.text_3e41cabc0d7a')">{{ t('production.product_processes.text_49ecd0e342d6') }}</el-button>
+                <el-button text size="small" :disabled="index === 0" @click="handleMoveUp(index)" :title="t('production.product_processes.text_f853a70b1204')">
                   <el-icon><Rank /></el-icon>
                 </el-button>
-                <el-button text size="small" :disabled="index === draftLinked.length - 1" @click="handleMoveDown(index)" title="下移">
+                <el-button text size="small" :disabled="index === draftLinked.length - 1" @click="handleMoveDown(index)" :title="t('production.product_processes.text_e75e8b4e5c97')">
                   <el-icon><Rank /></el-icon>
                 </el-button>
-                <el-button type="danger" text size="small" @click="handleRemove(item)" title="移除">
+                <el-button type="danger" text size="small" @click="handleRemove(item)" :title="t('production.product_processes.text_6135d4159e89')">
                   <el-icon><Delete /></el-icon>
                 </el-button>
               </div>
@@ -1539,18 +1541,18 @@ async function onCustomFieldsSaved() {
             <div class="pool-filter">
               <el-select
                 v-model="poolCategoryFilter"
-                placeholder="全部类型"
+                :placeholder="t('production.product_processes.text_267c4a7a86dd')"
                 clearable
                 size="small"
                 style="width: 100%"
               >
-                <el-option label="全部类型" value="" />
+                <el-option :label="t('production.product_processes.text_267c4a7a86dd')" value="" />
                 <el-option v-for="cat in poolCategories" :key="cat" :label="cat" :value="cat" />
               </el-select>
             </div>
             <div v-if="filteredAvailableProcesses.length === 0" class="empty-hint">
               <el-text type="info" size="small">
-                {{ availableProcesses.length === 0 ? '所有工序已关联，或尚未创建工序' : '该类型下暂无可添加工序' }}
+                {{ availableProcesses.length === 0 ? t('production.product_processes.text_76de08266dc9') : t('production.product_processes.text_53ab7f3ddfc5') }}
               </el-text>
             </div>
             <div v-for="wp in filteredAvailableProcesses" :key="wp.id" class="available-item">
@@ -1559,7 +1561,7 @@ async function onCustomFieldsSaved() {
                 <el-tag v-if="wp.processCategory" size="small" type="info">{{ wp.processCategory }}</el-tag>
                 <span class="available-unit">{{ wp.unit }}</span>
               </div>
-              <el-button type="primary" text size="small" :icon="Plus" @click="handleAdd(wp)">添加</el-button>
+              <el-button type="primary" text size="small" :icon="Plus" @click="handleAdd(wp)">{{ t('production.product_processes.text_7a8a11ead507') }}</el-button>
             </div>
           </div>
         </div>
@@ -1570,59 +1572,59 @@ async function onCustomFieldsSaved() {
     </section>
 
     <!-- 工序成本配置 dialog (报工自动继承) -->
-    <el-dialog v-model="costDialogVisible" :title="`工序成本配置 — ${costEditName}`" width="540px">
+    <el-dialog v-model="costDialogVisible" :title="t('production.product_processes.text_d055c9882470', [costEditName])" width="540px">
       <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
-        title="报工时自动继承这些默认值, 操作员无需手填 (防呆); 报工显式传值时以报工为准。" />
+        :title="t('production.product_processes.text_7011bceb6123')" />
       <el-form label-width="120px">
-        <el-form-item label="默认成本类别">
-          <el-select v-model="costForm.defaultCostCategory" clearable placeholder="不设置 (按工序顺序启发式)" style="width: 100%">
-            <el-option label="原料 RAW_MATERIAL" value="RAW_MATERIAL" />
-            <el-option label="调料 SEASONING" value="SEASONING" />
-            <el-option label="辅料 AUXILIARY" value="AUXILIARY" />
-            <el-option label="包装 PACKAGING" value="PACKAGING" />
-            <el-option label="其他 OTHER" value="OTHER" />
+        <el-form-item :label="t('production.product_processes.text_b4325094197f')">
+          <el-select v-model="costForm.defaultCostCategory" clearable :placeholder="t('production.product_processes.text_f36f3d52e1df')" style="width: 100%">
+            <el-option :label="t('production.product_processes.text_b0763eae66e2')" value="RAW_MATERIAL" />
+            <el-option :label="t('production.product_processes.text_128a4d9d5753')" value="SEASONING" />
+            <el-option :label="t('production.product_processes.text_e0c5a8062d15')" value="AUXILIARY" />
+            <el-option :label="t('production.product_processes.text_914402eaeacb')" value="PACKAGING" />
+            <el-option :label="t('production.product_processes.text_caabd2e0031b')" value="OTHER" />
           </el-select>
         </el-form-item>
-        <el-form-item label="辅料分摊方式">
-          <el-select v-model="costForm.auxAllocMethod" clearable placeholder="不设置" style="width: 100%">
-            <el-option label="按产出量 BY_OUTPUT" value="BY_OUTPUT" />
-            <el-option label="固定比例 FIXED_RATIO" value="FIXED_RATIO" />
+        <el-form-item :label="t('production.product_processes.text_de9d8fb3f046')">
+          <el-select v-model="costForm.auxAllocMethod" clearable :placeholder="t('production.product_processes.text_4e30d7c9ed2b')" style="width: 100%">
+            <el-option :label="t('production.product_processes.text_7c0d0cbc2184')" value="BY_OUTPUT" />
+            <el-option :label="t('production.product_processes.text_e09920c8ad50')" value="FIXED_RATIO" />
           </el-select>
         </el-form-item>
-        <el-divider content-position="left" style="margin: 4px 0 12px">辅料标准单价对账 (抓多投/误差)</el-divider>
-        <el-form-item label="标准出成率">
+        <el-divider content-position="left" style="margin: 4px 0 12px">{{ t('production.product_processes.text_44228cb1384d') }}</el-divider>
+        <el-form-item :label="t('production.product_processes.text_ec72c7dc86e0')">
           <!-- 工艺保密: 无授权时后端不下发标准出成率; 不给输入框, 免得把空当成「没填」再去填 -->
-          <el-tag v-if="costYieldHidden" type="info" effect="plain">{{ PROCESS_SECRET_LABEL }}（需保密负责人授权）</el-tag>
+          <el-tag v-if="costYieldHidden" type="info" effect="plain">{{ PROCESS_SECRET_LABEL }}{{ t('production.product_processes.text_edc88e391078') }}</el-tag>
           <el-input-number v-else v-model="costForm.standardYieldPct" :min="0" :max="300" :precision="2"
-            controls-position="right" placeholder="如 85 = 85%" style="width: 200px" />
-          <span style="margin-left: 8px; color: #909399; font-size: 12px">% (配方率, 投料对账基准; 保水工序可 &gt;100)</span>
+            controls-position="right" :placeholder="t('production.product_processes.text_0c6661763a3f')" style="width: 200px" />
+          <span style="margin-left: 8px; color: #909399; font-size: 12px">{{ t('production.product_processes.text_e54ee98f8750') }}</span>
         </el-form-item>
-        <el-form-item label="辅料单价">
+        <el-form-item :label="t('production.product_processes.text_2d53478a4ef2')">
           <el-input-number v-model="costForm.auxUnitPrice" :min="0" :precision="4"
-            controls-position="right" placeholder="元/kg" style="width: 200px" />
-          <span style="margin-left: 8px; color: #909399; font-size: 12px">元/kg (离线按配方算好; 不填按 0 计)</span>
+            controls-position="right" :placeholder="t('production.product_processes.text_9323c9559882')" style="width: 200px" />
+          <span style="margin-left: 8px; color: #909399; font-size: 12px">{{ t('production.product_processes.text_d650075ea9f2') }}</span>
         </el-form-item>
-        <el-form-item label="单价基准">
-          <el-select v-model="costForm.auxBasis" clearable placeholder="不设置 (默认按投入侧)" style="width: 200px">
-            <el-option label="投入侧 INPUT" value="INPUT" />
-            <el-option label="产出侧 OUTPUT" value="OUTPUT" />
+        <el-form-item :label="t('production.product_processes.text_015858f39cf6')">
+          <el-select v-model="costForm.auxBasis" clearable :placeholder="t('production.product_processes.text_98d29b39de8f')" style="width: 200px">
+            <el-option :label="t('production.product_processes.text_82cb1c14f05a')" value="INPUT" />
+            <el-option :label="t('production.product_processes.text_9868b2b2cfe0')" value="OUTPUT" />
           </el-select>
-          <span style="margin-left: 8px; color: #909399; font-size: 12px">元/kg 乘投入还是产出侧 kg (保水工序须选)</span>
+          <span style="margin-left: 8px; color: #909399; font-size: 12px">{{ t('production.product_processes.text_70359d7d7fd6') }}</span>
         </el-form-item>
-        <el-form-item label="包装明细模板">
+        <el-form-item :label="t('production.product_processes.text_e2c45eed3714')">
           <div style="width: 100%">
             <div v-for="(row, i) in costForm.packagingTemplate" :key="i" style="display:flex; gap:8px; margin-bottom:6px">
-              <el-input v-model="row.name" placeholder="包材名 (膜/气体/标签/其他)" style="flex:1" />
+              <el-input v-model="row.name" :placeholder="t('production.product_processes.text_fa9d9841f621')" style="flex:1" />
               <el-input-number v-model="row.cost" :min="0" :precision="2" controls-position="right" style="width:140px" />
-              <el-button text type="danger" @click="removePkgRow(i)">删</el-button>
+              <el-button text type="danger" @click="removePkgRow(i)">{{ t('production.product_processes.text_8d3ba65b9421') }}</el-button>
             </div>
-            <el-button text type="primary" @click="addPkgRow">+ 添加包材项</el-button>
+            <el-button text type="primary" @click="addPkgRow">{{ t('production.product_processes.text_c841bacba358') }}</el-button>
           </div>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="costDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="costSaving" @click="saveCostConfig">保存</el-button>
+        <el-button @click="costDialogVisible = false">{{ t('production.product_processes.text_2cd0f3be8738') }}</el-button>
+        <el-button type="primary" :loading="costSaving" @click="saveCostConfig">{{ t('production.product_processes.text_a3030bf8f16d') }}</el-button>
       </template>
     </el-dialog>
 
@@ -1638,18 +1640,18 @@ async function onCustomFieldsSaved() {
     <!-- 从产品复制工序链 dialog -->
     <el-dialog
       v-model="copyChainDialogVisible"
-      title="从产品复制工序链"
+      :title="t('production.product_processes.text_8c0028129555')"
       width="420px"
       :close-on-click-modal="false"
     >
       <el-form label-width="90px">
-        <el-form-item label="目标产品">
+        <el-form-item :label="t('production.product_processes.text_6bf1b15bb068')">
           <el-tag>{{ selectedProductName }}</el-tag>
         </el-form-item>
-        <el-form-item label="复制来源">
+        <el-form-item :label="t('production.product_processes.text_bc5fb37a26de')">
           <el-select
             v-model="copyChainSourceId"
-            placeholder="选择源产品"
+            :placeholder="t('production.product_processes.text_4f4ef63498b2')"
             filterable
             style="width: 100%"
           >
@@ -1667,16 +1669,16 @@ async function onCustomFieldsSaved() {
         :closable="false"
         show-icon
         style="margin-top: 4px"
-        title="目标产品工序链须为空才可复制。若已有工序，后端将提示请先清空目标工序链。"
+        :title="t('production.product_processes.text_fb0c1698196b')"
       />
       <template #footer>
-        <el-button @click="copyChainDialogVisible = false">取消</el-button>
+        <el-button @click="copyChainDialogVisible = false">{{ t('production.product_processes.text_2cd0f3be8738') }}</el-button>
         <el-button
           type="primary"
           :disabled="!copyChainSourceId"
           :loading="copyChainLoading"
           @click="confirmCopyChain"
-        >确认复制</el-button>
+        >{{ t('production.product_processes.text_559e976912d7') }}</el-button>
       </template>
     </el-dialog>
   </div>

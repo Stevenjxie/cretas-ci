@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readExpandedSource } from '@/__tests__/helpers/i18nSource';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -6,7 +6,8 @@ import {
   usesSemiFinishedCode,
 } from '../workProcessOutputKind';
 
-const source = readFileSync(resolve(import.meta.dirname, '../index.vue'), 'utf8');
+const source = readExpandedSource(resolve(import.meta.dirname, '../index.vue'))
+  .replace(/:(title|placeholder|label)="t\(("[^"]+")\)"/g, '$1=$2');
 
 describe('work process output kind', () => {
   it('defaults missing legacy values to SEMI_FINISHED', () => {
@@ -33,7 +34,7 @@ describe('work process output kind', () => {
     expect(source).toContain('v-for="category in processCategoryOptions"');
     expect(source).toContain('label="＋ 创建新类别"');
     expect(source).toContain('function confirmNewCategory()');
-    expect(source).toContain('类别“${duplicate}”已存在');
+    expect(source).toContain('类别“{0}”已存在，已为你选中", [duplicate]');
     expect(source).toContain('createCategory: isNewCategory.value');
     expect(source).toContain('placeholder="选择工序类别"');
     expect(source).toContain('placeholder="搜索工序名称、编码或类别"');

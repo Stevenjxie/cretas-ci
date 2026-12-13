@@ -1,12 +1,15 @@
+import { useT } from '@/i18n-pilot/useT';
 import type { WorkProcessTaskItem } from '@/api/processProduction';
+
+const { t } = useT();
 
 export const TERMINAL_TASK_STATUSES = ['COMPLETED', 'SKIPPED', 'CANCELLED'] as const;
 
 export function taskAssignmentDisabledReason(status: string | null | undefined): string | null {
   const normalized = String(status || '').toUpperCase();
-  if (normalized === 'COMPLETED') return '这道工序已经完工，不能再改负责人';
-  if (normalized === 'SKIPPED') return '这道工序已经跳过，不能再改负责人';
-  if (normalized === 'CANCELLED') return '这道工序已经取消，不能再改负责人';
+  if (normalized === 'COMPLETED') return t('production.assignment.completed');
+  if (normalized === 'SKIPPED') return t('production.assignment.skipped');
+  if (normalized === 'CANCELLED') return t('production.assignment.cancelled');
   return null;
 }
 
@@ -40,7 +43,7 @@ interface AssignTasksOptions {
 }
 
 function taskName(task: WorkProcessTaskItem) {
-  return task.processName || `第${task.processOrder}道工序`;
+  return task.processName || t('production.assignment.step', [task.processOrder]);
 }
 
 function failureFor(task: WorkProcessTaskItem, reason: string): AssignmentFailure {
@@ -53,7 +56,7 @@ function failureFor(task: WorkProcessTaskItem, reason: string): AssignmentFailur
 }
 
 function errorMessage(error: unknown) {
-  return error instanceof Error && error.message ? error.message : '请求失败';
+  return error instanceof Error && error.message ? error.message : t('production.assignment.requestFailed');
 }
 
 /**
@@ -80,11 +83,11 @@ export async function assignTasksWithReadback(options: AssignTasksOptions): Prom
         expectedAssignee == null ? { clearAssignee: true } : { assignedTo: expectedAssignee },
       );
       if (!response.success || !response.data) {
-        failed.push(failureFor(task, response.message || '保存失败'));
+        failed.push(failureFor(task, response.message || t('production.assignment.saveFailed')));
         continue;
       }
       if ((response.data.assignedTo ?? null) !== expectedAssignee) {
-        failed.push(failureFor(task, '保存响应中的负责人不一致'));
+        failed.push(failureFor(task, t('production.assignment.wrongOperator')));
         continue;
       }
       succeeded.push(task);
@@ -101,7 +104,7 @@ export async function assignTasksWithReadback(options: AssignTasksOptions): Prom
   try {
     const readback = await options.reloadTasks();
     if (!readback.success || !Array.isArray(readback.data)) {
-      const reason = readback.message || '保存后回读失败，不能确认负责人已生效';
+      const reason = readback.message || t('production.assignment.readFailed');
       failed.push(...succeeded.map((task) => failureFor(task, reason)));
       succeeded.splice(0, succeeded.length);
     } else {
@@ -111,13 +114,13 @@ export async function assignTasksWithReadback(options: AssignTasksOptions): Prom
         const task = succeeded[index];
         const actual = byId.get(task.id);
         if (!actual || (actual.assignedTo ?? null) !== expectedAssignee) {
-          failed.push(failureFor(task, '保存后回读的负责人不一致'));
+          failed.push(failureFor(task, t('production.assignment.mismatch')));
           succeeded.splice(index, 1);
         }
       }
     }
   } catch (error) {
-    const reason = `保存后回读失败：${errorMessage(error)}`;
+    const reason = t('production.assignment.readError', [errorMessage(error)]);
     failed.push(...succeeded.map((task) => failureFor(task, reason)));
     succeeded.splice(0, succeeded.length);
   }
