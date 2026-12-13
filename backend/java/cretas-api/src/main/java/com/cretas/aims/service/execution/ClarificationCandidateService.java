@@ -126,7 +126,7 @@ public class ClarificationCandidateService {
             Long userId,
             String userRole,
             String mode) {
-        return collectCandidateActions(matchResult, factoryId, userId, userRole, mode, new String[1]);
+        return collectCandidateActions(matchResult, factoryId, userId, userRole, mode, new ChoiceContext());
     }
 
     static final String STATUS_NEED_CLARIFICATION = "NEED_CLARIFICATION";
@@ -136,20 +136,30 @@ public class ClarificationCandidateService {
     public record Clarification(List<IntentExecuteResponse.SuggestedAction> actions, String message, String status) { }
 
     /**
-     * 候选 + 话术 + 状态。业务候选一个都没剩、且<b>排名最高的那个</b> (识别给的顺序里第一个在本厂配置里存在的业务候选)
+     * READ 首选被拒时不能让低排名候选顶替。其它模式仍只在业务候选一个都没剩、且排名最高的那个
      * 是因为当前账号没有权限被滤掉时, 不再说「没有可安全提供的业务选项」, 而是按执行期同一份拒答说明缺什么权限
      * (状态 PERMISSION_DENIED, 文案就是它在执行期会得到的那句: 工具 RBAC / 意图权限码 / 旧角色串 / 一线写门 / Skill 预检)。
-     * 只看排名最高的那个 (#1788 审查 L1): 排在后面的低置信候选因权限被滤掉时不报权限, 免得点名一个与问题无关的功能。
+     * 只看首选 (#1788)。READ 在可供本厂选择的业务项中判首位，不能拿低排名的拒绝顶替可用的首选。
      * 不是权限原因 (没有候选 / 本厂没配 / 业态不符 / 只读模式) ⇒ 照旧澄清, 话术给可问的示例。
      * 2026-11-16 复跑: sales_manager 问「哪个产品毛利率最高」候选全被财务权限滤掉, 只得到「重新描述」。
      */
     Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole, String mode) {
-        String[] topPermissionDenial = new String[1];
+        return clarify(matchResult, factoryId, userId, userRole, mode, true);
+    }
+
+    Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
+                          String mode, boolean reportPermissionDenial) {
+        ChoiceContext choices = new ChoiceContext();
         List<IntentExecuteResponse.SuggestedAction> actions =
-                collectCandidateActions(matchResult, factoryId, userId, userRole, mode, topPermissionDenial);
+                collectCandidateActions(matchResult, factoryId, userId, userRole, mode, choices);
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
-        if (noBusinessChoice && topPermissionDenial[0] != null) {
-            return new Clarification(actions, topPermissionDenial[0], STATUS_PERMISSION_DENIED);
+        if (reportPermissionDenial && choices.topPermissionDenial != null && (noBusinessChoice || MODE_READ.equalsIgnoreCase(mode))) {
+            if (choices.verifiedUpload != null) {
+                // 本轮已验证的上传表是用户自己的选择，不能让其它业务候选顶替被拒首选。
+                var uploadOnly = List.of(choices.verifiedUpload);
+                return new Clarification(uploadOnly, clarificationMessage(uploadOnly), STATUS_NEED_CLARIFICATION);
+            }
+            return new Clarification(rephraseOnly(), choices.topPermissionDenial, STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
                 && actions.stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())
@@ -187,18 +197,23 @@ public class ClarificationCandidateService {
         return new Clarification(actions, clarificationMessage(actions), STATUS_NEED_CLARIFICATION);
     }
 
+    private static final class ChoiceContext {
+        String topPermissionDenial;
+        IntentExecuteResponse.SuggestedAction verifiedUpload;
+    }
+
     private List<IntentExecuteResponse.SuggestedAction> collectCandidateActions(
             IntentMatchResult matchResult,
             String factoryId,
             Long userId,
             String userRole,
             String mode,
-            String[] topPermissionDenial) {
+            ChoiceContext choices) {
         List<IntentExecuteResponse.SuggestedAction> actions = new ArrayList<>();
         List<IntentExecuteResponse.SuggestedAction> conversationOptions = new ArrayList<>();
         Set<String> seenCodes = new HashSet<>();
         boolean topRankedSeen = false;
-        boolean uploadOffered = false;
+        boolean readMode = MODE_READ.equalsIgnoreCase(mode);
 
         if (matchResult != null && hasIdentity(factoryId, userId, userRole)) {
             DomainResolution domainResolution = resolveFactoryDomain(factoryId);
@@ -222,19 +237,19 @@ public class ClarificationCandidateService {
                     }
                     if (UploadAnalysisEntryService.CODE.equals(code)) {
                         // 已验证上传源那一轮的正式只读选项 (按名次参与收集 / 计数); 没盖章 = 不是候选, 跳过。
-                        // 不占「排名最高的系统业务候选」位: 系统第一名无权限时仍按名次报它自己的权限拒绝。
+                        // 不占「排名最高的系统业务候选」位，READ 首选被拒时只保留已验证的上传表。
                         Long uploadId = matchResult.getVerifiedUploadSourceId();
                         if (uploadId != null) {
-                            actions.add(UploadAnalysisEntryService.choiceAction(
-                                    factoryId, uploadId, candidate.getConfidence()));
-                            uploadOffered = true;
+                            choices.verifiedUpload = UploadAnalysisEntryService.choiceAction(
+                                    factoryId, uploadId, candidate.getConfidence());
+                            actions.add(choices.verifiedUpload);
                         }
                         continue;
                     }
                     AIIntentConfig config = currentActiveConfig(factoryId, code);
-                    // 排名最高的业务候选 = 识别顺序里第一个在本厂配置里存在的业务候选; 只有它的权限拒绝会被说出来
+                    // 非 READ 保留原来的本厂配置顺序。READ 只按通过可选性检查的业务项排名。
                     boolean topRanked = config != null && !topRankedSeen && !NON_BUSINESS_OPTIONS.contains(code);
-                    if (topRanked) {
+                    if (topRanked && !readMode) {
                         topRankedSeen = true;
                     }
                     if (config == null
@@ -242,12 +257,20 @@ public class ClarificationCandidateService {
                             || !modeAllowed(config, factoryId, mode)) {
                         continue;
                     }
-                    java.util.Optional<Denial> denial = callerDenial(config, factoryId, userId, userRole);
+                    java.util.Optional<Denial> denial = callerDenial(config, factoryId, userId, userRole, readMode && topRanked);
+                    // 一线受众名单隐藏的 READ 项不可选，不占首位。
+                    if (readMode && (!FrontlineReadAudience.offeredTo(code, userRole)
+                            || denial.isPresent() && !denial.get().permission())) {
+                        continue;
+                    }
+                    if (topRanked && readMode) {
+                        topRankedSeen = true;
+                    }
                     if (denial.isPresent()
                             // 读意图没配 required_roles 时上面全放行; 仓库工作台那几个对一线角色按受众名单再收一次
-                            || !FrontlineReadAudience.offeredTo(code, userRole)) {
+                            || (!readMode && !FrontlineReadAudience.offeredTo(code, userRole))) {
                         if (topRanked && denial.isPresent() && denial.get().permission()) {
-                            topPermissionDenial[0] = denial.get().message();
+                            choices.topPermissionDenial = denial.get().message();
                         }
                         continue;
                     }
@@ -269,7 +292,7 @@ public class ClarificationCandidateService {
         // The model asked the user to choose. Permission filtering must never
         // turn a set of unresolved business options into a single suggestion.
         // 唯一剩下的是用户已选定的上传表 (系统项因权限 / 配置没留下): 它不是权限过滤出来的「单个建议」, 保留按钮。
-        if (actions.size() == 1 && !uploadOffered && matchResult.getTimingMs() != null
+        if (actions.size() == 1 && choices.verifiedUpload == null && matchResult.getTimingMs() != null
                 && Long.valueOf(1L).equals(matchResult.getTimingMs().get("decisionMultiChoiceOnly"))) {
             return rephraseOnly();
         }
@@ -518,8 +541,18 @@ public class ClarificationCandidateService {
 
     /** {@link #callerMayUse} 的判定本体: 意图权限在前, 工具 / Skill / 一线门在后 (与原短路顺序相同)。 */
     java.util.Optional<Denial> callerDenial(AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        return callerDenial(config, factoryId, userId, userRole, false);
+    }
+
+    private java.util.Optional<Denial> callerDenial(AIIntentConfig config, String factoryId, Long userId,
+                                                   String userRole, boolean rankReadChoice) {
         java.util.Optional<Denial> permission = permissionDenial(config, factoryId, userId, userRole);
-        return permission.isPresent() ? permission : toolGateDenial(config, factoryId, userId, userRole);
+        // An intent-level denial must not give an unregistered or disabled tool a rank.
+        if (permission.isPresent() && (!rankReadChoice || toolRegistry == null
+                || config.getToolName() == null || config.getToolName().isBlank())) {
+            return permission;
+        }
+        return toolGateDenial(config, factoryId, userId, userRole, permission);
     }
 
     /**
@@ -531,7 +564,8 @@ public class ClarificationCandidateService {
      * 此外一线写门照旧: 一线角色 + 写意图 + 本厂没开放
      * ⇒ 不出这个选项 (2026-10-06: 此前按钮照出, 点了才被 #939 的门拒绝)。
      */
-    private java.util.Optional<Denial> toolGateDenial(AIIntentConfig config, String factoryId, Long userId, String userRole) {
+    private java.util.Optional<Denial> toolGateDenial(AIIntentConfig config, String factoryId, Long userId,
+                                                     String userRole, java.util.Optional<Denial> intentDenial) {
         try {
             ToolExecutor tool = null;
             String toolName = config.getToolName();
@@ -550,6 +584,7 @@ public class ClarificationCandidateService {
                 if (ToolExecutionAdmission.refusal(toolRegistry, tool, config, factoryId, userId).isPresent()) {
                     return Denial.other();
                 }
+                if (intentDenial.isPresent()) return intentDenial;
                 java.util.Map<String, Object> trusted = new HashMap<>();
                 TrustedExecutionContext.enforcePrincipal(trusted, factoryId, userId, userRole);
                 java.util.Optional<String> reason = toolPermissionChain.denyReason(tool, factoryId, userRole, config, trusted);
