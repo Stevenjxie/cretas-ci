@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -33,6 +35,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -60,14 +63,17 @@ class ShortageApproverContractTest {
                 .formatted(config));
     }
 
+    private PermissionInterceptor interceptor;
+    private ApprovalWorkflowServiceImpl oa;
+
     @BeforeEach
     void setup() {
         configure(SINGLE);
         var mapper = new ObjectMapper();
-        var interceptor = new PermissionInterceptor(permissions, users, mapper);
+        interceptor = new PermissionInterceptor(permissions, users, mapper);
         var registry = new DecisionTypeMetadataRegistry();
         registry.init();
-        var oa = new ApprovalWorkflowServiceImpl(workflows, mapper);
+        oa = new ApprovalWorkflowServiceImpl(workflows, mapper);
         ReflectionTestUtils.setField(oa, "decisionTypeMetadataRegistry", registry);
         var policy = new ShortageDecisionPolicy(workflows, users, mapper);
         ReflectionTestUtils.setField(oa, "shortageDecisionPolicy", policy);
@@ -115,6 +121,51 @@ class ShortageApproverContractTest {
 
     private void active() {
         when(workflows.findActiveByDecisionType("F1", DecisionType.SHORTAGE_DECISION)).thenReturn(List.of(flow));
+    }
+
+    @Test void applicationScanWiresPolicyIntoBothGuards() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(ApprovalWorkflowRepository.class, () -> workflows);
+            context.registerBean(UserRepository.class, () -> users);
+            context.registerBean(PermissionService.class, () -> permissions);
+            context.registerBean(ObjectMapper.class, () -> new ObjectMapper());
+            // Keep Spring's default component filters. Never explicitly register the policy.
+            var scanner = new ClassPathBeanDefinitionScanner(context);
+            var components = Set.of(PermissionInterceptor.class.getName(), ApprovalWorkflowServiceImpl.class.getName(),
+                    ShortageDecisionPolicy.class.getName(), DecisionTypeMetadataRegistry.class.getName());
+            scanner.addExcludeFilter((reader, factory) -> !components.contains(reader.getClassMetadata().getClassName()));
+            scanner.scan(com.cretas.aims.CretasBackendApplication.class.getPackageName());
+            context.refresh();
+            var policy = context.getBean(ShortageDecisionPolicy.class);
+            for (var guard : List.of(context.getBean(PermissionInterceptor.class),
+                    context.getBean(ApprovalWorkflowServiceImpl.class))) {
+                org.junit.jupiter.api.Assertions.assertSame(policy, ReflectionTestUtils.getField(guard, "shortageDecisionPolicy"));
+            }
+        }
+    }
+
+    @Test void missingPolicyCannotUseLegacyPermission() throws Exception {
+        ReflectionTestUtils.setField(interceptor, "shortageDecisionPolicy", null);
+        decide(factory(10, "F1")).andExpect(status().isForbidden());
+        verifyNoInteractions(actions, cases, events);
+    }
+
+    @Test void missingPolicyCannotPublish() throws Exception {
+        ReflectionTestUtils.setField(oa, "shortageDecisionPolicy", null);
+        rejectPublish();
+    }
+
+    @Test void anonymousDecisionRequiresAuthentication() throws Exception {
+        mvc.perform(post("/api/mobile/F1/shortage-cases/C/decision")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(actions, cases, events);
+    }
+
+    @Test void disabledSignerBlocksEveryone() throws Exception {
+        active();
+        users.findByIdAndFactoryId(9L, "F1").orElseThrow().setIsActive(false);
+        decide(factory(9, "F1")).andExpect(status().isForbidden());
+        decide(factory(10, "F1")).andExpect(status().isForbidden());
+        verifyNoInteractions(actions, cases, events);
     }
 
     @Test void noFlowKeepsPermission() throws Exception {
@@ -192,14 +243,37 @@ class ShortageApproverContractTest {
         publish().andExpect(status().isOk()).andExpect(jsonPath("$.data.publishStatus").value("published"));
     }
 
-    @Test void editorApproveRejectGraphPublishes() throws Exception {
+    // web-admin approval-workflow-editor/lib/stepGraph.ts stepsToGraph, one named approval.
+    private void editorGraph(String emptyAction) {
+        flow.setStartNodeId("start");
         flow.setNodesJson("""
-                [{"id":"s","type":"start"},{"id":"a","type":"approval","config":%s},
-                 {"id":"yes","type":"end","config":{"outcome":"APPROVED"}},
-                 {"id":"no","type":"end","config":{"outcome":"REJECTED"}}]""".formatted(SINGLE));
+                [{"id":"start","type":"start","label":"发起","position":{"x":240,"y":40},"config":{}},
+                 {"id":"a","type":"approval","label":"审批","position":{"x":240,"y":120},
+                  "config":{"approverRoles":[],"approverUserIds":["9"],"requiredApprovers":1,"approvalMode":"or","emptyAction":"%s"}},
+                 {"id":"approved","type":"end","label":"通过","position":{"x":400,"y":260},"config":{"outcome":"APPROVED"}},
+                 {"id":"rejected","type":"end","label":"拒绝","position":{"x":80,"y":260},"config":{"outcome":"REJECTED"}}]"""
+                .formatted(emptyAction));
         flow.setEdgesJson("""
-                [{"source":"s","target":"a"},{"source":"a","target":"yes","condition":"#decision == 'APPROVE'"},
-                 {"source":"a","target":"no","condition":"#decision == 'REJECT'"}]""");
+                [{"id":"e_start_a","source":"start","target":"a","priority":0},
+                 {"id":"e_a_approve","source":"a","target":"approved","label":"通过","condition":"#decision == 'APPROVE'","priority":0},
+                 {"id":"e_a_reject","source":"a","target":"rejected","label":"驳回","condition":"#decision == 'REJECT'","priority":1}]""");
+    }
+
+    @Test void editorApproveRejectGraphPublishes() throws Exception {
+        editorGraph("block");
+        publish().andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"pass", "skip", "auto-approve"})
+    void editorCannotBypassSigner(String action) throws Exception {
+        editorGraph(action);
+        rejectPublish();
+    }
+
+    @Test void explicitNullRolesAreAbsent() throws Exception {
+        configure("""
+                {"approverRoles":null,"approverUserIds":["9"],"approverUserLabels":["审批人"],"approverRoleLabels":[],"mode":"ANY"}""");
         publish().andExpect(status().isOk());
     }
 

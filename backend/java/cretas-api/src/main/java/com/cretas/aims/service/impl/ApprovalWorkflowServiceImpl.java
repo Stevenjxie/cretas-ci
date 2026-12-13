@@ -45,7 +45,7 @@ public class ApprovalWorkflowServiceImpl implements ApprovalWorkflowService {
     @Autowired
     private DecisionTypeMetadataRegistry decisionTypeMetadataRegistry;
 
-    @Autowired
+    @Autowired(required = false)
     private ShortageDecisionPolicy shortageDecisionPolicy;
 
     private static final Set<String> VALID_NODE_TYPES = Set.of(
@@ -339,6 +339,9 @@ public class ApprovalWorkflowServiceImpl implements ApprovalWorkflowService {
 
     private void validateShortageSigner(ApprovalWorkflow workflow) {
         if (workflow.getDecisionType() == DecisionType.SHORTAGE_DECISION) {
+            if (shortageDecisionPolicy == null) {
+                throw ShortageDecisionPolicy.invalidSigner();
+            }
             shortageDecisionPolicy.requireSigner(workflow);
         }
     }

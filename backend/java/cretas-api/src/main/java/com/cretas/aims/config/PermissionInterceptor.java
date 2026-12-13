@@ -36,7 +36,7 @@ import java.util.Optional;
 @Component
 public class PermissionInterceptor implements HandlerInterceptor {
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ShortageDecisionPolicy shortageDecisionPolicy;
 
     private final PermissionService permissionService;
@@ -77,10 +77,15 @@ public class PermissionInterceptor implements HandlerInterceptor {
 
         var typed = com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null);
         if (annotation.shortageDecision()) {
+            if (typed == null) {
+                sendError(response, HttpServletResponse.SC_UNAUTHORIZED, ErrorMessages.text("guard.permissionUnauthorized"));
+                return false;
+            }
             Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
             String factoryId = variables instanceof Map<?, ?> path && path.get("factoryId") instanceof String id
                     ? id : null;
-            var access = shortageDecisionPolicy.access(factoryId, typed);
+            var access = shortageDecisionPolicy == null ? ShortageDecisionPolicy.Access.DENY
+                    : shortageDecisionPolicy.access(factoryId, typed);
             if (access == ShortageDecisionPolicy.Access.ALLOW) return true;
             if (access != ShortageDecisionPolicy.Access.LEGACY) {
                 sendError(response, HttpServletResponse.SC_FORBIDDEN, ErrorMessages.text("shortage.decision.denied"));

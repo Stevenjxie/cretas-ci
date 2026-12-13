@@ -63,31 +63,32 @@ public class ShortageDecisionPolicy {
                     .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .<ApprovalWorkflowEdge[]>readValue(flow.getEdgesJson());
             var approvals = Arrays.stream(nodes).filter(n -> "approval".equals(n.getType())).toList();
-            if (approvals.size() != 1) throw invalid();
+            if (approvals.size() != 1) throw invalidSigner();
             var approval = approvals.get(0);
             validateRoute(flow.getStartNodeId(), nodes, edges, approval.getId());
             long id = signerId(approval.getConfig());
             users.findByIdAndFactoryId(id, flow.getFactoryId())
-                    .filter(u -> Boolean.TRUE.equals(u.getIsActive())).orElseThrow(this::invalid);
+                    .filter(u -> Boolean.TRUE.equals(u.getIsActive())).orElseThrow(ShortageDecisionPolicy::invalidSigner);
             return id;
         } catch (JsonProcessingException | IllegalArgumentException | NullPointerException malformed) {
-            throw invalid();
+            throw invalidSigner();
         }
     }
 
     private long signerId(Map<String, Object> config) {
         if (!(config.get("approverUserIds") instanceof List<?> ids) || ids.size() != 1
-                || !List.of().equals(config.getOrDefault("approverRoles", List.of()))
+                || (config.get("approverRoles") != null && !List.of().equals(config.get("approverRoles")))
+                || !"block".equals(config.getOrDefault("emptyAction", "block"))
                 || !Integer.valueOf(1).equals(config.getOrDefault("requiredApprovers", 1))
                 || !"ANY".equals(config.getOrDefault("mode", "ANY"))
                 || !"or".equals(config.getOrDefault("approvalMode", "or"))
                 || !Set.of("approverUserIds", "approverUserLabels", "approverRoles", "approverRoleLabels",
-                        "requiredApprovers", "mode", "approvalMode", "timeoutMinutes").containsAll(config.keySet())) {
-            throw invalid();
+                        "requiredApprovers", "mode", "approvalMode", "timeoutMinutes", "emptyAction").containsAll(config.keySet())) {
+            throw invalidSigner();
         }
         String value = String.valueOf(ids.get(0));
         long id = Long.parseLong(value);
-        if (id <= 0 || !Long.toString(id).equals(value)) throw invalid();
+        if (id <= 0 || !Long.toString(id).equals(value)) throw invalidSigner();
         return id;
     }
 
@@ -98,18 +99,18 @@ public class ShortageDecisionPolicy {
         boolean hasStart = false;
         for (var node : nodes) {
             String id = node.getId();
-            if (id == null || id.isBlank() || !ids.add(id)) throw invalid();
+            if (id == null || id.isBlank() || !ids.add(id)) throw invalidSigner();
             switch (node.getType()) {
                 case "start" -> {
-                    if (!id.equals(start)) throw invalid();
+                    if (!id.equals(start)) throw invalidSigner();
                     hasStart = true;
                 }
                 case "end" -> ends.add(id);
                 case "approval" -> { /* cardinality checked by requireSigner */ }
-                default -> throw invalid();
+                default -> throw invalidSigner();
             }
         }
-        if (!hasStart || ends.isEmpty() || ends.size() > 2 || edges.length != ends.size() + 1) throw invalid();
+        if (!hasStart || ends.isEmpty() || ends.size() > 2 || edges.length != ends.size() + 1) throw invalidSigner();
         Set<String> conditions = new HashSet<>();
         boolean entered = false;
         for (var edge : edges) {
@@ -117,14 +118,14 @@ public class ShortageDecisionPolicy {
             if (start.equals(edge.getSource()) && signer.equals(edge.getTarget()) && condition.isEmpty()) {
                 entered = true;
             } else if (!signer.equals(edge.getSource()) || !ends.remove(edge.getTarget()) || !conditions.add(condition)) {
-                throw invalid();
+                throw invalidSigner();
             }
         }
         if (!entered || !ends.isEmpty() || !(conditions.equals(Set.of(""))
-                || conditions.equals(Set.of("#decision == 'APPROVE'", "#decision == 'REJECT'")))) throw invalid();
+                || conditions.equals(Set.of("#decision == 'APPROVE'", "#decision == 'REJECT'")))) throw invalidSigner();
     }
 
-    private BusinessException invalid() {
+    public static BusinessException invalidSigner() {
         return new BusinessException(400, ErrorMessages.text("shortage.decision.single_signer"))
                 .withCode("SHORTAGE_SINGLE_APPROVER_REQUIRED").withHintTarget("nodes");
     }
