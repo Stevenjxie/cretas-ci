@@ -154,8 +154,12 @@ public class ClarificationCandidateService {
                 collectCandidateActions(matchResult, factoryId, userId, userRole, mode, choices);
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
         if (reportPermissionDenial && choices.topPermissionDenial != null && (noBusinessChoice || MODE_READ.equalsIgnoreCase(mode))) {
-            return new Clarification(choices.verifiedUpload == null ? rephraseOnly() : List.of(choices.verifiedUpload),
-                    choices.topPermissionDenial, STATUS_PERMISSION_DENIED);
+            if (choices.verifiedUpload != null) {
+                // 本轮已验证的上传表是用户自己的选择，不能让其它业务候选顶替被拒首选。
+                var uploadOnly = List.of(choices.verifiedUpload);
+                return new Clarification(uploadOnly, clarificationMessage(uploadOnly), STATUS_NEED_CLARIFICATION);
+            }
+            return new Clarification(rephraseOnly(), choices.topPermissionDenial, STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
                 && actions.stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())
@@ -233,7 +237,7 @@ public class ClarificationCandidateService {
                     }
                     if (UploadAnalysisEntryService.CODE.equals(code)) {
                         // 已验证上传源那一轮的正式只读选项 (按名次参与收集 / 计数); 没盖章 = 不是候选, 跳过。
-                        // 不占「排名最高的系统业务候选」位: 系统第一名无权限时仍按名次报它自己的权限拒绝。
+                        // 不占「排名最高的系统业务候选」位，READ 首选被拒时只保留已验证的上传表。
                         Long uploadId = matchResult.getVerifiedUploadSourceId();
                         if (uploadId != null) {
                             choices.verifiedUpload = UploadAnalysisEntryService.choiceAction(

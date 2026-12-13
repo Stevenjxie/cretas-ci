@@ -133,9 +133,9 @@ class ReadDecisionPermissionContractTest {
             return session;
         });
         var response = uploadTurn(42L);
-        assertThat(response.getStatus()).isEqualTo("PERMISSION_DENIED");
-        assertThat(response.getMessage()).contains(material.getIntentName(), "联系工厂管理员")
-                .doesNotContain(production.getIntentName(), material.getToolName());
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(response.getMessage()).isEqualTo(ClarificationCandidateService.clarificationMessage(response.getSuggestedActions()))
+                .doesNotContain(production.getIntentName(), material.getToolName(), material.getIntentName());
         assertThat(response.getSuggestedActions()).singleElement().satisfies(action -> {
             assertThat(action.getActionCode()).isEqualTo("SELECT_INTENT");
             assertThat(action.getParameters()).containsEntry("intentCode", UploadAnalysisEntryService.CHOICE_PREFIX + "42");
