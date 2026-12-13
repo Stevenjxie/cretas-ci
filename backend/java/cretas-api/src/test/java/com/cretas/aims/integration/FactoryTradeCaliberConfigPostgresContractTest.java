@@ -353,6 +353,20 @@ class FactoryTradeCaliberConfigPostgresContractTest {
         assertThat(wipLogs(f.factory())).containsExactly(wipLog(f, true), wipLog(f, false), wipLog(f, true));
         assertThat(wipLogs(f.other())).isEmpty();
         assertThat(wip.isEnabled(f.other())).isFalse();
+
+        long version = row(f.factory()).getVersion();
+        jdbc.execute("""
+                ALTER TABLE operation_logs ADD CONSTRAINT reject_wip_log
+                CHECK (action IS DISTINCT FROM 'UPDATE_WIP_OVERFLOW_POLICY') NOT VALID
+                """);
+        try {
+            call(f.admin(), put(page), Map.of("version", version, key, false), 409);
+            assertThat(wip.isEnabled(f.factory())).isTrue();
+            assertThat(row(f.factory()).getVersion()).isEqualTo(version);
+            assertThat(wipLogs(f.factory())).hasSize(3);
+        } finally {
+            jdbc.execute("ALTER TABLE operation_logs DROP CONSTRAINT reject_wip_log");
+        }
     }
 
     private List<JsonNode> wipLogs(String factory) throws Exception {

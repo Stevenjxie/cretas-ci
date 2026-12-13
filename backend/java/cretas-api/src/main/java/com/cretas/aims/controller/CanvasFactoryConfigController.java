@@ -18,6 +18,7 @@ import com.cretas.aims.repository.FactoryTempWorkerRepository;
 import com.cretas.aims.repository.WagePolicyRepository;
 import com.cretas.aims.repository.hr.HrInsuranceConfigRepository;
 import com.cretas.aims.service.finance.ShippedRevenueBasisSettings;
+import com.cretas.aims.service.config.aiconfig.WipOverflowConfig;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -72,6 +73,9 @@ public class CanvasFactoryConfigController {
     private final WagePolicyRepository wagePolicyRepo;
     private final EncodingRuleRepository encodingRuleRepo;
     private final FactorySettingsRepository factorySettingsRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private WipOverflowConfig wipOverflowConfig;
 
     /** 审批规则改动留痕 (#1580 审查低危 5)。可选注入只为兼容手工构造控制器的单测。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -615,6 +619,7 @@ public class CanvasFactoryConfigController {
             }
         }
 
+        boolean wipBefore = Boolean.TRUE.equals(settings.getWipOverflowOffsetsOtherOrders());
         Map<String, Object> approvalPolicyBefore =
                 com.cretas.aims.service.workflow.ApprovalPolicyAudit.snapshot(settings);
         if (body.containsKey("factoryName")) settings.setFactoryName(stringField(body, "factoryName"));
@@ -662,8 +667,8 @@ public class CanvasFactoryConfigController {
             settings.setBlockVoucherBeforeSalesApproval(booleanField(body, "blockVoucherBeforeSalesApproval", true));
         }
         // B285-N1 超出来源订单的在产抵其他订单 (默认关 = 只抵本单)
-        if (body.containsKey("wipOverflowOffsetsOtherOrders")) {
-            settings.setWipOverflowOffsetsOtherOrders(booleanField(body, "wipOverflowOffsetsOtherOrders", false));
+        if (body.containsKey(WipOverflowConfig.SETTING)) {
+            settings.setWipOverflowOffsetsOtherOrders(booleanField(body, WipOverflowConfig.SETTING, false));
         }
         if (body.containsKey(ShippedRevenueBasisSettings.KEY)) {
             ShippedRevenueBasisSettings.write(settings,
@@ -689,7 +694,9 @@ public class CanvasFactoryConfigController {
         settings.setLastModifiedAt(LocalDateTime.now());
 
         try {
-            FactorySettings saved = factorySettingsRepo.saveAndFlush(settings);
+            FactorySettings saved = wipBefore != Boolean.TRUE.equals(settings.getWipOverflowOffsetsOtherOrders())
+                    ? wipOverflowConfig.savePageChange(settings, wipBefore)
+                    : factorySettingsRepo.saveAndFlush(settings);
             if (approvalPolicyAudit != null) {
                 approvalPolicyAudit.recordIfChanged(factoryId, approvalPolicyBefore, saved);
             }

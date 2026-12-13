@@ -155,11 +155,13 @@ class FactoryWipOverflowConfigJpaContractTest {
         assertThat(as(admin, () -> call(false, admin, true, claimed)).path("success").asBoolean()).isTrue();
 
         var page = new CanvasFactoryConfigController(null, null, null, null, null, settings);
+        ReflectionTestUtils.setField(page, "wipOverflowConfig", ReflectionTestUtils.getField(tool, "wipOverflowConfig"));
         assertThat(page.getSettings(factory).getData().get(WipOverflowConfig.SETTING)).isEqualTo(true);
         Map<String, Object> body = new HashMap<>();
         body.put("version", row().getVersion());
         body.put(WipOverflowConfig.SETTING, false);
-        assertThat(page.updateSettings(factory, body).getData().get(WipOverflowConfig.SETTING)).isEqualTo(false);
+        assertThat(as(admin, () -> page.updateSettings(factory, body)).getData().get(WipOverflowConfig.SETTING)).isEqualTo(false);
+        assertThat(audits()).isEqualTo(2);
         assertThat(settings.findWipOverflowOffsetsOtherOrdersByFactoryId(factory)).isFalse();
 
         String empty = "F-WIPOV-EMPTY-" + UUID.randomUUID().toString().substring(0, 6);

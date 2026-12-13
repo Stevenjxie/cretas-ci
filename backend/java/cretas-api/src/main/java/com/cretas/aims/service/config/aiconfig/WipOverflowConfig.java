@@ -77,14 +77,29 @@ public class WipOverflowConfig {
         } catch (ObjectOptimisticLockingFailureException | DataIntegrityViolationException conflict) {
             throw stale();
         }
+        audit(factoryId, userId, current.enabled(), enabled);
+        return enabled;
+    }
+
+    /** 配置页已校验提交版本。整行保存和开关留痕必须一起提交或回滚。 */
+    @Transactional
+    public FactorySettings savePageChange(FactorySettings row, boolean before) {
+        long userId = authorize(row.getFactoryId());
+        row.setUpdatedBy(userId);
+        if (row.getId() == null) row.setCreatedBy(userId);
+        FactorySettings saved = settings.saveAndFlush(row);
+        audit(saved.getFactoryId(), userId, before, Boolean.TRUE.equals(saved.getWipOverflowOffsetsOtherOrders()));
+        return saved;
+    }
+
+    private void audit(String factoryId, long userId, boolean before, boolean enabled) {
         logs.saveAndFlush(OperationLog.builder()
                 .factoryId(factoryId).userId(userId).module("FACTORY_CONFIG").action(ACTION)
                 .entityType("WIP_OVERFLOW_POLICY").entityId(factoryId)
-                .oldValue(Map.of(SETTING, current.enabled())).newValue(Map.of(SETTING, enabled))
-                .diff(List.of(Map.of("field", SETTING, "from", current.enabled(), "to", enabled)))
+                .oldValue(Map.of(SETTING, before)).newValue(Map.of(SETTING, enabled))
+                .diff(List.of(Map.of("field", SETTING, "from", before, "to", enabled)))
                 .summary(enabled ? "开启：超出来源订单的在产抵其他订单" : "关闭：超出来源订单的在产只抵本单")
                 .build());
-        return enabled;
     }
 
     public Snapshot confirmedSnapshot(String stored) {
