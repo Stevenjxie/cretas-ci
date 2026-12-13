@@ -2,7 +2,7 @@
  "version": 1,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "ed24da1893e08cceddc8fdc5fe2ad6fa6fec77c1",
+ "source_head": "34a2456f9ac5b16fafa1bf0d6c76e36a00f57e4c",
  "purpose": "Luna 与 Terra 各自独立依据本标准判断 NEED_CLARIFY；只读意图的参数来自 Java Tool 源码。老师一致仍只是银标。",
  "rules": [
   {
@@ -681,7 +681,7 @@
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/LeaveBalanceQueryTool.java:43"
     ],
     "HR_LEAVE_SUBMIT": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/LeaveRequestSubmitTool.java:63"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/LeaveRequestSubmitTool.java:64"
     ],
     "HR_LEAVE_APPROVE": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/hr/LeaveRequestApproveTool.java:59"
