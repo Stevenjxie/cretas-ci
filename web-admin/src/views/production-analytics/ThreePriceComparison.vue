@@ -123,6 +123,7 @@ import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
 import { overheadNote } from './threePriceOverhead';
+import { i18n } from '@/i18n';
 
 interface ThreePriceRow {
   productTypeId: string;
@@ -165,16 +166,29 @@ const categoryOptions = computed(() => {
   return Array.from(set).sort();
 });
 
-const overBudgetCount = computed(() => rows.value.filter((r) => r.overBudget).length);
 const summaryText = computed(() => {
-  const n = overBudgetCount.value;
-  const total = rows.value.length;
-  return n > 0
-    ? `共 ${total} 个 SKU，其中 ${n} 个超支 (偏差 > 阈值)`
-    : `共 ${total} 个 SKU，均未超支`;
+  const { t } = i18n.global;
+  const items = rows.value;
+  const total = items.length;
+  // Masked responses retain budget flags but omit both costs and the variance.
+  if (!canViewPrice.value || items.some(r => r.overheadStatus === 'HIDDEN_BY_PERMISSION')) {
+    return t('common.bizHub.cost.threePriceMasked', { total, over: items.filter(r => r.overBudget).length });
+  }
+  const comparable = items.filter(r => r.standardCost != null && r.actualCost != null);
+  const compared = comparable.length;
+  const missing = total - compared;
+  const over = comparable.filter(r => r.overBudget).length;
+  const counts = { total, compared, missing, over };
+  if (!compared) return t('common.bizHub.cost.threePriceNone', counts);
+  if (missing) {
+    return over ? t('common.bizHub.cost.threePriceMixedOver', counts) : t('common.bizHub.cost.threePriceMixed', counts);
+  }
+  return over ? t('common.bizHub.cost.threePriceOver', counts) : t('common.bizHub.cost.threePriceAll', counts);
 });
 const emptyText = computed(() => (
-  overBudgetOnly.value ? '当前无超支 SKU' : '暂无产品数据'
+  overBudgetOnly.value || category.value
+    ? i18n.global.t('common.bizHub.cost.threePriceFilteredEmpty')
+    : i18n.global.t('common.bizHub.cost.threePriceEmpty')
 ));
 
 function money(v?: number | null, unit?: string): string {
