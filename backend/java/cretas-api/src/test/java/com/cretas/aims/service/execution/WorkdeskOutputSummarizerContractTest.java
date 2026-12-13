@@ -534,6 +534,33 @@ class WorkdeskOutputSummarizerContractTest {
     }
 
     @Test
+    void localizedReadKeepsTheToolFactsWhenTranslationDropsOrInventsNumbers() {
+        String report = "总产量 847 kg，已完成 29 批。";
+        for (String translation : List.of("The output is 847 kg.", "The output is 999 kg in 29 batches.")) {
+            var response = IntentExecuteResponse.builder().status("COMPLETED").formattedText(report)
+                    .message(report).resultData(Map.of("totalOutput", 847, "completedBatches", 29)).build();
+            when(mockLlm.chatFast(anyString(), anyString())).thenReturn(translation);
+            try (var ignored = RequestLocaleContext.bind("en-US")) {
+                IntentTurnSharedSteps.applyTextFallback(response, summarizer, "F006", true);
+            }
+            assertThat(response.getFormattedText()).isEqualTo(report);
+            assertThat(response.getMessage()).isEqualTo(report);
+        }
+        verify(mockLlm, times(2)).chatFast(anyString(), anyString());
+    }
+
+    @Test
+    void failedReadDoesNotPresentPartialDataAsAnAnswer() {
+        var response = IntentExecuteResponse.builder().status("FAILED").message("查询失败")
+                .resultData(Map.of("totalOutput", 847)).build();
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            IntentTurnSharedSteps.applyTextFallback(response, summarizer, "F006", true);
+        }
+        assertThat(response.getFormattedText()).contains("Non è disponibile").doesNotContain("847");
+        assertThat(response.getStatus()).isEqualTo("FAILED");
+    }
+
+    @Test
     void apply_existingEnglishUnsourcedNumberKeepsLocalizedUnavailableResponse() {
         FactoryNumberProvenance gate = installGate();
         IntentExecuteResponse response = dirtyWorkdeskResponse();

@@ -35,6 +35,8 @@ import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.cretas.aims.ai.client.DashScopeClient;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -202,6 +204,10 @@ class MultiReadAnswerEntryContractTest {
         when(businessTypeGate.check(any(), any())).thenReturn(Optional.empty());
         ReflectionTestUtils.setField(orchestrator, "businessTypeGate", businessTypeGate);
         OrchestratorPriceViewTestSupport.callerSeesAllAmounts(orchestrator);
+        var summarizer = new WorkdeskOutputSummarizer(mock(DashScopeClient.class), json);
+        ReflectionTestUtils.setField(summarizer, "enabled", true);
+        ReflectionTestUtils.setField(summarizer, "maxChars", 800);
+        ReflectionTestUtils.setField(orchestrator, "workdeskOutputSummarizer", summarizer);
         FactoryAnalysisTestMetadata.bindNamedFactories(orchestrator);
 
         IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
@@ -230,7 +236,7 @@ class MultiReadAnswerEntryContractTest {
         FactoryLocaleResolver locales = mock(FactoryLocaleResolver.class);
         when(locales.resolve(any(), any(), any())).thenAnswer(inv -> {
             String header = inv.getArgument(0);
-            return header != null && header.contains("it-IT") ? "it-IT" : "zh-CN";
+            return header == null ? "zh-CN" : header;
         });
         mvc = MockMvcBuilders.standaloneSetup(controller)
                 .addInterceptors(new RequestLocaleInterceptor(locales)).build();
@@ -244,15 +250,17 @@ class MultiReadAnswerEntryContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/execute", "/execute/stream"})
+    @CsvSource({"/execute,zh-CN", "/execute,en-US", "/execute,it-IT",
+            "/execute/stream,zh-CN", "/execute/stream,en-US", "/execute/stream,it-IT"})
     @DisplayName("两项只读: 两个数都在一条回答里, 两个工具各执行一次")
-    void bothReadsAreAnsweredInOneReply(String endpoint) throws Exception {
+    void bothReadsAreAnsweredInOneReply(String endpoint, String language) throws Exception {
         recognition = multiRead(report, count);
-        JsonNode result = httpTurn(endpoint, "factory_super_admin", null);
+        JsonNode result = httpTurn(endpoint, "factory_super_admin", language);
 
         assertRecognitionWasAsked();
         assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("COMPLETED");
         assertThat(result.path("message").asText()).contains(REPORT_ANSWER).contains(COUNT_ANSWER);
+        assertThat(result.path("formattedText").asText()).contains(REPORT_ANSWER).contains(COUNT_ANSWER);
         assertThat(result.path("multiIntentResult").asBoolean()).isTrue();
         assertThat(result.path("subResults")).hasSize(2);
         verify(dispatch).executeWithTool(eq(reportTool), eq(F), any(), any(), any(), any(), any());
