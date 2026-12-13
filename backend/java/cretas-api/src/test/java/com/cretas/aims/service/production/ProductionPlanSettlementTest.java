@@ -484,12 +484,16 @@ class ProductionPlanSettlementTest {
 
     /** 一行 process-row: 单条 SFI 或 FG 投料 upstreamSource。 */
     private ProcessSheetRow feedRow(String srcBatchNo, String feedKg, boolean semi, boolean fg) {
+        return feedRow(srcBatchNo, feedKg, semi, fg, fg);
+    }
+
+    private ProcessSheetRow feedRow(String srcBatchNo, String feedKg, boolean semi, boolean fg, boolean finishedOutput) {
         ProcessSheetRowRequest req = new ProcessSheetRowRequest();
         req.setClientRowId("r-" + srcBatchNo);
         req.setProcessCode("qidiao");
         req.setProcessOrder(9);
         req.setProductTypeId("PT-1");
-        req.setFinished(fg);
+        req.setFinished(finishedOutput);
         req.setOutputQuantity(new BigDecimal("10"));
         ProcessSheetRowRequest.UpstreamRef ref = new ProcessSheetRowRequest.UpstreamRef();
         ref.setSourceBatchNumber(srcBatchNo);
@@ -576,24 +580,43 @@ class ProductionPlanSettlementTest {
     @Test
     @DisplayName("R2 定点覆盖: 手工补录同一 SFI 时仅跳过该来源自动扣")
     void settleProduction_manualMatchingSemiSkipsOnlyMatchingAutoSfi() {
-        wireR2(plan(),
-                feedRow("SFI-STOCK", "30", true, false),
-                feedRow("SFI-OTHER", "10", true, false));
+        // 投入来自库存半成品，产出是本计划的正式成品批次，订单成本按产出批次读取投料行。
+        ProcessSheetRow matching = feedRow("SFI-STOCK", "30", true, false, true);
+        ProcessSheetRow other = feedRow("SFI-OTHER", "10", true, false, true);
+        other.setBatchId(556L);
+        wireR2(plan(), matching, other);
+        ProductionBatch first = receiptBatch(matching.getBatchNumber(), "10");
+        first.setId(matching.getBatchId());
+        first.setBatchType("REGULAR");
+        ProductionBatch second = receiptBatch(other.getBatchNumber(), "10");
+        second.setId(other.getBatchId());
+        second.setBatchType("REGULAR");
+        when(productionBatchRepository.findByFactoryIdAndProductionPlanId(FACTORY_ID, PLAN_ID))
+                .thenReturn(new java.util.ArrayList<>(List.of(first, second)));
         when(wipInventoryService.consumeClerkSemiStrict(eq(FACTORY_ID), any(), eq("SFI-OTHER"), any()))
                 .thenAnswer(inv -> inv.getArgument(3));
         SemiFinishedInventory wip = wip();
         wip.setIntermediateBatchNo("SFI-STOCK");
+        wip.setAvailableQuantity(new BigDecimal("40"));
+        var source = org.mockito.Mockito.mock(SemiFinishedInventoryRepository.SourceRef.class);
+        when(source.getFactoryId()).thenReturn(FACTORY_ID);
+        when(source.getIntermediateBatchNo()).thenReturn("SFI-STOCK");
+        when(source.getUnit()).thenReturn("kg");
+        when(semiFinishedInventoryRepository.findSourceRefById(7L)).thenReturn(Optional.of(source));
+        when(wipInventoryService.resolveSemiFeedQtyInSourceUnit(FACTORY_ID, "SFI-STOCK", new BigDecimal("30")))
+                .thenReturn(new BigDecimal("30"));
         when(semiFinishedInventoryRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(wip));
         when(semiFinishedInventoryRepository.findById(7L)).thenReturn(Optional.of(wip));
         when(semiFinishedInventoryRepository.save(any(SemiFinishedInventory.class))).thenAnswer(inv -> inv.getArgument(0));
         List<ProductionSettlementRequest.ConsumptionLine> manual = List.of(
                 ProductionSettlementRequest.ConsumptionLine.builder()
-                        .semiFinishedInventoryId(7L).quantity(new BigDecimal("5")).unit("kg").build());
+                        .semiFinishedInventoryId(7L).quantity(new BigDecimal("30")).unit("kg").build());
 
         service.settleProduction(FACTORY_ID, PLAN_ID, r2Request(manual), 10L);
 
         verify(wipInventoryService, never()).consumeClerkSemiStrict(FACTORY_ID, Owner.COMPANY, "SFI-STOCK", new BigDecimal("30"));
         verify(wipInventoryService).consumeClerkSemiStrict(FACTORY_ID, Owner.COMPANY, "SFI-OTHER", new BigDecimal("10"));
+        assertEquals(0, new BigDecimal("30").compareTo(wip.getConsumedQuantity()));
     }
 
     @Test
