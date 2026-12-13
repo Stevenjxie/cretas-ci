@@ -1,13 +1,37 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.client.RoutedLlmClient;
+import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.impl.quality.QualityStatsQueryTool;
+import com.cretas.aims.ai.tool.impl.report.ReportSalesTool;
+import com.cretas.aims.service.ParameterExtractionLearningService;
+import com.cretas.aims.service.calibration.CorrectionAgentService;
+import com.cretas.aims.service.calibration.ExternalVerifierService;
+import com.cretas.aims.service.calibration.SelfCorrectionService;
+import com.cretas.aims.service.calibration.ToolCallRedundancyService;
+import com.cretas.aims.service.calibration.ToolResultValidatorService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * B108 (PR-3 之后的小单): NEED_MORE_INFO 补问不许把工具写好的追问换掉, 也不许把内部字段名念给用户。
@@ -84,6 +108,71 @@ class NeedMoreInfoQuestionContractTest {
                 .containsExactly("fullName", "batch_number");
         assertThat(NeedMoreInfoQuestions.label("batch_number")).isEqualTo("批次号");
         assertThat(NeedMoreInfoQuestions.label("someInternalId")).isEqualTo("必要信息");
+    }
+
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    @Test
+    void readPreservesQualityPeriodQuestion() throws Exception {
+        assertPeriod(new QualityStatsQueryTool(), "请问要查询哪个时间段的统计？今日(today)、本周(week)、本月(month)还是本年(year)？");
+    }
+
+    @Test
+    void readPreservesSalesPeriodQuestion() throws Exception {
+        assertPeriod(new ReportSalesTool(), "请问您要查看哪个时间段的销售数据？可选：日(daily)、周(weekly)、月(monthly)、季(quarterly)、年(yearly)。");
+    }
+
+    // period 可选，显式取生产工具的缺参输出，不依赖模型恰好触发该分支。
+    private void assertPeriod(AbstractBusinessTool source, String question) throws Exception {
+        ReflectionTestUtils.setField(source, "objectMapper", mapper);
+        String json = ReflectionTestUtils.invokeMethod(source, "buildNeedMoreInfoResult", List.of("period"));
+        IntentExecuteResponse response = read(json);
+        assertThat(response.getClarificationQuestions()).containsExactly(question);
+        assertThat(response.getMessage()).isEqualTo(mapper.readTree(json).get("message").asText());
+        assertThat(response.getMissingParameters()).singleElement().satisfies(param -> {
+            assertThat(param.getParameterName()).isEqualTo("period");
+            assertThat(param.getDisplayName()).isEqualTo("时间段");
+            assertThat(param.getDescription()).isEqualTo(question);
+        });
+    }
+
+    @Test
+    void declaredParameterWinsOverParenthesizedValuesWithoutQuestions() throws Exception {
+        String message = "请选择时间段，今日(today)或本周(week)？";
+        IntentExecuteResponse response = read(mapper.writeValueAsString(Map.of("success", false,
+                "needMoreInfo", true, "message", message, "missingParameters", List.of("period"))));
+        assertThat(response.getClarificationQuestions()).containsExactly("请提供时间段。");
+        assertThat(response.getMessage()).isEqualTo(message);
+        assertThat(response.getMissingParameters()).extracting(IntentExecuteResponse.MissingParameter::getParameterName)
+                .containsExactly("period");
+    }
+
+    private IntentExecuteResponse read(String json) throws Exception {
+        ToolRegistry registry = mock(ToolRegistry.class);
+        when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
+        ToolCallRedundancyService redundancy = mock(ToolCallRedundancyService.class);
+        when(redundancy.computeParametersHash(anyMap())).thenReturn("hash");
+        ToolDispatchService dispatch = new ToolDispatchService(registry, mapper, mock(RoutedLlmClient.class),
+                redundancy, mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
+                mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
+                mock(ParameterExtractionLearningService.class));
+        ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
+        ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
+        ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+        ToolExecutor tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn("b108_read");
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties", Map.of()));
+        when(tool.execute(any(), anyMap())).thenReturn(json);
+        AIIntentConfig intent = AIIntentConfig.builder().intentCode("B108_SAMPLE").intentName("B108 样例")
+                .intentCategory("DATA_QUERY").toolName(tool.getToolName()).build();
+        IntentExecuteResponse response = dispatch.executeWithTool(tool, FACTORY,
+                IntentExecuteRequest.builder().userInput("查询").context(new HashMap<>()).build(),
+                intent, USER, "factory_super_admin", null);
+        verify(tool).execute(any(), anyMap());
+        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("NEED_MORE_INFO");
+        return enrich(response);
     }
 
     private IntentExecuteResponse enrich(IntentExecuteResponse response) {

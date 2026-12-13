@@ -5,6 +5,9 @@ import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
+import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
+import com.cretas.aims.ai.tool.gateway.ToolRuntimeRegistry;
 import com.cretas.aims.dto.skill.SkillContext;
 import com.cretas.aims.dto.skill.SkillDefinition;
 import com.cretas.aims.dto.skill.SkillResult;
@@ -24,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -135,6 +139,40 @@ class SkillSwitchedOffRefusalContractTest {
         assertThat(off.calls.get()).isZero();
         assertThat(gated.calls.get()).isZero();
         assertThat(result.getMessage()).contains(PERMISSION_WORDING).contains("2 项").doesNotContain(SWITCH_WORDING);
+        assertThat(result.getMessage()).contains("1 项数据你在系统里无权直接查看");
+    }
+
+    @Test
+    void disabledToolStillChecksCallerPermission() {
+        CountingTool tool = register(new CountingTool("b108_private_read", mapper));
+        when(permissions.denyReason(eq(tool), anyString(), anyString(), any(), any()))
+                .thenReturn(Optional.of("no permission"));
+        assertPrivateRefusal(tool);
+        verify(permissions).denyReason(eq(tool), eq(FACTORY), eq("operator"), any(), any());
+    }
+
+    @Test
+    void disabledGovernedToolStillChecksGatewayPermission() {
+        CountingTool tool = register(new CountingTool("b108_governed_read", mapper));
+        ToolRuntimeRegistry runtime = mock(ToolRuntimeRegistry.class);
+        when(runtime.isGoverned(tool.getToolName())).thenReturn(true);
+        ToolPrincipalPolicy policy = mock(ToolPrincipalPolicy.class);
+        when(policy.rehydrate(any())).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(executor, "toolRuntimeRegistry", runtime);
+        ReflectionTestUtils.setField(executor, "toolPrincipalFactory", mock(AuthenticatedToolPrincipalFactory.class));
+        ReflectionTestUtils.setField(executor, "toolPrincipalPolicy", policy);
+        assertPrivateRefusal(tool);
+        verify(policy).rehydrate(any());
+    }
+
+    private void assertPrivateRefusal(CountingTool tool) {
+        when(registry.isToolEnabledForFactory(FACTORY, tool.getToolName())).thenReturn(false);
+        SkillResult result = executor.execute(toolSkill(List.of(tool.getToolName())), context());
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.isPermissionDenied()).isTrue();
+        assertThat(result.getMessage()).contains(PERMISSION_WORDING)
+                .doesNotContain(SWITCH_WORDING, "不是你的账号权限问题", "关闭", tool.getToolName());
+        assertThat(tool.calls.get()).isZero();
     }
 
     private static SkillDefinition dagSkill() {

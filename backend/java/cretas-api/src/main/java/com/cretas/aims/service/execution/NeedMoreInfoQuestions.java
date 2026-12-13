@@ -32,6 +32,7 @@ public final class NeedMoreInfoQuestions {
             Map.entry("productionbatchid", "生产批次号"),
             Map.entry("quantity", "数量"),
             Map.entry("fullname", "姓名"),
+            Map.entry("period", "时间段"),
             Map.entry("username", "登录用户名"),
             Map.entry("role", "角色"),
             Map.entry("phone", "手机号"),

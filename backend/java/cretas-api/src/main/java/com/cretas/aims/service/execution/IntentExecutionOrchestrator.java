@@ -2443,8 +2443,12 @@ public class IntentExecutionOrchestrator {
             if (response.getClarificationQuestions() != null && !response.getClarificationQuestions().isEmpty()) {
                 return response;
             }
-            // B108: 只认形状像参数名的括号内容; 工具追问里的举例 / 说明括号不是缺的参数 (见 NeedMoreInfoQuestions)。
-            List<String> missingParams = NeedMoreInfoQuestions.parameterNames(response.getMessage());
+            // 只有旧工具未声明缺参时，才从消息中提取参数名。
+            boolean declared = response.getMissingParameters() != null && !response.getMissingParameters().isEmpty();
+            List<String> missingParams = declared
+                    ? response.getMissingParameters().stream().map(IntentExecuteResponse.MissingParameter::getParameterName)
+                            .filter(name -> name != null && !name.isBlank()).distinct().toList()
+                    : NeedMoreInfoQuestions.parameterNames(response.getMessage());
             if (missingParams.isEmpty()) return response;
 
             List<String> clarificationQuestions = missingParams.stream()
@@ -2499,7 +2503,9 @@ public class IntentExecutionOrchestrator {
                     .intentName(response.getIntentName())
                     .intentCategory(response.getIntentCategory())
                     .status(response.getStatus())
-                    .message("需要更多信息来完成此操作")
+                    .message(declared && response.getMessage() != null && missingParams.stream().noneMatch(response.getMessage()::contains)
+                            ? response.getMessage() : "需要更多信息来完成此操作")
+                    .missingParameters(response.getMissingParameters())
                     .clarificationQuestions(clarificationQuestions)
                     .suggestedActions(suggestedActions.isEmpty() ? null : suggestedActions)
                     .sessionId(sessionId)

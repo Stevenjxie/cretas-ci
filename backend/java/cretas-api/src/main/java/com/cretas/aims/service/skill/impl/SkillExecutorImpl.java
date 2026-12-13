@@ -245,7 +245,8 @@ public class SkillExecutorImpl implements SkillExecutor {
                                 ? "权限校验暂不可用，未执行任何操作。"
                                 : preflight.refusedOnlyByFactorySwitch()
                                 ? switchedOffMessage(skill, preflight.switchedOff().size())
-                                : "你没有运行「" + displayName(skill) + "」所需的全部权限（其中 " + preflight.denied().size()
+                                : "你没有运行「" + displayName(skill) + "」所需的全部权限（共检查 " + preflight.checked()
+                                        + " 项，其中 " + (preflight.denied().size() - preflight.switchedOff().size())
                                         + " 项数据你在系统里无权直接查看），未执行任何操作。请联系工厂管理员开通对应权限。",
                         executedTools, System.currentTimeMillis() - startTime);
                 refused.setPermissionDenied(true);
@@ -1950,32 +1951,27 @@ public class SkillExecutorImpl implements SkillExecutor {
             if (tool.isEmpty()) {
                 continue;  // missing tools fail at context validation
             }
-            // #1769 终审第 1 条: 执行期 executeSingleTool 遇工厂关掉的工具抛 "Tool disabled for factory"
-            // (DAG / 契约 / 多工具三路都经过它); 预检按同一个开关判, 候选与关键词抢先才不会放出点了就失败的 Skill。
-            if (com.cretas.aims.service.execution.ToolExecutionAdmission.toolDisabled(toolRegistry, factoryId, toolName)) {
-                checked++;
-                denied.add(toolName);
-                switchedOff.add(toolName);
-                continue;
-            }
+            // Only callers who pass normal admission may learn the factory switch state.
+            boolean admitted;
             if (toolRuntimeRegistry != null && toolRuntimeRegistry.isGoverned(toolName)) {
-                checked++;
-                if (!gatewayAdmits(tool.get(), context)) {
-                    denied.add(toolName);
+                admitted = gatewayAdmits(tool.get(), context);
+            } else {
+                if (toolPermissionChain == null) {
+                    return new Preflight(checked, denied, true);
                 }
-                continue;
-            }
-            if (toolPermissionChain == null) {
-                return new Preflight(checked, denied, true);
+                Map<String, Object> rbacCtx = new HashMap<>();
+                com.cretas.aims.service.execution.TrustedExecutionContext.enforcePrincipal(
+                        rbacCtx, factoryId, userId, userRole);
+                var fixedIntent = tool.get() instanceof com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool
+                        ? com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool.canonicalIntent() : null;
+                admitted = toolPermissionChain.denyReason(tool.get(), factoryId, userRole, fixedIntent, rbacCtx).isEmpty();
             }
             checked++;
-            Map<String, Object> rbacCtx = new HashMap<>();
-            com.cretas.aims.service.execution.TrustedExecutionContext.enforcePrincipal(
-                    rbacCtx, factoryId, userId, userRole);
-            var fixedIntent = tool.get() instanceof com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool
-                    ? com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool.canonicalIntent() : null;
-            if (toolPermissionChain.denyReason(tool.get(), factoryId, userRole, fixedIntent, rbacCtx).isPresent()) {
+            if (!admitted) {
                 denied.add(toolName);
+            } else if (com.cretas.aims.service.execution.ToolExecutionAdmission.toolDisabled(toolRegistry, factoryId, toolName)) {
+                denied.add(toolName);
+                switchedOff.add(toolName);
             }
         }
         return new Preflight(checked, List.copyOf(denied), false, List.copyOf(switchedOff));
