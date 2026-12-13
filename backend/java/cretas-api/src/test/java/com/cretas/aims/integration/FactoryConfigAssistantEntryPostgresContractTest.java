@@ -227,6 +227,7 @@ class FactoryConfigAssistantEntryPostgresContractTest {
             + "|PlatformRolePermissionRepository|IntentPreviewTokenRepository|ToolExecutionIdempotencyRepository"
             + "|ToolExecutionAuditEventRepository|OperationLogRepository)"))
     @Import({FactoryConfigAssistantController.class, AIIntentConfigController.class, ToolDispatchService.class,
+            com.cretas.aims.security.PriceFieldResponseAdvice.class,
             FactoryConfigAgentTool.class, WriteGuardService.class,
             FactoryConfigAssistantPilot.class, FactoryConfigAssistantPreview.class,
             FactoryShortageConfigService.class, FactoryShortageConfigStore.class, FactoryShortageConfigTool.class,
