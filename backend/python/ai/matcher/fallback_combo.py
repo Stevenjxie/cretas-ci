@@ -425,7 +425,8 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             act = {key: value for key, value in act.items() if key != 'NEED_CLARIFY'}
         if not act:
             return done(FallbackDecision(hop='intent_ask', outcome='CLARIFY', intent=clarify_intent,
-                                         top=clarify_options, reason='no_act_signal_' + source, intent_probs=real))
+                                         top=clarify_options, reason='no_act_signal_' + source, intent_probs=real,
+                                         act_threshold=clarify_t))
     else:
         clarify_p = float(act.get('NEED_CLARIFY', 0.0))
         ask_source = act_source

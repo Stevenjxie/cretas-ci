@@ -143,11 +143,16 @@ class KbNoBasisClarificationHttpContractTest {
         assertThat(turn.output).doesNotContain("法规答案", "kb-answer");
     }
 
-    private record Turn(JsonNode response, String output, int kbCalls, List<String> selectIntentNames,
+    record Turn(JsonNode response, String output, int kbCalls, List<String> selectIntentNames,
                         String candidateName) {}
 
     private Turn run(boolean stream, boolean modelNoneWinner, String kbScenario, boolean noticeEnabled)
             throws Exception {
+        return run(stream, modelNoneWinner, kbScenario, noticeEnabled, false);
+    }
+
+    Turn run(boolean stream, boolean modelNoneWinner, String kbScenario, boolean noticeEnabled,
+             boolean emptyCandidates) throws Exception {
         AtomicInteger kbCalls = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/llm/kb-answer", exchange -> {
@@ -178,16 +183,21 @@ class KbNoBasisClarificationHttpContractTest {
             h.streamMemory = h.memory;
             Map<String, Long> timing = new LinkedHashMap<>();
             timing.put("purposeConfirmationOnly", 1L);
+            if (emptyCandidates) {
+                timing.put("decisionNone", 1L);
+                timing.put("decisionNoSelection", 1L);
+                timing.put("decisionClarify", 1L);
+            }
             if (modelNoneWinner) timing.put("kbClarificationNoneWinner", 1L);
             when(h.permissionGate.check(any(), eq(1707L), eq(ROLE)))
                     .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
             h.recognizerAnswers(IntentMatchResult.builder().userInput(INPUT)
-                    .matchMethod(IntentMatchResult.MatchMethod.NONE).confidence(0.0).bestMatch(null)
+                    .matchMethod(emptyCandidates ? IntentMatchResult.MatchMethod.LLM : IntentMatchResult.MatchMethod.NONE).confidence(0.0).bestMatch(null)
                     .requiresConfirmation(true)
-                    .clarificationQuestion("系统可以查询的数据包括：" + h.readIntent.getIntentName()
+                    .clarificationQuestion(emptyCandidates ? "请说明您的需求。" : "系统可以查询的数据包括：" + h.readIntent.getIntentName()
                             + "。尚未查询，不能给出数值；请说明您要查询哪项。")
                     .questionType(QuestionType.OPERATIONAL_COMMAND)
-                    .topCandidates(List.of(IntentMatchResult.CandidateIntent.builder()
+                    .topCandidates(emptyCandidates ? List.of() : List.of(IntentMatchResult.CandidateIntent.builder()
                             .intentCode(h.readIntent.getIntentCode()).confidence(0.08).build()))
                     .timingMs(timing).build());
             var facade = h.facade();

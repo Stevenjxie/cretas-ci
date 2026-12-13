@@ -455,8 +455,10 @@ class Orchestrator:
         if isinstance(purpose, WriteRequest):
             trace = exit_metrics.get_decision_trace()
             if trace is not None:
+                distribution = fallback.choice_probs if fallback is not None else (probs or {})
                 trace['_decision_log'] = {
-                    'probabilities': fallback.choice_probs if fallback is not None else (probs or {}),
+                    'probabilities': distribution,
+                    'zero_score_in_pool': sum(distribution.get(c) == 0 for c in codes or [] if c in by_code),
                     'codes': codes or [], 'purpose': 'WRITE_REQUEST', 'purpose_parse': purpose_meta['parse'], 'purposeSource': purpose_meta['source'],
                     'b_available': fallback is not None and fallback.intent_source == 'aliyun',
                     'clarify_a': fallback.clarify_a if fallback is not None else None,
@@ -631,8 +633,7 @@ class Orchestrator:
                 'clarify_a': fallback.clarify_a if fallback is not None else None,
                 'act_source': fallback.act_source if fallback else 'none',
                 'act_threshold': fallback.act_threshold if fallback else None,
-                'zero_score_dropped': sum(model_probs.get(c) == 0 for c in codes or [] if c in by_code)
-                if result is not None and (result.requiresConfirmation or timing.get("decisionClarify")) else 0,
+                'zero_score_in_pool': sum(model_probs.get(c) == 0 for c in codes or [] if c in by_code),
                 'fallback_outcome': fallback.outcome if fallback is not None else None,
                 'fallback_intent': fallback.intent if fallback is not None else None,
                 'f2_prime': int(f2_prime),
@@ -747,15 +748,13 @@ class Orchestrator:
                                 if not _is_write_row(by_code[c])][:3]
                 if lookup_names:
                     clarification.clarificationQuestion = reply_text("lookupOptions", names=join_names(lookup_names))
-                if ranked:
+                # B643: a unique NONE vote can try grounded KB even with no buttons.
+                # Java needs both flags and offers only rephrase on an empty-menu miss.
+                if (purpose == RequestPurpose.CURRENT and winner == NONE_KEY
+                        and is_unique_choice_winner(NONE_KEY, model_probs)):
+                    clarification.timingMs["kbClarificationNoneWinner"] = 1
+                if ranked or clarification.timingMs.get("kbClarificationNoneWinner"):
                     clarification.timingMs["purposeConfirmationOnly"] = 1
-                    # B643: the model's own vote was "none of these functions" (NONE is the
-                    # unique winner of the full distribution) and nothing was selected. Let
-                    # grounded KB try before the ranked alternatives are offered; on a KB
-                    # no-basis outcome Java states that instead of listing them.
-                    if (purpose == RequestPurpose.CURRENT and winner == NONE_KEY
-                            and is_unique_choice_winner(NONE_KEY, model_probs)):
-                        clarification.timingMs["kbClarificationNoneWinner"] = 1
                 return clarification
             return result
 

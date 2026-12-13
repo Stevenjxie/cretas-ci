@@ -9,6 +9,7 @@
 import asyncio
 import datetime
 import math
+import time
 from itertools import islice, permutations
 
 import pytest
@@ -182,6 +183,10 @@ def test_b411_clarification(monkeypatch, _isolate, scores, none, expected, caplo
         assert result.requiresConfirmation
         assert [c.intentCode for c in result.topCandidates] == expected
         assert all(c.confidence > 0 for c in result.topCandidates)
+        if not expected:
+            assert result.timingMs["decisionNone"] == 1
+            assert result.timingMs["purposeConfirmationOnly"] == 1
+            assert result.timingMs["kbClarificationNoneWinner"] == 1
         if len(expected) > 1:
             assert result.timingMs["purposeConfirmationOnly"] == 1
         else:
@@ -191,7 +196,57 @@ def test_b411_clarification(monkeypatch, _isolate, scores, none, expected, caplo
                           SimpleNamespace(factoryId=FACTORY, history=[], taskState=None, query="test"),
                           result, trace["_decision_log"])
         assert "intent_decision_result corr=b411 " in caplog.text
-        assert "act_source=qwen_act act_threshold=0.3700 zero_score_dropped=2" in caplog.text
+        assert "act_source=qwen_act act_threshold=0.3700 zero_score_in_pool=2" in caplog.text
+    finally:
+        em._decision_trace.set(None)
+
+
+def test_b411_choice_without_fallback_excludes_zero():
+    orch = Orchestrator(None, None, None, config=CFG)
+    probs = {"ORDER_LIST": .2, "ORDER_STATUS": 0, CLARIFY_KEY: .8}
+    result = orch._result_from_probs(probs, True, "test", dict(zip(CODES, ROWS)), ROWS, {}, time.time())
+    assert result.requiresConfirmation
+    assert [c.intentCode for c in result.topCandidates] == ["ORDER_LIST"]
+
+
+@pytest.mark.parametrize("held_write", [False, True], ids=["confirmation", "held-write"])
+def test_b411_resolution_rechecks_presentation_candidates(held_write):
+    orch = Orchestrator(None, None, None, config=CFG)
+    by_code = dict(zip(CODES, ROWS))
+    timing = {"decisionMs": 1}
+    probs = {"ORDER_LIST": .1, "ORDER_STATUS": 0, "RETURN_ORDER_CREATE": .9 if held_write else .1}
+    if not held_write:
+        probs[CLARIFY_KEY] = .8
+    result = orch._result_from_probs(probs, True, "test", by_code, ROWS, timing, time.time())
+    # Simulate stale display data independently of the upstream score filters.
+    result.topCandidates.insert(0, CandidateIntentDto(intentCode="ORDER_STATUS", confidence=.2))
+    resolved = orch._resolve_decision(result, probs, CODES, by_code, "test", timing, time.time(), {},
+                                      RequestPurpose.UNRESOLVED if held_write else RequestPurpose.CURRENT)
+    assert resolved.requiresConfirmation and resolved.timingMs["purposeConfirmationOnly"] == 1
+    assert [c.intentCode for c in resolved.topCandidates] == ([] if held_write else ["ORDER_LIST", "RETURN_ORDER_CREATE"])
+
+
+def test_b411_write_request_logs_zero_pool_and_early_ask_threshold(monkeypatch, _isolate):
+    from ai.matcher.decision import WriteRequest
+
+    class Matcher(ScriptedMatcher):
+        async def request_purpose(self, *args, **kwargs):
+            return WriteRequest("RETURN_ORDER_CREATE")
+
+    async def empty_act(*args):
+        return {}
+
+    monkeypatch.setenv("AI_DECISION_ACTION_PRIMARY", "b")
+    monkeypatch.setattr(fc, "aliyun_act", empty_act)
+    _aliyun(monkeypatch, _isolate, dist={"RETURN_ORDER_CREATE": .6, CLARIFY_KEY: .4})
+    trace = em.start_decision_trace()
+    try:
+        _run(Matcher())
+        detail = trace["_decision_log"]
+        assert detail["purpose"] == "WRITE_REQUEST"
+        assert detail["zero_score_in_pool"] == 2
+        assert detail["act_source"] == "aliyun_act"
+        assert detail["act_threshold"] == .3
     finally:
         em._decision_trace.set(None)
 

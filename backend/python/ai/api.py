@@ -244,7 +244,7 @@ def _log_decision(request, body, result, detail):
     tasks = sanitize_task_state(body.taskState)
     state = [(t['intentCode'], sorted(t['params'])) for t in tasks]
     fp = hashlib.sha256(json.dumps(state, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()[:16] if state else '-'
-    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s act_source=%s act_threshold=%s zero_score_dropped=%s',
+    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s act_source=%s act_threshold=%s zero_score_in_pool=%s',
                 token(request.headers.get('X-Correlation-ID')), token(body.factoryId), token(detail.get('purpose')),
                 detail.get('purpose_parse') if detail.get('purpose_parse') in ('strict', 'alias', 'fail', 'workspace_fallback', 'write_choice_fail') else 'fail',
                 len(detail.get('codes') or []), ','.join(f'{c}:{number(p)}' for c, p in ranked),
@@ -254,7 +254,7 @@ def _log_decision(request, body, result, detail):
                 int((getattr(result, 'timingMs', None) or {}).get('decisionModelAbstained') == 1), final, ','.join(returned), len(body.history or []),
                 detail.get('purposeSource') if detail.get('purposeSource') in ('generative', 'workspace', 'workspace_decision_fallback', 'none') else 'none', len(body.query), fp,
                 token(detail.get('act_source', 'none')), number(detail.get('act_threshold')),
-                detail.get('zero_score_dropped', 0))
+                detail.get('zero_score_in_pool', 0))
 
 
 # ======================================================================
