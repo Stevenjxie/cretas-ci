@@ -18,10 +18,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request
 
 import smartbi.config as smartbi_config
-from common.tenant_identity import caller_factory
-from smartbi.services.dashboard_price_projection import price_projected_route
+from client_requirement.completeness_calculator import _java_user_has_any_permission
+from common.tenant_identity import caller_factory, caller_user_id
+from smartbi.services.dashboard_price_projection import amounts_visible, platform_reader, restrict
 
-router = APIRouter(route_class=price_projected_route())
+router = APIRouter()
 
 EXCLUDED_STATUSES = ("CANCELLED", "DRAFT", "FINANCE_REJECTED")
 _EXCLUDED_SQL = ", ".join(f"'{s}'" for s in EXCLUDED_STATUSES)
@@ -113,6 +114,21 @@ def summarize(status_rows: List[Dict[str, Any]], customer_rows: List[Dict[str, A
     }
 
 
+async def _sales_amounts_visible(request: Request, factory_id: str) -> bool:
+    if platform_reader(request):
+        return True
+    # 销售/财务可读不代表有通用金额权限。两项均由 Java 按当前用户的配置判定。
+    if not await amounts_visible(request):
+        return False
+    user_id = caller_user_id(request)
+    if user_id is None:
+        return False
+    try:
+        return await _java_user_has_any_permission(factory_id, user_id, ["procurement:price:view"])
+    except HTTPException:
+        return False
+
+
 @router.get("/sales")
 async def sales_summary(request: Request):
     """本厂全部历史的销售订单汇总: 单数 / 金额 / 在途 / 前几名客户与产品。"""
@@ -124,4 +140,7 @@ async def sales_summary(request: Request):
         status_rows = [dict(r) for r in await conn.fetch(STATUS_SQL, factory_id)]
         customer_rows = [dict(r) for r in await conn.fetch(CUSTOMER_SQL, factory_id, TOP_N)]
         product_rows = [dict(r) for r in await conn.fetch(PRODUCT_SQL, factory_id, TOP_N)]
-    return {"success": True, "data": summarize(status_rows, customer_rows, product_rows), "message": "ok"}
+    data = summarize(status_rows, customer_rows, product_rows)
+    if not await _sales_amounts_visible(request, factory_id):
+        data = restrict(data)
+    return {"success": True, "data": data, "message": "ok"}

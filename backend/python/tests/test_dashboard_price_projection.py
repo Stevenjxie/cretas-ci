@@ -109,7 +109,19 @@ async def entry(monkeypatch):
                               headers={"X-Insight-Price-Spec": "PURCHASE"} if spec == "PURCHASE" and policy.purchase_ack else {},
                               json={"success": True, "data": {"allowed": policy.purchase_allowed if spec == "PURCHASE" else policy.allowed}})
 
-    transport = httpx.MockTransport(check)
+    policy.generic_price = True
+    policy.generic_calls = 0
+
+    def permissions(request):
+        if request.url.path != "/api/internal/permissions/user-check":
+            return check(request)
+        policy.generic_calls += 1
+        assert dict(request.url.params) == {"factoryId": FACTORY, "userId": "42", "code": "procurement:price:view"}
+        assert request.headers["X-Internal-Key"] == INTERNAL
+        return httpx.Response(503 if policy.generic_price is None else 200,
+                              json={"success": True, "data": {"allowed": policy.generic_price}})
+
+    transport = httpx.MockTransport(permissions)
     monkeypatch.setattr(insight_price_visibility.httpx, "AsyncClient",
                         lambda **kwargs: AsyncClient(transport=transport, **kwargs))
 
@@ -577,6 +589,28 @@ async def test_factory_overview_keeps_counts_only(entry):
     policy.allowed = True
     priced = (await call(client, route)).json()["data"]
     assert priced["orderAmount"] == 98765 and "amountsHidden" not in priced
+
+
+@pytest.mark.parametrize("role", ["viewer", ROLE])
+async def test_factory_overview_rechecks_configured_price_even_with_sales_read(entry, role):
+    client, policy, monkeypatch = entry
+    monkeypatch.setattr(factory_overview.smartbi_config, "get_cretas_pool", policy.orders)
+    policy.allowed = True
+    policy.identity["role"] = role
+    route = ("GET", "/api/smartbi/factory-overview/sales", {})
+    for grant in (False, True, False, None, "false"):
+        policy.generic_price = grant
+        response = await call(client, route, **headers(role=role))
+        view = response.json()["data"]
+        assert view["effectiveOrderCount"] == view["inFlightCount"] == 4
+        if grant is True:
+            assert view["orderAmount"] == 98765 and "amountsHidden" not in view
+            assert view["topCustomers"][0]["amount"] == view["topProducts"][0]["amount"] == 98765
+        else:
+            assert view["orderAmount"] is None and view["amountsHidden"] is True
+            assert view["topCustomers"] == view["topProducts"] == []
+            assert_clean(response.text)
+    assert policy.generic_calls == 5
 
 
 @pytest.mark.parametrize("name", ["rfm-analysis", "financial-ratios"])
