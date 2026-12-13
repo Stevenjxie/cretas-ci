@@ -463,9 +463,111 @@ def test_stage_cache_retry_rls_revoke(entry):
     assert not s.rows()
 
 
+@pytest.fixture
+def secret_entry(entry):
+    entry.cur.execute("""
+        INSERT INTO process_secret_policies VALUES ('F006','product-42','["秘方甲"]');
+        INSERT INTO product_types VALUES ('product-42','F006','PT00642','保密品种2号',NULL,NULL);
+    """)
+    return entry
+
+
+def test_unrelated_sample_at_secret_factory_stages(secret_entry):
+    secret_entry.answer = "香菇肉丸，" + ANSWER
+    secret_entry.post("香菇肉丸，" + QUERY)
+    row, = secret_entry.rows()
+    assert row["factory_id"] == "F006" and capture.COUNTS["staged"] == 1
+    for field in ("input_text", "student_output"):
+        assert "香菇肉丸" in row[field]
+        assert all(term not in row[field].casefold() for term in ("保密品种2号", "秘方甲", "pt00642", "product-42"))
+
+
+@pytest.mark.parametrize("query,answer", [
+    pytest.param("保密品种2号，" + QUERY, ANSWER, id="query-name"),
+    pytest.param(QUERY, "保密品种2号，" + ANSWER, id="answer-name"),
+    pytest.param("秘方甲，" + QUERY, ANSWER, id="query-alias"),
+    pytest.param("查询 PT00642，" + QUERY, ANSWER, id="query-code"),
+    pytest.param("查询 product-42，" + QUERY, ANSWER, id="query-id"),
+    pytest.param(QUERY, "秘方甲，" + ANSWER, id="answer-alias"),
+    pytest.param(QUERY, "PT00642，" + ANSWER, id="answer-code-upper"),
+    pytest.param(QUERY, "pt00642，" + ANSWER, id="answer-code-lower"),
+    pytest.param(QUERY, "product-42，" + ANSWER, id="answer-id"),
+])
+def test_secret_terms_block_capture(secret_entry, query, answer):
+    secret_entry.answer = answer
+    assert secret_entry.post(query).json()["answer"] == answer
+    assert not secret_entry.rows()
+    assert capture.COUNTS["protected"] == 1
+    secret_entry.cur.execute("SELECT count(*) FROM smart_bi_student_daily")
+    assert secret_entry.cur.fetchone() == (0,)
+
+
+@pytest.mark.parametrize("query,answer", [
+    ("查询 pt，" + QUERY, ANSWER),
+    (QUERY, "PT，" + ANSWER),
+], ids=["query", "answer"])
+def test_raw_short_code(secret_entry, query, answer):
+    secret_entry.cur.execute("UPDATE product_types SET code='PT'")
+    secret_entry.answer = answer
+    assert secret_entry.post(query).json()["answer"] == answer
+    assert not secret_entry.rows()
+    assert capture.COUNTS["protected"] == 1
+
+
+def test_short_code_requires_raw_boundary(secret_entry):
+    secret_entry.cur.execute("UPDATE product_types SET code='PT'")
+    secret_entry.post("查询 APTX，" + QUERY)
+    row, = secret_entry.rows()
+    assert "APTX" in row["input_text"]
+
+
+@pytest.mark.parametrize("variant", [
+    "老卤 鸭脖王", "老卤·鸭脖王", "老卤\u200b鸭脖王", "ＰＴＸ",
+    "老卤\u200c\u200d\u2060\ufeff鸭脖王", "老卤・-_/.★鸭脖王", "秘方乙", "product42",
+], ids=["space", "dot", "zero-width", "wide-code", "invisible", "symbols", "alias", "id"])
+def test_normalized_secret(secret_entry, variant):
+    secret_entry.cur.execute("""
+        UPDATE product_types SET name='老卤鸭脖王', code='PTX';
+        UPDATE process_secret_policies SET aliases='["秘·方乙"]';
+    """)
+    secret_entry.answer = variant + "，" + ANSWER
+    assert secret_entry.post().json()["answer"] == secret_entry.answer
+    assert not secret_entry.rows()
+    assert capture.COUNTS["protected"] == 1
+
+
+def test_normalized_secret_in_query_from_other_factory(entry):
+    entry.cur.execute("""
+        INSERT INTO product_types VALUES ('other-id','F999','XYZ','Ｓtraße',NULL,NULL);
+        INSERT INTO process_secret_policies VALUES ('F999','other-id',NULL);
+    """)
+    assert entry.post("查询 STRA-SSE，" + QUERY).json()["answer"] == ANSWER
+    assert not entry.rows()
+    assert capture.COUNTS["protected"] == 1
+
+
+@pytest.mark.parametrize("name,aliases", [("牛腱", "[]"), ("鸭", None), ("398", '["鸭","１２３"]')])
+def test_unnamed_secret(secret_entry, name, aliases):
+    # The fixture already has a second, well-named product in this factory.
+    secret_entry.cur.execute("INSERT INTO product_types VALUES ('other-id','F006','XYZ',%s,NULL,NULL)", (name,))
+    secret_entry.cur.execute("INSERT INTO process_secret_policies VALUES ('F006','other-id',%s)", (aliases,))
+    assert secret_entry.post().json()["answer"] == ANSWER
+    assert not secret_entry.rows()
+    assert capture.COUNTS["unnamed_secret"] == 1
+
+
+@pytest.mark.parametrize("factory,aliases", [("F999", None), ("F006", '["专属别名"]')])
+def test_unnamed_exclusion_is_local_and_accepts_alias(entry, factory, aliases):
+    entry.cur.execute("INSERT INTO product_types VALUES ('other-id',%s,'XYZ','鸭',NULL,NULL)", (factory,))
+    entry.cur.execute("INSERT INTO process_secret_policies VALUES (%s,'other-id',%s)", (factory, aliases))
+    entry.post()
+    assert len(entry.rows()) == 1
+    assert capture.COUNTS["staged"] == 1
+
+
 @pytest.mark.parametrize("case", [
     "off", "kill", "allowlist", "consent", "withdrawn", "qa", "probe", "account", "synthetic", "eval",
-    "secret", "other_secret", "directory", "cross", "upload", "template", "tools", "missing", "short",
+    "process_secret", "incomplete", "other_secret", "directory", "cross", "upload", "template", "tools", "missing", "short",
     "truncated", "oversize", "revoked", "total", "policy", "audit", "filter", "not27", "unsampled",
 ])
 def test_no_stage(entry, monkeypatch, case):
@@ -479,8 +581,8 @@ def test_no_stage(entry, monkeypatch, case):
         "withdrawn": "UPDATE training_consent SET withdrawn_at=now()",
         "qa": "UPDATE users SET username='QA-operator'",
         "probe": "UPDATE users SET username='probe'",
-        "secret": """INSERT INTO process_secret_policies VALUES ('F006','p','[]');
-                   INSERT INTO product_types VALUES ('p','F006','pp','保密品种',NULL,NULL)""",
+        "process_secret": "INSERT INTO factory_secrecy_settings VALUES ('F006','PROCESS_SECRET',true)",
+        "incomplete": "INSERT INTO process_secret_policies VALUES ('F006','missing','[]')",
         "other_secret": """INSERT INTO process_secret_policies VALUES ('F999','pp','[]');
                          INSERT INTO product_types VALUES ('pp','F999','pp','虚构商行',NULL,NULL)""",
         "policy": "INSERT INTO factory_secrecy_settings VALUES ('F006','CUSTOMER_HELD',true)",
@@ -523,6 +625,12 @@ def test_no_stage(entry, monkeypatch, case):
     s.post(**options.get(case, {}))
     assert s.calls == 1
     assert not s.rows()
+    if case in {"process_secret", "policy", "audit", "filter"}:
+        assert capture.COUNTS["policy"] == 1
+    if case == "incomplete":
+        assert capture.COUNTS["incomplete"] == 1
+    if case == "other_secret":
+        assert capture.COUNTS["protected"] == 1
     s.cur.execute("SELECT count(*) FROM smart_bi_student_daily")
     assert s.cur.fetchone() == (0,)
 
