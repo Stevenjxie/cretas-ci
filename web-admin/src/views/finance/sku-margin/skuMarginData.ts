@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * SKU 毛利率页的数据读取 (纯函数, 便于单测)。
  *
@@ -116,24 +118,24 @@ export function readSkuMarginResponse(res: unknown): SkuMarginReadResult {
   const empty = (message: string | null): SkuMarginReadResult => ({
     rows: [], period: null, truncated: false, totalProducts: null, emptyMessage: message,
   });
-  if (!isObj(res)) return empty('后端没有返回结果');
+  if (!isObj(res)) return empty(t('smartbi.skuMargin.serverReturnedNoResult'));
   const outerMessage = toStr(res.message);
 
   const resultData = res.resultData;
   const inner = isObj(resultData) ? resultData.data : null;
   if (!isObj(inner) || !Array.isArray(inner.items)) {
-    return empty(outerMessage ?? '返回内容里没有可展示的 SKU 明细');
+    return empty(outerMessage ?? t('smartbi.skuMargin.noSKUDetailsToDisplayIn'));
   }
 
   const rows: SkuMarginRow[] = (inner.items as unknown[]).filter(isObj).map((item) => ({
-    productName: toStr(item.productName) ?? '(未命名产品)',
+    productName: toStr(item.productName) ?? t('smartbi.skuMargin.unnamedProduct'),
     quantity: toNum(item.quantity),
     realized: readRealized(item.realized),
     catalog: readCatalog(item.catalog),
   }));
   if (rows.length === 0) {
     const toolMessage = isObj(resultData) ? toStr(resultData.message) : null;
-    return empty(toolMessage ?? outerMessage ?? '没有可计算毛利率的产品');
+    return empty(toolMessage ?? outerMessage ?? t('smartbi.skuMargin.noProductsWithCalculableMargins'));
   }
 
   const p = inner.realizedPeriod;

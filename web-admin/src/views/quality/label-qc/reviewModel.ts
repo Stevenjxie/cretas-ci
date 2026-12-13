@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type {
   LabelQcAnnotationReview,
   LabelQcBoundingBox,
@@ -109,16 +111,16 @@ export function firstIncompletePhotoIndex(
 
 export function validatePhotoConclusion(photo: LabelQcPhotoDraft): string | null {
   const pending = pendingItemCount(photo);
-  if (pending > 0) return `还有 ${pending} 个框未确认`;
+  if (pending > 0) return t('quality.labelReview.unconfirmedBoxesRemaining', { v0: pending });
   for (const item of photo.items) {
-    if (isDefect(item.label) && !item.bbox) return '缺标结论缺少问题框';
+    if (isDefect(item.label) && !item.bbox) return t('quality.labelReview.drawABoxForTheMissing');
   }
   if (!photo.items.some((item) => isDefect(item.label))) {
     const missingTray = photo.objectReview?.trays.find((tray) => (
       tray.whitePresence === 'MISSING' || tray.colorPresence === 'MISSING'
     ));
     if (missingTray) {
-      return `整图判定无缺标，但盒子 ${missingTray.trayIndex + 1} 被明确标为实物缺标，请先统一审核结论`;
+      return t('quality.labelReview.photoMarkedAsCompleteButTray', { v0: missingTray.trayIndex + 1 });
     }
   }
   for (const tray of photo.objectReview?.trays ?? []) {
@@ -138,13 +140,13 @@ export function markPhotoReviewed(photo: LabelQcPhotoDraft): string | null {
 export function markPhotoNormal(photo: LabelQcPhotoDraft): void {
   const humanItemCount = photo.items.filter((item) => item.source === 'HUMAN').length;
   if (humanItemCount > 0) {
-    throw new Error(`还有 ${humanItemCount} 个人工补框，请先逐个删除或确认问题`);
+    throw new Error(t('quality.labelReview.removeOrConfirmAllManualBoxes', { v0: humanItemCount }));
   }
   const missingTray = photo.objectReview?.trays.find((tray) => (
     tray.whitePresence === 'MISSING' || tray.colorPresence === 'MISSING'
   ));
   if (missingTray) {
-    throw new Error(`盒子 ${missingTray.trayIndex + 1} 已明确标为实物缺标，不能同时判定整图正常`);
+    throw new Error(t('quality.labelReview.trayIsMissingALabelThe', { v0: missingTray.trayIndex + 1 }));
   }
   photo.items = photo.items
     .filter((item) => item.source === 'AI')
@@ -174,13 +176,13 @@ export function restoreRejectedAiCandidate(
 }
 
 export function validateReviewDraft(drafts: LabelQcPhotoDraft[]): string | null {
-  if (drafts.length === 0) return '任务没有可审核照片';
+  if (drafts.length === 0) return t('quality.labelReview.noPhotosToReview');
   for (let photoIndex = 0; photoIndex < drafts.length; photoIndex += 1) {
     const photo = drafts[photoIndex];
-    if (!photo) return `第 ${photoIndex + 1} 张照片数据缺失`;
+    if (!photo) return t('quality.labelReview.missingDataForPhoto', { v0: photoIndex + 1 });
     const photoValidation = validatePhotoConclusion(photo);
-    if (photoValidation) return `第 ${photoIndex + 1} 张照片${photoValidation}`;
-    if (!photo.reviewed) return `第 ${photoIndex + 1} 张照片尚未给出整图结论`;
+    if (photoValidation) return t('quality.labelReview.photo', { v0: photoIndex + 1, v1: photoValidation });
+    if (!photo.reviewed) return t('quality.labelReview.photoNeedsAnOverallVerdict', { v0: photoIndex + 1 });
   }
   return null;
 }
