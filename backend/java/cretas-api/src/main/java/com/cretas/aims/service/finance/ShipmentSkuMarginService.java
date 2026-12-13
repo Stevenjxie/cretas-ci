@@ -1,5 +1,7 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.i18n.InterfaceMessages;
+
 import com.cretas.aims.dto.finance.report.ShipmentSkuMarginDTO;
 import com.cretas.aims.dto.finance.report.ShippedGrossProfitDTO;
 import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
@@ -174,7 +176,7 @@ public class ShipmentSkuMarginService {
         for (Object[] m : movements) {
             Long lineId = ((Number) m[8]).longValue();
             if (pendingLines.contains(lineId)) continue;
-            if (m[2] == null) throw incomplete("实际出货批次缺少成本，请补齐批次成本后重试");
+            if (m[2] == null) throw incomplete(InterfaceMessages.text("shipment.cost"));
             BigDecimal batchCost = decimal(m[1]).multiply(decimal(m[2]));
             costByLine.merge(lineId, batchCost, BigDecimal::add);
             sourcesByLine.computeIfAbsent(lineId, k -> new ArrayList<>()).add(ShipmentSkuMarginDTO.BatchSource.builder()
@@ -267,7 +269,7 @@ public class ShipmentSkuMarginService {
     }
     private static BusinessException incomplete(String message) {
         return new BusinessException(409, message).withCode("SHIPMENT_MARGIN_SOURCE_INCOMPLETE")
-                    .withHint("请在出货来源明细核对缺失的批次、成本或售价，联系仓库和财务管理员确认原始证据后重新查询");
+                    .withHint(InterfaceMessages.text("shipment.hint"));
     }
     private record Key(String product, String unit) {}
     private record Line(Long id, String product, String name, String unit, BigDecimal quantity, BigDecimal price) {}

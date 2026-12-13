@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.InterfaceMessages;
+
 import com.cretas.aims.dto.laborefficiency.LaborAchievementSummaryDTO;
 import com.cretas.aims.dto.laborefficiency.LaborAchievementSummaryDTO.BatchAchievementItemDTO;
 import com.cretas.aims.dto.laborefficiency.LaborEfficiencyCompareDTO;
@@ -153,7 +155,7 @@ public class LaborEfficiencyServiceImpl implements LaborEfficiencyService {
 
         // Overall summary if no filter
         if (productTypeId == null) {
-            result.add(buildAchievementSummary(factoryId, null, "全部产品", batches, productTypeMap));
+            result.add(buildAchievementSummary(factoryId, null, InterfaceMessages.text("labor.all"), batches, productTypeMap));
         }
 
         // Per-product summaries

@@ -129,6 +129,24 @@ class BatchTimelineLabelMatchesStatusContractTest {
         return b;
     }
 
+    @Test
+    void requestLanguageChangesEventsAndDetailOnlyWithoutRewritingNotes() {
+        ProductionBatch batch = batchWith(ProductionBatchStatus.COMPLETED);
+        when(productionBatchRepository.findByIdAndFactoryId(10823L, FACTORY)).thenReturn(Optional.of(batch));
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
+            assertThat(service.getBatchTimeline(FACTORY, "10823")).extracting(row -> row.get("event"))
+                    .containsExactly("Lotto creato", "Produzione avviata", "Produzione completata");
+        }
+        batch.setStatus(ProductionBatchStatus.CANCELLED);
+        String original = "取消原因: 客户要求\n取消原因: {0}";
+        batch.setNotes(original);
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("en-US")) {
+            assertThat(service.getBatchDetail(FACTORY, "10823").getNotes())
+                    .isEqualTo("Cancellation reason: 客户要求\n取消原因: {0}");
+            assertThat(batch.getNotes()).isEqualTo(original);
+        }
+    }
+
     private String lastEvent(ProductionBatchStatus status) {
         when(productionBatchRepository.findByIdAndFactoryId(10823L, FACTORY))
                 .thenReturn(Optional.of(batchWith(status)));

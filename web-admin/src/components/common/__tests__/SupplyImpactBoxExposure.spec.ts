@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setExplicitLocale } from '@/i18n/preferences'
 import SupplyImpactBoxExposure from '../SupplyImpactBoxExposure.vue'
+import { interfaceCatalog } from '@/__tests__/helpers/interfaceCatalog'
 
 const source = {
   sourceId: 'fg-1', finishedGoodsBatchId: 'fg-1', batchNumber: 'FG-001', sourceQuantity: '123456789012345678.123456', sourceUnit: 'kg',
@@ -22,6 +24,21 @@ const completeExposure = {
 }
 
 describe('SupplyImpactBoxExposure', () => {
+  afterEach(() => setExplicitLocale())
+  it.each([['en-US', 'The carton count remains unknown'], ['it-IT', 'Il numero di colli resta sconosciuto']])(
+    'shows the %s server explanation for unknown stock', (locale, expected) => {
+      setExplicitLocale(locale)
+      const exposure = {
+        ...completeExposure,
+        stock: { complete: false, totalBoxQuantity: null, knownBoxSubtotal: null, knownSourceCount: 0, unknownSourceCount: 0 },
+        stockSources: [],
+        gaps: [{ code: 'FINISHED_BATCH_SCOPE_EMPTY', message: interfaceCatalog(locale)['trace.empty'] }],
+      }
+      const wrapper = mount(SupplyImpactBoxExposure, { props: { exposure } })
+      expect(wrapper.get('[data-testid="box-exposure-gaps"]').text()).toContain(expected)
+      expect(wrapper.get('[data-testid="box-stock-total"]').text()).not.toBe('0')
+    })
+
   it('renders exact server decimals, source snapshots, and customer attribution without calculating', () => {
     const wrapper = mount(SupplyImpactBoxExposure, { props: { exposure: completeExposure } })
     expect(wrapper.get('[data-testid="box-stock-total"]').text()).toBe('9876543210.123456')

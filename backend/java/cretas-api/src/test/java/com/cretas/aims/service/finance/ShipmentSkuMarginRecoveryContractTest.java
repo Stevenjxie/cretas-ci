@@ -106,6 +106,20 @@ class ShipmentSkuMarginRecoveryContractTest {
         movements(m(1,"A","a","1","7"));var result=service.generate(F,START,END);
         money("15",result.getTotalRevenue());money("1",result.getRows().get(0).getQuantity());
     }
+    @Test void missingCostLocalizesBothTheErrorAndTheRecoveryHint() {
+        record("s", F, "SHIPMENT", "SHIPPED");
+        line(1, "s", "A", "盒", "1", "15");
+        movements(m(1, "A", "a", "1", null));
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
+                var error = assertThrows(BusinessException.class, () -> service.generate(F, START, END));
+                assertEquals("SHIPMENT_MARGIN_SOURCE_INCOMPLETE", error.getErrorCode());
+                assertEquals(com.cretas.aims.i18n.InterfaceMessages.text("shipment.cost"), error.getMessage());
+                assertEquals(com.cretas.aims.i18n.InterfaceMessages.text("shipment.hint"), error.getActionHint());
+            }
+        }
+    }
+
     @Test void noSnapshotOrZeroFallbackForMissingPriceOrCost() {
         record("s",F,"SHIPMENT","SHIPPED");line(1,"s","A","盒","1",null);movements(m(1,"A","a","1","7"));
         assertTrue(assertThrows(BusinessException.class,()->service.generate(F,START,END)).getMessage().contains("售价"));
