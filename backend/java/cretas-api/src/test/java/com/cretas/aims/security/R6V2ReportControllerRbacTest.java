@@ -86,7 +86,7 @@ class R6V2ReportControllerRbacTest {
                 ReportController.class.getDeclaredMethod(
                         "getSalesReport", String.class, LocalDate.class, LocalDate.class),
                 ReportController.class.getDeclaredMethod(
-                        "getCostVarianceReport", String.class, LocalDate.class, LocalDate.class)
+                        "getCostVarianceReport", String.class, LocalDate.class, LocalDate.class, String.class)
         );
 
         for (Method m : leakingMethods) {
