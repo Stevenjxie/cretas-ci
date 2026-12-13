@@ -795,6 +795,84 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(result.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
     }
 
+    private void migrateLegacyConsumptionColumns() {
+        em.flush();
+        jdbc.execute("""
+                ALTER TABLE production_settlement_consumptions
+                    ALTER COLUMN quantity TYPE numeric(12,2),
+                    ALTER COLUMN available_before TYPE numeric(12,2)
+                """);
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource(
+                        "db/flyway/V20261213_6756__settlement_consumption_quantity_precision.sql"))
+                .execute(jdbc.getDataSource());
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"0.126", "0.126001"})
+    void coveredFractionAddsNoFormalOutbound(String quantity) {
+        migrateLegacyConsumptionColumns();
+        var day = today.minusDays(1);
+        var stock = batch("FRACTION", SOURCE, day.minusDays(2), "10", quantity, material.getCreatedBy());
+        var settlement = formalSettlement(day.atTime(10, 0));
+        var stamp = day.minusDays(1).atTime(9, 0);
+        consumption(stock, quantity, "RAW_MATERIAL", stamp, stamp, material.getCreatedBy())
+                .setProductionPlanId(settlement.getProductionPlanId());
+        formalLine(settlement, stock, quantity);
+        em.flush();
+        em.clear();
+        var report = ledger.getLedger(FACTORY, day.minusDays(1), day.minusDays(1), MATERIAL).get(0);
+        assertThat(report.getOutboundProductionQty()).isEqualByComparingTo(quantity);
+        var formal = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(formal.getOutboundProductionQty()).isEqualByComparingTo("0");
+        assertThat(formal.getClosingQty()).isEqualByComparingTo(report.getClosingQty());
+    }
+
+    @Test
+    void fractionalReversalRestoresExactlyTheCoveredQuantity() {
+        migrateLegacyConsumptionColumns();
+        var stock = batch("FRACTION", SOURCE, today.minusDays(3), "10", "0.126", material.getCreatedBy());
+        var settlement = formalSettlement(today.minusDays(1).atTime(10, 0));
+        formalLine(settlement, stock, "0.126");
+        var production = ProductionBatch.builder().factoryId(FACTORY).batchNumber("FRACTION-PRODUCTION")
+                .productTypeId("SKU-A").productionPlanId(settlement.getProductionPlanId()).quantity(BigDecimal.TEN)
+                .unit("kg").status(ProductionBatchStatus.IN_PROGRESS).build();
+        em.persist(production);
+        processRow(production.getId(), settlement.getProductionPlanId());
+        var stamp = today.minusDays(2).atTime(9, 0);
+        var report = consumption(stock, "0.126", "RAW_MATERIAL", stamp, stamp, material.getCreatedBy());
+        report.setProductionPlanId(settlement.getProductionPlanId());
+        report.setProductionBatchId(production.getId());
+        var log = com.cretas.aims.entity.ReportReversalLog.builder().factoryId(FACTORY)
+                .planId(settlement.getProductionPlanId()).batchId(production.getId())
+                .submittedBy(material.getCreatedBy()).reason("fractional reversal")
+                .status(com.cretas.aims.entity.ReportReversalLog.ReversalStatus.PENDING).build();
+        em.persist(log);
+        em.flush();
+        em.clear();
+        var before = physicalBalance(null);
+        reportReversal.executeReversal(log.getId(), FACTORY);
+        em.flush();
+        em.clear();
+        assertThat(physicalBalance(null).subtract(before)).isEqualByComparingTo("0.126");
+        // The stock clamp alone can mask a rounded detail. Check its archived posting too.
+        var archived = jdbc.queryForMap("""
+                SELECT d.quantity, r.posted_qty, r.net_posted_qty, r.restored_qty
+                FROM material_settlement_reversals r
+                JOIN production_settlement_consumptions d
+                  ON d.id = r.detail_id AND d.factory_id = r.factory_id AND d.settlement_id = r.settlement_id
+                WHERE r.factory_id = ? AND r.settlement_id = ?
+                """, FACTORY, settlement.getId());
+        assertThat(archived.get("quantity")).isEqualTo(new BigDecimal("0.126000"));
+        assertThat(archived.get("posted_qty")).isEqualTo(new BigDecimal("0.126000"));
+        assertThat(archived.get("net_posted_qty")).isEqualTo(new BigDecimal("0.000000"));
+        assertThat(archived.get("restored_qty")).isEqualTo(new BigDecimal("0.126000"));
+        assertThat(ledger.getLedger(FACTORY, today, today, MATERIAL).get(0).getOutboundProductionQty())
+                .isEqualByComparingTo("-0.126");
+        assertThat(ledger.getLedger(FACTORY, stamp.toLocalDate(), today, MATERIAL).get(0).getOutboundProductionQty())
+                .isEqualByComparingTo("0");
+    }
+
     @Test
     void laterSettlementDoesNotRewritePriorMonthOrRepeatItsSnapshotDeduction() {
         LocalDate first = transferDay.withDayOfMonth(1).plusMonths(2);

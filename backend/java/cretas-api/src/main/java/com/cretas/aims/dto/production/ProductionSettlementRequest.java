@@ -2,6 +2,7 @@ package com.cretas.aims.dto.production;
 
 import com.cretas.aims.entity.enums.DefectCountOutcome;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -132,6 +133,7 @@ public class ProductionSettlementRequest {
 
         @NotNull(message = "quantity is required")
         @Positive(message = "quantity must be > 0")
+        @Digits(integer = 12, fraction = 6)
         private BigDecimal quantity;
 
         private String unit;

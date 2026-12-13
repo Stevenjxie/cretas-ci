@@ -6322,7 +6322,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             v-model="line.quantity"
             :min="0"
             :max="materialBatchAvailable(selectedMaterialBatch(line.materialBatchId)) || undefined"
-            :precision="2"
+            :precision="6"
+            :step="0.001"
             class="consumption-qty"
           />
           <UInput
