@@ -961,14 +961,26 @@ class WarehouseInventoryLedgerPostgresContractTest {
         var stock = batch("TIE", SOURCE, day.minusDays(1), "10", "7", material.getCreatedBy());
         var settlement = formalSettlement(stamp);
         formalLine(settlement, stock, "3");
-        processRow(987L, settlement.getProductionPlanId());
-        processRow(987L, "OTHER-PLAN");
-        consumption(stock, "2", "PACKAGING", stamp, stamp, material.getCreatedBy()).setProductionBatchId(987L);
+        var production = ProductionBatch.builder().factoryId(FACTORY).batchNumber("TIE-PRODUCTION")
+                .productTypeId("SKU-A").productionPlanId(settlement.getProductionPlanId()).quantity(BigDecimal.TEN)
+                .unit("kg").status(ProductionBatchStatus.IN_PROGRESS).build();
+        em.persist(production);
+        processRow(production.getId(), settlement.getProductionPlanId());
+        processRow(production.getId(), "OTHER-PLAN");
+        consumption(stock, "2", "PACKAGING", stamp, stamp, material.getCreatedBy())
+                .setProductionBatchId(production.getId());
+        var ids = new java.util.ArrayList<Integer>();
         for (String qty : List.of("2", "3")) {
-            consumption(stock, qty, "PACKAGING", stamp, stamp, material.getCreatedBy())
-                    .setProductionPlanId(settlement.getProductionPlanId());
+            var report = consumption(stock, qty, "PACKAGING", stamp, stamp, material.getCreatedBy());
+            report.setProductionPlanId(settlement.getProductionPlanId());
+            ids.add(report.getId());
         }
         em.flush();
+        var coverage = InventoryLedgerServiceImpl.capturePostings(em, FACTORY, settlement.getId())
+                .values().iterator().next().coverage();
+        assertThat(coverage).containsOnlyKeys(ids);
+        assertThat(coverage.get(ids.get(0))).isEqualByComparingTo("2");
+        assertThat(coverage.get(ids.get(1))).isEqualByComparingTo("1");
         var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
         assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("7");
         assertThat(line.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
