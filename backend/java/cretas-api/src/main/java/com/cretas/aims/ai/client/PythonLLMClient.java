@@ -229,6 +229,8 @@ public class PythonLLMClient implements RoutedLlmClient {
                 String errorBody = response.body() != null ? response.body().string() : "";
                 if (visionFactory != null) {
                     checkVisionPolicy(response.code(), errorBody);
+                } else {
+                    checkLocalModelResponse(response.code(), errorBody);
                 }
                 log.error("PythonLLMClient stream error: {}", response.code());
                 throw new RuntimeException("Python LLM stream 调用失败: " + response.code());
@@ -280,9 +282,7 @@ public class PythonLLMClient implements RoutedLlmClient {
                             finishReason = node.path("finish_reason").asText(null);
                         } else if ("error".equals(type)) {
                             String errorMsg = node.path("message").asText("unknown error");
-                            if ("local_busy".equals(node.path("reason").asText())) {
-                                throw localBusy();
-                            }
+                            checkLocalModelReason(node.path("reason").asText());
                             log.error("PythonLLMClient stream received error event: {}", errorMsg);
                             throw new RuntimeException("Python LLM stream error: " + errorMsg);
                         }
@@ -772,8 +772,24 @@ public class PythonLLMClient implements RoutedLlmClient {
         request.header("X-Factory-Id", factoryId);
     }
 
-    private static BusinessException localBusy() {
-        return new BusinessException(503, "AI 正忙，请稍后再试").withCode("LOCAL_MODEL_BUSY");
+    private void checkLocalModelResponse(int status, String body) throws JsonProcessingException {
+        if (status == 503 && (body.contains("local_busy") || body.contains("local_unavailable"))) {
+            checkLocalModelReason(objectMapper.readTree(body).path("data").path("reason").asText());
+        }
+    }
+
+    private static void checkLocalModelReason(String reason) {
+        if ("local_busy".equals(reason)) {
+            throw new BusinessException(503, "AI 正忙，请稍后再试").withCode("LOCAL_MODEL_BUSY");
+        }
+        if ("local_unavailable".equals(reason)) {
+            String message = switch (RequestLocaleContext.currentLanguage()) {
+                case "en-US" -> "The AI service is temporarily unavailable. Please contact your administrator.";
+                case "it-IT" -> "Il servizio AI è temporaneamente non disponibile. Contatta l’amministratore.";
+                default -> "AI 服务暂时不可用，请联系管理员。";
+            };
+            throw new BusinessException(503, message).withCode("LOCAL_MODEL_UNAVAILABLE");
+        }
     }
 
     private void checkVisionPolicy(int status, String body) {
@@ -892,9 +908,8 @@ public class PythonLLMClient implements RoutedLlmClient {
                 return result;
             }
 
-            if (!media && response.code() == 503 && responseBody.contains("local_busy")
-                    && "local_busy".equals(objectMapper.readTree(responseBody).path("data").path("reason").asText())) {
-                throw localBusy();
+            if (!media) {
+                checkLocalModelResponse(response.code(), responseBody);
             }
             if (media) {
                 checkVisionPolicy(response.code(), responseBody);

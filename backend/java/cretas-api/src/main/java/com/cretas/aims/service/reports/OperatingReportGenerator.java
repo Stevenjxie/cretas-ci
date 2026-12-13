@@ -128,9 +128,12 @@ public class OperatingReportGenerator {
             stage=OperatingReportSnapshot.Failure.GENERATION_FAILED;
             return store.save(context.factoryId(),snapshot,automatic);
         } catch(Exception exception){
-            if (exception instanceof com.cretas.aims.exception.BusinessException error
-                    && "LOCAL_MODEL_BUSY".equals(error.getErrorCode())) {
-                stage = OperatingReportSnapshot.Failure.MODEL_BUSY;
+            if (exception instanceof com.cretas.aims.exception.BusinessException error) {
+                if ("LOCAL_MODEL_BUSY".equals(error.getErrorCode())) {
+                    stage = OperatingReportSnapshot.Failure.MODEL_BUSY;
+                } else if ("LOCAL_MODEL_UNAVAILABLE".equals(error.getErrorCode())) {
+                    stage = OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
+                }
             }
             if (exception instanceof ModelUnavailable) stage=OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
             if (exception instanceof OperatingReportCodec.InvalidOutput rejected) {

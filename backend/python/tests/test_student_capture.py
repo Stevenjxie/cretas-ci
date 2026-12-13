@@ -25,7 +25,7 @@ from smartbi.services.teacher_provenance import verified_teacher
 from tests.analysis_cache_fixtures import MemoryCache
 from tests.distill_fixtures import issuer  # noqa: F401
 
-PAIR = ("local_canada", "test-27b")
+PAIR = ("local_canada", "qwen3.5:27b")
 AURORA = ("local_aurora_27b", "aurora-test-27b")
 QUERY = "客户：虚构商行，电话13812345678，金额9876元，如何跟进？"
 ANSWER = "建议核实客户：虚构商行，确认金额9876元及电话13812345678后再联系。"
@@ -415,7 +415,18 @@ def test_default_off_local_27b_stages_one(entry, monkeypatch, pair):
     assert row["student_served_by"] == "/".join(pair)
 
 
-@pytest.mark.parametrize("reported, expected", [(PAIR[1], 1), ("different-27b", 0)])
+async def test_cloud_snapshot_keeps_served_by(entry, monkeypatch):
+    entry.metadata = {"model": "gpt-4o-2024-08-06"}
+    monkeypatch.setattr(router, "_request_chain", lambda slot, level_chain: [("openai", "gpt-4o")])
+    holder = router.begin_served_capture()
+    result = await router.call_chain(router.SLOT.REASONING, {"messages": [{"role": "user", "content": "hello"}]})
+    assert entry.calls == 1 and result["model"] == entry.metadata["model"]
+    assert holder["served_by"] == "openai/gpt-4o"
+
+
+@pytest.mark.parametrize("reported, expected", [
+    (PAIR[1], 1), ("QWEN3.5:27B ", 1), (" qwen3.5:27b:latest ", 1), ("", 1), ("different-27b", 0),
+])
 def test_reported_model(entry, caplog, reported, expected):
     entry.metadata = {"model": reported}
     assert entry.post().json()["answer"] == ANSWER
@@ -585,6 +596,12 @@ def test_unconfigured_locale(entry, monkeypatch, locale, expected):
     monkeypatch.setattr(router, "_Q1_LOCAL_27B", [])
     response = entry.post(stream=True, turn_id=None, headers={"Accept-Language": locale})
     assert "event: error" in response.text and expected in response.text
+    assert not entry.calls and not entry.rows()
+
+
+def test_direct_no_data(entry):
+    body = entry.post(query="", turn_id=None).json()
+    assert body["success"] is True and "暂无可分析的数据" in body["answer"]
     assert not entry.calls and not entry.rows()
 
 

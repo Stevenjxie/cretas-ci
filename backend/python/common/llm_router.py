@@ -3223,8 +3223,13 @@ def begin_served_capture() -> Dict[str, str]:
     return holder
 
 
+def _model_id(name: str) -> str:
+    return name.strip().casefold().removesuffix(":latest")
+
+
 def _note_served(account: str, model: str, reported_model=None) -> bool:
-    if reported_model is not None and reported_model != model:
+    reported = "" if reported_model is None else str(reported_model).strip()
+    if reported and _model_id(reported) != _model_id(model):
         logger.warning("[llm_served] model mismatch account=%s configured=%s reported=%r",
                        account, model, reported_model)
         holder = _served_holder.get()
@@ -3635,7 +3640,9 @@ async def _call_chain_attempts(
                     _log_cache_and_record_budget(slot.value, account, model, body_json)
                     finished = time.monotonic()
                     logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms={int((finished - attempt_started) * 1000)} chain_ms={int((finished - chain_started) * 1000)}" + (f" waited_ms={int(waited_s * 1000)}" if wait_started is not None else ""))
-                    verified = _note_served(account, model, body_json.get("model"))
+                    # Cloud providers can return a dated snapshot for the configured alias.
+                    reported = body_json.get("model") if _requires_27b(slot) else None
+                    verified = _note_served(account, model, reported)
                     holder = _served_holder.get()
                     if verified and holder is not None and holder.get("student_watch") == "1":
                         choices = body_json.get("choices")

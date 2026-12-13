@@ -11,6 +11,8 @@ import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,6 +21,43 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class AliyunSwitchContractTest {
+    @ParameterizedTest
+    @CsvSource({"zh-CN,请联系管理员", "en-US,contact your administrator", "it-IT,Contatta l’amministratore"})
+    void unavailableIsLocalizedForJsonStreamAndStreamHandshake(String locale, String guidance) throws Exception {
+        try (var server = new MockWebServer();
+             var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(locale)) {
+            String failure = """
+                    {"success":false,"data":{"reason":"local_unavailable"},"message":"private payload"}
+                    """;
+            server.enqueue(new MockResponse().setResponseCode(503).setBody(failure));
+            server.enqueue(new MockResponse().setBody("""
+                    data: {"type":"error","reason":"local_unavailable","message":"private payload"}
+
+                    """));
+            server.enqueue(new MockResponse().setResponseCode(503).setBody(failure));
+            context(server).run(ctx -> {
+                var client = ctx.getBean(PythonLLMClient.class);
+                for (int i = 0; i < 3; i++) {
+                    boolean stream = i > 0;
+                    var error = assertThrows(BusinessException.class, () -> {
+                        if (stream) {
+                            client.chatCompletionStream(ChatCompletionRequest.simple("chat", "system", "report"),
+                                    token -> org.junit.jupiter.api.Assertions.fail(),
+                                    result -> org.junit.jupiter.api.Assertions.fail());
+                        } else {
+                            client.chat("system", "report");
+                        }
+                    });
+                    var response = new GlobalExceptionHandler().handleBusinessException(error);
+                    assertThat(response.getStatusCode().value()).isEqualTo(503);
+                    assertThat(response.getBody().getErrorCode()).isEqualTo("LOCAL_MODEL_UNAVAILABLE");
+                    assertThat(response.getBody().getMessage()).contains(guidance).doesNotContain("private");
+                }
+                assertThat(server.getRequestCount()).isEqualTo(3);
+            });
+        }
+    }
+
     private ApplicationContextRunner context(MockWebServer server) {
         return new ApplicationContextRunner()
                 .withBean("aiServiceHttpClient", OkHttpClient.class, () -> new OkHttpClient())
