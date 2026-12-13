@@ -1769,6 +1769,16 @@ async function tryJavaIntentChat(
       return 'handled';
     }
 
+    // A choice among several business reports is still unresolved. In automatic
+    // READ mode let the existing tenant-scoped upload selector consider the question.
+    if (responseStatus === 'NEED_CLARIFICATION' && res.intentRecognized === false && !res.intentCode &&
+        !sourceBound && !isOperateTab && activeAiTab.value === 'consult' &&
+        selectedUploadId.value === ALL_DATA_SOURCE_ID && dataSources.value.length > 0 &&
+        res.aiMode !== 'WRITE' && !res.writeNotAllowed && !res.requiredPermission && !res.kbOutcome &&
+        (res.suggestedActions?.filter(a => a?.actionCode === 'SELECT_INTENT').length ?? 0) >= 2) {
+      return 'fall-through';
+    }
+
     if (
       responseStatus === 'NEED_MORE_INFO' ||
       (responseStatus === 'NEED_CLARIFICATION' &&

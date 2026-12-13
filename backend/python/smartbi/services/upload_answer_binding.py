@@ -161,6 +161,11 @@ class ExecutedSelection:
 
 
 _REFUSAL_DETAILS = {
+    "missing_week": (
+        "源表仅覆盖 {detail}，没有 {col} 的数据。",
+        "The source only covers {detail}. No data is available for {col}.",
+        "La tabella copre solo {detail}. Non ci sono dati per {col}.",
+    ),
     "invalid_reading": (
         "「{col}」有 {cells} 格不能读成数字，未计算（原因码 invalid_reading）。",
         "Column “{col}” has {cells} cells that cannot be read as numbers, so it was not calculated (reason code invalid_reading).",
