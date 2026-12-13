@@ -36,7 +36,7 @@ public interface LeaveRequestService {
 
     LeaveRequest submit(String factoryId, Long userId, String id);
 
-    LeaveRequest createAndSubmit(String factoryId, Long applicantId, Long actorId, LeaveType leaveType,
+    LeaveRequest createAndSubmit(String factoryId, Long userId, LeaveType leaveType,
                                  LocalDate startDate, LocalDate endDate, BigDecimal durationHours, String reason);
 
     LeaveRequest approve(String factoryId, Long approverId, String id);

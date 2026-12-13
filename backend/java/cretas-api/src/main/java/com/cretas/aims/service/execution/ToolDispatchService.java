@@ -1783,7 +1783,11 @@ public class ToolDispatchService {
                     }
                 }
                 if (!llmExtractedParams.isEmpty()) {
-                    llmExtractedParams.forEach(params::putIfAbsent);
+                    for (var entry : llmExtractedParams.entrySet()) {
+                        if (isBlankParam(params.get(entry.getKey()))) {
+                            params.put(entry.getKey(), entry.getValue());
+                        }
+                    }
                     log.info("Preview 路径 LLM 抽取参数: {}", llmExtractedParams.keySet());
                 }
             } catch (Exception ex) {
@@ -3076,9 +3080,7 @@ public class ToolDispatchService {
                     ? (extractOptional ? properties.keySet().stream()
                             .filter(name -> !QUERY_SUBJECT.equals(name)).collect(Collectors.toList()) : List.<String>of())
                     : requiredParams;
-            java.util.function.Predicate<String> given = p -> existingParams.containsKey(p)
-                    && existingParams.get(p) != null
-                    && !(existingParams.get(p) instanceof String s && s.trim().isEmpty());
+            java.util.function.Predicate<String> given = p -> !isBlankParam(existingParams.get(p));
             List<String> missingParams = candidates.stream()
                     .filter(given.negate())
                     .collect(Collectors.toList());
