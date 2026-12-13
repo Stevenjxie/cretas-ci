@@ -23,7 +23,8 @@ vi.mock('../python-service', () => ({
   saveAnalysisToCache: h.save,
 }));
 
-import { enrichSheetAnalysis } from '../analysis';
+import { enrichSheetAnalysis, getSmartKPIs } from '../analysis';
+import { getCachedAnalysis, quickSummary } from '../python-service';
 import { getUploadTableData } from '../upload';
 import { batchBuildCharts, recommendChart, smartRecommendChart } from '../python-service';
 import SheetInfoStrip from '@/views/smart-bi/analysis/SheetInfoStrip.vue';
@@ -35,6 +36,18 @@ beforeEach(() => {
 });
 
 describe('real enrichment orchestration publication lifecycle', () => {
+  it('reweights a legacy cached sum from the upload without rerunning insights', async () => {
+    const column = { name: '计划品项达成率', type: 'float64' };
+    vi.mocked(getCachedAnalysis).mockResolvedValueOnce({ success: true, cached: true,
+      kpiSummary: { rowCount: 5, columnCount: 1, columns: [{ ...column, sum: 2.98 }] } });
+    vi.mocked(quickSummary).mockResolvedValueOnce({ success: true, rowCount: 5, columnCount: 1,
+      columns: [{ ...column, aggStrategy: 'ratio', ratio: 55 / 75 }] });
+    const result = await enrichSheetAnalysis(7101);
+    expect(quickSummary).toHaveBeenCalledWith([], undefined, 7101);
+    expect(getSmartKPIs(result.kpiSummary!)[0].value).toBe('73.33');
+    expect(h.insights).not.toHaveBeenCalled();
+  });
+
   it('does not persist a completed old analysis after its view withdrew publication', async () => {
     let resolveInsights!: (value: unknown) => void;
     h.insights.mockImplementationOnce(() => new Promise(resolve => { resolveInsights = resolve; }));

@@ -205,6 +205,23 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     wrapper.unmount();
   });
 
+  it.each(['这周计划达成率多少', 'W41 计划完成了多少品项'])('lets the upload model resolve READ ambiguity on 全部数据: %s', async question => {
+    getUploadHistoryMock.mockResolvedValue({ success: true, data: [
+      { id: 77, fileName: '周表.xlsx', status: 'COMPLETED', rowCount: 5 },
+    ] });
+    executeIntentMock.mockResolvedValue({
+      status: 'NEED_CLARIFICATION', intentRecognized: false, intentCode: null, aiMode: 'READ',
+      suggestedActions: ['效率分析报表', 'KPI指标报表', '生产报表'].map(actionName =>
+        ({ actionCode: 'SELECT_INTENT', actionName })),
+    });
+    const wrapper = await mountWithRole('factory_super_admin');
+    await send(wrapper, question);
+    expect(executeIntentMock).toHaveBeenCalledOnce();
+    expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+    expect((chatAnalysisStreamMock.mock.calls[0] as unknown[])[0]).toMatchObject({ query: question, autoSelectUpload: true });
+    wrapper.unmount();
+  });
+
   it('auto-selects an upload after Java genuinely falls through on 全部数据', async () => {
     getUploadHistoryMock.mockResolvedValue({ success: true, data: [
       { id: 77, fileName: '工时.xlsx', status: 'COMPLETED', rowCount: 100 },

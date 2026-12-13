@@ -498,6 +498,7 @@ import { markAnalysisUnhelpful } from '@/api/smartbi/analysis-feedback';
 import { UploadFilled, Upload, Refresh, CircleCheckFilled, CircleCloseFilled, Loading, List, Document, Tickets, InfoFilled, ArrowRight, Pointer, DataAnalysis, TrendCharts, Download, Filter, Warning, WarningFilled, QuestionFilled, Share, CopyDocument, Link, Timer, Operation, Plus, Rank, Top, Bottom, Close } from '@element-plus/icons-vue';
 import type { UploadFile, UploadUserFile } from 'element-plus';
 import echarts from '@/utils/echarts';
+import { formatRateSeries, isRateHeader } from '@/api/smartbi/common';
 import type { SmartBIChartOption, SmartBIChartItem } from '@/types/echarts';
 import DOMPurify from 'dompurify';
 import { defineAsyncComponent } from 'vue';
@@ -2198,7 +2199,8 @@ const enhanceChartOption = (opts: Record<string, unknown>, displayNameMap?: Reco
 
   // === D3: 极端离群值检测 ===
   // 当最大值 > 10x 中位数时，在 tooltip 中提示
-  if (chartType === 'bar' && stats.median > 0 && stats.max > stats.median * 10) {
+  if (chartType === 'bar' && !series?.some(s => isRateHeader(s.name ?? '')) &&
+      stats.median > 0 && stats.max > stats.median * 10) {
     ((opts as SmartBIChartOption)).tooltip = ((opts as SmartBIChartOption)).tooltip || {};
     const origTipFormatter = ((opts as SmartBIChartOption)).tooltip.formatter;
     if (!origTipFormatter) {
@@ -2336,6 +2338,8 @@ const enhanceChartOption = (opts: Record<string, unknown>, displayNameMap?: Reco
     }
     ((opts as SmartBIChartOption)).tooltip = tip;
   }
+
+  if (Array.isArray(series)) formatRateSeries(series);
 
   // === Mobile adaptive: shrink labels when container is narrow ===
   // Charts at ≤ 50% viewport width (2-col grid) get smaller text

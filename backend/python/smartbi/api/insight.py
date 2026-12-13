@@ -432,6 +432,41 @@ def _masked_column(name: str) -> Dict[str, Any]:
             "aggStrategy": None, "trend": None, "trendPercent": None}
 
 
+def _rate_summary(df, name):
+    """Use source operands only. Rounded row percentages cannot provide weights."""
+    import math
+    import pandas as pd
+    from smartbi.services.row_level_qa import _plan_count_columns
+    from smartbi.services.upload_ask.schema_card import _formula
+
+    result = {"aggStrategy": "ratio", "semanticType": "percentage", "sum": None, "ratio": None}
+    num, den = _formula(name, [c for c in df if c != name])
+    if not num and "/" not in name and name.endswith(("达成率", "完成率")):
+        pair = _plan_count_columns([c for c in df if "计划外" not in c])
+        stem = name[:-3]
+        if pair and stem and all(stem in c for c in pair):
+            den, num = (pair[0],), (pair[1],)
+    if not num or not den:
+        return dict(result, ratioReason="无法确定分子和分母列")
+
+    def total(cols):
+        values = df[list(cols)].apply(pd.to_numeric, errors="coerce")
+        return values.sum(axis=1, min_count=len(cols))
+
+    denominator = total(den)
+    valid = denominator.notna() & denominator.ne(0)
+    if not valid.any():
+        return dict(result, ratioReason="分母均为空或为零")
+    numerator = total(num)[valid]
+    weight = denominator[valid].sum()
+    if numerator.isna().any() or not weight or not math.isfinite(weight):
+        return dict(result, ratioReason="分子缺失或分母合计无效")
+    ratio = float(numerator.sum() / weight)
+    if not math.isfinite(ratio):
+        return dict(result, ratioReason="比率超出有效数值范围")
+    return dict(result, ratio=ratio)
+
+
 def compute_quick_summary(
     data: List[Dict[str, Any]],
     agg_by_name: Optional[Dict[str, str]] = None,
@@ -459,6 +494,8 @@ def compute_quick_summary(
         if OPERATING_MEASURE.fullmatch(str(name).strip()):
             df[name] = df[name].map(parse_operating_quantity)
     df = coerce_numeric_columns(df)
+    from smartbi.services.question_chart import is_rate_column
+
     agg_by_name = agg_by_name or {}
 
     summary: Dict[str, Any] = {
@@ -476,7 +513,15 @@ def compute_quick_summary(
             "uniqueCount": int(df[col].nunique()),
         }
 
-        if pd.api.types.is_numeric_dtype(df[col]):
+        numeric = pd.api.types.is_numeric_dtype(df[col])
+        strategy = agg_by_name.get(col, "sum")
+        if strategy != "none" and (strategy == "ratio" or (
+                is_rate_column(str(col)) and (numeric or df[col].isna().all()))):
+            col_info.update(_rate_summary(df, col))
+            summary["columns"].append(col_info)
+            continue
+
+        if numeric:
             col_min = df[col].min()
             col_max = df[col].max()
             col_mean = df[col].mean()

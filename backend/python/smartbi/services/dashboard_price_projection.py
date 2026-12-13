@@ -365,7 +365,7 @@ def restrict_summary(summary: Any) -> Any:
     if not isinstance(summary, dict):
         return None
     view = {key: _deny(key, value) for key, value in summary.items() if key not in ("columns", "maskedColumns")}
-    _STATS = ("sum", "mean", "min", "max", "median", "std", "topValues")
+    _STATS = ("sum", "mean", "min", "max", "median", "std", "topValues", "ratio")
     masked_names: list = []
     if isinstance(summary.get("columns"), list):
         columns = []
