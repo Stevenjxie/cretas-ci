@@ -126,7 +126,7 @@ public class ClarificationCandidateService {
             Long userId,
             String userRole,
             String mode) {
-        return collectCandidateActions(matchResult, factoryId, userId, userRole, mode, new String[1]);
+        return collectCandidateActions(matchResult, factoryId, userId, userRole, mode, new ChoiceContext());
     }
 
     static final String STATUS_NEED_CLARIFICATION = "NEED_CLARIFICATION";
@@ -149,12 +149,13 @@ public class ClarificationCandidateService {
 
     Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
                           String mode, boolean reportPermissionDenial) {
-        String[] topPermissionDenial = new String[1];
+        ChoiceContext choices = new ChoiceContext();
         List<IntentExecuteResponse.SuggestedAction> actions =
-                collectCandidateActions(matchResult, factoryId, userId, userRole, mode, topPermissionDenial);
+                collectCandidateActions(matchResult, factoryId, userId, userRole, mode, choices);
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
-        if (reportPermissionDenial && topPermissionDenial[0] != null && (noBusinessChoice || MODE_READ.equalsIgnoreCase(mode))) {
-            return new Clarification(rephraseOnly(), topPermissionDenial[0], STATUS_PERMISSION_DENIED);
+        if (reportPermissionDenial && choices.topPermissionDenial != null && (noBusinessChoice || MODE_READ.equalsIgnoreCase(mode))) {
+            return new Clarification(choices.verifiedUpload == null ? rephraseOnly() : List.of(choices.verifiedUpload),
+                    choices.topPermissionDenial, STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
                 && actions.stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())
@@ -192,19 +193,23 @@ public class ClarificationCandidateService {
         return new Clarification(actions, clarificationMessage(actions), STATUS_NEED_CLARIFICATION);
     }
 
+    private static final class ChoiceContext {
+        String topPermissionDenial;
+        IntentExecuteResponse.SuggestedAction verifiedUpload;
+    }
+
     private List<IntentExecuteResponse.SuggestedAction> collectCandidateActions(
             IntentMatchResult matchResult,
             String factoryId,
             Long userId,
             String userRole,
             String mode,
-            String[] topPermissionDenial) {
+            ChoiceContext choices) {
         List<IntentExecuteResponse.SuggestedAction> actions = new ArrayList<>();
         List<IntentExecuteResponse.SuggestedAction> conversationOptions = new ArrayList<>();
         Set<String> seenCodes = new HashSet<>();
         boolean topRankedSeen = false;
         boolean readMode = MODE_READ.equalsIgnoreCase(mode);
-        boolean uploadOffered = false;
 
         if (matchResult != null && hasIdentity(factoryId, userId, userRole)) {
             DomainResolution domainResolution = resolveFactoryDomain(factoryId);
@@ -231,9 +236,9 @@ public class ClarificationCandidateService {
                         // 不占「排名最高的系统业务候选」位: 系统第一名无权限时仍按名次报它自己的权限拒绝。
                         Long uploadId = matchResult.getVerifiedUploadSourceId();
                         if (uploadId != null) {
-                            actions.add(UploadAnalysisEntryService.choiceAction(
-                                    factoryId, uploadId, candidate.getConfidence()));
-                            uploadOffered = true;
+                            choices.verifiedUpload = UploadAnalysisEntryService.choiceAction(
+                                    factoryId, uploadId, candidate.getConfidence());
+                            actions.add(choices.verifiedUpload);
                         }
                         continue;
                     }
@@ -249,6 +254,7 @@ public class ClarificationCandidateService {
                         continue;
                     }
                     java.util.Optional<Denial> denial = callerDenial(config, factoryId, userId, userRole, readMode && topRanked);
+                    // 一线受众名单隐藏的 READ 项不可选，不占首位。
                     if (readMode && (!FrontlineReadAudience.offeredTo(code, userRole)
                             || denial.isPresent() && !denial.get().permission())) {
                         continue;
@@ -260,7 +266,7 @@ public class ClarificationCandidateService {
                             // 读意图没配 required_roles 时上面全放行; 仓库工作台那几个对一线角色按受众名单再收一次
                             || (!readMode && !FrontlineReadAudience.offeredTo(code, userRole))) {
                         if (topRanked && denial.isPresent() && denial.get().permission()) {
-                            topPermissionDenial[0] = denial.get().message();
+                            choices.topPermissionDenial = denial.get().message();
                         }
                         continue;
                     }
@@ -282,7 +288,7 @@ public class ClarificationCandidateService {
         // The model asked the user to choose. Permission filtering must never
         // turn a set of unresolved business options into a single suggestion.
         // 唯一剩下的是用户已选定的上传表 (系统项因权限 / 配置没留下): 它不是权限过滤出来的「单个建议」, 保留按钮。
-        if (actions.size() == 1 && !uploadOffered && matchResult.getTimingMs() != null
+        if (actions.size() == 1 && choices.verifiedUpload == null && matchResult.getTimingMs() != null
                 && Long.valueOf(1L).equals(matchResult.getTimingMs().get("decisionMultiChoiceOnly"))) {
             return rephraseOnly();
         }

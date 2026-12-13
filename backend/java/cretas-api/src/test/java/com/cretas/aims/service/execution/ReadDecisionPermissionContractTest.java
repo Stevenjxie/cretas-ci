@@ -22,6 +22,7 @@ import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.conversation.ConversationSession;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -111,6 +112,52 @@ class ReadDecisionPermissionContractTest {
                 .doesNotContain(target.getToolName(), "订单列表");
         assertThat(response.getSuggestedActions()).extracting(a -> a.getActionCode()).containsExactly("REPHRASE");
         assertThat(h.toolLayerCalls()).isZero();
+    }
+
+    private IntentExecuteResponse uploadTurn(Long verifiedId) throws Exception {
+        String input = "看看数量";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).verifiedUploadSourceId(verifiedId)
+                .matchMethod(IntentMatchResult.MatchMethod.NONE).confidence(0.0).requiresConfirmation(true)
+                .timingMs(Map.of("purposeConfirmationOnly", 1L))
+                .topCandidates(List.of(material.getIntentCode(), UploadAnalysisEntryService.CODE, production.getIntentCode())
+                        .stream().map(code -> IntentMatchResult.CandidateIntent.builder()
+                                .intentCode(code).confidence(.3).build()).toList()).build());
+        return h.sendThroughFacade(IntentExecuteRequest.builder().userInput(input).mode("READ").build());
+    }
+
+    @Test void deniedFirstKeepsOnlyVerifiedUpload() throws Exception {
+        when(h.sessionRepository.save(any(ConversationSession.class))).thenAnswer(call -> {
+            ConversationSession session = call.getArgument(0);
+            assertThat(session.getCandidates()).extracting(c -> c.getIntentCode()).containsExactly("UPLOAD_ANALYSIS:42");
+            session.setSessionId("verified-upload-choice");
+            return session;
+        });
+        var response = uploadTurn(42L);
+        assertThat(response.getStatus()).isEqualTo("PERMISSION_DENIED");
+        assertThat(response.getMessage()).contains(material.getIntentName(), "联系工厂管理员")
+                .doesNotContain(production.getIntentName(), material.getToolName());
+        assertThat(response.getSuggestedActions()).singleElement().satisfies(action -> {
+            assertThat(action.getActionCode()).isEqualTo("SELECT_INTENT");
+            assertThat(action.getParameters()).containsEntry("intentCode", UploadAnalysisEntryService.CHOICE_PREFIX + "42");
+        });
+        assertThat(response.getSessionId()).isEqualTo("verified-upload-choice");
+        assertThat(h.toolLayerCalls()).isZero();
+    }
+
+    @Test void deniedFirstWithoutVerifiedUploadOnlyRephrases() throws Exception {
+        refused(uploadTurn(null), material);
+    }
+
+    @Test void registeredToolStillRefusesMissingIntentPermission() throws Exception {
+        production.setRequiredPermission("production:read");
+        when(h.permissionGate.check(same(production), eq(1707L), eq(ROLE)))
+                .thenReturn(IntentPermissionGate.PermissionCheck.denied("production:read"));
+        var response = turn("看看数量", null, 0, true, Map.of("purposeConfirmationOnly", 1L), production, orders);
+        refused(response, production);
+        assertThat(response.getMessage()).isEqualTo(
+                ToolRbacGuard.standardDenyMessage(ROLE, production.getIntentName(), "production:read"));
+        verify(h.permissionGate).check(same(production), eq(1707L), eq(ROLE));
+        verifyNoInteractions(batches);
     }
 
     @Test void javaThresholdDoesNotSubstituteUnrelatedReads() throws Exception {
