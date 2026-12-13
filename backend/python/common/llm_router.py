@@ -3446,6 +3446,15 @@ async def _call_chain_attempts(
                     finished = time.monotonic()
                     logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms={int((finished - attempt_started) * 1000)} chain_ms={int((finished - chain_started) * 1000)}" + (f" waited_ms={int(waited_s * 1000)}" if wait_started is not None else ""))
                     _note_served(account, model)
+                    holder = _served_holder.get()
+                    if holder is not None and holder.get("student_watch") == "1":
+                        choices = body_json.get("choices")
+                        if (slot == SLOT.INSIGHTS and not errors and wait_started is None
+                                and isinstance(choices, list) and len(choices) == 1
+                                and isinstance(choices[0], dict) and isinstance(choices[0].get("message"), dict)
+                                and not choices[0]["message"].get("tool_calls")
+                                and not choices[0]["message"].get("function_call")):
+                            holder["student_final"] = "1"
                     accepted = True
                     return body_json
 
