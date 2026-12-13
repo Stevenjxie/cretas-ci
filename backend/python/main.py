@@ -28,6 +28,8 @@ from fastapi import Depends, FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
+from starlette.datastructures import MutableHeaders  # noqa: E402
+from starlette.types import ASGIApp, Message, Receive, Scope, Send  # noqa: E402
 
 from slowapi import Limiter, _rate_limit_exceeded_handler  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
@@ -930,6 +932,26 @@ app.add_middleware(AILevelMiddleware)
 # AI-NAME-EXIT-GATE-1130: AI 文字发给前端前改写模型 / 提供商名 (在 GZip 里层, 看到的是未压缩正文)
 from common.model_name_exit_gate import ModelNameExitGateMiddleware  # noqa: E402
 app.add_middleware(ModelNameExitGateMiddleware)
+
+
+class SSEIdentityMiddleware:
+    """Starlette 0.44 buffers streaming gzip until close. Mark SSE after text rewriting."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_response(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if headers.get("content-type", "").split(";", 1)[0].strip().lower() == "text/event-stream":
+                    headers.setdefault("content-encoding", "identity")
+            await send(message)
+
+        await self.app(scope, receive, send_response)
+
+
+app.add_middleware(SSEIdentityMiddleware)
 # T4.2: Gzip compression — reduces chart JSON payloads by 60-75%
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 

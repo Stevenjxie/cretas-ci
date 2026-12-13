@@ -110,12 +110,12 @@ async function loadBalance() {
       { params: { startDate: balanceDate.value, endDate: balanceDate.value } }
     );
     balance.value = response.success && response.data ? response.data : { warnPct: 5, redPct: 15, plans: [] };
-    if (!response.success) balanceError.value = response.message || '加载物料平衡表失败';
+    if (!response.success) balanceError.value = response.message || t('production.production_processiocomparison.text_0a7f22b7b521');
   } catch (error: unknown) {
     // request.ts 拦截器已弹 sticky 错误; 这里不吞成"没数据"的假象, 清空并保留控制台
     console.error('加载物料平衡表失败:', error);
     balance.value = { warnPct: 5, redPct: 15, plans: [] };
-    balanceError.value = error instanceof Error && error.message ? error.message : '加载物料平衡表失败';
+    balanceError.value = error instanceof Error && error.message ? error.message : t('production.production_processiocomparison.text_0a7f22b7b521');
   } finally {
     balanceLoading.value = false;
     balanceLoaded.value = true;
@@ -194,13 +194,13 @@ async function loadData() {
       }));
     } else {
       tableData.value = [];
-      if (!response.success) ioLoadError.value = response.message || '加载工序出成率失败';
+      if (!response.success) ioLoadError.value = response.message || t('production.production_processiocomparison.text_bcbb60b17114');
     }
   } catch (error: any) {
     // audit RULE-5: 不在 catch 弹 toast — request.ts 拦截器已对 success=false 弹 sticky+actionHint
     console.error('加载工序出成率失败:', error);
     tableData.value = [];
-    ioLoadError.value = error?.message || '加载工序出成率失败';
+    ioLoadError.value = error?.message || t('production.production_processiocomparison.text_bcbb60b17114');
   } finally {
     loading.value = false;
     ioLoaded.value = true;

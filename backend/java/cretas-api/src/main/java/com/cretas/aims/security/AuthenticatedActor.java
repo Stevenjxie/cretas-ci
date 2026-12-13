@@ -62,6 +62,12 @@ public record AuthenticatedActor(
         return type == AuthenticatedActorType.PLATFORM_ADMIN;
     }
 
+    /** Typed attribution for audit tables without a separate actor-type column. */
+    public String platformAuditIdentity(String name) {
+        if (!isPlatformAdmin()) throw new IllegalStateException("Platform actor required");
+        return "PLATFORM_ADMIN:" + id + ":" + name;
+    }
+
     /** A platform actor whose role is in {@link #FACTORY_BYPASS_PLATFORM_ROLES}. */
     public boolean hasFactoryBypass() {
         return isPlatformAdmin()

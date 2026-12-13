@@ -33,7 +33,12 @@ public class ArApAmountAccess {
      */
     public enum Scope { DENIED, OWNERS, FACTORY, ROWS_ONLY }
 
-    public record Decision(String factoryId, AuthenticatedActor actor, Scope scope, List<Long> owners) {
+    public record Decision(String factoryId, AuthenticatedActor actor, Scope scope, List<Long> owners,
+                           boolean reportAmountGrant) {
+        public Decision(String factoryId, AuthenticatedActor actor, Scope scope, List<Long> owners) {
+            this(factoryId, actor, scope, owners, false);
+        }
+
         public Decision {
             owners = List.copyOf(owners);
         }
@@ -163,8 +168,10 @@ public class ArApAmountAccess {
                     .orElse(null);
             if (user == null || !prices.canViewArApAmounts(user, counterpartyView)) return denied;
             var scope = scopes.resolveForLedger(user);
-            if (scope.getScope() == DataScope.ALL) return new Decision(factoryId, actor, Scope.FACTORY, List.of());
-            return new Decision(factoryId, actor, Scope.OWNERS, scopes.resolveLedgerOwners(scope));
+            // Carry the grant with the same actor and owner snapshot through asynchronous report reads.
+            boolean reportGrant = !counterpartyView && prices.hasReportAmountGrant(user);
+            if (scope.getScope() == DataScope.ALL) return new Decision(factoryId, actor, Scope.FACTORY, List.of(), reportGrant);
+            return new Decision(factoryId, actor, Scope.OWNERS, scopes.resolveLedgerOwners(scope), reportGrant);
         } catch (RuntimeException failure) {
             log.warn("AR/AP access could not be resolved for factory {}", factoryId, failure);
             return denied;

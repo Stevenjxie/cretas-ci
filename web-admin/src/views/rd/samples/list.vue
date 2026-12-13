@@ -40,20 +40,20 @@ const activeTab = ref('samples');
 const searchForm = ref({ customerName: '', status: '', name: '' });
 
 const sampleStatusMap: Record<string, { text: string; type: string }> = {
-  DRAFT: { text: '待研发', type: 'info' },
-  IN_PROGRESS: { text: '研发中', type: '' },
-  TESTING: { text: '已寄样', type: 'warning' },
-  SUBMITTED: { text: '待审核', type: 'warning' },
-  APPROVED: { text: '样品通过', type: 'success' },
-  REJECTED: { text: '样品未通过', type: 'danger' },
+  DRAFT: { get text() { return t('rd.samples.awaitingDevelopment'); }, type: 'info' },
+  IN_PROGRESS: { get text() { return t('rd.samples.inDevelopment'); }, type: '' },
+  TESTING: { get text() { return t('rd.samples.sampleSent'); }, type: 'warning' },
+  SUBMITTED: { get text() { return t('rd.samples.pendingReview'); }, type: 'warning' },
+  APPROVED: { get text() { return t('rd.samples.sampleApproved'); }, type: 'success' },
+  REJECTED: { get text() { return t('rd.samples.sampleRejected'); }, type: 'danger' },
 };
 
 const requestStatusMap: Record<string, { text: string; type: string }> = {
-  SUBMITTED: { text: '待分配', type: 'warning' },
-  ASSIGNED: { text: '已分配', type: '' },
-  IN_PROGRESS: { text: '进行中', type: '' },
-  COMPLETED: { text: '已完成', type: 'success' },
-  CANCELLED: { text: '已取消', type: 'info' },
+  SUBMITTED: { get text() { return t('rd.samples.awaitingAssignment'); }, type: 'warning' },
+  ASSIGNED: { get text() { return t('rd.samples.assigned'); }, type: '' },
+  IN_PROGRESS: { get text() { return t('rd.samples.inProgress'); }, type: '' },
+  COMPLETED: { get text() { return t('rd.samples.completed'); }, type: 'success' },
+  CANCELLED: { get text() { return t('rd.samples.cancelled'); }, type: 'info' },
 };
 
 async function loadData() {
@@ -108,7 +108,7 @@ function resetSearch() {
 
 // 样品操作
 async function handleSampleAction(id: string, action: string) {
-  const labels: Record<string, string> = { submit: '提交审核', approve: '审核通过', reject: '驳回' };
+  const labels: Record<string, string> = { submit: t('rd.samples.submitForReview'), approve: t('rd.samples.approve'), reject: t('rd.samples.reject') };
   try {
     if (action === 'reject') {
       const { value: notes } = await ElMessageBox.prompt(t('rd.samples_list.message_70f54f6d21e4'), t('rd.samples_list.message_089e6ed3f55f'));
@@ -117,10 +117,10 @@ async function handleSampleAction(id: string, action: string) {
       const { value: notes } = await ElMessageBox.prompt(t('rd.samples_list.message_784aa3146be4'), t('rd.samples_list.message_70328c527b65'), { inputValue: '', inputValidator: () => true });
       await post(`/${factoryId.value}/rd/samples/${id}/approve`, { notes: notes || '' });
     } else {
-      await ElMessageBox.confirm(`确认${labels[action]}？`, t('rd.samples_list.message_36f33adaf094'));
+      await ElMessageBox.confirm(t('rd.samples.confirmAction', { v0: labels[action] }), t('rd.samples_list.message_36f33adaf094'));
       await post(`/${factoryId.value}/rd/samples/${id}/${action}`);
     }
-    ElMessage.success(`${labels[action]}成功`);
+    ElMessage.success(t('rd.samples.actionCompleted', { v0: labels[action] }));
     loadData();
   } catch (e) { /* axios interceptor handles API errors; cancel from MessageBox is silent */ }
 }
@@ -391,14 +391,14 @@ async function addTrackingRecord() {
 
       <!-- 研发需求列表 -->
       <CompatTable v-if="activeTab === 'requests'" :data="tableData" border stripe>
-        <template #empty><ListEmptyExplain empty-title="还没有研发需求" empty-hint="客户提出新品需求后，点右上角新建研发需求，再逐步推进到打样、报价。" /></template>
+        <template #empty><ListEmptyExplain :empty-title="t('rd.samples.noDevelopmentRequestsYet')" :empty-hint="t('rd.samples.whenACustomerRequestsANew')" /></template>
         <CompatTableColumn prop="requestNumber" :label="t('rd.samples_list.label_8fd88b852542')" width="180" />
         <CompatTableColumn prop="customerName" :label="t('rd.samples_list.label_ad4af312dbc2')" min-width="130" />
         <CompatTableColumn prop="requirements" :label="t('rd.samples_list.label_700e2b8e48da')" min-width="200" show-overflow-tooltip />
         <CompatTableColumn prop="urgency" :label="t('rd.samples_list.label_0efa477b24b1')" width="80" align="center">
           <template #default="{ row }">
             <CompatTag :type="row.urgency === 'HIGH' ? 'danger' : row.urgency === 'LOW' ? 'info' : 'warning'" size="small">
-              {{ ({ HIGH: '紧急', MEDIUM: '普通', LOW: '低' } as Record<string, string>)[row.urgency] || row.urgency }}
+              {{ ({ HIGH: t('rd.samples.urgent'), MEDIUM: t('rd.samples.normal'), LOW: t('rd.samples.low') } as Record<string, string>)[row.urgency] || row.urgency }}
             </CompatTag>
           </template>
         </CompatTableColumn>
@@ -412,7 +412,7 @@ async function addTrackingRecord() {
 
       <!-- 样品列表 -->
       <CompatTable v-if="activeTab === 'samples'" :data="tableData" border stripe>
-        <template #empty><ListEmptyExplain empty-title="还没有研发样品" empty-hint="研发需求进入打样阶段后，样品记录会出现在这里。" /></template>
+        <template #empty><ListEmptyExplain :empty-title="t('rd.samples.noSamplesYet')" :empty-hint="t('rd.samples.samplesAppearHereWhenARequest')" /></template>
         <CompatTableColumn prop="sampleCode" :label="t('rd.samples_list.label_83412a7aea0b')" width="180" />
         <CompatTableColumn prop="name" :label="t('rd.samples_list.label_7537a030f007')" min-width="130" />
         <CompatTableColumn prop="customerName" :label="t('rd.samples_list.label_27375b325d9d')" min-width="110" show-overflow-tooltip />
@@ -445,7 +445,7 @@ async function addTrackingRecord() {
 
       <!-- 报价任务列表 -->
       <CompatTable v-if="activeTab === 'quotations'" :data="tableData" border stripe>
-        <template #empty><ListEmptyExplain empty-title="还没有样品报价" empty-hint="样品确认后，给客户的报价会出现在这里。" /></template>
+        <template #empty><ListEmptyExplain :empty-title="t('rd.samples.noSampleQuotesYet')" :empty-hint="t('rd.samples.customerQuotesAppearHereOnceSamples')" /></template>
         <CompatTableColumn prop="taskNumber" :label="t('rd.samples_list.label_160691af2acc')" width="180" />
         <CompatTableColumn v-if="canViewPrice" prop="totalCost" :label="t('rd.samples_list.label_62a99c3d0282')" width="120" align="right">
           <template #default="{ row }">{{ row.totalCost || '-' }}</template>
@@ -462,7 +462,7 @@ async function addTrackingRecord() {
         <CompatTableColumn prop="status" :label="t('rd.samples_list.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
             <CompatTag :type="(({ PENDING: 'warning', IN_PROGRESS: '', QUOTED: 'success', CONFIRMED: 'success' } as Record<string, string>)[row.status] || 'info')" size="small">
-              {{ ({ PENDING: '待报价', IN_PROGRESS: '报价中', QUOTED: '已报价', CONFIRMED: '已确认' } as Record<string, string>)[row.status] || row.status }}
+              {{ ({ PENDING: t('rd.samples.awaitingQuote'), IN_PROGRESS: t('rd.samples.quoting'), QUOTED: t('rd.samples.quoted'), CONFIRMED: t('rd.samples.confirmed') } as Record<string, string>)[row.status] || row.status }}
             </CompatTag>
           </template>
         </CompatTableColumn>

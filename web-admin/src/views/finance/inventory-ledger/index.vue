@@ -60,6 +60,9 @@ interface InventoryLedgerLineDTO {
     suggestedRestockQty: number | null;
   };
   // 金额 (@PriceSensitive — 仓管角色后端返 null)
+  amountUnknown?: boolean;
+  openingAmountUnknown?: boolean;
+  inboundAmountUnknown?: boolean;
   openingAmount: number | null;
   inboundAmount: number | null;
   outboundAmount: number | null;
@@ -69,6 +72,7 @@ interface InventoryLedgerLineDTO {
 }
 
 interface InventoryLedgerDTO {
+  amountUnknown?: boolean;
   factoryId: string;
   startDate: string;
   endDate: string;
@@ -178,26 +182,28 @@ function fmtPrice(v: number | null): string {
 }
 
 const isMasked = (v: number | null | undefined) => v === null || v === undefined;
-// B669-AMT r2: 金额为 null 有两种来源 — 被价格遮盖 (后端 @PriceSensitive 整行金额一起置空) 与
-// 未知 (有权限, 但部分入库/期初批次缺单价, 后端诚实返回 null)。台账接口没有单独的遮盖标志,
-// 按「无价格权限 → 遮盖; 同一行还有别的金额 → 不是遮盖, 是未知; 整行都空 → 说不清, 用中性说法」区分。
-type AmountState = 'masked' | 'unknown' | 'warehouse' | 'unresolved';
-const AMOUNT_FIELDS = ['openingAmount', 'inboundAmount', 'outboundAmount', 'adjustAmount',
-  'closingAmount', 'movingAvgUnitPrice'] as const;
-function amountState(row: InventoryLedgerLineDTO): AmountState {
+type AmountState = 'masked' | 'unknown' | 'warehouse' | 'unresolved' | 'absent';
+type AmountField = typeof AMT_KEYS[number] | 'movingAvgUnitPrice';
+function amountState(row: InventoryLedgerLineDTO, field: AmountField): AmountState {
   if (!canViewPrice.value) return 'masked';
   if (loadedWarehouse.value) return 'warehouse';
-  return AMOUNT_FIELDS.some((f) => !isMasked(row[f])) ? 'unknown' : 'unresolved';
+  if (row.amountUnknown == null) return 'unresolved';
+  if (field === 'adjustAmount') return 'absent';
+  if (field === 'openingAmount') return row.openingAmountUnknown ? 'unknown' : 'absent';
+  if (field === 'inboundAmount') return row.inboundAmountUnknown ? 'unknown' : 'absent';
+  return row.amountUnknown ? 'unknown' : 'absent';
 }
-function amountTip(row: InventoryLedgerLineDTO): string {
-  const state = amountState(row);
+function amountTip(row: InventoryLedgerLineDTO, field: AmountField): string | undefined {
+  const state = amountState(row, field);
+  if (state === 'absent') return undefined;
   if (state === 'masked') return t('warehouse.ledger.amountNeedsPermission');
   if (state === 'warehouse') return t('warehouse.ledger.amountUnavailable');
   if (state === 'unknown') return t('warehouse.ledger.amountUnknownMissingPrice');
   return t('warehouse.ledger.amountUnknownOrHidden');
 }
-function priceTip(row: InventoryLedgerLineDTO): string {
-  const state = amountState(row);
+function priceTip(row: InventoryLedgerLineDTO): string | undefined {
+  const state = amountState(row, 'movingAvgUnitPrice');
+  if (state === 'absent') return undefined;
   if (state === 'masked') return t('warehouse.ledger.priceNeedsPermission');
   if (state === 'warehouse') return t('warehouse.ledger.priceUnavailable');
   if (state === 'unknown') return t('warehouse.ledger.priceUnknownMissingPrice');
@@ -414,7 +420,7 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
           </template>
           <template v-for="k in AMT_KEYS" :key="k" #[`${k}-cell`]="{ row }">
             <!-- 遮蔽 (null) 只显示「—」+ 原生 title; 真实 0 金额显示 0.00。UTooltip 需全局 UApp, 暂用 title -->
-            <span v-if="isMasked(row.original[k])" class="num masked" :title="amountTip(row.original)" :data-amount-state="amountState(row.original)" data-testid="ledger-masked">{{ fmtAmt(row.original[k]) }}</span>
+            <span v-if="isMasked(row.original[k])" class="num masked" :title="amountTip(row.original, k)" :data-amount-state="amountState(row.original, k)" data-testid="ledger-masked">{{ fmtAmt(row.original[k]) }}</span>
             <span v-else class="num" :class="{ 'text-danger': k === 'adjustAmount' && (row.original.adjustAmount ?? 0) < 0 }">{{ fmtAmt(row.original[k]) }}</span>
           </template>
           <template #stale-cell="{ row }">
@@ -433,7 +439,7 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
             </template>
           </template>
           <template #movingAvgUnitPrice-cell="{ row }">
-            <span v-if="isMasked(row.original.movingAvgUnitPrice)" class="num masked" :title="priceTip(row.original)" :data-amount-state="amountState(row.original)" data-testid="ledger-masked">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
+            <span v-if="isMasked(row.original.movingAvgUnitPrice)" class="num masked" :title="priceTip(row.original)" :data-amount-state="amountState(row.original, 'movingAvgUnitPrice')" data-testid="ledger-masked">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
             <span v-else class="num">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
           </template>
         </UTable>

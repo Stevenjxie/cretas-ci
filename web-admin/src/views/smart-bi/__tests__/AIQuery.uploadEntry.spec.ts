@@ -75,7 +75,7 @@ const globalStubs = {
   'el-tooltip': { template: '<div><slot /></div>' },
   'el-table': { template: '<table><slot /></table>' },
   'el-table-column': { template: '<td><slot /></td>' },
-  'el-select': { template: '<select><slot /></select>' },
+  'el-select': { props: ['modelValue'], emits: ['update:modelValue'], template: '<select><slot /></select>' },
   'el-option': { template: '<option><slot /></option>' },
   'el-switch': { template: '<input type="checkbox" />' },
   'el-empty': { template: '<div><slot /></div>' },
@@ -474,6 +474,51 @@ describe('AIQuery 问数据统一入口 (B355-S1B)', () => {
 
   // ── B473: 等待选择 / 补参只有一个 pendingTurn, 按钮与打字只经一个消费函数 ──
   const EXPIRED = '上一轮的选择已失效，请重新提问。';
+  it.each(['新话题', '清空对话'])('B473 %s 后再选同表，下一句不消费旧澄清', async label => {
+    const fetchMock = stubSse(
+      [ev('result', clarify()), ev('complete', {})],
+      [ev('result', okResult), ev('complete', {})],
+    );
+    const wrapper = await mountAs();
+    try {
+      const vm = wrapper.vm as unknown as Vm;
+      vm.selectedUploadId = 77;
+      await ask(wrapper, QUESTION);
+      const action = '[data-testid="suggested-action-0"]';
+      expect(wrapper.find(action).exists()).toBe(true);
+      await wrapper.findAll('button').find(b => b.text() === label)!.trigger('click');
+      expect(wrapper.text().includes(QUESTION)).toBe(label === '新话题');
+      expect.soft(wrapper.find(action).exists()).toBe(false);
+      vm.selectedUploadId = 77;
+      await ask(wrapper, '本月销售额');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const next = bodyOf(fetchMock, 1);
+      expect(next).toMatchObject({ userInput: '本月销售额', uploadId: 77, sessionId: expect.any(String) });
+      expect(next.sessionId).not.toBe('choice-1');
+      expect(next.sessionId).not.toBe(bodyOf(fetchMock, 0).sessionId);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('新话题恢复工厂全部数据，清空对话保留手选表', async () => {
+    const wrapper = await mountAs();
+    try {
+      const vm = wrapper.vm as unknown as Vm & { dataSources: { id: number; fileName: string }[] };
+      vm.dataSources = [{ id: 77, fileName: 'sales.xlsx' }];
+      await flushPromises();
+      const picker = wrapper.getComponent('.data-source-select');
+      picker.vm.$emit('update:modelValue', 77);
+      const click = (label: string) => wrapper.findAll('button').find(b => b.text() === label)!.trigger('click');
+      await click('清空对话');
+      expect(picker.props('modelValue')).toBe(77);
+      await click('新话题');
+      expect(picker.props('modelValue')).toBe(0);
+      expect(vm.selectedUploadId).toBe(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
   type TabVm = Vm & { activeAiTab: string };
   const usersOf = (wrapper: VueWrapper) => (wrapper.vm as unknown as Vm).chatHistory.filter(m => m.role === 'user');
   const expectExpiredNoResend = (wrapper: VueWrapper, fetchMock: ReturnType<typeof stubSse>, reply: string) => {

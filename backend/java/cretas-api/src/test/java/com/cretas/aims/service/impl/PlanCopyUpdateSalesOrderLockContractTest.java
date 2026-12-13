@@ -11,6 +11,9 @@ import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
+import com.cretas.aims.entity.inventory.SalesOrderItem;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
 import com.cretas.aims.entity.User;
@@ -254,7 +257,67 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         verify(plans, never()).save(any());
     }
 
+    @Test
+    void batchLocksLaterItemParentBeforeValidatingTheFirstOrder() {
+        SalesOrderItem item = new SalesOrderItem();
+        item.setSalesOrderId("SO-1");
+        when(orderItems.findById(7L)).thenReturn(Optional.of(item));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        contractOrder("SO-2", "CANCELLED");
+        CreateProductionPlanRequest first = customerOrderUpdate("SO-2", null);
+        first.setProductTypeId(PRODUCT);
+        CreateProductionPlanRequest second = customerOrderUpdate(null, null);
+        second.setSourceOrderItemId("7");
+
+        assertThatThrownBy(() -> service.batchCreateProductionPlans(F, List.of(first, second), 7L))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("无法排产");
+        InOrder sequence = inOrder(orders);
+        sequence.verify(orders).lockStatusForUpdate("SO-1", F);
+        sequence.verify(orders).lockStatusForUpdate("SO-2", F);
+        sequence.verify(orders).findById("SO-2");
+        verify(plans, never()).save(any());
+    }
+
     // ---------- 修改 ----------
+
+    @Test
+    void itemOnlyUpdateLocksItsParentBeforeThePlanAndNeverRelocksDuringBackfill() {
+        ProductionPlan plan = plan(PlanSourceType.MANUAL, null, List.of());
+        EntityManager em = mock(EntityManager.class);
+        ReflectionTestUtils.setField(service, "entityManager", em);
+        SalesOrderItem item = new SalesOrderItem();
+        item.setSalesOrderId("SO-2");
+        when(orderItems.findById(7L)).thenReturn(Optional.of(item));
+        contractOrder("SO-2", "FINANCE_APPROVED");
+        CreateProductionPlanRequest request = customerOrderUpdate(null, null);
+        request.setSourceOrderItemId("7");
+
+        service.updateProductionPlan(F, "P1", request);
+
+        InOrder sequence = inOrder(orders, em, plans);
+        sequence.verify(orders).lockStatusForUpdate("SO-2", F);
+        sequence.verify(em).refresh(plan, LockModeType.PESSIMISTIC_WRITE);
+        sequence.verify(plans).save(plan);
+        verify(orders).lockStatusForUpdate(anyString(), anyString());
+        assertThat(plan.getSourceOrderId()).isEqualTo("SO-2");
+    }
+
+    @Test
+    void lateItemParentOutsideTheLockedSetRequiresRetryWithoutTakingAnotherLock() {
+        plan(PlanSourceType.MANUAL, null, List.of());
+        SalesOrderItem item = new SalesOrderItem();
+        item.setSalesOrderId("SO-1");
+        when(orderItems.findById(7L)).thenReturn(Optional.empty(), Optional.of(item));
+        contractOrder("SO-1", "FINANCE_APPROVED");
+        CreateProductionPlanRequest request = customerOrderUpdate(null, null);
+        request.setSourceOrderItemId("7");
+
+        assertThatThrownBy(() -> service.updateProductionPlan(F, "P1", request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PLAN_SOURCE_ORDER_CHANGED"));
+        verify(orders, never()).lockStatusForUpdate(anyString(), anyString());
+        verify(plans, never()).save(any());
+    }
 
     @Test
     void updateLocksTheOldAndTheNewOrdersInOneAscendingPassBeforeSaving() {
@@ -272,12 +335,12 @@ class PlanCopyUpdateSalesOrderLockContractTest {
         order.verify(orders).lockStatusForUpdate("SO-2", F);
         order.verify(orders).lockStatusForUpdate("SO-3", F);
         order.verify(plans).save(plan);
-        // 第一轮加锁必须就是 SO-1 → SO-2 → SO-3 (后面的准入再锁同一行是重入, 不算数)
+        // 准入校验复用锁内状态，不允许计划锁之后再锁销售单。
         List<String> lockCalls = org.mockito.Mockito.mockingDetails(orders).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("lockStatusForUpdate"))
                 .map(i -> (String) i.getArgument(0))
                 .toList();
-        assertThat(lockCalls.subList(0, 3)).containsExactly("SO-1", "SO-2", "SO-3");
+        assertThat(lockCalls).containsExactly("SO-1", "SO-2", "SO-3");
         assertThat(plan.getSourceType()).isEqualTo(PlanSourceType.CUSTOMER_ORDER);
         assertThat(plan.getSourceOrderId()).isEqualTo("SO-3");
         assertThat(plan.getSourceOrderIds()).containsExactly("SO-3", "SO-1", "SO-2");

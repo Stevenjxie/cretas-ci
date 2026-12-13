@@ -904,6 +904,7 @@ def _chart_data(ctx: ChartInsightContext) -> dict:
         "series_unit": ctx.series_unit,
         **({"yuan_display_version": 1} if ctx.series_unit == "万元" and ctx.locale in {"en-US", "it-IT"} else {}),
         "series_metric": ctx.series_metric,
+        **({"trend_text_version": 2} if ctx.source_class == "unknown" and ctx.chart_type == "LINE" else {}),
         "source_class": ctx.source_class,
         "rules_only": ctx.rules_only,
     }

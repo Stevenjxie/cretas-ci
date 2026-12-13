@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { CompatTimeSelect } from '@/components/compat';
 
 import { CompatDatePicker, CompatForm, CompatFormItem, CompatOption, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
@@ -53,7 +55,7 @@ const saving = ref(false);
 const savedMsg = ref('');
 let requestId = '';
 
-const errOf = (e: unknown) => (e instanceof Error && e.message ? e.message : '读取失败');
+const errOf = (e: unknown) => (e instanceof Error && e.message ? e.message : t('production.weigh_weighpage.text_6aa27f14bff1'));
 
 async function loadBatches() {
   if (!factoryId.value) return;
@@ -66,7 +68,7 @@ async function loadBatches() {
       id: Number(b.id), batchNumber: String(b.batchNumber ?? b.id), productName: b.productName ? String(b.productName) : undefined,
       status: b.status ? String(b.status) : undefined,
     }));
-  } catch (e) { batchErr.value = `生产批次读取失败：${errOf(e)}`; }
+  } catch (e) { batchErr.value = t('production.weigh_weighpage.text_e734431f753d', [errOf(e)]); }
 }
 
 async function loadTasks() {
@@ -76,7 +78,7 @@ async function loadTasks() {
   try {
     const res = await getBatchWorkProcessTasks(factoryId.value, batchId.value);
     tasks.value = (res.data ?? []).slice().sort((a, b) => a.processOrder - b.processOrder);
-  } catch (e) { taskErr.value = `工序任务读取失败：${errOf(e)}`; }
+  } catch (e) { taskErr.value = t('production.weigh_weighpage.text_cd8a24aa53e2', [errOf(e)]); }
 }
 
 async function loadEntries() {
@@ -87,7 +89,7 @@ async function loadEntries() {
     const res = await listTaskWeighings(factoryId.value, taskId.value);
     entries.value = res.data ?? [];
     entriesState.value = 'ok';
-  } catch (e) { entriesState.value = 'error'; entriesErr.value = `已报称重读取失败：${errOf(e)}`; }
+  } catch (e) { entriesState.value = 'error'; entriesErr.value = t('production.weigh_weighpage.text_f90993c8beb9', [errOf(e)]); }
 }
 
 watch(batchId, (v) => {
@@ -102,12 +104,12 @@ watch(taskId, (v) => {
 onMounted(async () => { await loadBatches(); await loadTasks(); await loadEntries(); });
 
 const n2 = (v: number | null | undefined) => (v === null || v === undefined ? '—' : Number(v).toFixed(2));
-const pct = (v: number | null) => (v === null ? '没法算' : `${(v * 100).toFixed(2)}%`);
+const pct = (v: number | null) => (v === null ? t('production.weigh_weighpage.text_7dd95f3d5a53') : `${(v * 100).toFixed(2)}%`);
 const entryYield = (e: WeighingEntry) =>
   e.inputQuantity && e.inputQuantity > 0 && e.outputQuantity !== null ? e.outputQuantity / e.inputQuantity : null;
 const entryTime = (e: WeighingEntry) => {
   const s = e.laborSegments?.[0];
-  return s?.startTime || s?.endTime ? `${s?.startTime ?? '?'} – ${s?.endTime ?? '?'}` : '没录时间';
+  return s?.startTime || s?.endTime ? `${s?.startTime ?? '?'} – ${s?.endTime ?? '?'}` : t('production.weigh_weighpage.text_3e6cef391a68');
 };
 const totals = computed(() => {
   const withInput = entries.value.filter((e) => (e.inputQuantity ?? 0) > 0 && e.outputQuantity !== null);
@@ -130,13 +132,13 @@ async function save() {
   touched.value = true;
   nowTick.value = Date.now();
   clearServerErr();
-  if (!task.value || !batchId.value) { serverErr.form = '请先选生产批次和工序任务'; return; }
+  if (!task.value || !batchId.value) { serverErr.form = t('production.weigh_weighpage.text_9099309aa159'); return; }
   if (!check.value.ok || check.value.netKg === null) return;
   if (!requestId) requestId = `weigh-${task.value.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   saving.value = true;
   try {
     await submitWeighing(factoryId.value, batchId.value, buildPayload(draft, task.value.id, requestId, check.value.netKg));
-    const msg = `已保存这一笔：投入 ${n2(Number(draft.inputKg))} kg，良品净重 ${n2(check.value.netKg)} kg。可以接着报下一笔。`;
+    const msg = t('production.weigh_weighpage.text_81de2f4b4de9', [n2(Number(draft.inputKg)), n2(check.value.netKg)]);
     requestId = '';
     const keepDate = draft.date;
     Object.assign(draft, freshDraft(), { date: keepDate });
@@ -148,7 +150,7 @@ async function save() {
   } catch (e) {
     const where = e instanceof ApiError ? fieldOfError(e) : 'form';
     const hint = e instanceof ApiError && e.actionHint ? `（${e.actionHint}）` : '';
-    serverErr[where] = `没有保存：${errOf(e)}${hint}`;
+    serverErr[where] = t('production.weigh_weighpage.text_f32e4bd40256', [errOf(e), hint]);
     // 被拦的请求没有落库，下一次点保存用新的请求号；网络超时等不明结果才需要沿用同一个号重试
     if (e instanceof ApiError && e.status && e.status < 500) requestId = '';
   } finally { saving.value = false; }
@@ -158,93 +160,93 @@ async function save() {
 <template>
   <div class="weigh" data-testid="weigh-page">
     <header class="head">
-      <h1>称重报工</h1>
-      <p class="why">一道工序可以报多笔。每笔填投入、良品毛重和皮重，系统算良品净重和出成率。录错的记录不会被改，只会标「数据疑点 · 找谁核」。</p>
+      <h1>{{ t('production.weigh_weighpage.text_630983665580') }}</h1>
+      <p class="why">{{ t('production.weigh_weighpage.text_525436315645') }}</p>
     </header>
 
     <UCard  class="card">
       <div class="pick">
-        <label>生产批次
-          <CompatSelect v-model="batchId" filterable placeholder="选进行中的批次" data-testid="weigh-batch" style="width: 280px">
+        <label>{{ t('production.weigh_weighpage.text_c675b0572236') }}
+          <CompatSelect v-model="batchId" filterable :placeholder="t('production.weigh_weighpage.text_3ed6d3531d54')" data-testid="weigh-batch" style="width: 280px">
             <CompatOption v-for="b in batches" :key="b.id" :value="b.id" :label="`${b.batchNumber}${b.productName ? ' · ' + b.productName : ''}`" />
           </CompatSelect>
         </label>
-        <label>工序任务
-          <CompatSelect v-model="taskId" :disabled="!batchId" placeholder="选工序" data-testid="weigh-task" style="width: 240px">
-            <CompatOption v-for="t in tasks" :key="t.id" :value="t.id" :label="`第 ${t.processOrder} 道 · ${t.processName || '工序'}`" />
+        <label>{{ t('production.weigh_weighpage.text_b7e9ac44df03') }}
+          <CompatSelect v-model="taskId" :disabled="!batchId" :placeholder="t('production.weigh_weighpage.text_84aa99a7a69f')" data-testid="weigh-task" style="width: 240px">
+            <CompatOption v-for="step in tasks" :key="step.id" :value="step.id" :label="t('production.weigh_weighpage.text_f3f6eabf693b', [step.processOrder, step.processName || t('production.weigh_weighpage.text_648cd106a0b7')])" />
           </CompatSelect>
         </label>
       </div>
       <p v-if="batchErr" class="bad">{{ batchErr }}</p>
       <p v-if="taskErr" class="bad">{{ taskErr }}</p>
-      <p v-if="!batchErr && batches.length === 0" class="muted">现在没有进行中的生产批次。批次开工后才能称重报工。</p>
+      <p v-if="!batchErr && batches.length === 0" class="muted">{{ t('production.weigh_weighpage.text_349151d6aaef') }}</p>
     </UCard>
 
     <template v-if="task">
       <UCard  class="card">
-        <h2>报一笔 · {{ batch?.batchNumber }} · 第 {{ task.processOrder }} 道 {{ task.processName }}</h2>
+        <h2>{{ t('production.weigh_weighpage.text_389d6ebdc06f', [batch?.batchNumber, task.processOrder, task.processName]) }}</h2>
         <CompatForm label-position="top" class="form" @submit.prevent="save">
           <div class="grid">
-            <CompatFormItem label="投入重量 (kg)" :error="fieldErr('inputKg')">
+            <CompatFormItem :label="t('production.weigh_weighpage.text_c6b3ea676c74')" :error="fieldErr('inputKg')">
               <UInput v-model="draft.inputKg" inputmode="decimal" data-testid="weigh-input" />
             </CompatFormItem>
-            <CompatFormItem label="良品毛重 (kg，含容器)" :error="fieldErr('goodGrossKg')">
+            <CompatFormItem :label="t('production.weigh_weighpage.text_c665a8cd2a3b')" :error="fieldErr('goodGrossKg')">
               <UInput v-model="draft.goodGrossKg" inputmode="decimal" data-testid="weigh-gross" />
               <div v-if="fieldWarn('goodGrossKg')" class="warn" data-testid="weigh-warn-gross">{{ fieldWarn('goodGrossKg') }}</div>
             </CompatFormItem>
-            <CompatFormItem label="皮重 (kg，容器 / 托盘)" :error="fieldErr('tareKg')">
-              <UInput v-model="draft.tareKg" inputmode="decimal" placeholder="没有容器就不填" data-testid="weigh-tare" />
+            <CompatFormItem :label="t('production.weigh_weighpage.text_81009f10b7fe')" :error="fieldErr('tareKg')">
+              <UInput v-model="draft.tareKg" inputmode="decimal" :placeholder="t('production.weigh_weighpage.text_91ae503fb20b')" data-testid="weigh-tare" />
             </CompatFormItem>
-            <CompatFormItem label="不良重量 (kg)" :error="fieldErr('defectKg')">
-              <UInput v-model="draft.defectKg" inputmode="decimal" placeholder="没有不良填 0" data-testid="weigh-defect" />
+            <CompatFormItem :label="t('production.weigh_weighpage.text_8a961042b827')" :error="fieldErr('defectKg')">
+              <UInput v-model="draft.defectKg" inputmode="decimal" :placeholder="t('production.weigh_weighpage.text_fc8011bab787')" data-testid="weigh-defect" />
             </CompatFormItem>
-            <CompatFormItem label="报工日期" :error="fieldErr('date')">
+            <CompatFormItem :label="t('production.weigh_weighpage.text_194f14b5bc2b')" :error="fieldErr('date')">
               <CompatDatePicker v-model="draft.date" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width: 100%" />
             </CompatFormItem>
-            <CompatFormItem label="开始时间" :error="fieldErr('start')">
+            <CompatFormItem :label="t('production.weigh_weighpage.text_6a9906c79f26')" :error="fieldErr('start')">
               <CompatTimeSelect v-model="draft.start" start="00:00" end="23:55" step="00:05" :clearable="false" data-testid="weigh-start" style="width: 100%" />
             </CompatFormItem>
-            <CompatFormItem label="结束时间" :error="fieldErr('end')">
+            <CompatFormItem :label="t('production.weigh_weighpage.text_f50276449943')" :error="fieldErr('end')">
               <CompatTimeSelect v-model="draft.end" start="00:00" end="23:55" step="00:05" :clearable="false" data-testid="weigh-end" style="width: 100%" />
               <div v-if="fieldWarn('end')" class="warn" data-testid="weigh-warn-end">{{ fieldWarn('end') }}</div>
             </CompatFormItem>
           </div>
           <p class="calc" data-testid="weigh-calc">
-            良品净重 <b>{{ n2(check.netKg) }}</b> kg · 本笔出成率 <b>{{ pct(check.yieldRate) }}</b>
+            {{ t('production.weigh_weighpage.text_6f985f82db1e') }} <b>{{ n2(check.netKg) }}</b> {{ t('production.weigh_weighpage.text_2721310e30db') }} <b>{{ pct(check.yieldRate) }}</b>
           </p>
           <p v-if="serverErr.form" class="bad" data-testid="weigh-server-error">{{ serverErr.form }}</p>
           <p v-if="savedMsg" class="ok" data-testid="weigh-saved">{{ savedMsg }}</p>
-          <UButton color="primary" :loading="saving" :disabled="touched && !check.ok" data-testid="weigh-save" @click="save">保存这一笔</UButton>
+          <UButton color="primary" :loading="saving" :disabled="touched && !check.ok" data-testid="weigh-save" @click="save">{{ t('production.weigh_weighpage.text_2d7295e22037') }}</UButton>
         </CompatForm>
       </UCard>
 
       <UCard  class="card">
-        <h2>已报的称重</h2>
+        <h2>{{ t('production.weigh_weighpage.text_063256d904a7') }}</h2>
         <p v-if="entriesState === 'error'" class="bad">{{ entriesErr }}</p>
         <p v-else-if="entriesState === 'ok'" class="muted" data-testid="weigh-totals">
-          共 {{ totals.count }} 笔 · 投入合计 {{ n2(totals.input) }} kg · 良品净重合计 {{ n2(totals.good) }} kg · 工序出成率 {{ pct(totals.rate) }}
-          <template v-if="totals.suspects"> · <span class="suspect-n">{{ totals.suspects }} 笔数据疑点</span></template>
+          {{ t('production.weigh_weighpage.text_76e547a8fa54') }} {{ totals.count }} {{ t('production.weigh_weighpage.text_984a8bf030ca') }} {{ n2(totals.input) }} {{ t('production.weigh_weighpage.text_752d47a08e7d') }} {{ n2(totals.good) }} {{ t('production.weigh_weighpage.text_24c456142aa4') }} {{ pct(totals.rate) }}
+          <template v-if="totals.suspects"> · <span class="suspect-n">{{ totals.suspects }} {{ t('production.weigh_weighpage.text_d9fe7bf4b6d3') }}</span></template>
         </p>
         <CompatTable v-if="entries.length" :data="entries" size="small" data-testid="weigh-entries">
-          <CompatTableColumn label="时间" min-width="120">
+          <CompatTableColumn :label="t('production.weigh_weighpage.text_8b6ff498515b')" min-width="120">
             <template #default="{ row }">{{ row.reportDate }} {{ entryTime(row) }}</template>
           </CompatTableColumn>
-          <CompatTableColumn label="投入" width="90"><template #default="{ row }">{{ n2(row.inputQuantity) }}</template></CompatTableColumn>
-          <CompatTableColumn label="良品净重" width="90"><template #default="{ row }">{{ n2(row.outputQuantity) }}</template></CompatTableColumn>
-          <CompatTableColumn label="皮重" width="80"><template #default="{ row }">{{ row.tareWeight === null ? '没录' : n2(row.tareWeight) }}</template></CompatTableColumn>
-          <CompatTableColumn label="不良" width="80"><template #default="{ row }">{{ row.defectQuantity === null ? '没清点' : n2(row.defectQuantity) }}</template></CompatTableColumn>
-          <CompatTableColumn label="出成率" width="90"><template #default="{ row }">{{ pct(entryYield(row)) }}</template></CompatTableColumn>
-          <CompatTableColumn label="数据疑点" min-width="220">
+          <CompatTableColumn :label="t('production.weigh_weighpage.text_21477bfd41fb')" width="90"><template #default="{ row }">{{ n2(row.inputQuantity) }}</template></CompatTableColumn>
+          <CompatTableColumn :label="t('production.weigh_weighpage.text_6f985f82db1e')" width="90"><template #default="{ row }">{{ n2(row.outputQuantity) }}</template></CompatTableColumn>
+          <CompatTableColumn :label="t('production.weigh_weighpage.text_ce852b83ba41')" width="80"><template #default="{ row }">{{ row.tareWeight === null ? t('production.weigh_weighpage.text_7eebaada8a26') : n2(row.tareWeight) }}</template></CompatTableColumn>
+          <CompatTableColumn :label="t('production.weigh_weighpage.text_6c2e17fe90d5')" width="80"><template #default="{ row }">{{ row.defectQuantity === null ? t('production.weigh_weighpage.text_87710589b979') : n2(row.defectQuantity) }}</template></CompatTableColumn>
+          <CompatTableColumn :label="t('production.weigh_weighpage.text_14026dc5dd7f')" width="90"><template #default="{ row }">{{ pct(entryYield(row)) }}</template></CompatTableColumn>
+          <CompatTableColumn :label="t('production.weigh_weighpage.text_4f8f632bd8dd')" min-width="220">
             <template #default="{ row }">
               <div v-if="row.suspects.length" class="suspect" :data-testid="`weigh-suspect-${row.reportId}`">
-                <span class="tag">数据疑点 · 找谁核：{{ row.whoToCheck }}</span>
+                <span class="tag">{{ t('production.weigh_weighpage.text_3e26ff7527a3') }}{{ row.whoToCheck }}</span>
                 <div class="reasons">{{ row.suspects.join('；') }}</div>
               </div>
               <span v-else class="muted">—</span>
             </template>
           </CompatTableColumn>
         </CompatTable>
-        <p v-else-if="entriesState === 'ok'" class="muted">这道工序还没有称重记录。</p>
+        <p v-else-if="entriesState === 'ok'" class="muted">{{ t('production.weigh_weighpage.text_abcd2138aa0a') }}</p>
       </UCard>
     </template>
   </div>

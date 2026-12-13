@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type { LineageDepthGroup, LineageSection } from '@/api/traceability';
 
 /**
@@ -20,12 +22,12 @@ import type { LineageDepthGroup, LineageSection } from '@/api/traceability';
 
 /** 物种 → 量词。⚠️ 未知物种退回「个」，⛔ 不默认说「头」（鸭不是一头）。 */
 export const SPECIES_UNIT: Record<string, string> = {
-  牛: '头',
-  猪: '头',
-  羊: '只',
-  鸭: '只',
-  鸡: '只',
-  鹅: '只',
+  get 牛() { return t('traceability.traceability_lineagebanner.text_5f64ab008929'); },
+  get 猪() { return t('traceability.traceability_lineagebanner.text_5f64ab008929'); },
+  get 羊() { return t('traceability.traceability_lineagebanner.text_409e2c3882c9'); },
+  get 鸭() { return t('traceability.traceability_lineagebanner.text_409e2c3882c9'); },
+  get 鸡() { return t('traceability.traceability_lineagebanner.text_409e2c3882c9'); },
+  get 鹅() { return t('traceability.traceability_lineagebanner.text_409e2c3882c9'); },
 };
 
 /** 最远那一层祖先（depth 最大的那组）。没有祖先时返回 null。 */
@@ -80,11 +82,11 @@ export function bannerText(summary: SourceIndividualSummary): string {
     const s = summary.species[0] as string;
     const unit = SPECIES_UNIT[s];
     if (unit) {
-      return `本批来自 ${summary.count} ${unit}${s}`;
+      return t('traceability.traceability_lineagebanner.text_99cbf2cf2428', [summary.count, unit, s]);
     }
     // 认识物种名但没有对应量词 —— 说得出物种就说物种，⛔ 别硬套「头」。
-    return `本批来自 ${summary.count} 个${s}源头个体`;
+    return t('traceability.traceability_lineagebanner.text_ef6f69c29b4a', [summary.count, s]);
   }
   // 混养 / 物种未登记：不猜量词，也不挑一个物种代表全部。
-  return `本批来自 ${summary.count} 个源头个体`;
+  return t('traceability.traceability_lineagebanner.text_d9164405b20f', [summary.count]);
 }

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -75,23 +77,28 @@ function toggleReference() {
   referenceOpen.value = !referenceOpen.value;
   if (referenceOpen.value) void nextTick(initChart);
 }
-const PAGE_SIZE_ITEMS = [10, 20, 50, 100].map((n) => ({ label: `${n} 条/页`, value: n }));
+const PAGE_SIZE_ITEMS = computed(() => [10, 20, 50, 100].map((n) => ({ label: t('smartbi.skuMargin.perPage', { v0: n }), value: n })));
 const R = { class: { th: 'text-right', td: 'text-right' } };
 const SORT_LABELS: Record<string, string> = {
-  quantity: '订单数量', realizedRevenue: '订单收入', realizedCost: '订单成本快照', realizedMargin: '订单毛利率',
-  catalogPrice: '目录·售价', catalogUnitCost: '目录·单位成本', catalogMargin: '目录价理论毛利率',
+  get quantity() { return t('smartbi.skuMargin.orderQuantity'); },
+  get realizedRevenue() { return t('smartbi.skuMargin.orderRevenue'); },
+  get realizedCost() { return t('smartbi.skuMargin.orderCostSnapshot'); },
+  get realizedMargin() { return t('smartbi.skuMargin.orderGrossMargin'); },
+  get catalogPrice() { return t('smartbi.skuMargin.catalogPrice'); },
+  get catalogUnitCost() { return t('smartbi.skuMargin.catalogUnitCost'); },
+  get catalogMargin() { return t('smartbi.skuMargin.theoreticalCatalogMargin'); },
 };
 const SORTABLE_IDS = Object.keys(SORT_LABELS);
-const columns: CsTableColumn<SkuMarginRow>[] = [
-  { id: 'productName', accessorKey: 'productName', header: '产品名称', enableSorting: false },
-  { id: 'quantity', header: '订单数量', meta: R },
-  { id: 'realizedRevenue', header: '订单收入', meta: R },
-  { id: 'realizedCost', header: '订单成本快照', meta: R },
-  { id: 'realizedMargin', header: '订单毛利率', meta: { class: { th: 'text-center', td: 'text-center' } } },
-  { id: 'catalogPrice', header: '目录·售价', meta: R },
-  { id: 'catalogUnitCost', header: '目录·单位成本', meta: R },
-  { id: 'catalogMargin', header: '目录价理论毛利率', meta: { class: { th: 'text-center', td: 'text-center' } } },
-];
+const columns = computed<CsTableColumn<SkuMarginRow>[]>(() => [
+  { id: 'productName', accessorKey: 'productName', header: t('smartbi.skuMargin.productName'), enableSorting: false },
+  { id: 'quantity', header: t('smartbi.skuMargin.orderQuantity'), meta: R },
+  { id: 'realizedRevenue', header: t('smartbi.skuMargin.orderRevenue'), meta: R },
+  { id: 'realizedCost', header: t('smartbi.skuMargin.orderCostSnapshot'), meta: R },
+  { id: 'realizedMargin', header: t('smartbi.skuMargin.orderGrossMargin'), meta: { class: { th: 'text-center', td: 'text-center' } } },
+  { id: 'catalogPrice', header: t('smartbi.skuMargin.catalogPrice'), meta: R },
+  { id: 'catalogUnitCost', header: t('smartbi.skuMargin.catalogUnitCost'), meta: R },
+  { id: 'catalogMargin', header: t('smartbi.skuMargin.theoreticalCatalogMargin'), meta: { class: { th: 'text-center', td: 'text-center' } } },
+]);
 // 没有明细时的真实原因 (后端给的话 / 请求失败的话), 不再声称「API 尚未接入」
 const emptyNotice = ref<{ show: boolean; type: 'info' | 'warning' | 'error'; text: string }>(
   { show: false, type: 'info', text: '' },
@@ -178,7 +185,7 @@ function initChart() {
 
   if (top10.length === 0) {
     chartInstance.setOption({
-      title: { text: '暂无可排名的订单毛利率', left: 'center', top: 'center', textStyle: { color: '#909399', fontSize: 14 } },
+      title: { text: t('smartbi.skuMargin.noOrderMarginsToRank'), left: 'center', top: 'center', textStyle: { color: '#909399', fontSize: 14 } },
     });
     return;
   }
@@ -193,7 +200,7 @@ function initChart() {
       formatter: (params: { name: string; value: number }[]) => {
         if (!Array.isArray(params) || params.length === 0) return '';
         const p = params[0];
-        return `${p.name}<br/>订单毛利率: ${p.value}%`;
+        return t('smartbi.skuMargin.brOrderGrossMargin', { v0: p.name, v1: p.value });
       },
     },
     grid: { left: 140, right: 40, top: 10, bottom: 30 },
@@ -250,7 +257,7 @@ onBeforeUnmount(() => {
 });
 
 // Re-draw chart when data changes
-watch([tableData, chartSort], async () => {
+watch([tableData, chartSort, () => t('smartbi.skuMargin.noOrderMarginsToRank')], async () => {
   await nextTick();
   initChart();
 });
@@ -288,7 +295,7 @@ async function loadData() {
     if (!res.success || (status !== undefined && status !== 'SUCCESS')) {
       // NEED_CLARIFICATION / NEED_MORE_INFO / FAILED: 如实说, 不换成别的数据源顶替
       clearTable();
-      const message = typeof data?.message === 'string' && data.message ? data.message : (res.message || '本次没有获得 SKU 毛利率');
+      const message = typeof data?.message === 'string' && data.message ? data.message : (res.message || t('smartbi.skuMargin.noSKUMarginsReturned'));
       emptyNotice.value = { show: true, type: 'warning', text: message };
       return;
     }
@@ -296,20 +303,20 @@ async function loadData() {
     const read = readSkuMarginResponse(data);
     if (read.rows.length === 0) {
       clearTable();
-      emptyNotice.value = { show: true, type: 'info', text: read.emptyMessage ?? '没有可计算毛利率的产品' };
+      emptyNotice.value = { show: true, type: 'info', text: read.emptyMessage ?? t('smartbi.skuMargin.noProductsWithCalculableMargins') };
       return;
     }
     tableData.value = read.rows;
     pagination.value.total = read.rows.length;
     answeredPeriod.value = read.period;
     truncatedNotice.value = read.truncated && read.totalProducts !== null
-      ? `共 ${read.totalProducts} 个产品, 这里只显示前 ${read.rows.length} 个`
+      ? t('smartbi.skuMargin.showingTheFirstOfProducts', { v0: read.totalProducts, v1: read.rows.length })
       : '';
   } catch (error) {
     // 失败原因已由 request 拦截器弹出 toast; 页面上也留一份, 不换成别的数据源
     console.error('Failed to load SKU margin data:', error);
     clearTable();
-    const message = error instanceof Error && error.message ? error.message : '加载失败';
+    const message = error instanceof Error && error.message ? error.message : t('smartbi.skuMargin.loadFailed');
     emptyNotice.value = { show: true, type: 'error', text: message };
   } finally {
     loading.value = false;
@@ -375,26 +382,26 @@ function handleRefresh() {
   <div class="page" data-testid="finance-sku-margin-page">
     <section class="cs-card">
       <header class="cs-card-head">
-        <h2>SKU毛利率分析</h2>
-        <span class="count">共 {{ pagination.total }} 个SKU</span>
+        <h2>{{ t('smartbi.skuMargin.skuGrossMarginAnalysis') }}</h2>
+        <span class="count">{{ t('smartbi.skuMargin.skus', { v0: pagination.total }) }}</span>
         <div class="head-actions">
           <UInput v-model="startStr" type="date" class="w-40" data-testid="margin-start" @change="onDateInput" />
-          <span class="muted">至</span>
+          <span class="muted">{{ t('smartbi.skuMargin.to') }}</span>
           <UInput v-model="endStr" type="date" class="w-40" data-testid="margin-end" @change="onDateInput" />
-          <UButton color="neutral" variant="outline" size="sm" @click="setRangeDays(7)">最近一周</UButton>
-          <UButton color="neutral" variant="outline" size="sm" @click="setRangeDays(30)">最近一月</UButton>
-          <UButton color="neutral" variant="outline" size="sm" @click="setRangeDays(90)">最近三月</UButton>
-          <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" data-testid="margin-refresh" @click="handleRefresh">刷新</UButton>
+          <UButton color="neutral" variant="outline" size="sm" @click="setRangeDays(7)">{{ t('smartbi.skuMargin.lastWeek') }}</UButton>
+          <UButton color="neutral" variant="outline" size="sm" @click="setRangeDays(30)">{{ t('smartbi.skuMargin.lastMonth') }}</UButton>
+          <UButton color="neutral" variant="outline" size="sm" @click="setRangeDays(90)">{{ t('smartbi.skuMargin.lastThreeMonths') }}</UButton>
+          <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" data-testid="margin-refresh" @click="handleRefresh">{{ t('smartbi.skuMargin.refresh') }}</UButton>
         </div>
       </header>
 
       <div class="body">
-        <p v-if="loading" class="muted" data-testid="margin-loading">加载中…</p>
+        <p v-if="loading" class="muted" data-testid="margin-loading">{{ t('smartbi.skuMargin.loading') }}</p>
         <template v-if="canViewPrice">
           <ShipmentSkuMargin :factory-id="factoryId ?? ''" :period="dateRange" :refresh-key="shipmentRefresh" />
 
           <UButton color="neutral" variant="subtle" :icon="referenceOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
-            class="ref-toggle" data-testid="margin-reference-toggle" @click="toggleReference">订单与目录参考（保留原始成本）</UButton>
+            class="ref-toggle" data-testid="margin-reference-toggle" @click="toggleReference">{{ t('smartbi.skuMargin.orderAndCatalogReferenceOriginalCosts') }}</UButton>
           <div v-if="referenceOpen" class="reference" data-testid="margin-reference">
             <!-- 没有明细时的真实原因 (后端文案 / 请求失败原因) -->
             <UAlert
@@ -411,17 +418,17 @@ function handleRefresh() {
               <!-- 两种口径的定义: 分开给, 不互相顶替 -->
               <div class="definitions">
                 <div class="definition realized-def">
-                  <b>订单毛利（成本快照）</b>: 销售订单明细折后未税收入减去订单保存的成本，只统计有售价且已回填成本的明细；
+                  <b>{{ t('smartbi.skuMargin.orderGrossProfitCostSnapshot') }}</b>{{ t('smartbi.skuMargin.discountedOrderLineRevenueExcludingTax') }}
                   <template v-if="answeredPeriod">
-                    统计期间 {{ answeredPeriod.startDate }} 至 {{ answeredPeriod.endDate }}{{ answeredPeriod.defaultPeriod ? ' (默认最近 30 天)' : '' }}。
+                    {{ t('smartbi.skuMargin.period', { start: answeredPeriod.startDate, end: answeredPeriod.endDate, note: answeredPeriod.defaultPeriod ? t('smartbi.skuMargin.last30DaysByDefault') : '' }) }}
                   </template>
                 </div>
                 <div class="definition financial-basis-note">
-                  本页使用订单成本快照。出货后的成本更正按实际批次在财务结转中体现；核对已过账收入、销售成本和利润，请
-                  <a href="/finance/three-statements">查看已过账财务报表</a>。
+                  {{ t('smartbi.skuMargin.thisPageUsesOrderCostSnapshots') }}
+                  <a href="/finance/three-statements">{{ t('smartbi.skuMargin.viewPostedFinancialStatements') }}</a>。
                 </div>
                 <div class="definition catalog-def">
-                  <b>目录价理论毛利</b>: 产品目录价 vs 最近一条已算出单位成本的批次 (三价对比看板同口径)。
+                  <b>{{ t('smartbi.skuMargin.theoreticalCatalogGrossProfit') }}</b>{{ t('smartbi.skuMargin.catalogPriceComparedWithTheLatest') }}
                 </div>
                 <div v-if="truncatedNotice" class="definition">{{ truncatedNotice }}</div>
               </div>
@@ -430,28 +437,28 @@ function handleRefresh() {
               <div class="kpi-row">
                 <div class="kpi-card">
                   <div class="kpi-value kpi-avg" :style="{ color: getMarginColor(kpi.avgMargin) }">{{ fmtPct(kpi.avgMargin) }}</div>
-                  <div class="kpi-label">产品毛利率简单平均</div>
-                  <div class="kpi-sub">{{ kpi.ratedCount }} / {{ kpi.skuCount }} 个SKU有订单毛利率</div>
+                  <div class="kpi-label">{{ t('smartbi.skuMargin.unweightedAverageProductMargin') }}</div>
+                  <div class="kpi-sub">{{ t('smartbi.skuMargin.skusWithOrderMargins', { v0: kpi.ratedCount, v1: kpi.skuCount }) }}</div>
                 </div>
                 <div class="kpi-card best">
                   <div class="kpi-value kpi-best" :style="{ color: kpi.bestSku.rate === null ? '#909399' : '#67C23A' }">{{ fmtPct(kpi.bestSku.rate) }}</div>
-                  <div class="kpi-label">最高毛利SKU</div>
+                  <div class="kpi-label">{{ t('smartbi.skuMargin.highestMarginSKU') }}</div>
                   <div class="kpi-sub" :title="kpi.bestSku.name">{{ kpi.bestSku.name }}</div>
                 </div>
                 <div class="kpi-card worst">
                   <div class="kpi-value kpi-worst" :style="{ color: kpi.worstSku.rate === null ? '#909399' : '#F56C6C' }">{{ fmtPct(kpi.worstSku.rate) }}</div>
-                  <div class="kpi-label">最低毛利SKU</div>
+                  <div class="kpi-label">{{ t('smartbi.skuMargin.lowestMarginSKU') }}</div>
                   <div class="kpi-sub" :title="kpi.worstSku.name">{{ kpi.worstSku.name }}</div>
                 </div>
                 <div class="kpi-card">
                   <div class="kpi-value kpi-count">{{ kpi.skuCount }}</div>
-                  <div class="kpi-label">SKU数量</div>
+                  <div class="kpi-label">{{ t('smartbi.skuMargin.skuCount') }}</div>
                 </div>
               </div>
 
               <!-- Bar Chart: Top 10 SKUs by 实际销售毛利率 -->
               <div class="chart-section">
-                <h3 class="section-title">前10名产品订单毛利率</h3>
+                <h3 class="section-title">{{ t('smartbi.skuMargin.top10ProductsByOrderMargin') }}</h3>
                 <ChartSortControl v-model="chartSort" class="chart-sort" data-testid="margin-chart-sort" />
                 <div ref="chartRef" class="chart-container"></div>
                 <ChartInsight :insight="skuInsight" depth="detailed" class="chart-insight-slot" data-testid="margin-chart-insight" />
@@ -459,9 +466,9 @@ function handleRefresh() {
 
               <!-- Main Table -->
               <div class="table-section">
-                <h3 class="section-title">SKU 毛利率明细</h3>
+                <h3 class="section-title">{{ t('smartbi.skuMargin.skuMarginDetails') }}</h3>
                 <UTable v-model:sorting="sorting" :sorting-options="{ manualSorting: true }" :data="paginatedData" :columns="columns" class="cs-table" data-testid="margin-table">
-                  <template #empty>暂无SKU毛利率数据</template>
+                  <template #empty>{{ t('smartbi.skuMargin.noSKUMarginData') }}</template>
                   <template v-for="key in SORTABLE_IDS" :key="key" #[`${key}-header`]="{ column }">
                     <button type="button" class="sort-th" @click="column.toggleSorting(column.getIsSorted() === 'asc')">
                       {{ SORT_LABELS[key] }}
@@ -509,7 +516,7 @@ function handleRefresh() {
             </template>
           </div>
         </template>
-        <p v-else class="empty" data-testid="margin-no-permission">您没有查看价格/财务数据的权限</p>
+        <p v-else class="empty" data-testid="margin-no-permission">{{ t('smartbi.skuMargin.youDoNotHavePermissionTo') }}</p>
       </div>
     </section>
   </div>

@@ -1,3 +1,4 @@
+const { t } = useT();
 import type { Component } from 'vue';
 import dayjs from 'dayjs';
 import { Box, Goods, Operation, QuestionFilled, Van } from '@element-plus/icons-vue';
@@ -19,10 +20,10 @@ export type TagType = 'primary' | 'success' | 'warning' | 'danger' | 'info';
 // ── DNA ────────────────────────────────────────────────────────────────────
 
 export const DNA_STATUS_LABEL: Record<string, string> = {
-  UNSAMPLED: '未采样',
-  SAMPLED: '已采样',
-  MATCHED: 'DNA 已比中',
-  MISMATCH: 'DNA 不匹配',
+  get UNSAMPLED() { return t('traceability.traceability_tracedisplay.text_db9b80727b06'); },
+  get SAMPLED() { return t('traceability.traceability_tracedisplay.text_cc571fe11204'); },
+  get MATCHED() { return t('traceability.traceability_tracedisplay.text_77754f007fcc'); },
+  get MISMATCH() { return t('traceability.traceability_tracedisplay.text_5e8950443231'); },
 };
 
 /**
@@ -50,21 +51,21 @@ export function dnaStatusTag(status?: string | null): TagType {
 // ── 质量状态 ────────────────────────────────────────────────────────────────
 
 export const QUALITY_STATUS_LABEL: Record<string, string> = {
-  PENDING: '待检验',
-  PENDING_INSPECTION: '待质检',
-  INSPECTING: '质检中',
-  NEEDS_REVIEW: '待审核',
-  PASSED: '已通过',
-  PASS: '合格',
-  QUALIFIED: '合格',
-  FAILED: '未通过',
-  FAIL: '不合格',
-  CONDITIONAL: '有条件放行',
-  PARTIAL_PASS: '部分通过',
-  REWORK_REQUIRED: '需返工',
-  REWORKING: '返工中',
-  REWORK_COMPLETED: '返工完成',
-  SCRAPPED: '已报废',
+  get PENDING() { return t('traceability.traceability_tracedisplay.text_f671b4fafb42'); },
+  get PENDING_INSPECTION() { return t('traceability.traceability_tracedisplay.text_15fef04b7d3b'); },
+  get INSPECTING() { return t('traceability.traceability_tracedisplay.text_f6790d80c1b7'); },
+  get NEEDS_REVIEW() { return t('traceability.traceability_tracedisplay.text_7bf25421c6df'); },
+  get PASSED() { return t('traceability.traceability_tracedisplay.text_3fa9b684903a'); },
+  get PASS() { return t('traceability.traceability_tracedisplay.text_c84ad61b176d'); },
+  get QUALIFIED() { return t('traceability.traceability_tracedisplay.text_c84ad61b176d'); },
+  get FAILED() { return t('traceability.traceability_tracedisplay.text_2875bc4f7fcb'); },
+  get FAIL() { return t('traceability.traceability_tracedisplay.text_08f69e042710'); },
+  get CONDITIONAL() { return t('traceability.traceability_tracedisplay.text_aca30fe44524'); },
+  get PARTIAL_PASS() { return t('traceability.traceability_tracedisplay.text_872962f2c03a'); },
+  get REWORK_REQUIRED() { return t('traceability.traceability_tracedisplay.text_222f4d0aa21c'); },
+  get REWORKING() { return t('traceability.traceability_tracedisplay.text_51999da281bd'); },
+  get REWORK_COMPLETED() { return t('traceability.traceability_tracedisplay.text_fa9a05851bf5'); },
+  get SCRAPPED() { return t('traceability.traceability_tracedisplay.text_59558db0c090'); },
 };
 
 export function qualityStatusLabel(status?: string | null): string | null {
@@ -105,17 +106,17 @@ export function qualityStatusTag(status?: string | null): TagType {
 export function qualityStatusCellText(status?: string | null): string {
   if (status == null || `${status}`.trim() === '') return '';
   const label = qualityStatusLabel(status);
-  return label !== status ? (label ?? '') : `未知状态（${status}）`;
+  return label !== status ? (label ?? '') : t('traceability.traceability_tracedisplay.text_72a35182d857', [status]);
 }
 
 // ── 产品名 ──────────────────────────────────────────────────────────────────
 
 /** 批次挂在「多产出计划」的内部锚点产品上时的说法: 不暴露 __RAW_WORKFLOW_OWNER__ 内部常量。 */
-export const UNLINKED_PRODUCT_TEXT = '未关联产品';
+export const unlinkedProductText = () => t('traceability.traceability_tracedisplay.text_2f97da57eb51');
 
 export function traceProductName(name?: string | null): string {
   if (name == null || `${name}`.trim() === '') return '';
-  return isRawWorkflowOwnerAnchorName(name) ? UNLINKED_PRODUCT_TEXT : name;
+  return isRawWorkflowOwnerAnchorName(name) ? unlinkedProductText() : name;
 }
 
 // ── 召回箱数缺口 ────────────────────────────────────────────────────────────
@@ -129,10 +130,10 @@ const BOX_GAP_ACTION: Record<string, string> = {
 };
 
 const BOX_GAP_LABEL: Record<string, string> = {
-  PHYSICAL_QUANTITY_UNKNOWN: '在库数量未记录',
-  RESERVED_QUANTITY_UNKNOWN: '预留数量未记录',
-  SHIPMENT_LINE_FACT_MISSING: '发货明细未记录',
-  FINISHED_BATCH_FACT_MISSING: '成品批次信息缺失',
+  get PHYSICAL_QUANTITY_UNKNOWN() { return t('traceability.traceability_tracedisplay.text_86bb6faf5c43'); },
+  get RESERVED_QUANTITY_UNKNOWN() { return t('traceability.traceability_tracedisplay.text_f9676f566917'); },
+  get SHIPMENT_LINE_FACT_MISSING() { return t('traceability.traceability_tracedisplay.text_04e018d49f34'); },
+  get FINISHED_BATCH_FACT_MISSING() { return t('traceability.traceability_tracedisplay.text_aa14ecdf1172'); },
 };
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -164,16 +165,16 @@ export function boxGapLines(gaps: ReadonlyArray<{ code?: string | null; message?
 export function shipmentStatusLabel(status?: string | null): string {
   switch (status?.toLowerCase()) {
     case 'delivered':
-      return '已送达';
+      return t('traceability.traceability_tracedisplay.text_1fb12e48bde3');
     case 'shipped':
-      return '已发货';
+      return t('traceability.traceability_tracedisplay.text_717318052793');
     case 'pending':
-      return '待发货';
+      return t('traceability.traceability_tracedisplay.text_7abacdb0087f');
     case 'returned':
-      return '已退货';
+      return t('traceability.traceability_tracedisplay.text_ff89d8790819');
     default:
       // 认不出来就原样显示; 空的说「未知」是手机端既有口径, 这里沿用。
-      return status || '未知';
+      return status || t('traceability.traceability_tracedisplay.text_4d8c1c5b4283');
   }
 }
 
@@ -195,10 +196,10 @@ export function shipmentStatusTag(status?: string | null): TagType {
 // ── 血缘节点 ────────────────────────────────────────────────────────────────
 
 export const NODE_TYPE_LABEL: Record<string, string> = {
-  MATERIAL_BATCH: '原料批次',
-  PRODUCTION_BATCH: '生产批次',
-  FINISHED_BATCH: '成品批次',
-  SHIPMENT_RECORD: '出货单',
+  get MATERIAL_BATCH() { return t('traceability.traceability_tracedisplay.text_89c47ef5e018'); },
+  get PRODUCTION_BATCH() { return t('traceability.traceability_tracedisplay.text_c675b0572236'); },
+  get FINISHED_BATCH() { return t('traceability.traceability_tracedisplay.text_68742d730ccd'); },
+  get SHIPMENT_RECORD() { return t('traceability.traceability_tracedisplay.text_ade7e323e25f'); },
 };
 
 /** 原料 / 生产 / 成品 / 出货 四种节点的图标 —— 与侧栏「仓储=Box」「生产=Operation」同一族。 */
@@ -218,19 +219,19 @@ export function nodeTypeIcon(nodeType: string): Component {
 }
 
 /** 既没有批次号、也不许回显内部主键时的诚实说法。⛔ 不拿 nodeId 当兜底。 */
-export const UNNAMED_NODE_TEXT = '未命名批次';
+export const unnamedNodeText = () => t('traceability.traceability_tracedisplay.text_f8a9a927698b');
 
 /** 「直接上游」「上游第 2 层」…… */
 export function depthLabel(depth: number): string {
-  return depth === 1 ? '直接上游' : `上游第 ${depth} 层`;
+  return depth === 1 ? t('traceability.traceability_tracedisplay.text_5d3e25b5a5cc') : t('traceability.traceability_tracedisplay.text_d66d7ff63591', [depth]);
 }
 
 // ── 空段折叠 ────────────────────────────────────────────────────────────────
 
 export const EMPTY_SECTION_LABEL = {
-  processingStages: '加工',
-  qualityInspections: '质检',
-  shipments: '出货',
+  get processingStages() { return t('traceability.traceability_tracedisplay.text_c55c5b03e585'); },
+  get qualityInspections() { return t('traceability.traceability_tracedisplay.text_8a4bd8a4a5a9'); },
+  get shipments() { return t('traceability.traceability_tracedisplay.text_23068a5d80ce'); },
 } as const;
 
 export type EmptySectionKey = keyof typeof EMPTY_SECTION_LABEL;
@@ -238,7 +239,7 @@ export type EmptySectionKey = keyof typeof EMPTY_SECTION_LABEL;
 /** 三段里真正为空的那些合成一行灰字; 一段都不空时返回 null (那一行不出现)。 */
 export function emptySectionsLine(empties: ReadonlyArray<EmptySectionKey>): string | null {
   if (empties.length === 0) return null;
-  return `暂无${empties.map((k) => EMPTY_SECTION_LABEL[k]).join('/')}记录`;
+  return t('traceability.traceability_tracedisplay.text_da1583ebd856', [empties.map((k) => EMPTY_SECTION_LABEL[k]).join('/')]);
 }
 
 // ── 时间 ────────────────────────────────────────────────────────────────────
@@ -282,13 +283,13 @@ export function formatStageLossRate(
   unitsComparable = true,
 ): { text: string; reason: string } {
   if (input == null || output == null || !Number.isFinite(input) || !Number.isFinite(output)) {
-    return { text: '—', reason: '投入或产出未记录, 无法计算' };
+    return { text: '—', get reason() { return t('traceability.traceability_tracedisplay.text_69df7d8e4c4d'); } };
   }
-  if (!unitsComparable) return { text: '—', reason: '投入与产出单位不一致, 无法计算' };
-  if (input <= 0) return { text: '—', reason: '投入为 0, 无法计算' };
+  if (!unitsComparable) return { text: '—', get reason() { return t('traceability.traceability_tracedisplay.text_2500450958f0'); } };
+  if (input <= 0) return { text: '—', get reason() { return t('traceability.traceability_tracedisplay.text_084cd932b973'); } };
   const pct = ((input - output) / input) * 100;
-  if (pct < 0) return { text: `增重 ${(-pct).toFixed(1)}%`, reason: '产出大于投入(如加料), 按增重显示' };
-  return { text: `${pct.toFixed(1)}%`, reason: '(投入 - 产出) / 投入' };
+  if (pct < 0) return { text: t('traceability.traceability_tracedisplay.text_9b042e6b4ac6', [(-pct).toFixed(1)]), get reason() { return t('traceability.traceability_tracedisplay.text_6244ecdb7b21'); } };
+  return { text: `${pct.toFixed(1)}%`, get reason() { return t('traceability.traceability_tracedisplay.text_4bec75151a31'); } };
 }
 
 // ── 小工具 ──────────────────────────────────────────────────────────────────
@@ -311,5 +312,5 @@ export function joinPresent(parts: Array<string | null | undefined>): string | n
  * ⛔ 不拿它的片段(如 #823d7330)当编号显示给用户。
  */
 export function inspectionNodeTitle(result?: string | null): string {
-  return `质检 ${qualityStatusLabel(result) || '待定'}`;
+  return t('traceability.traceability_tracedisplay.text_c6ce5a887952', [qualityStatusLabel(result) || t('traceability.traceability_tracedisplay.text_63ec276c6386')]);
 }

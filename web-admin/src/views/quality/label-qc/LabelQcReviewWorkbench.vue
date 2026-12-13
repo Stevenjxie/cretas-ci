@@ -255,7 +255,7 @@ const activeImageKey = computed(() => (
 const displayImageUrl = computed(() => proxiedImageUrl.value || activePhoto.value.imageUrl || '');
 const mainImageErrorText = computed(() => (
   displayImageUrl.value
-    ? '照片加载失败，请重试；仍失败可在新窗口打开原图。'
+    ? t('quality.labelReview.photoFailedToLoadRetryOr')
     : t('quality.label_qc_review_workbench.copy_eeaa7b43e364')
 ));
 
@@ -885,8 +885,8 @@ function reopenCurrentPhoto(): void {
 type ScreenLayer = 'white' | 'color';
 
 const LAYER_META = computed<Record<ScreenLayer, { key: string; text: string; color: string }>>(() => ({
-  white: { key: 'Z', text: t('quality.label_qc_review_workbench.text_3203d9c79267'), color: '#d40000' },
-  color: { key: 'X', text: t('quality.label_qc_review_workbench.text_e83c11a13b94'), color: '#6f00b8' },
+  white: { key: 'Z', get text() { return t('quality.label_qc_review_workbench.text_3203d9c79267'); }, color: '#d40000' },
+  color: { key: 'X', get text() { return t('quality.label_qc_review_workbench.text_e83c11a13b94'); }, color: '#6f00b8' },
 }));
 
 const visibleLayers = ref<Record<ScreenLayer, boolean>>({
@@ -912,29 +912,29 @@ const activeLabel = ref<LabelQcLabel | null>(null);
 const draftRect = ref<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 
 const QUICK_LABELS = computed<{ label: LabelQcLabel; key: string; text: string }[]>(() => [
-  { label: 'MISSING_WHITE_LABEL', key: '1', text: t('quality.label_qc_review_workbench.text_8208742080ab') },
-  { label: 'MISSING_COLOR_LABEL', key: '2', text: t('quality.label_qc_review_workbench.text_997d4857618a') },
-  { label: 'NO_DEFECT', key: '3', text: t('quality.label_qc_review_workbench.text_0d6d0ba0772d') },
-  { label: 'UNJUDGEABLE', key: '4', text: t('quality.label_qc_review_workbench.text_bb02f3f67bb3') },
+  { label: 'MISSING_WHITE_LABEL', key: '1', get text() { return t('quality.label_qc_review_workbench.text_8208742080ab'); } },
+  { label: 'MISSING_COLOR_LABEL', key: '2', get text() { return t('quality.label_qc_review_workbench.text_997d4857618a'); } },
+  { label: 'NO_DEFECT', key: '3', get text() { return t('quality.label_qc_review_workbench.text_0d6d0ba0772d'); } },
+  { label: 'UNJUDGEABLE', key: '4', get text() { return t('quality.label_qc_review_workbench.text_bb02f3f67bb3'); } },
 ]);
 
 const SUPPLEMENT_SHORTCUTS = computed<{ type: LabelQcObjectType; key: string; text: string }[]>(() => [
-  { type: 'WHITE_LABEL', key: '5', text: t('quality.label_qc_review_workbench.text_3be8bdb14f36') },
-  { type: 'COLOR_LABEL', key: '6', text: t('quality.label_qc_review_workbench.text_b3e0fbe17ae6') },
+  { type: 'WHITE_LABEL', key: '5', get text() { return t('quality.label_qc_review_workbench.text_3be8bdb14f36'); } },
+  { type: 'COLOR_LABEL', key: '6', get text() { return t('quality.label_qc_review_workbench.text_b3e0fbe17ae6'); } },
 ]);
 
 const SHORTCUTS = computed(() => [
-  { keys: '1 / 2', text: t('quality.label_qc_review_workbench.text_2d03ecf647bd') },
-  { keys: '3 / 4', text: t('quality.label_qc_review_workbench.text_08224d23254c') },
-  { keys: '5 / 6', text: t('quality.label_qc_review_workbench.text_f67111c3173f') },
-  { keys: 'Q / W / E / R / T', text: t('quality.label_qc_review_workbench.text_2364896768a3') },
-  { keys: 'Space / Enter', text: t('quality.label_qc_review_workbench.text_a63b39bbb81d') },
-  { keys: t('quality.label_qc_review_workbench.text_115ff9b92dac'), text: t('quality.label_qc_review_workbench.text_7c8c27c20b65') },
-  { keys: 'N', text: t('quality.label_qc_review_workbench.text_bfcf48925abf') },
-  { keys: 'A', text: t('quality.label_qc_review_workbench.text_bcf200709dbc') },
-  { keys: 'Backspace', text: t('quality.label_qc_review_workbench.text_fcc8bdbb2471') },
-  { keys: 'Z / X', text: t('quality.label_qc_review_workbench.text_80024b9a2cd6') },
-  { keys: 'Esc', text: t('quality.label_qc_review_workbench.text_d18c60f043a9') },
+  { keys: '1 / 2', get text() { return t('quality.label_qc_review_workbench.text_2d03ecf647bd'); } },
+  { keys: '3 / 4', get text() { return t('quality.label_qc_review_workbench.text_08224d23254c'); } },
+  { keys: '5 / 6', get text() { return t('quality.label_qc_review_workbench.text_f67111c3173f'); } },
+  { keys: 'Q / W / E / R / T', get text() { return t('quality.label_qc_review_workbench.text_2364896768a3'); } },
+  { keys: 'Space / Enter', get text() { return t('quality.label_qc_review_workbench.text_a63b39bbb81d'); } },
+  { get keys() { return t('quality.label_qc_review_workbench.text_115ff9b92dac'); }, get text() { return t('quality.label_qc_review_workbench.text_7c8c27c20b65'); } },
+  { keys: 'N', get text() { return t('quality.label_qc_review_workbench.text_bfcf48925abf'); } },
+  { keys: 'A', get text() { return t('quality.label_qc_review_workbench.text_bcf200709dbc'); } },
+  { keys: 'Backspace', get text() { return t('quality.label_qc_review_workbench.text_fcc8bdbb2471'); } },
+  { keys: 'Z / X', get text() { return t('quality.label_qc_review_workbench.text_80024b9a2cd6'); } },
+  { keys: 'Esc', get text() { return t('quality.label_qc_review_workbench.text_d18c60f043a9'); } },
 ]);
 
 function selectReviewTool(): void {

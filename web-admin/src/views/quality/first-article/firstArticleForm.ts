@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 工序首检页的表单换算 (纯函数, 单测见 __tests__/firstArticleForm.spec.ts)。
  * 只做「表单字符串 ↔ 接口形状」; 是否合格、标准是否合法一律以服务端 preview 的结论为准, 这里不再判一遍。
@@ -45,13 +47,13 @@ export function draftsToItems(drafts: ItemDraft[]): { items: FirstArticleItem[];
   const items: FirstArticleItem[] = [];
   for (let i = 0; i < drafts.length; i += 1) {
     const d = drafts[i];
-    const label = d.name.trim() || `第 ${i + 1} 项`;
+    const label = d.name.trim() || t('quality.firstArticle.item', { v0: i + 1 });
     if (d.type === 'NUMERIC') {
       const lower = parseNumber(d.lower);
       const upper = parseNumber(d.upper);
       const target = parseNumber(d.target);
       if ([lower, upper, target].some((v) => v !== null && Number.isNaN(v))) {
-        return { items: [], error: `「${label}」的上下限或标准值不是数字` };
+        return { items: [], error: t('quality.firstArticle.limitsOrStandardValueForMust', { v0: label }) };
       }
       items.push({ key: d.key, name: d.name, type: 'NUMERIC', required: d.required, unit: d.unit.trim() || null,
         lower, upper, target, options: null, passOptions: null });
@@ -81,7 +83,7 @@ export function buildResults(items: FirstArticleItem[], values: Record<string, s
     if (!raw) continue;
     if (it.type === 'NUMERIC') {
       const n = parseNumber(raw);
-      if (n === null || Number.isNaN(n)) return { results: [], error: `「${it.name}」的实测值不是数字` };
+      if (n === null || Number.isNaN(n)) return { results: [], error: t('quality.firstArticle.measuredValueForMustBeNumeric', { v0: it.name }) };
       results.push({ key, numericValue: n, optionValue: null });
     } else {
       results.push({ key, numericValue: null, optionValue: raw });

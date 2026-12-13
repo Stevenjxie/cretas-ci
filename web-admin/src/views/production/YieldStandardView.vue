@@ -86,13 +86,13 @@ const YIELD_RATE_MAX_PERCENT = 300;
 const canEdit = computed(() => WRITE_ROLES.includes(String(authStore.currentRole ?? '')));
 const factoryId = computed(() => authStore.factoryId);
 
-const columns: TableColumn<RecalculatePreviewRow>[] = [
-  { accessorKey: 'productName', header: '成品' },
-  { accessorKey: 'materialName', header: '主原料' },
-  { id: 'current', header: '标准出成率' },
-  { id: 'suggestion', header: '系统实测 (参考)' },
-  { id: 'actions', header: '操作' },
-];
+const columns = computed<TableColumn<RecalculatePreviewRow>[]>(() => [
+  { accessorKey: 'productName', header: t('production.production_yieldstandardview.text_55bf161cae0a') },
+  { accessorKey: 'materialName', header: t('production.production_yieldstandardview.text_d3336b7505e2') },
+  { id: 'current', header: t('production.production_yieldstandardview.text_ec72c7dc86e0') },
+  { id: 'suggestion', header: t('production.production_yieldstandardview.text_11d4d9b4493c') },
+  { id: 'actions', header: t('production.production_yieldstandardview.text_ed31fbb483ee') },
+]);
 
 const loading = ref(false);
 const rows = ref<RecalculatePreviewRow[]>([]);
@@ -108,7 +108,7 @@ async function loadData() {
     // ⛔ 不吞错、不把「拉不到」显示成「一条都没有」——那两件事对用户完全不同
     rows.value = [];
     ElMessage({
-      message: `读取标准出成率失败：${(e as Error)?.message || e}`,
+      message: t('production.production_yieldstandardview.text_6872dcd0f4f0', [(e as Error)?.message || e]),
       type: 'error',
       duration: 0,
       showClose: true,
@@ -120,7 +120,7 @@ async function loadData() {
 
 /** 当前值的显示 —— null 是「没填」，不是 0。 */
 function currentText(row: RecalculatePreviewRow): string {
-  return row.currentYieldRate == null ? '未填' : `${row.currentYieldRate}%`;
+  return row.currentYieldRate == null ? t('production.production_yieldstandardview.text_64747fab2c8f') : `${row.currentYieldRate}%`;
 }
 
 /**
@@ -130,9 +130,9 @@ function currentText(row: RecalculatePreviewRow): string {
  */
 function suggestionText(row: RecalculatePreviewRow): string {
   if (row.suggestedYieldRate == null) {
-    return row.sampleCount > 0 ? `样本不足 (${row.sampleCount}/3)` : '尚无生产数据';
+    return row.sampleCount > 0 ? t('production.production_yieldstandardview.text_d9271b2c02f8', [row.sampleCount]) : t('production.production_yieldstandardview.text_87d76636b438');
   }
-  return `${row.suggestedYieldRate}%  (${row.sampleCount} 批)`;
+  return t('production.production_yieldstandardview.text_4ede97b3d0de', [row.suggestedYieldRate, row.sampleCount]);
 }
 
 /** 编辑弹窗(UModal)的状态: 打开时预填的是「当前值」, ⛔ 不是系统建议。 */
@@ -142,8 +142,8 @@ const editError = computed(() => {
   const value = edit.value?.inputValue ?? '';
   if (!edit.value || value === '') return '';
   const v = Number(value);
-  if (Number.isNaN(v)) return '请输入数字';
-  if (v <= 0) return '出成率必须大于 0';
+  if (Number.isNaN(v)) return t('production.production_yieldstandardview.text_fa388b721495');
+  if (v <= 0) return t('production.production_yieldstandardview.text_60a107f21694');
   // 🔴 2026-09-06 (RECON-LEGAL-VALUE-SENTINEL-20260906): 放开 >100 与 ===100 两条拒绝。
   //    · 100% 现在是**合法**的零损耗值 —— 后端已不再把它当「未配置」哨兵。
   //    · 保水/腌制工序出成率天然 >100 (六膳门猪舌 105–126%)。
@@ -152,7 +152,7 @@ const editError = computed(() => {
   //    BomYieldEstimateServiceImpl#assertYieldRateInRange、
   //    DB 的 bom_recipes.chk_br_yield (V20261101_32 放宽到 300)。
   if (v > YIELD_RATE_MAX_PERCENT) {
-    return `出成率不能超过 ${YIELD_RATE_MAX_PERCENT}%（超过通常是小数点点错了，请核对）`;
+    return t('production.production_yieldstandardview.text_6fd57b0091db', [YIELD_RATE_MAX_PERCENT]);
   }
   return '';
 });
@@ -160,8 +160,8 @@ const editInvalid = computed(() => !edit.value?.inputValue || !!editError.value)
 
 function handleEdit(row: RecalculatePreviewRow) {
   const hint = row.suggestedYieldRate == null
-    ? '这个成品还没有足够的生产数据，请按研发标准填写。'
-    : `系统按 ${row.sampleCount} 个批次实测的中位数是 ${row.suggestedYieldRate}%，仅供参考。`;
+    ? t('production.production_yieldstandardview.text_96dac08256c6')
+    : t('production.production_yieldstandardview.text_49ef55a896c3', [row.sampleCount, row.suggestedYieldRate]);
   edit.value = {
     row,
     hint,
@@ -184,11 +184,11 @@ async function confirmEdit() {
       expectedCurrentYieldRate: row.currentYieldRate,
     }]);
     if (res.success) {
-      ElMessage.success(`${row.productName} 标准出成率已保存为 ${input}%`);
+      ElMessage.success(t('production.production_yieldstandardview.text_7cc37cc0c251', [row.productName, input]));
       await loadData();
     } else {
       ElMessage({
-        message: res.message || '保存失败',
+        message: res.message || t('production.production_yieldstandardview.text_6309a3bb5ba4'),
         type: 'error',
         duration: 0,
         showClose: true,
@@ -196,7 +196,7 @@ async function confirmEdit() {
     }
   } catch (e) {
     ElMessage({
-      message: `保存失败：${(e as Error)?.message || e}`,
+      message: t('production.production_yieldstandardview.text_c1f9e9fc4b0a', [(e as Error)?.message || e]),
       type: 'error',
       duration: 0,
       showClose: true,
@@ -277,7 +277,7 @@ onMounted(loadData);
 
     <UModal
       v-model:open="editVisible"
-      :title="`设置标准出成率 — ${edit?.row.productName ?? ''}`"
+      :title="t('production.production_yieldstandardview.text_f7472b0429fc', [edit?.row.productName ?? ''])"
       :description="t('production.yieldstandardview.description_bdd8e85b5106')"
       :ui="{ content: 'max-w-[480px]', description: 'sr-only' }"
     >

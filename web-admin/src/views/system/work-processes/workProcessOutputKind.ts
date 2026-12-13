@@ -1,8 +1,10 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type { WorkProcessOutputMaterialKind } from '@/api/processProduction';
 
 export const WORK_PROCESS_OUTPUT_KIND_OPTIONS = [
-  { label: '半成品工序', value: 'SEMI_FINISHED' },
-  { label: '成品出品工序', value: 'FINISHED_GOOD' },
+  { get label() { return t('production.work_processes_workprocessoutputkind.text_5511559d098e'); }, value: 'SEMI_FINISHED' },
+  { get label() { return t('production.work_processes_workprocessoutputkind.text_6e0618e35160'); }, value: 'FINISHED_GOOD' },
 ] as const;
 
 export function normalizeOutputMaterialKind(

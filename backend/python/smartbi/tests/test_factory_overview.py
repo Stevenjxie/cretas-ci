@@ -97,6 +97,10 @@ def _client(monkeypatch, token_factory: Optional[str], empty=False):
 
 class TestSalesSummary:
     def test_totals_exclude_cancelled_draft_and_rejected(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        # 金额口径用有价身份。两档权限的真实路由另由 test_dashboard_price_projection 覆盖。
+        monkeypatch.setattr("smartbi.api.factory_overview._sales_amounts_visible", AsyncMock(return_value=True))
         client, _ = _client(monkeypatch, "F006")
         body = client.get("/api/smartbi/factory-overview/sales").json()
         assert body["success"] is True

@@ -1,8 +1,9 @@
+import { readExpandedSource } from '@/__tests__/helpers/i18nSource';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const pageSource = readFileSync(resolve(__dirname, '..', 'index.vue'), 'utf8');
+const pageSource = readExpandedSource(resolve(__dirname, '..', 'index.vue'));
 const sopSource = readFileSync(
   resolve(__dirname, '..', '..', '..', '..', '..', '..', 'backend', 'python', 'food_kb', 'data', 'f006_production_sop.md'),
   'utf8',

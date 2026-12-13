@@ -1,6 +1,7 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.service.entity.FactoryEntityResolver;
+import com.cretas.aims.service.intent.IntentPreprocessor;
 
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -2517,6 +2518,12 @@ public class ToolDispatchService {
                 + "没有找到" + subject + "相关记录。可以换个时间范围或条件再查。";
     }
 
+    private static List<String> nonBlankStrings(Object value) {
+        if (!(value instanceof List<?> items)) return List.of();
+        return items.stream().filter(String.class::isInstance).map(String.class::cast)
+                .filter(item -> !item.isBlank()).toList();
+    }
+
     /**
      * 解析 Tool 执行结果为 IntentExecuteResponse
      */
@@ -2579,8 +2586,22 @@ public class ToolDispatchService {
             String resultStatus = (String) result.get("status");
 
             String status;
+            List<String> questions = null;
+            List<IntentExecuteResponse.MissingParameter> missing = null;
             if (Boolean.TRUE.equals(needMoreInfo) || "NEED_MORE_INFO".equals(resultStatus)) {
                 status = "NEED_MORE_INFO";
+                questions = nonBlankStrings(result.get("clarificationQuestions"));
+                List<String> names = nonBlankStrings(result.get("missingParameters"));
+                if (!names.isEmpty()) {
+                    missing = new ArrayList<>();
+                    for (String name : names) {
+                        // Structured clients render the field description instead of the question list.
+                        String description = questions.size() == names.size() ? questions.get(missing.size()) : null;
+                        missing.add(IntentExecuteResponse.MissingParameter.builder()
+                                .parameterName(name).displayName(NeedMoreInfoQuestions.label(name))
+                                .parameterType("STRING").required(true).description(description).build());
+                    }
+                }
             } else if (Boolean.TRUE.equals(success)) {
                 status = "SUCCESS";
             } else if (Integer.valueOf(403).equals(result.get("errorCode"))) {
@@ -2597,6 +2618,8 @@ public class ToolDispatchService {
                     .intentCategory(intent.getIntentCategory())
                     .status(status)
                     .message(message)
+                    .clarificationQuestions(questions)
+                    .missingParameters(missing)
                     .resultData(data)
                     .readPage("SUCCESS".equals(status) ? ReadPaginationSupport.readPageFromResult(data) : null)
                     .executedAt(LocalDateTime.now())
@@ -2997,7 +3020,10 @@ public class ToolDispatchService {
     private static boolean customerKeywordGrounded(String keyword, String userInput) {
         if (userInput == null) return false;
         String key = FactoryEntityResolver.fullKey(keyword);
-        return key != null && key.codePointCount(0, key.length()) >= 2 && FactoryEntityResolver.fullKey(userInput).contains(key);
+        if (key.isEmpty() || !FactoryEntityResolver.fullKey(userInput).contains(key)) return false;
+        // 单字姓名也可检索，但不能把原话中的助词或通配符当作客户名。
+        return key.codePointCount(0, key.length()) > 1
+                || (Character.isLetter(key.codePointAt(0)) && !IntentPreprocessor.isStopWord(key));
     }
 
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
@@ -3160,7 +3186,7 @@ public class ToolDispatchService {
                                 throw new CustomerParameterExtractionException();
                             }
                             if (strictCustomer && Boolean.TRUE.equals(raw.get("listAll"))
-                                    && !java.util.Objects.equals(redacted.text(1), userInput)) {
+                                    && !redacted.unchangedExceptPhones(1, userInput)) {
                                 throw new CustomerParameterExtractionException();
                             }
                             if (strictCustomer && (!(raw.get("keyword") instanceof String kw) || kw.isBlank())

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
@@ -50,9 +52,9 @@ let requestVersion = 0;
 
 const contextKey = computed(() => `${props.factoryId}:${props.workProcess?.id ?? ''}`);
 const typeOptions: Array<{ label: string; value: CustomFieldType }> = [
-  { label: '数字', value: 'number' },
-  { label: '文本', value: 'text' },
-  { label: '日期', value: 'date' },
+  { get label() { return t('production.work_processes_workprocesscustomfieldsdialog.text_c16ec9274e9d'); }, value: 'number' },
+  { get label() { return t('production.work_processes_workprocesscustomfieldsdialog.text_dd81861811e5'); }, value: 'text' },
+  { get label() { return t('production.work_processes_workprocesscustomfieldsdialog.text_70d0c1b33626'); }, value: 'date' },
 ];
 
 function isCustomFieldType(value: unknown): value is CustomFieldType {
@@ -115,7 +117,7 @@ function validateFields(): ProcessSheetCustomFieldDef[] | null {
   for (const [index, field] of fields.value.entries()) {
     const standard = parseParamStandard(field);
     if (standard.error) {
-      validationError.value = `第 ${index + 1} 个字段「${field.label.trim() || field.key.trim()}」：${standard.error}`;
+      validationError.value = t('production.work_processes_workprocesscustomfieldsdialog.text_5f69e60ebab5', [index + 1, field.label.trim() || field.key.trim(), standard.error]);
       return null;
     }
     schema.push({
@@ -128,16 +130,16 @@ function validateFields(): ProcessSheetCustomFieldDef[] | null {
   }
   const invalidIndex = schema.findIndex(field => !field.key || !field.label);
   if (invalidIndex >= 0) {
-    validationError.value = `第 ${invalidIndex + 1} 个字段必须填写 key 和显示名称`;
+    validationError.value = t('production.work_processes_workprocesscustomfieldsdialog.text_8186344c2362', [invalidIndex + 1]);
     return null;
   }
   const keys = schema.map(field => field.key);
   if (new Set(keys).size !== keys.length) {
-    validationError.value = '自定义字段 key 不能重复';
+    validationError.value = t('production.work_processes_workprocesscustomfieldsdialog.text_2366e58d4cbf');
     return null;
   }
   if (schema.some(field => !isCustomFieldType(field.type))) {
-    validationError.value = '存在不支持的字段类型，请选择数字、文本或日期';
+    validationError.value = t('production.work_processes_workprocesscustomfieldsdialog.text_55bf31bc1c95');
     return null;
   }
   return schema as ProcessSheetCustomFieldDef[];
@@ -168,7 +170,7 @@ async function save(): Promise<void> {
     const response = await updateWorkProcess(props.factoryId, row.id, buildPayload(row, schema));
     if (!response.success) {
       if (request !== requestVersion || requestContext !== contextKey.value || !props.canWrite) return;
-      validationError.value = response.message || '保存自定义字段失败';
+      validationError.value = response.message || t('production.work_processes_workprocesscustomfieldsdialog.text_7ec2c9a3532a');
       ElMessage.error(validationError.value);
       return;
     }
@@ -176,10 +178,10 @@ async function save(): Promise<void> {
     if (request !== requestVersion || requestContext !== contextKey.value || !props.canWrite) return;
     emit('saved', schema);
     emit('update:modelValue', false);
-    ElMessage.success('自定义字段已保存');
+    ElMessage.success(t('production.work_processes_workprocesscustomfieldsdialog.text_58f749fad22c'));
   } catch (_error) {
     if (request !== requestVersion || requestContext !== contextKey.value || !props.canWrite) return;
-    validationError.value = '保存自定义字段失败，请稍后重试';
+    validationError.value = t('production.work_processes_workprocesscustomfieldsdialog.text_634c747d7e2d');
     ElMessage.error(validationError.value);
   } finally {
     saving.value = false;
@@ -190,7 +192,7 @@ async function save(): Promise<void> {
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="自定义字段"
+    :title="t('production.work_processes_workprocesscustomfieldsdialog.text_7be80bff7cd8')"
     width="720px"
     append-to-body
     :close-on-click-modal="false"
@@ -198,7 +200,7 @@ async function save(): Promise<void> {
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="custom-fields-context">
-      <span>工序：{{ workProcess?.processName || '-' }}</span>
+      <span>{{ t('production.work_processes_workprocesscustomfieldsdialog.text_dbabeb23f5fc') }}{{ workProcess?.processName || '-' }}</span>
       <span class="custom-fields-id">ID：{{ workProcess?.id || '-' }}</span>
     </div>
     <el-alert
@@ -209,27 +211,27 @@ async function save(): Promise<void> {
       data-testid="custom-fields-error"
     />
     <div class="custom-fields-tip">
-      数字字段可以填工艺标准（单位、标准值、上下限）。录入时会显示标准，超出上下限标红，正式报工前需要确认。
+      {{ t('production.work_processes_workprocesscustomfieldsdialog.text_747cd706e6b3') }}
     </div>
-    <div v-if="fields.length === 0" class="custom-fields-empty">尚未配置自定义字段</div>
+    <div v-if="fields.length === 0" class="custom-fields-empty">{{ t('production.work_processes_workprocesscustomfieldsdialog.text_73164c417443') }}</div>
     <div v-for="(field, index) in fields" :key="index" class="custom-field-item">
     <div class="custom-field-row">
       <el-input
         v-model="field.key"
         :disabled="!canWrite || saving"
-        placeholder="字段 key"
+        :placeholder="t('production.work_processes_workprocesscustomfieldsdialog.text_b6a56bb55067')"
         :data-testid="`custom-field-key-${index}`"
       />
       <el-input
         v-model="field.label"
         :disabled="!canWrite || saving"
-        placeholder="显示名称"
+        :placeholder="t('production.work_processes_workprocesscustomfieldsdialog.text_a98585871c53')"
         :data-testid="`custom-field-label-${index}`"
       />
       <el-select
         v-model="field.type"
         :disabled="!canWrite || saving"
-        placeholder="字段类型"
+        :placeholder="t('production.work_processes_workprocesscustomfieldsdialog.text_9eb4ed77634f')"
         :data-testid="`custom-field-type-${index}`"
       >
         <el-option v-for="option in typeOptions" :key="option.value" v-bind="option" />
@@ -245,34 +247,34 @@ async function save(): Promise<void> {
         :disabled="!canWrite || saving"
         :data-testid="`custom-field-remove-${index}`"
         @click="removeField(index)"
-      >删除</el-button>
+      >{{ t('production.work_processes_workprocesscustomfieldsdialog.text_2f9daa828907') }}</el-button>
     </div>
     <div v-if="field.type === 'number'" class="custom-field-standard">
-      <span class="custom-field-standard-title">工艺标准</span>
+      <span class="custom-field-standard-title">{{ t('production.work_processes_workprocesscustomfieldsdialog.text_1102bb43f238') }}</span>
       <el-input
         v-model="field.unit"
         :disabled="!canWrite || saving"
-        placeholder="单位，如 ℃"
+        :placeholder="t('production.work_processes_workprocesscustomfieldsdialog.text_9455444c6886')"
         :data-testid="`custom-field-unit-${index}`"
       />
       <el-input
         v-model="field.standardValue"
         :disabled="!canWrite || saving"
-        placeholder="标准值"
+        :placeholder="t('production.work_processes_workprocesscustomfieldsdialog.text_73fc8e224248')"
         inputmode="decimal"
         :data-testid="`custom-field-standard-${index}`"
       />
       <el-input
         v-model="field.min"
         :disabled="!canWrite || saving"
-        placeholder="下限"
+        :placeholder="t('production.work_processes_workprocesscustomfieldsdialog.text_2c3f8d6ce49a')"
         inputmode="decimal"
         :data-testid="`custom-field-min-${index}`"
       />
       <el-input
         v-model="field.max"
         :disabled="!canWrite || saving"
-        placeholder="上限"
+        :placeholder="t('production.work_processes_workprocesscustomfieldsdialog.text_8e7ddbeee310')"
         inputmode="decimal"
         :data-testid="`custom-field-max-${index}`"
       />
@@ -284,16 +286,16 @@ async function save(): Promise<void> {
       :disabled="!canWrite || saving"
       data-testid="custom-field-add"
       @click="addField"
-    >添加字段</el-button>
+    >{{ t('production.work_processes_workprocesscustomfieldsdialog.text_09dc8cd2d64e') }}</el-button>
     <template #footer>
-      <el-button :disabled="saving" @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button :disabled="saving" @click="emit('update:modelValue', false)">{{ t('production.work_processes_workprocesscustomfieldsdialog.text_2cd0f3be8738') }}</el-button>
       <el-button
         type="primary"
         :loading="saving"
         :disabled="!canWrite || saving || !workProcess"
         data-testid="custom-field-save"
         @click="save"
-      >保存</el-button>
+      >{{ t('production.work_processes_workprocesscustomfieldsdialog.text_a3030bf8f16d') }}</el-button>
     </template>
   </el-dialog>
 </template>

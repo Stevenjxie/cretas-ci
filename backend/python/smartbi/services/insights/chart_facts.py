@@ -101,6 +101,10 @@ class ChartFact:
         return data
 
 
+def _daily_labels(labels: tuple[str, ...]) -> bool:
+    return all(re.fullmatch(r"(?:\d{4}[-/.])?\d{1,2}[-/.]\d{1,2}", name) for name in labels)
+
+
 def build_facts(ctx: ChartInsightContext) -> list[ChartFact]:
     if not can_build_facts(ctx) or len(ctx.series_values) != len(ctx.series_labels):
         return []
@@ -122,6 +126,10 @@ def build_facts(ctx: ChartInsightContext) -> list[ChartFact]:
     # 显示名 (api 层已按白名单清洗, 单位写在名字里如「日产量（kg）」) 只作显示, 不再一律叫「指标」;
     # 聚合口径仍是 unknown, 不据此推断合计/平均。
     metric = (ctx.series_metric or ctx.y_metric) if known else (ctx.series_metric or "other")
+    # Dashboard series have display metadata only. Do not infer a trusted measure or aggregation.
+    trend = not known and ctx.chart_type == "LINE"
+    if trend and not ctx.series_metric:
+        metric = "missing_metric"
     aggregation = ctx.aggregation if known else "unknown"
     facts: list[ChartFact] = []
 
@@ -154,6 +162,9 @@ def build_facts(ctx: ChartInsightContext) -> list[ChartFact]:
     # B484: 来源未核实的图 (如良品率趋势) 中间常有「当天无报工」的空点; 原来有空点就只报一个「X为 99.50」,
     # 看不出低点。空点不是数据, 只比图里有数的点: 最高/最低照说, 并点出明显低于平均的日子 (预警)。
     comparable = complete or (not known and len(present) > 1)
+    if trend and complete and len(present) > 1 and high == low:
+        add("flat_days" if _daily_labels(leaders) else "flat_series", leaders, high)
+        return facts
     if len(present) > 1 and comparable:
         add("tie" if len(leaders) > 1 else "highest", leaders, high)
     else:
@@ -161,11 +172,13 @@ def build_facts(ctx: ChartInsightContext) -> list[ChartFact]:
 
     if not known:
         if comparable and high != low:
-            add("lowest", (low_name,), low)
+            lows = tuple(label for label, value in present if value == low) if trend else (low_name,)
+            add("lowest", lows, low)
+            reported_lows = set(lows)
             mean = sum(value for _, value in present) / len(present)
             gap = abs(mean) * Decimal("0.05")
             below = tuple(label for label, value in sorted(present, key=lambda item: item[1])
-                          if label != low_name and gap > 0 and mean - value >= gap)[:3]
+                          if label not in reported_lows and gap > 0 and mean - value >= gap)[:3]
             if below:
                 add("below_average", below, mean, precision=2)
         return facts
@@ -205,6 +218,7 @@ _METRICS = {
     "pct": ("比率", "Rate", "Tasso"), "rate": ("比率", "Rate", "Tasso"),
     "weight": ("重量", "Weight", "Peso"), "duration": ("时长", "Duration", "Durata"),
     "other": ("指标", "Measure", "Misura"),
+    "missing_metric": ("指标名缺失", "Metric name missing", "Nome della metrica mancante"),
 }
 _AGGREGATIONS = {"sum": ("合计", "total", "totale"), "avg": ("平均", "average", "media"),
                  "daily_avg": ("日均", "daily average", "media giornaliera"),
@@ -213,6 +227,9 @@ _SENTENCES = {
     "point": ("{a}为 {v}", "{a} recorded {v}", "{a} ha registrato {v}"),
     "highest": ("{a}最高，为 {v}", "{a} was highest at {v}", "{a} ha il valore più alto, {v}"),
     "lowest": ("{a}最低，为 {v}", "{a} was lowest at {v}", "{a} ha il valore più basso, {v}"),
+    "tie_low": ("{a}并列最低，均为 {v}", "{a} tied for lowest at {v}", "{a} sono a pari merito con il valore più basso, {v}"),
+    "flat_days": ("各日持平，均为 {v}", "All days were equal at {v}", "Valore invariato ogni giorno a {v}"),
+    "flat_series": ("各点持平，均为 {v}", "All values were equal at {v}", "Valore costante a {v}"),
     "tie": ("{a}并列最高，均为 {v}", "{a} tied for highest at {v}", "{a} sono a pari merito con il valore più alto, {v}"),
     "is_multiple": ("{a}是{b}的 {v} 倍", "{a} was {v} times as high as {b}", "{a} è pari a {v} volte {b}"),
     "more_multiple": ("{a}比{b}多 {v} 倍", "{a} exceeded {b} by {v} times the value of {b}", "{a} supera {b} di {v} volte il valore di {b}"),
@@ -253,17 +270,19 @@ def render_fact(fact: ChartFact, locale: str, *, prefix: bool = True) -> str:
             if display_unit == "pp" else "" if display_unit in {"", "multiple"}
             else "%" if display_unit == "%" else f" {display_unit}")
     names = fact.entities or fact.periods
-    a = ("、" if lang == 0 else ", ").join(names) if fact.relation in {"tie", "below_average"} else names[0]
-    if fact.relation == "tie" and len(names) > _MAX_LISTED_TIES:
+    relation = fact.relation.removesuffix("_difference").removesuffix("_percent")
+    if relation == "lowest" and len(names) > 1:
+        relation = "tie_low"
+    tied = relation in {"tie", "tie_low"}
+    a = ("、" if lang == 0 else ", ").join(names[:_MAX_LISTED_TIES]) if tied or relation == "below_average" else names[0]
+    if tied and len(names) > _MAX_LISTED_TIES:
         # B289: 并列太多时 (实测 18 天) 整串列出读不下去: 只点前 3 个, 其余给总数。
         total = len(names)
-        is_date = all(re.fullmatch(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}", name) for name in names)
-        head = ("、" if lang == 0 else ", ").join(names[:_MAX_LISTED_TIES])
-        a = (f"{head}等 {total} {'天' if is_date else '个'}",
-             f"{head} and others ({total} {'days' if is_date else 'items'} in total)",
-             f"{head} e altri ({total} {'giorni' if is_date else 'elementi'} in totale)")[lang]
+        is_date = _daily_labels(names)
+        a += (f"等 {total} {'天' if is_date else '个'}",
+              f" and others ({total} {'days' if is_date else 'items'} in total)",
+              f" e altri ({total} {'giorni' if is_date else 'elementi'} in totale)")[lang]
     b = names[1] if len(names) > 1 else ""
-    relation = fact.relation.removesuffix("_difference").removesuffix("_percent")
     direction = _DIRECTIONS.get(fact.direction, ("", "", ""))[lang].format(v=number + unit)
     sentence = _SENTENCES[relation][lang].format(a=a, b=b, v=number + unit, direction=direction)
     metric = _METRICS[fact.metric][lang] if fact.metric in _METRICS else fact.metric

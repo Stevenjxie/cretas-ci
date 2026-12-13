@@ -93,6 +93,29 @@ describe('抽样消耗', () => {
     await wrapper.get('[data-testid="sample-close-submit"]').trigger('click');
     await flushPromises();
     expect(api.post).toHaveBeenCalledWith(`${base}/5/reverse`, { reason: '样品已退回' });
+    expect(wrapper.find('[data-testid="sample-stock-hint"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('退样成功后保留服务端库存处置提示，直到手动关闭', async () => {
+    consumingTypes = ['WEIGHT_CHECK'];
+    rows = [row];
+    const hint = 'FG-1 已隔离，请在成品报损提交处置审批。';
+    api.post.mockImplementationOnce(() => {
+      rows = [];
+      return ok({ ...row, status: 'REVERSED', stockActionHint: hint });
+    });
+    const wrapper = page();
+    await flushPromises();
+    await wrapper.get('[data-testid="sample-reverse"]').trigger('click');
+    await wrapper.get('[data-testid="sample-close-submit"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="sample-reverse"]').exists()).toBe(false);
+    const alert = wrapper.getComponent('[data-testid="sample-stock-hint"]');
+    expect(alert.text()).toContain(hint);
+    alert.vm.$emit('update:open', false);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('[data-testid="sample-stock-hint"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

@@ -11,6 +11,8 @@ import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.inventory.InternalTransfer;
 import com.cretas.aims.entity.inventory.InternalTransferItem;
 import com.cretas.aims.entity.inventory.InventoryLedgerSnapshot;
+import com.cretas.aims.entity.inventory.PurchaseReceiveItem;
+import com.cretas.aims.entity.inventory.PurchaseReceiveRecord;
 import com.cretas.aims.entity.inventory.MaterialSettlementReversal;
 import com.cretas.aims.entity.inventory.WarehouseTransferMovement;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
@@ -282,7 +284,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
     /** B669-AMT: 入库金额与入库数量同口径 — 本厂 OPENING 按批次单价计价, 客户来料只报数量不计本厂成本. */
     @Test
     void inboundAmountValuesCompanyOpeningAndReportsCustomerSuppliedSeparately() throws Exception {
-        LocalDate day = transferDay.plusDays(5);
+        LocalDate day = transferDay.minusDays(15); // before the unvalued LEDGER-A fixture
         Long owner = material.getCreatedBy();
         var opening = batch("AMT-OPEN", SOURCE, day, "30", "0", owner);
         opening.setSourceDocType("OPENING");
@@ -302,6 +304,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(line.getInboundAmount()).isEqualByComparingTo("75.00");
         assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("20");
         assertThat(line.getClosingAmount()).isEqualByComparingTo("75.00");
+        assertThat(line.isAmountUnknown()).isFalse();
 
         // 导出同口径: 有金额权限 → 入库金额列 = 75, 末列客户来料 = 20
         var out = new java.io.ByteArrayOutputStream();
@@ -352,7 +355,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
     /** B669-AMT r2 (B1): 归属为空的历史 OPENING 批按本厂处理 — 有价计入库金额, 不被三值逻辑吃成 0. */
     @Test
     void nullOwnershipOpeningWithPriceIsValuedAsCompanyStock() {
-        LocalDate day = transferDay.plusDays(7);
+        LocalDate day = transferDay.minusDays(15);
         Long owner = material.getCreatedBy();
         var legacy = batch("AMT-NULL-PRICED", SOURCE, day, "10", "0", owner);
         legacy.setSourceDocType("OPENING");
@@ -398,7 +401,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
      */
     @Test
     void customerSuppliedInboundWithOutboundKeepsAmountsConserved() {
-        LocalDate day = transferDay.plusDays(9);
+        LocalDate day = transferDay.minusDays(15);
         Long owner = material.getCreatedBy();
         var company = batch("AMT-CONS-OPEN", SOURCE, day, "30", "20", owner);
         company.setSourceDocType("OPENING");
@@ -595,6 +598,89 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(ledgerLine.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
     }
 
+    @ParameterizedTest
+    @CsvSource({"0", "3"})
+    void unknownSnapshotSurvivesPricedReceiptsInGapAndCurrentPeriod(int gapDays) {
+        LocalDate first = transferDay.withDayOfMonth(1).plusMonths(2);
+        LocalDate day = first.plusDays(gapDays);
+        LocalDate closed = first.minusMonths(1);
+        var period = AccountingPeriod.builder().factoryId(FACTORY).year(closed.getYear())
+                .month(closed.getMonthValue()).status(AccountingPeriod.Status.CLOSED).build();
+        em.persist(period);
+        em.persist(InventoryLedgerSnapshot.builder().factoryId(FACTORY).accountingPeriodId(period.getId())
+                .materialTypeId(MATERIAL).unit("kg").closingQty(BigDecimal.TEN).closingAmount(null).build());
+        for (LocalDate date : first.datesUntil(day.plusDays(1)).toList()) {
+            var priced = batch("PRICED-" + date, SOURCE, date, "1", "0", material.getCreatedBy());
+            priced.setSourceDocType("OPENING");
+            priced.setUnitPrice(BigDecimal.TEN);
+        }
+        em.flush();
+        var result = controller.getLedger(FACTORY, day, day, MATERIAL).getBody().getData();
+        var row = result.getLines().get(0);
+        assertThat(row.getOpeningQty()).isEqualByComparingTo(BigDecimal.valueOf(10 + gapDays));
+        assertThat(row.getOpeningAmount()).isNull();
+        assertThat(row.getInboundAmount()).isEqualByComparingTo("10");
+        assertThat(row.isOpeningAmountUnknown()).isTrue();
+        assertThat(row.isInboundAmountUnknown()).isFalse();
+        assertThat(row.getClosingAmount()).isNull();
+        assertThat(row.getOutboundAmount()).isNull();
+        assertThat(row.getMovingAvgUnitPrice()).isNull();
+        assertThat(row.isAmountUnknown()).isTrue();
+        assertThat(result.isAmountUnknown()).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"purchase,true", "gift,true", "purchase,false", "gift,false"})
+    void missingPriceInvalidatesEvenMixedReceiptsButExplicitZeroIsKnown(String source, boolean missing) {
+        LocalDate day = transferDay.minusDays(15);
+        Long owner = material.getCreatedBy();
+        var record = new PurchaseReceiveRecord();
+        record.setId("RECEIVE-675");
+        record.setReceiveNumber("RECEIVE-675");
+        record.setFactoryId(FACTORY);
+        record.setSupplierId("SUP-F006");
+        record.setReceiveDate(day);
+        record.setReceivedBy(owner);
+        record.setStatus(PurchaseReceiveStatus.CONFIRMED);
+        em.persist(record);
+        for (int i = 0; i < 2; i++) {
+            BigDecimal price = i == 0 ? BigDecimal.TEN : (missing ? null : BigDecimal.ZERO);
+            if ("gift".equals(source)) {
+                var gift = newBatch("GIFT-" + i, SOURCE, day, "1", "0", owner);
+                gift.setSourceDocType("FREE_GIFT");
+                gift.setOriginalReceiptQuantity(BigDecimal.ONE);
+                gift.setUnitPrice(price);
+                em.persist(gift); // originalReceiptQuantity is insert-only
+            } else {
+                var item = new PurchaseReceiveItem();
+                item.setReceiveRecordId(record.getId());
+                item.setMaterialTypeId(MATERIAL);
+                item.setReceivedQuantity(BigDecimal.ONE);
+                item.setUnit("kg");
+                item.setPriceUnit("kg");
+                item.setUnitPrice(price);
+                em.persist(item);
+            }
+        }
+        em.flush();
+        var result = controller.getLedger(FACTORY, day, day, MATERIAL).getBody().getData();
+        var row = result.getLines().get(0);
+        assertThat(row.getOpeningQty()).isZero();
+        assertThat(row.getInboundQty()).isEqualByComparingTo("2");
+        assertThat(row.isInboundAmountUnknown()).isEqualTo(missing);
+        assertThat(row.isAmountUnknown()).isEqualTo(missing);
+        assertThat(result.isAmountUnknown()).isEqualTo(missing);
+        if (missing) {
+            assertThat(row.getInboundAmount()).isNull();
+            assertThat(row.getClosingAmount()).isNull();
+            assertThat(row.getOutboundAmount()).isNull();
+            assertThat(row.getMovingAvgUnitPrice()).isNull();
+        } else {
+            assertThat(row.getInboundAmount()).isEqualByComparingTo("10");
+            assertThat(row.getClosingAmount()).isEqualByComparingTo("10");
+        }
+    }
+
     @Test
     void rollsClosedSnapshotThroughPostedEventsBeforeTheRequestedDay() {
         LocalDate day = transferDay.withDayOfMonth(1).plusMonths(2).plusDays(8);
@@ -736,6 +822,12 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     private MaterialBatch batch(String id, String warehouse, LocalDate date, String receipt, String used, Long owner) {
+        var batch = newBatch(id, warehouse, date, receipt, used, owner);
+        em.persist(batch);
+        return batch;
+    }
+
+    private MaterialBatch newBatch(String id, String warehouse, LocalDate date, String receipt, String used, Long owner) {
         var batch = new MaterialBatch();
         batch.setId(id);
         batch.setBatchNumber(id);
@@ -749,7 +841,6 @@ class WarehouseInventoryLedgerPostgresContractTest {
         batch.setUsedQuantity(new BigDecimal(used));
         batch.setQuantityUnit("kg");
         batch.setStatus(MaterialBatchStatus.AVAILABLE);
-        em.persist(batch);
         return batch;
     }
 }

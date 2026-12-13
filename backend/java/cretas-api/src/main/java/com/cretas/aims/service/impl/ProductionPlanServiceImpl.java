@@ -2038,7 +2038,14 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      * P0-12: 校验销售订单行来源 (字段粒度修正),自动回填订单/客户/产品
      * 客户原话 4216s: "关联销售订单产品 / 客户名称应该自动带出来"
      */
-    private void validateAndEnrichSalesOrderSource(String factoryId, CreateProductionPlanRequest request) {
+    private Map<String, String> validateAndEnrichSalesOrderSource(String factoryId, CreateProductionPlanRequest request) {
+        Map<String, String> statuses = lockSalesOrdersInIdOrder(factoryId, sourceOrderIdsOf(request));
+        validateAndEnrichSalesOrderSource(factoryId, request, statuses);
+        return statuses;
+    }
+
+    private void validateAndEnrichSalesOrderSource(String factoryId, CreateProductionPlanRequest request,
+                                                   Map<String, String> lockedStatuses) {
         if (request.getSourceType() != PlanSourceType.CUSTOMER_ORDER) {
             boolean customerInventoryProduction = request.getSourceType() == PlanSourceType.SAFETY_STOCK
                     && (request.getOutputOwnership() == InventoryOwnership.CUSTOMER_OWNED
@@ -2089,9 +2096,6 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             request.setOutputOwnership(InventoryOwnership.COMPANY_OWNED);
             return;
         }
-        // 主单和额外单合在一起按 id 排序先锁: 两个请求以不同主单合并同一批销售单 (A: SO1+SO2, B: SO2+SO1) 时,
-        // 若先锁主单再锁额外单会互相等死。必须在第一次加锁之前完成, 后面各处再锁同一行是重入。
-        lockAllSourceOrdersInIdOrder(factoryId, request);
         // 优先使用 sourceOrderItemId (新粒度); 兼容老 sourceOrderId 调用方
         String itemIdStr = request.getSourceOrderItemId();
         if (itemIdStr == null || itemIdStr.isBlank()) {
@@ -2106,7 +2110,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 }
                 BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
                 // 财审闸门: 客户订单必须先通过财务审核才能流转车间排产 (状态在销售单行锁内复核)
-                assertSalesOrderFinanceApproved(so, "sourceOrderId", lockSalesOrderStatus(so));
+                assertSalesOrderFinanceApproved(so, "sourceOrderId", lockedSalesOrderStatus(so, lockedStatuses));
                 snapshotSalesOwnershipContract(request, so,
                         so.getProcessingMode(), so.getMaterialSupplyMode(), "sourceOrderId");
                 if ((request.getSourceCustomerName() == null || request.getSourceCustomerName().isBlank())
@@ -2138,7 +2142,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
         BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
         // 财审闸门: 客户订单必须先通过财务审核才能流转车间排产 (状态在销售单行锁内复核)
-        assertSalesOrderFinanceApproved(so, "sourceOrderItemId", lockSalesOrderStatus(so));
+        assertSalesOrderFinanceApproved(so, "sourceOrderItemId", lockedSalesOrderStatus(so, lockedStatuses));
 
         // A line-level override is the finest-grained sales truth. Legacy lines
         // without a snapshot inherit the authoritative order-header contract.
@@ -2216,29 +2220,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         assertSalesOrderFinanceApproved(so, hintTarget, so.getStatus());
     }
 
-    /**
-     * 把本次请求涉及的全部销售单 (主单 sourceOrderId、行级 sourceOrderItemId 对应的订单、额外单 sourceOrderIds)
-     * 去重后按 id 排序逐个加行锁。只加锁, 不校验: 不存在 / 跨工厂的 id 读不到行, 照旧由后面的校验给出 404/403。
-     */
-    private void lockAllSourceOrdersInIdOrder(String factoryId, CreateProductionPlanRequest request) {
-        java.util.TreeSet<String> ids = new java.util.TreeSet<>();
-        if (!isBlank(request.getSourceOrderId())) {
-            ids.add(request.getSourceOrderId());
-        }
-        if (request.getSourceOrderIds() != null) {
-            request.getSourceOrderIds().stream().filter(id -> !isBlank(id)).forEach(ids::add);
-        }
-        if (!isBlank(request.getSourceOrderItemId())) {
-            try {
-                salesOrderItemRepository.findById(Long.parseLong(request.getSourceOrderItemId()))
-                        .map(SalesOrderItem::getSalesOrderId)
-                        .filter(id -> !isBlank(id))
-                        .ifPresent(ids::add);
-            } catch (NumberFormatException ignored) {
-                // 行 ID 格式错误: 后面的校验会给出 400
-            }
-        }
-        ids.forEach(id -> salesOrderRepository.lockStatusForUpdate(id, factoryId));
+    private java.util.TreeSet<String> sourceOrderIdsOf(CreateProductionPlanRequest request) {
+        return sourceOrderIdsOf(request.getSourceOrderId(), request.getSourceOrderIds(), request.getSourceOrderItemId());
     }
 
     /**
@@ -2349,8 +2332,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     private java.util.Map<String, String> lockSalesOrdersThenPlanForUpdate(String factoryId, ProductionPlan plan,
                                                                           CreateProductionPlanRequest request) {
         java.util.TreeSet<String> ids = sourceOrderIdsOf(plan);
-        ids.addAll(sourceOrderIdsOf(request.getSourceOrderId(), request.getSourceOrderIds(),
-                request.getSourceOrderItemId()));
+        ids.addAll(sourceOrderIdsOf(request));
         java.util.Map<String, String> statuses = lockSalesOrdersInIdOrder(factoryId, ids);
         rereadPlanAfterOrderLocks(plan, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if (!factoryId.equals(plan.getFactoryId())) {
@@ -2392,7 +2374,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             // 主单由 validateAndEnrichSalesOrderSource 负责。
             if (!id.equals(primaryAfter)
                     && (newlyLinked || request.getSourceType() == PlanSourceType.CUSTOMER_ORDER)) {
-                assertExtraSourceOrderAllowedOnUpdate(factoryId, request, id);
+                assertExtraSourceOrderAllowedOnUpdate(factoryId, request, id, lockedStatuses);
             }
         }
     }
@@ -2577,16 +2559,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
     }
 
-    /**
-     * 锁住销售单行并返回已提交的最新状态 (手工建计划 / 合并计划读状态前必须先走这里)。
-     * 锁顺序: 销售单 → 生产计划 → 日调度计划, 与取消订单 (先锁销售单再取消计划) 和插单
-     * ({@link com.cretas.aims.service.scheduling.ProductionPlanScheduleLock}, 计划 → 日调度计划) 一致;
-     * 同一次请求里要锁多张销售单时按 id 排序 (见 {@link #normalizeAndValidateSourceOrderIds})。
-     * 取消先提交 → 这里读到 CANCELLED, 校验失败; 建计划先提交 → 取消随后看得见这张新计划并连带取消。
-     * 行不存在返回 null (调用方此前已按 id 读到过这张单, 视为状态未知而拦下)。
-     */
-    private SalesOrderStatus lockSalesOrderStatus(SalesOrder so) {
-        String locked = salesOrderRepository.lockStatusForUpdate(so.getId(), so.getFactoryId()).orElse(null);
+    // B661: 计划行加锁后禁止再补锁。明细回填出了预锁范围外的订单时要求刷新重试。
+    private SalesOrderStatus lockedSalesOrderStatus(SalesOrder so, Map<String, String> lockedStatuses) {
+        if (!lockedStatuses.containsKey(so.getId())) {
+            throw planSourceOrdersChanged();
+        }
+        String locked = lockedStatuses.get(so.getId());
         if (locked == null) {
             return null;
         }
@@ -2627,10 +2605,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      *
      * @param factoryId 工厂 ID (用于 SO 归属校验)
      * @param plan      已由 mapper 赋值的 entity (未 save)
-     * @param request   原始请求 (用于读取 sourceOrderIds / sourceOrderId)
+     * @param lockedStatuses 主单、明细所属单和合并单的锁内状态
      */
     private void normalizeAndValidateSourceOrderIds(String factoryId, ProductionPlan plan,
-            com.cretas.aims.dto.production.CreateProductionPlanRequest request) {
+            Map<String, String> lockedStatuses) {
         java.util.List<String> ids = plan.getSourceOrderIds() != null
                 ? new java.util.ArrayList<>(plan.getSourceOrderIds())
                 : new java.util.ArrayList<>();
@@ -2653,15 +2631,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
 
         // 对超出主 SO 的额外 SO 做校验 (主 SO 在 validateAndEnrichSalesOrderSource 里已验过)
         if (deduped.size() > 1) {
-            // 两个请求以相反顺序合并同一批销售单时, 按列表顺序加锁会互相等死: 先按 id 排序把行锁全拿到。
-            deduped.subList(1, deduped.size()).stream()
-                    .filter(id -> id != null && !id.isBlank())
-                    .sorted()
-                    .forEach(id -> salesOrderRepository.lockStatusForUpdate(id, factoryId));
             for (int i = 1; i < deduped.size(); i++) {
                 String extraSoId = deduped.get(i);
                 if (extraSoId == null || extraSoId.isBlank()) continue;
-                assertExtraSourceOrderAllowed(factoryId, plan, extraSoId);
+                assertExtraSourceOrderAllowed(factoryId, plan, extraSoId, lockedStatuses);
             }
         }
 
@@ -2675,16 +2648,16 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      * 两边共用同一组检查 —— 修改时新挂上的单不能比新建宽 (B188 M1)。
      * 调用前销售单行锁应已按 id 顺序拿到; 这里再锁同一行是重入。
      */
-    private void assertExtraSourceOrderAllowed(String factoryId, ProductionPlan plan, String extraSoId) {
-        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, plan.getSourceType(), extraSoId);
+    private void assertExtraSourceOrderAllowed(String factoryId, ProductionPlan plan, String extraSoId, Map<String, String> lockedStatuses) {
+        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, plan.getSourceType(), extraSoId, lockedStatuses);
         assertCompatibleOwnershipContract(plan.getCustomerId(), plan.getProcessingMode(),
                 plan.getMaterialSupplyMode(), plan.getOutputOwnership(), so, extraSoId);
     }
 
     /** 新增的额外单和归属变更后保留的额外单，都必须符合改完后的合同。 */
     private void assertExtraSourceOrderAllowedOnUpdate(String factoryId, CreateProductionPlanRequest request,
-                                                        String extraSoId) {
-        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, request.getSourceType(), extraSoId);
+                                                        String extraSoId, Map<String, String> lockedStatuses) {
+        SalesOrder so = requireMergeableExtraSourceOrder(factoryId, request.getSourceType(), extraSoId, lockedStatuses);
         assertCompatibleOwnershipContract(request.getCustomerId(), request.getProcessingMode(),
                 request.getMaterialSupplyMode(), request.getOutputOwnership(), so, extraSoId);
     }
@@ -2695,7 +2668,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
      * 任何销售单都对不上, 新建一直是拒绝的; 这里单独给出原因, 不让人误以为是两张单的客户不一致。
      */
     private SalesOrder requireMergeableExtraSourceOrder(String factoryId, PlanSourceType planSourceType,
-                                                        String extraSoId) {
+                                                        String extraSoId, Map<String, String> lockedStatuses) {
         SalesOrder so = salesOrderRepository.findById(extraSoId)
                 .orElseThrow(() -> new BusinessException(404,
                         "追加的销售订单不存在: " + extraSoId)
@@ -2708,7 +2681,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHintTarget("sourceOrderIds");
         }
         BusinessRowScope.requireOwner(businessRowScope, factoryId, so.getCreatedBy());
-        assertSalesOrderFinanceApproved(so, "sourceOrderIds", lockSalesOrderStatus(so));
+        assertSalesOrderFinanceApproved(so, "sourceOrderIds", lockedSalesOrderStatus(so, lockedStatuses));
         if (planSourceType != PlanSourceType.CUSTOMER_ORDER) {
             throw new BusinessException(409,
                     "只有来源为客户订单的生产计划才能合并多张销售订单: " + extraSoId)
@@ -2746,6 +2719,18 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     @Override
     @Transactional
     public ProductionPlanDTO createProductionPlan(String factoryId, CreateProductionPlanRequest request, Long userId) {
+        return createProductionPlan(factoryId, request, userId, null);
+    }
+
+    private void lockFactoryForPlanIdempotency(String factoryId) {
+        if (entityManager != null) {
+            entityManager.find(com.cretas.aims.entity.Factory.class, factoryId,
+                    jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        }
+    }
+
+    private ProductionPlanDTO createProductionPlan(String factoryId, CreateProductionPlanRequest request, Long userId,
+                                                    Map<String, String> batchStatuses) {
         BusinessRowScope.requireOwner(businessRowScope, factoryId, userId);
         if (request.getSourceType() == null) {
             request.setSourceType(PlanSourceType.MANUAL);
@@ -2757,9 +2742,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
              * 同一工厂内串行化“查幂等键 → 创建”。数据库唯一索引仍是最后防线；
              * 工厂行锁让并发双击不会把唯一冲突传播成一次 500。
              */
-            if (entityManager != null) {
-                entityManager.find(com.cretas.aims.entity.Factory.class, factoryId,
-                        jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+            if (batchStatuses == null) {
+                lockFactoryForPlanIdempotency(factoryId);
             }
             Optional<ProductionPlan> existing = productionPlanRepository
                     .findByFactoryIdAndCreatedByAndClientRequestId(factoryId, userId, clientRequestId);
@@ -2789,7 +2773,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         }
 
         // P0-12: 校验销售订单来源 + 回填客户名
-        validateAndEnrichSalesOrderSource(factoryId, request);
+        Map<String, String> lockedStatuses = batchStatuses;
+        if (lockedStatuses == null) {
+            lockedStatuses = validateAndEnrichSalesOrderSource(factoryId, request);
+        } else {
+            validateAndEnrichSalesOrderSource(factoryId, request, lockedStatuses);
+        }
 
         // P1-0: 存货生产(SAFETY_STOCK) 计划数量非必填; 其他来源类型必须大于 0
         if (request.getSourceType() != PlanSourceType.SAFETY_STOCK) {
@@ -2869,7 +2858,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
 
         // SP5 多 SO 合并: 规范化 sourceOrderIds — 确保 sourceOrderId 也在列表中,
         // 并校验追加的每个 SO 属于本工厂且已财审 (向后兼容: 单 SO 场景 sourceOrderIds 为空时自动补填)。
-        normalizeAndValidateSourceOrderIds(factoryId, plan, request);
+        normalizeAndValidateSourceOrderIds(factoryId, plan, lockedStatuses);
 
         // ⛔ 工艺闸放在这里 —— 鉴权(403)与归属契约校验跑完之后, 才轮到「有没有工艺」。
         if (planUnitAuthority == null) {
@@ -2961,7 +2950,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (req.getExtraSourceOrderIds() != null) {
             req.getExtraSourceOrderIds().stream().filter(id -> !isBlank(id)).forEach(batchLockIds::add);
         }
-        batchLockIds.forEach(id -> salesOrderRepository.lockStatusForUpdate(id, factoryId));
+        // 每行都有幂等键，与单张创建保持工厂 → 销售单顺序。
+        lockFactoryForPlanIdempotency(factoryId);
+        Map<String, String> batchStatuses = lockSalesOrdersInIdOrder(factoryId, batchLockIds);
         // Lock the SO row so two tabs cannot both observe "no plan" and create
         // duplicate effective plans for the same order line.
         SalesOrder so = salesOrderRepository.findByIdAndFactoryIdForUpdate(req.getSourceOrderId(), factoryId)
@@ -3168,7 +3159,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             one.setConfirmPotentialDuplicate(req.getConfirmPotentialDuplicate());
             // 注 (reviewer Issue2): createProductionPlan 走 REQUIRED 传播参与本外层事务, 其 afterCommit
             // 自动排程在外层唯一一次 commit 后逐 plan 触发 (回滚则全不触发) — 原子语义正确。
-            created.add(createProductionPlan(factoryId, one, userId));
+            created.add(createProductionPlan(factoryId, one, userId, batchStatuses));
         }
         log.info("以销定产批量建计划: factoryId={}, soId={}, 产品行={}, 创建计划={}",
                 factoryId, so.getId(), req.getItemIds().size(), created.size());
@@ -3444,7 +3435,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     && Objects.equals(request.getSourceOrderId(), plan.getSourceOrderId())) {
                 request.setSourceOrderItemId(plan.getSourceOrderItemId());
             }
-            validateAndEnrichSalesOrderSource(factoryId, request);
+            validateAndEnrichSalesOrderSource(factoryId, request, lockedOrderStatuses);
             retainSourceOrdersOnUpdate(plan, request);
             boolean ownershipChanged = ownershipSnapshotChanged(plan, request);
             if (request.getSourceType() == PlanSourceType.CUSTOMER_ORDER) {
@@ -10971,8 +10962,15 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     public List<ProductionPlanDTO> batchCreateProductionPlans(String factoryId,
                                                               List<CreateProductionPlanRequest> requests,
                                                               Long userId) {
+        // 同一事务的多张计划共用一个锁序，避免按请求顺序先后取得不同的销售单锁。
+        java.util.TreeSet<String> ids = new java.util.TreeSet<>();
+        if (requests.stream().anyMatch(request -> trimToNull(request.getClientRequestId()) != null)) {
+            lockFactoryForPlanIdempotency(factoryId);
+        }
+        requests.forEach(request -> ids.addAll(sourceOrderIdsOf(request)));
+        Map<String, String> statuses = lockSalesOrdersInIdOrder(factoryId, ids);
         return requests.stream()
-                .map(request -> createProductionPlan(factoryId, request, userId))
+                .map(request -> createProductionPlan(factoryId, request, userId, statuses))
                 .collect(Collectors.toList());
     }
 

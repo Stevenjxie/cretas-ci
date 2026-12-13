@@ -26,16 +26,27 @@ async function load() {
   try {
     const history = await getDispositionHistory(factory, batch);
     if (!current()) return;
-    if (history.some(row => row.batchId !== batch || !row.id || !row.inspectionId)) throw new Error('复核记录与当前批次不一致，请重新查询');
+    if (history.some(row => row.batchId !== batch || !row.id || !row.inspectionId)) throw new Error(t('traceability.traceability_batchdispositionevidence.text_362c9690d96a'));
     rows.value = history.filter(row => row.requiresApproval === true);
   } catch (failure) {
-    if (current()) error.value = failure instanceof Error ? failure.message : '复核历史读取失败';
+    if (current()) error.value = failure instanceof Error ? failure.message : t('traceability.traceability_batchdispositionevidence.text_cb010e114c31');
   } finally { if (current()) loading.value = false; }
 }
 watch(() => [props.factoryId, props.batchId, auth.factoryId, auth.user?.id, allowed.value], load, { immediate: true });
 onBeforeUnmount(() => { ++sequence; });
-const actions: Record<string, string> = { RELEASE: '直接放行', CONDITIONAL_RELEASE: '条件放行', REWORK: '返工', SCRAP: '报废', HOLD: '待定', SPECIAL_APPROVAL: '特批' };
-const statuses = { PENDING: '待审批', APPROVED: '已批准', REJECTED: '已拒绝' };
+const actions: Record<string, string> = {
+  get RELEASE() { return t('traceability.traceability_batchdispositionevidence.text_395eaf1afea6'); },
+  get CONDITIONAL_RELEASE() { return t('traceability.traceability_batchdispositionevidence.text_c1f81ce537ce'); },
+  get REWORK() { return t('traceability.traceability_batchdispositionevidence.text_895e1317401f'); },
+  get SCRAP() { return t('traceability.traceability_batchdispositionevidence.text_d392529f3b02'); },
+  get HOLD() { return t('traceability.traceability_batchdispositionevidence.text_63ec276c6386'); },
+  get SPECIAL_APPROVAL() { return t('traceability.traceability_batchdispositionevidence.text_0b80a8b36501'); },
+};
+const statuses = {
+  get PENDING() { return t('traceability.traceability_batchdispositionevidence.text_dcb49342a5e5'); },
+  get APPROVED() { return t('traceability.traceability_batchdispositionevidence.text_b42cb548c1d4'); },
+  get REJECTED() { return t('traceability.traceability_batchdispositionevidence.text_f098218a3032'); },
+};
 function openReview() {
   if (allowed.value) void router.push({ path: '/quality/disposition', query: { batchId: String(props.batchId) } });
 }

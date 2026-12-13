@@ -116,6 +116,17 @@ public class PriceVisibility {
         return canViewArApAmounts(user, false);
     }
 
+    /** Additional amount grant for operating reports, after the ledger read and tenant checks. */
+    boolean hasReportAmountGrant(User user) {
+        try {
+            return canViewFinanceColumns(user)
+                    || permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION);
+        } catch (RuntimeException failure) {
+            log.warn("AR/AP report amount permission unavailable, masking", failure);
+            return false;
+        }
+    }
+
     /**
      * Shared AR/AP amount permission. The counterparty grant is limited to master-data
      * balance views. Finance ledgers and reports still require current finance read access.

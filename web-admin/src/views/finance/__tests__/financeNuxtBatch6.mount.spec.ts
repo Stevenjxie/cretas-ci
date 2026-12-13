@@ -245,7 +245,7 @@ describe('voucher 凭证列表', () => {
 describe('inventory-ledger 进销存台账', () => {
   const lines = [
     { materialTypeId: 'm1', materialCode: 'M1', materialName: '牛肉', unit: 'kg', openingQty: 1, inboundQty: null, outboundProductionQty: 0, outboundSalesQty: 0, transferInQty: 0, transferOutQty: 0, adjustQty: 0, closingQty: 1,
-      openingAmount: 0, inboundAmount: null, outboundAmount: 5, adjustAmount: null, closingAmount: 7, movingAvgUnitPrice: null },
+      amountUnknown: false, openingAmount: 0, inboundAmount: null, outboundAmount: 5, adjustAmount: null, closingAmount: 7, movingAvgUnitPrice: null },
   ];
   it('material filter is a dropdown fed by the material archive (no typed UUID input)', async () => {
     mocks.get.mockResolvedValue({ success: true, data: [{ id: 'm1', name: '牛肉', code: 'M1' }] });
@@ -272,18 +272,19 @@ describe('inventory-ledger 进销存台账', () => {
     expect(cells).toContain('5.00');      // 出库金额
     expect(w.findAll('[data-testid="ledger-masked"]').length).toBe(3); // 入库金额 / 调整金额 / 移动均价 为 null
     expect(cells).toContain('—');
-    // B669-AMT r2: 有价格权限且同行还有金额 → 是「未知」(缺单价), 不是「需要财务权限」
-    const unknown = w.findAll('[data-testid="ledger-masked"]');
-    expect(unknown.map((c) => c.attributes('data-amount-state'))).toEqual(['unknown', 'unknown', 'unknown']);
-    expect(unknown[0].attributes('title')).toContain('缺单价');
+    const absent = w.findAll('[data-testid="ledger-masked"]');
+    expect(absent.map((c) => c.attributes('data-amount-state'))).toEqual(['absent', 'absent', 'absent']);
+    expect(absent.every((c) => !c.attributes('title'))).toBe(true);
     expect(w.html()).not.toContain('需要财务权限');
   });
   it.each([
-    [false, 'masked', '需要财务权限查看金额'],
-    [true, 'unresolved', '可能缺少单价'],
-  ])('all-null amount row: canViewPrice=%s → %s tooltip', async (canViewPrice, state, tip) => {
+    [false, 'masked', '需要财务权限查看金额', true],
+    [true, 'unresolved', '可能缺少单价', undefined],
+    [true, 'unknown', '金额未知', true],
+  ] as const)('all-null amount row: canViewPrice=%s → %s tooltip', async (canViewPrice, state, tip, amountUnknown) => {
     mocks.perm = reactive({ canWrite: () => true, canAccess: () => true, canViewPrice });
-    const allNull = [{ ...lines[0], openingAmount: null, outboundAmount: null, closingAmount: null }];
+    const allNull = [{ ...lines[0], amountUnknown, openingAmountUnknown: true, inboundAmountUnknown: true,
+      openingAmount: null, outboundAmount: null, closingAmount: null }];
     mocks.get.mockImplementation(async (url: string) => (url.endsWith('/inventory/ledger')
       ? { success: true, data: { startDate: '2026-11-01', endDate: '2026-11-17', lines: allNull } }
       : { success: true, data: [] }));
@@ -295,7 +296,9 @@ describe('inventory-ledger 进销存台账', () => {
     await flushPromises();
     const masked = w.findAll('[data-testid="ledger-masked"]');
     expect(masked.length).toBe(6);
-    expect(new Set(masked.map((c) => c.attributes('data-amount-state')))).toEqual(new Set([state]));
+    expect(masked.map((c) => c.attributes('data-amount-state'))).toEqual(
+      [state, state, state, state === 'unknown' ? 'absent' : state, state, state]);
+    expect(masked.every((c) => c.text() === '—')).toBe(true);
     expect(masked[0].attributes('title')).toContain(tip);
   });
   it('shows incomplete history and clears prior ledger rows', async () => {

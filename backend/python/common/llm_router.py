@@ -1,6 +1,10 @@
 """
 Multi-provider LLM router with per-account allowlisting and fallback.
 
+With Aliyun off, each worker admits one 27B INSIGHTS stream per node.
+Aurora also counts streams against its shared cap. With Aliyun on, the
+INSIGHTS client's semaphore wait times out after 30s with LocalModelBusy.
+
 Per-slot DEEP fallback chains (rebuilt 2026-05-31, Steve directive): each SLOT
 has a list of (account, model) entries. The router tries them in order; an
 exhausted free model returns 403 FreeTierOnly and falls to the NEXT entry.
@@ -2400,6 +2404,13 @@ def _apply_slot_params(slot: SLOT, account: str, model: str,
     if "enable_thinking" in prof and is_aliyun and model not in _THINKING_ONLY:
         p["enable_thinking"] = prof["enable_thinking"]
         p.setdefault("enable_search", False)  # web-search off (latency/nondeterminism)
+    if (account, model) == _LOCAL_27B_PAIR or account == _AURORA_ACCOUNT:
+        for key in _DASHSCOPE_ONLY_FIELDS:
+            p.pop(key, None)
+        # Canada proxy defaults to none. Make the slot authoritative even if
+        # the caller supplied a different effort. Aurora's API is unverified.
+        if (account, model) == _LOCAL_27B_PAIR and prof.get("enable_thinking") is False:
+            p["reasoning_effort"] = "none"  # Ollama OpenAI-compatible endpoint
     # json_object only when the prompt already mentions "json" (else 400) — avoids
     # breaking callers whose CHART/MAPPER prompt lacks the keyword.
     if prof.get("json") and _payload_mentions_json(p):
@@ -2750,7 +2761,8 @@ DEFAULT_CHAIN: List[str] = [
 
 # ── 本地一跳的并发上限 (2026-11-12): mini 只有一台, ollama 对 qwen3:8b 实际是串行的 ──────────
 # 47 上实测并发 4 个 CHAT: 墙钟 2.05s, 逐个 0.52 / 1.01 / 1.52 / 2.05s —— 第 N 个多等 N×0.5s 排队。
-# ⇒ 每个 worker 同一时刻最多 `LLM_LOCAL_MAX_INFLIGHT`(默认 1; prod 2 个 worker = 最多 2 个在途)个本地请求;
+# 每个 worker 按账号和模型限流。关闭阿里云时，两个节点各限 1 路 27B 流式 INSIGHTS。
+# CHAT 仍可发到 Canada，但 Ollama NUM_PARALLEL=1，可能排在流后耗尽自己的 15s 预算。
 #   占满时**不排队**, 直接记 `local_busy` 换下一跳(阿里云)。不记熔断: 忙不是故障。
 # 单次尝试另有上限 `LLM_LOCAL_ATTEMPT_TIMEOUT_S`(默认 8s; 实测最慢 1.33s): mini 卡住时不把整条链的预算吃光。
 _LOCAL_ACCOUNT = "local_canada"
@@ -2760,20 +2772,43 @@ _LOCAL_27B_MAX_ELAPSED_S = float((os.getenv("LLM_LOCAL_27B_MAX_ELAPSED_S") or "1
 _LOCAL_27B_ATTEMPT_TIMEOUT_S = 4.0
 _CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
+_INSIGHTS_STREAM_GATE = "insights-stream"
 
 
-def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float) -> float:
+def _positive_seconds(key: str, default: float) -> float:
+    try:
+        value = float(os.getenv(key, default))
+    except ValueError:
+        return default
+    return value if 0 < value < float("inf") else default
+
+
+def _insights_stream_hop() -> float:
+    # Canada proxy: 29.4s to first content at ~3k tokens, before queueing.
+    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", 60.0)
+
+
+def _insights_stream_total() -> float:
+    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", 240.0)
+
+
+def insights_stream_timeout(default: float) -> float:
+    if not _requires_27b(SLOT.INSIGHTS):
+        return default
+    return min(_local_27b_attempt_budget(SLOT.INSIGHTS, 0, stream=True), _insights_stream_total())
+
+
+def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float, *, stream: bool = False) -> float:
     if _requires_27b(slot):
+        if stream and slot is SLOT.INSIGHTS:
+            # Leave 30s for failover after a full first attempt by default.
+            chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", 90.0)
+            return max(0.0, min(_insights_stream_hop(), chain - chain_elapsed))
         # CHAT allows 15s for concurrent requests. After a full first hop
         # at most 11s remain for failover under the shared 26s deadline.
         default = 15.0 if slot is SLOT.CHAT else 12.0
         key = f"LLM_LOCAL_27B_{slot.name}_TIMEOUT_S"
-        try:
-            hop = float(os.getenv(key, default))
-        except ValueError:
-            hop = default
-        if not 0 < hop < float("inf"):
-            hop = default
+        hop = _positive_seconds(key, default)
         return max(0.0, min(hop, 26.0 - chain_elapsed))
     if slot is SLOT.INSIGHTS:
         # Not interactive: callers allow 30-60s per hop. Same cap as the 8B hop, no late skip.
@@ -2794,7 +2829,10 @@ def _local_try_acquire(pair: Tuple[str, str]) -> bool:
             active = sum(n for (a, _), n in _local_inflight.items() if a == _AURORA_ACCOUNT)
             if active >= _AURORA_MAX_INFLIGHT:
                 return False
-        elif _local_inflight.get(pair, 0) >= _LOCAL_MAX_INFLIGHT:
+        if pair[1] == _INSIGHTS_STREAM_GATE:
+            if pair in _local_inflight:
+                return False
+        elif pair[0] != _AURORA_ACCOUNT and _local_inflight.get(pair, 0) >= _LOCAL_MAX_INFLIGHT:
             return False
         _local_inflight[pair] = _local_inflight.get(pair, 0) + 1
         return True
@@ -4304,12 +4342,14 @@ async def call_chain_stream(
     slot: SLOT,
     payload: Dict[str, Any],
     chain: Optional[List[str]] = None,
-    timeout: float = 45.0,
+    timeout: Optional[float] = None,
     *,
     include_completion: bool = False,
 ) -> AsyncIterator[Dict[str, Any]]:
     """见 ``_call_chain_stream_attempts``; 与 ``call_chain`` 一样先查好保密产品名, 查不了就不发。"""
     _check_request_policy(slot, payload, chain)
+    if timeout is None:
+        timeout = insights_stream_timeout(45.0) if slot is SLOT.INSIGHTS else 45.0
     names_token = await prefetch_names_for_request()
     try:
         async for event in _call_chain_stream_attempts(
@@ -4383,7 +4423,14 @@ async def _call_chain_stream_attempts(
     payload.setdefault("stream_options", {"include_usage": True})
 
     chain_started = time.monotonic()
+    local_insights = slot is SLOT.INSIGHTS and _requires_27b(slot)
+    total_deadline = None
+    if local_insights:
+        total_deadline = asyncio.get_running_loop().time() + _insights_stream_total()
     for account, model in slot_chain:
+        if total_deadline is not None and asyncio.get_running_loop().time() >= total_deadline:
+            errors.append(f"{account}/{model}: total_timeout")
+            break
         # The dedicated chart gateway produces a complete JSON plan.
         if account == _AURORA_CHART_PAIR[0]:
             errors.append(f"{account}/{model}: non_stream_only")
@@ -4392,7 +4439,7 @@ async def _call_chain_stream_attempts(
             continue
         attempt_27b = None
         if account == _AURORA_ACCOUNT or (account, model) == _LOCAL_27B_PAIR:
-            attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started)
+            attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started, stream=True)
             if attempt_27b <= 0:
                 logger.info("[llm_router_stream] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
                 errors.append(f"{account}/{model}: skipped_27b_late")
@@ -4409,7 +4456,12 @@ async def _call_chain_stream_attempts(
             )
             errors.append(f"{account}/{model}: {_refuse}")
             continue
-        cb_key = f"{account}/{model}"  # CB per (account,model), see call_chain
+        quota_key = f"{account}/{model}"
+        # Long INSIGHTS prefill failures must not trip CHAT (including
+        # streaming CHAT) or non-stream calls. Quota remains model-wide.
+        cb_key = quota_key
+        if local_insights and account in (_LOCAL_ACCOUNT, _AURORA_ACCOUNT):
+            cb_key = f"{quota_key}/insights-stream"
 
         # Circuit breaker — skip this (account,model) if in cooldown after CB_THRESHOLD fails
         if _cb_should_skip(cb_key):
@@ -4422,7 +4474,7 @@ async def _call_chain_stream_attempts(
 
         # Quota-exhaustion skip — see call_chain. Skip a known-exhausted model
         # for QUOTA_SKIP_TTL instead of re-probing it every request.
-        if _quota_should_skip(cb_key):
+        if _quota_should_skip(quota_key):
             logger.info(
                 f"[llm_router_stream] slot={slot.value} skipping {account}/{model} "
                 f"(quota-exhausted, re-probe after TTL)"
@@ -4443,7 +4495,8 @@ async def _call_chain_stream_attempts(
         client = _client_for(account)
         holds_local = False
         if account in (_LOCAL_ACCOUNT, _AURORA_ACCOUNT):
-            if not _local_try_acquire((account, model)):
+            gate = (account, _INSIGHTS_STREAM_GATE if local_insights else model)
+            if not _local_try_acquire(gate):
                 errors.append(f"{account}/{model}: local_busy")
                 continue
             holds_local = True
@@ -4479,11 +4532,14 @@ async def _call_chain_stream_attempts(
                 request_timeout = min(timeout, cap)
             # Bound headers and first content together. After content begins, retain
             # the existing per-read timeout and partial-result behavior.
-            first_content_deadline = None
+            read_deadline = total_deadline
             if attempt_27b is not None:
                 first_content_deadline = asyncio.get_running_loop().time() + min(request_timeout, attempt_27b)
+                read_deadline = first_content_deadline
+                if total_deadline is not None:
+                    read_deadline = min(read_deadline, total_deadline)
             async with AsyncExitStack() as stream:
-                async with asyncio.timeout_at(first_content_deadline):
+                async with asyncio.timeout_at(read_deadline):
                     with routed_send(account, stream_url, decision=slot is SLOT.DECISION):
                         resp = await stream.enter_async_context(client.stream(
                             "POST", stream_url, headers=headers, json=stream_body,
@@ -4491,12 +4547,12 @@ async def _call_chain_stream_attempts(
                         ))
                 # Pre-stream error branch — fallback before content yielded
                 if resp.status_code >= 400:
-                    async with asyncio.timeout_at(first_content_deadline):
+                    async with asyncio.timeout_at(read_deadline):
                         body_text = (await resp.aread()).decode("utf-8", errors="replace")
                     _cb_record_failure(cb_key)
-                    fails = _CB_FAILURES.get(account, 0)
+                    fails = _CB_FAILURES.get(cb_key, 0)
                     if _is_quota_exhausted(resp.status_code, body_text):
-                        _quota_record_exhausted(cb_key)
+                        _quota_record_exhausted(quota_key)
                         logger.warning(
                             f"[llm_router_stream] slot={slot.value} {account}/{model} "
                             f"quota exhausted (status={resp.status_code}, "
@@ -4521,11 +4577,14 @@ async def _call_chain_stream_attempts(
                 protocol_done = False
                 lines = resp.aiter_lines()
                 while True:
-                    if first_content_deadline is None:
+                    if read_deadline is None:
                         line = await anext(lines, None)
                     else:
-                        async with asyncio.timeout_at(first_content_deadline):
+                        async with asyncio.timeout_at(read_deadline):
                             line = await anext(lines, None)
+                        # Buffered SSE lines can return without yielding to the timer.
+                        if asyncio.get_running_loop().time() >= read_deadline:
+                            raise asyncio.TimeoutError
                     if line is None:
                         break
                     line = line.strip()
@@ -4599,7 +4658,7 @@ async def _call_chain_stream_attempts(
                         delta = choices[0].get("delta") or {}
                         content = delta.get("content")
                         if content:
-                            first_content_deadline = None
+                            read_deadline = total_deadline
                             if not first_delta_yielded:
                                 _note_served(account, model)
                             first_delta_yielded = True
@@ -4660,7 +4719,7 @@ async def _call_chain_stream_attempts(
                     mark_level_stream_incomplete()
                     _cb_record_failure(cb_key)
                     if stream_error_text and _is_quota_exhausted(200, stream_error_text):
-                        _quota_record_exhausted(cb_key)
+                        _quota_record_exhausted(quota_key)
                         errors.append(f"{account}/{model}: quota_error_body")
                     else:
                         errors.append(
@@ -4674,7 +4733,7 @@ async def _call_chain_stream_attempts(
                     continue
                 # Successful stream — record CB success and return
                 _cb_record_success(cb_key)
-                _quota_record_success(cb_key)
+                _quota_record_success(quota_key)
                 normal = (is_complete_finish_reason(finish_reason)
                           and (not is_anthropic or protocol_done)
                           and not stream_error_text)
@@ -4700,7 +4759,7 @@ async def _call_chain_stream_attempts(
                     yield {"type": "delta", "text": rest}
                 return
             _cb_record_failure(cb_key)
-            fails = _CB_FAILURES.get(account, 0)
+            fails = _CB_FAILURES.get(cb_key, 0)
             logger.warning(
                 f"[llm_router_stream] {account}/{model} pre-stream timeout, "
                 f"falling back (cb_fails={fails}/{CB_THRESHOLD})"
@@ -4722,7 +4781,7 @@ async def _call_chain_stream_attempts(
                     yield {"type": "delta", "text": rest}
                 return
             _cb_record_failure(cb_key)
-            fails = _CB_FAILURES.get(account, 0)
+            fails = _CB_FAILURES.get(cb_key, 0)
             logger.warning(
                 f"[llm_router_stream] {account}/{model} pre-stream exception "
                 f"(cb_fails={fails}/{CB_THRESHOLD}): {e}"
@@ -4731,7 +4790,7 @@ async def _call_chain_stream_attempts(
             continue
         finally:
             if holds_local:
-                _local_release((account, model))
+                _local_release(gate)
 
     if _requires_27b(slot):
         raise _exhausted(slot, errors)

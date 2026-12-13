@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readExpandedSource } from '@/__tests__/helpers/i18nSource';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -35,7 +35,7 @@ import { describe, expect, it } from 'vitest';
 const SCREEN = resolve(__dirname, '../YieldStandardView.vue');
 
 function source(): string {
-  return readFileSync(SCREEN, 'utf8');
+  return readExpandedSource(SCREEN);
 }
 
 /**
