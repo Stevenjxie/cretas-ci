@@ -531,6 +531,18 @@ function getOrCreateChatSessionId(): string {
   }
 }
 function resetChatSession(): void {
+  javaIntentSessionId.value = undefined;
+  operateSessionId.value = '';
+  // 新话题保留历史气泡，但上一轮的按钮和文字补答都应失效。
+  if (pendingTurn.value) {
+    const { messageId } = pendingTurn.value;
+    pendingTurn.value = null;
+    const bubble = chatHistory.value.find(m => m.id === messageId);
+    if (bubble) {
+      bubble.clarifyActions = undefined;
+      bubble.clarifyChoices = undefined;
+    }
+  }
   try {
     sessionStorage.removeItem(CHAT_SESSION_KEY.value);
   } catch {
@@ -1165,6 +1177,12 @@ const refitChart = new WeakMap<echarts.ECharts, () => void>();
 // Container ref for ResizeObserver-based chart resize
 const pageRef = ref<HTMLElement>();
 
+function resetDataSource(deduped: UploadHistoryItem[]) {
+  const chosenId = deduped.length ? pickInitialDataSourceId(deduped, isRestaurantTenant.value) : null;
+  defaultUploadId.value = isRestaurantTenant.value ? chosenId : null;
+  selectedUploadId.value = chosenId;
+}
+
 onMounted(async () => {
   // Factory free-question mode owns its own scoped client and must not start
   // the legacy upload/template/chat pipeline behind the child view.
@@ -1185,11 +1203,7 @@ onMounted(async () => {
       // 仅在完全没有非评价上传时才回退评价文件; 同名文件优先完整文件 (避开 _part1/(1)
       // 等分卷). 详见 composables/useDataSourceSelect.ts.
       // 味美 11-19 (B3): 工厂默认「全部数据」(后端按问题选表), 餐饮仍按 #8 规则选默认文件。
-      const chosenId = pickInitialDataSourceId(deduped, isRestaurantTenant.value);
-      if (chosenId !== null) {
-        if (isRestaurantTenant.value) defaultUploadId.value = chosenId;
-        selectedUploadId.value = chosenId;
-      }
+      resetDataSource(deduped);
     }
     if (res.success && Array.isArray(res.data)) dataSourcesLoaded.value = true;
   } catch (e) {
@@ -1767,6 +1781,16 @@ async function tryJavaIntentChat(
         nextTick(() => cs.forEach((c, i) => renderChartFromConfig(`${assistantId}__${i}`, c)));
       }
       return 'handled';
+    }
+
+    // A choice among several business reports is still unresolved. In automatic
+    // READ mode let the existing tenant-scoped upload selector consider the question.
+    if (responseStatus === 'NEED_CLARIFICATION' && res.intentRecognized === false && !res.intentCode &&
+        !sourceBound && !isOperateTab && activeAiTab.value === 'consult' &&
+        selectedUploadId.value === ALL_DATA_SOURCE_ID && dataSources.value.length > 0 &&
+        res.aiMode !== 'WRITE' && !res.writeNotAllowed && !res.requiredPermission && !res.kbOutcome &&
+        (res.suggestedActions?.filter(a => a?.actionCode === 'SELECT_INTENT').length ?? 0) >= 2) {
+      return 'fall-through';
     }
 
     if (
@@ -3165,8 +3189,6 @@ function handleClearHistory() {
   // v2 conversation memory: 清空对话同时重置服务端 session_id, 让下一句问从零
   // 上下文开始(否则上轮 parent_answer_summary 还会注入到下一个 LLM prompt).
   resetChatSession();
-  javaIntentSessionId.value = undefined;
-  operateSessionId.value = '';  // 操作 tab session 同步重开 (下次发送再生成)
 
   chatHistory.value = [{
     id: 'welcome',
@@ -3176,13 +3198,12 @@ function handleClearHistory() {
   }];
 }
 
-// D3 (Apr 26 2026): 新话题 — 仅重置服务端 session_id, 保留对话记录可见.
+// 新话题重置会话和数据源，保留对话记录可见。
 // 适用场景: 用户想换话题但希望前文还能滚动查看.
 // 与"清空对话"的区别: 后者销毁图表+清屏+重置 session.
 function handleNewTopic() {
   resetChatSession();
-  javaIntentSessionId.value = undefined;
-  operateSessionId.value = '';
+  resetDataSource(dataSources.value);
   // 加一条系统消息说明 (用 assistant 风格但内容是状态提示).
   chatHistory.value.push({
     id: `topic-reset-${Date.now()}`,
@@ -4801,6 +4822,25 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 @media (max-width: 540px) {
+  .quick-questions, .recommend-area {
+    .questions-list, .recommend-chips {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      padding-inline: 0;
+    }
+
+    :deep(.el-button) {
+      min-width: 0;
+      padding: 6px 4px;
+      border-radius: 10px;
+      line-height: 1.35;
+      text-align: center;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .ai-query-page {
     height: auto;
     min-height: calc(100dvh - var(--header-height, 56px) - 70px);

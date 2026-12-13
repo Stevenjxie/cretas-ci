@@ -11,6 +11,7 @@ import com.cretas.aims.ai.tool.impl.workprocess.WorkProcessTaskCompleteTool;
 import com.cretas.aims.dto.WorkProcessTaskDTO;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
+import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.intent.IntentPreviewToken;
 import com.cretas.aims.entity.workprocess.WorkProcessTask.Status;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -105,6 +107,9 @@ class ToolDispatchServiceParameterGroundingTest {
 
         completeTool = new WorkProcessTaskCompleteTool(service);
         ReflectionTestUtils.setField(completeTool, "objectMapper", mapper);
+        // 1827 是操作员 42 可报工的任务，模型抽出的 taskId 要经过真实候选校验。
+        when(service.list(eq(FACTORY), eq(Status.IN_PROGRESS), eq(null), eq(42L), any(Pageable.class)))
+                .thenReturn(PageResponse.of(List.of(task()), 1, 50, 1L));
         when(service.getById(FACTORY, 1827L)).thenReturn(task());
         when(service.complete(eq(FACTORY), eq(1827L), any(), any())).thenReturn(task());
     }

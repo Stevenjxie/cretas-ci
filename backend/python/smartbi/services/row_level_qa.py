@@ -2543,6 +2543,32 @@ class RowLevelOutcome:
     refusal: Optional[dict] = None  # 拒答的具体原因：{"code", "col", "cells", "detail"}
 
 
+def _missing_iso_week(df, plan):
+    """Validate only the planner's typed filter against actual ISO week labels."""
+    filters = [(item["col"], item["op"], item["value"]) for item in plan.get("filters", ())]
+    if operation := plan.get("operation"):
+        for scope in (operation.numerator, operation.denominator):
+            if scope:
+                filters.extend(scope.filters)
+    for col, op, value in filters:
+        if op not in ("==", "contains") or not isinstance(value, str) or not re.fullmatch(_ISO_WEEK_LABEL, value):
+            continue
+        labels = df[col].dropna().astype(str).str.strip()
+        if labels.empty or not labels.str.fullmatch(_ISO_WEEK_LABEL).all():
+            continue
+        weeks = sorted(set(labels))
+        if any(w == value or (len(value) == 3 and w.endswith(value)) for w in weeks):
+            continue
+        if len({w[:-3] for w in weeks}) != 1:
+            continue
+        if len(weeks[0]) == 3 and len(value) > 3:
+            continue
+        contiguous = int(weeks[-1][-2:]) - int(weeks[0][-2:]) + 1 == len(weeks)
+        covered = f"{weeks[0]}–{weeks[-1][-3:]}" if contiguous and len(weeks) > 1 else ", ".join(weeks)
+        return {"code": "missing_week", "col": value, "detail": covered}
+    return None
+
+
 def _refusal_of(error) -> dict:
     return {"code": getattr(error, "code", "plan_invalid"), "col": getattr(error, "col", None),
             "cells": getattr(error, "cells", 0), "detail": str(error)}
@@ -3275,6 +3301,9 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                 return RowLevelOutcome("uncomputed", plan=plan)
             vplan = validate_plan(plan, df)
             _validate_plan_comparisons(vplan, question, bound=bind_answer)
+            if bind_answer and (missing_week := _missing_iso_week(df, vplan)):
+                # A valid but absent period must not be replanned into a different week.
+                return RowLevelOutcome("uncomputed", plan=plan, refusal=missing_week)
             # 严格模式: 筛选值在列里不存在就报错, 交回规划器重写; 重写后 (第二次) 仍然没有 -> 如实按 0 行回答。
             # 缓存里取出的计划一律走严格模式。
             with execution_timer():

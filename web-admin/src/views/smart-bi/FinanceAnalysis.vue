@@ -301,9 +301,9 @@ const previewData = ref<TableDataResponse>({
 // 财务 KPI 数据
 interface FinanceKPI {
   // 利润相关
-  grossProfit: number;
+  grossProfit: number | null;
   grossProfitMargin: number | null;
-  netProfit: number;
+  netProfit: number | null;
   netProfitMargin: number | null;
   // 成本相关
   totalCost: number;
@@ -1088,10 +1088,11 @@ async function loadFinanceData() {
       }
 
       // 提取 overview 数据 (当没有 analysisType 时)
+      const compositeCards: TableRow[] = [];
       if (data.overview) {
         const overview = data.overview as TableRow;
-        if (overview.kpiCards) {
-          updateKpiDataFromKpiCards(overview.kpiCards as Array<TableRow>);
+        if (Array.isArray(overview.kpiCards)) {
+          compositeCards.push(...overview.kpiCards);
         }
         // Extract chart from overview.charts map — pick chart matching current analysisType
         if (overview.charts && typeof overview.charts === 'object') {
@@ -1140,8 +1141,9 @@ async function loadFinanceData() {
 
       // Also try profitMetrics for KPI data
       if (data.profitMetrics && Array.isArray(data.profitMetrics)) {
-        updateKpiDataFromKpiCards(data.profitMetrics as Array<TableRow>);
+        compositeCards.push(...data.profitMetrics);
       }
+      const hasCompositeProfit = updateKpiDataFromKpiCards(compositeCards);
 
       // 提取图表配置 (按analysisType优先匹配, 避免budget显示profit趋势)
       if (!chartConfig.value) {
@@ -1182,7 +1184,7 @@ async function loadFinanceData() {
       // Check if system data is effectively empty (no charts, all KPIs zero)
       const hasChart = !!chartConfig.value;
       const hasNonZeroKpi = Object.values(kpiData.value).some(v => typeof v === 'number' && v !== 0);
-      noSystemData.value = !hasChart && !hasNonZeroKpi;
+      noSystemData.value = !hasChart && !hasNonZeroKpi && !hasCompositeProfit;
 
     } else {
       loadError.value = response.message || t('common.financePage.loadFailed');
@@ -1255,20 +1257,38 @@ function updateKpiDataFromMetrics(metrics: TableRow) {
   if (metrics.usageRate !== undefined) kpiData.value.budgetUsageRate = Number(metrics.usageRate);
 }
 
+function compositeValue(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== 'string') return null;
+  const text = raw.replace(/[,%]/g, '').trim();
+  const parsed = Number(text);
+  return text && Number.isFinite(parsed) ? parsed : null;
+}
+
 function updateKpiDataFromKpiCards(kpiCards: Array<TableRow>) {
+  const available = new Set<string>();
   for (const card of kpiCards) {
     const label = String(card.title || card.metricName || card.label || '');
-    const rawVal = card.rawValue ?? card.value ?? 0;
-    const value = typeof rawVal === 'string' ? Number(String(rawVal).replace(/[,%]/g, '')) : Number(rawVal);
-
-    if (label.includes('毛利') && label.includes('率')) {
-      kpiData.value.grossProfitMargin = (value === 0 && kpiData.value.grossProfit !== 0) ? null : value;
-    } else if (label.includes('毛利')) {
-      kpiData.value.grossProfit = value;
-    } else if (label.includes('净利') && label.includes('率')) {
-      kpiData.value.netProfitMargin = (value === 0 && kpiData.value.netProfit !== 0) ? null : value;
-    } else if (label.includes('净利')) {
-      kpiData.value.netProfit = value;
+    const value = compositeValue(card.rawValue ?? card.value);
+    // 综合响应中 profitMetrics 覆盖 overview 的同名卡片，包括明确的缺数。
+    let code = String(card.metricCode || card.key || '');
+    if (!code && label.includes('毛利')) code = label.includes('率') ? 'GROSS_MARGIN' : 'GROSS_PROFIT';
+    if (!code && label.includes('净利')) code = label.includes('率') ? 'NET_MARGIN' : 'NET_PROFIT';
+    if (code === 'GROSS_PROFIT' || code === 'NET_PROFIT') {
+      const gross = code === 'GROSS_PROFIT';
+      const unavailable = gross ? grossProfitUnavailable : netProfitUnavailable;
+      kpiData.value[gross ? 'grossProfit' : 'netProfit'] = value;
+      if (value === null) {
+        unavailable.value = unavailableWithNote(String(card.description || t('common.financePage.cannotCompute')));
+        available.delete(code);
+      } else {
+        unavailable.value = '';
+        available.add(code);
+      }
+    } else if (code === 'GROSS_MARGIN' || code === 'NET_MARGIN') {
+      kpiData.value[code === 'GROSS_MARGIN' ? 'grossProfitMargin' : 'netProfitMargin'] = value;
+    } else if (value === null) {
+      continue;
     } else if (label.includes('总成本')) {
       kpiData.value.totalCost = value;
     } else if (label.includes('应收')) {
@@ -1281,6 +1301,7 @@ function updateKpiDataFromKpiCards(kpiCards: Array<TableRow>) {
       kpiData.value.budgetTotal = value;
     }
   }
+  return available.size > 0;
 }
 
 // 基于 KPI 数据自动生成预警（补充后端 AI 未覆盖的场景）
@@ -1296,14 +1317,14 @@ function generateSmartWarnings() {
     || (kpi.grossProfitMargin != null && kpi.grossProfitMargin !== 0);
 
   if (analysisType.value === 'profit' && hasRevenueForProfit) {
-    if (kpi.grossProfit < 0) {
+    if (kpi.grossProfit != null && kpi.grossProfit < 0) {
       autoWarnings.push({
         level: 'danger',
         title: t('common.financePage.warnGrossNegTitle'),
         description: t('common.financePage.warnGrossNegDesc', { amount: formatMoney(kpi.grossProfit) }),
       });
     }
-    if (kpi.netProfit < 0) {
+    if (kpi.netProfit != null && kpi.netProfit < 0) {
       autoWarnings.push({
         level: 'danger',
         title: t('common.financePage.warnNetNegTitle'),
@@ -1697,7 +1718,7 @@ function formatMoney(value: number | null | undefined): string {
 }
 
 function formatPercent(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return 'N/A';
+  if (value == null || !Number.isFinite(value)) return '—';
   return value.toFixed(1) + '%';
 }
 
@@ -1901,7 +1922,7 @@ onUnmounted(() => {
               <div class="kpi-sub" data-testid="fa-gross-profit-why">{{ grossProfitUnavailable }}</div>
             </template>
             <template v-else>
-              <div class="kpi-value" data-testid="fa-gross-profit" :style="{ color: kpiData.grossProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.grossProfit) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+              <div class="kpi-value" data-testid="fa-gross-profit" :style="{ color: kpiData.grossProfit != null && kpiData.grossProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.grossProfit) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
               <div class="kpi-sub">{{ t('common.financePage.grossMargin', { value: formatPercent(kpiData.grossProfitMargin) }) }}</div>
             </template>
           </el-card>
@@ -1920,7 +1941,7 @@ onUnmounted(() => {
               <div class="kpi-sub" data-testid="fa-net-profit-why">{{ netProfitUnavailable }}</div>
             </template>
             <template v-else>
-              <div class="kpi-value" data-testid="fa-net-profit" :style="{ color: kpiData.netProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.netProfit) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+              <div class="kpi-value" data-testid="fa-net-profit" :style="{ color: kpiData.netProfit != null && kpiData.netProfit < 0 ? '#dc2626' : undefined }">{{ formatMoney(kpiData.netProfit) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
               <div class="kpi-sub">{{ t('common.financePage.netMargin', { value: formatPercent(kpiData.netProfitMargin) }) }}</div>
             </template>
           </el-card>
