@@ -624,6 +624,25 @@ function isRateKpi(col: ColumnSummary): boolean {
     || (col.aggStrategy !== 'mean' && isRateHeader(col.name));
 }
 
+// Older summaries only stored sums. Use the paired plan counts if refresh
+// failed, but never override an explicit server result (including null).
+function legacyPlanRatio(rate: ColumnSummary, columns: ColumnSummary[]): number | undefined {
+  if (rate.ratio !== undefined || rate.ratioReason || rate.aggStrategy === 'ratio') return;
+  const stem = /^(计划.+)(?:达成率|完成率)$/.exec(rate.name)?.[1];
+  if (!stem) return;
+
+  function count(name: string) {
+    const matches = columns.filter(c => c.name === name);
+    if (matches.length !== 1) return;
+    const c = matches[0];
+    if (c.masked || c.nullCount || (c.aggStrategy && c.aggStrategy !== 'sum')) return;
+    if (typeof c.sum === 'number' && Number.isSafeInteger(c.sum) && c.sum >= 0) return c.sum;
+  }
+  const planned = count(`原表${stem}数`);
+  const produced = count(`已产出${stem}数`);
+  if (planned && produced !== undefined) return produced / planned;
+}
+
 export function getSmartKPIs(
   kpiSummary: { rowCount: number; columnCount: number; columns: ColumnSummary[] },
   financialMetrics?: FinancialMetrics | null,
@@ -807,9 +826,10 @@ export function getSmartKPIs(
 
   const columnKPIs = topN.map<SmartKPI>(({ col, status }) => {
     if (isRateKpi(col)) {
-      const available = typeof col.ratio === 'number' && Number.isFinite(col.ratio);
+      const ratio = col.ratio ?? legacyPlanRatio(col, kpiSummary.columns);
+      const available = typeof ratio === 'number' && Number.isFinite(ratio);
       return {
-        title: col.name, value: available ? (col.ratio! * 100).toFixed(2) : `无法计算（${col.ratioReason || '缺少分子或分母'}）`,
+        title: col.name, value: available ? (ratio * 100).toFixed(2) : `无法计算（${col.ratioReason || '缺少分子或分母'}）`,
         unit: available ? '%' : '', precision: 2, status: 'info', displayMode: 'default', sparklineData: [],
       };
     }

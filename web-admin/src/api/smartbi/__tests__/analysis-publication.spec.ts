@@ -28,6 +28,7 @@ import { getCachedAnalysis, quickSummary } from '../python-service';
 import { getUploadTableData } from '../upload';
 import { batchBuildCharts, recommendChart, smartRecommendChart } from '../python-service';
 import SheetInfoStrip from '@/views/smart-bi/analysis/SheetInfoStrip.vue';
+import { i18n } from '@/i18n';
 
 const insights = { success: true, insights: [{ type: 'trend', text: '数量由10增加到20。' }] };
 beforeEach(() => {
@@ -36,6 +37,40 @@ beforeEach(() => {
 });
 
 describe('real enrichment orchestration publication lifecycle', () => {
+  // Source counts, rounded row rates and off-plan counts from the October sheets.
+  it.each([
+    ['日期', [
+      [5,4,.8,0], [6,4,.6667,0], [1,1,1,0], [6,4,.6667,0], [6,5,.8333,0],
+      [6,4,.6667,0], [6,4,.6667,1], [7,4,.5714,1], [1,1,1,1],
+      ...Array.from({ length: 6 }, () => [0,0,null,0]),
+      [2,2,1,1], [3,3,1,0], [3,3,1,0], [3,3,1,0], [4,1,.25,1], [1,1,1,0],
+      [2,2,1,0], [2,2,1,0], [2,1,.5,2], [4,4,1,1], [4,1,.25,1], [1,1,1,0],
+    ]],
+    ['周', [[12,9,.75,0], [32,22,.6875,3], [0,0,null,0], [16,13,.8125,2], [15,11,.7333,4]]],
+  ] as const)('uses cached totals when quick-summary is blocked (%s, it-IT)', async (dimension, rows) => {
+    const locale = i18n.global.locale;
+    const previous = locale.value;
+    try {
+      locale.value = 'it-IT';
+      const columns = ['原表计划品项数', '已产出计划品项数', '计划品项达成率', '计划外生产品项数']
+        .map((name, index) => ({ name, type: 'float64',
+          sum: rows.reduce<number>((total, row) => total + (row[index] ?? 0), 0) }));
+      expect(columns.map(c => c.sum).slice(0, 2)).toEqual([75, 55]);
+      vi.mocked(getCachedAnalysis).mockResolvedValueOnce({ success: true, cached: true,
+        kpiSummary: { rowCount: rows.length, columnCount: 7, columns: [
+          { name: dimension, type: 'object' }, ...columns, { name: '备注', type: 'object' },
+          { name: '实产良品kg', type: 'float64', sum: 317273.3 },
+        ] } });
+      vi.mocked(quickSummary).mockResolvedValueOnce({ success: false, rowCount: 0, columnCount: 0, columns: [] });
+      const result = await enrichSheetAnalysis(7102);
+      expect(quickSummary).toHaveBeenCalledWith([], undefined, 7102);
+      const cards = getSmartKPIs(result.kpiSummary!);
+      expect(cards.find(c => c.title === '计划品项达成率')).toMatchObject({ value: '73.33', unit: '%', precision: 2 });
+    } finally {
+      locale.value = previous;
+    }
+  });
+
   it('reweights a legacy cached sum from the upload without rerunning insights', async () => {
     const column = { name: '计划品项达成率', type: 'float64' };
     vi.mocked(getCachedAnalysis).mockResolvedValueOnce({ success: true, cached: true,
