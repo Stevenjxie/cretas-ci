@@ -641,7 +641,10 @@ function updateCharts() {
     productionChartData.value = series.hasProduction ? {
       chartType: 'line',
       title: '生产趋势',
-      meta: { xDim: 'time', yMetric: 'quantity', aggregation: 'sum', domain: 'factory', unit: 'kg', seriesMetric: '日产量' },
+      meta: {
+        xDim: 'time', yMetric: 'quantity', aggregation: 'sum', domain: 'factory', unit: 'kg',
+        get seriesMetric() { return i18n.global.t('common.bizHub.trend.dailyOutput'); },
+      },
       config: {
         xAxis: { data: xData },
         series: [{ type: 'line', data: yData }],
@@ -671,7 +674,10 @@ function updateCharts() {
     qualityChartData.value = series.hasQuality ? {
       chartType: 'line',
       title: '质量趋势',
-      meta: { xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory', unit: '%', seriesMetric: '合格率' },
+      meta: {
+        xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory', unit: '%',
+        get seriesMetric() { return i18n.global.t('common.analyticsHome.passRate'); },
+      },
       config: {
         xAxis: { data: xData },
         series: [{ type: 'line', data: yData }],
@@ -698,7 +704,10 @@ function updateCharts() {
     costChartData.value = series.hasCost ? {
       chartType: 'bar',
       title: '成本趋势',
-      meta: { xDim: 'category', yMetric: 'cost', aggregation: 'sum', domain: 'factory', unit: '元', seriesMetric: '日成本' },
+      meta: {
+        xDim: 'category', yMetric: 'cost', aggregation: 'sum', domain: 'factory', unit: '元',
+        get seriesMetric() { return i18n.global.t('common.bizHub.trend.dailyCost'); },
+      },
       config: {
         xAxis: { data: xData },
         series: [{ type: 'bar', data: yData }],
