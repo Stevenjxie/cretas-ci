@@ -413,7 +413,7 @@
               opacity: 1;
             }
 
-            .chart-container {
+            :deep(.chart-container) {
               width: 100%;
               height: 400px;
             }
@@ -422,7 +422,7 @@
             &:first-child {
               grid-column: 1 / -1;
 
-              .chart-container {
+              :deep(.chart-container) {
                 height: 480px;
               }
             }
@@ -431,14 +431,14 @@
             &.chart-size-wide {
               grid-column: 1 / -1;
 
-              .chart-container {
+              :deep(.chart-container) {
                 height: 420px;
               }
             }
 
             // Smart sizing: square charts (pie/radar) — constrain to square aspect ratio
             &.chart-size-square {
-              .chart-container {
+              :deep(.chart-container) {
                 width: 100%;
                 max-width: 560px;
                 max-height: 560px;
@@ -452,7 +452,7 @@
           &:has(.chart-grid-item:only-child) {
             grid-template-columns: 1fr;
 
-            .chart-container {
+            :deep(.chart-container) {
               height: 500px;
             }
           }
@@ -517,12 +517,12 @@
               border-radius: 8px;
 
               .chart-title { font-size: 12px; margin-bottom: 8px; }
-              .chart-container { height: 260px; }
+              :deep(.chart-container) { height: 260px; }
 
-              &:first-of-type .chart-container,
-              &.chart-size-wide .chart-container { height: 280px; }
+              &:first-of-type :deep(.chart-container),
+              &.chart-size-wide :deep(.chart-container) { height: 280px; }
 
-              &.chart-size-square .chart-container {
+              &.chart-size-square :deep(.chart-container) {
                 max-width: 320px;
                 max-height: 320px;
               }
@@ -537,13 +537,13 @@
               padding: 28px;
 
               .chart-title { font-size: 18px; }
-              .chart-container { height: 520px; }
+              :deep(.chart-container) { height: 520px; }
 
-              &:first-of-type .chart-container { height: 560px; }
+              &:first-of-type :deep(.chart-container) { height: 560px; }
 
-              &.chart-size-wide .chart-container { height: 520px; }
+              &.chart-size-wide :deep(.chart-container) { height: 520px; }
 
-              &.chart-size-square .chart-container {
+              &.chart-size-square :deep(.chart-container) {
                 max-width: 640px;
                 max-height: 640px;
               }
@@ -552,7 +552,7 @@
             @media (max-width: 900px) {
               .chart-grid-item {
                 padding: 16px;
-                .chart-container { height: 400px; }
+                :deep(.chart-container) { height: 400px; }
               }
             }
           }
@@ -588,7 +588,7 @@
           }
         }
 
-        .chart-container {
+        :deep(.chart-container) {
           width: 100%;
           height: 500px;
           border-radius: 8px;

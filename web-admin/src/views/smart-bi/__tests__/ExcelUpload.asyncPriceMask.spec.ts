@@ -11,9 +11,13 @@ import type { VueWrapper } from '@vue/test-utils';
 const HEADERS = ['产品名称', '数量', '销售额'];
 const status = vi.fn();
 const confirmSave = vi.fn();
+const analyze = vi.fn();
+const upload = vi.fn();
+const setOption = vi.fn();
 
 vi.mock('@/api/smartbi', () => ({
-  uploadAndAnalyze: vi.fn(),
+  uploadAndAnalyze: (...args: unknown[]) => upload(...args),
+  enrichSheetAnalysis: (...args: unknown[]) => analyze(...args),
   uploadFileAsync: vi.fn(async () => ({ success: true, uploadId: 91 })),
   pollUploadStatus: (...a: unknown[]) => status(...a),
   confirmUploadAndPersist: (...args: unknown[]) => confirmSave(...args),
@@ -28,7 +32,7 @@ vi.mock('@/store/modules/auth', () => ({
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/utils/echarts', () => ({
   default: {
-    init: () => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn(), on: vi.fn() }),
+    init: () => ({ setOption, resize: vi.fn(), dispose: vi.fn(), on: vi.fn() }),
     graphic: { LinearGradient: class {} },
   },
 }));
@@ -125,6 +129,66 @@ function cells(wrapper: VueWrapper, header: string): string[] {
 beforeEach(() => {
   status.mockReset();
   confirmSave.mockReset();
+  analyze.mockReset().mockResolvedValue({ success: true, aiAnalysis: '已完成' });
+  setOption.mockClear();
+});
+
+async function confirmPreview() {
+  upload.mockResolvedValue({
+    success: true, requiresConfirmation: true, uploadId: 73,
+    parseResult: { headers: ['数量'], row_count: 300, preview_data: [{ 数量: 3 }] },
+  });
+  const wrapper = mount(ExcelUpload, { global: { stubs, directives: { loading: () => undefined } } });
+  const raw = new File(['数量\n3'], 'units.csv', { type: 'text/csv' });
+  await wrapper.findComponent(UploadStub).props('onChange')({ name: raw.name, raw });
+  await flushPromises();
+  const click = (text: string) => wrapper.findAll('button').find(b => b.text() === text)!.trigger('click');
+  await click('全部确认');
+  expect(analyze).not.toHaveBeenCalled();
+  await click('查看分析结果');
+  await flushPromises();
+  expect(analyze.mock.calls[0]?.[0]).toBe(73);
+  expect(confirmSave).not.toHaveBeenCalled();
+  return { wrapper, click };
+}
+
+it('renders the persisted sheet chart and AI answer after confirmation', async () => {
+  const config = { series: [{ type: 'bar', data: [3, 6] }] };
+  analyze.mockResolvedValue({ success: true, aiAnalysis: '数量翻倍', charts: [{ title: '数量变化', chartType: 'bar', config }] });
+  const { wrapper } = await confirmPreview();
+  expect(wrapper.get('.analysis-result').isVisible()).toBe(true);
+  expect(wrapper.get('.answer-content').text()).toBe('数量翻倍');
+  expect(wrapper.get('.chart-title').text()).toBe('数量变化');
+  expect(setOption).toHaveBeenCalledWith(config);
+  expect(wrapper.get('.sheet-info').text()).toContain('300');
+  wrapper.unmount();
+});
+
+it('ignores repeated clicks and a late result after resetting the upload', async () => {
+  let finish!: (result: unknown) => void;
+  analyze.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const { wrapper, click } = await confirmPreview();
+  await click('查看分析结果');
+  expect(analyze).toHaveBeenCalledTimes(1);
+  await click('重新上传');
+  finish({ success: true, aiAnalysis: '旧文件' });
+  await flushPromises();
+  expect(wrapper.get('.analysis-result').isVisible()).toBe(false);
+  expect(wrapper.text()).not.toContain('旧文件');
+  wrapper.unmount();
+});
+
+it('allows a failed analysis to retry and displays no_chart without an empty AI prompt', async () => {
+  analyze.mockResolvedValueOnce({ success: false, error: '读取失败' })
+    .mockResolvedValueOnce({ success: true, chartNotice: '这组数据不适合画图' });
+  const { wrapper, click } = await confirmPreview();
+  expect(wrapper.get('.analysis-result').isVisible()).toBe(false);
+  await click('查看分析结果');
+  await flushPromises();
+  expect(wrapper.get('.sheet-info').text()).toContain('这组数据不适合画图');
+  expect(wrapper.find('.no-analysis').exists()).toBe(false);
+  expect(setOption).not.toHaveBeenCalled();
+  wrapper.unmount();
 });
 
 describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
@@ -157,6 +221,8 @@ describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
     const button = (name: string) => wrapper.findAll('button').find(item => item.text() === name)!;
     await button('全部确认').trigger('click');
     await button('查看分析结果').trigger('click');
+    await flushPromises();
+    expect(analyze.mock.calls[0]?.[0]).toBe(91);
     const save = button('保存分析结果');
     const complete = wrapper.get('.save-result');
 
