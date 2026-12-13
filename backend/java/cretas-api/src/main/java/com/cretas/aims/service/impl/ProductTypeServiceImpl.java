@@ -823,7 +823,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
     }
 
     @Override
-    @Cacheable(value = "productTypes", key = "#factoryId")
+    // Notes depend on the current actor and revocable process grants. Never share this DTO by factory.
     public List<ProductTypeDTO> getActiveProductTypes(String factoryId) {
         log.info("获取激活的产品类型: factoryId={}", factoryId);
 
@@ -1350,6 +1350,22 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         return productType;
     }
 
+    private String visibleNotes(ProductType product) {
+        if (product.getNotes() == null || processSecretGuard == null
+                || !org.springframework.util.StringUtils.hasText(product.getFactoryId())
+                || !org.springframework.util.StringUtils.hasText(product.getId())) return null;
+        try {
+            if (com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().isEmpty()) return null;
+            return processSecretGuard.permitsProduct(product.getFactoryId(), product.getId(),
+                    com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL, "product-type:notes")
+                    ? product.getNotes() : null;
+        } catch (RuntimeException unavailable) {
+            log.warn("Product notes hidden: policy unavailable for factory={}, product={}",
+                    product.getFactoryId(), product.getId());
+            return null;
+        }
+    }
+
     private ProductTypeDTO convertToDTO(ProductType productType) {
         return ProductTypeDTO.builder()
                 .id(productType.getId())
@@ -1385,7 +1401,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
                 .level1Unit(productType.getLevel1Unit())
                 .boxConversionCoefficient(productType.getBoxConversionCoefficient())
                 .isActive(productType.getIsActive())
-                .notes(productType.getNotes())
+                .notes(visibleNotes(productType))
                 .createdBy(productType.getCreatedBy())
                 .createdAt(productType.getCreatedAt())
                 .updatedAt(productType.getUpdatedAt())

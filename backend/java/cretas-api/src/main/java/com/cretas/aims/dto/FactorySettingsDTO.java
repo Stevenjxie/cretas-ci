@@ -294,7 +294,7 @@ public class FactorySettingsDTO {
     @NoArgsConstructor
     @AllArgsConstructor
     @Builder
-    @com.fasterxml.jackson.annotation.JsonIgnoreProperties({"shippedRevenueBasis",
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true, value = {"shippedRevenueBasis",
             com.cretas.aims.service.inventory.TradeCaliberSettings.LEDGER_KEY,
             com.cretas.aims.service.inventory.TradeCaliberSettings.PURCHASE_PRICE_KEY,
             com.cretas.aims.service.inventory.TradeCaliberSettings.CUSTOMER_AVERAGE_KEY})
@@ -327,6 +327,51 @@ public class FactorySettingsDTO {
                 + "QUALITY_INSPECTION / FIRST_ARTICLE / FOOD_SAMPLE), 缺省不消耗")
         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
         private java.util.Map<String, Boolean> qcSampleConsumptionByType;
+
+        // Jackson calls a setter for an explicit null, never for an omitted field.
+        // Sampling has its own null = preserve contract and needs no presence bit.
+        @JsonIgnore
+        @Getter(AccessLevel.NONE)
+        private final java.util.Set<String> explicitNulls = new java.util.HashSet<>();
+
+        public void setDefaultBatchSize(Integer value) {
+            defaultBatchSize = value;
+            trackNull("defaultBatchSize", value);
+        }
+
+        public void setQualityCheckFrequency(String value) {
+            qualityCheckFrequency = value;
+            trackNull("qualityCheckFrequency", value);
+        }
+
+        public void setAutoApprovalThreshold(Integer value) {
+            autoApprovalThreshold = value;
+            trackNull("autoApprovalThreshold", value);
+        }
+
+        public void setYieldOverReceiptTolerance(java.math.BigDecimal value) {
+            yieldOverReceiptTolerance = value;
+            trackNull("yieldOverReceiptTolerance", value);
+        }
+
+        public void setAuxVarianceThreshold(java.math.BigDecimal value) {
+            auxVarianceThreshold = value;
+            trackNull("auxVarianceThreshold", value);
+        }
+
+        private void trackNull(String key, Object value) {
+            if (value == null) explicitNulls.add(key);
+            else explicitNulls.remove(key);
+        }
+
+        public void applyTo(com.fasterxml.jackson.databind.node.ObjectNode stored,
+                            com.fasterxml.jackson.databind.ObjectMapper mapper) {
+            com.fasterxml.jackson.databind.node.ObjectNode patch = mapper.valueToTree(this);
+            patch.fields().forEachRemaining(entry -> {
+                if (!entry.getValue().isNull()) stored.set(entry.getKey(), entry.getValue());
+            });
+            explicitNulls.forEach(stored::putNull);
+        }
     }
 
     /**

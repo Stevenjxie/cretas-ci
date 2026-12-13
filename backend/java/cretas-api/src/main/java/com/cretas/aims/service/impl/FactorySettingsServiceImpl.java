@@ -187,7 +187,7 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
         settingsRepository.save(settings);
 
         log.info("更新生产设置成功: factoryId={}", factoryId);
-        return prodSettings;
+        return parseJsonField(settings.getProductionSettings(), FactorySettingsDTO.ProductionSettings.class);
     }
 
     @Override
@@ -199,7 +199,20 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
     private void mergeProductionSettings(FactorySettings settings, FactorySettingsDTO.ProductionSettings incoming) {
         QcSampleConsumptionPolicy.validate(incoming == null ? null : incoming.getQcSampleConsumptionByType());
         String previous = settings.getProductionSettings();
-        String updated = ShippedRevenueBasisSettings.preserveOnUpdate(settings.getFactoryId(), previous, toJsonString(incoming));
+        // Merge into the stored document so extension keys survive a typed settings PUT.
+        com.fasterxml.jackson.databind.node.ObjectNode merged;
+        try {
+            var document = StringUtils.hasText(previous) ? objectMapper.readTree(previous)
+                    : objectMapper.valueToTree(createDefaultObject(FactorySettingsDTO.ProductionSettings.class));
+            if (!(document instanceof com.fasterxml.jackson.databind.node.ObjectNode object)) {
+                throw new BusinessException(409, "生产设置格式异常，无法局部更新");
+            }
+            merged = object;
+        } catch (JsonProcessingException ex) {
+            throw new BusinessException(409, "生产设置格式异常，无法局部更新");
+        }
+        incoming.applyTo(merged, objectMapper);
+        String updated = ShippedRevenueBasisSettings.preserveOnUpdate(settings.getFactoryId(), previous, merged.toString());
         updated = QcSampleConsumptionPolicy.preserveOnUpdate(previous, updated);
         updated = TradeCaliberSettings.preserveOnUpdate(previous, updated);
         settings.setProductionSettings(ImportReconTolerance.preserveOnUpdate(previous, updated));
