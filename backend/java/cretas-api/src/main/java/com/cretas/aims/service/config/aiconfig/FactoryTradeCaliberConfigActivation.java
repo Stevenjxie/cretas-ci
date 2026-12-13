@@ -5,21 +5,17 @@ import org.springframework.context.annotation.ConditionContext;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 
-/** Initial HTTP contract is opt-in on the isolated test profile. */
 public final class FactoryTradeCaliberConfigActivation implements Condition {
     public static final String PROPERTY = "cretas.ai.config.trade-contract-enabled";
 
     @Override
     public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-        return isEnabled(context.getEnvironment());
+        // Wire services before the database switch is available. Access is checked on each request.
+        return FactoryConfigAssistantPilot.isDeployed(context.getEnvironment())
+                || isEnabled(context.getEnvironment(), null);
     }
 
-    public static boolean isEnabled(Environment environment) {
-        if (environment == null) {
-            return false;
-        }
-        String[] profiles = environment.getActiveProfiles();
-        return profiles.length == 1 && "test".equals(profiles[0])
-                && "true".equalsIgnoreCase(environment.getProperty(PROPERTY));
+    public static boolean isEnabled(Environment environment, FactoryConfigAssistantPilot pilot) {
+        return FactoryConfigAssistantPilot.toolEnabled(environment, PROPERTY, pilot);
     }
 }

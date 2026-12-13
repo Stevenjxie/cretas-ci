@@ -14,6 +14,7 @@ import com.cretas.aims.ai.tool.gateway.ToolExecutionGateway;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionMode;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionSource;
 import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.datacenter.OperationLogRepository;
 import com.cretas.aims.service.PreviewTokenService;
@@ -21,6 +22,7 @@ import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigStore;
 import com.cretas.aims.service.governance.ToolSimilarityService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -36,7 +38,7 @@ import static com.cretas.aims.service.config.aiconfig.FactoryShortageConfigServi
 import static com.cretas.aims.service.config.aiconfig.FactoryShortageConfigService.NAME;
 import static com.cretas.aims.service.config.aiconfig.FactoryShortageConfigService.VERSION;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -45,7 +47,7 @@ class FactoryShortageConfigToolContractTest {
 
     @ParameterizedTest(name = "active profiles [{0}], opt-in [{1}]")
     @CsvSource(delimiter = '|', value = {
-            "test|false", "test|", "test|on",
+            "test|false", "test|", "test|on", "test|yes", "test|1", "test|TRUE",
             "prod|true", "pg-prod|true", "prod,test|true", "pg-prod,test|true",
             "test,pg-prod|true", "test,dev|true", "''|true"
     })
@@ -53,11 +55,18 @@ class FactoryShortageConfigToolContractTest {
         String[] activeProfiles = profiles.isEmpty() ? new String[0] : profiles.split(",");
         try (var context = context(optIn, activeProfiles)) {
             var registry = context.getBean(ToolRegistry.class);
-            assertAll(
-                    () -> assertThat(registry.getAllToolNames()).doesNotContain(NAME),
-                    () -> assertThat(registry.getAllToolDefinitions()).isEmpty(),
-                    () -> assertThat(registry.getToolDefinitionsForRole("factory_super_admin")).isEmpty(),
-                    () -> assertThat(context.getBeansOfType(FactoryShortageConfigService.class)).isEmpty());
+            assertThat(registry.getGatewayOnlyExecutor(NAME)).isEmpty();
+            assertThat(registry.getExecutorsForGovernance()).isEmpty();
+            assertThat(registry.getAllToolNames()).doesNotContain(NAME);
+            assertThat(registry.getAllToolDefinitions()).isEmpty();
+            assertThat(registry.getToolDefinitionsForRole("factory_super_admin")).isEmpty();
+            if ("prod".equals(profiles) || "pg-prod".equals(profiles)) {
+                var service = context.getBean(FactoryShortageConfigService.class);
+                assertThatThrownBy(() -> service.confirm("factory", "token"))
+                        .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+                return;
+            }
+            assertThat(context.getBeansOfType(FactoryShortageConfigService.class)).isEmpty();
         }
     }
 
