@@ -349,6 +349,67 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
         assertFeedCosts(costs, "30", "120");
     }
 
+    @Test
+    void settlementRejectsManualReplacementWithoutACostBatch() throws Exception {
+        ProcessSheetRow row = rowFeed("30", false);
+        row.setRowStatus(ProcessSheetRow.STATUS_SAVED_SFI);
+        row.setBatchId(null);
+        assertMissingCostBatch(() -> service.settleProduction(F, PLAN, manual("30", true), 10L));
+        verify(rows, never()).save(row);
+    }
+
+    @Test
+    void historicalManualOutOutsideFormalBatchesBlocksPlanAndOrderCost() throws Exception {
+        ProcessSheetRow row = rowFeed("30", false);
+        Costs costs = wireCosts(List.of(row));
+        service.settleProduction(F, PLAN, manual("30", true), 10L);
+        assertThat(JSON.readTree(row.getRowPayload()).path("upstreamSources").get(0)
+                .path("manualSemiFeedLedgerRefs").size()).isEqualTo(1);
+        row.setBatchId(null);
+        when(rows.findByFactoryIdAndBatchId(F, 31L)).thenReturn(List.of());
+        assertMissingCostBatch(() -> costs.order().computeByPlan(F, PLAN, false));
+
+        row.setBatchId(99L); // e.g. CLERK_WIP, excluded even though the ID is present
+        var plan = plans.findByIdAndFactoryId(PLAN, F).orElseThrow();
+        when(plans.findByFactoryIdAndSourceOrderId(F, "ORDER")).thenReturn(List.of(plan));
+        var formal = batches.findByFactoryIdAndProductionPlanId(F, PLAN);
+        when(batches.findByFactoryIdAndProductionPlanIdIn(F, List.of(PLAN))).thenReturn(formal);
+        assertMissingCostBatch(() -> costs.order().compute(F, "ORDER", false));
+    }
+
+    private static void assertMissingCostBatch(org.assertj.core.api.ThrowableAssert.ThrowingCallable action) {
+        assertThatThrownBy(action).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(409);
+            assertThat(e.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_SEMI_COST_BATCH_MISSING");
+            assertThat(e.getMessage()).contains(SEMI_NO, "订单成本");
+            assertThat(e.getActionHint()).contains("正式生产批次", "重新结单");
+        });
+    }
+
+    @Test
+    void historicalZeroManualOutGivesActionable409InBothCosts() throws Exception {
+        ProcessSheetRow row = rowFeed("30", false);
+        Costs costs = wireCosts(List.of(row));
+        service.settleProduction(F, PLAN, manual("30", true), 10L);
+        var posted = ArgumentCaptor.forClass(SemiFinishedInventoryTransaction.class);
+        verify(ledger).save(posted.capture());
+        var out = posted.getValue();
+        assertThat(out.getQuantity()).isEqualByComparingTo("-30");
+        out.setQuantity(BigDecimal.ZERO);
+        when(ledger.findByFactoryIdAndSourceRefAndTxnType(F, out.getSourceRef(), "OUT"))
+                .thenReturn(Optional.of(out));
+        assertInvalidManualOut(() -> costs.order().computeByPlan(F, PLAN, false));
+        assertInvalidManualOut(() -> costs.variance().computeForPlan(F, PLAN, false));
+    }
+
+    private static void assertInvalidManualOut(org.assertj.core.api.ThrowableAssert.ThrowingCallable read) {
+        assertThatThrownBy(read).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(409);
+            assertThat(e.getMessage()).contains("手工领用", "出库流水");
+            assertThat(e.getActionHint()).contains("核对", "出库数量大于 0");
+        });
+    }
+
     /** B662 L11: 结单入口本就拒收数量 0 的手工半成品领用, 所以不会留下没有负数 OUT 的手工引用。 */
     @Test
     void zeroQuantityManualSemiDrawIsRefusedAtSettlementBeforeAnythingIsPosted() throws Exception {
@@ -363,7 +424,12 @@ class ManualSemiAgainstAllReportedFeedsContractTest {
         // 替换逐道投料的情形同样被拒 (先撞上手工与已报投料不一致), 行上不会留下手工引用
         ProcessSheetRow row = rowFeed("30", false);
         assertThatThrownBy(() -> service.settleProduction(F, PLAN, manual("0", true), 10L))
-                .isInstanceOf(BusinessException.class);
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(409);
+                    assertThat(e.getErrorCode()).isEqualTo("SETTLEMENT_MANUAL_SEMI_MISMATCH");
+                    assertThat(e.getMessage()).contains(SEMI_NO, "手工领用 0", "已报投料 30");
+                    assertThat(e.getActionHint()).contains("删掉这行手工领用");
+                });
         assertNothingDeducted();
         verify(ledger, never()).save(any(SemiFinishedInventoryTransaction.class));
         assertThat(JSON.readTree(row.getRowPayload()).path("upstreamSources").get(0)
