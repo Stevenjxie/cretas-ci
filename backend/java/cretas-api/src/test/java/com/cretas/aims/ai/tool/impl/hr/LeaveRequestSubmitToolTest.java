@@ -62,12 +62,6 @@ class LeaveRequestSubmitToolTest {
     @Mock
     private LeaveBalanceService leaveBalanceService;
 
-    @Mock
-    private com.cretas.aims.ai.tool.ToolRbacGuard rbacGuard;
-
-    @Mock
-    private com.cretas.aims.repository.UserRepository userRepository;
-
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
@@ -134,7 +128,7 @@ class LeaveRequestSubmitToolTest {
         assertEquals("年假", result.get("leaveTypeName"));
 
         // R1: preview does NOT call create/submit
-        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -226,7 +220,7 @@ class LeaveRequestSubmitToolTest {
                 .submittedAt(LocalDateTime.now())
                 .build();
 
-        when(leaveRequestService.createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
+        when(leaveRequestService.createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
                 eq(start), eq(end), any(BigDecimal.class), any()))
                 .thenReturn(submitted);
 
@@ -238,7 +232,7 @@ class LeaveRequestSubmitToolTest {
 
         Map<String, Object> result = invokeDoExecute(submitTool, FACTORY_ID, params, ctx());
 
-        verify(leaveRequestService).createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
+        verify(leaveRequestService).createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(LeaveType.ANNUAL),
                 eq(start), eq(end), any(BigDecimal.class), eq("私事"));
 
         String msg = result.get("message").toString();
@@ -271,7 +265,7 @@ class LeaveRequestSubmitToolTest {
                 .status(HrRequestStatus.APPROVED)
                 .submittedAt(LocalDateTime.now()).build();
 
-        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(approved);
 
         Map<String, Object> params = new HashMap<>();
@@ -292,7 +286,7 @@ class LeaveRequestSubmitToolTest {
         LocalDate start = LocalDate.of(2026, 6, 1);
         LocalDate end = LocalDate.of(2026, 6, 3);
 
-        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any()))
+        when(leaveRequestService.createAndSubmit(any(), any(), any(), any(), any(), any(), any()))
                 .thenThrow(new BusinessException(409,
                         "您在 2026-06-01 ~ 2026-06-05 期间已有请假申请 (LR-EXIST, 状态=SUBMITTED), 请先撤回或修改原申请"));
 
@@ -312,7 +306,7 @@ class LeaveRequestSubmitToolTest {
         assertNotNull(result.get("actionHint"));
         assertTrue(result.get("actionHint").toString().contains("查看现有申请"));
 
-        verify(leaveRequestService).createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(leaveRequestService).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -388,11 +382,6 @@ class LeaveRequestSubmitToolTest {
         return params;
     }
 
-    private void actor(String role, boolean hrReadWrite) {
-        when(rbacGuard.roleOf(any())).thenReturn(role);
-        lenient().when(rbacGuard.hasFreshPermission(any(), eq("hr:read_write"))).thenReturn(hrReadWrite);
-    }
-
     @Test
     @DisplayName("UT-LV-12: any-of gate keeps hr:read next to the frontline self code and hr:read_write")
     void requiredPermissionsKeepHrReadForExistingSelfSubmitters() {
@@ -405,33 +394,32 @@ class LeaveRequestSubmitToolTest {
     void frontlineCannotFileForOthers() {
         for (String role : com.cretas.aims.service.intent.FrontlineAiWriteGrantService.FRONTLINE_ROLES.keySet()) {
             for (boolean hrReadWrite : new boolean[] {false, true}) {
-                actor(role, hrReadWrite);
+                var actor = Map.<String, Object>of("factoryId", FACTORY_ID, "userId", USER_ID,
+                        "userRole", role, "permissions", hrReadWrite ? java.util.Set.of("hr:read_write") : java.util.Set.of());
                 BusinessException preview = assertThrows(BusinessException.class,
-                        () -> invokeDoPreview(submitTool, FACTORY_ID, behalfParams(), ctx()), role);
+                        () -> invokeDoPreview(submitTool, FACTORY_ID, behalfParams(), actor), role);
                 assertEquals(403, preview.getCode().intValue(), role);
                 assertTrue(preview.getMessage().contains("只能为本人"), preview.getMessage());
                 BusinessException execute = assertThrows(BusinessException.class,
-                        () -> invokeDoExecute(submitTool, FACTORY_ID, behalfParams(), ctx()), role);
+                        () -> invokeDoExecute(submitTool, FACTORY_ID, behalfParams(), actor), role);
                 assertEquals(403, execute.getCode().intValue(), role);
             }
         }
-        verifyNoInteractions(userRepository);
-        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
     @DisplayName("UT-LV-14: HR read-only non-frontline (dispatcher / workshop supervisor) files own leave, not others'")
     void hrReadOnlyNonFrontlineFilesOwnLeaveButNotForOthers() throws Exception {
         for (String role : new String[] {"dispatcher", "workshop_supervisor"}) {
-            actor(role, false);
+            var actor = Map.<String, Object>of("factoryId", FACTORY_ID, "userId", USER_ID, "userRole", role);
             BusinessException denied = assertThrows(BusinessException.class,
-                    () -> invokeDoPreview(submitTool, FACTORY_ID, behalfParams(), ctx()), role);
+                    () -> invokeDoPreview(submitTool, FACTORY_ID, behalfParams(), actor), role);
             assertEquals(403, denied.getCode().intValue(), role);
             assertThrows(BusinessException.class,
-                    () -> invokeDoExecute(submitTool, FACTORY_ID, behalfParams(), ctx()), role);
+                    () -> invokeDoExecute(submitTool, FACTORY_ID, behalfParams(), actor), role);
         }
-        verifyNoInteractions(userRepository);
-        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any(), any());
+        verify(leaveRequestService, never()).createAndSubmit(any(), any(), any(), any(), any(), any(), any());
 
         // own leave: no delegation check at all, the record is written for the logged-in person
         Map<String, Object> own = behalfParams();
@@ -440,30 +428,34 @@ class LeaveRequestSubmitToolTest {
         Map<String, Object> preview = invokeDoPreview(submitTool, FACTORY_ID, own, ctx());
         assertEquals("PREVIEW", preview.get("status"));
         assertEquals(USER_ID, preview.get("userId"));
-        when(leaveRequestService.createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(USER_ID), any(), any(), any(), any(), any()))
+        when(leaveRequestService.createAndSubmit(eq(FACTORY_ID), eq(USER_ID), any(), any(), any(), any(), any()))
                 .thenReturn(LeaveRequest.builder().id("LR-OWN").factoryId(FACTORY_ID).userId(USER_ID)
                         .leaveType(LeaveType.PERSONAL).startDate(LocalDate.of(2026, 6, 10)).endDate(LocalDate.of(2026, 6, 10))
                         .durationHours(new BigDecimal("8")).status(HrRequestStatus.SUBMITTED).build());
         invokeDoExecute(submitTool, FACTORY_ID, own, ctx());
-        verify(leaveRequestService).createAndSubmit(eq(FACTORY_ID), eq(USER_ID), eq(USER_ID), any(), any(), any(), any(), any());
+        verify(leaveRequestService).createAndSubmit(eq(FACTORY_ID), eq(USER_ID), any(), any(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("UT-LV-15: positive control — non-frontline with hr:read_write files for an active employee of the factory")
-    void hrWriterFilesForAnotherEmployee() throws Exception {
-        actor("hr_admin", true);
-        com.cretas.aims.entity.User employee = new com.cretas.aims.entity.User();
-        employee.setId(OTHER_ID);
-        employee.setFactoryId(FACTORY_ID);
-        employee.setUsername("zhangsan");
-        employee.setFullName("张三");
-        employee.setIsActive(true);
-        when(userRepository.findByIdAndFactoryId(OTHER_ID, FACTORY_ID)).thenReturn(Optional.of(employee));
-
-        Map<String, Object> preview = invokeDoPreview(submitTool, FACTORY_ID, behalfParams(), ctx());
-
-        assertEquals("PREVIEW", preview.get("status"));
-        assertEquals(OTHER_ID, preview.get("userId"));
+    @DisplayName("UT-LV-15: HR writers cannot delegate in preview or execution")
+    void hrWriterCannotFileForAnotherEmployee() {
+        var actor = Map.<String, Object>of("factoryId", FACTORY_ID, "userId", USER_ID, "userRole", "hr_admin",
+                "permissions", java.util.Set.of("hr:read_write"));
+        for (String field : java.util.List.of("applicantUserId", "applicantName", "applicantScope")) {
+            var params = behalfParams();
+            params.remove("applicantUserId");
+            params.put("applicantScope", "SELF");
+            params.put(field, switch (field) {
+                case "applicantName" -> "张三";
+                case "applicantUserId" -> OTHER_ID;
+                default -> "OTHER";
+            });
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> invokeDoPreview(submitTool, FACTORY_ID, params, actor)).getCode().intValue(), field);
+            assertEquals(403, assertThrows(BusinessException.class,
+                    () -> invokeDoExecute(submitTool, FACTORY_ID, params, actor)).getCode().intValue(), field);
+        }
+        verifyNoInteractions(leaveRequestService, leaveBalanceService);
     }
 
     // ─────────── Helpers ───────────

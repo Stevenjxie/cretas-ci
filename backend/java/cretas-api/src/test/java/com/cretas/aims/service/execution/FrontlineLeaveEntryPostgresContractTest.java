@@ -15,14 +15,16 @@ import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.entity.hr.LeaveBalance;
 import com.cretas.aims.entity.hr.LeaveRequest;
 import com.cretas.aims.entity.hr.enums.HrRequestStatus;
 import com.cretas.aims.entity.hr.enums.LeaveType;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
-import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.FactoryRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.config.AiFrontlineIntentGrantRepository;
+import com.cretas.aims.repository.hr.LeaveBalanceRepository;
 import com.cretas.aims.repository.hr.LeaveRequestRepository;
 import com.cretas.aims.repository.intent.IntentPreviewTokenRepository;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -37,12 +39,16 @@ import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.junit.jupiter.api.BeforeEach;
+
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,11 +56,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
-import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.json.AutoConfigureJson;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -104,6 +111,9 @@ class FrontlineLeaveEntryPostgresContractTest {
 
     @Autowired private UserRepository users;
     @Autowired private FactoryRepository factories;
+    @Autowired private LeaveBalanceRepository balances;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private PermissionServiceImpl permissions;
     @Autowired private LeaveRequestRepository leaves;
     @Autowired private AiFrontlineIntentGrantRepository overrides;
     @Autowired private IntentPreviewTokenRepository tokens;
@@ -143,6 +153,7 @@ class FrontlineLeaveEntryPostgresContractTest {
         tokens.deleteAllInBatch();
         overrides.deleteAllInBatch();
         leaves.deleteAllInBatch();
+        balances.deleteAllInBatch();
         users.deleteAllInBatch();
         for (String id : List.of(FACTORY, OTHER_FACTORY)) {
             if (!factories.existsById(id)) {
@@ -231,7 +242,7 @@ class FrontlineLeaveEntryPostgresContractTest {
     void operatorCannotSubmitForSomeoneElseQueryOrApprove(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
         LeaveRequest existing = leaves.save(LeaveRequest.builder().factoryId(FACTORY).userId(teammate.getId())
                 .leaveType(LeaveType.PERSONAL).startDate(tomorrow.plusDays(2)).endDate(tomorrow.plusDays(2))
-                .durationHours(java.math.BigDecimal.valueOf(8)).status(HrRequestStatus.SUBMITTED).build());
+                .durationHours(BigDecimal.valueOf(8)).status(HrRequestStatus.SUBMITTED).build());
         MockMvc behalf = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, BEHALF, Map.of("applicantName", "张三"));
         JsonNode byId = run(behalf, entry, operator, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
                 "context", Map.of("applicantUserId", teammate.getId())));
@@ -266,6 +277,7 @@ class FrontlineLeaveEntryPostgresContractTest {
         JsonNode closed = body(mvc, auth(delete(GRANTS, FACTORY, "operator", SUBMIT), manager)
                 .requestAttr("userId", manager.getId()));
         assertThat(closed.path("success").asBoolean()).isTrue();
+        assertThat(closed.at("/data/description").asText()).contains("仅限本人", "HR 模块", "在此关闭");
         assertThat(closed.at("/data/grantedRoles").toString()).doesNotContain("\"operator\"");
         assertThat(overrides.findAll()).singleElement().satisfies(row -> {
             assertThat(row.getFactoryId()).isEqualTo(FACTORY);
@@ -294,28 +306,57 @@ class FrontlineLeaveEntryPostgresContractTest {
         assertThat(leaves.count()).isZero();
     }
 
-    @Test
-    void managerCanDelegateInsideFactoryButNotAcrossFactories() throws Exception {
-        var entry = StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE;
-        MockMvc mvc = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, BEHALF, Map.of("applicantName", "张三"));
-        JsonNode denied = run(mvc, entry, manager, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
-                "context", Map.of("applicantUserId", otherFactoryUser.getId())));
-        assertThat(denied.path("message").asText()).contains("只能为本工厂");
-        assertThat(tokens.count()).isZero();
-        assertThat(leaves.count()).isZero();
-
-        JsonNode preview = run(mvc, entry, manager, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
-                "context", Map.of("applicantUserId", teammate.getId())));
-        assertThat(preview.at("/confirmableAction/newValues/申请人").asText()).contains("张三", teammate.getId().toString());
-        assertThat(confirm(mvc, manager, OTHER_FACTORY, preview).path("status").asText()).isNotEqualTo("SUCCESS");
-        assertThat(leaves.count()).isZero();
+    @ParameterizedTest
+    @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
+    void hrWriterCannotDelegateButCanConfirmOwnLeave(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
+        assertThat(permissions.hasFreshPermission(manager, "hr:read_write")).isTrue();
         when(approvalChain.requiresApproval(anyString(), any(), any())).thenReturn(false);
-        assertThat(confirm(mvc, manager, FACTORY, preview).path("status").asText()).isEqualTo("SUCCESS");
+        // Hibernate DDL omits the generated expression used by PostgreSQL in production.
+        jdbc.execute("ALTER TABLE leave_balances DROP COLUMN balance_hours, ADD COLUMN balance_hours "
+                + "numeric(8,2) GENERATED ALWAYS AS (earned_hours - used_hours) STORED");
+        for (User user : List.of(teammate, manager)) {
+            balances.saveAndFlush(LeaveBalance.builder().factoryId(FACTORY).userId(user.getId())
+                    .yearMonth(YearMonth.from(tomorrow).toString()).leaveType(LeaveType.ANNUAL)
+                    .earnedHours(BigDecimal.valueOf(40)).build());
+        }
+        MockMvc mvc = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, BEHALF, Map.of("applicantName", "张三"));
+        for (Map<String, Object> context : List.<Map<String, Object>>of(
+                Map.of("leaveType", "ANNUAL", "applicantUserId", teammate.getId()),
+                Map.of("leaveType", "ANNUAL"),
+                Map.of("leaveType", "ANNUAL", "applicantUserId", otherFactoryUser.getId()))) {
+            JsonNode denied = run(mvc, entry, manager, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
+                    "context", context));
+            assertThat(denied.path("status").asText()).isNotEqualTo("PREVIEW");
+            assertThat(denied.path("message").asText()).contains("只能为本人");
+            assertThat(denied.hasNonNull("confirmableAction")).isFalse();
+            assertThat(tokens.count()).isZero();
+            assertThat(leaves.count()).isZero();
+            assertBalance(teammate, 40);
+            assertBalance(manager, 40);
+        }
+
+        MockMvc own = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, REQUEST, Map.of());
+        JsonNode preview = run(own, entry, manager, FACTORY, Map.of("userInput", REQUEST, "mode", "WRITE",
+                "context", Map.of("leaveType", "ANNUAL")));
+        assertThat(preview.path("status").asText()).isEqualTo("PREVIEW");
+        assertThat(preview.at("/confirmableAction/newValues/申请人").asText()).isEqualTo("本人");
+        assertThat(confirm(own, manager, OTHER_FACTORY, preview).path("status").asText()).isNotEqualTo("SUCCESS");
+        assertThat(leaves.count()).isZero();
+        assertThat(confirm(own, manager, FACTORY, preview).path("status").asText()).isEqualTo("SUCCESS");
         assertThat(leaves.findAll()).singleElement().satisfies(leave -> {
-            assertThat(leave.getUserId()).isEqualTo(teammate.getId());
+            assertThat(leave.getUserId()).isEqualTo(manager.getId());
             assertThat(leave.getFactoryId()).isEqualTo(FACTORY);
             assertThat(leave.getApproverIds()).isEqualTo("[" + manager.getId() + "]");
         });
+        assertBalance(teammate, 40);
+        assertBalance(manager, 32);
+    }
+
+    private void assertBalance(User user, int hours) {
+        LeaveBalance balance = balances.findByFactoryIdAndUserIdAndLeaveTypeAndYearMonth(
+                FACTORY, user.getId(), LeaveType.ANNUAL, YearMonth.from(tomorrow).toString()).orElseThrow();
+        assertThat(balance.getBalanceHours()).isEqualByComparingTo(BigDecimal.valueOf(hours));
+        assertThat(balance.getUsedHours()).isEqualByComparingTo(BigDecimal.valueOf(40 - hours));
     }
 
     @Test
