@@ -29,6 +29,7 @@ const ROUTES = {
   '/sales/orders/SO-1': { module: 'sales' },
   '/warehouse/stocktakes': { module: 'warehouse' },
   '/warehouse/materials': { module: 'warehouse' },
+  '/warehouse/shipments': { module: 'warehouse' },
   '/finance/ar-ap': { module: 'finance' },
   '/both': { module: 'procurement', modulesAny: ['procurement', 'finance'] },
 };
@@ -43,7 +44,7 @@ const everything = () => true;
 describe('审批人能不能点开自己在审的那张单', () => {
   const router = fakeRouter(ROUTES);
 
-  it('🔴 缺陷 30 本身: 财务主管够不着采购订单详情 (路径闸挡的)', () => {
+  it('工厂关闭采购读后，只有财务权限仍不能进采购详情', () => {
     expect(isRouteReachable(router, 'finance_manager', '/procurement/orders/PO-1', financeOnly))
       .toBe(false);
   });
@@ -54,13 +55,13 @@ describe('审批人能不能点开自己在审的那张单', () => {
   });
 
   it('两道闸是串联的: 模块通、但路径不在白名单里 ⇒ 仍然够不着', () => {
-    // finance_manager 的白名单有 /warehouse/stocktakes, **没有** /warehouse/materials。
+    // finance_manager 的白名单有 /warehouse/stocktakes, **没有** /warehouse/shipments。
     // 这里刻意把 warehouse 模块给足, 让唯一的差别是路径闸。
     const warehouseToo = (m: string) => m === 'finance' || m === 'warehouse';
     expect(isRouteReachable(router, 'finance_manager', '/warehouse/stocktakes', warehouseToo))
       .toBe(true);
     expect(
-      isRouteReachable(router, 'finance_manager', '/warehouse/materials', warehouseToo),
+      isRouteReachable(router, 'finance_manager', '/warehouse/shipments', warehouseToo),
       '只查模块闸就会把这条判成可达 —— 而它在生产上是 403',
     ).toBe(false);
   });
@@ -74,6 +75,8 @@ describe('审批人能不能点开自己在审的那张单', () => {
   });
 
   it('深链的 query 要剥掉再过路径闸', () => {
+    expect(isRouteReachable(router, 'finance_manager', '/warehouse/materials?view=batches',
+      m => m === 'inventory')).toBe(true);
     const warehouseToo = (m: string) => m === 'finance' || m === 'warehouse';
     expect(
       isRouteReachable(router, 'finance_manager', '/warehouse/stocktakes?stocktakeId=abc', warehouseToo),

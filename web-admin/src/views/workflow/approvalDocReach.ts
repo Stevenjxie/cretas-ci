@@ -1,5 +1,5 @@
 import type { Router } from 'vue-router';
-import { isPathAllowedForRole } from '@/router/guards';
+import { isPathAllowedForRole, pageModule } from '@/router/guards';
 import type { ModuleName } from '@/store/modules/permission';
 
 /**
@@ -40,7 +40,7 @@ export const PEEKABLE_BY_MODULE: Record<string, 'sales' | 'purchase'> = {
  *
  * ⚠️ 两道闸是**串联**的, 缺一道就会给出偏乐观的答案:
  *   1. 角色路径白名单 {@link isPathAllowedForRole} —— ⛔ 只写 `canAccess()` 会漏掉这道。
- *      实例: `finance_manager` 白名单里有 `/warehouse/stocktakes` 但没有 `/warehouse/materials`,
+ *      实例: `finance_manager` 白名单里有 `/warehouse/stocktakes` 但没有 `/warehouse/shipments`,
  *      即使模块权限通, 路径闸照样 403。
  *   2. 模块闸 `meta.module` / `meta.modulesAny`。
  *
@@ -65,7 +65,7 @@ export function isRouteReachable(
   const modulesAny = resolved.meta?.modulesAny as ModuleName[] | undefined;
   if (modulesAny?.length) return modulesAny.some((m) => canAccess(m));
 
-  const module = resolved.meta?.module as ModuleName | undefined;
+  const module = pageModule(role, path, resolved.meta);
   if (module) return canAccess(module);
 
   return true;

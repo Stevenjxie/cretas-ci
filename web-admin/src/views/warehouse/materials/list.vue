@@ -44,6 +44,7 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('warehouse'));
+const batchesOnly = computed(() => authStore.currentRole === 'finance_manager');
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 const { goCreate } = useCreateAndReturn();
 
@@ -88,7 +89,7 @@ watch(
 );
 
 watch(
-  () => route.query.view,
+  () => batchesOnly.value ? 'BATCHES' : route.query.view,
   (view) => {
     const normalized = String(view || '').toUpperCase();
     if (normalized) inboundTabTouched.value = true;
@@ -897,7 +898,7 @@ async function handleGenerateLabel(row: TableRow) {
         </div>
       </template>
 
-      <CompatTabs v-model="activeInboundTab" class="inbound-status-tabs" @tab-change="handleInboundTabChange">
+      <CompatTabs v-if="!batchesOnly" v-model="activeInboundTab" class="inbound-status-tabs" @tab-change="handleInboundTabChange">
         <CompatTabPane :label="t('warehouse.materials_list.message_ef68949fe2fa', { value1: String(receivingCounts.ALL) })" name="ALL" />
         <CompatTabPane :label="t('warehouse.materials_list.message_5988ca799b02', { value1: String(receivingCounts.WAITING_RECEIVE) })" name="WAITING_RECEIVE" />
         <CompatTabPane :label="t('warehouse.materials_list.message_ea4037b5ef12', { value1: String(receivingCounts.RECEIVING) })" name="RECEIVING" />
@@ -1095,7 +1096,7 @@ async function handleGenerateLabel(row: TableRow) {
       </template>
 
       <CompatTable v-if="viewMode === 'detail'" :data="tableData" v-loading="loading" stripe border style="width: 100%">
-        <template #empty><ListEmptyExplain illustration="warehouse" :empty-title="t('warehouse.materials_list.empty_title_1344e5dc7af8')" :empty-hint="t('warehouse.materials_list.empty_hint_b3c79666f0f1')" /></template>
+        <template #empty><ListEmptyExplain illustration="warehouse" :empty-title="t('warehouse.materials_list.empty_title_1344e5dc7af8')" :empty-hint="batchesOnly ? undefined : t('warehouse.materials_list.empty_hint_b3c79666f0f1')" /></template>
         <CompatTableColumn prop="batchNumber" :label="t('warehouse.materials_list.label_cb5386f1a98a')" width="160" />
         <CompatTableColumn :label="t('warehouse.materials_list.label_1eab99853e63')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.materialTypeName || row.materialName || '-' }}</template>

@@ -59,6 +59,10 @@ export function hasAnyWebBusinessModule(perm: WebAccessPermissionView): boolean 
 // 防止通过 URL 直接访问超出菜单范围的路由
 export const ROLE_PATH_WHITELIST: Record<string, string[]> = {
   finance_manager: [
+    '/procurement/orders',
+    '/production/batches',
+    '/warehouse/inventory-query',
+    '/warehouse/materials',
     ...COST_PAGE_PATHS,
     '/dashboard',
     // P3：顶层「今天」「待办」入口，只读聚合；各来源按自己的模块权限读，不放开其它路径
@@ -118,7 +122,7 @@ export const ROLE_PATH_WHITELIST: Record<string, string[]> = {
  * ⚠️ 调用方**必须与 beforeEach 用同一份判定**。⛔ 在组件里只写一句
  * `canAccess('finance')` 是不够的: 那只覆盖了下面的模块闸, 漏掉本白名单这一道。
  * 实例: `finance_manager` 的白名单有 `/warehouse/stocktakes` 但**没有**
- * `/warehouse/materials` ⇒ 即使模块权限通, 路径闸照样 403。
+ * `/warehouse/shipments` ⇒ 即使模块权限通, 路径闸照样 403。
  * 两道闸是**串联**的, 隐藏条件必须同时满足两道 (形态 D: 同一个判定有两份就会漂)。
  */
 export function isPathAllowedForRole(role: string, path: string): boolean {
@@ -136,6 +140,14 @@ export function isRoleAllowedForRoute(role: string, meta: RouteMeta): boolean {
   return !allowedRoles?.length || allowedRoles.includes(role);
 }
 
+// 财务菜单按库存读进入这两个页面，其他角色沿用原路由模块。
+export function pageModule(role: string, path: string, meta: RouteMeta): ModuleName | undefined {
+  const page = path.endsWith('/') ? path.slice(0, -1) : path;
+  if (role === 'finance_manager' && meta.module === 'warehouse'
+      && (page === '/warehouse/materials' || page === '/warehouse/inventory-query')) return 'inventory';
+  return meta.module as ModuleName | undefined;
+}
+
 interface PageAccess {
   role: string;
   factoryType: string | null | undefined;
@@ -145,7 +157,7 @@ interface PageAccess {
 
 function canAccessPage(path: string, meta: RouteMeta, access: PageAccess): boolean {
   const { role, factoryType, canAccess, factoryViewAllows } = access;
-  const module = meta.module as ModuleName | undefined;
+  const module = pageModule(role, path, meta);
   const modulesAny = meta.modulesAny as ModuleName[] | undefined;
   const modulesAll = meta.modulesAll as ModuleName[] | undefined;
   const hideForTypes = meta.hideForFactoryTypes as string[] | undefined;
@@ -359,7 +371,7 @@ export function setupRouterGuards(router: Router) {
 
     // 检查模块权限
     // demoModuleExempt: 演示租户进演示页时豁免这一道 (且**只有**这一道) —— 见上方说明。
-    const module = to.meta.module as ModuleName | undefined;
+    const module = pageModule(authStore.currentRole, to.path, to.meta);
     const modulesAny = to.meta.modulesAny as ModuleName[] | undefined;
     if (module && !modulesAny?.length && !demoModuleExempt) {
       if (!permissionStore.canAccess(module)) {

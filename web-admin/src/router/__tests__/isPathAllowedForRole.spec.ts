@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isPathAllowedForRole } from '../guards';
+import { createPinia, setActivePinia } from 'pinia';
+import { usePermissionStore } from '@/store/modules/permission';
 
 /**
  * 缺陷 9 (2026-09-01, LIUSHANMEN 生产走查): 采购订单详情上「查看财务详情」和
@@ -13,8 +15,7 @@ import { isPathAllowedForRole } from '../guards';
  * <h2>这个测试守的是「①不能被漏掉」</h2>
  * 最容易写错的实现是在组件里只写一句 `canAccess('finance')` 就算数 ——
  * 那只覆盖了 ②。下面 `finance_manager` 那两条用例正是**反例存在的证明**:
- * 它的白名单收了 `/warehouse/stocktakes` 却**没有** `/warehouse/materials`,
- * 所以哪怕模块权限通, 路径闸照样把它挡在 `/warehouse/materials` 外面。
+ * 它的白名单收了库存查询，仍然不允许进入仓储发货页面。
  *
  * ⇒ 只判 ② 会把按钮显示给一个点了必然 403 的角色 —— 缺陷 9 原样复发。
  *
@@ -43,13 +44,28 @@ describe('isPathAllowedForRole —— 角色路径白名单 (403 的第一道闸
       expect(isPathAllowedForRole('finance_manager', '/workflow/my-created')).toBe(true);
     });
 
-    it('🔴 /warehouse/materials 不在白名单 ⇒ 拦下 (即使模块权限可能是通的)', () => {
-      // 这就是「只判 canAccess 会错」的那个反例。
-      expect(isPathAllowedForRole('finance_manager', '/warehouse/materials')).toBe(false);
+    it('允许业务查询和详情，默认权限不启用写操作', () => {
+      setActivePinia(createPinia());
+      const store = usePermissionStore();
+      store.setRole('finance_manager');
+      store.dbPermissions = { ...store.currentPermissions, procurement: 'r', production: 'r', sales: 'r', inventory: 'r', warehouse: '-' };
+      for (const path of ['/procurement/orders', '/procurement/orders/PO-1', '/production/batches',
+        '/production/batches/B-1', '/warehouse/materials', '/warehouse/inventory-query']) {
+        expect(isPathAllowedForRole('finance_manager', path), path).toBe(true);
+      }
+      for (const module of ['procurement', 'production', 'sales', 'inventory']) {
+        expect(store.canRead(module), module).toBe(true);
+        expect(store.canWrite(module), module).toBe(false);
+      }
+      expect(store.canAccess('warehouse')).toBe(false);
+      expect(store.canWrite('warehouse')).toBe(false);
     });
 
     it('白名单外的路径一律拦下', () => {
-      expect(isPathAllowedForRole('finance_manager', '/procurement/orders')).toBe(false);
+      for (const path of ['/procurement/ai-purchase', '/production/plans', '/warehouse/shipments',
+        '/warehouse/material-types', '/warehouse/unordered-inbound-applications']) {
+        expect(isPathAllowedForRole('finance_manager', path), path).toBe(false);
+      }
       expect(isPathAllowedForRole('finance_manager', '/system/users')).toBe(false);
     });
   });
