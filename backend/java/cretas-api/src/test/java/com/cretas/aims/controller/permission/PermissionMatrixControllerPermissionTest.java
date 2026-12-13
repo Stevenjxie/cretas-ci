@@ -140,7 +140,7 @@ class PermissionMatrixControllerPermissionTest {
         mockMvc.perform(factoryActor(get(URL), 2003L, "factory_super_admin"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"))
-                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: platform_admin"));
+                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: 平台管理员"));
 
         verify(matrixViewService, never()).build(any());
     }
@@ -258,7 +258,7 @@ class PermissionMatrixControllerPermissionTest {
         mockMvc.perform(factoryActor(put(WRITE_URL), 2003L, "factory_super_admin")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"level\":\"rw\"}"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: platform_admin"));
+                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: 平台管理员"));
 
         verify(writeService, never()).write(any(), any(), any(), any(), any(), any());
     }
@@ -272,7 +272,7 @@ class PermissionMatrixControllerPermissionTest {
         mockMvc.perform(factoryActor(put(WRITE_URL), 2004L, "permission_admin")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"level\":\"r\"}"))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: platform_admin"));
+                .andExpect(jsonPath("$.message").value("当前角色无权访问此接口，需要: 平台管理员"));
 
         verify(writeService, never()).write(any(), any(), any(), any(), any(), any());
     }

@@ -149,7 +149,7 @@ class SmartBIGoldQueryRangeContractTest {
     void emptyPeriodUsesActualFactoryMinMaxAndShowsNoAmount() throws Exception {
         when(gold.fetchDailyTrend(eq(FACTORY), any(), any())).thenReturn(Map.of("points", List.of()));
         ask(QUESTION).andExpect(jsonPath("$.data.responseText").value(
-                "Gold 数据覆盖 2026-08-08 至 2026-11-05，所问 2026-12-01 至 2026-12-10 无 Gold 数据，无法计算所问指标。"));
+                "已有数据覆盖 2026-08-08 至 2026-11-05，所问 2026-12-01 至 2026-12-10 没有数据，无法计算所问指标。"));
         verifyNoInteractions(finance, shipments);
     }
 
@@ -160,7 +160,7 @@ class SmartBIGoldQueryRangeContractTest {
         when(gold.fetchDailyTrend(FACTORY, start, end)).thenReturn(Map.of("points", List.of()));
         ask("2026年9月12日至13日财务概览")
                 .andExpect(jsonPath("$.data.responseText").value(
-                        "Gold 数据覆盖 2026-08-08 至 2026-11-05，所问 2026-09-12 至 2026-09-13 无 Gold 数据，无法计算所问指标。"));
+                        "已有数据覆盖 2026-08-08 至 2026-11-05，所问 2026-09-12 至 2026-09-13 没有数据，无法计算所问指标。"));
     }
 
     @Test
@@ -199,7 +199,7 @@ class SmartBIGoldQueryRangeContractTest {
                 .andExpect(jsonPath("$.data.intent").value("sales_overview"))
                 .andExpect(jsonPath("$.data.parameters.topN").doesNotExist())
                 .andExpect(jsonPath("$.data.responseText").value(
-                        "Gold 数据覆盖 2026-08-08 至 2026-11-05，所问 2035-01-01 至 2035-01-10 无 Gold 数据，无法计算所问指标。"))
+                        "已有数据覆盖 2026-08-08 至 2026-11-05，所问 2035-01-01 至 2035-01-10 没有数据，无法计算所问指标。"))
                 .andExpect(jsonPath("$.data.charts").isEmpty());
         verify(gold, never()).fetchFinanceSummary(eq(FACTORY), any(), any(), anyInt());
         verifyNoInteractions(departments);

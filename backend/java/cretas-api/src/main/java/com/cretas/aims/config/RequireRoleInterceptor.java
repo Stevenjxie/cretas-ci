@@ -9,10 +9,12 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /**
  * Round 5 Fix SEC-1: Enforces {@link RequireRole} annotations.
@@ -89,7 +91,8 @@ public class RequireRoleInterceptor implements HandlerInterceptor {
         log.warn("@RequireRole: role '{}' not in allowed {} — uri={}",
                 role, java.util.Arrays.toString(allowed), request.getRequestURI());
         sendForbidden(response,
-                ErrorMessages.text("guard.roleDenied", "roles", String.join(" / ", allowed)),
+                ErrorMessages.text("guard.roleDenied", "roles", Arrays.stream(allowed)
+                        .map(ErrorMessages::roleLabel).distinct().collect(Collectors.joining(" / "))),
                 "FORBIDDEN");
         return false;
     }
