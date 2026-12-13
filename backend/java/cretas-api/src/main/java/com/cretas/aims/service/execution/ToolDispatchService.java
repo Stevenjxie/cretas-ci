@@ -79,6 +79,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ToolDispatchService {
     @Autowired
+    private com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview configurationAssistant;
+    @Autowired
     private WriteConversationAdmission writeConversationAdmission;
     @Autowired
     private com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService controlledPurchase;
@@ -1743,6 +1745,10 @@ public class ToolDispatchService {
         if (scopeDenied != null) {
             return scopeDenied;
         }
+        if (com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview.SOURCE.equals(request.getSourceScope())
+                && com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool.NAME.equals(tool.getToolName())) {
+            return previewFactoryConfiguration(tool, factoryId, request, intent);
+        }
         try {
             Map<String, Object> params = TrustedExecutionContext.merge(
                     request.getContext(), factoryId, userId, userRole);
@@ -3000,6 +3006,37 @@ public class ToolDispatchService {
         return key != null && key.codePointCount(0, key.length()) >= 2 && FactoryEntityResolver.fullKey(userInput).contains(key);
     }
 
+    public static final String FACTORY_CONFIG_EXTRACTION_UNAVAILABLE =
+            "暂时没能识别这句话要修改的设置，没有生成预览，也没有修改任何设置。请稍后再试。";
+
+    private IntentExecuteResponse previewFactoryConfiguration(ToolExecutor tool, String factoryId,
+            IntentExecuteRequest request, AIIntentConfig intent) {
+        IntentExecuteResponse result;
+        try {
+            configurationAssistant.requireAccess(factoryId);
+            var arguments = extractParametersWithLLM(factoryId, request.getUserInput(), tool, Map.of(),
+                    configurationAssistant.parametersSchema());
+            // 抽取工具强制调用, action 必填且自带 clarify: 没有 action = 模型没答 (超时 / 脱敏拒发 / 没按要求回),
+            // 不是用户没说清。如实报失败, 不让用户反复改写句子。
+            result = arguments.get("action") instanceof String
+                    ? configurationAssistant.preview(factoryId, request.getUserInput(), arguments)
+                    : IntentExecuteResponse.builder().status("FAILED")
+                            .message(FACTORY_CONFIG_EXTRACTION_UNAVAILABLE).build();
+        } catch (com.cretas.aims.exception.BusinessException error) {
+            String status = switch (error.getCode()) {
+                case 403 -> "PERMISSION_DENIED";
+                case 400 -> "VALIDATION_FAILED";
+                default -> "FAILED";
+            };
+            result = IntentExecuteResponse.builder().status(status).message(error.getMessage()).build();
+        }
+        result.setIntentRecognized(true);
+        result.setIntentCode(intent.getIntentCode());
+        result.setIntentName(intent.getIntentName());
+        result.setIntentCategory(intent.getIntentCategory());
+        return result;
+    }
+
     Map<String, Object> extractParametersWithLLM(String userInput, ToolExecutor tool,
                                                           Map<String, Object> existingParams) {
         return extractParametersWithLLM(null, userInput, tool, existingParams);
@@ -3011,6 +3048,11 @@ public class ToolDispatchService {
      */
     Map<String, Object> extractParametersWithLLM(String factoryId, String userInput, ToolExecutor tool,
                                                  Map<String, Object> existingParams) {
+        return extractParametersWithLLM(factoryId, userInput, tool, existingParams, null);
+    }
+
+    private Map<String, Object> extractParametersWithLLM(String factoryId, String userInput, ToolExecutor tool,
+            Map<String, Object> existingParams, Map<String, Object> schemaOverride) {
         Map<String, Object> extractedParams = new HashMap<>();
         boolean strictMaterial = "material_batch_query".equals(tool.getToolName());
         boolean blankCustomerSearch = "customer_search".equals(tool.getToolName())
@@ -3022,7 +3064,7 @@ public class ToolDispatchService {
         boolean strictCustomer = blankCustomerSearch;
         boolean extractedSuccessfully = false;
         try {
-            Map<String, Object> parametersSchema = tool.getParametersSchema();
+            Map<String, Object> parametersSchema = schemaOverride == null ? tool.getParametersSchema() : schemaOverride;
             if (parametersSchema == null || parametersSchema.isEmpty()) {
                 if (strictMaterial) throw new MaterialParameterExtractionException();
                 if (strictCustomer) throw new CustomerParameterExtractionException();
@@ -3095,7 +3137,7 @@ public class ToolDispatchService {
                 return extractedParams;
             }
             // 严格抽取必须强制调用抽取工具: 不强制时「模型没调工具」既可能是没参数也可能是失败, 分不清。
-            ChatCompletionResponse response = strictMaterial || strictCustomer
+            ChatCompletionResponse response = strictMaterial || strictCustomer || schemaOverride != null
                     ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
                             Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
                     : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
