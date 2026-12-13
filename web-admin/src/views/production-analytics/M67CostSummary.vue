@@ -98,14 +98,19 @@ const factoryId = computed(() => authStore.factoryId);
 const loading = ref(false);
 const error = ref('');
 const source = ref<Row[]>([]);
-const rows = computed(() => source.value.map(row => masked.value || row.priceMasked ? {
-  ...row, priceMasked: true, totalCost: null, knownCostSubtotal: null,
-  rawMaterialCost: undefined, laborCost: undefined, seasoningCost: undefined, packagingCost: undefined,
-  costPerSkuUnit: undefined, perSkuUnitCost: undefined, perBoxCost: undefined, knownPerBoxCost: undefined,
-} : row));
 const { t } = useT();
 const permissions = usePermissionStore();
 const masked = computed(() => !permissions.canViewPrice);
+const maskRow = (row: Row): Row => ({
+  ...row, priceMasked: true, totalCost: null, knownCostSubtotal: null,
+  rawMaterialCost: undefined, laborCost: undefined, seasoningCost: undefined, packagingCost: undefined,
+  costPerSkuUnit: undefined, perSkuUnitCost: undefined, perBoxCost: undefined, knownPerBoxCost: undefined,
+});
+function visibleRows(): Row[] {
+  if (masked.value) return source.value.map(maskRow);
+  return source.value.map(row => row.priceMasked ? maskRow(row) : row);
+}
+const rows = computed(visibleRows);
 
 function defaultRange(): [string, string] {
   const end = new Date();
