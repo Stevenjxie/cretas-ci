@@ -8,6 +8,7 @@ import com.cretas.aims.dto.report.OeeReportDTO;
 import com.cretas.aims.dto.report.ProductionByProductDTO;
 import com.cretas.aims.dto.report.SalesProductProfitRowDTO;
 import com.cretas.aims.security.PriceMaskResolver;
+import com.cretas.aims.service.report.ArApReportProjection;
 import com.cretas.aims.service.ReportService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
@@ -269,6 +270,13 @@ public class ReportController {
         log.info("获取财务报表: factoryId={}, startDate={}, endDate={}",
                 factoryId, effectiveStartDate, effectiveEndDate);
         Map<String, Object> report = reportService.getFinanceReport(factoryId, effectiveStartDate, effectiveEndDate);
+        // Keep denied fields absent from Excel and AI, but explicit nulls on the finance JSON endpoint.
+        if (report.containsKey(ArApReportProjection.NOTICE)) {
+            report = new java.util.LinkedHashMap<>(report);
+            report.put("accountsReceivable", null);
+            report.put("accountsPayable", null);
+            report.put("customerPrepayments", null);
+        }
         return ApiResponse.success(report);
     }
 
