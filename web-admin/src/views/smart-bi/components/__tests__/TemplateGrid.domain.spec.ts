@@ -18,6 +18,9 @@ vi.mock('@/store/modules/auth', () => ({
 
 import TemplateGrid from '../TemplateGrid.vue';
 import TemplateCard from '../TemplateCard.vue';
+import MaterializedAnalysisCard from '@/components/smart-bi/MaterializedAnalysisCard.vue';
+
+vi.mock('@/utils/echarts', () => ({ default: { init: () => ({ setOption, dispose: vi.fn() }) } }));
 
 vi.mock('echarts', () => ({
   init: () => ({ setOption, dispose: vi.fn() }),
@@ -113,6 +116,42 @@ describe('TemplateGrid 真实组件按业务域过滤', () => {
       w.unmount();
     },
   );
+
+  it.each(['monthly_trend', 'top_n_by_dim'])('shows the server mask instead of a zero chart for %s', async (code) => {
+    const item = { uploadId: 1, templateCode: code, domain: 'FACTORY', analysisType: 'materialized',
+      amountsHidden: true, analysisResult: {}, chartConfigs: [{ series: [{ data: [null, null] }] }],
+      kpiValues: { peakValue: null, topValue: null }, insights: ['销售额 2000 元'],
+      createdAt: null, uploadLabel: null, uploadCreatedAt: null };
+    setOption.mockClear();
+    const w = mount(TemplateCard, { props: { item, code, status: 'loaded', factsOnly: true } });
+    await flushPromises();
+    expect(w.get('.tpl-insight').text()).toBe('按权限不显示');
+    expect(w.find('.tpl-kpi').exists()).toBe(false);
+    expect(w.text()).not.toMatch(/暂无数据|2000|¥0/);
+    expect(w.find('.tpl-chart').exists()).toBe(false);
+    expect(setOption).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it('clears cached ranking charts on denial and keeps the share-only pie', async () => {
+    const result = { code: 'top_n_by_dim', title: '排行', domain: 'FACTORY', schemaVersion: 1,
+      data: {}, chartConfig: { series: [{ data: [2000] }] }, kpis: { topValue: 2000 },
+      insightText: '销售额 2000 元', createdAt: null };
+    const w = mount(MaterializedAnalysisCard, { props: { result } });
+    expect(w.text()).toContain('销售额 2000 元');
+    setOption.mockClear();
+    await w.setProps({ result: { ...result, amountsHidden: true, chartConfig: { series: [{ data: [null] }] },
+      kpis: { topValue: null } } });
+    expect(w.text()).toContain('按权限不显示');
+    expect(w.text()).not.toContain('2000');
+    expect(w.find('.mat-card__chart').exists()).toBe(false);
+    expect(setOption).not.toHaveBeenCalled();
+    const pie = { series: [{ type: 'pie', data: [{ name: '甲', value: 100 }] }] };
+    await w.setProps({ result: { ...result, code: 'category_distribution', amountsHidden: true,
+      chartConfig: pie, kpis: {} } });
+    expect(setOption).toHaveBeenCalledWith(pie, true);
+    w.unmount();
+  });
 
   it('shows the empty state for insight-only old caches and retains a measured zero', async () => {
     const item = { uploadId: 1, templateCode: 'top_n_by_dim', domain: 'FACTORY', analysisType: 'materialized',

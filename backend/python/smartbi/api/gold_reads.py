@@ -45,7 +45,7 @@ from smartbi.gold import (
 )
 from smartbi.gold.gold_read_cache import GoldReadCache, compute_cache_key
 from smartbi.services.insight_price_visibility import can_view_insight_prices
-from smartbi.services.materialized_analytics.price_projection import restrict_stored_item
+from smartbi.services.materialized_analytics.price_projection import restrict_stored_item, template_prices_visible
 from smartbi.services.materialized_analytics.action_rec_formatter import aggregation_for_measure
 from smartbi.services.materialized_analytics.compute.polars_backend import _META_LABELS
 from smartbi.tenant_ctx import INTERNAL_SENTINEL, get_factory_id, set_factory_id
@@ -611,9 +611,11 @@ async def _query_analysis_results_batch(
 
 async def _project_template_items(result: dict, request: Request) -> dict:
     """Apply the caller's current price access to the stored rows just read."""
-    if not await can_view_insight_prices(request):
+    # Apply the generic strip first: its "amount" pattern also matches amountsHidden.
+    _apply_rbac_strip(result, _get_role(request))
+    if not template_prices_visible(request, await can_view_insight_prices(request)):
         result["items"] = [restrict_stored_item(item, request) for item in result["items"]]
-    return _apply_rbac_strip(result, _get_role(request))
+    return result
 
 
 async def _dashboard_template_facts(pool, factory_id: str, items: list[dict]) -> None:

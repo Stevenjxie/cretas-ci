@@ -11,10 +11,11 @@ import re
 from typing import Any, Dict, List, NamedTuple, Optional
 
 from common.ai_output_language import request_ai_locale
+from smartbi.services.dashboard_price_projection import HIDDEN_MARKER
 from smartbi.services.insight_price_visibility import (
     OPERATING_MEASURE, contains_amount, contains_amount_label, is_price_label,
 )
-from smartbi_compat._rbac_strip import _is_money_key
+from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, _is_money_key
 
 from .templates.registry import get_registry, load_all_templates
 
@@ -62,6 +63,13 @@ class TemplateView(NamedTuple):
     chart: Optional[dict]
     kpis: Dict[str, Any]
     texts: List[str]
+    amounts_hidden: bool = False
+
+
+def template_prices_visible(request, configured: bool) -> bool:
+    # Gold applies both checks. A sales/finance read alone cannot release generic
+    # ECharts points, totals or narratives that the role's key-based strip misses.
+    return configured and getattr(request.state, "role", None) in PRICE_VIEW_ROLES
 
 
 def _names_money(text: str) -> bool:
@@ -144,7 +152,7 @@ def restrict_template(code: str, data: Any, chart: Any, kpis: Any, texts: Any, l
         title = get_registry().by_code(code).title
     except KeyError:
         title = code
-    hidden = TemplateView(title, {}, None, {}, [ITEM_HIDDEN[locale]])
+    hidden = TemplateView(title, {}, None, {}, [ITEM_HIDDEN[locale]], True)
     spec = _KPIS.get(code)
     if spec is None or not isinstance(data, dict) or not isinstance(kpis, dict):
         return hidden
@@ -159,8 +167,20 @@ def restrict_template(code: str, data: Any, chart: Any, kpis: Any, texts: Any, l
     operating = operating and _free_of_money(data) and _free_of_money(chart)
     kept = {key: kpis[key] for key, kind in spec.items() if key in kpis and _keep_kpi(kind, kpis[key], operating)}
     if not operating:
-        pie = _share_pie(data) if code == "category_distribution" else None
-        return TemplateView(title, {}, pie, kept, [AMOUNTS_HIDDEN[locale]])
+        safe_chart = _share_pie(data) if code == "category_distribution" else None
+        safe_data = {}
+        # Rebuild only the null slots. Stored markPoint coordinates, alternate
+        # series, dimension totals and full_total may all contain the same price.
+        field = {"monthly_trend": "series", "top_n_by_dim": "top_rows"}.get(code)
+        if field and isinstance(data.get(field), list):
+            safe_data[field] = [{"total": None} for _ in data[field]]
+            series = chart.get("series")
+            if isinstance(series, list) and series and isinstance(series[0], dict):
+                points = series[0].get("data")
+                if isinstance(points, list):
+                    safe_chart = {"series": [{"data": [None] * len(points)}]}
+        kept.update({key: None for key, kind in spec.items() if kind == "measure" and key in kpis})
+        return TemplateView(title, safe_data, safe_chart, kept, [AMOUNTS_HIDDEN[locale]], True)
     # One model call narrates all templates of an upload, so the defect narrative may
     # quote the upload's (possibly monetary) primary measure.
     readable = not defect and isinstance(texts, list) and all(
@@ -180,6 +200,7 @@ def restrict_stored_item(item: Dict[str, Any], request) -> Dict[str, Any]:
     label = item["upload_label"]
     return {
         **item,
+        **({HIDDEN_MARKER: True} if view.amounts_hidden else {}),
         "analysis_result": {"title": view.title, "data": view.data},
         "chart_configs": [view.chart] if view.chart else [],
         "kpi_values": view.kpis,
@@ -200,5 +221,6 @@ def restrict_cached_result(result: Dict[str, Any], request) -> Dict[str, Any]:
     projected = {key: value for key, value in result.items() if key != "rule_insight"}
     return {
         **projected, "title": view.title, "data": view.data, "chart_config": view.chart,
+        **({HIDDEN_MARKER: True} if view.amounts_hidden else {}),
         "kpis": view.kpis, "insight_text": view.texts[0] if view.texts else None,
     }
