@@ -14,6 +14,7 @@ export interface MaterializedKpis {
 // Note: pythonFetch (common.ts) auto-converts snake_case → camelCase via transformKeys.
 // Interfaces below use camelCase to match the runtime shape.
 export interface MaterializedResult {
+  amountsHidden?: boolean;
   code: string;
   title: string;
   data: Record<string, unknown>;

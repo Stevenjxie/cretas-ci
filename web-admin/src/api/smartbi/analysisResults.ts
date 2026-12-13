@@ -12,6 +12,7 @@
 import { pythonFetch } from './common';
 
 export interface AnalysisResultItem {
+  amountsHidden?: boolean;
   uploadId: number;
   templateCode: string;
   domain: string | null;

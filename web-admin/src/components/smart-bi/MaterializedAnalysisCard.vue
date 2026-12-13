@@ -1,5 +1,5 @@
 <template>
-  <div class="mat-card" :class="{ 'mat-card--no-chart': !result.chartConfig }">
+  <div class="mat-card" :class="{ 'mat-card--no-chart': !showChart }">
     <div class="mat-card__header">
       <span class="mat-card__title">{{ result.title }}</span>
       <span class="mat-card__code">{{ result.code }}</span>
@@ -19,7 +19,7 @@
 
     <!-- Chart -->
     <div
-      v-if="result.chartConfig"
+      v-if="showChart"
       ref="chartRef"
       class="mat-card__chart"
       :style="{ height: chartHeight + 'px' }"
@@ -38,9 +38,9 @@
     </div>
 
     <!-- Insight -->
-    <div v-if="result.insightText" class="mat-card__insight">
+    <div v-if="result.amountsHidden || result.insightText" class="mat-card__insight">
       <el-icon><InfoFilled /></el-icon>
-      <span>{{ result.insightText }}</span>
+      <span>{{ result.amountsHidden ? t('common.dashboard.procurement.amountsHidden') : result.insightText }}</span>
     </div>
   </div>
 </template>
@@ -50,18 +50,24 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import echarts from '@/utils/echarts';
 import { InfoFilled } from '@element-plus/icons-vue';
 import type { MaterializedResult } from '@/api/smartbi/materialized';
+import { useT } from '@/i18n-pilot/useT';
 
 const props = defineProps<{
   result: MaterializedResult;
   chartHeight?: number;
 }>();
 
+const { t } = useT();
+const showChart = computed(() => props.result.chartConfig &&
+  (!props.result.amountsHidden || props.result.code === 'category_distribution'));
 const chartHeight = computed(() => props.chartHeight ?? 260);
 const chartRef = ref<HTMLDivElement | null>(null);
 let chartInstance: ReturnType<typeof echarts.init> | null = null;
 
 const kpiEntries = computed(() =>
-  Object.entries(props.result.kpis || {}).map(([key, value]) => ({ key, value }))
+  Object.entries(props.result.kpis || {})
+    .filter(([, value]) => !props.result.amountsHidden || value != null)
+    .map(([key, value]) => ({ key, value }))
 );
 
 // For chart-less templates (anomaly), show outliers table if available
@@ -114,7 +120,11 @@ function formatKpiValue(value: unknown): string {
 }
 
 function renderChart() {
-  if (!chartRef.value || !props.result.chartConfig) return;
+  if (!chartRef.value || !showChart.value) {
+    chartInstance?.dispose();
+    chartInstance = null;
+    return;
+  }
   if (!chartInstance) {
     chartInstance = echarts.init(chartRef.value, 'cretas');
   }
@@ -140,7 +150,7 @@ onBeforeUnmount(() => {
   chartInstance = null;
 });
 
-watch(() => props.result, () => renderChart(), { deep: true });
+watch(() => props.result, () => renderChart(), { deep: true, flush: 'post' });
 </script>
 
 <style scoped>
