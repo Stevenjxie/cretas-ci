@@ -31,7 +31,7 @@ dry_output=$(bash "$SCRIPT" --dry-run)
 assert_contains "$dry_output" 'pgvector/pgvector:pg17 on 127.0.0.1:55432 (never 5432)'
 assert_contains "$dry_output" "-Dspring.profiles.active=test"
 assert_contains "$dry_output" "-Dtest='*RepositoryQueryValidationTest'"
-assert_contains "$dry_output" '-Dspring-boot.run.profiles=pg'
+assert_contains "$dry_output" 'java -jar target/cretas-backend-system-*.jar --spring.profiles.active=pg'
 assert_contains "$dry_output" 'flyway_schema_history'
 assert_contains "$dry_output" 'cleanup         : remove'
 

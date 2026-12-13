@@ -252,8 +252,8 @@ cleanup         : $([ "$FRESH_DB_KEEP" = "1" ] && echo keep || echo remove)
 1. docker compose down -v, then up a genuinely empty database
 2. create vector extensions and the local-only smartbi database
 3. mvn -B test -Dspring.profiles.active=test -Dtest='*RepositoryQueryValidationTest' -Dsurefire.failIfNoSpecifiedTests=false
-4. mvn -B compile -Dmaven.test.skip=true (timed separately, outside the startup budget)
-5. mvn -B spring-boot:run -Dmaven.test.skip=true -Dspring-boot.run.profiles=pg (database URL overridden to port $FRESH_DB_PORT), within ${STARTUP_TIMEOUT}s
+4. mvn -B package -Dmaven.test.skip=true (timed separately, outside the startup budget)
+5. java -jar target/cretas-backend-system-*.jar --spring.profiles.active=pg (database URL overridden to port $FRESH_DB_PORT), within ${STARTUP_TIMEOUT}s
 6. require /api/mobile/health and a non-empty, successful flyway_schema_history
 EOF
     exit 0
@@ -386,7 +386,23 @@ fi
 
 DB_URL="jdbc:postgresql://127.0.0.1:${FRESH_DB_PORT}/cretas_db?currentSchema=public&stringtype=unspecified"
 SMARTBI_URL="jdbc:postgresql://127.0.0.1:${FRESH_DB_PORT}/smartbi_db"
-RUN_ARGS="--server.address=127.0.0.1 --server.port=${FRESH_DB_APP_PORT} --spring.datasource.url=${DB_URL} --spring.datasource.username=cretas_user --spring.datasource.password=cretas_local_only --smartbi.postgres.url=${SMARTBI_URL} --smartbi.postgres.username=smartbi_user --smartbi.postgres.password=smartbi_local_only --spring.jpa.show-sql=false --python-smartbi.enabled=false --python-error-analysis.enabled=false --python-classifier.enabled=false --spring.flyway.baseline-version=${BASELINE_VERSION} --spring.flyway.baseline-description=cretas-prod-schema-baseline --spring.jpa.hibernate.ddl-auto=none"
+RUN_ARGS=(
+    "--server.address=127.0.0.1"
+    "--server.port=${FRESH_DB_APP_PORT}"
+    "--spring.datasource.url=${DB_URL}"
+    "--spring.datasource.username=cretas_user"
+    "--spring.datasource.password=cretas_local_only"
+    "--smartbi.postgres.url=${SMARTBI_URL}"
+    "--smartbi.postgres.username=smartbi_user"
+    "--smartbi.postgres.password=smartbi_local_only"
+    "--spring.jpa.show-sql=false"
+    "--python-smartbi.enabled=false"
+    "--python-error-analysis.enabled=false"
+    "--python-classifier.enabled=false"
+    "--spring.flyway.baseline-version=${BASELINE_VERSION}"
+    "--spring.flyway.baseline-description=cretas-prod-schema-baseline"
+    "--spring.jpa.hibernate.ddl-auto=none"
+)
 export DB_PASSWORD=cretas_local_only
 export POSTGRES_SMARTBI_PASSWORD=smartbi_local_only
 export JWT_SECRET=fresh_db_local_jwt_secret_not_for_remote_use
@@ -404,35 +420,29 @@ export JWT_SECRET=fresh_db_local_jwt_secret_not_for_remote_use
 echo "READING: FRESH_DB_ENV profile=pg ddl_auto=none(覆盖, 与 prod 的 pg-prod 对齐) flyway_baseline_version=$BASELINE_VERSION flyway_locations=classpath:db/flyway"
 
 # ── 编译提前: 编译 ⛔ 不占启动预算 ───────────────────────────────────────────
-# 🔴 `spring-boot:run` 会先把生命周期跑到 test-compile —— 主代码 4291 + **测试 1693** 个源文件,
-#    全算在下面的启动预算里。#868 在 hosted 上的读数: elapsed 298s 里 spring_started_s=203,
-#    即三分之二的「启动」其实是编译; 本机冷编译主代码 206s、测试再加 103s。
-#    ⇒ 编译单独一步、单独计时、单独判红; 预算只量 Spring 自己。
-# ⚠️ `-Dmaven.test.skip=true` 两处都要带: 只在这一步带, spring-boot:run 的 fork 照样会去编测试。
-#    本闸不跑任何测试(Repository 闸是另一步, 用它自己的 mvn test 编测试), 编它们纯属浪费。
-# ⚠️ 编译失败是**真失败**(rc=1), 措辞 ⛔ 不能像「启动超时」或「迁移失败」。
-log "pre-compiling main sources (tests skipped) so the compile does not eat the startup budget"
+# r327 两次在第二次 Maven 调用期间超时，Spring 尚未输出启动标记。
+# 把打包也放到计时区间外，直接启动可执行 jar，避免把 Maven 初始化算作 Spring 启动。
+log "packaging executable jar (tests skipped) outside the startup budget"
 compile_t0=$SECONDS
 compile_rc=0
 (
     cd "$BACKEND_DIR"
-    run_maven -B compile -Dmaven.test.skip=true
+    run_maven -B package -Dmaven.test.skip=true
 ) >"$WORK_DIR/compile.log" 2>&1 || compile_rc=$?
 compile_s=$((SECONDS - compile_t0))
 echo "READING: FRESH_DB_COMPILE rc=$compile_rc elapsed_s=$compile_s test_sources=skipped"
 if [ "$compile_rc" -ne 0 ]; then
     tail -60 "$WORK_DIR/compile.log" >&2 || true
-    fail "compile: 主代码编译失败 (rc=$compile_rc, ${compile_s}s) —— ⛔ 不是启动超时, 也不是迁移失败; 全文见 $WORK_DIR/compile.log"
+    fail "compile: 主代码编译失败或打包失败 (rc=$compile_rc, ${compile_s}s) —— ⛔ 不是启动超时, 也不是迁移失败; 全文见 $WORK_DIR/compile.log"
 fi
 
+jars=("$BACKEND_DIR"/target/cretas-backend-system-*.jar)
+[ "${#jars[@]}" -eq 1 ] && [ -s "${jars[0]}" ] || fail "expected one executable backend jar in target/"
 log "starting real pg profile for Flyway + full Spring/JPA gate"
 require_port_available "FRESH_DB_APP_PORT" "$FRESH_DB_APP_PORT"
 (
     cd "$BACKEND_DIR"
-    run_maven -B spring-boot:run \
-        -Dmaven.test.skip=true \
-        -Dspring-boot.run.profiles=pg \
-        "-Dspring-boot.run.arguments=$RUN_ARGS"
+    exec java -jar "${jars[0]}" --spring.profiles.active=pg "${RUN_ARGS[@]}"
 ) >"$BACKEND_LOG" 2>&1 &
 BACKEND_PID=$!
 
