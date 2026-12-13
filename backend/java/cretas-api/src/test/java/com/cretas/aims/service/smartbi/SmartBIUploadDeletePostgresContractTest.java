@@ -4,16 +4,20 @@ import com.cretas.aims.config.datasource.SmartBIPostgresDataSourceConfig;
 import com.cretas.aims.controller.SmartBIUploadManageController;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.orm.jpa.EntityManagerFactoryBuilder;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.test.context.support.TestPropertySourceUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.nio.file.Files;
@@ -55,22 +59,35 @@ class SmartBIUploadDeletePostgresContractTest {
                 var app = new JdbcTemplate(context.getBean(DataSource.class));
                 assertThat(app.queryForObject("SELECT row_security_active('smart_bi_pg_excel_uploads')", Boolean.class))
                         .isTrue();
-                assertThat(app.queryForObject("SELECT count(*) FROM smart_bi_pg_excel_uploads", Integer.class)).isOne();
+                String count = "SELECT count(*) FROM smart_bi_pg_excel_uploads";
+                assertThat(app.queryForObject(count, Integer.class)).isZero();
+                new TransactionTemplate(new DataSourceTransactionManager(context.getBean(DataSource.class)))
+                        .executeWithoutResult(tx -> {
+                            app.execute("SET LOCAL app.factory_id = 'F006'");
+                            assertThat(app.queryForObject(count, Integer.class)).isOne();
+                        });
+                assertThat(app.queryForObject(count, Integer.class)).isZero();
                 assertThat(app.update("DELETE FROM smart_bi_pg_excel_uploads WHERE id=7")).isZero();
 
                 MockMvc mvc = MockMvcBuilders.standaloneSetup(new SmartBIUploadManageController(
                                 context.getBean(SmartBIUploadManagementService.class)))
                         .setControllerAdvice(new GlobalExceptionHandler()).build();
                 assertCounts(admin, 1);
-                mvc.perform(delete(DELETE, "OTHER", 7)).andExpect(status().isNotFound())
+                mvc.perform(delete(DELETE, "OTHER", 7).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 4L, "OTHER", "factory_super_admin")))
+                        .andExpect(status().isNotFound())
                         .andExpect(jsonPath("$.success").value(false));
                 assertCounts(admin, 1);
-                mvc.perform(delete(DELETE, "F006", 7)).andExpect(status().isOk())
+                mvc.perform(delete(DELETE, "F006", 7).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 5L, "F006", "factory_super_admin")))
+                        .andExpect(status().isOk())
                         .andExpect(jsonPath("$.success").value(true));
                 assertCounts(admin, 0);
                 // The only pooled connection must not retain the previous tenant.
-                assertThat(app.queryForObject("SELECT nullif(current_setting('app.factory_id', true), '')",
-                        String.class)).isNull();
+                assertThat(app.queryForObject("SELECT current_setting('app.factory_id')", String.class))
+                        .isEqualTo("__internal__");
+                assertThat(app.queryForObject("SELECT current_setting('app.smartbi_platform_scope')", String.class))
+                        .isEqualTo("off");
             } finally {
                 admin.execute("DROP SCHEMA IF EXISTS " + role + " CASCADE");
                 admin.execute("DROP ROLE " + role);
@@ -89,6 +106,7 @@ class SmartBIUploadDeletePostgresContractTest {
                 uploads.indexOf("ALTER TABLE smart_bi_llm_fallback_log")));
         admin.execute(data.substring(data.indexOf("ALTER TABLE smart_bi_dynamic_data"),
                 data.indexOf("ALTER TABLE smart_bi_pg_upload_aggregate_cache")));
+        admin.execute(Files.readString(MIGRATIONS.resolve("V20261213_03__require_smartbi_rls_scope.sql")));
     }
 
     private static void assertCounts(JdbcTemplate admin, int expected) {

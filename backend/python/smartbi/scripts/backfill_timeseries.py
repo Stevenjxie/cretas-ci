@@ -275,7 +275,7 @@ async def run_backfill(
     postgres_url: str,
 ) -> None:
     """Iterate over COMPLETED uploads in ascending id order and backfill each."""
-    from smartbi.tenant_ctx import set_pg_connection_tenant
+    from smartbi.tenant_ctx import cross_tenant_scope, reset_factory_id, set_factory_id, set_pg_connection_tenant
 
     pool = await asyncpg.create_pool(
         postgres_url,
@@ -290,30 +290,35 @@ async def run_backfill(
     total_skipped = 0
 
     try:
-        async with pool.acquire() as conn:
-            # Build upload query: COMPLETED, optional factory + domain filter,
-            # ascending id order (oldest first → newest-wins guard works correctly:
-            # each later upload can overwrite an earlier one for the same period)
-            query_parts = ["upload_status = 'COMPLETED'"]
-            params: List[Any] = []
+        # Build upload query: COMPLETED, optional factory + domain filter,
+        # ascending id order (oldest first → newest-wins guard works correctly:
+        # each later upload can overwrite an earlier one for the same period)
+        query_parts = ["upload_status = 'COMPLETED'"]
+        params: List[Any] = []
 
-            if factory_id:
-                params.append(factory_id)
-                query_parts.append(f"factory_id = ${len(params)}")
+        if factory_id:
+            params.append(factory_id)
+            query_parts.append(f"factory_id = ${len(params)}")
 
-            if domain:
-                params.append(domain)
-                query_parts.append(f"detected_table_type = ${len(params)}")
+        if domain:
+            params.append(domain)
+            query_parts.append(f"detected_table_type = ${len(params)}")
 
-            where_clause = " AND ".join(query_parts)
-            query = (
-                f"SELECT id, factory_id, field_mappings, detected_table_type"
-                f"  FROM smart_bi_pg_excel_uploads"
-                f" WHERE {where_clause}"
-                f" ORDER BY id ASC"
-            )
+        where_clause = " AND ".join(query_parts)
+        query = (
+            f"SELECT id, factory_id, field_mappings, detected_table_type"
+            f"  FROM smart_bi_pg_excel_uploads"
+            f" WHERE {where_clause}"
+            f" ORDER BY id ASC"
+        )
 
-            uploads = await conn.fetch(query, *params)
+        token = set_factory_id(factory_id)
+        try:
+            with cross_tenant_scope("CLI discovery of completed upload backfill work"):
+                async with pool.acquire() as conn:
+                    uploads = await conn.fetch(query, *params)
+        finally:
+            reset_factory_id(token)
 
         logger.info(
             "[backfill] found %d COMPLETED uploads to process%s%s",
@@ -326,20 +331,19 @@ async def run_backfill(
             upload_id = upload_row["id"]
             upload_factory_id = upload_row["factory_id"]
 
-            # Each upload needs its own connection with the correct tenant GUC.
-            # GUC is scoped to transaction; write_timeseries sets it internally
-            # inside its own transaction. For the field_defs + dynamic_data read
-            # we don't need RLS (those tables use upload_id not factory_id as the
-            # primary isolation key), so a plain connection is fine.
-            async with pool.acquire() as conn:
-                result = await backfill_one_upload(
-                    conn,
-                    upload_id=upload_id,
-                    factory_id=upload_factory_id,
-                    field_mappings_raw=upload_row["field_mappings"],
-                    detected_table_type=upload_row["detected_table_type"],
-                    dry_run=dry_run,
-                )
+            token = set_factory_id(upload_factory_id)
+            try:
+                async with pool.acquire() as conn:
+                    result = await backfill_one_upload(
+                        conn,
+                        upload_id=upload_id,
+                        factory_id=upload_factory_id,
+                        field_mappings_raw=upload_row["field_mappings"],
+                        detected_table_type=upload_row["detected_table_type"],
+                        dry_run=dry_run,
+                    )
+            finally:
+                reset_factory_id(token)
 
             total_uploads += 1
             total_extracted += result.get("extracted", 0)

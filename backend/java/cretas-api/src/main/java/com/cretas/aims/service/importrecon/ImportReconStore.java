@@ -1,5 +1,7 @@
 package com.cretas.aims.service.importrecon;
 
+import com.cretas.aims.config.datasource.SmartBIPostgresTenantScope;
+
 import com.cretas.aims.service.production.FormalFinishedOutputScope;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -116,7 +118,10 @@ public class ImportReconStore {
             RecordedScope scope = recordedScope(factory);
             Object savepoint = status.createSavepoint();
             try {
-                measure(factory, rows, scope);
+                SmartBIPostgresTenantScope.forScheduledFactory(factory, () -> {
+                    measure(factory, rows, scope);
+                    return null;
+                });
             } catch (RuntimeException ex) {
                 status.rollbackToSavepoint(savepoint);
                 log.warn("Import reconciliation failed for factory {} ({})", factory, ex.getClass().getSimpleName());

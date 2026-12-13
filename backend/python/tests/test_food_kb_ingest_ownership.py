@@ -155,6 +155,18 @@ def test_internal_secret_identity_and_spoofed_headers(context, monkeypatch):
     assert client.post('/api/food-kb/ingest', json=doc(public=True), headers={**headers, 'X-Internal-Secret': 'local-internal-test-secret'}).status_code == 403
 
 
+def test_invalid_view_credentials_still_require_authentication(context):
+    client, conn = context
+    for headers in (
+        auth('PLATFORM', True, viewReadOnly=True, exp=int(time.time()) - 60),
+        auth('PLATFORM', True, viewReadOnly=True, type='refresh'),
+        {'Authorization': 'Bearer ' + jwt.encode(
+            {'viewReadOnly': True}, 'wrong-key-for-food-knowledge-base-ownership', algorithm='HS256')},
+    ):
+        assert client.post('/api/food-kb/ingest', json=doc(public=True), headers=headers).status_code == 401
+    assert not conn.rows and not conn.audit
+
+
 @pytest.mark.parametrize('extra', [
     {'platformFactoryView': True, 'viewFactoryId': 'F_A', 'viewReadOnly': True},
     {'viewReadOnly': False},
