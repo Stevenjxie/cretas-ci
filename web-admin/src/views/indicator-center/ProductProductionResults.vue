@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { incompleteCost, costReasons } from '@/views/production-analytics/costSummaryTotal';
 import { useRouter } from 'vue-router';
 import { usePermissionStore } from '@/store/modules/permission';
 import { getProductProductionMetrics, type ProductProductionMetrics, type ProductProductionResult } from '@/api/productProductionMetrics';
@@ -13,6 +14,7 @@ const loading = ref(false);
 const error = ref('');
 const notice = ref('');
 const products = ref<ProductProductionResult[]>([]);
+const costWarning = ref('');
 const expandedRows = ref<string[]>([]);
 let sequence = 0;
 let alive = true;
@@ -46,7 +48,7 @@ function validate(result: ProductProductionMetrics, period: ActualFlowPeriod) {
 async function load() {
   const ownSequence = ++sequence; const context = identity();
   const current = () => alive && ownSequence === sequence && context === identity();
-  products.value = []; expandedRows.value = []; error.value = ''; notice.value = ''; loading.value = false;
+  costWarning.value = ''; products.value = []; expandedRows.value = []; error.value = ''; notice.value = ''; loading.value = false;
   if (!alive) return;
   if (!canRead.value) { notice.value = '当前账号没有生产查看权限'; return; }
   if (!props.factoryId || !isValidPeriod(props.period)) { notice.value = '请选择完整且有效的统计期间'; return; }
@@ -57,7 +59,12 @@ async function load() {
   try {
     const result = await getProductProductionMetrics(props.factoryId, period);
     if (!current()) return;
-    validate(result, period); products.value = result.products;
+    validate(result, period);
+    products.value = result.products;
+    const missing = result.products.filter(row => !row.costMasked && row.costComplete === false);
+    if (missing.length || (result.costComplete === false && result.products.every(row => !row.costMasked))) {
+      costWarning.value = incompleteCost(result, missing.flatMap(costReasons));
+    }
   } catch (failure) {
     if (current()) error.value = failure instanceof Error ? `成品经营结果读取失败：${failure.message}` : '成品经营结果读取失败，请重试';
   } finally { if (current()) loading.value = false; }
@@ -86,13 +93,14 @@ onBeforeUnmount(() => { alive = false; ++sequence; });
     <el-alert v-else-if="error" :title="error" type="error" :closable="false"><el-button size="small" @click="load">重试</el-button></el-alert>
     <el-alert v-else-if="notice" :title="notice" type="warning" :closable="false" />
     <el-empty v-else-if="!products.length" description="该期间没有已完工且已结单的成品批次" />
-    <el-table v-else :data="products" :row-key="rowKey" :expand-row-keys="expandedRows" size="small" stripe>
+    <el-alert v-if="products.length && costWarning" type="warning" :closable="false" :title="costWarning" />
+    <el-table v-if="products.length" :data="products" :row-key="rowKey" :expand-row-keys="expandedRows" size="small" stripe>
       <el-table-column type="expand" width="40"><template #default="{ row }"><div class="batch-links"><span>本行来源批次：</span><el-button v-for="batch in row.batchNumbers" :key="batch" link type="primary" @click="openTrace(batch)">{{ batch }} · 查看追溯</el-button></div></template></el-table-column>
       <el-table-column prop="productName" label="成品" min-width="190" />
       <el-table-column prop="batchCount" label="完工批次" width="90" />
       <el-table-column label="实际出成率" min-width="110"><template #default="{ row }">{{ number(row.yieldRate) }}{{ row.yieldRate == null ? '' : '%' }}</template></el-table-column>
       <el-table-column label="生产良品率" min-width="110"><template #default="{ row }">{{ number(row.goodOutputRate) }}{{ row.goodOutputRate == null ? '' : '%' }}</template></el-table-column>
-      <el-table-column label="完整成本（元）" min-width="130"><template #default="{ row }">{{ row.costMasked ? '权限隐藏' : number(row.totalCost) }}</template></el-table-column>
+      <el-table-column label="完整成本（元）" min-width="130"><template #default="{ row }">{{ row.costMasked ? '权限隐藏' : number(row.totalCost) }}<div v-if="!row.costMasked && row.costComplete === false">{{ incompleteCost(row) }}</div></template></el-table-column>
       <el-table-column label="每公斤合格品成本（元）" min-width="170"><template #default="{ row }">{{ row.costMasked ? '权限隐藏' : number(row.unitCost) }}</template></el-table-column>
       <el-table-column label="来源" width="100"><template #default="{ row }"><el-button link type="primary" @click="toggleBatches(row)">查看批次</el-button></template></el-table-column>
     </el-table>
