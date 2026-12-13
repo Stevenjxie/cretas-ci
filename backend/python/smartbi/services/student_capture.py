@@ -1,4 +1,9 @@
-"""Short-lived, unsigned student answers. Never publish to the teacher corpus."""
+"""Short-lived, unsigned student answers. Never publish to the teacher corpus.
+
+Protected terms block samples across factories. A factory cannot contribute
+if any of its protected products lacks a usable name or alias. Unregistered
+short forms (e.g. 老卤鸭脖 for 老卤鸭脖王) are not detectable.
+"""
 import asyncio
 from collections import Counter
 from contextlib import contextmanager
@@ -10,6 +15,7 @@ import unicodedata
 
 from common import factory_secrecy as secrecy, llm_router
 from common.process_secret_sql import ALL_PROTECTED_TERMS_SQL, FACTORY_DIRECTORY_SQL
+from common.process_secret_terms import secret_terms, secret_terms_from_policy_rows
 from common.sample_text_rules import _ORG_SUFFIX, _PERSON_ROLE, _SURNAMES
 from smartbi import config, tenant_ctx
 from smartbi.services import training_consent as consent
@@ -111,7 +117,6 @@ _ACCOUNT = """
     SELECT u.username FROM users u JOIN factories f ON f.id = u.factory_id
     WHERE u.factory_id = $1 AND u.id = $2 AND u.is_active AND u.deleted_at IS NULL
       AND f.type = 'FACTORY' AND lower(u.role_code) = $3
-      AND NOT EXISTS (SELECT 1 FROM process_secret_policies WHERE factory_id = $1)
 """
 _INSERT = """
     INSERT INTO smart_bi_student_candidates
@@ -185,6 +190,31 @@ def _marked(text):
     return any(marker in normalized for marker in ("QA-", "QATEST_", "PROBE", "ACCEPTANCE", "SYNTHETIC", "EVAL"))
 
 
+def _secret_key(text):
+    return "".join(
+        ch for ch in unicodedata.normalize("NFKC", text).casefold()
+        if not ch.isspace() and ch not in "\u200b\u200c\u200d\u2060\ufeff"
+        and unicodedata.category(ch)[0] not in "PS"
+    )
+
+
+def _capture_keys(factory, products):
+    keys = set()
+    for row in products:
+        # Keep the origins separate: a short code may also be a valid alias.
+        names = secret_terms_from_policy_rows([{"name": row["name"], "aliases": row["aliases"]}])
+        if row["factory_id"] == factory and not names:
+            raise _Skip("unnamed_secret")
+        for term in names | secret_terms([{"id": row["id"]}]):
+            keys.add(_secret_key(term))
+        for code in secret_terms([{"code": row["code"]}]):
+            key = _secret_key(code)
+            if len(key) >= 3:
+                keys.add(key)
+    keys.discard("")
+    return keys
+
+
 async def _sanitize(factory, user, role, query, answer):
     pool = await config.get_cretas_pool()
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
@@ -204,9 +234,11 @@ async def _sanitize(factory, user, role, query, answer):
             raise _Skip("incomplete")
         people = await conn.fetch(_DIRECTORY, factory)
         lists = lists_from_rows([dict(row) for row in products], [row["name"] for row in people])
+    keys = _capture_keys(factory, products)
     texts = [_compact(t).casefold() for t in (query, answer)]
     if (not lists.directory or consent.qa_has_blocked_content(query, answer, directory=lists.directory)
             or cannot_be_shared(lists, query, answer)
+            or any(key in text for text in map(_secret_key, (query, answer)) for key in keys)
             or any(word in t for t in texts for word in _PROCESS)):
         raise _Skip("protected")
     # Keep explicit labels at a word boundary, including at the start.
