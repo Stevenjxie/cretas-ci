@@ -6,6 +6,8 @@ import com.cretas.aims.dto.ai.ProductionAIContext;
 import com.cretas.aims.dto.bom.BomCostSummaryDTO;
 import com.cretas.aims.service.AIContextService;
 import com.cretas.aims.service.BomService;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -33,6 +35,9 @@ import java.util.stream.Collectors;
 @Slf4j
 @Component
 public class ReportBomCostTool extends AbstractBusinessTool {
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Autowired
     private BomService bomService;
@@ -141,13 +146,13 @@ public class ReportBomCostTool extends AbstractBusinessTool {
         CostAIContext costContext = aiContextService.buildCostContext(factoryId, productTypeId, 10);
 
         // 工艺保密产品, 或累加的批次属于牵涉保密产品的计划: 不给任何成本数 (结构化字段和预格式化文本都不带)
+        boolean masked = OperationalCostVisibility.masked(priceMaskResolver);
         if (llmCostScope.forCurrentCaller(factoryId)
                 .coversProductOrAnyPlan(productTypeId, costContext.getCostSourcePlanIds())) {
             result.put("analysisType", "product_detail");
             result.put("productTypeId", productTypeId);
-            result.put("costWithheld", true);
-            result.put("message", com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.WITHHELD_REASON);
-            result.put("preformattedPrompt", com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.WITHHELD_REASON);
+            String reason = com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.WITHHELD_REASON;
+            withhold(result, masked ? reason + " " + OperationalCostVisibility.notice() : reason);
             return result;
         }
 
@@ -155,6 +160,13 @@ public class ReportBomCostTool extends AbstractBusinessTool {
         result.put("productTypeId", productTypeId);
         result.put("productName", costContext.getProductName());
         result.put("productCategory", costContext.getProductCategory());
+
+        if (masked) {
+            result.put("batchCount", costContext.getBatchCount());
+            result.put("totalQuantity", costContext.getTotalQuantity());
+            withhold(result, OperationalCostVisibility.notice());
+            return result;
+        }
 
         // BOM 理论成本
         Map<String, Object> bomCost = new HashMap<>();
@@ -230,9 +242,6 @@ public class ReportBomCostTool extends AbstractBusinessTool {
         summary.put("totalOutput", productionContext.getTotalOutput());
         summary.put("productCount", productionContext.getProductCount());
         summary.put("avgDailyOutput", productionContext.getAvgDailyOutput());
-        summary.put("totalCost", productionContext.getTotalCost());
-        summary.put("avgUnitCost", productionContext.getAvgUnitCost());
-        summary.put("costBreakdown", productionContext.getCostBreakdown());
         Integer excludedProtected = productionContext.getExcludedProtectedProductCount();
         if (excludedProtected != null && excludedProtected > 0) {
             summary.put("excludedProtectedProductCount", excludedProtected);
@@ -241,6 +250,15 @@ public class ReportBomCostTool extends AbstractBusinessTool {
         result.put("summary", summary);
 
         // 排名信息
+        // Never derive membership or ordering from costs for a masked caller.
+        if (OperationalCostVisibility.masked(priceMaskResolver)) {
+            String notice = OperationalCostVisibility.notice();
+            withhold(result, summary.containsKey("note") ? notice + " " + summary.get("note") : notice);
+            return result;
+        }
+        summary.put("totalCost", productionContext.getTotalCost());
+        summary.put("avgUnitCost", productionContext.getAvgUnitCost());
+        summary.put("costBreakdown", productionContext.getCostBreakdown());
         Map<String, Object> rankings = new HashMap<>();
         rankings.put("topByOutput", productionContext.getTopProductsByOutput());
         rankings.put("topByCost", productionContext.getTopProductsByCost());
@@ -317,6 +335,12 @@ public class ReportBomCostTool extends AbstractBusinessTool {
         result.put("preformattedPrompt", aiContextService.formatProductionContextForPrompt(productionContext));
 
         return result;
+    }
+
+    private static void withhold(Map<String, Object> result, String reason) {
+        result.put("costWithheld", true);
+        result.put("message", reason);
+        result.put("preformattedPrompt", reason);
     }
 
     @Override
