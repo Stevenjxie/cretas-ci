@@ -68,6 +68,8 @@ class ArApQueryMoneyContractTest {
         var access = mock(ArApAmountAccess.class);
         when(access.current("F006")).thenReturn(new ArApAmountAccess.Decision("F006", ACTOR,
                 canReadWriteFinance ? ArApAmountAccess.Scope.FACTORY : ArApAmountAccess.Scope.DENIED, List.of()));
+        when(access.currentAgingRows("F006")).thenReturn(new ArApAmountAccess.Decision("F006", ACTOR,
+                ArApAmountAccess.Scope.ROWS_ONLY, List.of()));
         ReflectionTestUtils.setField(controller, "amountAccess", access);
         return MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();

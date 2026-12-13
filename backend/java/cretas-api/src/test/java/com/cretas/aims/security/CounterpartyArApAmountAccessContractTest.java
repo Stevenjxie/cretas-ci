@@ -148,11 +148,11 @@ class CounterpartyArApAmountAccessContractTest {
     }
 
     @Test
-    void financeReadSeesCustomerAndSupplierBalancesWithoutArApGrant() throws Exception {
+    void financeReadAloneCannotSeeCustomerOrSupplierBalances() throws Exception {
         var finance = actor(5L, "finance_manager");
         revokeSupplementalRoles();
-        call(finance, CUSTOMERS).andExpect(status().isOk()).andExpect(jsonPath("$.data.currentBalance").value(42));
-        call(finance, SUPPLIERS).andExpect(status().isOk()).andExpect(jsonPath("$.data.currentBalance").value(78));
+        assertHiddenBalances(call(finance, CUSTOMERS).andExpect(status().isOk()), "currentBalance");
+        assertHiddenBalances(call(finance, SUPPLIERS).andExpect(status().isOk()), "currentBalance");
     }
 
     @Test
@@ -217,7 +217,17 @@ class CounterpartyArApAmountAccessContractTest {
     }
 
     @Test
-    void creditPrecheckKeepsItsBooleanOnlyResponseAndRequiresTheAmountGrant() throws Exception {
+    void creditPrecheckKeepsItsBooleanOnlyResponseAndRequiresEntry() throws Exception {
+        var reader = actor(4L, "finance_manager");
+        revokeSupplementalRoles();
+        var masked = call(reader, CREDIT + "?requestedAmount=170").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.exceeds").value(true));
+        assertHiddenBalances(masked, "creditLimit", "used", "available", "suggestedAction");
+        call(reader, CREDIT).andExpect(jsonPath("$.data.exceeds").doesNotExist());
+    }
+
+    @Test
+    void creditPrecheckPreservesAuthorizedAndDeniedResponses() throws Exception {
         call(sales, CREDIT + "?requestedAmount=170").andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.exceeds").value(true))
                 .andExpect(jsonPath("$.data.used").doesNotExist())

@@ -475,7 +475,7 @@ def test_alerts_viewer_role_strips_money_in_alert_list(
     """
     mod, client = analysis_legacy_client
 
-    def _fake(factory_id, range_):
+    def _fake(factory_id, range_, *, show_ledger):
         return [
             {
                 "metricCode": "REVENUE_DROP",

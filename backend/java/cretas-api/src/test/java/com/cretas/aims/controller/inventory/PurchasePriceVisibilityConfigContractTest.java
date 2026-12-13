@@ -142,6 +142,7 @@ class PurchasePriceVisibilityConfigContractTest {
     // null 使用服务端采购价默认名单：采购经理。
     private static final String DEFAULT_PURCHASE_PRICE_ROLES = null;
     private String priceRoles;
+    private String arApRoles;
     private MockMvc mvc;
 
     @BeforeEach
@@ -154,6 +155,8 @@ class PurchasePriceVisibilityConfigContractTest {
         priceRoles = null;
         when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW), org.mockito.ArgumentMatchers.isNull()))
                 .thenAnswer(inv -> priceRoles);
+        when(thresholds.getString(eq(F), eq(com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW), org.mockito.ArgumentMatchers.isNull()))
+                .thenAnswer(inv -> arApRoles);
         when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
         override.put("procurement_manager", new HashMap<>(Map.of("procurement", "rw")));
         override.put("finance_manager", new HashMap<>(Map.of("procurement", "-", "finance", "rw")));
@@ -922,12 +925,23 @@ class PurchasePriceVisibilityConfigContractTest {
         var purchasing = Map.of("purchaseAmount", "60", "totalAmount", "60",
                 "pendingReceiptAmount", "20", "pendingInvoiceAmount", "50");
         var payables = Map.of("pendingPayable", "35", "paidAmount", "15");
+        // Finance read alone grants neither amount group. Toggle each grant independently.
+        JsonNode readOnly = body(DEPT_ADMIN, url, 200).path("data");
+        assertTradeAmounts(readOnly, "supplierId", "SUP-1", purchasing, false);
+        assertTradeAmounts(readOnly, "supplierId", "SUP-1", payables, false);
+        arApRoles = "department_admin";
         JsonNode visible = body(DEPT_ADMIN, url, 200).path("data");
         assertTradeAmounts(visible, "supplierId", "SUP-1", purchasing, false);
         assertTradeAmounts(visible, "supplierId", "SUP-1", payables, true);
         priceRoles = "procurement_manager,department_admin";
         assertTradeAmounts(body(DEPT_ADMIN, url, 200).path("data"), "supplierId", "SUP-1", purchasing, true);
+        assertTradeAmounts(body(DEPT_ADMIN, url, 200).path("data"), "supplierId", "SUP-1", payables, true);
+        arApRoles = null;
+        JsonNode purchaseOnly = body(DEPT_ADMIN, url, 200).path("data");
+        assertTradeAmounts(purchaseOnly, "supplierId", "SUP-1", purchasing, true);
+        assertTradeAmounts(purchaseOnly, "supplierId", "SUP-1", payables, false);
 
+        arApRoles = "department_admin";
         grant("department_admin", "procurement", "-");
         priceRoles = null;
         JsonNode financeOnly = body(DEPT_ADMIN, url, 200).path("data");

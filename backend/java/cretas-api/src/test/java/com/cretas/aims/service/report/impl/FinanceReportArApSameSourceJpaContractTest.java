@@ -86,7 +86,7 @@ class FinanceReportArApSameSourceJpaContractTest {
         reports = (ProductionReportServiceImpl) ctor.newInstance(args);
         var amountAccess = mock(com.cretas.aims.security.ArApAmountAccess.class);
         when(amountAccess.current(FACTORY)).thenReturn(new com.cretas.aims.security.ArApAmountAccess.Decision(
-                FACTORY, null, com.cretas.aims.security.ArApAmountAccess.Scope.FACTORY, java.util.List.of(), true));
+                FACTORY, null, com.cretas.aims.security.ArApAmountAccess.Scope.FACTORY, java.util.List.of()));
         ReflectionTestUtils.setField(reports, "arApReportProjection", new ArApReportProjection(amountAccess, arApService));
     }
 

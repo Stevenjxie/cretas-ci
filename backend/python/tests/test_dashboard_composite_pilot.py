@@ -765,7 +765,7 @@ def endpoint_client(monkeypatch):
     # is covered separately by the dashboard price projection suite.
     from smartbi.services import insight_price_visibility
     async def purchase_granted(_request, spec):
-        assert spec == "PURCHASE"
+        assert spec in {"PURCHASE", "AR_AP"}
         return True
     monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices_for_spec", purchase_granted)
 

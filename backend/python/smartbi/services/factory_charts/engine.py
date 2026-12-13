@@ -1067,13 +1067,11 @@ def _build_dataset(dataset, request, can_price):
         # the PURCHASE price policy; the builder never derives amounts itself.
         from .purchase_order_sources import build as build_purchase_orders
         return build_purchase_orders(dataset, request)
-    if dataset.source.startswith('cashflow ·'):
-        # finance_sources loads this source only after Java verifies statement amounts.
+    if dataset.source.startswith(('cashflow ·', 'receivables ·')):
+        # Native sources have separate Java statement and AR_AP grants.
         from .financial_addons import build as financial_addons
         return financial_addons(dataset, request, can_price=True)
-    if dataset.source.startswith('receivables ·'):
-        charts, gaps = [], []
-    elif dataset.source.startswith(('production-inspection-fused ·', 'uploaded-production-inspection-fused ·')):
+    if dataset.source.startswith(('production-inspection-fused ·', 'uploaded-production-inspection-fused ·')):
         charts, gaps = [], []
     elif dataset.source.startswith('historical-inventory ·'):
         charts, gaps = historical_inventory(dataset)

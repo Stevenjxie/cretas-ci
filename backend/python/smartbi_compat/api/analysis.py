@@ -38,7 +38,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Iterable, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import text
 
 from smartbi_compat._java_compat import _format_decimal_half_up
@@ -46,7 +46,8 @@ from smartbi_compat._rbac_role import require_analytics_read
 from smartbi.services.dashboard_price_projection import price_projected_route
 from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.alert_thresholds import ALERT_SEVERITY, load_thresholds
-from smartbi_compat.api.analysis_finance import _decimal_to_number
+from smartbi_compat.api.analysis_finance import _decimal_to_number, ledger_visible
+from smartbi_compat.finance_locale import request_language, say
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
@@ -329,7 +330,7 @@ def _query_sales_data(factory_id: str, range_) -> list:
         ).all()
 
 
-def _query_finance_data(factory_id: str, range_) -> list:
+def _query_finance_data(factory_id: str, range_, *, show_ledger: bool = False) -> list:
     """Mirror SmartBiFinanceDataRepository.findByFactoryIdAndRecordDateBetween.
 
     Returns rows with columns needed by the finance generator: customer_name,
@@ -344,8 +345,9 @@ def _query_finance_data(factory_id: str, range_) -> list:
         )
         return []
 
+    ledger_columns = "customer_name, receivable_amount, aging_days, " if show_ledger else ""
     sql = text(
-        "SELECT customer_name, receivable_amount, aging_days, "
+        f"SELECT {ledger_columns}"
         "       budget_amount, actual_amount, "
         "       material_cost, labor_cost, overhead_cost "
         "FROM smart_bi_finance_data "
@@ -529,7 +531,7 @@ def _generate_sales_alerts(factory_id: str, range_: DateRange) -> list[dict]:
     return alerts
 
 
-def _generate_finance_alerts(factory_id: str, range_: DateRange) -> list[dict]:
+def _generate_finance_alerts(factory_id: str, range_: DateRange, *, show_ledger: bool) -> list[dict]:
     """Mirror RecommendationServiceImpl.generateFinanceAlerts (Java line 278-376).
 
     3 alert types:
@@ -537,14 +539,14 @@ def _generate_finance_alerts(factory_id: str, range_: DateRange) -> list[dict]:
       2. Cost over-budget (max 1 alert; uses _calculate_growth_rate semantics)
       3. Large receivable total (max 1 alert; sum vs amount thresholds)
     """
-    finance_data = _query_finance_data(factory_id, range_)
+    finance_data = _query_finance_data(factory_id, range_, show_ledger=show_ledger)
     if not finance_data:
         return []
     alerts: list[dict] = []
     th = _THRESHOLDS.finance
 
     # 1. Per-receivable aging alerts
-    for d in finance_data:
+    for d in (finance_data if show_ledger else ()):
         receivable = Decimal(str(d.receivable_amount)) if d.receivable_amount is not None else Decimal("0")
         if receivable <= 0:
             continue
@@ -602,6 +604,8 @@ def _generate_finance_alerts(factory_id: str, range_: DateRange) -> list[dict]:
             ))
 
     # 3. Large receivable total (max 1 alert)
+    if not show_ledger:
+        return alerts
     total_receivable = _sum_field(finance_data, "receivable_amount")
     if total_receivable > th.amount_red:
         alerts.append(_new_alert_dict(
@@ -685,7 +689,7 @@ def _generate_department_alerts(factory_id: str, range_: DateRange) -> list[dict
     return alerts
 
 
-def _generate_all_alerts(factory_id: str, range_: DateRange) -> list[dict]:
+def _generate_all_alerts(factory_id: str, range_: DateRange, *, show_ledger: bool) -> list[dict]:
     """Mirror RecommendationServiceImpl.generateAllAlerts (Java line 438-454).
 
     Concatenates sales+finance+department alerts, then sorts by severity DESC.
@@ -693,7 +697,7 @@ def _generate_all_alerts(factory_id: str, range_: DateRange) -> list[dict]:
     """
     all_alerts: list[dict] = []
     all_alerts.extend(_generate_sales_alerts(factory_id, range_))
-    all_alerts.extend(_generate_finance_alerts(factory_id, range_))
+    all_alerts.extend(_generate_finance_alerts(factory_id, range_, show_ledger=show_ledger))
     all_alerts.extend(_generate_department_alerts(factory_id, range_))
     all_alerts.sort(key=lambda a: -ALERT_SEVERITY[a["level"]])
     return all_alerts
@@ -949,6 +953,7 @@ async def list_datasources(
 @router.get("/api/mobile/{factory_id}/smart-bi/alerts")
 async def get_alerts(
     factory_id: str,
+    request: Request,
     category: Optional[str] = None,
     auth: AuthContext = Depends(require_analytics_read),
 ) -> dict[str, Any]:
@@ -961,15 +966,20 @@ async def get_alerts(
     concatenated and sorted by AlertLevel severity DESC (matches Java line 438-454).
     """
     range_ = DateRange.by_period("month")
+    mask = {}
     if category == "sales":
         alerts = _generate_sales_alerts(auth.factory_id, range_)
-    elif category == "finance":
-        alerts = _generate_finance_alerts(auth.factory_id, range_)
     elif category == "department":
         alerts = _generate_department_alerts(auth.factory_id, range_)
     else:
-        alerts = _generate_all_alerts(auth.factory_id, range_)
-    return wrap_response(strip_price_for_role(alerts, auth.role))
+        show_ledger = await ledger_visible(request)
+        generate = _generate_finance_alerts if category == "finance" else _generate_all_alerts
+        alerts = generate(auth.factory_id, range_, show_ledger=show_ledger)
+        if not show_ledger:
+            # Keep the legacy data list intact for non-ledger alerts.
+            mask = {"amountsHidden": True, "receivableAmount": None,
+                    "arApAmountNotice": say("AR_AP_DENIED", request_language(request))}
+    return {**wrap_response(strip_price_for_role(alerts, auth.role)), **mask}
 
 
 @router.get("/api/mobile/{factory_id}/smart-bi/recommendations")
