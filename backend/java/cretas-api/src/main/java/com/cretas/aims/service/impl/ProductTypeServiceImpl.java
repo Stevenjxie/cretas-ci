@@ -494,7 +494,10 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         if (dto.getShelfLifeDays() != null) productType.setShelfLifeDays(dto.getShelfLifeDays());
         if (dto.getSinglePotCapacity() != null) productType.setSinglePotCapacity(dto.getSinglePotCapacity());
         if (dto.getPackageSpec() != null) productType.setPackageSpec(dto.getPackageSpec());
-        if (dto.getNotes() != null) productType.setNotes(dto.getNotes());
+        if (dto.getNotes() != null && !dto.getNotes().equals(productType.getNotes())
+                && processSecretGuard != null && processSecretGuard.permitsNotesUpdate(factoryId, id)) {
+            productType.setNotes(dto.getNotes());
+        }
         // 下架闸必须在 setIsActive 之前 —— 它读的是实体里的**旧**状态来判方向。
         assertRetirable(productType, dto.getIsActive());
         if (dto.getIsActive() != null) productType.setIsActive(dto.getIsActive());

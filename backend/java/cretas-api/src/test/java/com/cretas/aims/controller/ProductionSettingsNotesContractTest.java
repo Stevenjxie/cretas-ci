@@ -87,7 +87,8 @@ class ProductionSettingsNotesContractTest {
     private final Decision allow = new Decision(ALLOW, null, "owner");
     private final Decision deny = new Decision(DENY, null, "no grant");
     private final ProductTypeRepository products = mock(ProductTypeRepository.class);
-    private final ProductTypeServiceImpl service = new ProductTypeServiceImpl(products, json, null, null, null);
+    private final ProductTypeServiceImpl service = new ProductTypeServiceImpl(products, json, null, null,
+            mock(com.cretas.aims.service.unit.ProductSpecificationConversionSyncService.class));
     private final AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "F", "staff");
 
     private MockMvc productApi() {
@@ -95,6 +96,8 @@ class ProductionSettingsNotesContractTest {
         product.setId("P");
         product.setFactoryId("F");
         product.setName("Fish");
+        product.setUnit("kg");
+        when(products.save(any(ProductType.class))).thenAnswer(inv -> inv.getArgument(0));
         product.setNotes("secret-step");
         when(products.findById("P")).thenReturn(Optional.of(product));
         when(products.findVisibleByFactoryId(eq("F"), any()))
@@ -115,6 +118,30 @@ class ProductionSettingsNotesContractTest {
         proxy.addAdvice(interceptor);
         return MockMvcBuilders.standaloneSetup(new ProductTypeController((ProductTypeService) proxy.getProxy(), null, assembly,
                 null, null, null, null)).build();
+    }
+
+    @Test void hiddenNotesSurviveRoundTripAndBlindEditsButOwnerCanEdit() throws Exception {
+        var mvc = productApi();
+        var stored = products.findById("P").orElseThrow();
+        when(access.decide(actor, "F", "P", VIEW_FULL)).thenReturn(deny);
+        for (String suffix : List.of("", ",\"notes\":null", ",\"notes\":\"\"", ",\"notes\":\"replace\"")) {
+            mvc.perform(put(PRODUCTS + "/P").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                    .contentType("application/json").content("{\"name\":\"Fillet\",\"unit\":\"kg\"" + suffix + "}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("Fillet"))
+                    .andExpect(jsonPath("$.data.notes").doesNotExist());
+            assertThat(stored.getNotes()).isEqualTo("secret-step");
+        }
+        when(access.decide(actor, "F", "P", VIEW_FULL)).thenReturn(allow);
+        var edit = com.cretas.aims.entity.processsecret.ProcessSecretAction.EDIT;
+        when(access.decide(actor, "F", "P", edit)).thenReturn(deny, allow);
+        when(access.audit(eq("F"), eq("P"), eq(actor), eq(edit), anyString(), anyString(), anyString()))
+                .thenReturn(true);
+        for (String expected : List.of("secret-step", "new-step")) {
+            mvc.perform(put(PRODUCTS + "/P").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                    .contentType("application/json").content("{\"name\":\"Fillet\",\"unit\":\"kg\",\"notes\":\"new-step\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.notes").value(expected));
+            assertThat(stored.getNotes()).isEqualTo(expected);
+        }
     }
 
     @Test void detailAndActiveListHonorDecisionAndHideOnError() throws Exception {
@@ -142,6 +169,30 @@ class ProductionSettingsNotesContractTest {
         String body = productApi().perform(get(PRODUCTS + "/templates")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).contains("Fish").doesNotContain("secret-step");
+    }
+
+    @Test void updateToolCannotOverwriteHiddenNotesViaDescription() throws Exception {
+        productApi();
+        var stored = products.findById("P").orElseThrow();
+        when(products.findByIdAndFactoryId("P", "F")).thenReturn(Optional.of(stored));
+        var tool = new com.cretas.aims.ai.tool.impl.dataop.ProductUpdateTool();
+        ReflectionTestUtils.setField(tool, "productTypeRepository", products);
+        ReflectionTestUtils.setField(tool, "processSecretGuard", new ProcessSecretRecipeGuard(null, access));
+        when(access.decide(actor, "F", "P", VIEW_FULL)).thenReturn(deny, allow);
+        var edit = com.cretas.aims.entity.processsecret.ProcessSecretAction.EDIT;
+        when(access.decide(actor, "F", "P", edit)).thenReturn(allow);
+        when(access.audit(eq("F"), eq("P"), eq(actor), eq(edit), anyString(), anyString(), anyString()))
+                .thenReturn(true);
+        ReflectionTestUtils.setField(tool, "objectMapper", json);
+        var call = ToolCall.of("2", tool.getToolName(),
+                "{\"productTypeId\":\"P\",\"productName\":\"Fillet\",\"description\":\"blind\"}");
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            tool.execute(call, Map.of("factoryId", "F", "userId", 7L));
+            assertThat(stored.getName()).isEqualTo("Fillet");
+            assertThat(stored.getNotes()).isEqualTo("secret-step");
+            tool.execute(call, Map.of("factoryId", "F", "userId", 7L));
+            assertThat(stored.getNotes()).isEqualTo("blind");
+        }
     }
 
     @Test void queryToolHonorsDecision() throws Exception {
