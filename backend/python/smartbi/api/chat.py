@@ -3445,6 +3445,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             ):
                                 yield event
                             return
+                        if isinstance(e, LocalModelBusy):
+                            msg = _stream_failure_message(e)
+                            yield _sse_event("done", {"success": False, "error": msg, "answer": msg,
+                                                      "charts": []})
+                            return
                         from common.llm_client import EgressRedactionError, egress_refusal_message
                         if isinstance(e, EgressRedactionError):
                             # 外发被拦: 明说没发出 (复审 H3)
