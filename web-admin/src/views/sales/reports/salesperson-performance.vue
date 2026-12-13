@@ -5,9 +5,14 @@ const { t } = useT();
 
 import { ref, onMounted } from 'vue';
 import { fetchSalespersonPerformance, type SalespersonReport } from '@/api/salesPreset';
-import { money, pct, reportErrorText, monthToDateRange } from './reportFormat';
+import { missingAmount, useReportAmounts, reportErrorText, monthToDateRange } from './reportFormat';
 
 const data = ref<SalespersonReport | null>(null);
+const { money, pct, amountsHidden, amountsNote } = useReportAmounts(() => {
+  const report = data.value;
+  return !!report && (report.amountsHidden === true || missingAmount(report.summary) || missingAmount(report.unassigned)
+    || report.rank.some(missingAmount));
+});
 const loading = ref(false);
 const errorText = ref('');
 const dateRange = ref<[string, string]>(monthToDateRange());
@@ -47,6 +52,7 @@ onMounted(load);
       </div>
     </div>
 
+    <CompatAlert v-if="amountsHidden" :title="amountsNote" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
     <CompatAlert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="block" />
 
     <template v-if="data">
@@ -87,7 +93,7 @@ onMounted(load);
           <template #default="{ row }">{{ money(row.paid) }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.reports_salesperson_performance.label_a787653501cb')" width="150">
-          <template #default="{ row }"><span :class="{ warn: row.unpaid > 0 }">{{ money(row.unpaid) }}</span></template>
+          <template #default="{ row }"><span :class="{ warn: !amountsHidden && row.unpaid > 0 }">{{ money(row.unpaid) }}</span></template>
         </CompatTableColumn>
       </CompatTable>
     </template>

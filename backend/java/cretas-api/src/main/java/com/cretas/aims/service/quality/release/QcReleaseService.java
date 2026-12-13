@@ -1,5 +1,7 @@
 package com.cretas.aims.service.quality.release;
 
+import com.cretas.aims.i18n.InterfaceMessages;
+
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.RawMaterialType;
@@ -218,7 +220,7 @@ public class QcReleaseService {
                     openDeviations(factoryId, QcReleaseRecord.TargetType.SEMI_FINISHED, s, null, null), null));
         }
         for (MaterialBatch w : wips) {
-            out.add(new PendingItem(QcReleaseRecord.TargetType.WIP_MATERIAL_BATCH, w.getId(), "在制半成品",
+            out.add(new PendingItem(QcReleaseRecord.TargetType.WIP_MATERIAL_BATCH, w.getId(), InterfaceMessages.text("qc.wip"),
                     w.getBatchNumber(), w.getProductTypeId(), names.get(w.getProductTypeId()),
                     w.getCurrentQuantity(), w.getQuantityUnit(), w.getCreatedAt(),
                     openDeviations(factoryId, QcReleaseRecord.TargetType.WIP_MATERIAL_BATCH, null, w, null), null));

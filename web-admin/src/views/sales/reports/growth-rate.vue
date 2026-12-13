@@ -5,9 +5,13 @@ const { t } = useT();
 
 import { ref, onMounted } from 'vue';
 import { fetchGrowthRate, type GrowthReport } from '@/api/salesPreset';
-import { money, signedPct, rateClass, reportErrorText, currentYearMonth } from './reportFormat';
+import { missingAmount, useReportAmounts, reportErrorText, currentYearMonth } from './reportFormat';
 
 const data = ref<GrowthReport | null>(null);
+const { money, signedPct, rateClass, amountsHidden, amountsNote } = useReportAmounts(() => {
+  const report = data.value;
+  return !!report && (report.amountsHidden === true || report.months.some(missingAmount));
+});
 const loading = ref(false);
 const errorText = ref('');
 const endMonth = ref<string>(currentYearMonth());
@@ -51,6 +55,7 @@ onMounted(load);
       {{ t('sales.reports_growth_rate.text_16f98b286502') }}
     </p>
 
+    <CompatAlert v-if="amountsHidden" :title="amountsNote" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
     <CompatAlert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="block" />
 
     <CompatTable class="cs-table" v-if="data" v-loading="loading" :data="[...data.months].reverse()" stripe>
