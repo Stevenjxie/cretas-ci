@@ -11,6 +11,7 @@ import { ElMessage } from 'element-plus';
 import viewerStatus from '../../../../../backend/python/tests/fixtures/excel_async_viewer.json';
 
 const HEADERS = ['产品名称', '数量', '销售额'];
+const detect = vi.fn();
 const status = vi.fn();
 const confirmSave = vi.fn();
 const analyze = vi.fn();
@@ -23,7 +24,7 @@ vi.mock('@/api/smartbi', () => ({
   uploadFileAsync: vi.fn(async () => ({ success: true, uploadId: 91 })),
   pollUploadStatus: (...a: unknown[]) => status(...a),
   confirmUploadAndPersist: (...args: unknown[]) => confirmSave(...args),
-  detectTableRegions: vi.fn(async () => ({ success: false, totalRegions: 0, regions: [] })),
+  detectTableRegions: (...args: unknown[]) => detect(...args),
 }));
 vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({ canViewPrice: true, canWrite: () => true }),
@@ -66,7 +67,7 @@ const TableColumnStub = {
     <div class="col-stub" :data-prop="prop" :data-label="label">
       <div class="col-header"><slot name="header" /></div>
       <div class="col-cell" v-for="(row, i) in tableRows()" :key="i">
-        <slot v-bind="{ row: row, $index: i }" />
+        <slot v-bind="{ row: row, $index: i }">{{ row[prop] }}</slot>
       </div>
     </div>`,
 };
@@ -270,5 +271,90 @@ describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
     for (const [request] of confirmSave.mock.calls) {
       expect(request).toMatchObject({ uploadId: 91 });
     }
+  });
+});
+
+describe('detect-regions preview', () => {
+  // B715 region-final.json plus a second region to open the selection dialog.
+  const original = {
+    "index": 0,
+    "startRow": 0,
+    "endRow": 3,
+    "headerRow": 0,
+    "previewCols": [
+      "日期",
+      "产品名称",
+      "销售数量",
+      "销售收入",
+      "销售成本"
+    ],
+    "sampleRows": 3,
+    "previewData": [
+      [
+        "2026-12-01",
+        "QA-STAGE-1213-1",
+        "10",
+        null,
+        null
+      ],
+      [
+        "2026-12-02",
+        "鸡翅",
+        "20",
+        null,
+        null
+      ],
+      [
+        "2026-12-03",
+        "QA-STAGE-1213-3",
+        "30",
+        null,
+        null
+      ]
+    ],
+    "maskedColumns": [
+      "销售收入",
+      "销售成本"
+    ]
+  };
+  async function preview() {
+    const shifted = {
+      ...original, index: 1, startRow: 5, headerRow: 5, endRow: 8,
+      previewCols: ['  ', ...original.previewCols, 'A', 'B', 'C', 'D'],
+      previewData: original.previewData.map(row => ['X', ...row, 'a', 'b', 'c', 'd']),
+    };
+    detect.mockResolvedValueOnce({ success: true, totalRegions: 2, regions: [original, shifted] });
+    const wrapper = mount(ExcelUpload, { global: { stubs, directives: { loading: () => undefined } } });
+    const raw = new File(['x'], 'regions.xlsx');
+    await wrapper.findComponent(UploadStub).props('onChange')({ name: raw.name, raw });
+    await flushPromises();
+    expect(detect).toHaveBeenCalledWith(raw);
+    const cards = wrapper.findAll('.region-card');
+    expect(cards).toHaveLength(2);
+    return { wrapper, cards };
+  }
+
+  it('renders each restricted cell including after a blank header', async () => {
+    const { wrapper, cards } = await preview();
+    const values = cards.map(card => card.findAll('.col-stub').map(col => col.findAll('.col-cell').map(c => c.text())));
+    console.log('B724 mounted', JSON.stringify(cards.map((card, i) => ({
+      meta: card.get('.region-meta').text(), columns: card.get('.region-cols').text(), values: values[i],
+    }))));
+    const hidden = Array(3).fill(PRICE_MASKED_TEXT);
+    for (const cols of values) {
+      expect(cols.slice(-3)).toEqual([['10', '20', '30'], hidden, hidden]);
+    }
+    wrapper.unmount();
+  });
+
+  it('counts named headers only and preserves the blank column position', async () => {
+    const { wrapper, cards } = await preview();
+    const card = cards[1];
+    expect(card.get('.region-meta').text()).toContain('9 列');
+    expect(card.get('.region-cols-more').text()).toContain('9 列');
+    expect(card.get('.el-tag').text()).toBe('列 1');
+    expect(card.get('.col-stub').attributes('data-label')).toBe('列 1');
+    expect(card.get('.col-cell').text()).toBe('X');
+    wrapper.unmount();
   });
 });

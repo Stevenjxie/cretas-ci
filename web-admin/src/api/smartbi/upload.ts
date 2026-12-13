@@ -30,7 +30,8 @@ export interface TableRegion {
   headerRow: number;
   previewCols: string[];
   sampleRows: number;
-  previewData: string[][];
+  previewData: (string | null)[][];
+  maskedColumns?: string[];
 }
 
 export interface DetectRegionsResponse {
