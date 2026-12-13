@@ -8,6 +8,9 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.processing.ProcessingBatchDetailTool;
 import com.cretas.aims.ai.tool.impl.report.ReportBomCostTool;
+import com.cretas.aims.ai.tool.impl.report.ReportTrendsTool;
+import com.cretas.aims.service.ReportService;
+import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.dto.ai.CostAIContext;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
@@ -74,6 +77,8 @@ class OperationalCostToolsContractTest {
     private final Map<String, Map<String, String>> levels = new HashMap<>();
     private final ProcessingBatchDetailTool batchTool = new ProcessingBatchDetailTool();
     private final ReportBomCostTool bom = new ReportBomCostTool();
+    private final ReportTrendsTool trends = new ReportTrendsTool();
+    private final ReportService reports = mock(ReportService.class);
     private final ProductionBatch batch = new ProductionBatch();
     private final CostAIContext product = CostAIContext.builder()
             .factoryId(F).productTypeId("PX").productName("Widget").batchCount(3)
@@ -140,7 +145,16 @@ class OperationalCostToolsContractTest {
         ReflectionTestUtils.setField(advice, "userRepository", users);
         ReflectionTestUtils.setField(advice, "objectMapper", mapper);
         PriceMaskResolver resolver = new PriceMaskResolver(mobile, users, permissions);
-        for (var tool : List.of(batchTool, bom)) {
+        ReflectionTestUtils.setField(trends, "reportService", reports);
+        when(reports.getTrendsDashboard(eq(F), anyString(), anyString(), anyInt())).thenReturn(Map.of(
+                "productionTrend", List.of(Map.of("output", 82, "unitCost", 31.41)),
+                "qualityTrend", List.of(Map.of("passRate", 93)),
+                "costTrend", List.of(Map.of("value", 83.17, "totalCost", 83.17))));
+        when(reports.getPeriodComparisonReport(eq(F), any(), any(), any(), any())).thenAnswer(inv ->
+                new HashMap<>(Map.of("period1", new HashMap<>(Map.of("output", 80, "orderCount", 7, "cost", 100)),
+                        "period2", new HashMap<>(Map.of("output", 120, "cost", 147.81, "costRatio", 52.36)),
+                        "comparison", new HashMap<>(Map.of("outputChangeRate", 50, "costChangeRate", 47.81)))));
+        for (var tool : List.of(batchTool, bom, trends)) {
             ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
         }
         batch.setBatchNumber("BT-42");
@@ -182,6 +196,59 @@ class OperationalCostToolsContractTest {
         ReflectionTestUtils.setField(dispatch, "pricePermissionService", permissions);
     }
 
+    @Test
+    void trendsRespectRequestCostVisibility() throws Exception {
+        levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
+        bind("finance_manager");
+        var visible = call(trends, "finance_manager", Map.of());
+        assertThat(visible.getStatus()).isEqualTo("SUCCESS");
+        assertThat(mapper.writeValueAsString(visible.getResultData())).contains("100", "147.81", "47.81", "83.17");
+        assertThat(new ResultFormatterServiceImpl().format(visible)).contains("100", "147.81", "47.81%");
+        bind("viewer");
+        hiddenTrends("viewer");
+        bind("finance_manager", false);
+        hiddenTrends("finance_manager");
+        RequestContextHolder.resetRequestAttributes();
+        hiddenTrends("finance_manager");
+        bind("finance_manager");
+        when(mobile.getUserFromToken("finance_manager")).thenThrow(new IllegalStateException());
+        hiddenTrends("finance_manager");
+        PriceMaskResolver broken = mock(PriceMaskResolver.class);
+        when(broken.shouldMaskOperationalCost(any())).thenThrow(new IllegalStateException());
+        ReflectionTestUtils.setField(trends, "priceMaskResolver", broken);
+        hiddenTrends("finance_manager");
+        verify(redundancy, never()).isRedundant(anyString(), eq(trends.getToolName()), any());
+    }
+
+    private void hiddenTrends(String role) throws Exception {
+        var response = call(trends, role, Map.of());
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        String display = new ResultFormatterServiceImpl().format(response);
+        String payload = mapper.writeValueAsString(response);
+        assertThat(payload + display).doesNotContain("上期 100", "147.81", "47.81", "83.17", "31.41", "52.36",
+                "costTrend", "costChange", "unitCost", "costRatio", "成本：本期");
+        assertThat(response.getMessage()).contains("当前权限下不显示成本金额");
+        assertThat(display).contains("当前权限下不显示成本金额", "本期 120", "上期 80", "50%");
+        var data = mapper.valueToTree(response.getResultData());
+        assertThat(data.at("/comparison/period1/cost").isMissingNode()).isTrue();
+        assertThat(data.at("/comparison/period2/cost").isMissingNode()).isTrue();
+        assertThat(data.at("/comparison/period1/orderCount").asInt()).isEqualTo(7);
+        assertThat(data.at("/data/qualityTrend/0/passRate").asInt()).isEqualTo(93);
+        assertThat(data.at("/data/productionTrend/0/output").asInt()).isEqualTo(82);
+    }
+
+    @Test
+    void dailyCostSeriesIsHiddenEvenWithoutComparison() throws Exception {
+        bind("viewer");
+        var response = call(trends, "viewer", Map.of("metric", "COST"), "只要日序列，不比较");
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        var data = mapper.valueToTree(response.getResultData());
+        assertThat(data.has("comparison")).isFalse();
+        assertThat(data.path("metric").asText()).isEqualTo("COST");
+        assertThat(mapper.writeValueAsString(response)).doesNotContain("83.17", "31.41", "costTrend", "unitCost");
+        assertThat(new ResultFormatterServiceImpl().format(response)).contains("当前权限下不显示成本金额");
+    }
+
     @AfterEach
     void clear() {
         RequestContextHolder.resetRequestAttributes();
@@ -201,13 +268,17 @@ class OperationalCostToolsContractTest {
     }
 
     private IntentExecuteResponse call(ToolExecutor tool, String role, Map<String, Object> params) {
+        return call(tool, role, params, tool.getToolName());
+    }
+
+    private IntentExecuteResponse call(ToolExecutor tool, String role, Map<String, Object> params, String input) {
         ReflectionTestUtils.setField(tool, "priceView", advice);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         String name = tool.getToolName();
         var intent = AIIntentConfig.builder().intentCode(name.toUpperCase(java.util.Locale.ROOT))
                 .intentCategory("REPORT").intentName(name).toolName(name).build();
         return dispatch.executeWithTool(tool, F, IntentExecuteRequest.builder()
-                .userInput(name).context(new HashMap<>(params)).build(), intent, idOf.get(role), role, null);
+                .userInput(input).context(new HashMap<>(params)).build(), intent, idOf.get(role), role, null);
     }
 
     @ParameterizedTest
@@ -218,6 +289,9 @@ class OperationalCostToolsContractTest {
             String expected = language.equals("en-US") ? "The amounts are hidden" : "Gli importi non sono visibili";
             assertThat(call(batchTool, "viewer", Map.of("batchId", "BT-42")).getMessage()).contains(expected);
             assertThat(call(bom, "viewer", Map.of()).getMessage()).contains(expected);
+            var response = call(trends, "viewer", Map.of());
+            assertThat(response.getMessage()).contains(expected);
+            assertThat(new ResultFormatterServiceImpl().format(response)).contains(expected);
         }
     }
 
