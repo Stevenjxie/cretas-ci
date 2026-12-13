@@ -1,6 +1,7 @@
 package com.cretas.aims.service.importrecon;
 
 import com.cretas.aims.client.PythonSmartBIClient;
+import com.cretas.aims.config.datasource.SmartBIPostgresDataSourceConfig;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.controller.ImportReconController;
 import com.cretas.aims.controller.SmartBIUploadController;
@@ -24,6 +25,7 @@ import com.cretas.aims.service.smartbi.impl.ExcelDynamicParserServiceImpl;
 import com.cretas.aims.service.smartbi.impl.SmartBIFileStorageService;
 import com.cretas.aims.service.smartbi.impl.SmartBIUploadFlowServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariDataSource;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -31,9 +33,12 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -42,11 +47,15 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static com.cretas.aims.service.importrecon.ImportReconEngine.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class ImportReconPostgresContractTest {
@@ -57,6 +66,7 @@ class ImportReconPostgresContractTest {
     private JdbcTemplate smart;
     private String coreSchema;
     private String smartSchema;
+    private String smartRole;
     private ImportReconStore store;
     private ImportReconCapture capture;
 
@@ -106,6 +116,111 @@ class ImportReconPostgresContractTest {
         if (root == null) return;
         root.execute("DROP SCHEMA IF EXISTS " + smartSchema + " CASCADE");
         root.execute("DROP SCHEMA IF EXISTS " + coreSchema + " CASCADE");
+        if (smartRole != null) root.execute("DROP ROLE IF EXISTS " + smartRole);
+    }
+
+    private HikariDataSource scopedSmartBi() {
+        smartRole = "b655_" + smartSchema;
+        root.execute("CREATE ROLE " + smartRole + " LOGIN NOSUPERUSER NOBYPASSRLS");
+        root.execute("GRANT USAGE ON SCHEMA " + smartSchema + " TO " + smartRole);
+        for (String table : List.of("smart_bi_pg_excel_uploads", "smart_bi_dynamic_data")) {
+            smart.execute("ALTER TABLE " + table + " ENABLE ROW LEVEL SECURITY");
+            smart.execute("ALTER TABLE " + table + " FORCE ROW LEVEL SECURITY");
+            smart.execute("CREATE POLICY factory_scope ON " + table
+                    + " USING (factory_id = current_setting('app.factory_id', true))"
+                    + " WITH CHECK (factory_id = current_setting('app.factory_id', true))");
+            smart.execute("GRANT SELECT, INSERT ON " + table + " TO " + smartRole);
+        }
+        var config = new SmartBIPostgresDataSourceConfig();
+        String url = DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
+        ReflectionTestUtils.setField(config, "jdbcUrl", url + "?currentSchema=" + smartSchema);
+        ReflectionTestUtils.setField(config, "username", smartRole);
+        ReflectionTestUtils.setField(config, "password", "");
+        ReflectionTestUtils.setField(config, "driverClassName", "org.postgresql.Driver");
+        ReflectionTestUtils.setField(config, "maxPoolSize", 2);
+        ReflectionTestUtils.setField(config, "connectionTimeout", 5000L);
+        return (HikariDataSource) config.smartbiPostgresDataSource();
+    }
+
+    @Test
+    void schedulerReadsUploadAndRowsAsQueuedFactory() {
+        profiles();
+        rows(1, DATE, false, Map.of("24010", 2));
+        rows(2, DATE, true, Map.of("24010", 5));
+        upload("day.xlsx", "day bytes", sheet(DATE, "day", 1, 1L));
+        upload("lot.xlsx", "lot bytes", sheet(DATE, "lot", 1, 2L));
+        smart.update("INSERT INTO smart_bi_pg_excel_uploads VALUES (9, 'F_OTHER', ?,"
+                + " 'COMPLETED', 1, '{\"reconHeaderSignature\":\"day\"}', 'PRODUCTION')", DATE);
+
+        try (var source = scopedSmartBi()) {
+            assertThat(new JdbcTemplate(source).queryForObject(
+                    "SELECT count(*) FROM smart_bi_pg_excel_uploads", Integer.class)).isZero();
+            new ImportReconCapture(store, new ImportReconRows(source)).poll();
+            assertThat(summary().status()).isEqualTo("MEASURED");
+            assertThat(summary().run().checkedDays()).isEqualTo(1);
+            assertThat(summary().differences()).singleElement()
+                    .satisfies(diff -> assertThat(diff.difference()).isEqualByComparingTo("-3"));
+            assertThat(new JdbcTemplate(source).queryForObject(
+                    "SELECT count(*) FROM smart_bi_pg_excel_uploads", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void streamingUploadWritesBothSmartBiTablesUnderRequestFactory() throws Exception {
+        try (var source = scopedSmartBi(); var workers = Executors.newSingleThreadExecutor()) {
+            var parser = new ExcelDynamicParserServiceImpl(null);
+            var python = mock(PythonSmartBIClient.class);
+            when(python.isAvailable()).thenReturn(true);
+            var config = new PythonSmartBIConfig();
+            config.setEnabled(true);
+            var mapper = new ObjectMapper();
+            when(python.parseExcel(any(), eq(FACTORY), isNull(), eq(0), eq(0))).thenReturn(
+                    mapper.readValue("""
+                            {"success":true,"direction":"row","structure":{"headerRows":1,"dataStartRow":1}}
+                            """, ExcelParseResponse.class));
+            var dynamic = mock(DynamicDataPersistenceService.class);
+            var jdbc = new JdbcTemplate(source);
+            var tx = new TransactionTemplate(new JdbcTransactionManager(source));
+            // The flow and its executor are real. Replace the mapping/storage collaborators
+            // with a deterministic write of both upload entities through the production pool.
+            when(dynamic.persistDynamic(eq(FACTORY), any(), eq("stream.xlsx"))).thenAnswer(call ->
+                    tx.execute(status -> {
+                        jdbc.update("INSERT INTO smart_bi_pg_excel_uploads VALUES"
+                                + " (81, ?, ?, 'COMPLETED', 1, NULL, 'PRODUCTION')", FACTORY, DATE);
+                        jdbc.update("INSERT INTO smart_bi_dynamic_data VALUES"
+                                + " (81, ?, 0, '{\"qty\":2}')", FACTORY);
+                        return DynamicDataPersistenceService.DynamicPersistenceResult.success(
+                                81L, "PRODUCTION", 1, List.of());
+                    }));
+            var legacy = mock(ExcelDataPersistenceService.class);
+            when(legacy.detectDataType(any())).thenReturn(ExcelDataPersistenceService.DataType.GENERAL);
+            var flow = new SmartBIUploadFlowServiceImpl(parser, legacy, mock(ChartTemplateService.class),
+                    null, null, null, null);
+            ReflectionTestUtils.setField(flow, "pythonClient", python);
+            ReflectionTestUtils.setField(flow, "pythonConfig", config);
+            ReflectionTestUtils.setField(flow, "postgresEnabled", true);
+            ReflectionTestUtils.setField(flow, "dynamicPersistenceService", dynamic);
+            ReflectionTestUtils.setField(flow, "fileStorageService", mock(SmartBIFileStorageService.class));
+            ReflectionTestUtils.setField(flow, "smartbiExecutor", workers);
+            var controller = new SmartBIUploadController(parser, flow, python, config, mapper, null, null);
+            var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+            var pending = mvc.perform(multipart("/api/mobile/{factory}/smart-bi/upload-batch-stream", FACTORY)
+                    .file(workbook("stream.xlsx", new String[][]{{"code", "qty"}, {"24010", "2"}}))
+                    .param("sheetConfigs", """
+                            [{"sheetIndex":0,"headerRow":-1,"autoConfirm":true}]
+                            """)
+                    .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 4L, FACTORY,
+                                    "factory_super_admin"))).andReturn();
+            pending.getAsyncResult(TimeUnit.SECONDS.toMillis(15));
+            var response = mvc.perform(asyncDispatch(pending)).andReturn().getResponse();
+            assertThat(response.getContentAsString()).contains("\"successCount\":1");
+            assertThat(smart.queryForObject(
+                    "SELECT factory_id FROM smart_bi_pg_excel_uploads WHERE id = 81", String.class)).isEqualTo(FACTORY);
+            assertThat(smart.queryForObject(
+                    "SELECT row_data->>'qty' FROM smart_bi_dynamic_data WHERE upload_id = 81 AND factory_id = ?",
+                    String.class, FACTORY)).isEqualTo("2");
+        }
     }
 
     @Test

@@ -190,7 +190,8 @@ def test_platform_can_manage_system_thresholds(client, thresholds):
 
 
 @pytest.mark.parametrize("headers, identity", [
-    *IDENTITIES,
+    *(item for item in IDENTITIES if item.id != "legacy-platform"),
+    pytest.param(bearer("platform_admin", "PLATFORM"), "own", id="legacy-platform-denied"),
     pytest.param(bearer("platform_admin", OWN), "own", id="factory-role-alias"),
     pytest.param(bearer("factory_super_admin", "PLATFORM"), "own", id="platform-tenant-without-role"),
     pytest.param(bearer("auditor", "PLATFORM", actorType="PLATFORM_ADMIN"), "own", id="platform-auditor"),
@@ -237,7 +238,8 @@ def telemetry_store(monkeypatch):
 
 
 @pytest.mark.parametrize("headers, identity", [
-    *IDENTITIES,
+    *(item for item in IDENTITIES if item.id != "legacy-platform"),
+    pytest.param(bearer("platform_admin", "PLATFORM"), "own", id="legacy-platform-denied"),
     pytest.param({"X-Internal-Secret": INTERNAL, "X-Factory-Id": OWN}, "internal", id="service"),
 ])
 @pytest.mark.parametrize("path, expected_reads", [
@@ -258,7 +260,10 @@ def test_platform_telemetry_reads(client, monkeypatch, telemetry_store, headers,
         assert response.status_code == 200
         pool.assert_awaited_once()
         conn.transaction.assert_called_once_with(readonly=True)
-        conn.execute.assert_awaited_once_with("SELECT set_config('app.factory_id', '', true)")
+        conn.execute.assert_awaited_once_with(
+            "SELECT set_config('app.factory_id', $1, true), set_config('app.smartbi_platform_scope', 'on', true)",
+            "__platform__",
+        )
         assert conn.fetch.await_count + conn.fetchrow.await_count == expected_reads
         assert embed.await_count == int("by-similarity" in path)
         if path.endswith("export.csv"):
@@ -356,6 +361,9 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
             ALTER TABLE {usage} FORCE ROW LEVEL SECURITY;
             ALTER TABLE {egress} ENABLE ROW LEVEL SECURITY;
         """)
+        migrations = Path(__file__).resolve().parents[1] / "smartbi" / "database" / "migrations"
+        revised = next(migrations.glob("V20261211_01__*.sql")).read_text(encoding="utf-8")
+        scoped = revised.split("$$")[1]
         for migration, table, policy in [
             ("V20260502_03__rls_uploads_analyses_fallback.sql", fallback, "tenant_select"),
             ("V20260502_03__rls_uploads_analyses_fallback.sql", fallback, "tenant_update"),
@@ -363,6 +371,8 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
             ("V20260531_01__create_llm_egress_audit.sql", egress, "tenant_select_egress"),
         ]:
             await admin.execute(_telemetry_policy(migration, table, policy))
+            new_check = f" WITH CHECK ({scoped})" if policy == "tenant_update" else ""
+            await admin.execute(f"ALTER POLICY {policy} ON {table} USING ({scoped}){new_check}")
         await admin.executemany(f"INSERT INTO {fallback} (id, factory_id) VALUES ($1, $2)", [
             (1, OWN), (2, OTHER), (3, None),
         ])
@@ -421,7 +431,7 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
                     refused = await api.post(f"{FALLBACK}/{log_id}/feedback", headers=viewer, json=feedback)
                     assert refused.status_code == 404 and OTHER not in refused.text
 
-        assert observed_scopes == ["PLATFORM"] * 3 + [OWN] * 4
+        assert observed_scopes == ["__platform__"] * 3 + [OWN] * 4
         stored = await admin.fetch(f"SELECT user_feedback, feedback_comment FROM {fallback} ORDER BY id")
         assert [tuple(row) for row in stored] == [(-1, "needs more detail"), (None, None), (None, None)]
     finally:

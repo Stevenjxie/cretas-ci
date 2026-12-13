@@ -114,7 +114,32 @@ INTERNAL_ONLY_PREFIXES = (
     "/api/efficiency",
 )
 REFRESH_TOKEN_TYPE = "refresh"
+_FACTORY_VIEW_MARKERS = ("platformFactoryView", "viewFactoryId", "viewReadOnly")
+_FACTORY_VIEW_KEY_LABEL = b"cretas-platform-factory-view-v1"
+_FACTORY_VIEW_READ_PREFIXES = (
+    "/api/client-requirement/gap-analysis/",
+    "/api/client-requirement/guide-config/",
+)
 _INTERNAL_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _verified_platform_view_target(claims: dict) -> Optional[str]:
+    """Target from a signed, read-only platform view token issued by Java."""
+    from smartbi.tenant_ctx import is_real_factory
+
+    target = claims.get("viewFactoryId")
+    issued, expires = claims.get("iat"), claims.get("exp")
+    if (
+        claims.get("platformFactoryView") is True
+        and claims.get("viewReadOnly") is True
+        and claims.get("role") in ("super_admin", "platform_admin")
+        and is_real_factory(target)
+        and len(target) <= 64 and _INTERNAL_IDENTITY.fullmatch(target)
+        and type(issued) is int and type(expires) is int
+        and 0 < expires - issued <= 900
+    ):
+        return target
+    return None
 
 
 def _bounded_internal_identity(headers: dict[str, str], name: str) -> Optional[str]:
@@ -197,6 +222,10 @@ class JWTAuthMiddleware:
             self.jwt_secret: Optional[bytes] = key_bytes
         else:
             self.jwt_secret = None
+        self.factory_view_key = (
+            hmac.digest(self.jwt_secret, _FACTORY_VIEW_KEY_LABEL, "sha256")
+            if self.jwt_secret is not None else None
+        )
         logger.info(f"JWTAuthMiddleware initialized, enabled={enabled}")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
@@ -390,7 +419,7 @@ class JWTAuthMiddleware:
         scope["state"]["role"] = claims.get("role")
         scope["state"]["auth_method"] = "jwt"
         scope["state"]["platform_view_marker"] = any(
-            key in claims for key in ("platformFactoryView", "viewFactoryId", "viewReadOnly")
+            key in claims for key in _FACTORY_VIEW_MARKERS
         )
         # Mirror Java's explicit platform actor namespace after verifying the signature.
         # Factory roles, the platform-view target, and internal headers cannot set this identity.
@@ -400,6 +429,20 @@ class JWTAuthMiddleware:
             and type(user_id) is int and user_id > 0
             and "exp" in claims and claims.get("type") != "refresh"
         )
+        verified_platform = scope["state"]["verified_platform_actor"]
+        platform_view = scope["state"]["platform_view_marker"]
+        if platform_view:
+            target = _verified_platform_view_target(claims) if verified_platform else None
+            if not target or scope.get("method") != "GET" or not any(
+                path == prefix + target for prefix in _FACTORY_VIEW_READ_PREFIXES
+            ):
+                await self._send_json_response(send, 403, {
+                    "success": False,
+                    "message": "Platform view requires its signed factory and a read route",
+                    "code": "PLATFORM_VIEW_SCOPE_REQUIRED",
+                })
+                return
+            scope["state"]["verified_platform_view_target"] = target
 
         # ---- Demo-tenant containment (defense-in-depth chokepoint) ----------
         # See DEMO_FACTORY_IDS note. Only JWT-authenticated demo tokens reach
@@ -461,14 +504,11 @@ class JWTAuthMiddleware:
             tenant_token = set_factory_id(factory_id)
         except Exception:
             tenant_token = None
-        # B655: the smartbi SQLAlchemy pool refuses a checkout without a real
-        # factory. A signature-verified platform token (factoryId=PLATFORM) is
-        # legitimately cross-factory (wizard admin routes, platform-scoped reads
-        # that name a factory), so it runs inside an explicit, logged
-        # cross_tenant_scope -> app.factory_id = '' (today's behaviour for it).
-        # Factory tokens never enter this scope.
+        # A tenant-free SQLAlchemy checkout requires the signed platform actor
+        # namespace. A factory-view token can only bind its signed target at a
+        # route that explicitly accepts it.
         platform_db_scope = None
-        if factory_id and factory_id.strip().upper() == "PLATFORM":
+        if verified_platform and not platform_view:
             from smartbi.tenant_ctx import cross_tenant_scope
             platform_db_scope = cross_tenant_scope(f"verified platform JWT request {path}")
             platform_db_scope.__enter__()
@@ -511,7 +551,7 @@ class JWTAuthMiddleware:
         auth_header = headers.get("authorization", "")
         if auth_header.startswith("Bearer "):
             claims = self._verify_token(auth_header[7:])
-            if claims:
+            if claims and not any(key in claims for key in _FACTORY_VIEW_MARKERS):
                 raw = claims.get("factoryId")
                 if isinstance(raw, str) and raw.strip() and raw.strip().upper() != "PLATFORM":
                     factory_id = raw
@@ -579,12 +619,15 @@ class JWTAuthMiddleware:
             logger.error("JWT verification rejected: JWT secret is not configured")
             return None
         try:
-            payload = pyjwt.decode(
-                token,
-                self.jwt_secret,
-                algorithms=["HS256"],
-                options={"verify_exp": True},
-            )
+            try:
+                payload = pyjwt.decode(token, self.jwt_secret, algorithms=["HS256"])
+            except pyjwt.InvalidSignatureError:
+                payload = pyjwt.decode(token, self.factory_view_key, algorithms=["HS256"])
+                if payload.get("platformFactoryView") is not True:
+                    return None
+            else:
+                if any(key in payload for key in _FACTORY_VIEW_MARKERS):
+                    return None
             # 续期令牌 (7 天, 没有 factoryId / role) 只能换新的访问令牌, 不能当访问令牌用 —— 与 Java 侧
             # JwtUtil.isRefreshToken 同一判据。
             if payload.get("type") == REFRESH_TOKEN_TYPE:

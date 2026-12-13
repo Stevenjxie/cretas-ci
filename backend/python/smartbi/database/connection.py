@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import QueuePool
 
 from config import get_settings
-from smartbi.tenant_ctx import cross_tenant_scope, resolve_sqlalchemy_tenant
+from smartbi.tenant_ctx import INTERNAL_SENTINEL, PLATFORM_SCOPE, cross_tenant_scope, resolve_sqlalchemy_tenant
 
 logger = logging.getLogger(__name__)
 
@@ -27,17 +27,18 @@ settings = get_settings()
 # value a pooled connection carries is always the current borrower's, never
 # the previous request's. No real factory and no cross_tenant_scope -> the
 # checkout raises TenantContextMissingError instead of running with an unset
-# GUC (which the NULL/'' branch of the RLS policies would let through).
+# GUC.
 # cretas_engine below is deliberately NOT hooked: no cretas_db policy reads
 # app.factory_id (and the cretas asyncpg pool does not set it either).
-_SET_TENANT_SQL = "SELECT set_config('app.factory_id', %s, false)"
+_SET_TENANT_SQL = (
+    "SELECT set_config('app.factory_id', %s, false), set_config('app.smartbi_platform_scope', %s, false)"
+)
 
 
-def _apply_tenant_on_checkout(dbapi_connection, connection_record, connection_proxy):
-    value = resolve_sqlalchemy_tenant()
+def _set_connection_tenant(dbapi_connection, value: str) -> None:
     cursor = dbapi_connection.cursor()
     try:
-        cursor.execute(_SET_TENANT_SQL, (value,))
+        cursor.execute(_SET_TENANT_SQL, (value, "on" if value == PLATFORM_SCOPE else "off"))
     finally:
         cursor.close()
     # Commit so a later ROLLBACK inside this checkout cannot revert the GUC to
@@ -45,8 +46,25 @@ def _apply_tenant_on_checkout(dbapi_connection, connection_record, connection_pr
     dbapi_connection.commit()
 
 
+def _apply_tenant_on_checkout(dbapi_connection, connection_record, connection_proxy):
+    _set_connection_tenant(dbapi_connection, resolve_sqlalchemy_tenant())
+
+
+def _clear_tenant_on_checkin(dbapi_connection, connection_record):
+    if dbapi_connection is None:
+        return  # The pool already invalidated this physical connection.
+    try:
+        # Checkin runs after the pool rolls back outstanding work. Use a
+        # non-tenant value so an idle connection has no business scope.
+        _set_connection_tenant(dbapi_connection, INTERNAL_SENTINEL)
+    except Exception as exc:
+        logger.warning("Discarding SmartBI connection after tenant cleanup failed (%s)", type(exc).__name__)
+        connection_record.invalidate(exc)
+
+
 def install_tenant_guc_hook(target_engine) -> None:
     event.listen(target_engine, "checkout", _apply_tenant_on_checkout)
+    event.listen(target_engine, "checkin", _clear_tenant_on_checkin)
 
 
 def _create_smartbi_engine(url, **kwargs):

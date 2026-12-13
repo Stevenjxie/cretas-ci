@@ -1,5 +1,6 @@
 package com.cretas.aims.service.factorydata;
 
+import com.cretas.aims.config.datasource.SmartBIPostgresTenantScope;
 import com.cretas.aims.service.factorydata.FactoryDataCatalog.Category;
 import com.cretas.aims.service.factorydata.FactoryDataCatalog.Database;
 import com.cretas.aims.service.factorydata.FactoryDataScope.ForeignHit;
@@ -133,10 +134,10 @@ public final class FactoryDataScopeResolver {
 
     /**
      * 按「谁能看见」正确地算范围。SmartBI 有行级安全 (2026-10-26 prod: 95 张表是严格策略, 只认
-     * {@code factory_id = app.factory_id}; 30 张是宽松策略, app.factory_id 为空时可见全部):
+     * {@code factory_id = app.factory_id}; B655 迁移的表支持显式平台范围):
      * <ul>
      *   <li>本厂的行在 app.factory_id = 本厂 时算 —— 严格表只有这样才看得见本厂的行;</li>
-     *   <li>跨租户命中再在 app.factory_id 为空时算一遍并入 —— 宽松表只有这样才看得见别的工厂的行。</li>
+     *   <li>跨租户命中在显式平台范围内计算，再与本厂结果合并。</li>
      * </ul>
      * 两次设置都是事务内 ({@code set_config(..., true)})。返回时连接停在「本厂可见」, 后续导出 / 删除直接读写本厂行。
      */
@@ -148,7 +149,7 @@ public final class FactoryDataScopeResolver {
     static FactoryDataScope resolveVisible(FactoryDataPreflightQueries queries, Database database, String schema,
                                            String factoryId) throws SQLException {
         if (database != Database.SMARTBI) return resolve(queries, database, schema, factoryId);
-        setTenant(queries, "");
+        bindTenant(queries, SmartBIPostgresTenantScope.PLATFORM, true);
         FactoryDataScope wide = resolve(queries, database, schema, factoryId);
         setTenant(queries, factoryId);
         FactoryDataScope own = resolve(queries, database, schema, factoryId);
@@ -162,7 +163,15 @@ public final class FactoryDataScopeResolver {
     }
 
     private static void setTenant(FactoryDataPreflightQueries queries, String factoryId) throws SQLException {
-        queries.query("SELECT set_config('app.factory_id', ?, true)", ps -> ps.setString(1, factoryId), rs -> null);
+        bindTenant(queries, factoryId, false);
+    }
+
+    private static void bindTenant(FactoryDataPreflightQueries queries, String factoryId, boolean platformScope)
+            throws SQLException {
+        queries.query("SELECT set_config('app.factory_id', ?, true), set_config('app.smartbi_platform_scope', ?, true)", ps -> {
+            ps.setString(1, factoryId);
+            ps.setString(2, platformScope ? "on" : "off");
+        }, rs -> null);
     }
 
     /**
