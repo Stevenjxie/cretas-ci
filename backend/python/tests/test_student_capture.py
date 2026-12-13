@@ -442,9 +442,42 @@ def test_stage_cache_retry_rls_revoke(entry):
     assert not s.rows()
 
 
+@pytest.fixture
+def secret_entry(entry):
+    entry.cur.execute("""
+        INSERT INTO process_secret_policies VALUES ('F006','product-42','["秘方甲"]');
+        INSERT INTO product_types VALUES ('product-42','F006','PT00642','保密品种2号',NULL,NULL);
+    """)
+    return entry
+
+
+def test_unrelated_sample_at_secret_factory_stages(secret_entry):
+    secret_entry.post()
+    row, = secret_entry.rows()
+    assert row["factory_id"] == "F006" and capture.COUNTS["staged"] == 1
+    for field in ("input_text", "student_output"):
+        assert all(term not in row[field].casefold() for term in ("保密品种2号", "秘方甲", "pt00642", "product-42"))
+
+
+@pytest.mark.parametrize("query,answer", [
+    pytest.param("保密品种2号，" + QUERY, ANSWER, id="query-name"),
+    pytest.param(QUERY, "保密品种2号，" + ANSWER, id="answer-name"),
+    pytest.param("秘方甲，" + QUERY, ANSWER, id="query-alias"),
+    pytest.param("查询 PT00642，" + QUERY, ANSWER, id="query-code"),
+    pytest.param("查询 product-42，" + QUERY, ANSWER, id="query-id"),
+])
+def test_secret_terms_block_capture(secret_entry, query, answer):
+    secret_entry.answer = answer
+    assert secret_entry.post(query).json()["answer"] == answer
+    assert not secret_entry.rows()
+    assert capture.COUNTS["protected"] == 1
+    secret_entry.cur.execute("SELECT count(*) FROM smart_bi_student_daily")
+    assert secret_entry.cur.fetchone() == (0,)
+
+
 @pytest.mark.parametrize("case", [
     "off", "kill", "allowlist", "consent", "withdrawn", "qa", "probe", "account", "synthetic", "eval",
-    "secret", "other_secret", "directory", "cross", "upload", "template", "tools", "missing", "short",
+    "process_secret", "incomplete", "other_secret", "directory", "cross", "upload", "template", "tools", "missing", "short",
     "truncated", "oversize", "revoked", "total", "policy", "audit", "filter", "not27", "unsampled",
 ])
 def test_no_stage(entry, monkeypatch, case):
@@ -458,8 +491,8 @@ def test_no_stage(entry, monkeypatch, case):
         "withdrawn": "UPDATE training_consent SET withdrawn_at=now()",
         "qa": "UPDATE users SET username='QA-operator'",
         "probe": "UPDATE users SET username='probe'",
-        "secret": """INSERT INTO process_secret_policies VALUES ('F006','p','[]');
-                   INSERT INTO product_types VALUES ('p','F006','pp','保密品种',NULL,NULL)""",
+        "process_secret": "INSERT INTO factory_secrecy_settings VALUES ('F006','PROCESS_SECRET',true)",
+        "incomplete": "INSERT INTO process_secret_policies VALUES ('F006','missing','[]')",
         "other_secret": """INSERT INTO process_secret_policies VALUES ('F999','pp','[]');
                          INSERT INTO product_types VALUES ('pp','F999','pp','虚构商行',NULL,NULL)""",
         "policy": "INSERT INTO factory_secrecy_settings VALUES ('F006','CUSTOMER_HELD',true)",
@@ -502,6 +535,12 @@ def test_no_stage(entry, monkeypatch, case):
     s.post(**options.get(case, {}))
     assert s.calls == 1
     assert not s.rows()
+    if case in {"process_secret", "policy", "audit", "filter"}:
+        assert capture.COUNTS["policy"] == 1
+    if case == "incomplete":
+        assert capture.COUNTS["incomplete"] == 1
+    if case == "other_secret":
+        assert capture.COUNTS["protected"] == 1
     s.cur.execute("SELECT count(*) FROM smart_bi_student_daily")
     assert s.cur.fetchone() == (0,)
 

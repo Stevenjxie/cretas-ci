@@ -1,4 +1,8 @@
-"""Short-lived, unsigned student answers. Never publish to the teacher corpus."""
+"""Short-lived, unsigned student answers. Never publish to the teacher corpus.
+
+Protected products exclude samples mentioning their terms across factories,
+without excluding the entire factory that owns the product.
+"""
 import asyncio
 from collections import Counter
 from contextlib import contextmanager
@@ -111,7 +115,6 @@ _ACCOUNT = """
     SELECT u.username FROM users u JOIN factories f ON f.id = u.factory_id
     WHERE u.factory_id = $1 AND u.id = $2 AND u.is_active AND u.deleted_at IS NULL
       AND f.type = 'FACTORY' AND lower(u.role_code) = $3
-      AND NOT EXISTS (SELECT 1 FROM process_secret_policies WHERE factory_id = $1)
 """
 _INSERT = """
     INSERT INTO smart_bi_student_candidates
