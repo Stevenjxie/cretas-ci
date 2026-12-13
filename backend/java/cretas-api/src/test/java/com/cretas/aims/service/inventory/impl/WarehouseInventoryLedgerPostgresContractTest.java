@@ -646,10 +646,11 @@ class WarehouseInventoryLedgerPostgresContractTest {
         for (int i = 0; i < 2; i++) {
             BigDecimal price = i == 0 ? BigDecimal.TEN : (missing ? null : BigDecimal.ZERO);
             if ("gift".equals(source)) {
-                var gift = batch("GIFT-" + i, SOURCE, day, "1", "0", owner);
+                var gift = newBatch("GIFT-" + i, SOURCE, day, "1", "0", owner);
                 gift.setSourceDocType("FREE_GIFT");
                 gift.setOriginalReceiptQuantity(BigDecimal.ONE);
                 gift.setUnitPrice(price);
+                em.persist(gift); // originalReceiptQuantity is insert-only
             } else {
                 var item = new PurchaseReceiveItem();
                 item.setReceiveRecordId(record.getId());
@@ -821,6 +822,12 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     private MaterialBatch batch(String id, String warehouse, LocalDate date, String receipt, String used, Long owner) {
+        var batch = newBatch(id, warehouse, date, receipt, used, owner);
+        em.persist(batch);
+        return batch;
+    }
+
+    private MaterialBatch newBatch(String id, String warehouse, LocalDate date, String receipt, String used, Long owner) {
         var batch = new MaterialBatch();
         batch.setId(id);
         batch.setBatchNumber(id);
@@ -834,7 +841,6 @@ class WarehouseInventoryLedgerPostgresContractTest {
         batch.setUsedQuantity(new BigDecimal(used));
         batch.setQuantityUnit("kg");
         batch.setStatus(MaterialBatchStatus.AVAILABLE);
-        em.persist(batch);
         return batch;
     }
 }
