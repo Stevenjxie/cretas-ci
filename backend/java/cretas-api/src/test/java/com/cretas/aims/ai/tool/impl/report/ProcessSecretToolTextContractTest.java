@@ -201,6 +201,7 @@ class ProcessSecretToolTextContractTest {
         when(reports.getCostVarianceReport(eq(FACTORY), any(), any())).thenReturn(CostVarianceReportDTO.builder()
                 .comparable(false).totalActualCost(new BigDecimal("13333.33")).batchCount(3).build());
         ReportCostVarianceTool tool = com.cretas.aims.ai.tool.ToolPriceViewTestSupport.callerSeesAllAmounts(new ReportCostVarianceTool());
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", mock(com.cretas.aims.security.PriceMaskResolver.class));
         ReflectionTestUtils.setField(tool, "reportService", reports);
         ReflectionTestUtils.setField(tool, "llmCostScope", scope);
         return (String) tool.doExecute(FACTORY, new HashMap<>(), Map.of()).get("message");
@@ -224,6 +225,7 @@ class ProcessSecretToolTextContractTest {
                 .comparable(false).totalActualCost(new BigDecimal("5555.56")).batchCount(3)
                 .processSecretNote(ProcessSecretLlmCostScope.note(1)).build());
         ReportCostVarianceTool tool = com.cretas.aims.ai.tool.ToolPriceViewTestSupport.callerSeesAllAmounts(new ReportCostVarianceTool());
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", mock(com.cretas.aims.security.PriceMaskResolver.class));
         ReflectionTestUtils.setField(tool, "reportService", reports);
         ReflectionTestUtils.setField(tool, "llmCostScope", protectedScope());
 
