@@ -88,7 +88,7 @@ export const confirmSample = (factoryId: string, id: number, disposition: Sample
 export const closeSample = (factoryId: string, id: number, action: 'reverse' | 'cancel', reason: string) =>
   post<SampleConsumption>(`${base(factoryId)}/${id}/${action}`, { reason });
 
-/** 生产设置是整块覆盖: 保存前重新读一遍再合并, 只改这一项。 */
+/** Production settings support partial updates. Refresh the snapshot before merging this field. */
 export async function saveSamplePolicy(factoryId: string, consuming: readonly SampleType[]) {
   const current = await get<Record<string, unknown>>(settings(factoryId), { _silent: true });
   if (!current.success || !current.data) return current;

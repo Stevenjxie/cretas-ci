@@ -8,6 +8,12 @@ const source = readFileSync(
 );
 
 describe('SKU edit hydration source contract', () => {
+  it('locks masked notes from detail and excludes them from the update', () => {
+    expect(source.includes('notesMasked.value = product.notesMasked === true')).toBe(true);
+    expect(source.includes(':readonly="notesMasked"')).toBe(true);
+    expect(source.includes('...(notesMasked.value ? {} : { notes: formData.notes })')).toBe(true);
+  });
+
   it('hydrates the edit form from the authoritative product detail together with packaging specs', () => {
     expect(source).toContain('Promise.all([');
     expect(source).toContain('`/${factoryId.value}/product-types/${row.id}`');

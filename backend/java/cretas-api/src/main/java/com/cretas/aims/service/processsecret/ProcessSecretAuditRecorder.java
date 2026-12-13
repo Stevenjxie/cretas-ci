@@ -25,7 +25,20 @@ public class ProcessSecretAuditRecorder {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(String factoryId, String productTypeId, AuthenticatedActor actor,
                        ProcessSecretAction action, String decision, String reason, String resourceRef) {
-        repository.save(ProcessSecretAccessEvent.builder()
+        repository.save(event(factoryId, productTypeId, actor, action, decision, reason, resourceRef));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordNotes(String factoryId, AuthenticatedActor actor,
+                            java.util.Map<String, ProcessSecretAccessService.Decision> decisions) {
+        repository.saveAll(decisions.entrySet().stream().map(entry -> event(factoryId, entry.getKey(), actor,
+                ProcessSecretAction.VIEW_FULL, entry.getValue().permitted() ? "ALLOW" : "DENY",
+                entry.getValue().reason(), "product-type:notes")).toList());
+    }
+
+    private ProcessSecretAccessEvent event(String factoryId, String productTypeId, AuthenticatedActor actor,
+                                           ProcessSecretAction action, String decision, String reason, String resourceRef) {
+        return ProcessSecretAccessEvent.builder()
                 .factoryId(factoryId)
                 .productTypeId(productTypeId)
                 .actorType(actor == null ? "UNKNOWN" : actor.type().name())
@@ -34,7 +47,7 @@ public class ProcessSecretAuditRecorder {
                 .decision(decision)
                 .reason(truncate(reason, 200))
                 .resourceRef(truncate(resourceRef, 200))
-                .build());
+                .build();
     }
 
     private static String truncate(String value, int max) {
