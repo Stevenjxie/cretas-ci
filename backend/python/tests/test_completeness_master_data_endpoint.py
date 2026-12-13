@@ -236,7 +236,7 @@ def test_blue_green_failover_10010_refused_falls_to_10020(monkeypatch):
     def behavior(url):
         if ":10010" in url:
             raise cc.httpx.ConnectError("refused")
-        return 200, {"data": {"allowed": True}}
+        return 200, {"success": True, "data": {"allowed": True}}
 
     urls = _fake_httpx(monkeypatch, behavior)
     c, _ = _client(monkeypatch, "sales_manager")
