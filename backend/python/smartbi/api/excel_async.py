@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 import uuid
 from typing import Optional
@@ -271,8 +272,31 @@ async def _preview_amounts_visible(request: Request) -> bool:
     return await price_projection.amounts_visible(request) is True
 
 
+def _preview_dimension(name: str, value) -> bool:
+    """Summary prose rejects bare digits. Allow whole dates and product codes only in their columns."""
+    if not isinstance(value, str):
+        return False
+    from smartbi.api.chat import _CELL_DATE, _PRICE_CODE_PREFIXES
+    from smartbi.services.insight_price_visibility import contains_amount_label, is_price_label
+
+    field = name.casefold()
+    text = value.strip()
+    if field in {"日期", "date", "月份", "month"}:
+        return bool(_CELL_DATE.fullmatch(text))
+    if field not in {"产品名称", "产品名", "产品", "product", "product_name"}:
+        return False
+    # Multi-part identifiers such as QA-STAGE-1213-1. Never accept free text,
+    # decimal amounts, currency prefixes or a price label followed by digits.
+    if not re.fullmatch(r"[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\d+(?:[-_]\d+)*", text):
+        return False
+    # Underscores are word characters and would hide a price label from word boundaries.
+    words = text.replace("_", " ").replace("-", " ")
+    return not (contains_amount_label(words) or is_price_label(words)
+                or _PRICE_CODE_PREFIXES.intersection(words.upper().split()))
+
+
 def _masked_preview(rows: list) -> tuple[list, list]:
-    """Same keep-list as the upload quick-summary: a column survives only where every cell passed it.
+    """Use the summary keep-list plus structured preview dimensions, checking every cell.
 
     Any other column is listed in maskedColumns and every one of its cells is null (shown 按权限不显示, never 0).
     """
@@ -284,7 +308,7 @@ def _masked_preview(rows: list) -> tuple[list, list]:
     for row, safe in zip(dict_rows, projected):
         for key, value in row.items():
             name = str(key).strip()
-            if value is not None and safe.get(name) != value:
+            if value is not None and safe.get(name) != value and not _preview_dimension(name, value):
                 masked.setdefault(str(key), None)
     view = [{key: (None if str(key) in masked else value) for key, value in row.items()} for row in dict_rows]
     return view, list(masked)
@@ -333,7 +357,6 @@ async def auto_parse_status(upload_id: int, request: Request):
         }
         if upload.upload_status == "COMPLETED":
             result["detectedTableType"] = upload.detected_table_type
-            result["fieldMappings"] = upload.field_mappings or []
             result["contextInfo"] = upload.context_info or {}
             # FE-compatibility: expose headers + first 20 rows so the
             # existing ExcelUpload.vue shape (parseResult.preview_data)
@@ -342,6 +365,17 @@ async def auto_parse_status(upload_id: int, request: Request):
             # preview is a cheap LIMIT-20 query against dynamic_data.
             ctx = upload.context_info or {}
             result["headers"] = ctx.get("headers") or []
+            # JSONB object order is unrelated to worksheet order. Expose the sync
+            # AutoParseResponse array without changing the worker's storage contract.
+            mappings = upload.field_mappings or {}
+            if isinstance(mappings, dict):
+                # The stored map has no type/confidence metadata. Use sync defaults.
+                mappings = [
+                    {"originalColumn": header, "standardField": mappings[header],
+                     "dataType": None, "confidence": 0.0, "source": "auto"}
+                    for header in dict.fromkeys([*result["headers"], *mappings]) if header in mappings
+                ]
+            result["fieldMappings"] = mappings
             try:
                 from smartbi.database.models import SmartBiDynamicData
                 preview_rows = (
@@ -698,8 +732,7 @@ async def _async_worker_impl(
             logger.info(f"[stream-worker] upload {upload_id}: {total_rows} rows persisted")
 
         # --- Step 4: finalize ---
-        # Populate field_mappings JSONB (FE needs this shape for field review
-        # step; mirrors AutoParseResponse.fieldMappings contract).
+        # Keep the storage map for downstream consumers. The status route serializes it.
         upload.upload_status = "COMPLETED"
         upload.row_count = total_rows
         upload.column_count = len(real_headers)

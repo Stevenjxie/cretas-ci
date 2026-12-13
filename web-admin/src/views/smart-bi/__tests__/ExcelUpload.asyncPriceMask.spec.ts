@@ -7,6 +7,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
+import { ElMessage } from 'element-plus';
+import viewerStatus from '../../../../../backend/python/tests/fixtures/excel_async_viewer.json';
 
 const HEADERS = ['产品名称', '数量', '销售额'];
 const status = vi.fn();
@@ -192,6 +194,25 @@ it('allows a failed analysis to retry and displays no_chart without an empty AI 
 });
 
 describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
+  it('真实 Python COMPLETED 响应进入预览，保留日期和带数字的产品名称', async () => {
+    const error = vi.spyOn(ElMessage, 'error');
+    const wrapper = await parseLarge(viewerStatus);
+    try {
+      expect(status).toHaveBeenCalledWith(viewerStatus.uploadId, expect.any(Object));
+      expect(error).not.toHaveBeenCalled();
+      expect(wrapper.get('.preview-table').isVisible()).toBe(true);
+      expect(cells(wrapper, '日期')).toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+      expect(cells(wrapper, '产品名称')).toEqual(['QA-STAGE-1213-1', 'QA-STAGE-1213-2', 'QA-STAGE-1213-3']);
+      expect(cells(wrapper, '销售数量')).toEqual(['10', '20', '30']);
+      for (const name of ['销售收入', '销售成本']) {
+        expect(cells(wrapper, name)).toEqual(Array(3).fill(PRICE_MASKED_TEXT));
+      }
+    } finally {
+      error.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
   it('无价格权限: 遮盖列每格「按权限不显示」, 不是空白或 0; 数量与产品照常', async () => {
     const wrapper = await parseLarge({
       previewData: [{ 产品名称: '鸡腿', 数量: 120, 销售额: null }, { 产品名称: '鸡翅', 数量: 80, 销售额: null }],
