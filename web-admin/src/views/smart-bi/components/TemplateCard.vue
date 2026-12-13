@@ -228,7 +228,8 @@ const kpis = computed(() => {
     && typeof measureData.value?.fullTotal !== 'number';
   return visibleKpiEntries(
     props.item?.kpiValues,
-    (key) => (shareUnavailable && key === 'topSharePct')
+    (key) => (props.item?.amountsHidden === true && props.item.kpiValues?.[key] == null)
+      || (shareUnavailable && key === 'topSharePct')
       || (props.factsOnly ? hideMoney && kpiUnit(key) === '元' : hideMoney && CURRENCY_KEY_RE.test(key)),
   )
     .map(([key, value]) => {
@@ -424,6 +425,7 @@ function localizeChartText(option: Record<string, any>) {
 }
 
 const chartOption = computed(() => {
+  if (props.item?.amountsHidden && props.code !== 'category_distribution') return null;
   const configs = props.item?.chartConfigs;
   if (!Array.isArray(configs) || configs.length === 0) return null;
   return enhanceChartOption(configs[0]);
@@ -509,6 +511,7 @@ function humanizeInsight(raw: string): string {
 }
 
 const insightText = computed(() => {
+  if (props.item?.amountsHidden) return t('common.dashboard.procurement.amountsHidden');
   if (props.factsOnly) {
     const values = props.item?.kpiValues;
     if (!values || (!canViewPrice.value && measureUnit.value === '元')) return '';

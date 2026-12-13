@@ -178,7 +178,8 @@ async def test_panel_and_chat_share_read_policy_and_never_requeue_retired_templa
 
     refresh = AsyncMock(side_effect=repair)
     monkeypatch.setattr(hooks, "_trigger_materialization", refresh)
-    request = Request({"type": "http", "headers": [], "state": {"factory_id": "F006"}})
+    # A price reader: the configured grant (patched above) plus a price-view role, as gold requires.
+    request = Request({"type": "http", "headers": [], "state": {"factory_id": "F006", "role": "factory_super_admin"}})
     panel = await materialized_analytics.get_cached_analytics(5306, request)
     assert [r["code"] for r in panel["results"]] == ["monthly_trend"]
     assert panel["results"][0]["insight_text"] is None
