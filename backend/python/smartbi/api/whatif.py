@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 import pandas as pd
 
 from common.tenant_identity import require_same_factory
-from smartbi.services.insight_price_visibility import can_view_insight_prices
+from smartbi.services.insight_price_visibility import can_view_insight_prices, can_view_upload_prices
 from smartbi.services.whatif_simulator import MissingCostError, MissingRevenueError, WhatIfSimulator, ScenarioInput
 
 logger = logging.getLogger(__name__)
@@ -104,10 +104,11 @@ async def _load_data(request: WhatIfRequest, factory_id: str) -> pd.DataFrame:
     return pd.DataFrame()  # No data source provided — caller handles gracefully
 
 
-async def _amounts_visible(http_request: Request) -> bool:
+async def _amounts_visible(http_request: Request, *, uploaded: bool) -> bool:
     """Price permission for this caller; any failure of the check means hidden."""
     try:
-        return await can_view_insight_prices(http_request) is True
+        check = can_view_upload_prices if uploaded else can_view_insight_prices
+        return await check(http_request) is True
     except Exception as exc:  # fail closed
         logger.warning("What-If price check failed (%s); amounts hidden", type(exc).__name__)
         return False
@@ -186,7 +187,7 @@ async def simulate(request: WhatIfRequest, http_request: Request):
         except (MissingRevenueError, MissingCostError) as missing:
             # B676: no revenue / no cost in the upload -> say so; never a made-up baseline.
             return WhatIfResponse(success=False, error=str(missing))
-        visible = await _amounts_visible(http_request)
+        visible = await _amounts_visible(http_request, uploaded=bool(request.uploadId))
         # Assumptions are model inputs, not upload amounts: shown to every caller.
         assumptions = result.get("assumptions")
         if not visible:

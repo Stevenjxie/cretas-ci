@@ -26,7 +26,7 @@ import auth_middleware
 from common import smartbi_analysis_cache as storage
 from common.smartbi_analysis_cache import analysis_result, invalidate, request_scope, result_key
 from smartbi.api import analysis_cache, chart_insight
-from smartbi.database.models import Base, SmartBiPgAnalysisResult, SmartBiPgExcelUpload
+from smartbi.database.models import Base, SmartBiPgAnalysisResult, SmartBiPgExcelUpload, SmartBiPgFieldDefinition
 from tests.analysis_cache_fixtures import MemoryCache, analysis_cache as shared_cache  # noqa: F401
 from tests.test_chart_insight_answer_cache import SECRET, headers
 
@@ -51,7 +51,8 @@ def _request(factory_id):
 @pytest.fixture()
 def db(monkeypatch):
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine, tables=[SmartBiPgExcelUpload.__table__, SmartBiPgAnalysisResult.__table__])
+    Base.metadata.create_all(engine, tables=[SmartBiPgExcelUpload.__table__, SmartBiPgAnalysisResult.__table__,
+                                             SmartBiPgFieldDefinition.__table__])
     Session = sessionmaker(bind=engine)
     with Session() as s:
         for upload_id, factory in ((OWN_UPLOAD, OWN), (OTHER_UPLOAD, OTHER)):

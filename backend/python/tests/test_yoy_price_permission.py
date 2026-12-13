@@ -56,7 +56,8 @@ async def entry(monkeypatch):
 
     policy = SimpleNamespace(allowed=False, error=None, calls=0)
 
-    async def price_check(_request):
+    async def price_check(_request, spec):
+        policy.spec = spec
         policy.calls += 1
         if policy.error:
             raise policy.error
@@ -65,7 +66,7 @@ async def entry(monkeypatch):
     async def pool():
         return _Pool()
 
-    monkeypatch.setattr(yoy, "can_view_insight_prices", price_check)
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", price_check)
     monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(postgres_enabled=True))
     monkeypatch.setattr(config, "get_pg_pool", pool)
     app = FastAPI()
@@ -78,6 +79,7 @@ async def entry(monkeypatch):
 async def _compare(entry):
     response = await entry.client.post("/api/smartbi/yoy-comparison", json={"upload_id": 1, "compare_upload_id": 2})
     assert response.status_code == 200, response.text
+    assert entry.policy.spec == "UPLOAD"
     return response.json(), response.text
 
 

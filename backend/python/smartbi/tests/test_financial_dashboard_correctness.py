@@ -850,7 +850,10 @@ def _tenant_client(monkeypatch, token_factory: Optional[str]):
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
     from smartbi.api import financial_dashboard as api
+    from tests.analysis_cache_fixtures import configured_price_grant
 
+    # Exercise the full financial charts for a price-authorized tenant.
+    monkeypatch.setattr(api, "can_view_upload_prices", configured_price_grant)
     pool = _FakePool()
 
     async def fake_get_pool():

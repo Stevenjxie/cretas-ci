@@ -74,6 +74,7 @@ public class InternalPermissionCheckController {
                     .body(ApiResponse.success(Map.of("allowed", allowed)));
         }
         String permission = switch (spec == null ? "SALES_OR_FINANCE" : spec) {
+            case "UPLOAD" -> InsightPriceAccess.UPLOAD_PERMISSION;
             case "SALES_OR_FINANCE" -> PriceSensitive.SALES_OR_FINANCE;
             case "PURCHASE" -> PriceSensitive.PURCHASE;
             default -> null;

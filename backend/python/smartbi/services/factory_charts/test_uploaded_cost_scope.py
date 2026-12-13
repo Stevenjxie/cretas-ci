@@ -240,6 +240,10 @@ async def test_low_price_role_never_receives_full_upload_cost_even_when_java_all
 @pytest.mark.parametrize("path", ["/generate", "/batch"])
 async def test_single_upload_generate_and_batch_do_not_bypass_cost_authorization(
         monkeypatch, path, headers, expected_rpc, expected_status, expected_db_calls):
+    from tests.analysis_cache_fixtures import configured_price_grant
+
+    # Even an UPLOAD grant must not bypass the separate product cost authority.
+    monkeypatch.setattr(dashboard, "can_view_upload_prices", configured_price_grant)
     db_calls, rpc_calls = [], []
     pool = _Pool([{"product_id": "p-secret"}], [_row("p-secret", 99)], db_calls)
     monkeypatch.setattr(smartbi_config, "get_pg_pool", _pool_getter(pool))

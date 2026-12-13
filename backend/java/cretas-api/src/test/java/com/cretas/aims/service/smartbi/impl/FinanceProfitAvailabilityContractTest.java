@@ -104,6 +104,7 @@ class FinanceProfitAvailabilityContractTest {
         var controller = new SmartBIAnalysisController(null, null, null, analysis, null, null, null, smartBi);
         var prices = mock(InsightPriceAccess.class);
         when(prices.current(FACTORY)).thenReturn(true);
+        when(prices.currentUpload(FACTORY)).thenReturn(true);
         ReflectionTestUtils.setField(controller, "insightPrices", prices);
         var rows = mock(com.cretas.aims.security.BusinessRowScope.class);
         when(rows.recordCreatorIds(FACTORY)).thenReturn(null);

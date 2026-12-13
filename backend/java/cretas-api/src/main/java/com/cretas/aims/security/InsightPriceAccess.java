@@ -16,6 +16,7 @@ import java.util.Optional;
 @Component
 @RequiredArgsConstructor
 public class InsightPriceAccess {
+    public static final String UPLOAD_PERMISSION = PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION;
     private final UserRepository users;
     private final PriceVisibility prices;
 
@@ -78,14 +79,27 @@ public class InsightPriceAccess {
     public boolean currentPriceAndFinanceColumns(String factoryId) {
         try {
             var identity = PythonAnalysisIdentity.forFactory(factoryId);
-            if (identity.userId() == null) return false;
-            return users.findByIdAndFactoryId(Long.valueOf(identity.userId()), factoryId)
-                    .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && identity.role().equalsIgnoreCase(user.getRoleCode()))
-                    .map(user -> prices.canView(user, PriceSensitive.SALES_OR_FINANCE)
-                            && prices.canViewFinanceColumns(user)).orElse(false);
+            return identity.userId() != null && checkPriceAndFinanceColumns(
+                    factoryId, Long.valueOf(identity.userId()), identity.role());
         } catch (IOException | RuntimeException denied) {
             return false;
         }
+    }
+
+    public boolean checkPriceAndFinanceColumns(String factoryId, Long userId, String role) {
+        try {
+            return users.findByIdAndFactoryId(userId, factoryId)
+                    .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && role.equalsIgnoreCase(user.getRoleCode()))
+                    .map(user -> prices.canView(user, PriceSensitive.SALES_OR_FINANCE)
+                            && prices.canViewFinanceColumns(user)).orElse(false);
+        } catch (RuntimeException denied) {
+            return false;
+        }
+    }
+
+    /** Uploads require a factory user identity, including when invoked from a tool. */
+    public boolean currentUpload(String factoryId) {
+        return current(factoryId, UPLOAD_PERMISSION);
     }
 
     public boolean currentPrice(String factoryId) {
