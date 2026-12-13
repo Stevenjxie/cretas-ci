@@ -87,6 +87,8 @@ class CustomerSearchExtractionContractTest {
         var found = run(h.toolDispatch, tool, "查询海桐客户");
         assertThat(found.path("count").asInt()).isEqualTo(1);
         assertThat(found.toString()).contains("海桐").doesNotContain("远山");
+        verify(service).searchCustomersInActorScope("F006", "新世纪集团");
+        verify(service).searchCustomersInActorScope("F006", "海桐");
         verify(llm, times(3)).chatWithTools(anyString(), anyString(), anyList(), any());
     }
 
@@ -216,6 +218,7 @@ class CustomerSearchExtractionContractTest {
         assertThat(data.path("keyword").asText()).isEqualTo("海桐");
         assertThat(data.path("customers").toString()).contains("海桐").doesNotContain("远山");
         verify(service).searchCustomersInActorScope("F006", "海桐");
+        verify(service, never()).searchCustomersInActorScope("F006", null);
         verify(service, never()).searchCustomersInActorScope("F006", "远山");
         verify(llm).chatWithTools(anyString(), anyString(), anyList());
     }
@@ -234,6 +237,37 @@ class CustomerSearchExtractionContractTest {
     }
 
     @Test
+    void singleCharacterNameUsesOnlyActorScopedCustomers() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        stubToolCalls(llm(h), "{\"keyword\":\"李\"}");
+        var service = mock(CustomerService.class);
+        var li = CustomerDTO.builder().id("C3").name("李").customerCode("C-3").build();
+        when(service.searchCustomersInActorScope("F006", null)).thenReturn(List.of(li, rows.get(0)));
+        when(service.searchCustomersInActorScope("F006", "李")).thenReturn(List.of(li));
+        var data = run(h.toolDispatch, tool(service), "查询李客户");
+        assertThat(data.path("count").asInt()).isOne();
+        assertThat(data.path("customers").toString()).contains("李").doesNotContain("海桐");
+        verify(service).searchCustomersInActorScope("F006", null);
+        verify(service).searchCustomersInActorScope("F006", "李");
+        org.mockito.Mockito.verifyNoMoreInteractions(service);
+    }
+
+    @Test
+    void singleCharacterNameCannotBypassPermissionCheck() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var model = llm(h);
+        stubToolCalls(model, "{\"keyword\":\"李\"}");
+        var rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.deny("没有客户查看权限", Set.of("sales:read")));
+        ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+        var service = filteringService();
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput("查询李客户").build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("PERMISSION_DENIED");
+        verifyNoInteractions(model, service);
+    }
+
+    @Test
     void singleCharacterKeywordRequiresClarification() {
         var h = new IntentRetest1124EntryContractTest().harness();
         stubToolCalls(llm(h), "{\"keyword\":\"的\"}");
@@ -241,6 +275,41 @@ class CustomerSearchExtractionContractTest {
         var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
                 .userInput("查询新世纪集团的客户").build(), intent, 42L, "operator", null);
         assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void listAllWithOnlyPhoneRedactedUsesScopedListing() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var guard = com.cretas.aims.service.consent.LlmEgressGuard.standalone();
+        ReflectionTestUtils.setField(h.toolDispatch, "llmEgressGuard", guard);
+        var model = llm(h);
+        stubToolCalls(model, "{\"listAll\":true}");
+        var service = filteringService();
+        String input = "列出本厂所有客户，联系电话：13800138000";
+        String sent = guard.texts("test", "F006", "", input).text(1);
+        assertThat(sent).contains("[电话").doesNotContain("13800138000");
+        var data = run(h.toolDispatch, tool(service), input);
+        assertThat(data.path("count").asInt()).isEqualTo(2);
+        verify(model).chatWithTools(anyString(), eq(sent), anyList(), any());
+        verify(service).searchCustomersInActorScope("F006", null);
+    }
+
+    @Test
+    void listAllWithCompanyAndPhoneRedactedStillRefuses() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var guard = com.cretas.aims.service.consent.LlmEgressGuard.standalone();
+        ReflectionTestUtils.setField(h.toolDispatch, "llmEgressGuard", guard);
+        var model = llm(h);
+        stubToolCalls(model, "{\"listAll\":true}");
+        var service = filteringService();
+        String input = "查询客户：海桐食品有限公司，联系电话：13800138000";
+        String sent = guard.texts("test", "F006", "", input).text(1);
+        assertThat(sent).contains("[电话").doesNotContain("海桐", "13800138000");
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput(input).build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("NEED_MORE_INFO");
+        verify(model).chatWithTools(anyString(), eq(sent), anyList(), any());
         verifyNoInteractions(service);
     }
 

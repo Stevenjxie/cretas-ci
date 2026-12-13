@@ -293,6 +293,20 @@ public final class LlmEgressRedactor {
             return tokenToReal.size();
         }
 
+        /** 只还原本次签发的电话代号。姓名、单位、保密字段或无法解释的改写均不能通过。 */
+        public boolean unchangedExceptPhones(int index, String original) {
+            if (refused() || original == null || index < 0 || index >= texts.size()) return false;
+            String restored = text(index);
+            if (original.equals(restored)) return true;
+            if (restored == null) return false;
+            for (var entry : tokenToReal.entrySet()) {
+                if (entry.getKey().startsWith("[" + Kind.PHONE.label)) {
+                    restored = restored.replace(entry.getKey(), entry.getValue());
+                }
+            }
+            return original.equals(restored);
+        }
+
         public int droppedFields() {
             return droppedFields;
         }
