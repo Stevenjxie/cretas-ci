@@ -2075,12 +2075,61 @@ def _extract_dimensions(df: pd.DataFrame) -> List[Dict[str, Any]]:
     return dims
 
 
+async def _hidden_upload(request, http_request: Request) -> bool:
+    return request.upload_id is not None and not await can_view_upload_prices(http_request)
+
+
+async def _quantity_dashboard(request, factory_id, frame, *, batch):
+    """Never feed restricted data to finance builders: they can infer money from bare month columns."""
+    from smartbi.api.chat import _restricted_upload_frame
+    from smartbi.api.insight import _require_quick_summary_upload
+    from smartbi.services.insight_price_visibility import OPERATING_MEASURE, parse_operating_quantity
+
+    blocked = await _require_quick_summary_upload(request.upload_id, factory_id)
+    safe = _restricted_upload_frame(frame.drop(columns=[c for c in frame if c.strip() in blocked]))
+    dimensions = _extract_dimensions(safe) if batch and len(safe.columns) else []
+    # Apply slicers only after projection, so filtering by a hidden price cannot reveal matches.
+    safe = _apply_filters(safe, request.filters)
+    date_col = next((c for c in safe if c.strip().lower() in {"日期", "月份", "date", "month"}), None)
+    if date_col and not safe.empty and request.period_type != "all":
+        normalizer = dashboard_service.normalizer
+        parts = [normalizer._extract_year_month(value) for value in safe[date_col]]
+        dates = pd.DataFrame(parts, columns=["year", "month"], index=safe.index)
+        dates["year"] = dates["year"].fillna(request.year)
+        dates["quarter"] = dates["month"].map(lambda m: f"Q{(int(m) - 1) // 3 + 1}" if pd.notna(m) else None)
+        period = request.model_dump(include={"period_type", "year", "start_month", "end_month"})
+        safe = safe.loc[normalizer._apply_period_filter(dates, period).index]
+    quantities = [c for c in safe if OPERATING_MEASURE.fullmatch(c.strip())]
+    labels = [c for c in safe if c not in quantities]
+    series = [{"name": c, "type": "bar", "data": [parse_operating_quantity(v) for v in safe[c]]}
+              for c in quantities]
+    option = {}
+    if series:
+        axis = safe[labels[0]].tolist() if labels else list(range(1, len(safe) + 1))
+        option = {"xAxis": {"type": "category", "data": axis}, "yAxis": {"type": "value"}, "series": series}
+    chart = {
+        "success": True, "amountsHidden": True, "chartType": "upload_quantities",
+        "title": "上传表明细（金额按权限不显示）", "kpis": [], "analysisContext": "",
+        "echartsOption": option, "tableData": {"headers": list(safe), "rows": safe.values.tolist()} if len(safe.columns) else None,
+    }
+    if not batch:
+        return _sanitize_for_json(chart)
+    charts = [chart] if len(safe.columns) else []
+    return _sanitize_for_json({
+        "success": True, "amountsHidden": True, "headline": None, "findings": None,
+        "charts": charts, "availableDimensions": dimensions, "availableTypes": [], "unavailableCharts": [],
+        "totalCharts": len(charts), "successCount": len(charts),
+    })
+
+
 @router.post("/generate")
 async def generate_chart(request: FinancialDashboardRequest, http_request: Request):
     """Generate a single financial chart or all charts."""
     try:
         factory_id = _resolve_factory_id(http_request, request.factory_id)
         df = await _load_data(request, factory_id, http_request)
+        if await _hidden_upload(request, http_request):
+            return await _quantity_dashboard(request, factory_id, df, batch=request.chart_type == "all")
         df = _apply_filters(df, request.filters)  # Fix 72
         result = dashboard_service.generate_chart(
             chart_type=request.chart_type,
@@ -2109,6 +2158,8 @@ async def batch_generate(request: FinancialDashboardRequest, http_request: Reque
         request.chart_type = "all"
         factory_id = _resolve_factory_id(http_request, request.factory_id)
         df = await _load_data(request, factory_id, http_request)
+        if await _hidden_upload(request, http_request):
+            return await _quantity_dashboard(request, factory_id, df, batch=True)
         # Fix 72: Extract dimensions before filtering
         dimensions = _extract_dimensions(df)
         # Fix 72: Apply slicer filters
@@ -2238,6 +2289,28 @@ async def list_templates():
     }
 
 
+async def _export_view(request, http_request):
+    """Raster images and free text cannot be split safely into money and quantity parts."""
+    from smartbi.services.dashboard_price_projection import card_view, operating_card, safe_text
+
+    if not await _hidden_upload(request, http_request):
+        return request, {}
+    items = (request.kpi_summary or {}).get("items")
+    counters = []
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and operating_card(item):
+                view = card_view(item)
+                if view.get("label") and view.get("value") is not None:
+                    counters.append({k: view[k] for k in ("label", "value", "unit") if view.get(k) is not None})
+    return request.model_copy(update={
+        "chart_images": {}, "analysis_results": {}, "chart_titles": {}, "findings": None,
+        "headline": {"text": "金额按权限不显示"}, "kpi_summary": {"items": counters} if counters else None,
+        "report_title": None, "period_label": None,
+        "company_name": request.company_name if safe_text(request.company_name) else "",
+    }), {"X-Amounts-Hidden": "true", "Cache-Control": "private, no-store"}
+
+
 @router.post("/export-ppt")
 async def export_ppt(request: PPTExportRequest, http_request: Request):
     """Export financial dashboard to PPTX file."""
@@ -2247,6 +2320,7 @@ async def export_ppt(request: PPTExportRequest, http_request: Request):
     text = PPT_TEXT[locale]
     try:
         from smartbi.services.ppt_generator import FinancialPPTGenerator
+        request, visibility_headers = await _export_view(request, http_request)
         generator = FinancialPPTGenerator()
         pptx_bytes = generator.generate(
             chart_images=request.chart_images,
@@ -2273,6 +2347,7 @@ async def export_ppt(request: PPTExportRequest, http_request: Request):
             io.BytesIO(pptx_bytes),
             media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
             headers={
+                **visibility_headers,
                 "Content-Disposition": f"attachment; filename=\"{filename_ascii}\"; filename*=UTF-8''{filename_encoded}",  # noqa: E501
             },
         )
@@ -2531,6 +2606,7 @@ def _table_unit_note(chart: Dict[str, Any]) -> Optional[str]:
 
 
 class PDFExportRequest(BaseModel):
+    upload_id: Optional[int] = None
     _export_limits = root_validator(pre=True, allow_reuse=True)(validate_export)
     chart_titles: Dict[str, str] = Field(default_factory=dict)
     period_label: Optional[str] = None
@@ -2548,10 +2624,11 @@ class PDFExportRequest(BaseModel):
 
 
 @router.post("/export-pdf")
-async def export_pdf(request: PDFExportRequest):
+async def export_pdf(request: PDFExportRequest, http_request: Request):
     """Export financial dashboard to PDF with chart images and analysis."""
     try:
         from smartbi.services.pdf_generator import FinancialPDFGenerator
+        request, visibility_headers = await _export_view(request, http_request)
         generator = FinancialPDFGenerator()
         pdf_bytes = generator.generate(
             chart_images=request.chart_images,
@@ -2577,6 +2654,7 @@ async def export_pdf(request: PDFExportRequest):
             io.BytesIO(pdf_bytes),
             media_type="application/pdf",
             headers={
+                **visibility_headers,
                 "Content-Disposition": f"attachment; filename=\"{filename_ascii}\"; filename*=UTF-8''{quote(filename)}",
             },
         )

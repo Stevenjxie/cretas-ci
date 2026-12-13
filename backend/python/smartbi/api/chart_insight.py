@@ -82,6 +82,7 @@ class ChartInsightRequest(BaseModel):
     series_values: list[Annotated[float, Field(allow_inf_nan=False)] | None] = Field(default_factory=list, max_length=2000)
     series_labels: List[str] = Field(default_factory=list, max_length=2000)
     dataset_id: int | None = Field(default=None, gt=0)
+    upload_id: int | None = Field(default=None, gt=0)
     business_query_id: str | None = Field(default=None, max_length=64)
     projected_stack: bool = False
     stack_series: list[ChartStackSeries] = Field(default_factory=list, max_length=8)
@@ -226,21 +227,23 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
     # ------------------------------------------------------------------
     from smartbi.services.insights.chart_insight_service import ChartInsightContext
 
-    if body.dataset_id is not None:
+    # Inline upload charts may carry upload_id only. Bind the same ID to policy, evidence and cache.
+    dataset_id = body.dataset_id or body.upload_id
+    if dataset_id is not None:
         request.state.upload_price_scope = True
     server_permission_tier = await _derive_permission_tier(request)
     locale = request_ai_locale(request)
     stack = [(part.name, part.values) for part in body.stack_series] if body.projected_stack else []
     try:
-        if body.business_query_id and not body.dataset_id and not body.projected_stack:
+        if body.business_query_id and not dataset_id and not body.projected_stack:
             measure = await resolve_business_chart(body.business_query_id, jwt_factory_id, caller_role,
                                                    body.data_version, body.series_labels, body.series_values)
         elif body.projected_stack:
             measure = await resolve_upload_chart(
-                body.dataset_id, jwt_factory_id, body.series_labels, body.series_values, stack,
+                dataset_id, jwt_factory_id, body.series_labels, body.series_values, stack,
             ) if len(stack) >= 2 else None
         else:
-            measure = await resolve_upload_chart(body.dataset_id, jwt_factory_id, body.series_labels, body.series_values)
+            measure = await resolve_upload_chart(dataset_id, jwt_factory_id, body.series_labels, body.series_values)
     except Exception:
         logger.warning("[chart-insight] source verification unavailable")
         measure = None
@@ -263,7 +266,7 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
         series_labels=body.series_labels,
         series_unit=measure.unit if measure else "",
         series_metric="" if measure else _display_metric(body.series_metric),
-        data_version=f"{body.dataset_id or body.business_query_id or ''}:{body.data_version}",
+        data_version=f"{dataset_id or body.business_query_id or ''}:{body.data_version}",
         locale=locale,
         source_class=measure.price_class if measure else "unknown",
         rules_only=body.rules_only,
