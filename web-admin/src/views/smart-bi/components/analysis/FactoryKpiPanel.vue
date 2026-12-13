@@ -12,6 +12,7 @@ import { i18n } from '@/i18n'
 const tx = (key: string, values: Record<string, string> = {}): string => i18n.global.t(key, values)
 
 interface KpiMetricsResponse {
+  amountsHidden?: boolean
   oee?: number | null; outputCompletionRate?: number | null; avgCycleTime?: number | null; throughput?: number | null
   fpy?: number | null; scrapRate?: number | null; reworkRate?: number | null
   unitCost?: number | null; materialCostRatio?: number | null; laborCostRatio?: number | null; overheadCostRatio?: number | null
@@ -27,6 +28,7 @@ const authStore = useAuthStore(); const loading = ref(false); const hasData = re
 const targets = { oee: 85, yield: 95, fpy: 90, onTimeRate: 95 }
 function emptyMetrics(): Metrics { return { production: { oee: null, cycleTime: null, throughput: null }, quality: { fpy: null, defectRate: null, reworkRate: null, scrapRate: null }, delivery: { onTimeRate: null, leadTime: null, fillRate: null }, cost: { unitCost: null, materialCost: null, laborCost: null, overheadCost: null } } }
 const metrics = ref<Metrics>(emptyMetrics())
+const amountsHidden = ref(false)
 const period = defineModel<PeriodSelection>('period', { default: defaultFactoryChartPeriod })
 const yieldRates = ref<FactoryBatchGoodRate[]>([])
 const yieldLoading = ref(false)
@@ -49,7 +51,9 @@ async function load() {
     const d = response.data
     if (!d) { metrics.value = emptyMetrics(); hasData.value = false; return }
     metrics.value = { production: { oee: pct(d.oee), cycleTime: d.avgCycleTime ?? null, throughput: d.throughput ?? null }, quality: { fpy: pct(d.fpy), defectRate: pct(d.fpy == null ? null : 100 - d.fpy), reworkRate: pct(d.reworkRate), scrapRate: pct(d.scrapRate) }, delivery: { onTimeRate: pct(d.onTimeDeliveryRate ?? d.otif), leadTime: d.avgLeadTime ?? null, fillRate: pct(d.inFullDeliveryRate ?? d.orderFulfillmentRate) }, cost: { unitCost: d.unitCost ?? null, materialCost: pct(d.materialCostRatio), laborCost: pct(d.laborCostRatio), overheadCost: pct(d.overheadCostRatio) } }
-    hasData.value = Object.values(metrics.value).some(group => Object.values(group).some(v => v != null))
+    amountsHidden.value = d.amountsHidden === true
+    if (amountsHidden.value) metrics.value.cost = emptyMetrics().cost
+    hasData.value = amountsHidden.value || Object.values(metrics.value).some(group => Object.values(group).some(v => v != null))
   } catch (error) { metrics.value = emptyMetrics(); hasData.value = false; loadError.value = error instanceof Error ? error.message : '加载 KPI 数据失败，请刷新重试'; ElMessage.error(loadError.value) } finally { loading.value = false }
 }
 
@@ -125,8 +129,11 @@ onBeforeUnmount(() => { ++yieldRequest })
         <div v-if="metrics.delivery.leadTime === null || metrics.delivery.fillRate === null" class="kpi-note">{{ tx('common.bizHub.kpi.noOrders') }}</div>
       </el-card>
       <el-card class="kpi-card"><template #header><div class="card-header">成本结构</div></template>
+        <div v-if="amountsHidden" class="kpi-note">{{ tx('common.dashboard.procurement.amountsHidden') }}</div>
+        <template v-else>
         <div class="cost-item"><span>单位成本</span><strong>{{ metrics.cost.unitCost == null ? '—' : `¥${metrics.cost.unitCost.toFixed(2)}` }}</strong></div><div v-if="metrics.cost.unitCost === null" class="kpi-note">{{ tx('common.bizHub.kpi.noCost') }}</div><el-divider />
         <div class="cost-line"><div class="cost-bar"><span :style="{ width: barPct(metrics.cost.materialCost) + '%' }"></span></div><span>原料 {{ formatPercent(metrics.cost.materialCost) }}</span></div><div class="cost-line"><div class="cost-bar"><span :style="{ width: barPct(metrics.cost.laborCost) + '%' }"></span></div><span>人工 {{ formatPercent(metrics.cost.laborCost) }}</span></div><div class="cost-line"><div class="cost-bar"><span :style="{ width: barPct(metrics.cost.overheadCost) + '%' }"></span></div><span>间接 {{ formatPercent(metrics.cost.overheadCost) }}</span></div>
+        </template>
       </el-card>
       </template>
     </div>
