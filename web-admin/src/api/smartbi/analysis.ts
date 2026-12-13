@@ -15,6 +15,7 @@ import {
   humanizeColumnName,
   sanitizeCircledNumbers,
   buildDisplayNameMap,
+  isRateHeader,
   formatLargeNumber,
   compressMonthRange,
   SUBTOTAL_SUMMARY_PATTERN,
@@ -618,6 +619,11 @@ export function generateChartTitle(chartType: string, xField: string, yFields: s
 /**
  * Smart KPI extraction
  */
+function isRateKpi(col: ColumnSummary): boolean {
+  return col.aggStrategy === 'ratio' || col.semanticType === 'percentage' || col.semanticType === 'ratio'
+    || (col.aggStrategy !== 'mean' && isRateHeader(col.name));
+}
+
 export function getSmartKPIs(
   kpiSummary: { rowCount: number; columnCount: number; columns: ColumnSummary[] },
   financialMetrics?: FinancialMetrics | null,
@@ -628,8 +634,9 @@ export function getSmartKPIs(
   // sum is null. They display as 平均星级=4.83 etc. ID cols (aggStrategy='none')
   // explicitly excluded.
   const numericCols = (kpiSummary.columns || []).filter(c => {
+    if (c.masked || c.aggStrategy === 'none') return false;
+    if (c.aggStrategy === 'ratio') return true;
     if (!numericTypes.includes(c.type)) return false;
-    if (c.aggStrategy === 'none') return false;
     if (c.aggStrategy === 'mean' && c.mean != null) return true;
     return c.sum != null;
   });
@@ -758,6 +765,7 @@ export function getSmartKPIs(
     // Bias rating cols up so they show prominently for review xlsx (where
     // they're often the only meaningful KPI candidate).
     if (isRating) score += 15;
+    if (isRateKpi(col)) score += 30;
 
     return { col: extCol, score, matchedKeyword, status };
   });
@@ -797,7 +805,14 @@ export function getSmartKPIs(
     return 0;
   }
 
-  const columnKPIs: SmartKPI[] = topN.map(({ col, status }) => {
+  const columnKPIs = topN.map<SmartKPI>(({ col, status }) => {
+    if (isRateKpi(col)) {
+      const available = typeof col.ratio === 'number' && Number.isFinite(col.ratio);
+      return {
+        title: col.name, value: available ? (col.ratio! * 100).toFixed(2) : `无法计算（${col.ratioReason || '缺少分子或分母'}）`,
+        unit: available ? '%' : '', precision: 2, status: 'info', displayMode: 'default', sparklineData: [],
+      };
+    }
     // Rating cols (aggStrategy='mean') display the mean, not sum.
     const isRating = col.aggStrategy === 'mean';
     const val = isRating ? (col.mean || 0) : (col.sum || 0);
@@ -1489,6 +1504,14 @@ async function _doEnrichSheetAnalysis(
       const cached = await getCachedAnalysis(uploadId);
       if (mayPublish && !mayPublish()) return { success: false, error: '分析已取消' };
       if (cached && cached.success) {
+        // Old cached row-rate sums cannot be reweighted without the full source.
+        const summary = cached.kpiSummary as EnrichResult['kpiSummary'];
+        if (summary?.columns?.some(c => !c.masked && c.aggStrategy !== 'none' &&
+            c.aggStrategy !== 'ratio' && isRateKpi(c))) {
+          const fresh = await quickSummary([], undefined, uploadId);
+          if (mayPublish && !mayPublish()) return { success: false, error: '分析已取消' };
+          if (fresh.success) cached.kpiSummary = fresh;
+        }
         if (cached._partial) {
           // Render KPIs early so the user sees something in <1s, then fall
           // through to the full pipeline so charts + AI insights still arrive.
