@@ -125,7 +125,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 ), 0BD)))
                 %4$s
                   AND s.factoryId = c.factoryId AND s.productionPlanId = %3$s
-                  AND l.materialBatchId = c.batchId AND s.settledAt IS NOT NULL
+                  AND l.materialBatchId = c.batchId AND s.settledAt <= c.interimSettledAt
                   AND EXISTS (SELECT mb.id FROM MaterialBatch mb WHERE mb.id = l.materialBatchId
                     AND mb.factoryId = l.factoryId AND mb.materialTypeId = :mid
                     AND mb.productTypeId IS NULL AND mb.byproductSourceReportId IS NULL)
@@ -134,6 +134,28 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             ELSE 0BD END
             """.formatted(REPORT_SOURCES, REPORT_PLAN.formatted("prev"), REPORT_PLAN.formatted("c"),
                     FORMAL_SETTLEMENT_LINES);
+
+    // 先报工后结单时不改写已过账期间。两路各自累计，后到的一路只计超过对方的部分。
+    // 同戳由正式明细优先，故这里严格小于；同次结单拆行时按明细 ID 分摊。
+    private static final String NET_FORMAL_QTY = """
+            l.quantity - LEAST(l.quantity, GREATEST(0BD, COALESCE((
+                SELECT SUM(mc.quantity) FROM MaterialConsumption mc
+                WHERE mc.factoryId = l.factoryId AND mc.batchId = l.materialBatchId
+                  AND (mc.materialTypeId IS NULL OR mc.materialTypeId = :mid)
+                  AND mc.sourceType IN %s AND mc.quantity > 0 AND mc.deletedAt IS NULL
+                  AND mc.interimSettledAt < s.settledAt AND %s = l.productionPlanId
+                  AND NOT EXISTS (SELECT p.id FROM ProductionPlan p WHERE p.id = s.productionPlanId
+                    AND p.factoryId = s.factoryId AND p.sourceType = 'SAFETY_STOCK')
+            ), 0BD) - COALESCE((
+                SELECT SUM(pl.quantity) FROM ProductionSettlementConsumption pl, ProductionSettlement ps
+                WHERE pl.factoryId = l.factoryId AND pl.materialBatchId = l.materialBatchId
+                  AND pl.productionPlanId = l.productionPlanId AND pl.settlementId = ps.id
+                  AND ps.factoryId = pl.factoryId AND ps.productionPlanId = pl.productionPlanId
+                  AND pl.sourceType <> 'SEMI_FINISHED' AND pl.quantity > 0
+                  AND pl.deletedAt IS NULL AND ps.deletedAt IS NULL
+                  AND (ps.settledAt < s.settledAt OR (ps.settledAt = s.settledAt AND pl.id < l.id))
+            ), 0BD)))
+            """.formatted(REPORT_SOURCES, REPORT_PLAN.formatted("mc"));
 
     // 需求单的分配记录连接源批和生产仓批。委外单已经逐笔保存双方批次 ID。
     private static final String INTERNAL_MOVEMENTS = """
@@ -851,7 +873,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                             AND %s >= :beforeTime))
                       AND c.deletedAt IS NULL
                 ), 0) + COALESCE((
-                    SELECT SUM(l.quantity) %s
+                    SELECT SUM(%s) %s
                       AND s.factoryId = b.factoryId AND l.materialBatchId = b.id
                       AND b.productTypeId IS NULL AND b.byproductSourceReportId IS NULL
                       AND s.settledAt >= :beforeTime
@@ -887,7 +909,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 FROM MaterialBatch b
                 WHERE b.factoryId = :fid AND b.materialTypeId = :mid
                   AND b.receiptDate < :before AND b.deletedAt IS NULL
-                """.formatted(COVERED_REPORT_QTY, PRODUCTION_POSTING, POSTED_AT, FORMAL_SETTLEMENT_LINES), warehouseId,
+                """.formatted(COVERED_REPORT_QTY, PRODUCTION_POSTING, POSTED_AT, NET_FORMAL_QTY,
+                        FORMAL_SETTLEMENT_LINES), warehouseId,
                         "b.warehouseId = :warehouseId")
                 .setParameter("fid", factoryId)
                 .setParameter("mid", materialTypeId)
@@ -1059,7 +1082,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     """ + (warehouseId == null ? "" : """
                           AND EXISTS (SELECT rb.id FROM MaterialBatch rb
                             WHERE rb.id = r.batchId AND rb.factoryId = r.factoryId AND rb.warehouseId = :warehouseId)
-                    """) + "), 0) + COALESCE((SELECT SUM(l.quantity) " + FORMAL_SETTLEMENT_LINES + """
+                    """) + "), 0) + COALESCE((SELECT SUM(" + NET_FORMAL_QTY + ") " + FORMAL_SETTLEMENT_LINES + """
                           AND s.factoryId = :fid AND s.settledAt >= :start AND s.settledAt < :end
                           AND EXISTS (SELECT b.id FROM MaterialBatch b
                             WHERE b.id = l.materialBatchId AND b.factoryId = s.factoryId

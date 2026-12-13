@@ -792,6 +792,34 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
+    void laterSettlementDoesNotRewritePriorMonthOrRepeatItsSnapshotDeduction() {
+        LocalDate first = transferDay.withDayOfMonth(1).plusMonths(2);
+        LocalDate previous = first.minusDays(1);
+        Long owner = material.getCreatedBy();
+        var stock = batch("EARLY-REPORT", SOURCE, previous.minusDays(1), "10", "6", owner);
+        var settlement = formalSettlement(first.atTime(10, 0));
+        var stamp = previous.atTime(9, 0);
+        consumption(stock, "5", "RAW_MATERIAL", stamp, stamp, owner)
+                .setProductionPlanId(settlement.getProductionPlanId());
+        formalLine(settlement, stock, "2");
+        formalLine(settlement, stock, "4");
+        em.flush();
+        var history = ledger.getLedger(FACTORY, previous, previous, MATERIAL).get(0);
+        assertThat(history.getOutboundProductionQty()).isEqualByComparingTo("5");
+        assertThat(history.getClosingQty()).isEqualByComparingTo(physicalBalance(null).add(BigDecimal.ONE));
+        var period = AccountingPeriod.builder().factoryId(FACTORY).year(previous.getYear())
+                .month(previous.getMonthValue()).status(AccountingPeriod.Status.CLOSED).build();
+        em.persist(period);
+        em.persist(InventoryLedgerSnapshot.builder().factoryId(FACTORY).accountingPeriodId(period.getId())
+                .materialTypeId(MATERIAL).unit("kg").closingQty(history.getClosingQty()).build());
+        em.flush();
+        var next = ledger.getLedger(FACTORY, first, first, MATERIAL).get(0);
+        assertThat(next.getOpeningQty()).isEqualByComparingTo(history.getClosingQty());
+        assertThat(next.getOutboundProductionQty()).isEqualByComparingTo("1");
+        assertThat(next.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @Test
     void laterDirectReportKeepsTheFractionNotCoveredByItsPlan() {
         LocalDate day = transferDay.plusDays(2);
         Long owner = material.getCreatedBy();
