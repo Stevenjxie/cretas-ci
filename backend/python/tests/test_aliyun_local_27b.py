@@ -1,4 +1,5 @@
 """Operating reports share CHAT; SmartBI synthesis shares INSIGHTS."""
+import asyncio
 import datetime
 import json
 
@@ -17,6 +18,9 @@ BUSY = "AI 正忙，请稍后再试"
 
 @pytest.fixture
 def nodes(monkeypatch, canada_27b, egress_as_factory_request):
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", raising=False)
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_ALIYUN_ENABLED", raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     monkeypatch.setenv("LLM_LOCAL_CANADA_BASE_URL", "http://127.0.0.1:11437/v1")
@@ -32,6 +36,7 @@ def nodes(monkeypatch, canada_27b, egress_as_factory_request):
     hits = []
 
     def send(req):
+        outcomes.setdefault("bodies", []).append(json.loads(req.content))
         hits.append((req.url.port, json.loads(req.content)["model"]))
         outcomes.setdefault("timeouts", []).append(req.extensions["timeout"]["read"])
         if outcomes.get(len(hits)) == "empty":
@@ -75,7 +80,8 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
     outcomes.update({1: failure, 2: failure})
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    assert outcomes["timeouts"] == [15.0 if slot == "chat" else 12.0] * 2
+    expected = 15.0 if slot == "chat" else (60.0 if path == "chat-stream" else 12.0)
+    assert outcomes["timeouts"] == [expected] * 2
     if path != "chat-stream":
         assert response.status_code == 503
         assert response.json()["success"] is False
@@ -112,7 +118,8 @@ def test_legacy_report_reasoning_only(nodes, monkeypatch):
 @pytest.mark.parametrize("path", ["chat", "chat-stream"])
 def test_27b_hop_override(nodes, slot, path, monkeypatch):
     api, hits, outcomes = nodes
-    monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "10.5")
+    key = "INSIGHTS_STREAM" if (slot, path) == ("insights", "chat-stream") else slot.upper()
+    monkeypatch.setenv(f"LLM_LOCAL_27B_{key}_TIMEOUT_S", "10.5")
     assert BUSY in ask(api, slot, path).text
     assert outcomes["timeouts"] == [10.5, 10.5]
     assert len(hits) == 2
@@ -122,6 +129,220 @@ def test_27b_hop_override(nodes, slot, path, monkeypatch):
     monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "nan")
     assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 12)
     assert r._local_27b_attempt_budget(selected, 15) == 11
+
+
+@pytest.mark.parametrize("path", ["chat", "chat-stream"])
+def test_local_thinking(nodes, monkeypatch, path):
+    api, hits, outcomes = nodes
+    assert BUSY in ask(api, "insights", path).text
+    assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
+    canada, aurora = outcomes["bodies"]
+    assert canada["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in aurora
+    payload = {"enable_thinking": False, "enable_search": False, "thinking_budget": 10}
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, *CANADA, payload) == {"reasoning_effort": "none"}
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, *AURORA, payload) == {}
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, "openai", "gpt-4o", payload) == {}
+    assert "reasoning_effort" not in r._apply_slot_params(r.SLOT.INSIGHTS, *r._LOCAL_PAIR, {})
+    monkeypatch.setitem(r._SLOT_PARAMS, r.SLOT.INSIGHTS, {})
+    assert r._apply_slot_params(r.SLOT.INSIGHTS, *CANADA, payload) == {}
+
+
+def test_stream_budget(nodes, monkeypatch):
+    api, hits, outcomes = nodes
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "21")
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", "11")
+    monkeypatch.delenv("LLM_LOCAL_27B_CHAT_TIMEOUT_S", raising=False)
+    outcomes.update({2: "ok", 3: "ok"})
+    assert BUSY in ask(api, "insights", "chat-stream").text
+    assert "local answer" in ask(api, "insights").text
+    assert "local answer" in ask(api).text
+    assert BUSY in ask(api, "chat", "chat-stream").text
+    assert outcomes["timeouts"] == [21, 11, 15, 15]
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", "42")
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 40, stream=True) == 2
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 42, stream=True) == 0
+    assert r._local_27b_attempt_budget(r.SLOT.CHAT, 26, stream=True) == 0
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26) == 0
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "nan")
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", "inf")
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 0, stream=True) == 60
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 60, stream=True) == 30
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
+    assert r.insights_stream_timeout(30) == 30
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slot,delay", [(r.SLOT.INSIGHTS, 40), (r.SLOT.CHAT, 20)])
+async def test_stream_first_content_deadline(nodes, monkeypatch, slot, delay):
+    from services.insights import llm_client
+
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    monkeypatch.delenv("LLM_LOCAL_27B_CHAT_TIMEOUT_S", raising=False)
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+    reads = []
+
+    class DelayedContent(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal now
+            reads.append(delay)
+            now += delay
+            # Allow the real asyncio.timeout_at timer and cancellation to run.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            yield b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
+            yield b'data: [DONE]\n\n'
+
+    def send(req):
+        return httpx.Response(200, stream=DelayedContent())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        if slot is r.SLOT.INSIGHTS:
+            assert [s async for s in llm_client.call_llm_stream("report")] == ["answer"]
+        else:
+            with pytest.raises(r.LocalModelBusy):
+                _ = [e async for e in r.call_chain_stream(slot, {"messages": []})]
+    assert reads == [delay]
+    assert not r._local_inflight
+
+
+def test_aliyun_on_stream_plain_key(nodes, monkeypatch):
+    api, hits, _ = nodes
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
+    ask(api, "insights", "chat-stream")
+    assert hits == [(11437, "qwen3:8b")]
+    assert r._CB_FAILURES == {"local_canada/qwen3:8b": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second", [r.SLOT.INSIGHTS, r.SLOT.CHAT], ids=["stream", "chat"])
+async def test_stream_gate_and_cancellation(nodes, monkeypatch, second):
+    monkeypatch.setattr(r, "_LOCAL_MAX_INFLIGHT", 1)
+    monkeypatch.setattr(r, "_AURORA_MAX_INFLIGHT", 1)
+    reading = {port: asyncio.Event() for port in (11437, 11441)}
+    closed = set()
+    hits = []
+
+    class Waiting(httpx.AsyncByteStream):
+        def __init__(self, port):
+            self.port = port
+
+        async def __aiter__(self):
+            reading[self.port].set()
+            await asyncio.Event().wait()
+            yield b""
+
+        async def aclose(self):
+            closed.add(self.port)
+
+    def send(req):
+        hits.append(req.url.port)
+        if len(hits) in (1, 3):
+            return httpx.Response(200, stream=Waiting(req.url.port))
+        return httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"chat"}}]}\n\ndata: [DONE]\n\n')
+
+    async def consume(slot):
+        return [e async for e in r.call_chain_stream(slot, {"messages": []})]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        canada = asyncio.create_task(consume(r.SLOT.INSIGHTS))
+        try:
+            await asyncio.wait_for(reading[11437].wait(), 2)
+            assert r._local_inflight and not closed
+            assert await consume(r.SLOT.CHAT) == [{"type": "delta", "text": "chat"}]
+            assert hits == [11437, 11437]
+            # Force Canada first so Aurora is reached by failover, not rotation.
+            r._aurora_first.clear()
+            assert r._local_try_acquire(CANADA)
+            aurora = asyncio.create_task(consume(second))
+            try:
+                await asyncio.wait_for(reading[11441].wait(), 2)
+                assert hits == [11437, 11437, 11441]
+                assert not closed
+                for slot in (r.SLOT.CHAT, r.SLOT.INSIGHTS):
+                    r._aurora_first[slot] = False
+                    with pytest.raises(r.LocalModelBusy) as busy:
+                        await consume(slot)
+                    assert busy.value.errors == [
+                        f"{account}/{model}: local_busy" for account, model in (CANADA, AURORA)
+                    ]
+                assert hits == [11437, 11437, 11441]
+            finally:
+                r._local_release(CANADA)
+                aurora.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await aurora
+            assert closed == {11441}
+        finally:
+            canada.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await canada
+        assert closed == {11437, 11441} and not r._local_inflight
+
+
+@pytest.mark.asyncio
+async def test_stream_semaphore_timeout(nodes, monkeypatch):
+    from services.insights import llm_client
+
+    sem = asyncio.BoundedSemaphore(0)
+    monkeypatch.setattr(llm_client, "get_semaphore", lambda: sem)
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "0.02")
+    async with asyncio.timeout(1):
+        with pytest.raises(r.LocalModelBusy) as busy:
+            await anext(llm_client.call_llm_stream("report"))
+    assert busy.value.errors == ["insights: semaphore_timeout"]
+    assert sem.locked() and not nodes[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("total", [240, 15])
+async def test_stream_total_partial(nodes, monkeypatch, total):
+    if total != 240:
+        monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", str(total))
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+    hits = []
+
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal now
+            for _ in range(total // 10 + 2):
+                now += 10
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                yield b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+            yield b'data: [DONE]\n\n'
+
+    def send(req):
+        hits.append(req.url.port)
+        return httpx.Response(200, stream=Trickle())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        events = [e async for e in r.call_chain_stream(
+            r.SLOT.INSIGHTS, {"messages": []}, include_completion=True)]
+    assert events == [{"type": "delta", "text": "x"}] * ((total - 1) // 10)
+    assert hits == [11437] and not r._local_inflight and not r._CB_FAILURES
+
+
+def test_stream_breaker(nodes, monkeypatch):
+    api, hits, outcomes = nodes
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    outcomes.update({1: "timeout", 2: "timeout", 3: "ok", 4: "ok"})
+    for _ in range(3):
+        assert BUSY in ask(api, "insights", "chat-stream").text
+    assert len(hits) == 2
+    assert "local answer" in ask(api).text
+    assert "local answer" in ask(api, "insights").text
+    assert BUSY in ask(api, "insights", "chat-stream").text
+    assert hits == [(11437, CANADA[1])] * 4
+    assert not r._local_inflight
 
 
 def test_timeouts(nodes):
