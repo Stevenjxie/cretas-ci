@@ -122,9 +122,7 @@ public class CustomerSearchTool extends AbstractBusinessTool {
                 businessRowScope.requireActiveCustomerScopeForExecution(factoryId, getUserId(context), getUserRole(context));
                 return SameNameMatches.archiveNameRequired("客户");
             }
-            if (!keyword.isBlank() && !archiveInput) {
-                customers = customerService.searchCustomersInActorScope(factoryId, keyword);
-            } else if (targets.isEmpty() && !keyword.isBlank()) {
+            if (!keyword.isBlank() && (!archiveInput || targets.isEmpty())) {
                 customers = customerService.searchCustomersInActorScope(factoryId, keyword);
             }
             if (!targets.isEmpty() && (keyword.isBlank() || archiveInput)) {

@@ -87,6 +87,8 @@ class CustomerSearchExtractionContractTest {
         var found = run(h.toolDispatch, tool, "查询海桐客户");
         assertThat(found.path("count").asInt()).isEqualTo(1);
         assertThat(found.toString()).contains("海桐").doesNotContain("远山");
+        verify(service).searchCustomersInActorScope("F006", "新世纪集团");
+        verify(service).searchCustomersInActorScope("F006", "海桐");
         verify(llm, times(3)).chatWithTools(anyString(), anyString(), anyList(), any());
     }
 
