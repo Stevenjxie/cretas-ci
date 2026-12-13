@@ -120,7 +120,7 @@ _RECEIVABLES_GAPS = {
 }
 
 
-async def load(factory_id, request, access: FinanceAccess, *, can_view_receivables=False,
+async def load(factory_id, request, access: FinanceAccess, *, auth_request=None,
                can_view_prices=False, locale='zh-CN'):
     start,end=dates(request)
     datasets,errors,gaps=[],[],[]
@@ -137,7 +137,9 @@ async def load(factory_id, request, access: FinanceAccess, *, can_view_receivabl
             gaps.append({'id': 'cashflow.permissions', 'title': title, 'missing': [permission]})
     ar_title, ar_permission, ar_unavailable, history_title, history_gap = _RECEIVABLES_GAPS.get(
         locale, _RECEIVABLES_GAPS['zh-CN'])
-    if can_view_receivables and access.full_scope:
+    from smartbi.services import insight_price_visibility
+    if (access.full_scope and auth_request is not None
+            and await insight_price_visibility.can_view_insight_prices_for_spec(auth_request, "AR_AP")):
         if (end is None or end>=date.today()) and (start is None or start<=date.today()):
             specs.append(('receivables',f'应收未核销余额 · 截至{date.today()}',AR_SQL,[factory_id]))
         else:

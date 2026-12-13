@@ -313,12 +313,9 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
         else:
             datasets, errors, extra_gaps = await sources.load(factory_id, request, can_price, auth_request=http_request)
             from smartbi.services.factory_charts.finance_auth import factory_finance_access
-            from smartbi.services import insight_price_visibility
             finance_access = await factory_finance_access(http_request, factory_id)
-            can_ar = finance_access.full_scope and await insight_price_visibility.can_view_insight_prices_for_spec(
-                http_request, "AR_AP")
             extra_data, extra_errors, more_gaps = await finance_sources.load(
-                factory_id, request, finance_access, can_view_receivables=can_ar, can_view_prices=can_price,
+                factory_id, request, finance_access, auth_request=http_request, can_view_prices=can_price,
                 locale=request_ai_locale(http_request))
             datasets.extend(extra_data)
             errors.extend(extra_errors)
