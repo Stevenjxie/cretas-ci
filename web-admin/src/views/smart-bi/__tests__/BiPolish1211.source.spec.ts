@@ -75,6 +75,16 @@ describe('B319 意大利语撇号 / 工作区文案', () => {
 });
 
 describe('B109 375 宽推荐问句换行, 不横向滚动', () => {
+  it('手机六个推荐问排成三列两行，长标题可折行，平板不套用三列', () => {
+    const vue = read('views/smart-bi/AIQuery.vue');
+    const phone = vue.slice(vue.indexOf('@media (max-width: 540px)'), vue.indexOf('@media (prefers-reduced-motion'));
+    const columns = 'grid-template-columns: repeat(3, minmax(0, 1fr))';
+    expect(phone).toMatch(/\.questions-list, \.recommend-chips\s*\{\s*display: grid;/);
+    expect(phone).toContain(columns);
+    expect(phone).toContain('overflow-wrap: anywhere');
+    expect(vue.slice(0, vue.indexOf('@media (max-width: 540px)'))).not.toContain(columns);
+  });
+
   it('768 以下的 .questions-list / .recommend-chips 换行且不再 overflow-x: auto', () => {
     const vue = read('views/smart-bi/AIQuery.vue');
     const at768 = vue.indexOf('@media (max-width: 768px)');
