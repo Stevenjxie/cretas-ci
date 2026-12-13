@@ -94,7 +94,7 @@ public class ProductCostViewService {
             CostRead read = CostRead.forSummary(() -> breakdownService.compute(factoryId, so.getId(), maskPrice));
             if (read.reason() != null) {
                 unavailable.add(new ProductUnitCostAggregator.OrderLine(so.getId(), so.getOrderNumber(),
-                        null, null, null, null, read.reason()));
+                        null, null, null, null, read.actionHint()));
                 continue;
             }
             OrderCostBreakdownDTO cb = read.breakdown();
@@ -104,9 +104,11 @@ public class ProductCostViewService {
         List<ProductUnitCostAggregator.Group> groups = ProductUnitCostAggregator.aggregate(points);
         // No breakdown means no reliable product or unit. Keep the orders visible outside weighted totals.
         if (!unavailable.isEmpty()) {
+            // Any named group could also contain the unassigned orders. Its numbers cover known orders only.
+            groups.replaceAll(ProductUnitCostAggregator.Group::withUnassignedOrders);
             groups.add(new ProductUnitCostAggregator.Group(null, "成本待核对", null,
                     ProductUnitCostAggregator.BASIS, ProductUnitCostAggregator.BASIS_LABEL,
-                    null, null, null, null, 0, maskPrice, false, unavailable, List.of()));
+                    null, null, null, null, 0, maskPrice, false, unavailable, List.of(), true));
         }
 
         // 工艺保密: 无权者看不到保密产品的任何金额 (与 /cost-breakdown 同一把尺: ProcessSecretCostMask)
