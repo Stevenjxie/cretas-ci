@@ -41,8 +41,9 @@ class FactoryTradeCaliberConfigToolContractTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"test|true|true", "test|false|false", "test||false", "test|on|false",
+            "test|yes|false", "test|1|false", "test|TRUE|false", "prod|true|false",
             "pg-prod|true|false", "pg-prod,test|true|false", "''|true|false"})
-    void onlyExplicitStandaloneOptInEnablesTheTool(String profiles, String optIn, boolean enabled) {
+    void withoutPilotOnlyExplicitStandaloneOptInEnablesTheTool(String profiles, String optIn, boolean enabled) {
         var environment = new MockEnvironment();
         environment.setDefaultProfiles("test");
         environment.setActiveProfiles(profiles.isEmpty() ? new String[0] : profiles.split(","));

@@ -39,6 +39,11 @@ public class ToolRegistry {
      */
     private final Map<String, ToolExecutor> toolMap = new ConcurrentHashMap<>();
 
+    /** Gateway-only candidates controlled by a live switch, which may be off during startup. */
+    public interface DynamicGatewayTool extends ToolExecutor {
+        boolean usesLiveSwitch();
+    }
+
     /** Named runtime resolution for dedicated tools, excluded from all discovery indexes. */
     private final Map<String, ToolExecutor> gatewayOnlyTools = new ConcurrentHashMap<>();
 
@@ -101,7 +106,9 @@ public class ToolRegistry {
                 continue;
             }
 
-            if (!executor.isEnabled()) {
+            boolean dynamic = executor instanceof DynamicGatewayTool tool
+                    && tool.usesLiveSwitch() && executor.isGatewayOnly();
+            if (!dynamic && !executor.isEnabled()) {
                 log.info("⏸️  工具已禁用，跳过注册: {}", toolName);
                 continue;
             }
@@ -144,7 +151,11 @@ public class ToolRegistry {
 
     /** Dedicated storage for callers that already matched an approved runtime policy. */
     public Optional<ToolExecutor> getGatewayOnlyExecutor(String toolName) {
-        return Optional.ofNullable(gatewayOnlyTools.get(toolName));
+        return Optional.ofNullable(gatewayOnlyTools.get(toolName)).filter(ToolRegistry::available);
+    }
+
+    private static boolean available(ToolExecutor executor) {
+        return !(executor instanceof DynamicGatewayTool tool) || !tool.usesLiveSwitch() || tool.isEnabled();
     }
 
     /**
@@ -401,7 +412,8 @@ public class ToolRegistry {
 
     /** Snapshot of enabled tools for internal governance and health checks. */
     public List<ToolExecutor> getExecutorsForGovernance() {
-        return Stream.concat(toolMap.values().stream(), gatewayOnlyTools.values().stream()).toList();
+        return Stream.concat(toolMap.values().stream(), gatewayOnlyTools.values().stream()
+                .filter(ToolRegistry::available)).toList();
     }
 
     /**

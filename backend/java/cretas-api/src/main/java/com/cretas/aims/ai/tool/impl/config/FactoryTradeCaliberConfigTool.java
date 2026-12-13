@@ -1,10 +1,15 @@
 package com.cretas.aims.ai.tool.impl.config;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPilot;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigActivation;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigStore;
+
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -14,13 +19,21 @@ import java.util.Set;
 
 @Component
 @RequiredArgsConstructor
-public class FactoryTradeCaliberConfigTool extends AbstractBusinessTool {
+public class FactoryTradeCaliberConfigTool extends AbstractBusinessTool implements ToolRegistry.DynamicGatewayTool {
+    @Autowired(required = false)
+    private FactoryConfigAssistantPilot pilot;
+
+    @Override
+    public boolean usesLiveSwitch() {
+        return FactoryConfigAssistantPilot.isDeployed(environment);
+    }
+
     private final FactoryTradeCaliberConfigStore store;
     private final Environment environment;
 
     @Override
     public boolean isEnabled() {
-        return FactoryTradeCaliberConfigActivation.isEnabled(environment);
+        return FactoryTradeCaliberConfigActivation.isEnabled(environment, pilot);
     }
 
     @Override
