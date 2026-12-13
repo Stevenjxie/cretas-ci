@@ -11,7 +11,7 @@ import logging
 import time
 from typing import Optional, List, Dict, Any
 
-from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, UploadFile, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -35,9 +35,9 @@ from services.fixed_executor import FixedExecutor
 from services.schema_cache import get_schema_cache
 from services.table_classifier import TableClassifier
 
-logger = logging.getLogger(__name__)
 from smartbi.api.excel_async import _masked_preview, _preview_amounts_visible
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_UPLOAD_SIZE = 300 * 1024 * 1024  # 300MB
@@ -702,7 +702,6 @@ class AutoParseResponse(BaseModel):
         populate_by_name = True
 
 
-@router.post("/auto-parse", response_model=AutoParseResponse)
 async def auto_parse_excel(
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
@@ -726,7 +725,6 @@ async def auto_parse_excel(
     selected_region_end: Optional[int] = Form(None),
     selectedRegionStart: Optional[int] = Form(None),  # Java alias
     selectedRegionEnd: Optional[int] = Form(None),  # Java alias
-    request: Request = None,
 ):
     """
     Zero-Code Excel Auto-Parse
@@ -1711,14 +1709,8 @@ async def auto_parse_excel(
                 f"(总计/合计/注：/etc) of {before_n} preview rows"
             )
 
-        visible = request is not None and await _preview_amounts_visible(request)
-        masked = []
-        if not visible:
-            preview_data, masked = _masked_preview(preview_data)
-
         return AutoParseResponse(
             # Core Java-compatible fields
-            maskedColumns=masked,
             success=True,
             errorMessage=None,
             headers=extracted.headers,
@@ -1751,19 +1743,19 @@ async def auto_parse_excel(
             unmappedFields=mapping_result.unmapped_fields,
             originalHeaders=extracted.original_headers,
             dataTypes=extracted.data_types,
-            statistics=extracted.statistics if calculate_stats and visible else None,
+            statistics=extracted.statistics if calculate_stats else None,
             context=ContextResponse(
                 notes=extracted.context.notes if extracted.context else [],
                 explanations=extracted.context.explanations if extracted.context else [],
                 definitions=extracted.context.definitions if extracted.context else {},
                 source_rows=extracted.context.source_rows if extracted.context else [],
                 metadata=extracted.context.to_dict().get("metadata") if extracted.context else None
-            ) if visible and extracted.context and extracted.context.has_content() else None,
+            ) if extracted.context and extracted.context.has_content() else None,
             detectionMethod=structure_result.method,
             confidence=min(structure_result.confidence, mapping_result.confidence),
             cacheKey=cache_key,
             processingTimeMs=processing_time,
-            notes=notes if visible else [],
+            notes=notes,
             recommendedCharts=recommended_charts
         )
 
@@ -1780,6 +1772,17 @@ async def auto_parse_excel(
             status="ERROR",
             processingTimeMs=int((time.time() - start_time) * 1000)
         )
+
+
+@router.post("/auto-parse", response_model=AutoParseResponse)
+async def auto_parse_preview(request: Request, parsed: AutoParseResponse = Depends(auto_parse_excel)):
+    """Project the HTTP result only. In-process importers need the original cells."""
+    if parsed.success and not await _preview_amounts_visible(request):
+        parsed.previewData, parsed.maskedColumns = _masked_preview(parsed.previewData or [])
+        parsed.statistics = None
+        parsed.context = None
+        parsed.notes = []
+    return parsed
 
 
 def _sanitize_preview_value(val):
