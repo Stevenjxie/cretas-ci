@@ -62,7 +62,6 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -2440,11 +2439,21 @@ public class IntentExecutionOrchestrator {
                                                                     AIIntentConfig intent,
                                                                     String factoryId, Long userId) {
         try {
-            List<String> missingParams = parseMissingParameters(response.getMessage());
+            // B108: 出口已经带着写好的追问 (填槽、预览) ⇒ 原样保留, 不再从回复文字里猜参数名把它换掉。
+            if (response.getClarificationQuestions() != null && !response.getClarificationQuestions().isEmpty()) {
+                return response;
+            }
+            // 只有旧工具未声明缺参时，才从消息中提取参数名。
+            boolean declared = response.getMissingParameters() != null && !response.getMissingParameters().isEmpty();
+            List<String> missingParams = declared
+                    ? response.getMissingParameters().stream().map(IntentExecuteResponse.MissingParameter::getParameterName)
+                            .filter(name -> name != null && !name.isBlank()).distinct().toList()
+                    : NeedMoreInfoQuestions.parameterNames(response.getMessage());
             if (missingParams.isEmpty()) return response;
 
             List<String> clarificationQuestions = missingParams.stream()
-                    .map(p -> generateQuestionForParameter(p))
+                    .map(NeedMoreInfoQuestions::question)
+                    .distinct()
                     .collect(Collectors.toList());
             if (missingParams.size() > 1) {
                 clarificationQuestions.add("请提供以上所有必需信息，以便我能够帮您完成操作。");
@@ -2452,7 +2461,7 @@ public class IntentExecutionOrchestrator {
 
             List<ConversationService.RequiredParameter> requiredParameters = missingParams.stream()
                     .map(name -> ConversationService.RequiredParameter.builder()
-                            .name(name).label(name).type("string").collected(false).build())
+                            .name(name).label(NeedMoreInfoQuestions.label(name)).type("string").collected(false).build())
                     .collect(Collectors.toList());
 
             String sessionId = null;
@@ -2494,7 +2503,9 @@ public class IntentExecutionOrchestrator {
                     .intentName(response.getIntentName())
                     .intentCategory(response.getIntentCategory())
                     .status(response.getStatus())
-                    .message("需要更多信息来完成此操作")
+                    .message(declared && response.getMessage() != null && missingParams.stream().noneMatch(response.getMessage()::contains)
+                            ? response.getMessage() : "需要更多信息来完成此操作")
+                    .missingParameters(response.getMissingParameters())
                     .clarificationQuestions(clarificationQuestions)
                     .suggestedActions(suggestedActions.isEmpty() ? null : suggestedActions)
                     .sessionId(sessionId)
@@ -2504,23 +2515,6 @@ public class IntentExecutionOrchestrator {
             log.error("Failed to enrich clarification questions: {}", e.getMessage(), e);
             return response;
         }
-    }
-
-    private List<String> parseMissingParameters(String message) {
-        List<String> params = new ArrayList<>();
-        if (message == null) return params;
-        Pattern pattern = Pattern.compile("\\(([^)]+)\\)");
-        Matcher matcher = pattern.matcher(message);
-        while (matcher.find()) { String p = matcher.group(1).trim(); if (!p.isEmpty()) params.add(p); }
-        return params;
-    }
-
-    private String generateQuestionForParameter(String paramName) {
-        String lp = paramName.toLowerCase();
-        if (lp.contains("batchid")) return "请问您要操作哪个批次？请提供批次ID。";
-        if (lp.contains("quantity")) return "请问数量是多少？";
-        if (lp.contains("date")) return "请问日期是？格式：yyyy-MM-dd";
-        return "请提供 " + paramName + "。";
     }
 
     // ==================== Utility ====================
