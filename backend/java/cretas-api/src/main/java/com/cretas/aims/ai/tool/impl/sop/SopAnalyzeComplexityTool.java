@@ -1,6 +1,6 @@
 package com.cretas.aims.ai.tool.impl.sop;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -37,7 +37,7 @@ public class SopAnalyzeComplexityTool extends AbstractBusinessTool {
 
     @Autowired
     @Lazy
-    private DashScopeClient dashScopeClient;
+    private RoutedLlmClient dashScopeClient;
 
     /** SOP 正文发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @Autowired

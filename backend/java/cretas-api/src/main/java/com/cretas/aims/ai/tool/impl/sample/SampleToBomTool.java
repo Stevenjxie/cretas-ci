@@ -1,6 +1,6 @@
 package com.cretas.aims.ai.tool.impl.sample;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.rd.ProductSample;
@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  * <ol>
  *   <li>查 ProductSample (factoryId + sampleId)</li>
  *   <li>构建 system + user prompt (含 sample 元数据 + referenceSku + adjustments + 工厂物料字典片段)</li>
- *   <li>调 DashScopeClient.chatLowTemp 生成 JSON</li>
+ *   <li>调 RoutedLlmClient.chatLowTemp 生成 JSON</li>
  *   <li>解析 + 校验: materialName 必须能在 raw_material_types 字典找到 (case-insensitive name match);
  *       LLM 给的不在字典的物料过滤掉, 客户端 prompt 提示 "X 个物料未识别, 已过滤"</li>
  *   <li>返回 BOM 草稿 JSON + displayHint=bom-draft-card 让前端渲染编辑卡</li>
@@ -48,7 +48,7 @@ public class SampleToBomTool extends AbstractBusinessTool {
     private ProductSampleService productSampleService;
 
     @Autowired
-    private DashScopeClient dashScopeClient;
+    private RoutedLlmClient dashScopeClient;
 
     @Autowired
     private RawMaterialTypeRepository materialTypeRepository;

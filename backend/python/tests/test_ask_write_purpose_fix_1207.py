@@ -2,6 +2,8 @@
 import logging
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 

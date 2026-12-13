@@ -12,7 +12,7 @@ import pytest
 from common import llm_router
 from llm import f006_mini_provider
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 AURORA = ("aurora_chart", "qwen3:14b")
 REX = ("local_canada", "qwen3:8b")

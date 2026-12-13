@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 
 # 2026-10-29: 没有工厂上下文的外发会被拒绝; 本文件测路由 / 出口行为, 按本厂请求跑 (见 conftest)
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 from common import llm_router
 from common.llm_router import SLOT
@@ -140,7 +140,7 @@ def test_body_validator_moves_past_a_200_without_logprobs(monkeypatch):
     # 来测「校验器拒绝后换下一跳」; 白名单检查单独绕过, 只测校验器行为。
     monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.DECISION,
                         [("aliyun_a_vl", "deepseek-v4.1-flash-1017"), ("aliyun_c_vl", "deepseek-v4.1-flash-1017")])
-    monkeypatch.setattr(llm_router, "_refuse_reason", lambda a, m, today=None: None)
+    monkeypatch.setattr(llm_router, "_refuse_reason", lambda a, m, today=None, **kw: None)
     out = asyncio.run(llm_router.call_chain(SLOT.DECISION, {"messages": []}, body_validator=needs_logprobs))
     assert len(calls) == 2, calls
     assert out["choices"][0]["logprobs"]["content"][0]["token"] == "B"

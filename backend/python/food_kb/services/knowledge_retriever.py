@@ -16,6 +16,7 @@ from typing import Optional, List, Dict, Any
 import asyncpg
 import numpy as np
 
+from common.llm_router import AliyunDisabledError
 from .reranker import get_reranker
 from .query_rewriter import get_query_rewriter
 
@@ -157,6 +158,7 @@ class KnowledgeRetriever:
         source_names: Optional[List[str]] = None,
         *,
         public_regulations_only: bool = False,
+        use_reranker: bool = True,
     ) -> List[KnowledgeDocument]:
         """
         Retrieve relevant knowledge documents via hybrid search.
@@ -191,7 +193,7 @@ class KnowledgeRetriever:
 
         start_time = time.time()
         try:
-            reranker = None if public_regulations_only else get_reranker()
+            reranker = None if public_regulations_only or not use_reranker else get_reranker()
             rerank_enabled = reranker is not None and reranker.is_enabled
             rewriter = get_query_rewriter()
             # Step 0: Query rewriting (Phase 3)
@@ -357,7 +359,7 @@ class KnowledgeRetriever:
 
             return results
 
-        except FoodKnowledgeUnavailable:
+        except (AliyunDisabledError, FoodKnowledgeUnavailable):
             raise
         except Exception as e:
             if public_regulations_only:

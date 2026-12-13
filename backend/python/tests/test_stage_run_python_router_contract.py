@@ -40,7 +40,7 @@ class DummyApp:
 class StageModelGuardTest(unittest.TestCase):
     def setUp(self):
         # The developer machine may have Luna configured; start every test with it off.
-        patcher = mock.patch.dict(os.environ)
+        patcher = mock.patch.dict(os.environ, {"LLM_ALIYUN_ENABLED": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)
         for name in CHOICE_ENV:
@@ -163,6 +163,26 @@ class StageModelGuardTest(unittest.TestCase):
         self.assertNotIn(tuple(router.DECISION_CHOICE_PAIR), recorded)
         self.assertEqual(recorded, set(self.stage_pairs()))
         self.assertIn(live, recorded)
+
+    def test_stage_defaults_separate_decision_and_base(self):
+        os.environ.pop("LLM_ALIYUN_ENABLED")
+        os.environ.pop("LLM_ALIYUN_DECISION_ENABLED", None)
+        self.configure()
+        for pair in router.ALIYUN_DECISION_PAIRS:
+            self.assertIsNone(router._refuse_reason(*pair, workspace=True))
+        first = router._build_chain(router.SLOT.DECISION)[0]
+        self.assertIsNone(router._slot_refuse_reason(router.SLOT.DECISION, *first))
+        self.assertEqual(router._slot_refuse_reason(router.SLOT.CHAT, *first), "provider_disabled")
+        self.assertIsNone(router._refuse_reason("local_canada", "qwen3:8b"))
+
+    def test_stage_off_excludes_all_three_accounts_and_accepts_local(self):
+        os.environ["LLM_ALIYUN_DECISION_ENABLED"] = "0"
+        os.environ.pop("LLM_ALIYUN_ENABLED")
+        self.configure()
+        for account in SETTINGS["accounts"]:
+            self.assertEqual(router._refuse_reason(account, "decision-model-preview", workspace=True),
+                             "stage_model_not_approved")
+        self.assertIsNone(router._refuse_reason("local_canada", "qwen3:8b"))
 
     def test_stage_includes_account_b_like_production(self):
         # Production's chains route to B first; a stage without B has no generative model for Ask

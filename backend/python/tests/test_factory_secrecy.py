@@ -199,6 +199,7 @@ async def test_a_failed_config_read_keeps_redacting(settings, wrapper):
 
 @pytest.mark.asyncio
 async def test_food_kb_rerank_passes_through_only_when_the_known_factory_turned_redaction_off(settings, monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     from common.llm_metrics import _llm_factory
     from food_kb.services.reranker import DashScopeReranker
 
