@@ -18,6 +18,7 @@ BUSY = "AI 正忙，请稍后再试"
 
 @pytest.fixture
 def nodes(monkeypatch, canada_27b, egress_as_factory_request):
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_ALIYUN_ENABLED", raising=False)
@@ -207,6 +208,105 @@ async def test_stream_first_content_deadline(nodes, monkeypatch, slot, delay):
                 _ = [e async for e in r.call_chain_stream(slot, {"messages": []})]
     assert reads == [delay]
     assert not r._local_inflight
+
+
+def test_aliyun_on_stream_plain_key(nodes, monkeypatch):
+    api, hits, _ = nodes
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
+    ask(api, "insights", "chat-stream")
+    assert hits == [(11437, "qwen3:8b")]
+    assert r._CB_FAILURES == {"local_canada/qwen3:8b": 1}
+
+
+@pytest.mark.asyncio
+async def test_stream_gate_and_cancellation(nodes, monkeypatch):
+    monkeypatch.setattr(r, "_LOCAL_MAX_INFLIGHT", 1)
+    reading = asyncio.Event()
+    closed = asyncio.Event()
+    hits = []
+
+    class Waiting(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            reading.set()
+            await asyncio.Event().wait()
+            yield b""
+
+        async def aclose(self):
+            closed.set()
+
+    def send(req):
+        hits.append(req.url.port)
+        if len(hits) == 1:
+            return httpx.Response(200, stream=Waiting())
+        return httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"chat"}}]}\n\ndata: [DONE]\n\n')
+
+    async def consume(slot):
+        return [e async for e in r.call_chain_stream(slot, {"messages": []})]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        task = asyncio.create_task(consume(r.SLOT.INSIGHTS))
+        try:
+            await asyncio.wait_for(reading.wait(), 2)
+            assert r._local_inflight and not closed.is_set()
+            assert await consume(r.SLOT.CHAT) == [{"type": "delta", "text": "chat"}]
+            assert hits == [11437, 11437]
+            with pytest.raises(r.LocalModelBusy) as busy:
+                await consume(r.SLOT.INSIGHTS)
+            assert len(busy.value.errors) == 2
+            assert all(e.endswith(": local_busy") for e in busy.value.errors)
+            assert hits == [11437, 11437]
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert closed.is_set() and not r._local_inflight
+
+
+@pytest.mark.asyncio
+async def test_stream_semaphore_timeout(nodes, monkeypatch):
+    from services.insights import llm_client
+
+    sem = asyncio.BoundedSemaphore(0)
+    monkeypatch.setattr(llm_client, "get_semaphore", lambda: sem)
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "0.02")
+    async with asyncio.timeout(1):
+        with pytest.raises(r.LocalModelBusy) as busy:
+            await anext(llm_client.call_llm_stream("report"))
+    assert busy.value.errors == ["insights: semaphore_timeout"]
+    assert sem.locked() and not nodes[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("total", [240, 15])
+async def test_stream_total_partial(nodes, monkeypatch, total):
+    if total != 240:
+        monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", str(total))
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+    hits = []
+
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal now
+            for _ in range(total // 10 + 2):
+                now += 10
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                yield b'data: {"choices":[{"delta":{"content":"x"}}]}\n\n'
+            yield b'data: [DONE]\n\n'
+
+    def send(req):
+        hits.append(req.url.port)
+        return httpx.Response(200, stream=Trickle())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        events = [e async for e in r.call_chain_stream(
+            r.SLOT.INSIGHTS, {"messages": []}, include_completion=True)]
+    assert events == [{"type": "delta", "text": "x"}] * ((total - 1) // 10)
+    assert hits == [11437] and not r._local_inflight and not r._CB_FAILURES
 
 
 def test_stream_breaker(nodes, monkeypatch):
