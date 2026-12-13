@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, Any
 
 from fastapi import Depends, APIRouter, UploadFile, File, Form, BackgroundTasks
-from common.llm_router import DirectCallRefused
+from common.llm_router import AliyunDisabledError, DirectCallRefused, require_aliyun
 from efficiency_recognition.api.camera_consent import require_camera_snapshot_ai
 from pydantic import BaseModel, Field
 
@@ -265,6 +265,8 @@ async def analyze_frame(request: FrameAnalysisRequest):
 
         return response
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return FrameAnalysisResponse(
             success=False,
@@ -314,6 +316,7 @@ async def analyze_video_upload(
     max_frames: int = Form(10)
 ):
     """分析上传的视频文件（异步）"""
+    require_aliyun()
     temp_dir = tempfile.mkdtemp()
     video_path = os.path.join(temp_dir, file.filename)
 
@@ -427,6 +430,8 @@ async def batch_analyze(request: BatchAnalysisRequest):
                 "efficiency_score": result.efficiency_score
             })
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             results.append({
                 "frame_index": i,
@@ -602,6 +607,8 @@ async def unified_analyze(request: UnifiedAnalysisRequest):
             results=results
         )
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return UnifiedAnalysisResponse(
             success=False,
@@ -677,6 +684,8 @@ async def edge_triggered_analyze(request: EdgeTriggeredAnalysisRequest):
             safety_issues=result.safety_issues
         )
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return EdgeTriggeredAnalysisResponse(
             success=False,

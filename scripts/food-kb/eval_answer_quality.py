@@ -14,6 +14,14 @@ import argparse, json, logging, os, re, sys, time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 import httpx
 
 logging.basicConfig(
@@ -103,6 +111,7 @@ def get_api_key() -> str:
 
 
 def call_llm(client: httpx.Client, prompt: str, temperature: float = 0.7, max_tokens: int = 2000) -> str:
+    require_aliyun_script()
     resp = client.post(
         f"{LLM_API_BASE}/chat/completions",
         headers={"Authorization": f"Bearer {get_api_key()}", "Content-Type": "application/json"},

@@ -1,6 +1,7 @@
 package com.cretas.aims.controller;
 
 import com.cretas.aims.service.workstation.WorkstationCountingService;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.service.workstation.WorkstationCountingService.*;
 import io.swagger.v3.oas.annotations.Operation;
@@ -124,6 +125,8 @@ public class WorkstationCountingController {
             response.put("message", result.getMessage());
 
             return ResponseEntity.ok(response);
+        } catch (BusinessException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             log.warn("处理图像帧参数错误: {}", e.getMessage());
             return ResponseEntity.badRequest().body(errorResponse(ErrorSanitizer.sanitize(e)));
@@ -196,6 +199,8 @@ public class WorkstationCountingController {
             response.put("message", result.getMessage());
 
             return ResponseEntity.ok(response);
+        } catch (BusinessException e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             log.warn("验证标签参数错误: {}", e.getMessage());
             return ResponseEntity.badRequest().body(errorResponse(ErrorSanitizer.sanitize(e)));

@@ -8,6 +8,15 @@ import time
 import sys
 import urllib.request
 import urllib.error
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 
 SERVER = "http://localhost:10010"
 PYTHON = "http://localhost:8083"
@@ -17,6 +26,7 @@ results = []
 
 def http_post(url, data, token=None, timeout=90):
     body = json.dumps(data).encode('utf-8')
+    require_aliyun_script()
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"

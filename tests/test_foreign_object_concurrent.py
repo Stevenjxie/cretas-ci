@@ -15,9 +15,17 @@ import os
 import sys
 import time
 import re
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 import httpx
 from PIL import Image
-from pathlib import Path
 
 API_KEY = os.environ.get("DASHSCOPE_API_KEY", "")
 BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -114,6 +122,7 @@ async def call_vl_api(client: httpx.AsyncClient, sem: asyncio.Semaphore,
     async with sem:
         t0 = time.time()
         try:
+            require_aliyun_script()
             response = await client.post(
                 f"{BASE_URL}/chat/completions",
                 headers={

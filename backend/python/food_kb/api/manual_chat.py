@@ -21,6 +21,9 @@ from pydantic import BaseModel, Field
 
 from ..services.knowledge_retriever import get_knowledge_retriever
 
+from aliyun_switch import aliyun_enabled
+from common.llm_router import AliyunDisabledError, LocalModelBusy
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -1456,8 +1459,8 @@ async def _ocr_extract_text(image_b64: str) -> str:
     """Extract visible text from a screenshot using qwen3-vl-plus (DashScope compatible mode).
 
     Accepts base64 string with or without `data:image/...;base64,` prefix.
-    Returns the extracted text on success, empty string on any failure
-    (logs warning, never raises) so the caller can degrade gracefully.
+    Returns the extracted text on success. A disabled provider is reported
+    explicitly, other OCR failures keep the existing empty-string behavior.
     """
     try:
         # Strip optional data URI prefix → keep raw base64 only
@@ -1511,6 +1514,8 @@ async def _ocr_extract_text(image_b64: str) -> str:
             data = await call_chain(SLOT.VL, payload, timeout=30.0)
         extracted = (data["choices"][0]["message"]["content"] or "").strip()
         return extracted
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.warning(f"OCR extraction failed (non-critical): {e}")
         return ""
@@ -1524,7 +1529,7 @@ async def _rewrite_followup(question: str, history: List[ChatMessage]) -> str:
     - question: "那它分子分母都是什么"
     - rewritten: "翻台率的分子分母是什么"
 
-    Falls back to original question on any error.
+    Propagate local saturation. Other rewrite failures retain the original question.
     """
     try:
         from common.llm_router import call_chain, SLOT
@@ -1559,6 +1564,8 @@ async def _rewrite_followup(question: str, history: List[ChatMessage]) -> str:
             logger.info(f"Follow-up rewrite: '{question}' → '{rewritten}'")
             return rewritten
         return question
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.warning(f"Follow-up rewrite failed: {e}, using original")
         return question
@@ -1677,6 +1684,8 @@ async def _prepare_generation(request: ManualChatRequest) -> _PreparedGeneration
                 "Current factory SOP returned no chunks; keeping the reviewed "
                 "source boundary instead of mixing legacy factory manuals"
             )
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.error(f"Retrieval failed: {e}")
         results = []
@@ -1982,6 +1991,8 @@ async def manual_chat(request: ManualChatRequest) -> dict:
             with llm_caller_context("food_kb.manual_chat.answer"):
                 data = await call_chain(SLOT.CHAT, payload, timeout=30.0)
             answer = data["choices"][0]["message"]["content"]
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"LLM call failed: {e}")
             answer = _retrieval_unavailable_answer(prep.context_parts)
@@ -2103,6 +2114,8 @@ async def _manual_chat_stream_gen(request: ManualChatRequest):
                             parts.append(text)
                             yield _sse("chunk", text)
                     # "usage" events are metrics-only — recorded inside the router.
+            except LocalModelBusy:
+                raise
             except Exception as e:
                 logger.error(f"LLM stream failed: {e}")
                 if parts:
@@ -2142,6 +2155,10 @@ async def _manual_chat_stream_gen(request: ManualChatRequest):
             "related_questions": [],
             "processingTimeMs": int((time.time() - t0) * 1000),
         })
+    except LocalModelBusy as exc:
+        yield _sse("error", str(exc))
+    except AliyunDisabledError as exc:
+        yield _sse("error", exc.user_message)
     except Exception as e:
         logger.exception(f"manual-chat stream failed: {e}")
         yield _sse("error", "回答生成失败，请稍后重试")
@@ -2169,8 +2186,7 @@ async def related_questions_endpoint(request: RelatedQuestionsRequest) -> dict:
 
 async def _generate_related_questions(question: str, answer: str) -> List[str]:
     """
-    Call LLM to produce 3 follow-up questions.  Best-effort: returns []
-    on any failure.
+    Generate follow-ups. Local saturation must reach the separate related endpoint.
     """
     try:
         from common.llm_router import call_chain, SLOT
@@ -2201,13 +2217,17 @@ async def _generate_related_questions(question: str, answer: str) -> List[str]:
             "enable_thinking": False,
         }
         with llm_caller_context("manual_chat_related"):
-            data = await call_chain(SLOT.CHAT, payload, timeout=8.0)
+            # foodKb.ts allows 15s for this secondary request, including failover.
+            data = await call_chain(SLOT.CHAT, payload, timeout=8.0,
+                                    total_timeout=None if aliyun_enabled() else 13.0)
         rq_text = data["choices"][0]["message"]["content"]
         return [
             q.strip().lstrip("0123456789.、）)").lstrip("•-·").strip()
             for q in rq_text.strip().split("\n")
             if q.strip() and len(q.strip()) > 4
         ][:4]
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.debug(f"Related questions generation failed (non-critical): {e}")
         return []

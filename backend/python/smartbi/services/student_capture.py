@@ -161,6 +161,9 @@ def bind_student_call():
 
 def local_student(receipt):
     account, _, model = receipt.get("served_by", "").partition("/")
+    if account == llm_router._AURORA_ACCOUNT:
+        # Aurora can serve a different 27B model ID from Canada's.
+        return (account, model) == llm_router._aurora_pair()
     return (account in {"local_canada", "local_aurora"}
             and model == llm_router._LOCAL_27B_MODEL and "27b" in model.lower())
 

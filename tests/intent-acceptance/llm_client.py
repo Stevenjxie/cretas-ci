@@ -58,6 +58,8 @@ class LLM:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         last = None
         for attempt in range(4):
+            if self.provider == "aliyun":
+                creds.require_aliyun_script()
             try:
                 req = urllib.request.Request(self.url, data=data, headers=h)
                 with urllib.request.urlopen(req, timeout=300) as r:

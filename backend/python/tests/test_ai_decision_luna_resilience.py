@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
 from fastapi import FastAPI, Request
 from prometheus_client import REGISTRY
 from prometheus_client.parser import text_string_to_metric_families

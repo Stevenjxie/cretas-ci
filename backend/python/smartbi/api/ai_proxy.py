@@ -22,6 +22,8 @@ from pydantic import BaseModel, Field
 
 from smartbi.config import get_settings
 
+from common.llm_router import LocalModelBusy
+
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["AI Proxy"])
 
@@ -246,6 +248,8 @@ async def parse_rule(request: RuleParseRequest):
             "data": {"parsed_rule": result, "rule_type": request.rule_type},
             "elapsed_ms": int((time.time() - start) * 1000)
         }
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.error(f"Rule parse error: {e}", exc_info=True)
         return {"success": False, "message": "处理失败，请稍后重试", "data": None}
@@ -269,6 +273,8 @@ async def parse_state_machine(request: StateMachineParseRequest):
             "data": {"state_machine": result},
             "elapsed_ms": int((time.time() - start) * 1000)
         }
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.error(f"State machine parse error: {e}", exc_info=True)
         return {"success": False, "message": "处理失败，请稍后重试", "data": None}
@@ -316,6 +322,8 @@ async def classify_intent(raw_request: Request):
             "data": {"classification": result},
             "elapsed_ms": int((time.time() - start) * 1000)
         }
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.error(f"Intent classify error: {e}", exc_info=True)
         return {"success": False, "message": "处理失败，请稍后重试", "data": None}
@@ -352,6 +360,8 @@ async def parse_data_operation(request: DataOperationParseRequest):
             "data": {"operation": result},
             "elapsed_ms": int((time.time() - start) * 1000)
         }
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.error(f"Data operation parse error: {e}", exc_info=True)
         return {"success": False, "message": "处理失败，请稍后重试", "data": None}
@@ -376,6 +386,8 @@ async def generate_form_schema(request: FormSchemaRequest):
             "data": {"schema": result},
             "elapsed_ms": int((time.time() - start) * 1000)
         }
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.error(f"Form schema generate error: {e}", exc_info=True)
         return {"success": False, "message": "处理失败，请稍后重试", "data": None}
@@ -409,6 +421,8 @@ async def batch_initialize_factory(request: FactoryInitRequest):
             "data": {"configuration": result, "factory_name": request.factory_name},
             "elapsed_ms": int((time.time() - start) * 1000)
         }
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.error(f"Factory batch initialize error: {e}", exc_info=True)
         return {"success": False, "message": "处理失败，请稍后重试", "data": None}

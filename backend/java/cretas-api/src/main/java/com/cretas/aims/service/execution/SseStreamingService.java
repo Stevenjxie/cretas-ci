@@ -7,7 +7,7 @@ import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.utils.SecurityUtils;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.client.F006BossQuestionClient;
 import com.cretas.aims.ai.capability.FactoryCapabilityPack;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
@@ -153,7 +153,7 @@ public class SseStreamingService {
     private final DynamicToolSelectionService dynamicToolSelectionService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private IntentToolGroups intentToolGroups;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
 
     /** 流式闲聊 / 咨询发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @org.springframework.beans.factory.annotation.Autowired
@@ -327,7 +327,7 @@ public class SseStreamingService {
                                ToolRegistry toolRegistry,
                                ToolDispatchService toolDispatchService,
                                DynamicToolSelectionService dynamicToolSelectionService,
-                               DashScopeClient dashScopeClient,
+                               RoutedLlmClient dashScopeClient,
                                DashScopeConfig dashScopeConfig) {
         this.aiIntentService = aiIntentService;
         this.semanticCacheService = semanticCacheService;

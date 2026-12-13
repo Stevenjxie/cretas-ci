@@ -10,7 +10,7 @@ import pytest
 from common import llm_router as r
 from common.llm_router import SLOT
 
-pytestmark = pytest.mark.usefixtures('egress_as_factory_request')
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", 'egress_as_factory_request')
 P27 = ('local_canada', 'qwen3.8:27b-cretas16k')
 P8 = ('local_canada', 'qwen3:8b')
 

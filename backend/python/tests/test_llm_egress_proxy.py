@@ -33,7 +33,7 @@ class _Recorder:
 
 
 @pytest.fixture(autouse=True)
-def _env(monkeypatch):
+def _env(monkeypatch, aliyun_enabled_offline):
     for d in (llm_router._CB_FAILURES, llm_router._CB_LAST_FAIL, llm_router._QUOTA_EXHAUSTED_UNTIL):
         d.clear()
     monkeypatch.setenv("LLM_OPENAI_API_KEY", "ok-fake")

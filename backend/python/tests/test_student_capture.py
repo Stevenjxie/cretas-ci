@@ -1,5 +1,6 @@
 """Real ASGI → router (fake HTTP) → disposable PostgreSQL, including FORCE RLS."""
 import asyncio
+import json
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
@@ -25,6 +26,7 @@ from tests.analysis_cache_fixtures import MemoryCache
 from tests.distill_fixtures import issuer  # noqa: F401
 
 PAIR = ("local_canada", "test-27b")
+AURORA = ("local_aurora_27b", "aurora-test-27b")
 QUERY = "客户：虚构商行，电话13812345678，金额9876元，如何跟进？"
 ANSWER = "建议核实客户：虚构商行，确认金额9876元及电话13812345678后再联系。"
 MIGRATION = Path(__file__).parents[1] / "smartbi/database/migrations/V20261213_01__smart_bi_student_candidates.sql"
@@ -100,7 +102,12 @@ def entry(db, monkeypatch, egress_as_factory_request):
     monkeypatch.setattr(capture, "COUNTS", capture.Counter())
     monkeypatch.setattr(router, "_LOCAL_27B_MODEL", PAIR[1])
     monkeypatch.setattr(router, "_LOCAL_27B_PAIR", PAIR)
-    monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [PAIR])
+    monkeypatch.delenv("LLM_ALIYUN_ENABLED", raising=False)
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL", raising=False)
+    monkeypatch.setattr(router, "_Q1_LOCAL_27B", [PAIR])
+    monkeypatch.setattr(router, "_aurora_first", {})
+    monkeypatch.setattr(router, "_aurora_quiet_hours", lambda: False)
+    monkeypatch.setattr(router, "_f006_lease_is_idle", lambda: True)
     monkeypatch.setattr(router, "_local_inflight", {})
     monkeypatch.setattr(router, "_provider_config", lambda account: ("http://fake.invalid", "fixture"))
     for name in ("_refuse_reason", "_cb_should_skip", "_quota_should_skip", "_log_cache_and_record_budget"):
@@ -392,6 +399,25 @@ def test_wrong_connection_scope(entry, db, monkeypatch):
     assert not entry.rows() and capture.COUNTS == {"reached_sampling": 1, "scope": 1}
 
 
+@pytest.mark.parametrize("pair", [PAIR, AURORA], ids=["canada", "aurora"])
+def test_default_off_local_27b_stages_one(entry, monkeypatch, pair):
+    assert not router.aliyun_enabled()
+    monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [])
+    if pair == AURORA:
+        monkeypatch.setenv("LLM_LOCAL_AURORA_27B_MODEL", AURORA[1])
+        monkeypatch.setattr(router, "_Q1_LOCAL_27B", [])
+    assert entry.post().json()["answer"] == ANSWER
+    assert entry.calls == 1 and not entry.legacy
+    row, = entry.rows()
+    assert row["factory_id"] == "F006"
+    assert row["student_served_by"] == "/".join(pair)
+
+
+def test_aurora_student_requires_configured_model(entry, monkeypatch):
+    monkeypatch.setenv("LLM_LOCAL_AURORA_27B_MODEL", AURORA[1])
+    assert not capture.local_student({"served_by": f"{AURORA[0]}/{PAIR[1]}"})
+
+
 def test_stage_cache_retry_rls_revoke(entry):
     s = entry
     assert s.post().json()["answer"] == ANSWER
@@ -454,9 +480,13 @@ def test_no_stage(entry, monkeypatch, case):
     if case == "missing":
         monkeypatch.setattr(router, "_note_served", lambda *args: None)
     if case == "not27":
-        monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [router._LOCAL_PAIR])
+        # Inject a non-student response that the default-off chain normally excludes.
+        monkeypatch.setattr(router, "_request_chain", lambda slot, level_chain: [router._LOCAL_PAIR])
     if case == "short":
         s.answer = ""
+        # Exercise the capture guard with an empty answer. Otherwise off-mode
+        # output validation exhausts the chain and raises busy before capture.
+        monkeypatch.setattr(router, "_validate_output", lambda slot, content: None)
     if case == "oversize":
         s.answer = "超长回答。" * 600
     if case == "unsampled":
@@ -503,6 +533,17 @@ def test_capture_failure_identical(entry, monkeypatch, caplog):
     assert QUERY not in caplog.text
 
 
+def test_stream_busy_before_first_chunk(entry, monkeypatch):
+    monkeypatch.setattr(router, "_Q1_LOCAL_27B", [])
+    response = entry.post(stream=True, turn_id=None)
+    done, = [json.loads(event.split("data: ", 1)[1]) for event in response.text.split("\n\n")
+             if event.startswith("event: done")]
+    assert done["success"] is False
+    assert done["answer"] == done["error"] == "AI 正忙，请稍后再试"
+    assert "暂无可分析的数据" not in response.text
+    assert not entry.rows() and not entry.legacy
+
+
 def test_stream(entry, monkeypatch):
     async def stream(*args, **kwargs):
         yield ANSWER
@@ -542,7 +583,7 @@ async def test_concurrent_reservations_and_expiry(entry, db):
 
 
 def test_validation_fallback(entry, monkeypatch):
-    monkeypatch.setitem(router.SLOT_MODELS, router.SLOT.INSIGHTS, [router._LOCAL_PAIR, PAIR])
+    monkeypatch.setenv("LLM_LOCAL_AURORA_27B_MODEL", AURORA[1])
     original = router._validate_output
     monkeypatch.setattr(router, "_validate_output",
                         lambda slot, content: "invalid" if entry.calls == 1 else original(slot, content))

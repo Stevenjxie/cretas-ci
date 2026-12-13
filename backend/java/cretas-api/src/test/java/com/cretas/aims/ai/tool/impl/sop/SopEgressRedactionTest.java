@@ -173,7 +173,7 @@ class SopEgressRedactionTest {
             var client = new PythonLLMClient(server.url("/").toString().replaceFirst("/$", ""),
                     new OkHttpClient(), mapper);
             ReflectionTestUtils.setField(client, "warehouseVisionInternalSecret", "sop-test-only");
-            ReflectionTestUtils.setField(tool, "dashScopeClient", new DashScopeClient(client));
+            ReflectionTestUtils.setField(tool, "dashScopeClient", client);
             var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, "PLATFORM", "super_admin");
             var event = new SopUploadedEvent(this, FACTORY, "S1", stored, "IMAGE", "SKU1", null, platform, "sop.webp");
             for (String fileUrl : Set.of(stored, "https://media.example/F006/images/sop/configured.png")) {

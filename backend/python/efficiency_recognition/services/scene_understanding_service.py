@@ -29,6 +29,8 @@ from typing import Dict, List, Optional, Any
 from enum import Enum
 import logging
 
+from common.llm_router import AliyunDisabledError
+
 logger = logging.getLogger(__name__)
 
 # 尝试导入数据库仓库
@@ -392,6 +394,8 @@ class SceneUnderstandingService:
 
             return understanding
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Scene understanding error: {e}", exc_info=True)
             return self._create_empty_understanding(camera_id)
@@ -599,6 +603,8 @@ class SceneUnderstandingService:
 
             return change_result
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Change detection error: {e}", exc_info=True)
             return self._create_no_change_result(camera_id)

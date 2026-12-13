@@ -5,6 +5,18 @@
 """
 
 import os
+
+
+def require_aliyun():
+    if os.environ.get("LLM_ALIYUN_ENABLED") != "1":
+        import sys
+        print("Aliyun is switched off and there is no local image generator.", file=sys.stderr)
+        raise SystemExit(2)
+
+
+if __name__ == "__main__":
+    require_aliyun()
+
 import time
 import json
 import requests
@@ -109,6 +121,7 @@ def generate_image(prompt, category, filename):
     print(f"  正在生成: {filename}")
     
     try:
+        require_aliyun()
         response = ImageSynthesis.call(
             api_key=DASHSCOPE_API_KEY,
             model="wanx2.0-t2i-turbo",
@@ -134,6 +147,7 @@ def generate_image(prompt, category, filename):
 def download_image(url):
     """下载图片"""
     try:
+        require_aliyun()
         response = requests.get(url, timeout=60)
         if response.status_code == 200:
             return response.content
@@ -148,6 +162,7 @@ def upload_to_oss(image_data, category, filename):
     oss_path = f"decoration/images/{category}/{filename}_{timestamp}_{unique_id}.png"
     
     try:
+        require_aliyun()
         bucket.put_object(oss_path, image_data, headers={'Content-Type': 'image/png'})
         oss_url = f"{OSS_BASE_URL}/{oss_path}"
         return oss_url

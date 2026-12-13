@@ -16,6 +16,11 @@ import time
 import traceback
 from pathlib import Path
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
 from common import HERE, ROUTES, load_testset, load_tools, state_text, tool_text
 
 SRC = Path("D:/jev-eval/src")
@@ -143,6 +148,7 @@ class BailianAdapter:
     SYSTEM = "你是业务系统的请求分类器。根据用户身份和原话，从给定选项中选出最合适的一项，只输出选项字母。"
 
     def __init__(self, args):
+        require_aliyun_script()
         import httpx
         from concurrent.futures import ThreadPoolExecutor
 
@@ -179,6 +185,7 @@ class BailianAdapter:
             body["messages"] = msgs + [{"role": "assistant", "content": "答案：", "partial": True}]
         else:
             body["messages"] = msgs
+        require_aliyun_script()
         r = self.client.post("/chat/completions", json=body)
         if r.status_code == 400 and use_partial and "partial" in r.text.lower():
             self.partial_ok = False
@@ -292,6 +299,8 @@ def main() -> int:
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--lang", choices=["zh", "en"], default="zh", help="问题/选项说明的语言; 用户原话始终是中文")
     args = ap.parse_args()
+    if args.backend == "bailian":
+        require_aliyun_script()
 
     tools = load_tools()
     rows = load_testset()

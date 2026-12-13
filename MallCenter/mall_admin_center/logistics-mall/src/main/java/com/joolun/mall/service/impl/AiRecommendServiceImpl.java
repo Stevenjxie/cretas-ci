@@ -47,6 +47,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, AiDemandRecord>
         implements AiRecommendService {
+    private final AliyunModelAccess aliyunModels;
 
     private final GoodsSpuMapper goodsSpuMapper;
     private final GoodsCategoryMapper goodsCategoryMapper;
@@ -252,6 +253,7 @@ public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, Ai
 
     @Override
     public Map<String, Object> chat(String sessionId, Long userId, Long merchantId, String message) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         long startTime = System.currentTimeMillis();
         Map<String, Object> result = new HashMap<>();
 
@@ -437,6 +439,7 @@ public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, Ai
     public void chatStream(String sessionId, Long userId, Long merchantId, String message, SseEmitter emitter) {
         long startTime = System.currentTimeMillis();
         try {
+            aliyunModels.checkEndpoint(llmBaseUrl);
             // 0. 检查会话状态 - 特殊状态走非流式路径
             Map<String, Object> sessionState = getSessionState(sessionId);
             String currentState = sessionState != null ? (String) sessionState.get("state") : null;
@@ -604,7 +607,8 @@ public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, Ai
         } catch (Exception e) {
             log.error("AI流式对话失败", e);
             try {
-                emitter.send(SseEmitter.event().name("error").data("{\"message\":\"服务暂时不可用\"}"));
+                String error = e instanceof AliyunModelAccess.Disabled ? e.getMessage() : "服务暂时不可用";
+                emitter.send(SseEmitter.event().name("error").data(Map.of("success", false, "message", error)));
                 emitter.complete();
             } catch (Exception emitEx) {
                 emitter.completeWithError(e);
@@ -1150,6 +1154,7 @@ public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, Ai
      * 注意: 使用DashScope OpenAI兼容模式时，不支持 response_format 参数
      */
     private Map<String, Object> analyzeMessage(String message) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         if (llmApiKey == null || llmApiKey.isEmpty()) {
             log.warn("AI API Key未配置，使用降级分析");
             return fallbackAnalysis(message);
@@ -1221,6 +1226,7 @@ public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, Ai
      * @return 分析结果
      */
     private Map<String, Object> analyzeMessageWithRag(String message, String ragEnhancedPrompt, List<Map<String, String>> history) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         if (llmApiKey == null || llmApiKey.isEmpty()) {
             log.warn("AI API Key未配置，使用降级分析");
             return fallbackAnalysis(message);
@@ -1485,6 +1491,8 @@ public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, Ai
                 result.put("aiInsight", aiInsight);
             }
 
+        } catch (AliyunModelAccess.Disabled e) {
+            throw e;
         } catch (Exception e) {
             log.error("获取行业分析失败", e);
             result.put("error", "分析数据生成失败");
@@ -1643,6 +1651,7 @@ public class AiRecommendServiceImpl extends ServiceImpl<AiDemandRecordMapper, Ai
      * 使用AI生成行业洞察
      */
     private String generateIndustryInsight(Map<String, Integer> demandTrend, List<String> hotKeywords) {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         try {
             String prompt = String.format(
                 "根据以下数据生成简短的行业洞察（不超过100字）：\n需求趋势：%s\n热门关键词：%s",

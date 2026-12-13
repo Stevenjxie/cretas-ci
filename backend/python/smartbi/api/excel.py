@@ -15,6 +15,7 @@ from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Query, Req
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, PrivateAttr
 
+from common.llm_router import AliyunDisabledError
 from common.responses import ApiException, ErrorCode
 from common.smartbi_analysis_cache import analysis_result, cached_response, request_scope, result_key
 from common.tenant_identity import require_same_factory
@@ -1702,6 +1703,8 @@ async def auto_parse_excel(
             recommendedCharts=recommended_charts
         )
 
+    except AliyunDisabledError:
+        raise
     except (HTTPException, ApiException):
         raise
     except Exception as e:
@@ -2109,6 +2112,8 @@ async def export_excel(
             processing_time_ms=processing_time
         )
 
+    except AliyunDisabledError:
+        raise
     except (HTTPException, ApiException):
         raise
     except Exception as e:
@@ -2267,6 +2272,8 @@ async def get_export_metadata(
             ) if data.context and data.context.has_content() else None
         )
 
+    except AliyunDisabledError:
+        raise
     except (HTTPException, ApiException):
         raise
     except Exception as e:
@@ -2367,6 +2374,8 @@ async def batch_export_all_sheets(
 
         return response
 
+    except AliyunDisabledError:
+        raise
     except (HTTPException, ApiException):
         raise
     except Exception as e:
@@ -2411,6 +2420,8 @@ async def batch_export_and_save(
             "files": list(saved_files.keys())
         }
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.error(f"Batch export save error: {e}", exc_info=True)
         return {
@@ -2588,6 +2599,8 @@ async def smart_parse_excel(
             preview_rows=preview
         )
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.error(f"Smart parse error: {e}", exc_info=True)
         return SmartParseResponse(
@@ -2755,6 +2768,8 @@ async def export_with_validation(
             **(llm_client.cache_fields if llm_client else {}),
         )
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.error(f"Export with validation error: {e}", exc_info=True)
         return ExportWithValidationResponse(
@@ -2906,6 +2921,8 @@ async def export_with_validation_and_fix(
             **(llm_client.cache_fields if llm_client else {}),
         )
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.error(f"Export with validation and fix error: {e}", exc_info=True)
         return ExportWithValidationResponse(
@@ -3030,6 +3047,8 @@ async def batch_export_with_validation(
             **(llm_client.cache_fields if llm_client else {"cacheHit": False}),
         }
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         logger.error(f"Batch export with validation error: {e}", exc_info=True)
         return {
@@ -3957,6 +3976,8 @@ async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_inde
         finally:
             processor.close()
 
+    except AliyunDisabledError:
+        raise
     except (HTTPException, ApiException):
         raise
     except Exception as e:

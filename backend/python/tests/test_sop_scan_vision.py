@@ -45,6 +45,7 @@ def scan_request():
 async def test_sop_scan_uses_only_registered_ac_vision(
     eligible, fail_a, scan_request, monkeypatch, egress_as_factory_request,
 ):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     candidates = [PAID, ("openai", "gpt-5.4-nano")]
     if eligible:
         candidates.extend([VISION_A, VISION_C])

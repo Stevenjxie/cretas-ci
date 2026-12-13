@@ -89,7 +89,7 @@ from common.llm_redactor import (
 )
 from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, valid_output
 from smartbi.agent.synthesis_dates import narrative_date_error
-from common.llm_router import call_chain, is_complete_finish_reason, SLOT
+from common.llm_router import LocalModelBusy, call_chain, is_complete_finish_reason, SLOT
 from smartbi.agent.budget_tracker import AgentBudgetTracker
 from smartbi.agent.dimension_catalog import (
     DIMENSIONS,
@@ -1679,6 +1679,8 @@ class ComprehensiveSynthesisEngine:
                     register_values_for_egress(factbook.collect_sensitive_names())
                     answer, tokens = await self._call_llm(prompt, factory_id)
                     answer = restore_in_scope(answer)
+            except LocalModelBusy:
+                raise
             except Exception as e:
                 logger.exception("synthesis LLM call failed: %s", e)
                 return self._deterministic_fallback_response(
@@ -2177,6 +2179,8 @@ class ComprehensiveSynthesisEngine:
                     and _thin_restate_ok(answer, attribution)):
                 return answer, tokens
             logger.info("[synthesis] thin restate rejected by whitelist → full synthesis")
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.warning("[synthesis] thin restate errored → full synthesis: %s", e)
         return None

@@ -3,7 +3,7 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.config.IndustryKnowledgeConfig;
 import com.cretas.aims.dto.ai.*;
 import com.cretas.aims.service.*;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.grounding.FactoryNumberProvenance;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +30,7 @@ public class AgentOrchestratorImpl implements AgentOrchestrator {
     private final RetrievalEvaluatorService retrievalEvaluatorService;
     private final KnowledgeFeedbackService knowledgeFeedbackService;
     private final IndustryKnowledgeConfig industryKnowledgeConfig;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
 
     /**
      * 数字出处闸。检索 Agent 至今只取行业知识 (没有工具调用), 所以源 = 喂给模型的提示词。
