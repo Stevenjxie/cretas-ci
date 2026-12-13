@@ -3,19 +3,20 @@ import { CompatAlert, CompatDatePicker, CompatInputNumber, CompatTable, CompatTa
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 
-import { ref, onMounted } from 'vue';
-import { reportErrorText } from './reportFormat';
+import { computed, ref, onMounted } from 'vue';
+import { missingAmount, useReportAmounts, reportErrorText } from './reportFormat';
 import { fetchCustomerRank, type CustomerRankRow } from '@/api/salesPreset';
 
-const rows = ref<CustomerRankRow[]>([]);
+const data = ref<{ amountsHidden?: boolean; rank: CustomerRankRow[] } | null>(null);
+const rows = computed(() => data.value?.rank ?? []);
+const { money, amountsHidden, amountsNote } = useReportAmounts(() => {
+  const report = data.value;
+  return !!report && (report.amountsHidden === true || report.rank.some(missingAmount));
+});
 const loading = ref(false);
 const error = ref<string | null>(null);
 const dateRange = ref<[string, string] | null>(null);
 const limit = ref(20);
-
-function money(value: number | null | undefined): string {
-  return `¥ ${Number(value ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -23,10 +24,10 @@ async function load(): Promise<void> {
   try {
     const [start, end] = dateRange.value ?? [undefined, undefined];
     const res = await fetchCustomerRank(start, end, limit.value);
-    rows.value = res?.data?.rank ?? [];
+    data.value = res?.data ?? null;
   } catch (e) {
     error.value = reportErrorText(e);
-    rows.value = [];
+    data.value = null;
   } finally {
     loading.value = false;
   }
@@ -53,6 +54,7 @@ onMounted(load);
       </div>
     </div>
 
+    <CompatAlert v-if="amountsHidden" :title="amountsNote" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
     <CompatAlert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
 
     <CompatTable class="cs-table" v-loading="loading" :data="rows" stripe>

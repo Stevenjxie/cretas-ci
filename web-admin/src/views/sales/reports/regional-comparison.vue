@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { fetchRegionalComparison, type RegionalReport, type RegionLevel } from '@/api/salesPreset';
-import { money, pct, signedPct, rateClass, reportErrorText, monthToDateRange } from './reportFormat';
+import { missingAmount, useReportAmounts, reportErrorText, monthToDateRange } from './reportFormat';
 
 const data = ref<RegionalReport | null>(null);
+const { money, pct, signedPct, rateClass, amountsHidden, amountsNote } = useReportAmounts(() => {
+  const report = data.value;
+  return !!report && (report.amountsHidden === true || missingAmount(report.summary) || missingAmount(report.noAddress)
+    || missingAmount(report.unrecognized) || report.regions.some(missingAmount));
+});
 const loading = ref(false);
 const errorText = ref('');
 const dateRange = ref<[string, string]>(monthToDateRange());
@@ -52,6 +57,7 @@ onMounted(load);
       区域按收货地址解析:优先取订单收货地址,没有时取客户的收货地址 / 账单地址。日期范围最长 1 年,同比对照去年同期。
     </p>
 
+    <el-alert v-if="amountsHidden" :title="amountsNote" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
     <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="block" />
 
     <template v-if="data">
@@ -93,7 +99,7 @@ onMounted(load);
         </el-table-column>
         <el-table-column label="同比" width="110">
           <template #default="{ row }">
-            <el-tooltip v-if="row.yoyRate === null" content="去年同期没有销售,无法计算同比" placement="top">
+            <el-tooltip v-if="!amountsHidden && row.yoyRate === null" content="去年同期没有销售,无法计算同比" placement="top">
               <span class="muted">—</span>
             </el-tooltip>
             <span v-else :class="rateClass(row.yoyRate)">{{ signedPct(row.yoyRate) }}</span>

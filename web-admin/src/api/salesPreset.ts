@@ -16,31 +16,32 @@ export interface ApiResponse<T> {
 }
 
 export interface TaxBreakdown {
-  revenue: number;
-  taxableAmount: number;
-  taxAmount: number;
-  totalAmountWithTax: number;
+  amountsHidden?: boolean;
+  revenue: number | null;
+  taxableAmount: number | null;
+  taxAmount: number | null;
+  totalAmountWithTax: number | null;
 }
 
 export interface DailyReport extends TaxBreakdown {
   date: string;
   orderCount: number;
-  paid: number;
-  unpaid: number;
+  paid: number | null;
+  unpaid: number | null;
 }
 
 export interface MonthlyReport extends TaxBreakdown {
   yearMonth: string;
   orderCount: number;
-  paid: number;
-  unpaid: number;
+  paid: number | null;
+  unpaid: number | null;
   daily: Array<{ date: string; orderCount: number } & TaxBreakdown>;
 }
 
 export interface YearlyReport extends TaxBreakdown {
   year: number;
   orderCount: number;
-  paid: number;
+  paid: number | null;
   monthly: Array<{ month: number; orderCount: number } & TaxBreakdown>;
 }
 
@@ -49,7 +50,7 @@ export interface CustomerRankRow extends TaxBreakdown {
   customerId: string;
   customerName: string;
   orderCount: number;
-  paid: number;
+  paid: number | null;
 }
 
 export interface ProductRankRow extends TaxBreakdown {
@@ -71,17 +72,18 @@ export interface SalespersonRow extends TaxBreakdown {
   salespersonName: string | null;
   orderCount: number;
   customerCount: number;
-  paid: number;
-  unpaid: number;
+  paid: number | null;
+  unpaid: number | null;
   share: number | null;
 }
 
 export interface SalespersonReport {
+  amountsHidden?: boolean;
   startDate: string;
   endDate: string;
   rank: SalespersonRow[];
   unassigned: TaxBreakdown & { orderCount: number; share: number | null };
-  summary: { orderCount: number; assignedOrderCount: number; totalAmountWithTax: number };
+  summary: { orderCount: number; assignedOrderCount: number; totalAmountWithTax: number | null };
 }
 
 export type RegionLevel = 'province' | 'region';
@@ -89,7 +91,7 @@ export type RegionLevel = 'province' | 'region';
 export interface RegionStat extends TaxBreakdown {
   orderCount: number;
   customerCount: number;
-  lastYearAmountWithTax: number;
+  lastYearAmountWithTax: number | null;
   yoyRate: number | null;
   share: number | null;
 }
@@ -101,6 +103,7 @@ export interface RegionRow extends RegionStat {
 }
 
 export interface RegionalReport {
+  amountsHidden?: boolean;
   startDate: string;
   endDate: string;
   lastYearStartDate: string;
@@ -109,20 +112,21 @@ export interface RegionalReport {
   regions: RegionRow[];
   noAddress: RegionStat;
   unrecognized: RegionStat;
-  summary: { orderCount: number; totalAmountWithTax: number; recognizedShare: number | null };
+  summary: { orderCount: number; totalAmountWithTax: number | null; recognizedShare: number | null };
 }
 
 export interface GrowthMonth extends TaxBreakdown {
   yearMonth: string;
   orderCount: number;
-  prevMonthAmountWithTax: number;
-  lastYearAmountWithTax: number;
+  prevMonthAmountWithTax: number | null;
+  lastYearAmountWithTax: number | null;
   momRate: number | null;
   yoyRate: number | null;
   isPartial: boolean;
 }
 
 export interface GrowthReport {
+  amountsHidden?: boolean;
   endMonth: string;
   months: GrowthMonth[];
 }
@@ -134,8 +138,8 @@ export interface GrossMarginRow {
   unit: string | null;
   totalQty: number;
   orderCount: number;
-  revenue: number;
-  costedRevenue: number;
+  revenue: number | null;
+  costedRevenue: number | null;
   cost: number | null;
   grossProfit: number | null;
   marginRate: number | null;
@@ -145,6 +149,7 @@ export interface GrossMarginRow {
 }
 
 export interface GrossMarginReport {
+  amountsHidden?: boolean;
   startDate: string;
   endDate: string;
   order: 'desc' | 'asc';
@@ -152,8 +157,8 @@ export interface GrossMarginReport {
   summary: {
     productCount: number;
     costedProductCount: number;
-    revenue: number;
-    costedRevenue: number;
+    revenue: number | null;
+    costedRevenue: number | null;
     cost: number | null;
     grossProfit: number | null;
     marginRate: number | null;
@@ -215,7 +220,7 @@ export function fetchYearlyReport(year?: number): Promise<ApiResponse<YearlyRepo
 
 export function fetchCustomerRank(
   startDate?: string, endDate?: string, limit = 20,
-): Promise<ApiResponse<{ startDate: string; endDate: string; rank: CustomerRankRow[] }>> {
+): Promise<ApiResponse<{ amountsHidden?: boolean; startDate: string; endDate: string; rank: CustomerRankRow[] }>> {
   const q = new URLSearchParams();
   if (startDate) q.set('startDate', startDate);
   if (endDate) q.set('endDate', endDate);
@@ -225,7 +230,7 @@ export function fetchCustomerRank(
 
 export function fetchProductRank(
   startDate?: string, endDate?: string, limit = 20,
-): Promise<ApiResponse<{ startDate: string; endDate: string; rank: ProductRankRow[] }>> {
+): Promise<ApiResponse<{ amountsHidden?: boolean; startDate: string; endDate: string; rank: ProductRankRow[] }>> {
   const q = new URLSearchParams();
   if (startDate) q.set('startDate', startDate);
   if (endDate) q.set('endDate', endDate);

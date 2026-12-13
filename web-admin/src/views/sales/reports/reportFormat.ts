@@ -1,6 +1,8 @@
 /**
  * 销售报表共用格式化。后端「不知道」给 null, 这里统一显示「—」, ⛔ 不当 0 显示。
  */
+import { computed } from 'vue';
+import { i18n } from '@/i18n';
 import { getErrorMessage } from '@/utils/errorToast';
 
 export function money(value: number | null | undefined): string {
@@ -51,4 +53,36 @@ export function monthToDateRange(): [string, string] {
 export function currentYearMonth(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+// These amounts are always numeric on priced reports. Missing cost and undefined
+// growth rates are valid business states and must keep their usual fallback.
+interface ReportAmounts {
+  revenue?: number | null;
+  taxableAmount?: number | null;
+  totalAmountWithTax?: number | null;
+  taxAmount?: number | null;
+  paid?: number | null;
+  unpaid?: number | null;
+  prevMonthAmountWithTax?: number | null;
+  lastYearAmountWithTax?: number | null;
+  costedRevenue?: number | null;
+}
+
+export function missingAmount(row: ReportAmounts): boolean {
+  return row.revenue === null || row.taxableAmount === null || row.totalAmountWithTax === null
+    || row.taxAmount === null || row.paid === null || row.unpaid === null
+    || row.prevMonthAmountWithTax === null || row.lastYearAmountWithTax === null || row.costedRevenue === null;
+}
+
+export function useReportAmounts(hidden: () => boolean) {
+  const amountsHidden = computed(hidden);
+  const amountsNote = computed(() => i18n.global.t('common.dashboard.amountsHidden'));
+  const format = (formatter: typeof money) => (value: number | null | undefined) =>
+    amountsHidden.value ? i18n.global.t('common.dashboard.procurement.amountsHidden') : formatter(value);
+  return {
+    amountsHidden, amountsNote,
+    money: format(money), pct: format(pct), signedPct: format(signedPct),
+    rateClass: (value: number | null | undefined) => amountsHidden.value ? '' : rateClass(value),
+  };
 }
