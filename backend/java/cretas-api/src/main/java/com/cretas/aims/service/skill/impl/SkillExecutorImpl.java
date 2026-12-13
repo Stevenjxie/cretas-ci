@@ -1348,6 +1348,15 @@ public class SkillExecutorImpl implements SkillExecutor {
         return results;
     }
 
+    private void requireToolEnabled(String toolName, SkillContext context) {
+        if (com.cretas.aims.service.execution.ToolExecutionAdmission.toolDisabled(
+                toolRegistry, context.getFactoryId(), toolName)) {
+            log.warn("Tool disabled for factory via Canvas: tool={}, factoryId={}, skill path",
+                    toolName, context.getFactoryId());
+            throw new IllegalStateException("Tool disabled for factory: " + toolName);
+        }
+    }
+
     /**
      * Execute a single tool
      */
@@ -1358,18 +1367,10 @@ public class SkillExecutorImpl implements SkillExecutor {
             throw new IllegalArgumentException("Tool not found: " + toolName);
         }
 
-        // Round 9 Fix (R8-β tail): respect factory_tool_configs disable flag.
-        // R7b fixed this at ToolDispatchService but Skill orchestration was a 2nd path
-        // that still ran disabled tools. Now skills also honor the Canvas switch.
-        if (com.cretas.aims.service.execution.ToolExecutionAdmission.toolDisabled(
-                toolRegistry, context.getFactoryId(), toolName)) {
-            log.warn("Tool disabled for factory via Canvas: tool={}, factoryId={}, skill path",
-                    toolName, context.getFactoryId());
-            throw new IllegalStateException("Tool disabled for factory: " + toolName);
-        }
-
         // S6-02: a governed tool never runs on the legacy path below, whatever the gateway answers.
         if (toolRuntimeRegistry != null && toolRuntimeRegistry.isGoverned(toolName)) {
+            // The governed role gate already ran in permissionPreflight.
+            requireToolEnabled(toolName, context);
             return executeThroughGateway(toolName, executorOpt.get(), params, context);
         }
 
@@ -1404,6 +1405,9 @@ public class SkillExecutorImpl implements SkillExecutor {
             }
             Optional<String> denied = toolPermissionChain.denyReason(wgTool, gateFactoryId, gateUserRole, fixedIntent, rbacCtx);
             denied.ifPresent(reason -> log.warn("Skill 工具权限拒绝: tool={}, userRole={}", toolName, gateUserRole));
+            if (denied.isEmpty()) {
+                requireToolEnabled(toolName, context);
+            }
             return denied;
         };
 
