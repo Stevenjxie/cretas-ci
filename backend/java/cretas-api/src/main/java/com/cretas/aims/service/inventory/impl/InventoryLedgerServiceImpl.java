@@ -108,7 +108,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private static final String REPORT_PLAN = """
             COALESCE(%1$s.productionPlanId, (SELECT MIN(pr.planId) FROM ProcessSheetRow pr
                 WHERE pr.factoryId = %1$s.factoryId AND pr.batchId = %1$s.productionBatchId
-                HAVING COUNT(DISTINCT pr.planId) = 1))
+                GROUP BY pr.batchId HAVING COUNT(DISTINCT pr.planId) = 1))
             """;
     // 同厂、同计划、同原料批的正式明细按报工戳和 ID 顺序抵扣一次。
     // 盖戳可能跨月，覆盖量不能按查询窗口重置。期初反推和当期出库共用此表达式。
