@@ -1,19 +1,15 @@
 package com.cretas.aims.ai.tool.impl.hr;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
-import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WritePreviewSupport;
 import com.cretas.aims.entity.hr.LeaveBalance;
 import com.cretas.aims.entity.hr.LeaveRequest;
-import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.hr.enums.HrRequestStatus;
 import com.cretas.aims.entity.hr.enums.LeaveType;
 import com.cretas.aims.exception.BusinessException;
-import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.hr.LeaveBalanceService;
 import com.cretas.aims.service.hr.LeaveRequestService;
-import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -63,12 +59,6 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
 
     @Autowired
     private LeaveBalanceService leaveBalanceService;
-
-    @Autowired
-    private ToolRbacGuard rbacGuard;
-
-    @Autowired
-    private UserRepository userRepository;
 
     @Override
     public String getToolName() {
@@ -185,8 +175,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
             return WritePreviewSupport.blocked("PREVIEW_ERROR",
                     "没有识别到当前登录的人，请重新登录后再试。", null);
         }
-        Applicant applicant = resolveApplicant(factoryId, userId, params, context);
-        Long applicantId = applicant.id();
+        requireSelf(userId, params);
 
         LeaveType leaveType;
         LocalDate startDate;
@@ -218,7 +207,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
 
         // 与 create() 同一个撞期判断 (只读)
         List<LeaveRequest> overlapping = leaveRequestService.findOverlappingActive(
-                factoryId, applicantId, startDate, endDate);
+                factoryId, userId, startDate, endDate);
         if (!overlapping.isEmpty()) {
             LeaveRequest existing = overlapping.get(0);
             Map<String, Object> dup = new LinkedHashMap<>();
@@ -231,7 +220,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
 
         Map<String, Object> preview = new LinkedHashMap<>();
         preview.put("status", "PREVIEW");
-        preview.put("userId", applicantId);
+        preview.put("userId", userId);
         preview.put("leaveType", leaveType.name());
         preview.put("leaveTypeName", typeName);
         preview.put("startDate", startDate.toString());
@@ -245,7 +234,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
         Map<String, Object> next = new LinkedHashMap<>();
         next.put("请假类型", typeName);
         next.put("请假时间", period);
-        next.put("申请人", applicant.label());
+        next.put("申请人", "本人");
         if (WritePreviewSupport.notBlank(getString(params, "reason"))) {
             next.put("请假原因", getString(params, "reason"));
         }
@@ -258,7 +247,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
             String yearMonth = YearMonth.from(startDate).toString();  // mirror Service's approve logic
             String monthText = String.format("%d 年 %d 月", startDate.getYear(), startDate.getMonthValue());
             Optional<LeaveBalance> bOpt = leaveBalanceService.getBalance(
-                    factoryId, applicantId, leaveType, yearMonth);
+                    factoryId, userId, leaveType, yearMonth);
             if (bOpt.isPresent()) {
                 LeaveBalance b = bOpt.get();
                 BigDecimal balanceHours = b.getBalanceHours() != null
@@ -329,7 +318,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
                     "status", "ERROR",
                     "message", "无法识别当前用户, 请重新登录后再试");
         }
-        Long applicantId = resolveApplicant(factoryId, userId, params, context).id();
+        requireSelf(userId, params);
 
         LeaveType leaveType;
         LocalDate startDate;
@@ -365,7 +354,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
 
         try {
             LeaveRequest submitted = leaveRequestService.createAndSubmit(
-                    factoryId, applicantId, userId, leaveType, startDate, endDate, durationHours, reason);
+                    factoryId, userId, leaveType, startDate, endDate, durationHours, reason);
 
             // R2 context: 含 ID + 用户 + 类型 + 起止 + 时长 + 终态
             String statusMsg = submitted.getStatus() == HrRequestStatus.APPROVED
@@ -373,7 +362,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
                     : "待审批";
             String msg = String.format(
                     "✓ 请假申请已提交 (id=%s): 用户 %d %s %s ~ %s (%sh), 状态=%s, %s",
-                    submitted.getId(), applicantId, leaveType.name(),
+                    submitted.getId(), userId, leaveType.name(),
                     startDate, endDate, durationHours,
                     submitted.getStatus().name(), statusMsg);
 
@@ -417,47 +406,18 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
         }
     }
 
-    private record Applicant(Long id, String label) {}
-
-    private Applicant resolveApplicant(String factoryId, Long actorId, Map<String, Object> params,
-                                       Map<String, Object> context) {
-        String applicantNumber = getString(params, "applicantUserId");
-        String applicantName = getString(params, "applicantName");
-        boolean hasName = WritePreviewSupport.notBlank(applicantName);
+    private void requireSelf(Long userId, Map<String, Object> params) {
+        String number = getString(params, "applicantUserId");
         String scope = getString(params, "applicantScope");
-        if (!WritePreviewSupport.notBlank(applicantNumber) && !hasName && !"OTHER".equals(scope)) {
-            if (!"SELF".equals(scope) && WritePreviewSupport.notBlank(getString(params, "userInput"))) {
-                throw new BusinessException(422, "请告诉我这次是否为你本人请假。");
-            }
-            return new Applicant(actorId, "本人");
-        }
-        long applicantId;
-        try {
-            applicantId = Long.parseLong(applicantNumber);
-        } catch (NumberFormatException e) {
-            applicantId = 0;
-        }
-        if (applicantId == actorId && !hasName && !"OTHER".equals(scope)) {
-            return new Applicant(actorId, "本人");
-        }
-        String actorRole = rbacGuard.roleOf(context);
-        if (actorRole == null || FrontlineAiWriteGrantService.isFrontline(actorRole)
-                || !rbacGuard.hasFreshPermission(context, "hr:read_write")) {
+        boolean hasNumber = WritePreviewSupport.notBlank(number);
+        if (WritePreviewSupport.notBlank(getString(params, "applicantName"))
+                || "OTHER".equalsIgnoreCase(scope)
+                || (hasNumber && !userId.toString().equals(number.trim()))) {
             throw new BusinessException(403, "你只能为本人提交请假，不能替他人办理。");
         }
-        if (applicantId <= 0) {
-            throw new BusinessException(400, "代他人提交请假时，请提供该员工的编号。");
+        if (!hasNumber && !"SELF".equals(scope) && WritePreviewSupport.notBlank(getString(params, "userInput"))) {
+            throw new BusinessException(422, "请告诉我这次是否为你本人请假。");
         }
-        User employee = userRepository.findByIdAndFactoryId(applicantId, factoryId)
-                .filter(user -> Boolean.TRUE.equals(user.getIsActive()))
-                .orElseThrow(() -> new BusinessException(403, "只能为本工厂的在职员工代填请假。"));
-        if (hasName && !applicantName.trim().equals(employee.getFullName())
-                && !applicantName.trim().equals(employee.getUsername())) {
-            throw new BusinessException(422, "员工编号与姓名对不上，请核对申请人后重试。");
-        }
-        String label = WritePreviewSupport.notBlank(employee.getFullName())
-                ? employee.getFullName() : employee.getUsername();
-        return new Applicant(employee.getId(), String.format("%s（用户编号 %d）", label, applicantId));
     }
 
     /** 未指定假别时预览为事假，确认卡会显示假别。 */
@@ -515,8 +475,7 @@ public class LeaveRequestSubmitTool extends AbstractBusinessTool {
 
     /**
      * Any-of. hr:read keeps the pre-B452 callers (dispatcher, workshop supervisor, factory-configured
-     * read-only roles) able to file their own leave, same as the App endpoint. Filing for someone else
-     * is decided in resolveApplicant (non-frontline + hr:read_write), not by this set.
+     * read-only roles) able to file their own leave, same as the App endpoint. All roles are self-only.
      */
     @Override
     public Set<String> getRequiredPermissions() {

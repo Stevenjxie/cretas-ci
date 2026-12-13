@@ -110,10 +110,10 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     @Transactional
-    public LeaveRequest createAndSubmit(String factoryId, Long applicantId, Long actorId, LeaveType leaveType,
+    public LeaveRequest createAndSubmit(String factoryId, Long userId, LeaveType leaveType,
                                         LocalDate startDate, LocalDate endDate, BigDecimal durationHours, String reason) {
-        LeaveRequest draft = create(factoryId, applicantId, leaveType, startDate, endDate, durationHours, reason);
-        return submitDraft(draft, actorId);
+        LeaveRequest draft = create(factoryId, userId, leaveType, startDate, endDate, durationHours, reason);
+        return submitDraft(draft, userId);
     }
 
     private LeaveRequest submitDraft(LeaveRequest req, Long actorId) {

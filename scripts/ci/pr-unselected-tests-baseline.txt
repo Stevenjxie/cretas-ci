@@ -818,7 +818,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/WorkflowUnitR
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/WorkflowVariableServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/indicator/impl/IndicatorQueryServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/indicator/strategy/impl/FactoryActualMetricsPostgresTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/intent/FrontlineAiWriteGrantServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/intent/FrontlineDefaultOpenToolsHavePreviewTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/intent/IntentAccessModeFilterTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/intent/impl/IntentAbstainTest.java
