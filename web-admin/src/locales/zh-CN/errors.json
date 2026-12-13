@@ -1,4 +1,9 @@
 {
+  "errors.forbiddenPage.title": "访问被拒绝",
+  "errors.forbiddenPage.generic": "抱歉，您没有权限访问此页面。",
+  "errors.forbiddenPage.roles": "此页面仅 {roles} 可查看",
+  "errors.forbiddenPage.back": "返回上页",
+  "errors.forbiddenPage.home": "返回首页",
   "errors.operation_failed_title": "操作无法完成",
   "errors.operation_denied_title": "操作被拒绝",
   "errors.acknowledge": "我知道了",

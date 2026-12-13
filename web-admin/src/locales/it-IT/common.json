@@ -2852,5 +2852,7 @@
   "common.operatingReport.failure.MODEL_OUTPUT_INVALID": "L'analisi AI non ha superato la verifica del formato e dei riferimenti agli indicatori. Genera di nuovo il report.",
   "common.operatingReport.failure.INVALID_SNAPSHOT": "Impossibile leggere il report. Generalo di nuovo.",
   "common.operatingReport.failure.GENERATION_FAILED": "Impossibile generare il report operativo. Riprova più tardi.",
-  "common.units.次": "volte"
+  "common.units.次": "volte",
+  "common.attachmentUpload.add": "Aggiungi allegato",
+  "common.attachmentUpload.sizeLimit": "Il file supera il limite di {size}"
 }

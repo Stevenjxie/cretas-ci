@@ -291,5 +291,21 @@
   "traceability.traceability_tracegraph.text_4a9b1a611a29": "Batch no longer found",
   "traceability.traceability_tracegraph.text_1b13f11edcc3": "{0} upstream hops",
   "traceability.traceability_tracegraph.text_150371e079ba": "Exact link not recorded",
-  "traceability.traceability_tracegraph.text_7450cc5b16e2": "Not recorded"
+  "traceability.traceability_tracegraph.text_7450cc5b16e2": "Not recorded",
+  "traceability.potTrace.title": "Trace by run",
+  "traceability.potTrace.empty": "No runs recorded in this chain. Recalls cover the entire batch.",
+  "traceability.potTrace.failed": "Could not trace by run",
+  "traceability.potTrace.number": "Run {number}",
+  "traceability.potTrace.times": "Loading → Unloading",
+  "traceability.potTrace.destination": "Destination",
+  "traceability.potTrace.question": "Which runs used this material batch?",
+  "traceability.potTrace.select": "Select a material batch in the chain",
+  "traceability.potTrace.noBatches": "No production batches used this material batch.",
+  "traceability.potTrace.narrowed": "Limited to affected runs",
+  "traceability.potTrace.whole": "Entire batch",
+  "traceability.potTrace.affected": "Affected runs:",
+  "traceability.potTrace.noneYet": "None yet",
+  "traceability.potTrace.finished": "Downstream finished products:",
+  "traceability.potTrace.outputs": "Affected output product batches:",
+  "traceability.potTrace.excluded": "Output product batches that can be excluded:"
 }

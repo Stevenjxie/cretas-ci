@@ -2852,5 +2852,7 @@
   "common.operatingReport.failure.MODEL_OUTPUT_INVALID": "The AI analysis did not pass format and metric reference validation. Generate the report again.",
   "common.operatingReport.failure.INVALID_SNAPSHOT": "Could not read the report. Generate it again.",
   "common.operatingReport.failure.GENERATION_FAILED": "Could not generate the operating report. Try again later.",
-  "common.units.次": "times"
+  "common.units.次": "times",
+  "common.attachmentUpload.add": "Add attachment",
+  "common.attachmentUpload.sizeLimit": "File exceeds the {size} limit"
 }

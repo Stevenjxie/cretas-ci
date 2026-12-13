@@ -1,4 +1,9 @@
 {
+  "errors.forbiddenPage.title": "Accesso negato",
+  "errors.forbiddenPage.generic": "Non hai i permessi per visualizzare questa pagina.",
+  "errors.forbiddenPage.roles": "Solo questi ruoli possono visualizzare la pagina: {roles}",
+  "errors.forbiddenPage.back": "Indietro",
+  "errors.forbiddenPage.home": "Torna alla home",
   "errors.operation_failed_title": "Impossibile completare l’operazione",
   "errors.operation_denied_title": "Operazione negata",
   "errors.acknowledge": "Ho capito",
