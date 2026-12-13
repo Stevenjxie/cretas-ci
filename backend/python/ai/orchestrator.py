@@ -467,6 +467,27 @@ class Orchestrator:
             return self._blocked_write_result(query, timing, t0, state, purpose)
         if not special:
             purpose = None
+        # READ supplies write_options (even when empty). On a fresh CURRENT turn
+        # a decisive read target can use defaults despite a secondary ask vote.
+        # An explicit NEED_CLARIFY may mean a missing referent. Only the audited
+        # aggregate with no mandatory arguments and a default month can override it.
+        # Keep the full distribution for the unique-winner and margin checks.
+        if (write_options is not None and not history and not upload_candidate
+                and purpose == RequestPurpose.CURRENT and fallback is not None
+                and fallback.reason == "clarify_signal" and fallback.intent in by_code
+                and not _is_write_row(by_code[fallback.intent])
+                and by_code[fallback.intent].get("required_entities") in (None, "", "[]", [])
+                and (fallback.act == "NEW_TASK" or (fallback.act == "NEED_CLARIFY"
+                     and by_code[fallback.intent].get("tool_name") == "production_batch_count"))
+                and is_unique_choice_winner(fallback.intent, fallback.choice_probs)):
+            score = fallback.choice_probs[fallback.intent]
+            runner_up = max((p for code, p in fallback.choice_probs.items()
+                             if code != fallback.intent), default=0.0)
+            if score >= self.config.decision_auto_threshold and score - runner_up >= FallbackThresholds.from_env().margin:
+                fallback.outcome = "EXECUTE"
+                fallback.reason = "decisive_current_read"
+                timing["purposeReadOnly"] = 1
+                timing["decisiveCurrentRead"] = 1
         # A missing action signal is distinct from a model vote to clarify. Only
         # a CURRENT request and the uniquely winning, classified read may proceed.
         if (fallback is not None and fallback.hop == "intent_ask"

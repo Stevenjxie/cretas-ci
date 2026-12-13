@@ -144,13 +144,13 @@ def _aliyun(monkeypatch, state, *, raises=None, dist=None, enabled=True):
     monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", call)
 
 
-def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None):
+def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None, write_options=None):
     orch = Orchestrator(semantic_matcher=FakeSemantic(), classifier_matcher=FakeSemantic(),
                         llm_matcher=LegacyMustNotRun(), decision_matcher=matcher,
                         candidate_retriever=FakeSemantic(), config=cfg)
     return asyncio.run(orch.match(query=query, factoryId=FACTORY, businessType="FACTORY", userId="u", role="operator",
                                   visible_intents=rows, history=[], min_confidence=0.7, enable_llm=True,
-                                  phrase_candidate_codes=hints))
+                                  phrase_candidate_codes=hints, write_options=write_options))
 
 
 def test_abstention_keeps_ranked_candidates_for_explicit_choice(monkeypatch, _isolate):
@@ -399,6 +399,54 @@ def test_unavailable_action_write_never_executes(monkeypatch, _isolate):
     _aliyun(monkeypatch, _isolate, dist={"RETURN_ORDER_CREATE": 0.9, "ORDER_LIST": 0.05, NONE_KEY: 0.05})
     result = _run(ScriptedMatcher(act=_boom('quota_skip')))
     assert result.requiresConfirmation
+
+
+@pytest.mark.parametrize("top,score,purpose,required,execute", [
+    ("PRODUCTION_BATCH_COUNT_QUERY", .96, RequestPurpose.CURRENT, None, True),
+    ("PRODUCTION_BATCH_COUNT_QUERY", .51, RequestPurpose.CURRENT, None, False),
+    ("PRODUCTION_BATCH_COUNT_QUERY", .96, RequestPurpose.UNRESOLVED, None, False),
+    ("PRODUCTION_BATCH_COUNT_QUERY", .96, RequestPurpose.CURRENT, '["line"]', False),
+    ("ORDER_LIST", .96, RequestPurpose.CURRENT, None, False),
+    ("RETURN_ORDER_CREATE", .96, RequestPurpose.CURRENT, None, False),
+])
+def test_read_entry_decisive_target_with_ask_vote(monkeypatch, _isolate, top, score, purpose, required, execute):
+    # Isolate the read branch from the independent decisive-write confirmation route.
+    monkeypatch.setenv("AI_DECISION_DECISIVE_WRITE_SKIPS_ASK", "0")
+    _aliyun(monkeypatch, _isolate, dist={top: score, "ORDER_STATUS": 1 - score})
+    matcher = ScriptedMatcher(act={"NEED_CLARIFY": .9, "NEW_TASK": .1})
+
+    async def classified(*args, **kwargs):
+        return purpose
+
+    matcher.request_purpose = classified
+    rows = [*ROWS, dict(ROWS[0], intent_code="PRODUCTION_BATCH_COUNT_QUERY", intent_name="统计生产批次数",
+                       tool_name="production_batch_count", required_entities=required, intent_category="QUERY")]
+
+    async def shortlist(*args, **kwargs):
+        return [top, "ORDER_STATUS"]
+
+    matcher.shortlist = shortlist
+    result = _run(matcher, query="本月生产批次有几个" if top == "PRODUCTION_BATCH_COUNT_QUERY" else "看看那一单",
+                  rows=rows, write_options={})
+    assert result.requiresConfirmation is not execute
+    if execute:
+        assert result.bestMatch.intentCode == top
+        assert result.timingMs["purposeReadOnly"] == result.timingMs["decisiveCurrentRead"] == 1
+    else:
+        assert "decisiveCurrentRead" not in result.timingMs
+
+
+def test_read_entry_secondary_ask_vote_with_new_task(monkeypatch, _isolate):
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": .96, "ORDER_STATUS": .04})
+    matcher = ScriptedMatcher(act={"NEW_TASK": .6, "NEED_CLARIFY": .4})
+
+    async def classified(*args, **kwargs):
+        return RequestPurpose.CURRENT
+
+    matcher.request_purpose = classified
+    result = _run(matcher, write_options={})
+    assert result.bestMatch.intentCode == "ORDER_LIST" and not result.requiresConfirmation
+    assert result.timingMs["decisiveCurrentRead"] == 1
 
 
 def test_available_action_still_clarifies(monkeypatch, _isolate):

@@ -136,10 +136,10 @@ public class ClarificationCandidateService {
     public record Clarification(List<IntentExecuteResponse.SuggestedAction> actions, String message, String status) { }
 
     /**
-     * 候选 + 话术 + 状态。业务候选一个都没剩、且<b>排名最高的那个</b> (识别给的顺序里第一个在本厂配置里存在的业务候选)
+     * READ 首选被拒时不能让低排名候选顶替。其它模式仍只在业务候选一个都没剩、且排名最高的那个
      * 是因为当前账号没有权限被滤掉时, 不再说「没有可安全提供的业务选项」, 而是按执行期同一份拒答说明缺什么权限
      * (状态 PERMISSION_DENIED, 文案就是它在执行期会得到的那句: 工具 RBAC / 意图权限码 / 旧角色串 / 一线写门 / Skill 预检)。
-     * 只看排名最高的那个 (#1788 审查 L1): 排在后面的低置信候选因权限被滤掉时不报权限, 免得点名一个与问题无关的功能。
+     * 只看首选 (#1788)。NONE 转 KB 后，在可供本厂选择的业务项中判首位，不能拿低排名的拒绝顶替可用的首选。
      * 不是权限原因 (没有候选 / 本厂没配 / 业态不符 / 只读模式) ⇒ 照旧澄清, 话术给可问的示例。
      * 2026-11-16 复跑: sales_manager 问「哪个产品毛利率最高」候选全被财务权限滤掉, 只得到「重新描述」。
      */
@@ -148,8 +148,8 @@ public class ClarificationCandidateService {
         List<IntentExecuteResponse.SuggestedAction> actions =
                 collectCandidateActions(matchResult, factoryId, userId, userRole, mode, topPermissionDenial);
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
-        if (noBusinessChoice && topPermissionDenial[0] != null) {
-            return new Clarification(actions, topPermissionDenial[0], STATUS_PERMISSION_DENIED);
+        if (topPermissionDenial[0] != null && (noBusinessChoice || MODE_READ.equalsIgnoreCase(mode))) {
+            return new Clarification(rephraseOnly(), topPermissionDenial[0], STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
                 && actions.stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())
@@ -198,6 +198,9 @@ public class ClarificationCandidateService {
         List<IntentExecuteResponse.SuggestedAction> conversationOptions = new ArrayList<>();
         Set<String> seenCodes = new HashSet<>();
         boolean topRankedSeen = false;
+        boolean kbAlternatives = MODE_READ.equalsIgnoreCase(mode) && matchResult != null
+                && matchResult.getTimingMs() != null
+                && Long.valueOf(1L).equals(matchResult.getTimingMs().get("kbClarificationNoneWinner"));
         boolean uploadOffered = false;
 
         if (matchResult != null && hasIdentity(factoryId, userId, userRole)) {
@@ -232,9 +235,9 @@ public class ClarificationCandidateService {
                         continue;
                     }
                     AIIntentConfig config = currentActiveConfig(factoryId, code);
-                    // 排名最高的业务候选 = 识别顺序里第一个在本厂配置里存在的业务候选; 只有它的权限拒绝会被说出来
+                    // KB 备选里的非本业态、不可用工具不占首位。权限拒绝和可用项都占位。
                     boolean topRanked = config != null && !topRankedSeen && !NON_BUSINESS_OPTIONS.contains(code);
-                    if (topRanked) {
+                    if (topRanked && !kbAlternatives) {
                         topRankedSeen = true;
                     }
                     if (config == null
@@ -243,6 +246,9 @@ public class ClarificationCandidateService {
                         continue;
                     }
                     java.util.Optional<Denial> denial = callerDenial(config, factoryId, userId, userRole);
+                    if (topRanked && kbAlternatives && denial.map(Denial::permission).orElse(true)) {
+                        topRankedSeen = true;
+                    }
                     if (denial.isPresent()
                             // 读意图没配 required_roles 时上面全放行; 仓库工作台那几个对一线角色按受众名单再收一次
                             || !FrontlineReadAudience.offeredTo(code, userRole)) {
