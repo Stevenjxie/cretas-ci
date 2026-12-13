@@ -362,8 +362,6 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
             ALTER TABLE {egress} ENABLE ROW LEVEL SECURITY;
         """)
         migrations = Path(__file__).resolve().parents[1] / "smartbi" / "database" / "migrations"
-        revised = next(migrations.glob("V20261211_01__*.sql")).read_text(encoding="utf-8")
-        scoped = revised.split("$$")[1]
         for migration, table, policy in [
             ("V20260502_03__rls_uploads_analyses_fallback.sql", fallback, "tenant_select"),
             ("V20260502_03__rls_uploads_analyses_fallback.sql", fallback, "tenant_update"),
@@ -371,8 +369,9 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
             ("V20260531_01__create_llm_egress_audit.sql", egress, "tenant_select_egress"),
         ]:
             await admin.execute(_telemetry_policy(migration, table, policy))
-            new_check = f" WITH CHECK ({scoped})" if policy == "tenant_update" else ""
-            await admin.execute(f"ALTER POLICY {policy} ON {table} USING ({scoped}){new_check}")
+        # Exercise the actual migration, including the platform/factory composition.
+        revised, = migrations.glob("V*__require_smartbi_rls_scope.sql")
+        await admin.execute(revised.read_text(encoding="utf-8"))
         await admin.executemany(f"INSERT INTO {fallback} (id, factory_id) VALUES ($1, $2)", [
             (1, OWN), (2, OTHER), (3, None),
         ])

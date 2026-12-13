@@ -803,7 +803,8 @@ def test_pg_expiry_cleanup_requires_explicit_platform_scope(migrated_rls, table,
 
     url, schema = migrated_rls
     qualified = f"{schema}.{table}"
-    engine = create_engine(url)
+    # Keep SET LOCAL and both inserts in one transaction on SQLAlchemy 1.4 too.
+    engine = create_engine(url, future=True)
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT set_config('app.factory_id', :fid, true)"), {"fid": FA})

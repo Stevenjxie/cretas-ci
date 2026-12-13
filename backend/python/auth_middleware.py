@@ -123,6 +123,10 @@ _FACTORY_VIEW_READ_PREFIXES = (
 _INTERNAL_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
+class _ForbiddenViewWrite(Exception):
+    """A valid access signature never authorizes a view-marked write."""
+
+
 def _verified_platform_view_target(claims: dict) -> Optional[str]:
     """Target from a signed, read-only platform view token issued by Java."""
     from smartbi.tenant_ctx import is_real_factory
@@ -388,7 +392,15 @@ class JWTAuthMiddleware:
         token = auth_header[7:]  # Strip "Bearer "
 
         # Verify JWT
-        claims = self._verify_token(token)
+        try:
+            claims = self._verify_token(token, method=scope.get("method"))
+        except _ForbiddenViewWrite:
+            await self._send_json_response(send, 403, {
+                "success": False,
+                "message": "Platform view is read-only",
+                "code": "PLATFORM_VIEW_SCOPE_REQUIRED",
+            })
+            return
         if claims is None:
             if is_smartbi_java_envelope_path(path):
                 await self._send_smartbi_unauthorized(send)
@@ -613,7 +625,7 @@ class JWTAuthMiddleware:
             except Exception:
                 pass
 
-    def _verify_token(self, token: str) -> Optional[dict]:
+    def _verify_token(self, token: str, *, method: Optional[str] = None) -> Optional[dict]:
         """Verify JWT token and return claims, or None if invalid."""
         if self.jwt_secret is None:
             logger.error("JWT verification rejected: JWT secret is not configured")
@@ -627,6 +639,11 @@ class JWTAuthMiddleware:
                     return None
             else:
                 if any(key in payload for key in _FACTORY_VIEW_MARKERS):
+                    # Never grant view access on the ordinary key. Distinguish
+                    # a forbidden write from invalid credentials before dispatch.
+                    if (method in ("POST", "PUT", "PATCH", "DELETE")
+                            and payload.get("type") != REFRESH_TOKEN_TYPE):
+                        raise _ForbiddenViewWrite
                     return None
             # 续期令牌 (7 天, 没有 factoryId / role) 只能换新的访问令牌, 不能当访问令牌用 —— 与 Java 侧
             # JwtUtil.isRefreshToken 同一判据。
