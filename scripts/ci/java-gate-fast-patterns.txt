@@ -95,3 +95,4 @@ FinanceAnalysisServiceImplTest
 ToolDispatchDailyWritePreviewTest
 LeaveRequestSubmitPreviewEntryTest
 LeaveRequestSubmitToolTest
+FrontlineAiWriteGrantServiceTest
