@@ -174,7 +174,7 @@
   "rd.samples.completed": "Completed",
   "rd.samples.cancelled": "Cancelled",
   "rd.samples.submitForReview": "Submit for review",
-  "rd.samples.approve": "Approve",
+  "rd.samples.approve": "Review approved",
   "rd.samples.reject": "Reject",
   "rd.samples.confirmAction": "Confirm action “{v0}”?",
   "rd.samples.actionCompleted": "Action completed — {v0}",
