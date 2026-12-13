@@ -44,6 +44,8 @@ public class SmartBIUploadManagementService {
     @Transactional("smartbiPostgresTransactionManager")
     public void delete(String factoryId, Long uploadId) {
         require(factoryId, uploadId);
+        // The SELECT policy permits an unset tenant, but DELETE requires an exact match.
+        uploadRepository.setTransactionFactory(factoryId);
         dynamicDataRepository.deleteByFactoryIdAndUploadId(factoryId, uploadId);
         fieldDefinitionRepository.deleteByUploadId(uploadId);
         analysisResultRepository.deleteByUploadId(uploadId);
