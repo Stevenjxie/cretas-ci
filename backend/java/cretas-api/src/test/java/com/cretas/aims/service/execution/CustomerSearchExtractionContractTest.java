@@ -237,6 +237,37 @@ class CustomerSearchExtractionContractTest {
     }
 
     @Test
+    void singleCharacterNameUsesOnlyActorScopedCustomers() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        stubToolCalls(llm(h), "{\"keyword\":\"李\"}");
+        var service = mock(CustomerService.class);
+        var li = CustomerDTO.builder().id("C3").name("李").customerCode("C-3").build();
+        when(service.searchCustomersInActorScope("F006", null)).thenReturn(List.of(li, rows.get(0)));
+        when(service.searchCustomersInActorScope("F006", "李")).thenReturn(List.of(li));
+        var data = run(h.toolDispatch, tool(service), "查询李客户");
+        assertThat(data.path("count").asInt()).isOne();
+        assertThat(data.path("customers").toString()).contains("李").doesNotContain("海桐");
+        verify(service).searchCustomersInActorScope("F006", null);
+        verify(service).searchCustomersInActorScope("F006", "李");
+        org.mockito.Mockito.verifyNoMoreInteractions(service);
+    }
+
+    @Test
+    void singleCharacterNameCannotBypassPermissionCheck() {
+        var h = new IntentRetest1124EntryContractTest().harness();
+        var model = llm(h);
+        stubToolCalls(model, "{\"keyword\":\"李\"}");
+        var rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.deny("没有客户查看权限", Set.of("sales:read")));
+        ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+        var service = filteringService();
+        var result = h.toolDispatch.executeWithTool(tool(service), "F006", IntentExecuteRequest.builder()
+                .userInput("查询李客户").build(), intent, 42L, "operator", null);
+        assertThat(result.getStatus()).isEqualTo("PERMISSION_DENIED");
+        verifyNoInteractions(model, service);
+    }
+
+    @Test
     void singleCharacterKeywordRequiresClarification() {
         var h = new IntentRetest1124EntryContractTest().harness();
         stubToolCalls(llm(h), "{\"keyword\":\"的\"}");
