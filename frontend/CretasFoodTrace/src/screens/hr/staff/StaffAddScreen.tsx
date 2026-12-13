@@ -43,11 +43,11 @@ interface Role {
 }
 
 const getRoles = (t: any): Role[] => [
-  { code: 'worker', name: t('staff.add.roles.worker') },
+  { code: 'operator', name: t('staff.add.roles.worker') },
   { code: 'team_leader', name: t('staff.add.roles.teamLeader') },
   { code: 'department_admin', name: t('staff.add.roles.departmentAdmin') },
   { code: 'quality_inspector', name: t('staff.add.roles.qualityInspector') },
-  { code: 'warehouse_keeper', name: t('staff.add.roles.warehouseKeeper') },
+  { code: 'warehouse_worker', name: t('staff.add.roles.warehouseKeeper') },
 ];
 
 export default function StaffAddScreen() {
@@ -78,7 +78,7 @@ export default function StaffAddScreen() {
     email: '',
     departmentId: '',
     departmentName: '',
-    roleCode: 'worker',
+    roleCode: 'operator',
     roleName: t('staff.add.roles.worker'),
     position: '',
   });
@@ -146,7 +146,7 @@ export default function StaffAddScreen() {
     try {
       const res = await userApiClient.createUser({
         username: formData.username,
-        realName: formData.fullName, // API uses realName
+        realName: formData.fullName,
         phone: formData.phone,
         email: formData.email || undefined,
         department: formData.departmentId || undefined, // API uses 'department' string field

@@ -37,8 +37,8 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -126,7 +126,7 @@ class SopEgressRedactionTest {
     }
 
     @Test
-    void onlyTheMatchingSopUploadEventSignsForVisionAndTheResultKeepsTheStorageValue() throws Exception {
+    void uploadedAndManualSopVisionUseSignedReadLinksAndKeepTheStorageValue() throws Exception {
         SopParseDocumentTool tool = new SopParseDocumentTool();
         wire(tool);
         OssService oss = mock(OssService.class);
@@ -149,14 +149,12 @@ class SopEgressRedactionTest {
         String out = tool.execute(call(tool.getToolName(), Map.of("fileUrl", stored)),
                 Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), upload));
 
-        assertThat(mapper.writeValueAsString(sent.getValue())).contains(signed);
         assertThat(out).contains(stored, "Valid step").doesNotContain("test-signature");
-        verify(oss).signBusinessRead(FACTORY, stored, "files/sop", "images/sop");
-
+        assertThat(mapper.writeValueAsString(sent.getValue())).contains(signed);
         tool.execute(call(tool.getToolName(), Map.of("fileUrl", stored, "fileType", "IMAGE")),
                 Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), Map.of("fileUrl", stored)));
-        assertThat(mapper.writeValueAsString(sent.getValue())).contains(stored).doesNotContain("test-signature");
-        verifyNoMoreInteractions(oss);
+        assertThat(mapper.writeValueAsString(sent.getValue())).contains(signed);
+        verify(oss, times(2)).signBusinessRead(FACTORY, stored, "files/sop", "images/sop");
     }
 
     @Test
@@ -167,7 +165,6 @@ class SopEgressRedactionTest {
         ReflectionTestUtils.setField(tool, "ossService", oss);
         ReflectionTestUtils.setField(tool, "dashScopeConfig", new DashScopeConfig());
         String stored = "https://media.example/F006/images/sop/example.webp";
-        when(oss.signBusinessRead(FACTORY, stored, "files/sop", "images/sop")).thenReturn(stored);
         try (var server = new MockWebServer()) {
             server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"{}\"}}]}"));
             var client = new PythonLLMClient(server.url("/").toString().replaceFirst("/$", ""),
@@ -177,6 +174,7 @@ class SopEgressRedactionTest {
             var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, "PLATFORM", "super_admin");
             var event = new SopUploadedEvent(this, FACTORY, "S1", stored, "IMAGE", "SKU1", null, platform, "sop.webp");
             for (String fileUrl : Set.of(stored, "https://media.example/F006/images/sop/configured.png")) {
+                when(oss.signBusinessRead(FACTORY, fileUrl, "files/sop", "images/sop")).thenReturn(fileUrl);
                 tool.execute(call(tool.getToolName(), Map.of("fileUrl", fileUrl, "fileType", "IMAGE")),
                         Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), event));
             }
