@@ -2,6 +2,8 @@
 import asyncio
 import datetime
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -18,6 +20,8 @@ BUSY = "AI 正忙，请稍后再试"
 
 @pytest.fixture
 def nodes(monkeypatch, canada_27b, egress_as_factory_request):
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", raising=False)
     monkeypatch.delenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", raising=False)
@@ -80,7 +84,7 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
     outcomes.update({1: failure, 2: failure})
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    expected = 15.0 if slot == "chat" else (60.0 if path == "chat-stream" else 12.0)
+    expected = 15.0 if slot == "chat" else (60.0 if path == "chat-stream" else 110.0)
     assert outcomes["timeouts"] == [expected] * 2
     if path != "chat-stream":
         assert response.status_code == 503
@@ -124,11 +128,37 @@ def test_27b_hop_override(nodes, slot, path, monkeypatch):
     assert outcomes["timeouts"] == [10.5, 10.5]
     assert len(hits) == 2
     selected = r.SLOT(slot)
-    assert r._local_27b_attempt_budget(selected, 24) == 2
-    assert r._local_27b_attempt_budget(selected, 26) == 0
+    deadline = 26 if slot == "chat" else 115
+    assert r._local_27b_attempt_budget(selected, deadline - 2) == 2
+    assert r._local_27b_attempt_budget(selected, deadline) == 0
     monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "nan")
-    assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 12)
-    assert r._local_27b_attempt_budget(selected, 15) == 11
+    assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 110)
+    assert r._local_27b_attempt_budget(selected, 15) == deadline - 15
+
+
+@pytest.mark.asyncio
+async def test_cost_nonstream_budget_and_breaker(nodes, monkeypatch):
+    from smartbi.api import chat
+
+    api, hits, outcomes = nodes
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    monkeypatch.setattr(chat, "request_scope", lambda *args, **kwargs: None)
+    monkeypatch.setattr(chat, "can_view_insight_prices", AsyncMock(return_value=True))
+    http = SimpleNamespace(state=SimpleNamespace(
+        factory_id="F006", role="factory_super_admin", user_id=9, auth_method="internal",
+    ), headers={})
+    request = chat.GeneralAnalysisRequest(message="分析批次成本", allow_tenant_data_fallback=False)
+    outcomes.update({1: "timeout", 2: "timeout", 3: "ok"})
+    for _ in range(3):
+        with pytest.raises(r.LocalModelBusy):
+            await chat.general_analysis(request, http)
+    assert outcomes["timeouts"] == [110, 110]
+    assert r._CB_FAILURES == {"/".join(CANADA) + "/insights-nonstream": 2}
+    assert "local answer" in ask(api).text
+    assert BUSY in ask(api, "insights", "chat-stream").text
+    assert outcomes["timeouts"] == [110, 110, 15, 60]
+    assert hits == [(11437, CANADA[1])] * 4
+    assert not r._local_inflight
 
 
 @pytest.mark.parametrize("path", ["chat", "chat-stream"])
@@ -164,6 +194,7 @@ def test_stream_budget(nodes, monkeypatch):
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 40, stream=True) == 2
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 42, stream=True) == 0
     assert r._local_27b_attempt_budget(r.SLOT.CHAT, 26, stream=True) == 0
+    monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", "26")
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26) == 0
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "nan")
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", "inf")

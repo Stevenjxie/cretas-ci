@@ -2792,6 +2792,14 @@ def _insights_stream_total() -> float:
     return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TOTAL_S", 240.0)
 
 
+def insights_nonstream_timeout(default: float) -> float:
+    # Canada took 105s end to end for 1,797 generated tokens. Keep room
+    # for the rest of the request inside the mobile client's 120s timeout.
+    if not _requires_27b(SLOT.INSIGHTS):
+        return default
+    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_TIMEOUT_S", 110.0)
+
+
 def insights_stream_timeout(default: float) -> float:
     if not _requires_27b(SLOT.INSIGHTS):
         return default
@@ -2804,11 +2812,12 @@ def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float, *, stream: bool 
             # Leave 30s for failover after a full first attempt by default.
             chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", 90.0)
             return max(0.0, min(_insights_stream_hop(), chain - chain_elapsed))
+        if slot is SLOT.INSIGHTS:
+            chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", 115.0)
+            return max(0.0, min(insights_nonstream_timeout(30.0), chain - chain_elapsed))
         # CHAT allows 15s for concurrent requests. After a full first hop
         # at most 11s remain for failover under the shared 26s deadline.
-        default = 15.0 if slot is SLOT.CHAT else 12.0
-        key = f"LLM_LOCAL_27B_{slot.name}_TIMEOUT_S"
-        hop = _positive_seconds(key, default)
+        hop = _positive_seconds("LLM_LOCAL_27B_CHAT_TIMEOUT_S", 15.0)
         return max(0.0, min(hop, 26.0 - chain_elapsed))
     if slot is SLOT.INSIGHTS:
         # Not interactive: callers allow 30-60s per hop. Same cap as the 8B hop, no late skip.
@@ -3446,7 +3455,7 @@ async def _call_chain_attempts(
         timeout = attempt_limit if timeout is None else min(timeout, attempt_limit)
         total_timeout = chain_limit if total_timeout is None or total_timeout <= 0 else min(total_timeout, chain_limit)
     elif timeout is None:
-        timeout = 30.0
+        timeout = insights_nonstream_timeout(30.0) if slot is SLOT.INSIGHTS else 30.0
     if chain is not None:
         # Optional account-filter override (legacy callers pass account names).
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
@@ -3522,8 +3531,10 @@ async def _call_chain_attempts(
                 )
                 errors.append(f"{account}/{model}: {_refuse}")
                 continue
-            cb_key = f"{account}/{model}"  # circuit-breaker per (account,model): one
-            # model's free-quota 403 must NOT skip other free models on same account
+            quota_key = f"{account}/{model}"
+            cb_key = quota_key
+            if attempt_27b is not None and slot is SLOT.INSIGHTS and _requires_27b(slot):
+                cb_key = f"{quota_key}/insights-nonstream"
 
             # Circuit breaker — skip this (account,model) if in cooldown after CB_THRESHOLD fails
             if _cb_should_skip(cb_key):
@@ -3536,7 +3547,7 @@ async def _call_chain_attempts(
 
             # Quota-exhaustion skip — a model known free-quota-exhausted is skipped
             # for QUOTA_SKIP_TTL instead of re-probed (and re-403'd) every request.
-            if _quota_should_skip(cb_key):
+            if _quota_should_skip(quota_key):
                 logger.info(
                     f"[llm_router] slot={slot.value} skipping {account}/{model} "
                     f"(quota-exhausted, re-probe after TTL)"
@@ -3619,7 +3630,7 @@ async def _call_chain_attempts(
                             upstream_error = "upstream_media_error"
                         _cb_record_failure(cb_key)
                         if _is_quota_exhausted(resp.status_code, body_text):
-                            _quota_record_exhausted(cb_key)
+                            _quota_record_exhausted(quota_key)
                             errors.append(
                                 f"{account}/{model}: quota_error_body_{upstream_error}"
                             )
@@ -3664,7 +3675,7 @@ async def _call_chain_attempts(
                         errors.append(f"{account}/{model}: invalid_{invalid}")
                         continue
                     _cb_record_success(cb_key)
-                    _quota_record_success(cb_key)
+                    _quota_record_success(quota_key)
                     if _ACTION_LOGPROB_CONTEXT.get() and (account, model) in _QWEN4_35B_PAIRS:
                         usage = body_json.get("usage")
                         if (isinstance(usage, dict) and all(
@@ -3700,7 +3711,7 @@ async def _call_chain_attempts(
                     continue
                 if _is_quota_exhausted(resp.status_code, body_text):
                     _cb_record_failure(cb_key)
-                    _quota_record_exhausted(cb_key)
+                    _quota_record_exhausted(quota_key)
                     fails = _CB_FAILURES.get(account, 0)
                     logger.warning(
                         f"[llm_router] slot={slot.value} {account}/{model} "
@@ -3734,7 +3745,7 @@ async def _call_chain_attempts(
                 continue
             except asyncio.TimeoutError:
                 _cb_record_failure(cb_key)
-                fails = _CB_FAILURES.get(account, 0)
+                fails = _CB_FAILURES.get(cb_key, 0)
                 logger.warning(
                     f"[llm_router] {account}/{model} timeout "
                     f"(cb_fails={fails}/{CB_THRESHOLD})"
