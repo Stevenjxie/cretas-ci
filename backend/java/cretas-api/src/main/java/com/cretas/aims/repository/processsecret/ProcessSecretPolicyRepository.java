@@ -18,6 +18,26 @@ public interface ProcessSecretPolicyRepository extends JpaRepository<ProcessSecr
 
     List<ProcessSecretPolicy> findByFactoryIdOrderByProductTypeIdAsc(String factoryId);
 
+    interface NotePolicy {
+        ProcessSecretPolicy getPolicy();
+        boolean getGranted();
+    }
+
+    // Keep policies without a matching grant, including revoked/expired grants, in the result.
+    @Query("""
+            select distinct p as policy, case when g.id is null then false else true end as granted
+            from ProcessSecretPolicy p left join ProcessSecretGrant g
+              on g.factoryId = p.factoryId and g.productTypeId = p.productTypeId
+             and g.granteeType = :type and g.granteeId = :actorId
+             and g.revokedAt is null and g.expiresAt > :now and g.canViewFull = true
+            where p.factoryId = :factoryId and p.productTypeId in :ids
+            """)
+    List<NotePolicy> findNotePolicies(@Param("factoryId") String factoryId,
+                                      @Param("ids") java.util.Set<String> ids,
+                                      @Param("type") com.cretas.aims.entity.processsecret.ProcessSecretGranteeType type,
+                                      @Param("actorId") Long actorId,
+                                      @Param("now") java.time.LocalDateTime now);
+
     boolean existsByFactoryId(String factoryId);
 
     boolean existsByFactoryIdAndOwnerUserId(String factoryId, Long ownerUserId);

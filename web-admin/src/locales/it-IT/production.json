@@ -1,4 +1,6 @@
 {
+  "production.product.notesMasked": "Note protette dal segreto di processo. Non hai il permesso di visualizzarle o modificarle.",
+  "production.product.notesPlaceholder": "Inserisci le note",
   "production.productCost.title": "Costi per prodotto",
   "production.productCost.refresh": "Aggiorna",
   "production.productCost.orderCount": "{count} ordini",
