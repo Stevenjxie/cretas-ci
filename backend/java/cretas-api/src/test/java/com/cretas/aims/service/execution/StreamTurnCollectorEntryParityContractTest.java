@@ -1088,49 +1088,103 @@ class StreamTurnCollectorEntryParityContractTest {
             "true, true, SUCCESS"
     })
     void explicitOrderListChecksPermissionBeforeSwitch(boolean enabled, boolean allowed, String expected) throws Exception {
+        checkOrderList(Entry.EXECUTE, enabled, allowed, expected);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "false, false, PERMISSION_DENIED",
+            "false, true, TOOL_DISABLED",
+            "true, false, PERMISSION_DENIED",
+            "true, true, SUCCESS"
+    })
+    void streamingOrderListChecksPermissionBeforeSwitch(boolean enabled, boolean allowed, String expected) throws Exception {
+        checkOrderList(Entry.STREAM, enabled, allowed, expected);
+    }
+
+    private void checkOrderList(Entry entry, boolean enabled, boolean allowed, String expected) throws Exception {
         String input = "查订单列表";
         String denied = "没有订单查询权限";
-        for (Entry entry : Entry.values()) {
-            Harness h = new Harness(entry);
-            h.intent("ORDER_LIST", "订单列表", "order_list", ToolExecutor.AccessMode.READ);
-            ToolExecutor tool = h.tools.get("order_list");
-            when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties", Map.of()));
-            when(tool.execute(any(), anyMap())).thenReturn("{\"success\":true,\"message\":\"查询完成\"}");
-            h.useRealDispatch();
-            when(h.toolRegistry.isToolEnabledForFactory(FACTORY, "order_list")).thenReturn(enabled);
-            var rbac = mock(ToolRbacEnforcer.class);
-            when(rbac.check(eq(tool), anyMap())).thenReturn(allowed
-                    ? ToolRbacEnforcer.Decision.allow()
-                    : ToolRbacEnforcer.Decision.deny(denied, java.util.Set.of("order:read")));
-            ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
-            var request = IntentExecuteRequest.builder().userInput(input).intentCode("ORDER_LIST").build();
-            if (entry == Entry.EXECUTE) {
-                JwtUtil jwt = mock(JwtUtil.class);
-                when(jwt.getUserIdFromToken("test-token")).thenReturn(USER);
-                when(jwt.getRoleFromToken("test-token")).thenReturn(ROLE);
-                var controller = new AIIntentConfigController(h.recognizer, h.facade(), null, null, null, jwt, h.configService);
-                var result = MockMvcBuilders.standaloneSetup(controller).build()
-                        .perform(post("/api/mobile/{factoryId}/ai-intents/execute", FACTORY)
-                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, h.actor())
-                                .header("Authorization", "Bearer test-token")
-                                .contentType("application/json")
-                                .content(new ObjectMapper().writeValueAsBytes(request)))
-                        .andExpect(status().isOk())
-                        .andExpect(jsonPath("$.data.status").value(expected));
-                if (!allowed) {
-                    result.andExpect(jsonPath("$.data.message").value(denied))
-                            .andExpect(jsonPath("$.data.formattedText").value(denied));
-                }
-            } else {
-                var response = h.send(request);
-                assertThat(response.getStatus()).isEqualTo(expected);
-                if (!allowed) {
-                    assertThat(response.getMessage()).isEqualTo(denied);
-                    assertThat(response.getFormattedText()).isEqualTo(denied);
-                }
+        Harness h = new Harness(entry);
+        h.intent("ORDER_LIST", "订单列表", "order_list", ToolExecutor.AccessMode.READ);
+        ToolExecutor tool = h.tools.get("order_list");
+        when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties", Map.of()));
+        when(tool.execute(any(), anyMap())).thenReturn("{\"success\":true,\"message\":\"查询完成\"}");
+        h.useRealDispatch();
+        when(h.toolRegistry.isToolEnabledForFactory(FACTORY, "order_list")).thenReturn(enabled);
+        var rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(eq(tool), anyMap())).thenReturn(allowed
+                ? ToolRbacEnforcer.Decision.allow()
+                : ToolRbacEnforcer.Decision.deny(denied, java.util.Set.of("order:read")));
+        ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+        var request = IntentExecuteRequest.builder().userInput(input).intentCode("ORDER_LIST").build();
+        if (entry == Entry.EXECUTE) {
+            JwtUtil jwt = mock(JwtUtil.class);
+            when(jwt.getUserIdFromToken("test-token")).thenReturn(USER);
+            when(jwt.getRoleFromToken("test-token")).thenReturn(ROLE);
+            var controller = new AIIntentConfigController(h.recognizer, h.facade(), null, null, null, jwt, h.configService);
+            var result = MockMvcBuilders.standaloneSetup(controller).build()
+                    .perform(post("/api/mobile/{factoryId}/ai-intents/execute", FACTORY)
+                            .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, h.actor())
+                            .header("Authorization", "Bearer test-token")
+                            .contentType("application/json")
+                            .content(new ObjectMapper().writeValueAsBytes(request)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.status").value(expected));
+            if (!allowed) {
+                result.andExpect(jsonPath("$.data.message").value(denied))
+                        .andExpect(jsonPath("$.data.formattedText").value(denied));
             }
-            verify(tool, org.mockito.Mockito.times(enabled && allowed ? 1 : 0)).execute(any(), anyMap());
+        } else {
+            var response = h.send(request);
+            assertThat(response.getStatus()).isEqualTo(expected);
+            if (!allowed) {
+                assertThat(response.getMessage()).isEqualTo(denied);
+                assertThat(response.getFormattedText()).isEqualTo(denied);
+            }
         }
+        verify(tool, org.mockito.Mockito.times(enabled && allowed ? 1 : 0)).execute(any(), anyMap());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void directReadPreviewPermissionBeforeSwitch(boolean enabled, boolean allowed) throws Exception {
+        checkReadPreview(true, enabled, allowed);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void dispatchedReadPreviewPermissionBeforeSwitch(boolean enabled, boolean allowed) throws Exception {
+        checkReadPreview(false, enabled, allowed);
+    }
+
+    private void checkReadPreview(boolean direct, boolean enabled, boolean allowed) throws Exception {
+        Harness h = new Harness(Entry.EXECUTE);
+        String name = "product_sales_ranking";
+        var intent = h.intent("PRODUCT_SALES_RANKING", "产品销售排名", name, ToolExecutor.AccessMode.READ);
+        ToolExecutor tool = h.tools.get(name);
+        var salesPermissions = java.util.Set.of("sales:read", "sales:read_write");
+        when(tool.getRequiredPermissions()).thenReturn(salesPermissions);
+        when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "properties", Map.of()));
+        h.useRealDispatch();
+        h.toolPreviewsSuccessfully(name);
+        when(h.toolRegistry.isToolEnabledForFactory(FACTORY, name)).thenReturn(enabled);
+        var rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(eq(tool), anyMap())).thenReturn(allowed ? ToolRbacEnforcer.Decision.allow()
+                : ToolRbacEnforcer.Decision.deny("无销售权限", salesPermissions));
+        ReflectionTestUtils.setField(h.toolDispatch, "toolRbacEnforcer", rbac);
+        var request = IntentExecuteRequest.builder().userInput("查销售排名").intentCode(intent.getIntentCode())
+                .previewOnly(true).build();
+        var response = direct
+                ? h.toolDispatch.executeToolPreview(tool, FACTORY, request, intent, USER, ROLE)
+                : h.toolDispatch.executeWithTool(tool, FACTORY, request, intent, USER, ROLE, null);
+        assertThat(response.getStatus()).isEqualTo(!allowed ? "PERMISSION_DENIED" : enabled ? "PREVIEW" : "TOOL_DISABLED");
+        if (!allowed) {
+            assertThat(response.getMessage()).isEqualTo("无销售权限");
+            verify(h.toolRegistry, org.mockito.Mockito.never()).isToolEnabledForFactory(FACTORY, name);
+        }
+        assertThat(h.toolPreviewBodyCalls()).isEqualTo(enabled && allowed ? 1 : 0);
+        verify(tool, org.mockito.Mockito.never()).execute(any(), anyMap());
     }
 
     @Test

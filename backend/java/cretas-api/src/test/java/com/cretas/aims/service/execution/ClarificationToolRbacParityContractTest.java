@@ -304,6 +304,24 @@ class ClarificationToolRbacParityContractTest {
 
     // ───────────── #1747 遗留 (INTENT-DISTILL-20261111 第③步 PR-1) ─────────────
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void candidatePermissionBeforeSwitch(boolean enabled, boolean allowed) {
+        String role = allowed ? "sales_manager" : "viewer";
+        ToolExecutor tool = toolByIntent.get(OPP);
+        when(toolRegistry.isToolEnabledForFactory(FACTORY, tool.getToolName())).thenReturn(enabled);
+        var match = IntentMatchResult.builder().topCandidates(List.of(IntentMatchResult.CandidateIntent.builder()
+                .intentCode(OPP).intentName("商机超 SLA 警告").confidence(0.4).build())).build();
+        var result = service.clarify(match, FACTORY, USER_OF.get(role), role, "READ");
+        assertThat(result.status()).isEqualTo(allowed ? "NEED_CLARIFICATION" : "PERMISSION_DENIED");
+        assertThat(result.actions().stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())))
+                .isEqualTo(enabled && allowed);
+        if (!allowed) {
+            org.mockito.Mockito.verify(toolRegistry, org.mockito.Mockito.never())
+                    .isToolEnabledForFactory(FACTORY, tool.getToolName());
+        }
+    }
+
     @Test
     @DisplayName("M1 回归: 工厂在功能配置里关掉的工具, 执行期回 TOOL_DISABLED ⇒ 候选不出; 开着时照出")
     void factoryDisabledToolIsNotOffered() {
@@ -494,10 +512,13 @@ class ClarificationToolRbacParityContractTest {
                 "ToolExecutionAdmission.supplierIdentityRefused(", 1, "ToolExecutionAdmission.toolDisabled(", 1));
         assertThat(executeBody.indexOf("ToolExecutionAdmission.toolDisabled(")).isGreaterThan(rbacAt);
 
-        // 候选侧合并调用同一对判断 (接上没有: 不是各写一份)
+        // 候选侧按执行顺序调用同一对判断 (接上没有: 不是各写一份)
         String candidates = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "src/main/java/com/cretas/aims/service/execution/ClarificationCandidateService.java"));
-        assertThat(count(candidates, "ToolExecutionAdmission.refusal(")).isEqualTo(1);
+        assertThat(count(candidates, "ToolExecutionAdmission.supplierIdentityRefused(")).isEqualTo(1);
+        assertThat(count(candidates, "ToolExecutionAdmission.toolDisabled(")).isEqualTo(1);
+        assertThat(candidates.indexOf("ToolExecutionAdmission.toolDisabled("))
+                .isGreaterThan(candidates.indexOf("toolPermissionChain.denyReason("));
         assertThat(count(candidates, "isToolEnabledForFactory(")).as("候选不许自抄一份开关判定").isZero();
         String admission = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "src/main/java/com/cretas/aims/service/execution/ToolExecutionAdmission.java"));
