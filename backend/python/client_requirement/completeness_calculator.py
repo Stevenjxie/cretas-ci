@@ -184,7 +184,10 @@ async def _java_user_has_any_permission(factory_id: str, user_id: int, codes: Li
             logger.error("[completeness] config: Java 拒绝内部密钥 (INTERNAL_API_SECRET 不一致?)")
         try:
             resp.raise_for_status()
-            return bool(resp.json()["data"]["allowed"])
+            body = resp.json()
+            if body["success"] is not True or not isinstance(body["data"]["allowed"], bool):
+                raise ValueError("Invalid user-check response")
+            return body["data"]["allowed"]
         except Exception as exc:  # noqa: BLE001
             logger.error(f"[completeness] 权限校验回应异常: {exc}")
             raise HTTPException(status_code=503, detail="权限校验服务暂不可用, 请稍后重试")
