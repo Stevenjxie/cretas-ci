@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -655,6 +656,8 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
     @Override
+    // AI previews have no outer transaction. Keep the config queries and refreshes on one EntityManager.
+    @Transactional(readOnly = true)
     public boolean hasFreshPermission(User user, String permissionCode) {
         return hasPermission(user, permissionCode, false, true);
     }

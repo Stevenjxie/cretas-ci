@@ -82,7 +82,10 @@ public class ToolRbacGuard {
             User user = subject == null ? null : loadUser(subject);
             return user != null && permissionService.hasFreshPermission(user, permissionCode);
         } catch (Exception e) {
-            log.warn("AI tool fresh permission check failed: {}", e.getMessage());
+            Throwable cause = org.springframework.core.NestedExceptionUtils.getMostSpecificCause(e);
+            StackTraceElement[] frames = cause.getStackTrace();
+            log.warn("AI tool fresh permission check failed: cause={}, firstFrame={}",
+                    cause.getClass().getName(), frames.length == 0 ? "unknown" : frames[0]);
             return false;
         }
     }
