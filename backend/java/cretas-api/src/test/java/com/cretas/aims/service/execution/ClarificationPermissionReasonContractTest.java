@@ -161,7 +161,7 @@ class ClarificationPermissionReasonContractTest {
     }
 
     @Test
-    @DisplayName("只看排名最高的候选 (#1788 审查 L1): 排第一的因非权限原因不出、后面的因权限不出 ⇒ 不报权限, 给示例; 反过来才报")
+    @DisplayName("READ 跳过未注册工具后判首位；只有未注册工具时仍给示例")
     void onlyTheTopRankedCandidatesPermissionDenialIsReported() {
         ClarificationCandidateService s = service(Set.of("sales:read"));
         AIIntentConfig unregistered = AIIntentConfig.builder().intentCode("TOOL_NOT_REGISTERED").intentName("未注册工具的意图")
@@ -171,8 +171,11 @@ class ClarificationPermissionReasonContractTest {
 
         ClarificationCandidateService.Clarification noiseFirst =
                 s.clarify(match("TOOL_NOT_REGISTERED", "SKU_GROSS_MARGIN"), FACTORY, USER, ROLE, "READ");
-        assertThat(noiseFirst.status()).isEqualTo("NEED_CLARIFICATION");
-        assertThat(noiseFirst.message()).isEqualTo(ClarificationCandidateService.NO_CANDIDATE_MESSAGE);
+        assertThat(noiseFirst.status()).isEqualTo("PERMISSION_DENIED");
+        assertThat(noiseFirst.message()).contains("财务管理（查看）");
+        var noiseOnly = s.clarify(match("TOOL_NOT_REGISTERED"), FACTORY, USER, ROLE, "READ");
+        assertThat(noiseOnly.status()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(noiseOnly.message()).isEqualTo(ClarificationCandidateService.NO_CANDIDATE_MESSAGE);
 
         // 阳性对照: 同两个候选, 权限被拒的那个排第一 ⇒ 报它的权限
         ClarificationCandidateService.Clarification deniedFirst =

@@ -139,16 +139,21 @@ public class ClarificationCandidateService {
      * READ 首选被拒时不能让低排名候选顶替。其它模式仍只在业务候选一个都没剩、且排名最高的那个
      * 是因为当前账号没有权限被滤掉时, 不再说「没有可安全提供的业务选项」, 而是按执行期同一份拒答说明缺什么权限
      * (状态 PERMISSION_DENIED, 文案就是它在执行期会得到的那句: 工具 RBAC / 意图权限码 / 旧角色串 / 一线写门 / Skill 预检)。
-     * 只看首选 (#1788)。NONE 转 KB 后，在可供本厂选择的业务项中判首位，不能拿低排名的拒绝顶替可用的首选。
+     * 只看首选 (#1788)。READ 在可供本厂选择的业务项中判首位，不能拿低排名的拒绝顶替可用的首选。
      * 不是权限原因 (没有候选 / 本厂没配 / 业态不符 / 只读模式) ⇒ 照旧澄清, 话术给可问的示例。
      * 2026-11-16 复跑: sales_manager 问「哪个产品毛利率最高」候选全被财务权限滤掉, 只得到「重新描述」。
      */
     Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole, String mode) {
+        return clarify(matchResult, factoryId, userId, userRole, mode, true);
+    }
+
+    Clarification clarify(IntentMatchResult matchResult, String factoryId, Long userId, String userRole,
+                          String mode, boolean reportPermissionDenial) {
         String[] topPermissionDenial = new String[1];
         List<IntentExecuteResponse.SuggestedAction> actions =
                 collectCandidateActions(matchResult, factoryId, userId, userRole, mode, topPermissionDenial);
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
-        if (topPermissionDenial[0] != null && (noBusinessChoice || MODE_READ.equalsIgnoreCase(mode))) {
+        if (reportPermissionDenial && topPermissionDenial[0] != null && (noBusinessChoice || MODE_READ.equalsIgnoreCase(mode))) {
             return new Clarification(rephraseOnly(), topPermissionDenial[0], STATUS_PERMISSION_DENIED);
         }
         if (matchResult != null && matchResult.getUserInput() != null
@@ -198,9 +203,7 @@ public class ClarificationCandidateService {
         List<IntentExecuteResponse.SuggestedAction> conversationOptions = new ArrayList<>();
         Set<String> seenCodes = new HashSet<>();
         boolean topRankedSeen = false;
-        boolean kbAlternatives = MODE_READ.equalsIgnoreCase(mode) && matchResult != null
-                && matchResult.getTimingMs() != null
-                && Long.valueOf(1L).equals(matchResult.getTimingMs().get("kbClarificationNoneWinner"));
+        boolean readMode = MODE_READ.equalsIgnoreCase(mode);
         boolean uploadOffered = false;
 
         if (matchResult != null && hasIdentity(factoryId, userId, userRole)) {
@@ -235,9 +238,9 @@ public class ClarificationCandidateService {
                         continue;
                     }
                     AIIntentConfig config = currentActiveConfig(factoryId, code);
-                    // KB 备选里的非本业态、不可用工具不占首位。权限拒绝和可用项都占位。
+                    // 非 READ 保留原来的本厂配置顺序。READ 只按通过可选性检查的业务项排名。
                     boolean topRanked = config != null && !topRankedSeen && !NON_BUSINESS_OPTIONS.contains(code);
-                    if (topRanked && !kbAlternatives) {
+                    if (topRanked && !readMode) {
                         topRankedSeen = true;
                     }
                     if (config == null
@@ -245,13 +248,17 @@ public class ClarificationCandidateService {
                             || !modeAllowed(config, factoryId, mode)) {
                         continue;
                     }
-                    java.util.Optional<Denial> denial = callerDenial(config, factoryId, userId, userRole);
-                    if (topRanked && kbAlternatives && denial.map(Denial::permission).orElse(true)) {
+                    java.util.Optional<Denial> denial = callerDenial(config, factoryId, userId, userRole, readMode && topRanked);
+                    if (readMode && (!FrontlineReadAudience.offeredTo(code, userRole)
+                            || denial.isPresent() && !denial.get().permission())) {
+                        continue;
+                    }
+                    if (topRanked && readMode) {
                         topRankedSeen = true;
                     }
                     if (denial.isPresent()
                             // 读意图没配 required_roles 时上面全放行; 仓库工作台那几个对一线角色按受众名单再收一次
-                            || !FrontlineReadAudience.offeredTo(code, userRole)) {
+                            || (!readMode && !FrontlineReadAudience.offeredTo(code, userRole))) {
                         if (topRanked && denial.isPresent() && denial.get().permission()) {
                             topPermissionDenial[0] = denial.get().message();
                         }
@@ -524,8 +531,18 @@ public class ClarificationCandidateService {
 
     /** {@link #callerMayUse} 的判定本体: 意图权限在前, 工具 / Skill / 一线门在后 (与原短路顺序相同)。 */
     java.util.Optional<Denial> callerDenial(AIIntentConfig config, String factoryId, Long userId, String userRole) {
+        return callerDenial(config, factoryId, userId, userRole, false);
+    }
+
+    private java.util.Optional<Denial> callerDenial(AIIntentConfig config, String factoryId, Long userId,
+                                                   String userRole, boolean rankReadChoice) {
         java.util.Optional<Denial> permission = permissionDenial(config, factoryId, userId, userRole);
-        return permission.isPresent() ? permission : toolGateDenial(config, factoryId, userId, userRole);
+        // An intent-level denial must not give an unregistered or disabled tool a rank.
+        if (permission.isPresent() && (!rankReadChoice || toolRegistry == null
+                || config.getToolName() == null || config.getToolName().isBlank())) {
+            return permission;
+        }
+        return toolGateDenial(config, factoryId, userId, userRole, permission);
     }
 
     /**
@@ -537,7 +554,8 @@ public class ClarificationCandidateService {
      * 此外一线写门照旧: 一线角色 + 写意图 + 本厂没开放
      * ⇒ 不出这个选项 (2026-10-06: 此前按钮照出, 点了才被 #939 的门拒绝)。
      */
-    private java.util.Optional<Denial> toolGateDenial(AIIntentConfig config, String factoryId, Long userId, String userRole) {
+    private java.util.Optional<Denial> toolGateDenial(AIIntentConfig config, String factoryId, Long userId,
+                                                     String userRole, java.util.Optional<Denial> intentDenial) {
         try {
             ToolExecutor tool = null;
             String toolName = config.getToolName();
@@ -556,6 +574,7 @@ public class ClarificationCandidateService {
                 if (ToolExecutionAdmission.refusal(toolRegistry, tool, config, factoryId, userId).isPresent()) {
                     return Denial.other();
                 }
+                if (intentDenial.isPresent()) return intentDenial;
                 java.util.Map<String, Object> trusted = new HashMap<>();
                 TrustedExecutionContext.enforcePrincipal(trusted, factoryId, userId, userRole);
                 java.util.Optional<String> reason = toolPermissionChain.denyReason(tool, factoryId, userRole, config, trusted);

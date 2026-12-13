@@ -129,38 +129,89 @@ class ReadDecisionPermissionContractTest {
                 new KbAnswerClient.Result("", false, false, List.of(), "no_hits", null, null, null, null, null, null, null)));
     }
 
+    private IntentExecuteResponse noneTurn(AIIntentConfig... ranked) throws Exception {
+        return turn("看看数量", null, 0, true, Map.of("purposeConfirmationOnly", 1L,
+                "kbClarificationNoneWinner", 1L, "decisionMultiChoiceOnly", 1L), ranked);
+    }
+
+    private void menu(IntentExecuteResponse response) {
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(response.getSuggestedActions()).filteredOn(a -> "SELECT_INTENT".equals(a.getActionCode()))
+                .extracting(a -> a.getParameters().get("intentCode"))
+                .containsExactly(orders.getIntentCode(), production.getIntentCode());
+        assertThat(h.toolLayerCalls()).isZero();
+    }
+
     @Test void kbMissCannotHideFirstEligibleDenial() throws Exception {
         kbMiss();
-        var unavailable = read("UNAVAILABLE", "停用功能", "disabled_query");
-        when(h.toolRegistry.isToolEnabledForFactory("F006", "disabled_query")).thenReturn(false);
+        var unavailable = read("UNAVAILABLE", "未注册功能", "disabled_query");
         when(h.toolRegistry.getExecutor("disabled_query")).thenReturn(Optional.empty());
-        refused(turn("今天入库了多少物料批次", null, 0, true, Map.of("purposeConfirmationOnly", 1L,
-                "kbClarificationNoneWinner", 1L, "decisionMultiChoiceOnly", 1L), unavailable, material), material);
+        when(h.permissionGate.check(eq(unavailable), eq(1707L), eq(ROLE)))
+                .thenReturn(IntentPermissionGate.PermissionCheck.denied("any:read"));
+        refused(noneTurn(unavailable, material, orders, production), material);
         verify(kb).ask(eq("F006"), eq(1707L), eq(ROLE), anyString());
     }
 
     @Test void kbMissNeverAttributesLowerDenialToAllowedTop() throws Exception {
         kbMiss();
-        var response = turn("看看数量", null, 0, true, Map.of("purposeConfirmationOnly", 1L,
-                "kbClarificationNoneWinner", 1L, "decisionMultiChoiceOnly", 1L), orders, material);
+        menu(noneTurn(orders, material, production));
+        verify(kb).ask(eq("F006"), eq(1707L), eq(ROLE), anyString());
+    }
+
+    @Test void kbDisabledDeniesFirstEligibleBusinessChoice() throws Exception {
+        when(kb.mode("F006", "execute")).thenReturn(KbAnswerMode.OFF);
+        var restaurant = read("RESTAURANT_ONLY", "餐饮查询", "restaurant_query");
+        restaurant.setBusinessType("RESTAURANT");
+        refused(noneTurn(restaurant, material, orders, production), material);
+        verify(kb).mode("F006", "execute");
+        verifyNoMoreInteractions(kb);
+    }
+
+    @Test void kbDisabledKeepsPermittedTop() throws Exception {
+        when(kb.mode("F006", "execute")).thenReturn(KbAnswerMode.OFF);
+        menu(noneTurn(orders, material, production));
+        verify(kb).mode("F006", "execute");
+        verifyNoMoreInteractions(kb);
+    }
+
+    @Test void kbFailureIsNotAMiss() throws Exception {
+        when(kb.mode("F006", "execute")).thenReturn(KbAnswerMode.ON);
+        when(kb.ask(eq("F006"), eq(1707L), eq(ROLE), anyString())).thenReturn(Optional.empty());
+        menu(noneTurn(material, orders, production));
+        verify(kb).ask(eq("F006"), eq(1707L), eq(ROLE), anyString());
+    }
+
+    @Test void readModeSkipsWriteBeforeDeniedTarget() throws Exception {
+        var write = h.intent("CREATE_ORDER", "新建订单", "create_order", ToolExecutor.AccessMode.WRITE);
+        refused(turn("看看数量", null, 0, true, Map.of("purposeConfirmationOnly", 1L),
+                write, material, orders, production), material);
+    }
+
+    @Test void highConfidenceClarificationStillOffersProductionFirst() throws Exception {
+        var response = turn("本月生产批次有几个", production, .96, true,
+                Map.of("decisionClarify", 1L), production, material, orders);
         assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
-        assertThat(response.getMessage()).doesNotContain(material.getIntentName());
+        var first = response.getSuggestedActions().get(0);
+        assertThat(first.getActionCode()).isEqualTo("SELECT_INTENT");
+        assertThat(first.getParameters().get("intentCode")).isEqualTo(production.getIntentCode());
+        assertThat(response.getMessage()).contains("统计生产批次数");
         assertThat(h.toolLayerCalls()).isZero();
+        verifyNoInteractions(batches);
     }
 
     @Test void allowedWinnerReachesTool() throws Exception {
         when(access.canAccessModule(any(), eq("production_plan"))).thenReturn(true);
         when(batches.countVisibleCreatedBatches(eq("F006"), any(), any())).thenReturn(12L);
-        var response = turn("本月生产批次有几个", production, .96, false,
-                Map.of("purposeReadOnly", 1L), production, material);
+        var response = turn("查询生产批次总数", production, .99, false,
+                Map.of(), production, material);
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
         assertThat(response.getMessage()).contains("12 个生产批次");
         verify(batches).countVisibleCreatedBatches(eq("F006"), any(), any());
     }
 
     @Test void missingProductionModuleAccessStopsBeforeCounting() throws Exception {
-        var response = turn("本月生产批次有几个", production, .96, false,
-                Map.of("purposeReadOnly", 1L), production, material);
+        var response = turn("查询生产批次总数", production, .99, false,
+                Map.of(), production, material);
         assertThat(response.getStatus()).isNotEqualTo("SUCCESS");
         verify(access).canAccessModule(any(), eq("production_plan"));
         verifyNoInteractions(batches);
