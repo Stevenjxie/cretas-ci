@@ -337,7 +337,11 @@ export async function getCachedAnalysis(uploadId: number): Promise<{
   _partial?: boolean;
 } | null> {
   try {
-    const data = await pythonFetch(`/api/smartbi/analysis-cache/${uploadId}`) as Record<string, unknown>;
+    // Cache keys are already camelCase. Normalizing "_partial" to "Partial"
+    // would make KPI-only responses short-circuit chart and insight generation.
+    const data = await pythonFetch(`/api/smartbi/analysis-cache/${uploadId}`, {
+      preserveResponseKeys: true,
+    }) as Record<string, unknown>;
     if (data.success && data.cached) {
       return {
         success: true,
