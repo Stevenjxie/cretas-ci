@@ -1224,6 +1224,8 @@ async def seed(
             continue
 
         # --- LLM call ---
+        from common.llm_router import begin_served_capture
+        served = begin_served_capture()
         try:
             llm_obj = await svc._call_llm(ctx)
         except Exception as exc:
@@ -1255,7 +1257,7 @@ async def seed(
 
         # --- Persist accepted sample ---
         input_text = _corpus_input_text(ctx)
-        teacher_model = svc._get_teacher_model()
+        teacher_model = served["served_by"]
         await persist_distillation_sample(
             pool,
             source="chart_insight",
@@ -1401,7 +1403,11 @@ def main() -> None:
                             "bucket for --gap-fill. Buckets at/above floor are skipped. "
                             "(default: 200)"
                         ))
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(parser)
     args = parser.parse_args()
+    if not args.dry_run:
+        require_routed_job(args.allow_local)
 
     logging.basicConfig(
         level=getattr(logging, args.log_level),

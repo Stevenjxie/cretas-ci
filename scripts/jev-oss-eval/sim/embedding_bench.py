@@ -14,6 +14,15 @@ import statistics
 import sys
 import time
 
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__" and (len(sys.argv) == 1 or any(n.startswith("api:") for n in sys.argv[1:])):
+    require_aliyun_script()
+
 import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
@@ -40,6 +49,7 @@ PY = "/www/wwwroot/cretas/code/backend/python/venv-current/bin/python"
 
 
 def api_encode(model: str, texts: list[str], tag: str) -> np.ndarray:
+    require_aliyun_script()
     import subprocess
     from pathlib import Path
     here = Path(__file__).resolve().parent

@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Callable
 
 import pandas as pd
 import openpyxl
+from common.llm_router import AliyunDisabledError
 
 logger = logging.getLogger(__name__)
 
@@ -250,6 +251,7 @@ class ParallelProcessor:
 
             # Execute with progress tracking
             completed = 0
+            disabled = None
             for coro in asyncio.as_completed(tasks):
                 try:
                     sheet_result = await coro
@@ -269,9 +271,15 @@ class ParallelProcessor:
                             sheet_result.name
                         )
 
+                except AliyunDisabledError as exc:
+                    # Drain the remaining tasks before propagating the batch failure.
+                    disabled = exc
                 except Exception as e:
                     logger.error(f"Sheet processing error: {e}")
                     result.failed_sheets += 1
+
+            if disabled is not None:
+                raise disabled
 
             # Sort results by sheet index
             result.sheets.sort(key=lambda s: s.index)
@@ -292,6 +300,8 @@ class ParallelProcessor:
 
             return result
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Workbook processing failed: {e}", exc_info=True)
             result.success = False
@@ -760,6 +770,8 @@ class ParallelProcessor:
             if extracted.context and extracted.context.has_content():
                 result.context = extracted.context.to_dict()
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Sheet '{preview.name}' processing failed: {e}", exc_info=True)
             result.error = str(e)

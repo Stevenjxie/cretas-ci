@@ -179,4 +179,8 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--batch", type=int, default=20)
     a = ap.parse_args()
+    for spec in a.gen.split(","):
+        model = spec.partition("@")[0]
+        if PROVIDER[model if a.cmd == "gen" else LABELER_FOR[model]] == "aliyun":
+            llm_client.creds.require_aliyun_script()
     {"gen": cmd_gen, "label": cmd_label}[a.cmd](a)

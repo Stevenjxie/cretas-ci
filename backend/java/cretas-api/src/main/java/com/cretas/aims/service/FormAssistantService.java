@@ -1,6 +1,6 @@
 package com.cretas.aims.service;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.client.DashScopeVisionClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class FormAssistantService {
 
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final DashScopeVisionClient visionClient;
     private final DashScopeConfig config;
     private final ObjectMapper objectMapper;

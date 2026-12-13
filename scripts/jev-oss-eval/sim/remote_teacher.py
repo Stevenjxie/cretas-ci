@@ -12,6 +12,15 @@ import random
 import subprocess
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 from bailian import OUT
 from mine_eval import INSTR, ROLES, Chooser, Shortlist, intent_text
 
@@ -26,6 +35,7 @@ LETTERS = "ABCDEFGHIJKLMNOPQRST"
 
 
 def _run_remote(jobs: list[dict], tag: str) -> list[dict]:
+    require_aliyun_script()
     if not jobs:
         return []
     fin = OUT / f"remote_{tag}_in.jsonl"

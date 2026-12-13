@@ -37,6 +37,7 @@ from smartbi.agent.synthesis_dates import factory_window, unconsumed_factory_per
 from smartbi.agent.synthesis_production import (
     has_explicit_factory_product, is_factory_synthesis, localized, production_source, require_factory_analytics,
 )
+from common.llm_router import LocalModelBusy
 from common.ai_output_language import request_ai_locale
 from common.smartbi_analysis_cache import request_scope
 from smartbi.config import get_pg_pool
@@ -463,6 +464,8 @@ async def comprehensive_stream(request: Request, body: SynthesisRequest):
                 answer,
                 resp.source,
             )
+        except LocalModelBusy as exc:
+            yield _sse("error", str(exc))
         except Exception as e:
             logger.exception("[synthesis] stream failed: %s", e)
             yield _sse("error", messages["unavailable"] if messages else "综合分析处理失败，请稍后重试")

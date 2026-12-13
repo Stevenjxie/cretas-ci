@@ -1,6 +1,6 @@
 package com.cretas.aims.ai.tool.impl.pagedesign;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.LowcodePageConfig;
 import com.cretas.aims.repository.LowcodePageConfigRepository;
@@ -30,7 +30,7 @@ public class PageStyleUpdateTool extends AbstractBusinessTool {
     private LowcodePageConfigRepository pageConfigRepository;
 
     @Autowired
-    private DashScopeClient dashScopeClient;
+    private RoutedLlmClient dashScopeClient;
 
     /** 发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @Autowired

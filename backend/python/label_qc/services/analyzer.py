@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, List, Sequence, Tuple
 from PIL import Image, ImageOps
 
 from common.llm_metrics import llm_caller_context
-from common.llm_router import SLOT, call_chain
+from common.llm_router import AliyunDisabledError, SLOT, call_chain
 
 logger = logging.getLogger(__name__)
 
@@ -258,6 +258,8 @@ class LabelQcAnalyzer:
                     self._analyze_tile(tile, source.size, semaphore),
                     timeout=45.0,
                 )
+            except AliyunDisabledError:
+                raise
             except Exception as exc:
                 logger.warning("Label QC tile %s failed: %s", tile.index, exc)
                 return (

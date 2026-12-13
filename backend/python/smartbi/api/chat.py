@@ -68,7 +68,7 @@ from common.locale import CONTENT_LANGUAGE
 from common.middleware.correlation import get_correlation_id
 from common.smartbi_analysis_cache import analysis_result, cached_response, fingerprint, request_scope, result_key
 from common.ai_level_context import cache_identity, note_cache_hit
-from common.llm_router import is_complete_finish_reason, text_with_finish_reason
+from common.llm_router import LocalModelBusy, is_complete_finish_reason, text_with_finish_reason
 
 # Cache
 from common.insight_cache import get_insight_cache
@@ -97,6 +97,8 @@ def _stream_failure_message(err: BaseException) -> str:
     """流式对话失败时给用户的话: 外发被拦 (没有工厂 / 平台账号 / 脱敏失败) 讲清楚没发出, 其余照旧
     (复审 Low 3, Steve 2026-10-29)。"""
     from common.llm_client import EgressRedactionError, egress_refusal_message
+    if isinstance(err, LocalModelBusy):
+        return str(err)
     if isinstance(err, EgressRedactionError):
         return egress_refusal_message(err)
     return "AI对话处理失败，请稍后重试"
@@ -1896,6 +1898,8 @@ async def _general_analysis(
                             data_context=None,
                         )
                     return response
+                except LocalModelBusy:
+                    raise
                 except AnswerLanguageError:
                     if locale != DEFAULT_AI_LOCALE:
                         return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
@@ -1960,6 +1964,8 @@ async def _general_analysis(
             **({"cache_scope": cache_scope} if cache_scope is not None else {}),
             **({"locale": locale} if locale != DEFAULT_AI_LOCALE else {}),
         )
+        if insights_result.get("reason") == "local_busy":
+            raise LocalModelBusy("insights", ["local_busy"])
         if locale != DEFAULT_AI_LOCALE and not insights_result.get("success"):
             return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
 
@@ -2239,6 +2245,8 @@ async def _general_analysis(
 
         return response
 
+    except LocalModelBusy:
+        raise
     except Exception as e:
         logger.error(f"General analysis failed: {e}", exc_info=True)
         return GeneralAnalysisResponse(
@@ -2691,6 +2699,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         if production_synthesis:
                             yield _sse_event("done", {"success": False, "answer": MESSAGES.get(locale, {}).get("unavailable", "生产记录暂时不可用。")})
                             return
+            except LocalModelBusy as exc:
+                yield _sse_event("error", str(exc))
+                return
             except Exception as e:
                 if production_synthesis:
                     logger.exception("Factory synthesis stream failed")
@@ -3433,6 +3444,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 full_text, _INCOMPLETE_ANALYSIS_NOTICE, reason_fields("provider_incomplete"),
                             ):
                                 yield event
+                            return
+                        if isinstance(e, LocalModelBusy):
+                            msg = _stream_failure_message(e)
+                            yield _sse_event("done", {"success": False, "error": msg, "answer": msg,
+                                                      "charts": []})
                             return
                         from common.llm_client import EgressRedactionError, egress_refusal_message
                         if isinstance(e, EgressRedactionError):

@@ -387,6 +387,7 @@ def test_race_fix_citation_bracket_before_punctuation_is_still_a_citation():
 
 
 def test_default_cloud_routes_and_checks_actual_model(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     from common import llm_router
     monkeypatch.delenv('KB_ANSWER_MODEL_BACKEND', raising=False)
     seen, holder, checked = {}, {}, []
@@ -532,6 +533,7 @@ def test_endpoint_logs_no_hits_distinctly(monkeypatch, caplog):
 
 
 def test_cloud_falls_back_to_allowed_b_after_a_and_c(monkeypatch, egress_as_factory_request):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     from datetime import date
 
     import httpx

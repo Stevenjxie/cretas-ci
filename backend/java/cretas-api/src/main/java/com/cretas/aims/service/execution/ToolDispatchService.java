@@ -5,7 +5,7 @@ import com.cretas.aims.service.entity.FactoryEntityResolver;
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.ToolReadAccess;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
@@ -85,7 +85,7 @@ public class ToolDispatchService {
 
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
 
     /** 参数抽取发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @Autowired

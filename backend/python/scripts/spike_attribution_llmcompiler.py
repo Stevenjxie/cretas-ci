@@ -276,7 +276,7 @@ def check_grounding(answer: str, whitelist: List[float], *,
 
 
 async def synthesize_llm(payload: Dict[str, Any], factory_id: str, days: int) -> Dict[str, Any]:
-    from common.llm_router import call_chain, SLOT
+    from common.llm_router import begin_served_capture, call_chain, SLOT
     try:
         from common.llm_metrics import llm_caller_context
         ctx = llm_caller_context("spike_attribution", factory_id=factory_id)
@@ -312,6 +312,7 @@ async def synthesize_llm(payload: Dict[str, Any], factory_id: str, days: int) ->
     }
     t0 = time.monotonic()
     with ctx:
+        served = begin_served_capture()
         resp = await call_chain(SLOT.INSIGHTS, body, timeout=60.0)
     elapsed_ms = int((time.monotonic() - t0) * 1000)
     answer = ""
@@ -321,7 +322,7 @@ async def synthesize_llm(payload: Dict[str, Any], factory_id: str, days: int) ->
         tokens = (resp.get("usage") or {}).get("total_tokens")
     except Exception:
         answer = json.dumps(resp, ensure_ascii=False)[:400]
-    return {"answer": answer, "elapsed_ms": elapsed_ms, "tokens": tokens}
+    return {"answer": answer, "elapsed_ms": elapsed_ms, "tokens": tokens, "served_by": served["served_by"]}
 
 
 # ── Orchestration + measurement ──────────────────────────────────────────────
@@ -373,6 +374,7 @@ async def run(factory_id: str, days: int, use_llm: bool) -> Dict[str, Any]:
             "elapsed_ms": result["plan_ms"] + exec_ms + synth["elapsed_ms"],
             "synth_ms": synth["elapsed_ms"],
             "tokens": synth["tokens"],
+            "served_by": synth["served_by"],
             "llm_calls": 1,  # plan is rules-based → synthesis is the only call
             "grounding": grounding,
         }
@@ -386,7 +388,11 @@ def main() -> None:
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--no-llm", action="store_true", help="deterministic only, skip the LLM restatement")
     ap.add_argument("--json-only", action="store_true", help="emit only the JSON blob")
+    from llm_job import add_local_option, require_routed_job
+    add_local_option(ap)
     args = ap.parse_args()
+    if not args.no_llm:
+        require_routed_job(args.allow_local)
 
     out = asyncio.run(run(args.factory, args.days, use_llm=not args.no_llm))
 
@@ -424,4 +430,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     main()

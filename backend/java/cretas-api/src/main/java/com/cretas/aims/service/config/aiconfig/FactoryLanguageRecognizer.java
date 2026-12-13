@@ -1,6 +1,6 @@
 package com.cretas.aims.service.config.aiconfig;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -38,7 +38,7 @@ public class FactoryLanguageRecognizer {
             command("(?:please\\s+)?(?:set|change|switch)\\s+(?:(?:the\\s+)?default language\\s+(?:for|of)\\s+(?:this|our|the) factory|(?:this|our|the) factory['’]s default language)\\s+to\\s+" + TARGET),
             command("(?:per favore,?\\s+)?(?:imposta|cambia|modifica)\\s+la lingua predefinita\\s+(?:di questo stabilimento|del nostro stabilimento|dello stabilimento)\\s+(?:in|a)\\s+" + TARGET));
 
-    private final DashScopeClient model;
+    private final RoutedLlmClient model;
     private final LlmEgressGuard egress;
     private final ObjectMapper mapper;
 

@@ -96,6 +96,8 @@ class DashScopeReranker:
             Reranked list of document dicts with added 'rerank_score' field.
             Falls back to original order if reranker fails.
         """
+        from common.llm_router import require_aliyun
+        require_aliyun("文档重排暂不可用：已停用云端模型，本地没有可用的重排模型")
         if not self.is_enabled or not documents:
             return documents[:top_n]
 

@@ -45,7 +45,12 @@ $PY -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" "$
 echo "READING: HEREDOC_LINES=$n"
 
 # ── 假模块: common.llm_router / httpx ─────────────────────────────────────
-FAKE="$TMP/fake"; mkdir -p "$FAKE/common"; : > "$FAKE/common/__init__.py"
+FAKE="$TMP/fake"; mkdir -p "$FAKE/common"
+# 生产在 backend/python 下执行 python -。保留桩优先级，同时让 common 能找到真实 llm_probe。
+cat > "$FAKE/common/__init__.py" <<'PYF'
+from pkgutil import extend_path
+__path__ = extend_path(__path__, __name__)
+PYF
 cat > "$FAKE/common/llm_client.py" <<'PYF'
 class EgressRedactionError(RuntimeError):
     pass
@@ -85,7 +90,9 @@ PYF
 
 RC=0; OUT=""
 run_probe() {  # 参数 = KEY=VAL...
-    OUT=$(env -i PATH="$PATH" PYTHONPATH="$FAKE" PYTHONIOENCODING=utf-8 "$@" "$PY" "$PROBE" 2>&1); RC=$?
+    # 这些用例测全注册表，显式开启该分支，仅使用上面的假 router 和 httpx。
+    OUT=$(env -i PATH="$PATH" PYTHONPATH="$FAKE:$ROOT_DIR/backend/python" LLM_ALIYUN_ENABLED=1 \
+        PYTHONIOENCODING=utf-8 "$@" "$PY" "$PROBE" 2>&1); RC=$?
     echo "    rc=$RC: $(printf '%s' "$OUT" | grep -E '^\[canary|INSTRUMENT DEAD|UNKNOWN-PROVIDER|NO-KEY|FLAGGED|PASS|STALE' | head -5 | tr '\n' '|')"
 }
 assert_out() { case "$OUT" in *"$1"*) ;; *) fail "$2: 输出里没有 [$1]: $OUT" ;; esac; }

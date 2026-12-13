@@ -18,6 +18,19 @@ import httpx
 # crash on `import pandas`; making it lazy lets unit tests that don't need
 # Excel parsing run without triggering the dependency chain.
 
+@pytest.fixture
+def canada_27b(monkeypatch):
+    from common import llm_router as router
+
+    pair = ("local_canada", "qwen3.8:27b-cretas16k")
+    monkeypatch.setattr(router, "_LOCAL_27B_PAIR", pair)
+    monkeypatch.setattr(router, "_Q1_LOCAL_27B", [pair])
+    monkeypatch.setitem(router._SAFE_MODELS, pair, None)
+    monkeypatch.setattr(router, "_MINIMAL_SAFE_SET", router._MINIMAL_SAFE_SET | {pair})
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL", raising=False)
+    return pair
+
+
 # ── Paths ──────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent  # my-prototype-logistics/
 PYTHON_ROOT = PROJECT_ROOT / "backend" / "python"
@@ -541,6 +554,22 @@ def _isolated_analysis_cache_namespace():
         except Exception:  # cleanup only; no Redis means nothing was written
             pass
     mp.undo()
+
+
+@pytest.fixture
+def aliyun_enabled_offline(monkeypatch):
+    """Exercise the reversible cloud policy with the existing fake providers only."""
+    import socket
+
+    connect = socket.socket.connect
+
+    def offline(sock, address):
+        if isinstance(address, tuple) and address[0] not in {"localhost", "::1", "127.0.0.1"}:
+            pytest.fail("provider contract tests must use fake transports")
+        return connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", offline)
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
 
 
 @pytest.fixture

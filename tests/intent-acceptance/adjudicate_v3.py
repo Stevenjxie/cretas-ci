@@ -315,6 +315,7 @@ def need_v2(row, v1, by_code):
 
 def cmd_vote(a):
     import llm_client
+    llm_client.creds.require_aliyun_script()
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
     catalog = load_catalog()
@@ -333,6 +334,7 @@ def cmd_vote(a):
 
 def cmd_calibrate(a):
     import llm_client
+    llm_client.creds.require_aliyun_script()
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
     catalog = load_catalog()

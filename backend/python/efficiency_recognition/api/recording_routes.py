@@ -17,7 +17,7 @@ from datetime import datetime
 from enum import Enum
 
 from fastapi import Depends, APIRouter, HTTPException, BackgroundTasks
-from common.llm_router import DirectCallRefused
+from common.llm_router import DirectCallRefused, require_aliyun
 from efficiency_recognition.api.camera_consent import require_camera_snapshot_ai
 from pydantic import BaseModel, Field
 
@@ -117,6 +117,7 @@ async def analyze_recording(
     3. 对每帧调用 VL 模型进行分析
     4. 汇总结果并返回
     """
+    require_aliyun()
     task_id = str(uuid.uuid4())
 
     task = RecordingAnalysisTask(
