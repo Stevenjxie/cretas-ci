@@ -351,7 +351,8 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     @Test
     void wipConfirmationAndCanvasShareOneAuditFormat() throws Exception {
         Fixture f = fixture(OTHERS);
-        mvc = MockMvcBuilders.standaloneSetup(canvas, configAi(f)).addInterceptors(auth)
+        mvc = MockMvcBuilders.standaloneSetup(canvas, configAi(f))
+                .addInterceptors(auth, new com.cretas.aims.config.RequireRoleInterceptor(mapper))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new StringHttpMessageConverter(java.nio.charset.StandardCharsets.UTF_8),
                         new MappingJackson2HttpMessageConverter(mapper)).build();
@@ -386,7 +387,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
         assertThat(on.required(key).booleanValue()).isTrue();
         assertThat(wipLogs(f.factory())).containsExactly(wipLog(f, true));
         assertThat(call(f.admin(), post(ai + "/confirm").header(header, token), proof, 200)
-                .path("status").asText()).isEqualTo("FAILED");
+                .path("status").asText()).isEqualTo("ALREADY_EXECUTED");
         var off = call(f.admin(), put(page), Map.of("version", on.required("version"), key, false, "userId", -1), 200);
         assertThat(off.required(key).asBoolean(true)).isFalse();
         assertThat(wip.isEnabled(f.factory())).isFalse();
@@ -405,6 +406,15 @@ class FactoryTradeCaliberConfigPostgresContractTest {
                 """);
         try {
             call(f.admin(), put(page), Map.of("version", version, key, false), 409);
+            String originalName = row(f.factory()).getFactoryName();
+            var rejected = mvc.perform(put(page).header("Authorization", "Bearer "
+                            + jwt.generatePlatformToken(42L, "platform", "super_admin"))
+                    .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(
+                            Map.of("version", version, key, false, "factoryName", "ROLLBACK"))))
+                    .andExpect(status().isConflict()).andReturn().getResponse();
+            assertThat(mapper.readTree(rejected.getContentAsByteArray()).path("message").asText())
+                    .isEqualTo("无法写入操作日志，工厂设置未保存");
+            assertThat(row(f.factory()).getFactoryName()).isEqualTo(originalName);
             assertThat(wip.isEnabled(f.factory())).isTrue();
             assertThat(row(f.factory()).getVersion()).isEqualTo(version);
             assertThat(wipLogs(f.factory())).hasSize(3);

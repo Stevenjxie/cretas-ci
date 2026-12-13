@@ -15,6 +15,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -24,7 +26,7 @@ import java.util.Map;
  * B285-N1 「超出来源订单的在产抵其他订单」工厂开关的 AI 写入口 (问题 B: 以后是否自动开启)。
  *
  * <p>与导入对账容差同一套: 预览只读当前值不写; 只有对话确认流程认领了预览凭证 (带回预览时的当前值快照)
- * 才写, 写后记 operation_logs。只有可改工厂配置的角色 (同配置页) 能预览和写。关闭走工厂配置页或同一入口。</p>
+ * 才写, 写后记 operation_logs。AI 入口只允许本厂配置角色，配置页沿用页面自身权限。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -77,24 +79,40 @@ public class WipOverflowConfig {
         } catch (ObjectOptimisticLockingFailureException | DataIntegrityViolationException conflict) {
             throw stale();
         }
-        audit(factoryId, userId, current.enabled(), enabled);
+        audit(factoryId, userId, null, current.enabled(), enabled);
         return enabled;
     }
 
     /** 配置页已校验提交版本。整行保存和开关留痕必须一起提交或回滚。 */
     @Transactional
     public FactorySettings savePageChange(FactorySettings row, boolean before) {
-        long userId = authorize(row.getFactoryId());
-        row.setUpdatedBy(userId);
-        if (row.getId() == null) row.setCreatedBy(userId);
+        // JwtAuthInterceptor and @RequireRole already admitted this request. AI authorization
+        // additionally reloads roles and checks production capability, which Canvas never required.
+        var actor = AuthenticatedActor.fromCurrentRequest()
+                .filter(a -> a.hasFactoryBypass() || (a.type() == AuthenticatedActorType.FACTORY_USER
+                        && row.getFactoryId().equals(a.factoryId())))
+                .orElseThrow(() -> new BusinessException(403, "无权修改本厂设置"));
+        String identity = null;
+        if (actor.isPlatformAdmin()) {
+            var request = ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getRequest();
+            String username = (String) request.getAttribute("username");
+            identity = actor.platformAuditIdentity(username == null ? actor.role() : username);
+        } else {
+            row.setUpdatedBy(actor.id());
+            if (row.getId() == null) row.setCreatedBy(actor.id());
+        }
         FactorySettings saved = settings.saveAndFlush(row);
-        audit(saved.getFactoryId(), userId, before, Boolean.TRUE.equals(saved.getWipOverflowOffsetsOtherOrders()));
+        try {
+            audit(saved.getFactoryId(), actor.id(), identity, before, Boolean.TRUE.equals(saved.getWipOverflowOffsetsOtherOrders()));
+        } catch (DataIntegrityViolationException failure) {
+            throw new BusinessException(409, "无法写入操作日志，工厂设置未保存", failure);
+        }
         return saved;
     }
 
-    private void audit(String factoryId, long userId, boolean before, boolean enabled) {
+    private void audit(String factoryId, long userId, String identity, boolean before, boolean enabled) {
         logs.saveAndFlush(OperationLog.builder()
-                .factoryId(factoryId).userId(userId).module("FACTORY_CONFIG").action(ACTION)
+                .factoryId(factoryId).userId(userId).username(identity).module("FACTORY_CONFIG").action(ACTION)
                 .entityType("WIP_OVERFLOW_POLICY").entityId(factoryId)
                 .oldValue(Map.of(SETTING, before)).newValue(Map.of(SETTING, enabled))
                 .diff(List.of(Map.of("field", SETTING, "from", before, "to", enabled)))

@@ -74,6 +74,8 @@ public class CanvasFactoryConfigController {
     private final EncodingRuleRepository encodingRuleRepo;
     private final FactorySettingsRepository factorySettingsRepo;
 
+    // Required in Spring. Standalone fixtures that toggle WIP must inject this service too.
+    // Keep the existing six-argument constructor for the other Canvas settings fixtures.
     @org.springframework.beans.factory.annotation.Autowired
     private WipOverflowConfig wipOverflowConfig;
 

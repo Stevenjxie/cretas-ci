@@ -25,10 +25,13 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -160,7 +163,16 @@ class FactoryWipOverflowConfigJpaContractTest {
         Map<String, Object> body = new HashMap<>();
         body.put("version", row().getVersion());
         body.put(WipOverflowConfig.SETTING, false);
-        assertThat(as(admin, () -> page.updateSettings(factory, body)).getData().get(WipOverflowConfig.SETTING)).isEqualTo(false);
+        var request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, admin);
+        var previous = RequestContextHolder.getRequestAttributes();
+        try {
+            RequestContextHolder.setRequestAttributes(
+                    new ServletRequestAttributes(request));
+            assertThat(page.updateSettings(factory, body).getData().get(WipOverflowConfig.SETTING)).isEqualTo(false);
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+        }
         assertThat(audits()).isEqualTo(2);
         assertThat(settings.findWipOverflowOffsetsOtherOrdersByFactoryId(factory)).isFalse();
 
