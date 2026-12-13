@@ -235,6 +235,7 @@ class FactoryLanguageConfigPostgresContractTest {
     @MockBean private DashScopeClient model;
     @MockBean private FactoryAIService factoryAIService;
 
+    @Autowired private FactoryConfigAssistantPilot pilot;
     @Autowired private ConfigurableEnvironment environment;
     @Autowired private FactoryFeatureConfigRepository featureConfigs;
     @Autowired private FactoryConfigAssistantPreview assistant;
@@ -270,7 +271,7 @@ class FactoryLanguageConfigPostgresContractTest {
         String[] profiles = environment.getActiveProfiles();
         environment.setActiveProfiles("pg-prod");
         try {
-            assertThat(FactoryLanguageConfigActivation.isEnabled(environment)).isTrue();
+            assertThat(FactoryLanguageConfigActivation.isEnabled(environment, pilot)).isTrue();
             Account readOnlyAdmin = account(f.factory(), "permission_admin", null);
             moduleConfigs.saveAndFlush(FactoryModuleConfig.builder().factoryId(f.factory()).moduleCode("system")
                     .roleModuleOverride(Map.of("permission_admin", Map.of("system", "r"))).build());

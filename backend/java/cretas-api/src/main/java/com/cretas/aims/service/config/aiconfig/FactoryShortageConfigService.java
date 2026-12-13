@@ -17,7 +17,10 @@ import com.cretas.aims.service.PreviewTokenService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,7 +49,7 @@ public class FactoryShortageConfigService {
     private static final TypeReference<Map<String, Object>> PARAMETERS = new TypeReference<>() {};
     private static final ThreadLocal<Invocation> ACTIVE = new ThreadLocal<>();
 
-    private final FactoryConfigAssistantPilot pilot;
+    private final ObjectProvider<FactoryConfigAssistantPilot> pilots;
     private final ToolExecutionGateway gateway;
     private final AuthenticatedToolPrincipalFactory principals;
     private final ToolPrincipalPolicy principalPolicy;
@@ -163,6 +166,7 @@ public class FactoryShortageConfigService {
     }
 
     private ExecutionPrincipal authorize(String factoryId) {
+        var pilot = FactoryConfigAssistantPilot.require(pilots);
         var principal = FactoryConfigAuthorization.require(factoryId, principals, principalPolicy);
         pilot.requireAccess(principal, ENABLED_PROPERTY);
         return principal;

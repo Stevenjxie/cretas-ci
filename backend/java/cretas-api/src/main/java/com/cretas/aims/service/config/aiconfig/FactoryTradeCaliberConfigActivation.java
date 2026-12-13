@@ -10,11 +10,12 @@ public final class FactoryTradeCaliberConfigActivation implements Condition {
 
     @Override
     public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-        return isEnabled(context.getEnvironment());
+        // Wire services before the database switch is available. Access is checked on each request.
+        return FactoryConfigAssistantPilot.isDeployed(context.getEnvironment())
+                || isEnabled(context.getEnvironment(), null);
     }
 
-    public static boolean isEnabled(Environment environment) {
-        return FactoryConfigAssistantPilot.isDeployed(environment)
-                || FactoryConfigAssistantPilot.isolatedContractEnabled(environment, PROPERTY);
+    public static boolean isEnabled(Environment environment, FactoryConfigAssistantPilot pilot) {
+        return FactoryConfigAssistantPilot.toolEnabled(environment, PROPERTY, pilot);
     }
 }

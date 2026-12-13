@@ -10,6 +10,8 @@ import java.util.Optional;
 @Repository
 public interface FactoryFeatureConfigRepository extends JpaRepository<FactoryFeatureConfig, Long> {
 
+    boolean existsByModuleIdAndEnabledTrueAndDeletedAtIsNull(String moduleId);
+
     List<FactoryFeatureConfig> findByFactoryIdAndDeletedAtIsNull(String factoryId);
 
     Optional<FactoryFeatureConfig> findByFactoryIdAndModuleIdAndDeletedAtIsNull(

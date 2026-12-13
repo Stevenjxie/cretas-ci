@@ -10,7 +10,10 @@ import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview;
 import com.cretas.aims.service.config.aiconfig.FactoryLanguageConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigService;
+
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -26,7 +29,7 @@ import java.util.UUID;
 @RequestMapping("/api/mobile/{factoryId}/ai-config/assistant")
 @RequiredArgsConstructor
 public class FactoryConfigAssistantController {
-    private final FactoryConfigAssistantPilot pilot;
+    private final ObjectProvider<FactoryConfigAssistantPilot> pilots;
     private final FactoryConfigAssistantPreview assistant;
     private final FactoryShortageConfigService shortage;
     private final FactoryTradeCaliberConfigService trade;
@@ -38,7 +41,8 @@ public class FactoryConfigAssistantController {
                 .filter(candidate -> candidate.type() == AuthenticatedActorType.FACTORY_USER
                         && factoryId.equals(candidate.factoryId()))
                 .orElseThrow(() -> new BusinessException(403, "仅限访问本厂 AI 配置助手"));
-        return ApiResponse.success(new Capability(pilot.enabled(actor.factoryId())));
+        var pilot = pilots.getIfAvailable();
+        return ApiResponse.success(new Capability(pilot != null && pilot.enabled(actor.factoryId())));
     }
 
     @PostMapping("/{contract}/confirm")

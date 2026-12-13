@@ -367,6 +367,7 @@ class FactoryConfigAssistantEntryPostgresContractTest {
     void controllerStaysOutOfEveryNonDeployedProfile() {
         assertThat(environment.getActiveProfiles()).containsExactly("pg-prod");
         assertThat(context.getBeansOfType(FactoryConfigAssistantController.class)).hasSize(1);
+        assertThat(context.getBeansOfType(FactoryConfigAssistantPilot.class)).hasSize(1);
         String[] gate = FactoryConfigAssistantController.class.getAnnotation(Profile.class).value();
         assertThat(gate).containsExactly("pg-prod & !test", "prod & !test");
         Profiles profiles = Profiles.of(gate);
@@ -509,6 +510,19 @@ class FactoryConfigAssistantEntryPostgresContractTest {
             execute(viewer, f.factory(), contract.sentence, 403);
             verify(model, never()).chatWithTools(anyString(), anyString(), anyList(), any());
             assertThat(confirm(viewer, f.factory(), contract, token, 403).path("message").asText()).isEqualTo(DENIED);
+            assertThat(consumer(contract, f.factory())).isEqualTo(contract.before);
+        }
+    }
+
+    @Test
+    void nonPilotFactoryIsRejectedEvenWhenAnotherFactoryIsEnabled() throws Exception {
+        Fixture f = fixture(false);
+        featureConfigs.saveAndFlush(FactoryFeatureConfig.builder().factoryId(f.other())
+                .moduleId(FactoryConfigAssistantPilot.FEATURE_ID).moduleName("AI 配置助手").enabled(true).build());
+        assertThat(context.getBean(FactoryConfigAssistantPilot.class).enabled(f.other())).isTrue();
+        for (Contract contract : Contract.values()) {
+            modelReturns(contract.modelArguments);
+            assertSwitchedOffPreview(f, contract);
             assertThat(consumer(contract, f.factory())).isEqualTo(contract.before);
         }
     }

@@ -19,7 +19,7 @@ import java.util.UUID;
 public class FactoryConfigAssistantPreview {
     public static final String SOURCE = "factory_config_assistant";
 
-    private final FactoryConfigAssistantPilot pilot;
+    private final ObjectProvider<FactoryConfigAssistantPilot> pilots;
     private final AuthenticatedToolPrincipalFactory principals;
     private final ToolPrincipalPolicy principalPolicy;
     private final ObjectProvider<FactoryShortageConfigService> shortage;
@@ -27,6 +27,7 @@ public class FactoryConfigAssistantPreview {
     private final ObjectProvider<FactoryLanguageConfigService> language;
 
     public void requireAccess(String factoryId) {
+        var pilot = FactoryConfigAssistantPilot.require(pilots);
         var principal = FactoryConfigAuthorization.require(factoryId, principals, principalPolicy);
         pilot.requireAccess(principal, null);
     }

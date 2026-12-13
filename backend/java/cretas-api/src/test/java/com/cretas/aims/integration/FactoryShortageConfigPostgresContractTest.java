@@ -179,6 +179,7 @@ class FactoryShortageConfigPostgresContractTest {
         return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", "");
     }
 
+    @Autowired private FactoryConfigAssistantPilot pilot;
     @Autowired private ConfigurableEnvironment environment;
     @Autowired private FactoryFeatureConfigRepository featureConfigs;
     @Autowired private FactoryConfigAssistantPreview assistant;
@@ -203,7 +204,7 @@ class FactoryShortageConfigPostgresContractTest {
         String[] profiles = environment.getActiveProfiles();
         environment.setActiveProfiles("pg-prod");
         try {
-            assertThat(FactoryShortageConfigActivation.isEnabled(environment)).isTrue();
+            assertThat(FactoryShortageConfigActivation.isEnabled(environment, pilot)).isTrue();
             registry.clear();
             registry.init();
             assertThat(registry.getExecutor(NAME)).isEmpty();

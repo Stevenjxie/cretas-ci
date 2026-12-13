@@ -29,11 +29,31 @@ public class FactoryConfigAssistantPilot {
         }
         String[] profiles = environment.getActiveProfiles();
         return profiles.length == 1 && "test".equals(profiles[0])
-                && Boolean.TRUE.equals(environment.getProperty(property, Boolean.class, false));
+                && "true".equals(environment.getProperty(property));
+    }
+
+    public static FactoryConfigAssistantPilot require(ObjectProvider<FactoryConfigAssistantPilot> pilots) {
+        var pilot = pilots.getIfAvailable();
+        if (pilot == null) {
+            throw unavailable();
+        }
+        return pilot;
+    }
+
+    // Only controls availability in the dedicated gateway. Never authorizes a tenant.
+    static boolean toolEnabled(Environment environment, String property, FactoryConfigAssistantPilot pilot) {
+        return isolatedContractEnabled(environment, property)
+                || (isDeployed(environment) && pilot != null && pilot.hasEnabledFactory());
+    }
+
+    private boolean hasEnabledFactory() {
+        var repository = featureConfigs.getIfAvailable();
+        return repository != null && repository.existsByModuleIdAndEnabledTrueAndDeletedAtIsNull(FEATURE_ID);
     }
 
     public boolean enabled(String factoryId) {
-        return isDeployed(environment) && featureConfigs.getObject()
+        var repository = featureConfigs.getIfAvailable();
+        return isDeployed(environment) && repository != null && repository
                 .findByFactoryIdAndModuleIdAndDeletedAtIsNull(factoryId, FEATURE_ID)
                 .map(FactoryFeatureConfig::getEnabled).orElse(false);
     }

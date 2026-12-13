@@ -237,6 +237,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     private static String pgPassword() { return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""); }
 
     @MockBean private DashScopeClient model;
+    @Autowired private FactoryConfigAssistantPilot pilot;
     @Autowired private ConfigurableEnvironment environment;
     @Autowired private FactoryFeatureConfigRepository featureConfigs;
     @Autowired private FactoryConfigAssistantPreview assistant;
@@ -286,7 +287,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
         String[] profiles = environment.getActiveProfiles();
         environment.setActiveProfiles("pg-prod");
         try {
-            assertThat(FactoryTradeCaliberConfigActivation.isEnabled(environment)).isTrue();
+            assertThat(FactoryTradeCaliberConfigActivation.isEnabled(environment, pilot)).isTrue();
             var preview = as(f.admin(), () -> assistant.preview(f.factory(), "隐藏受限账号的台账汇总",
                     Map.of("action", "trade-calibers", "tradeKey", LEDGER_KEY, "tradeValue", "HIDDEN")));
             String token = preview.getConfirmableAction().getConfirmToken();

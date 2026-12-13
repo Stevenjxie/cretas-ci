@@ -1,11 +1,15 @@
 package com.cretas.aims.ai.tool.impl.config;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPilot;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigActivation;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryShortageConfigStore;
+
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -15,13 +19,21 @@ import java.util.Set;
 
 @Component
 @RequiredArgsConstructor
-public class FactoryShortageConfigTool extends AbstractBusinessTool {
+public class FactoryShortageConfigTool extends AbstractBusinessTool implements ToolRegistry.DynamicGatewayTool {
+    @Autowired(required = false)
+    private FactoryConfigAssistantPilot pilot;
+
+    @Override
+    public boolean usesLiveSwitch() {
+        return FactoryConfigAssistantPilot.isDeployed(environment);
+    }
+
     private final FactoryShortageConfigStore store;
     private final Environment environment;
 
     @Override
     public boolean isEnabled() {
-        return FactoryShortageConfigActivation.isEnabled(environment);
+        return FactoryShortageConfigActivation.isEnabled(environment, pilot);
     }
 
     @Override

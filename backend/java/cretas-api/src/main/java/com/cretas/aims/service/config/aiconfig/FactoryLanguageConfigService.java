@@ -22,7 +22,10 @@ import com.cretas.aims.service.PreviewTokenService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -56,7 +59,7 @@ public class FactoryLanguageConfigService {
     private static final TypeReference<Map<String, Object>> PARAMETERS = new TypeReference<>() {};
     private static final ThreadLocal<Invocation> ACTIVE = new ThreadLocal<>();
 
-    private final FactoryConfigAssistantPilot pilot;
+    private final ObjectProvider<FactoryConfigAssistantPilot> pilots;
     private final ToolExecutionGateway gateway;
     private final AuthenticatedToolPrincipalFactory principals;
     private final ToolPrincipalPolicy principalPolicy;
@@ -72,7 +75,7 @@ public class FactoryLanguageConfigService {
 
     public Recognition recognize(String factoryId, String originalUtterance) {
         ExecutionPrincipal principal = authorize(factoryId);
-        pilot.requireIsolatedRecognition(ENABLED_PROPERTY);
+        FactoryConfigAssistantPilot.require(pilots).requireIsolatedRecognition(ENABLED_PROPERTY);
         String utterance = requireUtterance(originalUtterance);
         return recognizer.recognize(factoryId, utterance)
                 .map(choice -> {
@@ -85,7 +88,7 @@ public class FactoryLanguageConfigService {
     }
 
     public void requireIsolatedEntry() {
-        pilot.requireIsolatedRecognition(ENABLED_PROPERTY);
+        FactoryConfigAssistantPilot.require(pilots).requireIsolatedRecognition(ENABLED_PROPERTY);
     }
 
     public Preview preview(String factoryId, String targetLanguage, String originalUtterance) {
@@ -198,6 +201,7 @@ public class FactoryLanguageConfigService {
     }
 
     private ExecutionPrincipal authorize(String factoryId) {
+        var pilot = FactoryConfigAssistantPilot.require(pilots);
         var actor = AuthenticatedActor.fromCurrentRequest()
                 .filter(candidate -> candidate.type() == AuthenticatedActorType.FACTORY_USER)
                 .orElseThrow(FactoryLanguageConfigService::forbidden);

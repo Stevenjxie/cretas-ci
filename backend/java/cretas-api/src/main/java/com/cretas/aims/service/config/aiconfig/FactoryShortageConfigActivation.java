@@ -8,11 +8,12 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 public final class FactoryShortageConfigActivation implements Condition {
     @Override
     public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-        return isEnabled(context.getEnvironment());
+        // Wire services before the database switch is available. Access is checked on each request.
+        return FactoryConfigAssistantPilot.isDeployed(context.getEnvironment())
+                || isEnabled(context.getEnvironment(), null);
     }
 
-    public static boolean isEnabled(Environment environment) {
-        return FactoryConfigAssistantPilot.isDeployed(environment)
-                || FactoryConfigAssistantPilot.isolatedContractEnabled(environment, FactoryShortageConfigService.ENABLED_PROPERTY);
+    public static boolean isEnabled(Environment environment, FactoryConfigAssistantPilot pilot) {
+        return FactoryConfigAssistantPilot.toolEnabled(environment, FactoryShortageConfigService.ENABLED_PROPERTY, pilot);
     }
 }

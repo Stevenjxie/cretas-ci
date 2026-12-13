@@ -17,7 +17,10 @@ import com.cretas.aims.service.PreviewTokenService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import lombok.RequiredArgsConstructor;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,7 +49,7 @@ public class FactoryTradeCaliberConfigService {
     private static final TypeReference<Map<String, Object>> PARAMETERS = new TypeReference<>() {};
     private static final ThreadLocal<Invocation> ACTIVE = new ThreadLocal<>();
 
-    private final FactoryConfigAssistantPilot pilot;
+    private final ObjectProvider<FactoryConfigAssistantPilot> pilots;
     private final ToolExecutionGateway gateway;
     private final AuthenticatedToolPrincipalFactory principals;
     private final ToolPrincipalPolicy principalPolicy;
@@ -61,7 +64,7 @@ public class FactoryTradeCaliberConfigService {
     }
 
     public void requireIsolatedEntry() {
-        pilot.requireIsolatedRecognition(FactoryTradeCaliberConfigActivation.PROPERTY);
+        FactoryConfigAssistantPilot.require(pilots).requireIsolatedRecognition(FactoryTradeCaliberConfigActivation.PROPERTY);
     }
 
     public Preview preview(String factoryId, String key, String value, String originalUtterance) {
@@ -72,7 +75,7 @@ public class FactoryTradeCaliberConfigService {
 
     public Recognition recognize(String factoryId, String originalUtterance) {
         var principal = authorize(factoryId);
-        pilot.requireIsolatedRecognition(FactoryTradeCaliberConfigActivation.PROPERTY);
+        FactoryConfigAssistantPilot.require(pilots).requireIsolatedRecognition(FactoryTradeCaliberConfigActivation.PROPERTY);
         String text = utterance(originalUtterance);
         var choice = recognizer.recognize(factoryId, text);
         if (choice.isEmpty()) {
@@ -165,6 +168,7 @@ public class FactoryTradeCaliberConfigService {
     }
 
     private ExecutionPrincipal authorize(String factoryId) {
+        var pilot = FactoryConfigAssistantPilot.require(pilots);
         var principal = FactoryConfigAuthorization.require(factoryId, principals, principalPolicy);
         pilot.requireAccess(principal, FactoryTradeCaliberConfigActivation.PROPERTY);
         return principal;
