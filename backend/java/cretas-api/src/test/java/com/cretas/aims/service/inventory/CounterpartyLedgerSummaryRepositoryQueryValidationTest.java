@@ -409,6 +409,7 @@ class CounterpartyLedgerSummaryRepositoryQueryValidationTest extends TradeJpaQue
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
         when(permissions.hasPermission(any(User.class), eq("procurement:price:view"))).thenReturn(true);
         when(permissions.hasFreshFinanceRead(any(User.class))).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq("finance:read_write"))).thenReturn(true);
         var access = new com.cretas.aims.security.ArApAmountAccess(
                 new com.cretas.aims.security.PriceVisibility(permissions), users, resolver);
         ReflectionTestUtils.setField(arAp, "amountAccess", access);

@@ -142,7 +142,7 @@ async def insight_price_grant_for_spec(request, spec: str):
     a PURCHASE answer that does not confirm the spec. A caller that records the
     result (B335 answer history) must not store None as "denied".
     """
-    if spec not in {"SALES_OR_FINANCE", "PURCHASE"}:
+    if spec not in {"SALES_OR_FINANCE", "PURCHASE", "AR_AP"}:
         return False
     state = request.state
     if getattr(state, "auth_method", None) not in {"internal", "jwt"}:
@@ -174,7 +174,7 @@ async def insight_price_grant_for_spec(request, spec: str):
                         continue
                     raise
                 response.raise_for_status()
-                if spec == "PURCHASE" and response.headers.get("X-Insight-Price-Spec") != "PURCHASE":
+                if spec != "SALES_OR_FINANCE" and response.headers.get("X-Insight-Price-Spec") != spec:
                     return None
                 body = response.json()
                 allowed = body["data"]["allowed"]

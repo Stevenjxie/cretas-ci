@@ -1566,10 +1566,11 @@ public class ArApServiceImpl implements ArApService {
         // 获取所有挂账交易（未完全冲销的）
         List<ArApTransaction> invoices;
         var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
-        // B646/B647: a rows-only reader (platform actor) gets the factory's rows, amounts withheld below.
+        // Non-monetary aging rows retain the same owner restriction as a monetary read.
         boolean rowsOnly = decision.rowsOnly() && factoryId != null && factoryId.equals(decision.factoryId());
-        List<Long> owners = rowsOnly ? List.of() : decision.requireOwners(factoryId);
-        boolean wholeFactory = rowsOnly || decision.wholeFactory();
+        List<Long> owners = rowsOnly ? decision.owners() : decision.requireOwners(factoryId);
+        boolean wholeFactory = decision.wholeFactory() || (rowsOnly && decision.scope()
+                == com.cretas.aims.security.ArApAmountAccess.Scope.ROWS_ONLY);
         if (!wholeFactory && owners.isEmpty()) return List.of();
         if (counterpartyType == CounterpartyType.CUSTOMER) {
             invoices = wholeFactory
@@ -1690,7 +1691,7 @@ public class ArApServiceImpl implements ArApService {
 
     @Override
     public Map<String, Object> getFinanceRecordOverview(String factoryId, com.cretas.aims.security.ArApAmountAccess.Decision access) {
-        if (access.rowsOnly() && factoryId != null && factoryId.equals(access.factoryId())) {
+        if (access.scope() == com.cretas.aims.security.ArApAmountAccess.Scope.ROWS_ONLY && factoryId != null && factoryId.equals(access.factoryId())) {
             return withoutAmounts(buildFinanceOverview(factoryId, null));
         }
         List<Long> owners = access.requireOwners(factoryId);

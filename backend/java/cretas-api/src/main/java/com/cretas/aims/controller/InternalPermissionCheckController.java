@@ -3,6 +3,9 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.PermissionService;
@@ -39,6 +42,9 @@ public class InternalPermissionCheckController {
     @Autowired
     private InsightPriceAccess insightPrices;
 
+    @Autowired
+    private ArApAmountAccess amounts;
+
     public InternalPermissionCheckController(PermissionService permissionService, UserRepository userRepository) {
         this.permissionService = permissionService;
         this.userRepository = userRepository;
@@ -60,6 +66,13 @@ public class InternalPermissionCheckController {
     public ResponseEntity<ApiResponse<Map<String, Boolean>>> insightPriceView(
             @RequestParam String factoryId, @RequestParam Long userId, @RequestParam String role,
             @RequestParam(required = false) String spec) {
+        if ("AR_AP".equals(spec)) {
+            // Python SmartBI aggregates are factory-wide. Recheck active membership, role and ledger scope.
+            var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, factoryId, role);
+            boolean allowed = amounts.refreshForActor(factoryId, actor).wholeFactory();
+            return ResponseEntity.ok().header("X-Insight-Price-Spec", spec)
+                    .body(ApiResponse.success(Map.of("allowed", allowed)));
+        }
         String permission = switch (spec == null ? "SALES_OR_FINANCE" : spec) {
             case "SALES_OR_FINANCE" -> PriceSensitive.SALES_OR_FINANCE;
             case "PURCHASE" -> PriceSensitive.PURCHASE;

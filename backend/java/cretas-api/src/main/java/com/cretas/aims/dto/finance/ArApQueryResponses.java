@@ -14,6 +14,13 @@ import java.util.List;
 public final class ArApQueryResponses {
     private ArApQueryResponses() { }
 
+    /** Keep the normal page shape, including an explanation even on an empty page. */
+    public static final class MaskedPage<T> extends com.cretas.aims.dto.common.PageResponse<T> {
+        public String getArApAmountNotice() {
+            return com.cretas.aims.security.ArApAmountAccess.deniedMessage();
+        }
+    }
+
     @Data
     public static class ReceivableItem {
         private String id;
@@ -84,6 +91,8 @@ public final class ArApQueryResponses {
 
     @Data
     public static class Statement {
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String arApAmountNotice;
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private Boolean scopeApplied;
         @JsonInclude(JsonInclude.Include.NON_NULL)

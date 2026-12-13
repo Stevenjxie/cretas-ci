@@ -40,6 +40,15 @@ def finance_http(monkeypatch):
     today = date.today()
 
     def java(request):
+        if request.url.path == '/api/internal/permissions/insight-price-view':
+            params = request.url.params
+            assert params['factoryId'] == 'F006'
+            assert params['spec'] == 'AR_AP'
+            grant = responses.get('AR_AP', params['role'] in {'factory_super_admin', 'finance_manager'})
+            if grant is None:
+                raise httpx.ConnectError('Java unavailable', request=request)
+            return httpx.Response(200, json={'success': True, 'data': {'allowed': grant}},
+                                  headers={'X-Insight-Price-Spec': 'AR_AP'})
         assert request.url.path == '/api/mobile/F006/finance/report/cash-flow'
         assert dict(request.url.params) == {
             'startYear': str(today.year), 'startMonth': str(today.month),
@@ -72,10 +81,14 @@ def finance_http(monkeypatch):
                 {'单据ID': 'ar1', '客户': 'QA', '未收金额': 48, '到期日': today, '截至日': today,
                  '核销状态': 'UNPAID', '币种': 'CNY', '原始应收金额': 48, '已核销金额': 0},
             ],
-            finance_sources.HISTORY_SQL: [],
+            'FROM inventory_ledger_snapshots': responses.get('history', []),
+            's.closing_qty AS "库存数量", s.closing_amount AS "期末库存金额"': [
+                {**row, '期末库存金额': 73591.25} for row in responses.get('history', [])
+            ],
         }, database_calls)
 
     monkeypatch.setenv('JAVA_API_BASE_URL', 'http://127.0.0.1:11010')
+    monkeypatch.setenv('INTERNAL_API_SECRET', 'fixture')
     monkeypatch.setattr(finance_auth.httpx, 'AsyncClient', java_client)
     monkeypatch.setattr(finance_sources.config, 'get_cretas_pool', pool)
     for loader in (sources, operational_sources, captured_sources, trusted_business_sources):
@@ -150,8 +163,8 @@ async def test_cashflow_source_requires_full_scope_and_every_net_amount(finance_
         cash = cards_for(result, 'cashflow')
         sql = [statement for method, statement, _ in database_calls if method == 'fetch']
         assert java_calls == ['Bearer owner']
-        assert finance_sources.HISTORY_SQL in sql
         full_scope = case in {'allowed', 'masked'} or case.startswith(('missing:', 'null:'))
+        assert (finance_sources.HISTORY_AMOUNT_SQL if full_scope else finance_sources.HISTORY_SQL) in sql
         assert (finance_sources.AR_SQL in sql) is full_scope
         assert bool(cards_for(result, 'receivables')) is full_scope
         if case == 'allowed':
@@ -198,7 +211,7 @@ async def test_cashflow_context_rechecks_revocation_and_ar_keeps_full_scope(fina
     ('finance_manager', 200, 200, True, True),
     ('viewer', 200, 200, False, False),
     ('cashier', 403, 200, False, False),
-    ('platform_admin', 200, 200, True, True),
+    ('platform_admin', 200, 200, True, False),
     ('platform_super_admin', 200, 403, False, False),
 ])
 async def test_default_amount_visibility_matches_main(
@@ -215,6 +228,83 @@ async def test_default_amount_visibility_matches_main(
     assert bool(cards_for(result, 'receivables')) is receivables_allowed
     assert (finance_sources.CASH_SQL in sql) is statement_allowed
     assert (finance_sources.AR_SQL in sql) is receivables_allowed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('role,grant', [
+    ('viewer', False), ('department_admin', False), ('dispatcher', False),
+    ('finance_manager', None), ('finance_manager', True), ('cashier', True), ('viewer', True),
+])
+async def test_ar_ap_factory_analysis_and_snapshot(monkeypatch, finance_http, role, grant):
+    from smartbi_compat import _rbac_role
+    from . import selection
+    if role == 'cashier':
+        # Simulate independent analytics admission only. Default cashier remains 403 above.
+        for module in (_rbac_role, selection):
+            monkeypatch.setattr(module, 'ANALYTICS_READ_ROLES', module.ANALYTICS_READ_ROLES | {role})
+    responses, _, calls = finance_http
+    responses['Bearer owner'] = 200, MASKED_CASH_FLOW_DTO, {}
+    responses['AR_AP'] = grant
+    monkeypatch.setattr(conversation_store, '_STORE', conversation_store.MemoryConversationStore())
+
+    async def provider(_slot, payload, *, content_validator, **kwargs):
+        catalog = json.loads(payload['messages'][1]['content'])['catalog']
+        content = json.dumps({'selected_ids': [catalog[0]['id']]})
+        assert content_validator(content) is None
+        return {'choices': [{'message': {'content': content}}]}
+
+    monkeypatch.setattr('common.llm_router.call_chain', provider)
+    async with caller(role=role) as client:
+        async def ask():
+            response = await client.post('/factory-analysis', json={'question': '查看应收账龄', 'source': 'business'})
+            assert response.status_code == 200, response.text
+            return response.json()['data']
+
+        if grant:
+            data = await ask()
+            if role == 'viewer':
+                assert any(sql == finance_sources.HISTORY_SQL for _, sql, _ in calls)
+            card = cards_for(data, 'receivables')[0]
+            payload = {'context_id': card['detailContext']['id']}
+            detail = await client.post('/factory-details', json=payload)
+            assert detail.json()['data']['rows'][0]['未收金额'] == 48
+            responses['AR_AP'] = False
+            revoked = await client.post('/factory-details', json=payload)
+            assert revoked.status_code == 403 and 'data' not in revoked.json()
+            calls.clear()
+        hidden = await ask()
+        assert not any(sql == finance_sources.AR_SQL for _, sql, _ in calls)
+        assert not cards_for(hidden, 'receivables')
+        assert all(item['sourceKey'] != 'receivables' for item in hidden['catalog'])
+        assert hidden['amountsHidden'] is True and hidden['receivableAmount'] is None
+        assert hidden['arApAmountNotice'] == '没有查看往来金额的权限'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('role,restricted,visible', [
+    ('department_admin', False, True),
+    ('viewer', False, False),
+    ('department_admin', True, False),
+])
+async def test_inventory_amount_independent_of_ar_ap(finance_http, role, restricted, visible):
+    responses, _, calls = finance_http
+    responses['Bearer owner'] = 200, {**MASKED_CASH_FLOW_DTO, 'scopeApplied': restricted}, {}
+    responses['AR_AP'] = False
+    responses['history'] = [{'日期': date.today(), '原料': 'QA', '单位': 'kg', '库存数量': 12}]
+    async with caller(role=role) as client:
+        data = await recommendations(client)
+        assert data['amountsHidden'] is True and data['receivableAmount'] is None
+        assert not any(sql == finance_sources.AR_SQL for _, sql, _ in calls)
+        [history] = [sql for method, sql, _ in calls if method == 'fetch' and 'inventory_ledger_snapshots' in sql]
+        [card] = cards_for(data, 'historical-inventory')
+        detail = await client.post('/factory-details', json={'context_id': card['detailContext']['id']})
+        if visible:
+            assert detail.status_code == 200, detail.text
+            assert detail.json()['data']['rows'][0]['期末库存金额'] == 73591.25
+        else:
+            assert detail.status_code == 403 and 'data' not in detail.json()
+            assert '73591.25' not in json.dumps(data)
+        assert ('closing_amount' in history) is visible
 
 
 @pytest.mark.asyncio

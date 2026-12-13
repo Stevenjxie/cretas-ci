@@ -116,30 +116,26 @@ public class PriceVisibility {
         return canViewArApAmounts(user, false);
     }
 
-    /** Additional amount grant for operating reports, after the ledger read and tenant checks. */
-    boolean hasReportAmountGrant(User user) {
+    /** Ledger/report entry still needs current finance read. Master data has its own entry gates. */
+    boolean canViewArApAmounts(User user, boolean counterpartyView) {
+        if (user == null) return false;
         try {
+            if (!counterpartyView && !permissionService.hasFreshFinanceRead(user)) return false;
             return canViewFinanceColumns(user)
                     || permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION);
-        } catch (RuntimeException failure) {
-            log.warn("AR/AP report amount permission unavailable, masking", failure);
+        } catch (RuntimeException error) {
+            log.warn("AR/AP amount permission unavailable for userId={}, masking", user.getId(), error);
             return false;
         }
     }
 
-    /**
-     * Shared AR/AP amount permission. The counterparty grant is limited to master-data
-     * balance views. Finance ledgers and reports still require current finance read access.
-     */
-    boolean canViewArApAmounts(User user, boolean counterpartyView) {
-        if (user == null) return false;
-        try {
-            return counterpartyView
-                    ? permissionService.hasFreshFinanceRead(user) || permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)
-                    : permissionService.hasFreshFinanceRead(user);
-        } catch (RuntimeException error) {
-            log.warn("PriceVisibility: AR/AP finance access check failed for userId={}, masking", user.getId(), error);
-            return false;
-        }
+    /** Existing write and credit-entry authority. Never use this to project balances. */
+    boolean canAccessCounterparty(User user) {
+        return permissionService.hasFreshFinanceRead(user)
+                || permissionService.hasPermission(user, PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION);
+    }
+
+    boolean canReadLedgerRows(User user) {
+        return permissionService.hasFreshFinanceRead(user);
     }
 }

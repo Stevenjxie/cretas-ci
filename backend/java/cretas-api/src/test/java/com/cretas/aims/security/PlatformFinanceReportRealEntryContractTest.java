@@ -60,10 +60,9 @@ class PlatformFinanceReportRealEntryContractTest {
         var access = new ArApAmountAccess(new PriceVisibility(permissions), users, scopes);
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user.getId(), factory, role);
         var snapshot = ToolReadAccess.resolve(null, access, factory, actor, true);
-        assertThat(snapshot.ledger().visible()).isTrue();
-        assertThat(snapshot.ledger().reportAmountGrant()).isEqualTo(visible);
-        var changed = new ArApAmountAccess.Decision(factory, actor, ArApAmountAccess.Scope.FACTORY,
-                java.util.List.of(), !visible);
+        assertThat(snapshot.ledger().visible()).isEqualTo(visible);
+        var changed = new ArApAmountAccess.Decision(factory, actor,
+                visible ? ArApAmountAccess.Scope.DENIED : ArApAmountAccess.Scope.FACTORY, java.util.List.of());
         assertThat(snapshot.fingerprint()).isNotEqualTo(new ToolReadAccess(factory, actor, null, changed).fingerprint());
         var ledger = mock(ArApService.class);
         when(ledger.getFinanceRecordOverview(eq(factory), any())).thenReturn(Map.of(
