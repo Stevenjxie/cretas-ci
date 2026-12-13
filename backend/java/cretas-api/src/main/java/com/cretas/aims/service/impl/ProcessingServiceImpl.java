@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.InterfaceMessages;
+
 import com.cretas.aims.dto.batch.TeamBatchReportRequest;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
@@ -533,9 +535,16 @@ public class ProcessingServiceImpl implements ProcessingService {
     @Transactional(readOnly = true)
     public ProductionBatch getBatchDetail(String factoryId, String batchId) {
         Long id = parseBatchId(batchId);
-        return toBatchDetail(productionBatchRepository.findByIdAndFactoryId(id, factoryId)
+        ProductionBatch batch = toBatchDetail(productionBatchRepository.findByIdAndFactoryId(id, factoryId)
                 .or(() -> productionBatchRepository.findSettlementHistoryById(factoryId, id))
                 .orElseThrow(() -> new ResourceNotFoundException("批次不存在")));
+        String notes = InterfaceMessages.batchNotes(batch.getNotes(), batch.getProductionPlanId() != null,
+                batch.getStatus() == ProductionBatchStatus.CANCELLED);
+        if (Objects.equals(notes, batch.getNotes())) return batch;
+        ProductionBatch response = new ProductionBatch();
+        BeanUtils.copyProperties(batch, response);
+        response.setNotes(notes);
+        return response;
     }
 
     private ProductionBatch findBatchEntity(String factoryId, String batchId) {
@@ -975,14 +984,14 @@ public class ProcessingServiceImpl implements ProcessingService {
         // 创建时间点
         Map<String, Object> created = new HashMap<>();
         created.put("time", batch.getCreatedAt());
-        created.put("event", "批次创建");
+        created.put("event", InterfaceMessages.text("batch.created"));
         created.put("status", "PLANNED");
         timeline.add(created);
         // 开始生产时间点
         if (batch.getStartTime() != null) {
             Map<String, Object> started = new HashMap<>();
             started.put("time", batch.getStartTime());
-            started.put("event", "开始生产");
+            started.put("event", InterfaceMessages.text("batch.started"));
             started.put("status", "IN_PROGRESS");
             timeline.add(started);
         }
@@ -995,7 +1004,8 @@ public class ProcessingServiceImpl implements ProcessingService {
             //    ⇒ String.equals(Enum) 【恒为 false】⇒ **每一个批次的时间线最后一条都写「生产取消」**,
             //      包括已完成的。生产实测: 批次 10823 状态 COMPLETED, 页面时间线写着「生产取消」。
             //    ⚠️ javac 不报警 —— equals(Object) 收任何类型, 所以它能活到今天。
-            ended.put("event", ProductionBatchStatus.COMPLETED == batch.getStatus() ? "生产完成" : "生产取消");
+            ended.put("event", InterfaceMessages.text(ProductionBatchStatus.COMPLETED == batch.getStatus()
+                    ? "batch.completed" : "batch.cancelled"));
             ended.put("status", batch.getStatus());
             timeline.add(ended);
         }

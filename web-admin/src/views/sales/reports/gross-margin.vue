@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { fetchGrossMargin, type GrossMarginReport } from '@/api/salesPreset';
-import { money, pct, reportErrorText, monthToDateRange } from './reportFormat';
+import { missingAmount, useReportAmounts, reportErrorText, monthToDateRange } from './reportFormat';
 
 const FORBIDDEN_TEXT = '销售毛利率报表含成本数据,需要价格查看权限(工厂超管 / 财务经理 / 销售经理 / 采购经理等),请联系管理员开通';
 
 const data = ref<GrossMarginReport | null>(null);
+const { money, pct, amountsHidden, amountsNote } = useReportAmounts(() => {
+  const report = data.value;
+  return !!report && (report.amountsHidden === true || missingAmount(report.summary) || report.rank.some(missingAmount));
+});
 const loading = ref(false);
 const errorText = ref('');
 const dateRange = ref<[string, string]>(monthToDateRange());
@@ -60,11 +64,12 @@ onMounted(load);
       毛利 = 折后未税收入 − 未税成本。成本取订单明细上回填的实际成本单价;没有回填成本的明细不计入毛利,「成本覆盖」列表示这个毛利率覆盖了多少收入。
     </p>
 
+    <el-alert v-if="amountsHidden" :title="amountsNote" type="info" :closable="false" show-icon style="margin-bottom: 16px" />
     <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="block" />
 
     <template v-if="data">
       <el-alert
-        v-if="data.summary.costCoverage !== null && data.summary.costCoverage < 1"
+        v-if="!amountsHidden && data.summary.costCoverage !== null && data.summary.costCoverage < 1"
         type="warning"
         show-icon
         :closable="false"
@@ -100,7 +105,8 @@ onMounted(load);
         </el-table-column>
         <el-table-column label="毛利率" width="110">
           <template #default="{ row }">
-            <el-tag v-if="row.marginRate !== null" :type="marginTagType(row.marginRate)" size="small">{{ pct(row.marginRate) }}</el-tag>
+            <span v-if="amountsHidden">{{ pct(row.marginRate) }}</span>
+            <el-tag v-else-if="row.marginRate !== null" :type="marginTagType(row.marginRate)" size="small">{{ pct(row.marginRate) }}</el-tag>
             <el-tooltip v-else content="这个产品的订单明细还没有回填成本" placement="top">
               <span class="muted">无成本</span>
             </el-tooltip>

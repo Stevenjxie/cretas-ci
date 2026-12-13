@@ -2,16 +2,19 @@
 import { CompatAlert, CompatDatePicker } from '@/components/compat';
 
 import { ref, onMounted, computed } from 'vue';
-import { money, reportErrorText } from './reportFormat';
+import { missingAmount, money, reportErrorText } from './reportFormat';
 import { i18n } from '@/i18n';
 import { fetchDailyReport, type DailyReport } from '@/api/salesPreset';
 import { toDateString } from '@/utils/dateFormat';
 
 const { t } = i18n.global;
 
-const data = ref<(DailyReport & { amountsHidden?: boolean }) | null>(null);
+const data = ref<DailyReport | null>(null);
 /** 后端按价格权限去掉了金额: 金额不显示, 计数照常 */
-const amountsHidden = computed(() => data.value?.amountsHidden === true);
+const amountsHidden = computed(() => {
+  const report = data.value;
+  return !!report && (report.amountsHidden === true || missingAmount(report));
+});
 const loading = ref(false);
 const error = ref<string | null>(null);
 const selectedDate = ref<string>(toDateString(new Date()));
@@ -68,7 +71,11 @@ onMounted(load);
         <div class="label">订单数</div>
         <div class="value">{{ data.orderCount }}</div>
       </UCard>
-      <template v-if="!amountsHidden">
+      <UCard v-if="amountsHidden" class="kpi">
+        <div class="label">{{ t('common.dashboard.procurement.amountsHidden') }}</div>
+        <div class="value">—</div>
+      </UCard>
+      <template v-else>
       <UCard class="kpi primary">
         <div class="label">含税销售额</div>
         <div class="value">{{ money(data.totalAmountWithTax) }}</div>

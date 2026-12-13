@@ -15,14 +15,16 @@ vi.mock('vue-router', () => ({ useRoute: () => testRoute }));
 import request from '@/api/request';
 import Panel from '../ShipmentSkuMargin.vue';
 import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
+import { interfaceCatalog } from '@/__tests__/helpers/interfaceCatalog';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 // 真 API 函数 + 真拦截器, 只替换传输层: 守的是「该 409 不弹全局红窗」这个真实行为。
 const originalAdapter = request.defaults.adapter;
-function reject(status: number, errorCode: string, message: string) {
+function reject(status: number, errorCode: string, message: string, actionHint?: string) {
   request.defaults.adapter = async (config) => {
     const response: AxiosResponse = {
       status, statusText: 'x', headers: new AxiosHeaders(), config,
-      data: { success: false, code: status, errorCode, message, severity: 'warning' },
+      data: { success: false, code: status, errorCode, message, actionHint, severity: 'warning' },
     };
     throw new AxiosError('failed', 'ERR_BAD_REQUEST', config, undefined, response);
   };
@@ -34,7 +36,21 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 500));
 
 describe('SKU 毛利页：出货扣库不完整 409', () => {
   beforeEach(() => { vi.clearAllMocks(); el.notification.mockReturnValue({ close: vi.fn() }); });
-  afterEach(() => { request.defaults.adapter = originalAdapter; });
+  afterEach(() => { request.defaults.adapter = originalAdapter; setExplicitLocale(); });
+
+  it.each([
+    ['en-US', 'A shipped batch is missing its cost', 'Check the shipment source details'],
+    ['it-IT', 'Manca il costo di un lotto spedito', 'Controlla nei dettagli di origine'],
+  ])('renders the %s missing-cost error and recovery hint', async (locale, cost, hint) => {
+    setExplicitLocale(locale);
+    const labels = interfaceCatalog(locale);
+    reject(409, 'SHIPMENT_MARGIN_SOURCE_INCOMPLETE', labels['shipment.cost'], labels['shipment.hint']);
+    const wrapper = page();
+    await vi.waitFor(() => expect(el.notification).toHaveBeenCalled());
+    expect(wrapper.text()).toContain(cost);
+    expect(el.notification.mock.calls[0][0].message).toContain(hint);
+    expect(wrapper.find('dl.totals').exists()).toBe(false);
+  });
 
   it('SHIPMENT_COST_SOURCE_INCOMPLETE 在页内显示说明与补齐入口, 不弹全局提示, 不显示数字', async () => {
     reject(409, 'SHIPMENT_COST_SOURCE_INCOMPLETE', '出货批次扣库记录或单位不完整，本次未结转');

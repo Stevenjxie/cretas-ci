@@ -1,5 +1,7 @@
 package com.cretas.aims.service.supplyimpact;
 
+import com.cretas.aims.i18n.InterfaceMessages;
+
 import com.cretas.aims.dto.supplyimpact.SupplyImpactBoxExposure;
 import com.cretas.aims.dto.supplyimpact.SupplyImpactDTO;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
@@ -52,7 +54,7 @@ public class SupplyImpactBoxExposureService {
             return unknown(result, gaps, lineageComplete);
         }
         if (finishedIds.isEmpty()) {
-            gaps.add(gap("FINISHED_BATCH_SCOPE_EMPTY", "追溯范围没有可核验的成品批次, 箱数保持未知"));
+            gaps.add(gap("FINISHED_BATCH_SCOPE_EMPTY", InterfaceMessages.text("trace.empty")));
             return unknown(result, gaps, lineageComplete);
         }
         if (finishedIds.size() > MAX_SCOPE || shipmentIds.size() > MAX_SCOPE) {

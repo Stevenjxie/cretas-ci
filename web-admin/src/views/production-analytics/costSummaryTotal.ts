@@ -17,9 +17,12 @@ export interface CostSummaryRow extends CostStatus {
 
 export function costReasons(row: CostStatus): string[] {
   const labels = (row.missingCostItems ?? []).map(item => {
-    const key = 'production.costStatus.' + item.split(':')[0];
+    // CostRead also returns an actionable settlement message, sometimes prefixed by the plan number.
+    const code = item.split(':')[0] ?? '';
+    if (/[\u4e00-\u9fff]/.test(code)) return item;
+    const key = 'production.costStatus.' + code;
     const label = t(key);
-    return label === key ? item : label;
+    return label === key ? t('production.costStatus.fallback') : label;
   });
   if (row.costNote) labels.push(row.costNote);
   return [...new Set(labels)];
@@ -38,8 +41,7 @@ export function needsCost(row: CostSummaryRow): boolean {
 
 export function costSummaryTotal(rows: readonly CostSummaryRow[], money: (v?: number | null) => string): string {
   let total: number | null = null;
-  let partial = false;
-  let unknown = 0;
+  let pending = 0;
   let secret = 0;
   const reasons = new Set<string>();
   for (const row of rows) {
@@ -51,14 +53,12 @@ export function costSummaryTotal(rows: readonly CostSummaryRow[], money: (v?: nu
     const amount = row.totalCost ?? row.knownCostSubtotal;
     if (amount != null) total = (total ?? 0) + amount;
     if (needsCost(row)) {
-      if (amount == null) unknown++;
-      partial = true;
+      pending++;
       costReasons(row).forEach(reason => reasons.add(reason));
     }
   }
   const notes: string[] = [];
-  if (unknown) notes.push(t('production.costStatus.unknown', { count: unknown }));
-  else if (partial) notes.push(t('production.costStatus.partial'));
+  if (pending) notes.push(t('production.costStatus.unknown', { count: pending }));
   if (secret) notes.push(t('production.costStatus.excluded', { count: secret }));
   notes.push(...reasons);
   return notes.length ? `${money(total)}（${notes.join('，')}）` : money(total);
