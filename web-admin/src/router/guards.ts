@@ -351,9 +351,11 @@ export function setupRouterGuards(router: Router) {
       }
     }
 
+    // 403 只需路径来解析岗位名单，不转发业务查询参数和锚点。
+    const forbidden = { path: '/403', query: { from: to.path } };
     // 检查角色路由白名单 (判定抽在 isPathAllowedForRole, 与跨模块入口按钮共用同一份)
     if (!biSections.length && !isPathAllowedForRole(authStore.currentRole, to.path)) {
-      next('/403');
+      next(forbidden);
       return;
     }
 
@@ -363,7 +365,7 @@ export function setupRouterGuards(router: Router) {
     const modulesAny = to.meta.modulesAny as ModuleName[] | undefined;
     if (module && !modulesAny?.length && !demoModuleExempt) {
       if (!permissionStore.canAccess(module)) {
-        next('/403');
+        next(forbidden);
         return;
       }
     }
@@ -427,7 +429,7 @@ export function setupRouterGuards(router: Router) {
 
     // 检查角色权限（如果路由指定了 roles）
     if (!isRoleAllowedForRoute(authStore.currentRole, to.meta)) {
-      next('/403');
+      next(forbidden);
       return;
     }
 
