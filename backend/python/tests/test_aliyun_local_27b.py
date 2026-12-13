@@ -219,25 +219,30 @@ def test_aliyun_on_stream_plain_key(nodes, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_stream_gate_and_cancellation(nodes, monkeypatch):
+@pytest.mark.parametrize("second", [r.SLOT.INSIGHTS, r.SLOT.CHAT], ids=["stream", "chat"])
+async def test_stream_gate_and_cancellation(nodes, monkeypatch, second):
     monkeypatch.setattr(r, "_LOCAL_MAX_INFLIGHT", 1)
-    reading = asyncio.Event()
-    closed = asyncio.Event()
+    monkeypatch.setattr(r, "_AURORA_MAX_INFLIGHT", 1)
+    reading = {port: asyncio.Event() for port in (11437, 11441)}
+    closed = set()
     hits = []
 
     class Waiting(httpx.AsyncByteStream):
+        def __init__(self, port):
+            self.port = port
+
         async def __aiter__(self):
-            reading.set()
+            reading[self.port].set()
             await asyncio.Event().wait()
             yield b""
 
         async def aclose(self):
-            closed.set()
+            closed.add(self.port)
 
     def send(req):
         hits.append(req.url.port)
-        if len(hits) == 1:
-            return httpx.Response(200, stream=Waiting())
+        if len(hits) in (1, 3):
+            return httpx.Response(200, stream=Waiting(req.url.port))
         return httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"chat"}}]}\n\ndata: [DONE]\n\n')
 
     async def consume(slot):
@@ -245,22 +250,39 @@ async def test_stream_gate_and_cancellation(nodes, monkeypatch):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
         monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
-        task = asyncio.create_task(consume(r.SLOT.INSIGHTS))
+        canada = asyncio.create_task(consume(r.SLOT.INSIGHTS))
         try:
-            await asyncio.wait_for(reading.wait(), 2)
-            assert r._local_inflight and not closed.is_set()
+            await asyncio.wait_for(reading[11437].wait(), 2)
+            assert r._local_inflight and not closed
             assert await consume(r.SLOT.CHAT) == [{"type": "delta", "text": "chat"}]
             assert hits == [11437, 11437]
-            with pytest.raises(r.LocalModelBusy) as busy:
-                await consume(r.SLOT.INSIGHTS)
-            assert len(busy.value.errors) == 2
-            assert all(e.endswith(": local_busy") for e in busy.value.errors)
-            assert hits == [11437, 11437]
+            # Force Canada first so Aurora is reached by failover, not rotation.
+            r._aurora_first.clear()
+            assert r._local_try_acquire(CANADA)
+            aurora = asyncio.create_task(consume(second))
+            try:
+                await asyncio.wait_for(reading[11441].wait(), 2)
+                assert hits == [11437, 11437, 11441]
+                assert not closed
+                for slot in (r.SLOT.CHAT, r.SLOT.INSIGHTS):
+                    r._aurora_first[slot] = False
+                    with pytest.raises(r.LocalModelBusy) as busy:
+                        await consume(slot)
+                    assert busy.value.errors == [
+                        f"{account}/{model}: local_busy" for account, model in (CANADA, AURORA)
+                    ]
+                assert hits == [11437, 11437, 11441]
+            finally:
+                r._local_release(CANADA)
+                aurora.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await aurora
+            assert closed == {11441}
         finally:
-            task.cancel()
+            canada.cancel()
             with pytest.raises(asyncio.CancelledError):
-                await task
-        assert closed.is_set() and not r._local_inflight
+                await canada
+        assert closed == {11437, 11441} and not r._local_inflight
 
 
 @pytest.mark.asyncio

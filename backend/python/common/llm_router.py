@@ -1,6 +1,10 @@
 """
 Multi-provider LLM router with per-account allowlisting and fallback.
 
+With Aliyun off, each worker admits one 27B INSIGHTS stream per node.
+Aurora also counts streams against its shared cap. With Aliyun on, the
+INSIGHTS client's semaphore wait times out after 30s with LocalModelBusy.
+
 Per-slot DEEP fallback chains (rebuilt 2026-05-31, Steve directive): each SLOT
 has a list of (account, model) entries. The router tries them in order; an
 exhausted free model returns 403 FreeTierOnly and falls to the NEXT entry.
@@ -2757,7 +2761,7 @@ DEFAULT_CHAIN: List[str] = [
 
 # ── 本地一跳的并发上限 (2026-11-12): mini 只有一台, ollama 对 qwen3:8b 实际是串行的 ──────────
 # 47 上实测并发 4 个 CHAT: 墙钟 2.05s, 逐个 0.52 / 1.01 / 1.52 / 2.05s —— 第 N 个多等 N×0.5s 排队。
-# 每个 worker 按账号和模型限流。关闭阿里云时，本地 27B 流式 INSIGHTS 单独限 1 路。
+# 每个 worker 按账号和模型限流。关闭阿里云时，两个节点各限 1 路 27B 流式 INSIGHTS。
 # CHAT 仍可发到 Canada，但 Ollama NUM_PARALLEL=1，可能排在流后耗尽自己的 15s 预算。
 #   占满时**不排队**, 直接记 `local_busy` 换下一跳(阿里云)。不记熔断: 忙不是故障。
 # 单次尝试另有上限 `LLM_LOCAL_ATTEMPT_TIMEOUT_S`(默认 8s; 实测最慢 1.33s): mini 卡住时不把整条链的预算吃光。
@@ -2768,7 +2772,7 @@ _LOCAL_27B_MAX_ELAPSED_S = float((os.getenv("LLM_LOCAL_27B_MAX_ELAPSED_S") or "1
 _LOCAL_27B_ATTEMPT_TIMEOUT_S = 4.0
 _CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
-_INSIGHTS_STREAM_GATE = ("local_27b", "insights-stream")
+_INSIGHTS_STREAM_GATE = "insights-stream"
 
 
 def _positive_seconds(key: str, default: float) -> float:
@@ -2817,7 +2821,7 @@ def _local_27b_attempt_budget(slot: SLOT, chain_elapsed: float, *, stream: bool 
     return _LOCAL_27B_ATTEMPT_TIMEOUT_S
 
 
-def _local_try_acquire(pair: Tuple[str, str], *, insights_stream: bool = False) -> bool:
+def _local_try_acquire(pair: Tuple[str, str]) -> bool:
     with _local_lock:
         if pair[0] == _AURORA_ACCOUNT:
             if _aurora_quiet_hours() or not _f006_lease_is_idle():
@@ -2825,8 +2829,7 @@ def _local_try_acquire(pair: Tuple[str, str], *, insights_stream: bool = False) 
             active = sum(n for (a, _), n in _local_inflight.items() if a == _AURORA_ACCOUNT)
             if active >= _AURORA_MAX_INFLIGHT:
                 return False
-        if insights_stream:
-            pair = _INSIGHTS_STREAM_GATE
+        if pair[1] == _INSIGHTS_STREAM_GATE:
             if pair in _local_inflight:
                 return False
         elif pair[0] != _AURORA_ACCOUNT and _local_inflight.get(pair, 0) >= _LOCAL_MAX_INFLIGHT:
@@ -4492,7 +4495,8 @@ async def _call_chain_stream_attempts(
         client = _client_for(account)
         holds_local = False
         if account in (_LOCAL_ACCOUNT, _AURORA_ACCOUNT):
-            if not _local_try_acquire((account, model), insights_stream=local_insights):
+            gate = (account, _INSIGHTS_STREAM_GATE if local_insights else model)
+            if not _local_try_acquire(gate):
                 errors.append(f"{account}/{model}: local_busy")
                 continue
             holds_local = True
@@ -4786,7 +4790,7 @@ async def _call_chain_stream_attempts(
             continue
         finally:
             if holds_local:
-                _local_release(_INSIGHTS_STREAM_GATE if local_insights else (account, model))
+                _local_release(gate)
 
     if _requires_27b(slot):
         raise _exhausted(slot, errors)
