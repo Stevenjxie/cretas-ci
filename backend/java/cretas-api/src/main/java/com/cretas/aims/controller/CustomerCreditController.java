@@ -65,6 +65,7 @@ public class CustomerCreditController {
             masked.put("creditLimit", null);
             masked.put("used", null);
             masked.put("available", null);
+            if (requestedAmount != null) masked.put("exceeds", dto.isExceeds());
             masked.put("arApAmountNotice", ArApAmountAccess.deniedMessage());
             return ApiResponse.success("查询成功", masked);
         }

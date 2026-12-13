@@ -118,7 +118,7 @@ _RECEIVABLES_GAPS = {
 }
 
 
-async def load(factory_id, request, access: FinanceAccess, *, can_view_receivables=True, locale='zh-CN'):
+async def load(factory_id, request, access: FinanceAccess, *, can_view_receivables=False, locale='zh-CN'):
     start,end=dates(request)
     datasets,errors,gaps=[],[],[]
     full_scope = can_view_receivables and access.full_scope
@@ -139,7 +139,7 @@ async def load(factory_id, request, access: FinanceAccess, *, can_view_receivabl
             specs.append(('receivables',f'应收未核销余额 · 截至{date.today()}',AR_SQL,[factory_id]))
         else:
             gaps.append({'id': 'receivables.history', 'title': history_title, 'missing': [history_gap]})
-    elif can_view_receivables and access.decision_unavailable:
+    elif access.decision_unavailable:
         gaps.append({'id': 'finance.unavailable', 'title': ar_title, 'missing': [ar_unavailable]})
     else:
         gaps.append({'id': 'finance.permissions', 'title': ar_title, 'missing': [ar_permission]})

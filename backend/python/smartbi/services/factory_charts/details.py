@@ -111,7 +111,7 @@ _MONEY_NAMES = {
     "费用", "毛利", "净利", "预算", "应收金额", "实收金额", "欠款金额", "现金流",
 }
 _FINANCIAL_SOURCE_PREFIXES = ("cashflow", "receivables", "historical-inventory")
-FinanceRequirement = Literal['statement_amounts', 'full_scope']
+FinanceRequirement = Literal['statement_amounts', 'full_scope', 'receivables']
 
 
 def _name(value: Any) -> str:
@@ -457,6 +457,8 @@ def register(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], r
 
 
 def source_finance_requirement(source: str, financial: bool) -> FinanceRequirement | None:
+    if source.lower().startswith('receivables'):
+        return 'receivables'
     if source.lower().startswith('cashflow'):
         return 'statement_amounts'
     return 'full_scope' if financial else None
