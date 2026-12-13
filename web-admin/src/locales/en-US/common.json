@@ -1,4 +1,6 @@
 {
+  "common.shortageDecision.name": "Material shortage decision",
+  "common.shortageDecision.choose": "Select one approver",
   "common.smartBiNav.productionAnalysis": "Production data analysis",
   "common.smartBiNav.bomComparison": "BOM usage comparison",
   "common.smartBiNav.processIo": "Production step input quantity and output quantity",
