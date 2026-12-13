@@ -17,9 +17,9 @@ import static org.mockito.Mockito.when;
 
 class PermissionDenialSourceContractTest {
     @ParameterizedTest
-    @CsvSource({"__NONE__,0.05,PREFLIGHT", "__CLARIFY__,0.05,PREFLIGHT",
-            "SMART_INDICATOR_QUERY,0.85,MODEL_CHOICE"})
-    void readDenialPreservesModelWinner(String choice, double score, String source) throws Exception {
+    @CsvSource({"__NONE__,0.05,false,PREFLIGHT", "__CLARIFY__,0.05,false,PREFLIGHT",
+            "SMART_INDICATOR_QUERY,0.85,false,MODEL_CHOICE", "SMART_INDICATOR_QUERY,0.85,true,PREFLIGHT"})
+    void readDenialPreservesModelWinner(String choice, double score, boolean mergedClarify, String source) throws Exception {
         var h = new StreamTurnCollectorEntryParityContractTest.Harness(StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE);
         h.role = "department_admin";
         h.wireAccessModeFilter = true;
@@ -37,6 +37,7 @@ class PermissionDenialSourceContractTest {
         h.recognizerAnswers(IntentMatchResult.builder().userInput(input).requiresConfirmation(true)
                 .matchMethod(IntentMatchResult.MatchMethod.NONE).confidence(0.0)
                 .timingMs(Map.of("purposeConfirmationOnly", 1L, "decisionMultiChoiceOnly", 1L,
+                        "mergedClarify", mergedClarify ? 1L : 0L,
                         "kbClarificationNoneWinner", "__NONE__".equals(choice) ? 1L : 0L))
                 .decisionTrace(Map.of("decisionAttempts", List.of(Map.of("choice", choice))))
                 .topCandidates(List.of(IntentMatchResult.CandidateIntent.builder().intentCode(code).confidence(score).build()))
