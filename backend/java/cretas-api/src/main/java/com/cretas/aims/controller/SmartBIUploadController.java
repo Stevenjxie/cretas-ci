@@ -683,8 +683,8 @@ public class SmartBIUploadController {
                     .collect(java.util.stream.Collectors.toList());
 
             List<String> maskedColumns = List.of();
-            if (storedAmountsVisible(factoryId)) {
-                // UPLOAD has already checked both price and finance-column access.
+            if (uploadAmountsVisible(factoryId)) {
+                // Keep the same UPLOAD decision through response serialization.
                 markUploadAmountsVisible();
             } else {
                 var monetary = fields.stream().filter(SmartBIUploadController::monetaryDefinition)
@@ -729,18 +729,9 @@ public class SmartBIUploadController {
     }
 
     /** Same UPLOAD check as Python's analysis cache and quick summary. */
-    private boolean storedAmountsVisible(String factoryId) {
-        try {
-            return insightPrices != null && insightPrices.currentPriceAndFinanceColumns(factoryId);
-        } catch (RuntimeException denied) {
-            log.warn("Stored upload price check failed for factory {}, masking", factoryId);
-            return false;
-        }
-    }
-
     private boolean uploadAmountsVisible(String factoryId) {
         try {
-            return insightPrices != null && insightPrices.current(factoryId);
+            return insightPrices != null && insightPrices.currentUpload(factoryId);
         } catch (RuntimeException denied) {
             log.warn("Upload amount visibility check failed for factory {}, masking: {}", factoryId, denied.getMessage());
             return false;

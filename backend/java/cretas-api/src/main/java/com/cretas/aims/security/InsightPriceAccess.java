@@ -16,6 +16,7 @@ import java.util.Optional;
 @Component
 @RequiredArgsConstructor
 public class InsightPriceAccess {
+    public static final String UPLOAD_PERMISSION = PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION;
     private final UserRepository users;
     private final PriceVisibility prices;
 
@@ -94,6 +95,11 @@ public class InsightPriceAccess {
         } catch (RuntimeException denied) {
             return false;
         }
+    }
+
+    /** Uploads require a factory user identity, including when invoked from a tool. */
+    public boolean currentUpload(String factoryId) {
+        return current(factoryId, UPLOAD_PERMISSION);
     }
 
     public boolean currentPrice(String factoryId) {

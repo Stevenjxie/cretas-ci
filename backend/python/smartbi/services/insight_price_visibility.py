@@ -132,7 +132,7 @@ async def can_view_insight_prices(request) -> bool:
 
 
 async def can_view_upload_prices(request) -> bool:
-    """Uploaded data requires the same price and finance-column grant as cost structure."""
+    """Ask Java for the factory user's configured general price permission."""
     return await can_view_insight_prices_for_spec(request, "UPLOAD")
 
 

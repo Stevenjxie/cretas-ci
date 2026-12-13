@@ -4,6 +4,12 @@ import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.config.PriceSensitiveJacksonConfig;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.canvas.FactoryThreshold;
+import com.cretas.aims.repository.canvas.FactoryThresholdRepository;
+import com.cretas.aims.service.canvas.ThresholdKeys;
+import com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl;
+import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.testutil.PermissionRepositoryFixtures;
 import com.cretas.aims.entity.smartbi.postgres.SmartBiDynamicData;
 import com.cretas.aims.entity.smartbi.postgres.SmartBiPgExcelUpload;
 import com.cretas.aims.repository.UserRepository;
@@ -80,7 +86,7 @@ class SmartBIUploadDataPriceMaskContractTest {
                 mapper, analysis, uploads);
         InsightPriceAccess insight = mock(InsightPriceAccess.class);
         when(insight.current("F006")).thenReturn(true); // Both F006 readers pass the module read gate.
-        when(insight.currentPriceAndFinanceColumns("F006")).thenReturn(insightAllows);
+        when(insight.currentUpload("F006")).thenReturn(insightAllows);
         ReflectionTestUtils.setField(controller, "insightPrices", insight);
 
         when(uploads.findById(9L)).thenReturn(Optional.of(
@@ -150,11 +156,12 @@ class SmartBIUploadDataPriceMaskContractTest {
     }
 
     @Test
-    void legacyAndNewRowsUseTheFinanceColumnGateEvenWithModuleRead() throws Exception {
+    void legacyAndNewRowsUseUploadPermissionEvenWithModuleRead() throws Exception {
         for (boolean visible : List.of(false, true)) {
             for (boolean legacy : List.of(false, true)) {
                 MockMvc client = mvc(visible, visible);
                 storedRow.clear();
+                if (legacy) storedRow.putAll(Map.of("材料", 800, "人工", 250, "设备", 150, "其他", 50));
                 storedRow.putAll(Map.of("材料成本", 800, "人工成本", 250, "设备成本", 150, "其他成本", 50,
                         "总成本", 1250, "销售单价", 81.48, "销售金额", 81.48, "销售数量", 1));
                 when(analysis.getFieldDefinitions(9L)).thenReturn(legacy ? List.of() :
@@ -173,7 +180,70 @@ class SmartBIUploadDataPriceMaskContractTest {
     }
 
     @Test
-    void uploadSpecRequiresBothGrantsAndMatchingActor() throws Exception {
+    void uploadSpecUsesDefaultPriceRoles() throws Exception {
+        checkUpload("department_admin", null, null, true);
+        checkUpload("sales_manager", null, null, true);
+        checkUpload("finance_manager", null, null, true);
+        checkUpload("viewer", null, null, false);
+    }
+
+    @Test
+    void uploadSpecHonorsFactoryRevocationAndPersonalGrant() throws Exception {
+        checkUpload("department_admin", "finance_manager", null, false);
+        checkUpload("viewer", "finance_manager", "19", false);
+        checkUpload("viewer", "finance_manager", "9", true);
+    }
+
+    private void checkUpload(String role, String roles, String grants, boolean expected) throws Exception {
+        var users = mock(UserRepository.class);
+        var permissions = new PermissionServiceImpl();
+        PermissionRepositoryFixtures.installSuccessfulEmpty(permissions);
+        var repo = mock(FactoryThresholdRepository.class);
+        String key = ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW;
+        when(repo.findByFactoryIdAndThresholdKey(eq("F006"), anyString())).thenAnswer(call -> {
+            String requested = call.getArgument(1);
+            String value = key.equals(requested) ? roles :
+                    requested.equals(ThresholdKeys.personalGrantKey(key)) ? grants : null;
+            if (value == null) return Optional.empty();
+            var row = new FactoryThreshold();
+            row.setFactoryId("F006");
+            row.setThresholdKey(requested);
+            row.setThresholdValue(value);
+            row.setEnabled(true);
+            return Optional.of(row);
+        });
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", new ThresholdResolverServiceImpl(repo));
+        ReflectionTestUtils.setField(permissions, "userRepository", users);
+        var actor = new User();
+        actor.setId(9L);
+        actor.setFactoryId("F006");
+        actor.setRoleCode(role);
+        actor.setIsActive(true);
+        when(users.findByIdAndFactoryId(9L, "F006")).thenReturn(Optional.of(actor));
+        var access = new InsightPriceAccess(users, new com.cretas.aims.security.PriceVisibility(permissions));
+        var controller = new InternalPermissionCheckController(permissions, users);
+        ReflectionTestUtils.setField(controller, "insightPrices", access);
+        if ("department_admin".equals(role) && roles == null) {
+            assertThat(access.checkPriceAndFinanceColumns("F006", 9L, role)).isFalse();
+        }
+        var client = MockMvcBuilders.standaloneSetup(controller).build();
+        client.perform(get("/api/internal/permissions/insight-price-view")
+                        .param("factoryId", "F006").param("userId", "9")
+                        .param("role", role).param("spec", "UPLOAD"))
+                .andExpect(status().isOk()).andExpect(header().string("X-Insight-Price-Spec", "UPLOAD"))
+                .andExpect(jsonPath("$.data.allowed").value(expected));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(new AuthenticatedActor(
+                AuthenticatedActorType.FACTORY_USER, 9L, "F006", role))) {
+            assertThat(access.currentUpload("F006")).as(role).isEqualTo(expected);
+            assertThat(access.currentUpload("OTHER")).isFalse();
+        }
+        assertThat(access.check("F006", 9L, "dispatcher", InsightPriceAccess.UPLOAD_PERMISSION)).isFalse();
+        actor.setIsActive(false);
+        assertThat(access.check("F006", 9L, role, InsightPriceAccess.UPLOAD_PERMISSION)).isFalse();
+    }
+
+    @Test
+    void uploadSpecIndependentOfModuleAndFinanceGrants() throws Exception {
         var users = mock(UserRepository.class);
         var permissions = mock(PermissionService.class);
         var user = new User();
@@ -191,11 +261,12 @@ class SmartBIUploadDataPriceMaskContractTest {
             assertThat(access.check("F006", 9L, "viewer")).isEqualTo(module);
             for (boolean finance : List.of(false, true)) {
                 when(permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(finance);
+                assertThat(access.checkPriceAndFinanceColumns("F006", 9L, "viewer")).isEqualTo(module && finance);
                 client.perform(get("/api/internal/permissions/insight-price-view")
                                 .param("factoryId", "F006").param("userId", "9")
                                 .param("role", "viewer").param("spec", "UPLOAD"))
                         .andExpect(status().isOk()).andExpect(header().string("X-Insight-Price-Spec", "UPLOAD"))
-                        .andExpect(jsonPath("$.data.allowed").value(module && finance));
+                        .andExpect(jsonPath("$.data.allowed").value(false));
                 assertThat(access.checkPriceAndFinanceColumns("F006", 9L, "finance_manager")).isFalse();
             }
         }
@@ -216,7 +287,7 @@ class SmartBIUploadDataPriceMaskContractTest {
     void insightCheckFailureFailsClosed() throws Exception {
         mvc(true, true); // stubs uploads/analysis
         InsightPriceAccess broken = mock(InsightPriceAccess.class);
-        when(broken.currentPriceAndFinanceColumns("F006")).thenThrow(new IllegalStateException("boom"));
+        when(broken.currentUpload("F006")).thenThrow(new IllegalStateException("boom"));
         SmartBIUploadController controller = new SmartBIUploadController(mock(ExcelDynamicParserService.class),
                 mock(SmartBIUploadFlowService.class), mock(PythonSmartBIClient.class), mock(PythonSmartBIConfig.class),
                 new ObjectMapper(), analysis, uploads);

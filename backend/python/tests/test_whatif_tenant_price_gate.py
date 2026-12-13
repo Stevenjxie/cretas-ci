@@ -109,11 +109,11 @@ async def client(monkeypatch, db_file):
 
     price_calls = []
 
-    async def prices(request):
-        price_calls.append(request.state.factory_id)
+    async def prices(request, spec):
+        price_calls.append((request.state.factory_id, spec))
         return request.state.role == "finance_manager"
 
-    monkeypatch.setattr(whatif, "can_view_insight_prices", prices, raising=False)
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", prices)
     app = FastAPI()
     app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET)
     app.include_router(whatif.router, prefix="/api/smartbi/whatif")
@@ -146,7 +146,7 @@ async def test_same_factory_with_price_permission_sees_amounts(client):
     assert body["costStructure"]["totalCost"] == OWN_COST
     assert body["scenarios"][0]["currentRevenue"] == OWN_REVENUE
     assert body["scenarios"][0]["currentGrossProfit"] == round(OWN_REVENUE - OWN_COST, 2)
-    assert client.price_calls == [OWN]
+    assert client.price_calls == [(OWN, "UPLOAD")]
 
 
 def _assert_masked(body):
@@ -175,14 +175,14 @@ async def test_same_factory_without_price_permission_gets_null_amounts(client):
     assert response.status_code == 200, response.text
     _assert_masked(response.json())
     assert str(OWN_REVENUE) not in response.text and str(OWN_COST) not in response.text
-    assert client.price_calls == [OWN]
+    assert client.price_calls == [(OWN, "UPLOAD")]
 
 
 async def test_price_check_failure_masks_amounts(client, monkeypatch):
-    async def broken(_request):
+    async def broken(_request, spec):
         raise RuntimeError("java permission endpoint down")
 
-    monkeypatch.setattr(whatif, "can_view_insight_prices", broken, raising=False)
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", broken)
     response = await client.post(PATH, json=_body(OWN_UPLOAD), headers=_headers(OWN))
     assert response.status_code == 200, response.text
     _assert_masked(response.json())
@@ -217,7 +217,7 @@ async def test_whole_number_upload_returns_baseline_600_300_to_price_viewer(clie
     baseline = body["comparisonChart"]["labels"].index("基准")
     assert body["comparisonChart"]["revenues"][baseline] == INT_REVENUE
     assert body["comparisonChart"]["costs"][baseline] == INT_COST
-    assert client.price_calls == [OWN]
+    assert client.price_calls == [(OWN, "UPLOAD")]
 
 
 async def test_whole_number_upload_stays_masked_without_price_permission(client):
@@ -228,4 +228,4 @@ async def test_whole_number_upload_stays_masked_without_price_permission(client)
     assert scenario["currentCost"] is None and scenario["projectedCost"] is None
     # 600 / 300 must not appear anywhere, in any key, for a caller without price permission.
     assert not re.search(r"(?<![\d.])(600|300)(\.0+)?(?![\d.])", response.text), response.text
-    assert client.price_calls == [OWN]
+    assert client.price_calls == [(OWN, "UPLOAD")]

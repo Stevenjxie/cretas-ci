@@ -30,6 +30,34 @@ from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
 _REAL_SUMMARY = cross_sheet_aggregator.CrossSheetAggregator._generate_ai_summary
 
 FACTORY = "F-PRICE-R2"
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_selected_upload_ask_uses_upload_grant(monkeypatch, allowed):
+    import pandas as pd
+    from smartbi.api import chat, financial_dashboard
+
+    checked = []
+    restricted = []
+
+    async def grant(request, spec):
+        checked.append(spec)
+        return allowed
+
+    async def calculate(*args, **kwargs):
+        restricted.append(kwargs["restricted"])
+        return SimpleNamespace(upload_computed=False)
+
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", grant)
+    monkeypatch.setattr(chat, "_bound_upload_json", calculate)
+    http = Request({"type": "http", "headers": []})
+    http.state.factory_upload_frame = (FACTORY, 11, pd.DataFrame(ROWS))
+    request = SimpleNamespace(question="销售额合计", inspection_upload_id=None, analysis_subject=None)
+    await financial_dashboard._selected_upload_analysis(request, http, FACTORY, None, {"period_type": "all"}, 11)
+    assert checked == ["UPLOAD"]
+    assert restricted == [not allowed]
+
+
 ROWS = [
     {"产品": "鸡排", "数量": 120, "销售额": 98765.43, "成本": 51234.5},
     {"产品": "鸡柳", "数量": 80, "销售额": 45678.9, "成本": 21000.0},

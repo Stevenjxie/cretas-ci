@@ -17,7 +17,7 @@ import pandas as pd
 import io
 
 from smartbi.services.financial_dashboard import FinancialDashboardService
-from smartbi.services.insight_price_visibility import can_view_insight_prices, financial_chart_scope
+from smartbi.services.insight_price_visibility import can_view_insight_prices, can_view_upload_prices, financial_chart_scope
 from smartbi.services.financial.base import _sanitize_for_json
 from smartbi.services.financial.export_conclusions import conclusion_rows as _conclusion_rows
 from smartbi.services.factory_charts.export_guard import ExportGuardRoute, validate_export
@@ -688,7 +688,7 @@ async def _selected_upload_analysis(request, http_request, factory_id, owner, sc
     analysis = await chat._bound_upload_json(
         chat.GeneralAnalysisRequest(query=request.question, sheet_id=str(upload_id), upload_explicitly_selected=True),
         factory_id, upload_id, request_ai_locale(http_request),
-        restricted=not await chat.can_view_insight_prices(http_request),
+        restricted=not await can_view_upload_prices(http_request),
         authorized_frame=calculation_frame,
     )
     if not analysis.upload_computed:

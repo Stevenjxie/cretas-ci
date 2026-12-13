@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from common.tenant_identity import require_same_factory
 from smartbi.services.insight_price_visibility import (
-    OPERATING_MEASURE, can_view_insight_prices, contains_amount, parse_operating_quantity,
+    OPERATING_MEASURE, can_view_upload_prices, contains_amount, parse_operating_quantity,
 )
 
 logger = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ def _sum_numeric_values(row: Dict[str, Any], label_field: str, *, quantity: bool
 async def _amounts_visible(http_request: Request) -> bool:
     """Same configured price check as the other uploaded-table exits; any fault means hidden."""
     try:
-        return await can_view_insight_prices(http_request) is True
+        return await can_view_upload_prices(http_request) is True
     except Exception as exc:  # noqa: BLE001 - fail closed
         logger.warning("YoY price check failed (%s); amounts hidden", type(exc).__name__)
         return False

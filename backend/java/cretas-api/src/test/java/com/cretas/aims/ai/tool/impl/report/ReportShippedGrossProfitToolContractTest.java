@@ -116,7 +116,8 @@ class ReportShippedGrossProfitToolContractTest {
     @Test void uploadedProfitDenialUsesItsOwnMessage() throws Exception {
         var tool = new ReportUploadedGrossProfitTool();
         var prices = mock(com.cretas.aims.security.InsightPriceAccess.class);
-        when(prices.current("F1")).thenReturn(false);
+        when(prices.current("F1")).thenReturn(true);
+        when(prices.currentUpload("F1")).thenReturn(false);
         ReflectionTestUtils.setField(tool, "prices", prices);
         ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
         String result;
@@ -124,6 +125,7 @@ class ReportShippedGrossProfitToolContractTest {
             result = tool.execute(ToolCall.of("1", tool.getToolName(), "{}"),
                     Map.of("factoryId", "F1", "userId", 1L));
         }
+        verify(prices).currentUpload("F1");
         assertThat(result).contains(com.cretas.aims.i18n.ChatReadMessages.text("uploadedProfit.hidden"))
                 .doesNotContain(com.cretas.aims.i18n.ChatReadMessages.text("shippedProfit.hidden"));
     }
