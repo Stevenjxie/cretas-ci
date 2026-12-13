@@ -121,6 +121,7 @@ class FrontlineLeaveEntryPostgresContractTest {
     private User otherFactoryUser;
     private User manager;
     private User viewer;
+    private User dispatcher;
     private LocalDate tomorrow;
     private final List<SseStreamingService> streams = new java.util.ArrayList<>();
 
@@ -157,6 +158,7 @@ class FrontlineLeaveEntryPostgresContractTest {
         teammate = user(FACTORY, "operator", "teammate-leave");
         otherFactoryUser = user(OTHER_FACTORY, "operator", "other-leave");
         manager = user(FACTORY, "factory_super_admin", "manager-leave");
+        dispatcher = user(FACTORY, "dispatcher", "dispatcher-leave");
         viewer = user(FACTORY, "viewer", "viewer-leave");
         tomorrow = LlmParameterGrounding.relativeDateToday().plusDays(1);
         when(approvalChain.requiresApproval(anyString(), any(), any())).thenReturn(true);
@@ -165,6 +167,24 @@ class FrontlineLeaveEntryPostgresContractTest {
     @AfterEach
     void closeStreams() {
         streams.forEach(SseStreamingService::destroy);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
+    void hrReadOnlyDispatcherCanConfirmOwnLeave(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
+        MockMvc mvc = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, REQUEST, Map.of());
+        JsonNode preview = run(mvc, entry, dispatcher, FACTORY, Map.of("userInput", REQUEST, "mode", "WRITE"));
+        assertThat(preview.path("status").asText()).isEqualTo("PREVIEW");
+        assertThat(preview.at("/confirmableAction/newValues/申请人").asText()).isEqualTo("本人");
+        assertThat(leaves.count()).isZero();
+        assertThat(tokens.count()).isOne();
+
+        assertThat(confirm(mvc, dispatcher, FACTORY, preview).path("status").asText()).isEqualTo("SUCCESS");
+        assertThat(leaves.findAll()).singleElement().satisfies(leave -> {
+            assertThat(leave.getFactoryId()).isEqualTo(FACTORY);
+            assertThat(leave.getUserId()).isEqualTo(dispatcher.getId());
+            assertThat(leave.getStatus()).isEqualTo(HrRequestStatus.SUBMITTED);
+        });
     }
 
     @ParameterizedTest
@@ -204,6 +224,9 @@ class FrontlineLeaveEntryPostgresContractTest {
         JsonNode byId = run(behalf, entry, operator, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
                 "context", Map.of("applicantUserId", teammate.getId())));
         assertThat(byId.path("message").asText()).contains("只能为本人");
+        assertThat(byId.hasNonNull("confirmableAction")).isFalse();
+        assertThat(tokens.count()).isZero();
+        assertThat(leaves.count()).isOne();
         JsonNode refusal = run(behalf, entry, operator, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE"));
         assertThat(refusal.path("message").asText()).contains("只能为本人");
         assertThat(refusal.path("confirmableAction").isNull() || refusal.path("confirmableAction").isMissingNode()).isTrue();
@@ -369,11 +392,11 @@ class FrontlineLeaveEntryPostgresContractTest {
         ReflectionTestUtils.setField(h.orchestrator, "intentPermissionGate", intentPermission);
         ReflectionTestUtils.setField(h.sse, "intentPermissionGate", intentPermission);
         ReflectionTestUtils.setField(h.sse, "frontlineWriteGrants", grants);
-        for (User user : List.of(operator, manager, viewer)) {
+        for (User user : List.of(operator, manager, viewer, dispatcher)) {
             when(h.recognizer.hasPermission(code, user.getRoleCode())).thenReturn(true);
         }
         JwtUtil jwt = mock(JwtUtil.class);
-        for (User user : List.of(operator, manager, viewer)) {
+        for (User user : List.of(operator, manager, viewer, dispatcher)) {
             when(jwt.getUserIdFromToken(user.getUsername())).thenReturn(user.getId());
             when(jwt.getRoleFromToken(user.getUsername())).thenReturn(user.getRoleCode());
         }
