@@ -158,7 +158,7 @@ class InsightGenerator:
             return result
 
         except LocalModelBusy as exc:
-            return {"success": False, "message": str(exc), "error": str(exc), "reason": "local_busy", "insights": []}
+            return {"success": False, "message": str(exc), "error": str(exc), "reason": exc.reason, "insights": []}
         except EgressRedactionError as e:
             logger.warning("Insight generation refused at LLM egress: %s", e)
             return {"success": False, "error": egress_refusal_message(e), "insights": []}
@@ -192,7 +192,7 @@ class InsightGenerator:
                 data, metrics, analysis_context, insight_types, max_insights, context_info,
                 upload_id, sheet_index, cache_scope=cache_scope,
             )
-            if result.get("reason") == "local_busy":
+            if result.get("reason") in ("local_busy", "local_unavailable"):
                 yield {"event": "error", "data": json.dumps(result, ensure_ascii=False)}
                 return
             yield self._done_event(result, {})

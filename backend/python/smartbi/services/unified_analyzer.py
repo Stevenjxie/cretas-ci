@@ -1528,8 +1528,8 @@ class UnifiedAnalyzer:
                 context_info=context_info
             )
 
-            if insight_result.get("reason") == "local_busy":
-                raise LocalModelBusy("insights", ["local_busy"])
+            if (reason := insight_result.get("reason")) in ("local_busy", "local_unavailable"):
+                raise LocalModelBusy("insights", [reason], reason=reason)
             if insight_result.get("success"):
                 for i in insight_result.get("insights", []):
                     insights.append(Insight(

@@ -3156,13 +3156,28 @@ class LLMChainExhausted(RuntimeError):
 
 
 class LocalModelBusy(LLMChainExhausted):
-    def __init__(self, slot, errors):
+    UNAVAILABLE = {
+        "zh-CN": "AI 服务暂时不可用，请联系管理员。",
+        "en-US": "The AI service is temporarily unavailable. Please contact your administrator.",
+        "it-IT": "Il servizio AI è temporaneamente non disponibile. Contatta l’amministratore.",
+    }
+
+    def __init__(self, slot, errors, *, reason="local_busy"):
         super().__init__(slot, errors)
-        self.args = ("AI 正忙，请稍后再试",)
+        self.reason = reason
+        self.args = (self.message_for("zh-CN"),)
+
+    def message_for(self, locale):
+        if self.reason == "local_unavailable":
+            return self.UNAVAILABLE.get(locale, self.UNAVAILABLE["zh-CN"])
+        return "AI 正忙，请稍后再试"
 
 
-def _exhausted(slot, errors):
+def _exhausted(slot, errors, *, empty_chain=False):
     if _requires_27b(slot):
+        if empty_chain:
+            logger.warning("[local-result] slot=%s served_by=unavailable", slot.value)
+            return LocalModelBusy(slot.value, errors, reason="local_unavailable")
         logger.warning("[local-result] slot=%s served_by=busy", slot.value)
         return LocalModelBusy(slot.value, errors)
     return LLMChainExhausted(slot.value, errors)
@@ -3208,11 +3223,25 @@ def begin_served_capture() -> Dict[str, str]:
     return holder
 
 
-def _note_served(account: str, model: str) -> None:
+def _model_id(name: str) -> str:
+    return name.strip().casefold().removesuffix(":latest")
+
+
+def _note_served(account: str, model: str, reported_model=None) -> bool:
+    reported = "" if reported_model is None else str(reported_model).strip()
+    if reported and _model_id(reported) != _model_id(model):
+        logger.warning("[llm_served] model mismatch account=%s configured=%s reported=%r",
+                       account, model, reported_model)
+        holder = _served_holder.get()
+        if holder is not None:
+            holder.pop("served_by", None)
+            holder.pop("student_final", None)
+        return False
     logger.info("[llm_served] %s/%s", account, model)
     holder = _served_holder.get()
     if holder is not None:
         holder["served_by"] = f"{account}/{model}"
+    return True
 
 
 async def text_with_finish_reason(generate: Awaitable[str]) -> Tuple[str, Optional[str]]:
@@ -3405,7 +3434,7 @@ async def _call_chain_attempts(
         slot_chain = [p for p in slot_chain if p not in _QWEN4_35B_PAIRS]
     if not slot_chain:
         # 没有任何通道可试 —— 明确失败, ⛔ 不返回空结构、不静默降级(见 _no_candidates_reason)。
-        raise _exhausted(slot, [_no_candidates_reason(slot, chain, "llm_router")])
+        raise _exhausted(slot, [_no_candidates_reason(slot, chain, "llm_router")], empty_chain=True)
     # SLOT_MODELS order is resolved at request time by _build_chain (expiry-first
     # stable sort over _SLOT_POOLS + _TEXT_TAIL, see _build_chain's docstring) — this
     # function does NOT re-sort it. _refuse_reason drops expired/unsafe entries so
@@ -3611,9 +3640,11 @@ async def _call_chain_attempts(
                     _log_cache_and_record_budget(slot.value, account, model, body_json)
                     finished = time.monotonic()
                     logger.info(f"[llm_router] slot={slot.value} OK via {account}/{model} elapsed_ms={int((finished - attempt_started) * 1000)} chain_ms={int((finished - chain_started) * 1000)}" + (f" waited_ms={int(waited_s * 1000)}" if wait_started is not None else ""))
-                    _note_served(account, model)
+                    # Cloud providers can return a dated snapshot for the configured alias.
+                    reported = body_json.get("model") if _requires_27b(slot) else None
+                    verified = _note_served(account, model, reported)
                     holder = _served_holder.get()
-                    if holder is not None and holder.get("student_watch") == "1":
+                    if verified and holder is not None and holder.get("student_watch") == "1":
                         choices = body_json.get("choices")
                         if (slot == SLOT.INSIGHTS and not errors and wait_started is None
                                 and isinstance(choices, list) and len(choices) == 1
@@ -3621,7 +3652,7 @@ async def _call_chain_attempts(
                                 and not choices[0]["message"].get("tool_calls")
                                 and not choices[0]["message"].get("function_call")):
                             holder["student_final"] = "1"
-                    if _requires_27b(slot):
+                    if verified and _requires_27b(slot):
                         logger.info("[local-result] slot=%s served_by=%s/%s", slot.value, account, model)
                     accepted = True
                     return body_json
@@ -4335,7 +4366,7 @@ async def _call_chain_stream_attempts(
         slot_chain = [(ac, m) for (ac, m) in slot_chain if ac in chain]
     if not slot_chain:
         if _requires_27b(slot):
-            raise _exhausted(slot, ["no_candidates"])
+            raise _exhausted(slot, ["no_candidates"], empty_chain=True)
         raise RuntimeError(
             f"[llm_router_stream] All providers exhausted for {slot.value}: "
             f"{_no_candidates_reason(slot, chain, 'llm_router_stream')}"

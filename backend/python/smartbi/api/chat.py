@@ -1908,15 +1908,11 @@ async def _general_analysis(
                 except Exception as e:
                     if locale != DEFAULT_AI_LOCALE:
                         return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
-                    from common.llm_client import EgressRedactionError, egress_refusal_message
-                    if isinstance(e, EgressRedactionError):
-                        # 外发被拦 (没有工厂 / 脱敏失败): 明说没发出, 不落到「暂无可分析的数据」(复审 H3)
-                        msg = egress_refusal_message(e)
-                        return GeneralAnalysisResponse(
-                            success=False, error=msg, answer=msg, insights=[], charts=[],
-                            processing_time_ms=int((time.time() - start_time) * 1000))
-                    logger.warning(f"Direct LLM analysis failed: {e}")
-                    # Fall through to no-data response
+                    logger.warning("Direct LLM analysis failed: %s", type(e).__name__)
+                    msg = _stream_failure_message(e)
+                    return GeneralAnalysisResponse(
+                        success=False, error=msg, answer=msg, insights=[], charts=[],
+                        processing_time_ms=int((time.time() - start_time) * 1000))
 
             return GeneralAnalysisResponse(
                 success=True,
@@ -1964,8 +1960,8 @@ async def _general_analysis(
             **({"cache_scope": cache_scope} if cache_scope is not None else {}),
             **({"locale": locale} if locale != DEFAULT_AI_LOCALE else {}),
         )
-        if insights_result.get("reason") == "local_busy":
-            raise LocalModelBusy("insights", ["local_busy"])
+        if (reason := insights_result.get("reason")) in ("local_busy", "local_unavailable"):
+            raise LocalModelBusy("insights", [reason], reason=reason)
         if locale != DEFAULT_AI_LOCALE and not insights_result.get("success"):
             return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
 
@@ -3436,7 +3432,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         return
                     except Exception as e:
                         if locale != DEFAULT_AI_LOCALE:
-                            yield _sse_event("error", MESSAGES[locale]["unavailable"])
+                            if isinstance(e, LocalModelBusy) and e.reason == "local_unavailable":
+                                yield _sse_event("local-unavailable", None)
+                            else:
+                                yield _sse_event("error", MESSAGES[locale]["unavailable"])
                             return
                         logger.warning("[stream] Direct LLM failed: %s", type(e).__name__)
                         if full_text:
@@ -3445,18 +3444,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             ):
                                 yield event
                             return
-                        if isinstance(e, LocalModelBusy):
-                            msg = _stream_failure_message(e)
-                            yield _sse_event("done", {"success": False, "error": msg, "answer": msg,
-                                                      "charts": []})
-                            return
-                        from common.llm_client import EgressRedactionError, egress_refusal_message
-                        if isinstance(e, EgressRedactionError):
-                            # 外发被拦: 明说没发出 (复审 H3)
-                            msg = egress_refusal_message(e)
-                            yield _sse_event("done", {"success": False, "error": msg, "answer": msg,
-                                                       "charts": []})
-                            return
+                        msg = _stream_failure_message(e)
+                        yield _sse_event("done", {"success": False, "error": msg, "answer": msg,
+                                                  "charts": []})
+                        return
 
                 yield _sse_event("done", {
                     "success": True,
@@ -5049,6 +5040,9 @@ async def _localized_chat_events(events, locale, scope, names):
                     yield _sse_event("status", MESSAGES[locale]["progress"])
                 sent_progress = True
                 continue
+            if kind == "local-unavailable":
+                yield _sse_event("error", LocalModelBusy.UNAVAILABLE[locale])
+                return
             if kind == "error":
                 raise AnswerLanguageError
             if kind == "verified-upload-chunk":

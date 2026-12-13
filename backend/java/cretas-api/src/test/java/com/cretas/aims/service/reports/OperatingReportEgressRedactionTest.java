@@ -150,17 +150,18 @@ class OperatingReportEgressRedactionTest {
         return HexFormat.of().formatHex(bytes);
     }
 
-    @Test
-    void busyReportHasItsOwnFailureReason() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "LOCAL_MODEL_BUSY,MODEL_BUSY", "LOCAL_MODEL_UNAVAILABLE,MODEL_UNAVAILABLE"})
+    void localModelFailureKeepsReportReason(String code, OperatingReportSnapshot.Failure failure) throws Exception {
         when(processSecret.protectedProductNames("F006")).thenReturn(Set.of());
         when(model.chatForAnalysis(any(), anyString(), anyString(), isNull()))
-                .thenThrow(new com.cretas.aims.exception.BusinessException(503, "AI 正忙，请稍后再试")
-                        .withCode("LOCAL_MODEL_BUSY"));
+                .thenThrow(new com.cretas.aims.exception.BusinessException(503, "model error").withCode(code));
         var g = generator();
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class,
                 () -> g.scheduled("F006", "daily", day, day));
         verify(store).failure(eq("F006"), eq("daily"), eq(day), eq(day),
-                eq(OperatingReportSnapshot.Failure.MODEL_BUSY), eq(true), any());
+                eq(failure), eq(true), any());
     }
 
     @Test
