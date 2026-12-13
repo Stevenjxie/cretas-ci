@@ -1457,8 +1457,9 @@ from common.llm_router import AliyunDisabledError, LocalModelBusy
 
 @app.exception_handler(LocalModelBusy)
 async def local_busy_handler(request, exc):
+    from common.ai_output_language import request_ai_locale
     return JSONResponse(status_code=503, content=error_response(
-        str(exc), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": "local_busy", "slot": exc.slot}))
+        exc.message_for(request_ai_locale(request)), ErrorCode.SERVICE_UNAVAILABLE, data={"reason": exc.reason, "slot": exc.slot}))
 
 
 @app.exception_handler(AliyunDisabledError)

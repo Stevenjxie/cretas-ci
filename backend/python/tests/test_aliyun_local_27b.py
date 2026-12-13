@@ -85,6 +85,17 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
         assert events == [{"type": "error", "message": BUSY, "reason": "local_busy"}]
 
 
+@pytest.mark.parametrize("path", ["chat", "chat-stream"])
+def test_empty_chain(nodes, monkeypatch, path):
+    api, hits, _ = nodes
+    monkeypatch.setattr(r, "_Q1_LOCAL_27B", [])
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    response = ask(api, path=path)
+    assert not hits
+    assert "AI 服务暂时不可用，请联系管理员。" in response.text
+    assert "local_unavailable" in response.text and "local_busy" not in response.text
+
+
 def test_legacy_report_reasoning_only(nodes, monkeypatch):
     from llm.api.endpoints import LLMRequest, _request_slot
 

@@ -110,13 +110,13 @@ def _post(asgi, path, payload, headers=None):
 PAYLOAD = {"data": [{"产品": SECRET, "销量": 10}, {"产品": "普通牛肉", "销量": 12}], "maxInsights": 3}
 
 
-def test_insight_busy_is_not_a_statistical_answer(upstream, monkeypatch):
+def test_insight_unconfigured_is_not_a_statistical_answer(upstream, monkeypatch):
     monkeypatch.delenv("LLM_ALIYUN_ENABLED")
     monkeypatch.setattr(llm_router, "_Q1_LOCAL_27B", [])
     monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL", raising=False)
     body = _post(_insight_app(monkeypatch), "/api/insight/generate", PAYLOAD,
                  {"Authorization": "Bearer " + _token("F006")}).json()
-    assert body["success"] is False and body["message"] == "AI 正忙，请稍后再试"
+    assert body["success"] is False and body["message"] == "AI 服务暂时不可用，请联系管理员。"
     assert not upstream.bodies
 
 
