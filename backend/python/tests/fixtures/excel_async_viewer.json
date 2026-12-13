@@ -1,0 +1,94 @@
+{
+  "success": true,
+  "uploadId": 91,
+  "status": "COMPLETED",
+  "fileName": "orders.xlsx",
+  "factoryId": "F-PARSE-N2",
+  "rowCount": 3,
+  "columnCount": 5,
+  "createdAt": "2026-12-10T00:00:00",
+  "updatedAt": null,
+  "detectedTableType": "sales",
+  "contextInfo": {
+    "headers": [
+      "日期",
+      "产品名称",
+      "销售数量",
+      "销售收入",
+      "销售成本"
+    ],
+    "streamPersist": true
+  },
+  "headers": [
+    "日期",
+    "产品名称",
+    "销售数量",
+    "销售收入",
+    "销售成本"
+  ],
+  "fieldMappings": [
+    {
+      "originalColumn": "日期",
+      "standardField": "time_period",
+      "dataType": null,
+      "confidence": 0,
+      "source": "auto"
+    },
+    {
+      "originalColumn": "产品名称",
+      "standardField": "产品名称",
+      "dataType": null,
+      "confidence": 0,
+      "source": "auto"
+    },
+    {
+      "originalColumn": "销售数量",
+      "standardField": "sales_quantity",
+      "dataType": null,
+      "confidence": 0,
+      "source": "auto"
+    },
+    {
+      "originalColumn": "销售收入",
+      "standardField": "revenue",
+      "dataType": null,
+      "confidence": 0,
+      "source": "auto"
+    },
+    {
+      "originalColumn": "销售成本",
+      "standardField": "cost",
+      "dataType": null,
+      "confidence": 0,
+      "source": "auto"
+    }
+  ],
+  "previewData": [
+    {
+      "日期": "2026-12-01",
+      "产品名称": "QA-STAGE-1213-1",
+      "销售数量": 10,
+      "销售收入": null,
+      "销售成本": null
+    },
+    {
+      "日期": "2026-12-02",
+      "产品名称": "QA-STAGE-1213-2",
+      "销售数量": 20,
+      "销售收入": null,
+      "销售成本": null
+    },
+    {
+      "日期": "2026-12-03",
+      "产品名称": "QA-STAGE-1213-3",
+      "销售数量": 30,
+      "销售收入": null,
+      "销售成本": null
+    }
+  ],
+  "maskedColumns": [
+    "销售收入",
+    "销售成本"
+  ],
+  "priceRestricted": true
+}

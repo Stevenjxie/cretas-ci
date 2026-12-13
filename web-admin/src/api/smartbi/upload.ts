@@ -221,12 +221,22 @@ export interface AsyncUploadStatus {
   factoryId?: string;
   rowCount?: number | null;
   columnCount?: number | null;
-  detectedTableType?: string;
-  fieldMappings?: unknown;
+  detectedTableType?: string | null;
+  headers?: string[];
+  previewData?: Record<string, unknown>[];
+  maskedColumns?: string[];
+  priceRestricted?: boolean;
+  fieldMappings?: Array<{
+    originalColumn: string;
+    standardField: string;
+    dataType: string | null;
+    confidence: number;
+    source: string;
+  }>;
   contextInfo?: Record<string, unknown>;
   error?: string;
-  createdAt?: string;
-  updatedAt?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 /**
