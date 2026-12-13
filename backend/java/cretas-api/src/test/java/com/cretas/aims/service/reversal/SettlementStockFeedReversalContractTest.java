@@ -123,6 +123,11 @@ class SettlementStockFeedReversalContractTest {
         ReflectionTestUtils.setField(reversal, "workflowInstanceRepository", workflowInstances);
         // An empty task list still requires the batch-level deviation check.
         EntityManager entityManager = mock(EntityManager.class);
+        @SuppressWarnings("unchecked")
+        jakarta.persistence.TypedQuery<Object[]> noRawDetails = mock(jakarta.persistence.TypedQuery.class,
+                org.mockito.Mockito.RETURNS_SELF);
+        when(entityManager.createQuery(anyString(), eq(Object[].class))).thenReturn(noRawDetails);
+        when(noRawDetails.getResultList()).thenReturn(List.of());
         Query deviationQuery = mock(Query.class);
         when(entityManager.createNativeQuery(anyString())).thenReturn(deviationQuery);
         when(deviationQuery.setParameter(anyString(), any())).thenReturn(deviationQuery);

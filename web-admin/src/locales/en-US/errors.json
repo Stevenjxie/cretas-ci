@@ -1,4 +1,9 @@
 {
+  "errors.forbiddenPage.title": "Access denied",
+  "errors.forbiddenPage.generic": "Sorry, you do not have permission to view this page.",
+  "errors.forbiddenPage.roles": "Only these roles can view this page: {roles}",
+  "errors.forbiddenPage.back": "Go back",
+  "errors.forbiddenPage.home": "Home",
   "errors.operation_failed_title": "Unable to complete the action",
   "errors.operation_denied_title": "Action denied",
   "errors.acknowledge": "Got it",

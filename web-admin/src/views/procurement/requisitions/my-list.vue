@@ -11,7 +11,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
-import { usePermissionStore } from '@/store/modules/permission';
+import { useRequisitionDraftAccess } from './useRequisitionDraftAccess';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
@@ -27,16 +27,11 @@ import CreateRequisitionDialog from './CreateRequisitionDialog.vue';
 
 const router = useRouter();
 const authStore = useAuthStore();
-const permissionStore = usePermissionStore();
 
 const factoryId = computed(() => authStore.factoryId);
 const currentUserId = computed(() => authStore.user?.id ?? null);
 const isRestaurant = computed(() => authStore.factoryType === 'RESTAURANT');
-const canManageOwnDraft = computed(() => {
-  if (permissionStore.canWrite('procurement')) return true;
-  if (!isRestaurant.value || !permissionStore.canAccess('procurement')) return false;
-  return ['warehouse_manager', 'restaurant_manager'].includes(authStore.currentRole);
-});
+const canManageOwnDraft = useRequisitionDraftAccess();
 const pageTitle = computed(() => (isRestaurant.value ? '我的报货/采购计划' : '我的请购'));
 const createButtonText = computed(() => (isRestaurant.value ? '新建报货单' : '新建请购单'));
 const submitButtonText = computed(() => (isRestaurant.value ? '提交采购计划' : '提交审批'));
@@ -241,6 +236,7 @@ function onCreated() {
     </section>
 
     <CreateRequisitionDialog
+      v-if="canManageOwnDraft"
       v-model="createDialogVisible"
       @created="onCreated"
     />

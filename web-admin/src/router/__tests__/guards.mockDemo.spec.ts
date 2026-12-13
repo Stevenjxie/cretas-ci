@@ -42,6 +42,33 @@ import { financeManagerMenu, menuConfig } from '@/components/layout/menuConfig';
 import { PERMISSION_MATRIX } from '@/store/modules/permission';
 import realRouter from '../index';
 
+describe('finance manager read pages', () => {
+  it.each([
+    ['/procurement/orders', 'procurement'], ['/production/batches', 'production'],
+    ['/warehouse/inventory-query', 'inventory'], ['/warehouse/materials', 'inventory'],
+  ])('%s follows its own module and factory denial', async (path, module) => {
+    authState.currentRole = 'finance_manager';
+    expect(financeManagerMenu.find(item => item.path === path)?.module).toBe(module);
+    for (const enabled of [true, false]) {
+      permState.canAccess.mockImplementation(m => enabled ? m === module : m !== module);
+      const router = makeRouter([path]);
+      await router.push(path);
+      expect(router.currentRoute.value.path).toBe(enabled ? path : '/403');
+      const trailing = makeRouter([path]);
+      await trailing.push(path + '/');
+      expect(trailing.currentRoute.value.path).toBe(enabled ? path + '/' : '/403');
+    }
+  });
+
+  it('does not open warehouse pages to other inventory readers', async () => {
+    authState.currentRole = 'viewer';
+    permState.canAccess.mockImplementation(m => m === 'inventory');
+    const router = makeRouter(['/warehouse/materials']);
+    await router.push('/warehouse/materials');
+    expect(router.currentRoute.value.path).toBe('/403');
+  });
+});
+
 describe('factory indicator daily entry', () => {
   it('lets finance use the real indicator route but keeps the analytics module gate', async () => {
     authState.isAuthenticated = true;

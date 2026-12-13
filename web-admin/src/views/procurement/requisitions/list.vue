@@ -14,7 +14,7 @@ import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
-import { usePermissionStore } from '@/store/modules/permission';
+import { useRequisitionDraftAccess } from './useRequisitionDraftAccess';
 import { useUserDirectory } from '@/composables/useUserDirectory';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
@@ -30,11 +30,10 @@ import CreateRequisitionDialog from './CreateRequisitionDialog.vue';
 
 const router = useRouter();
 const authStore = useAuthStore();
-const permissionStore = usePermissionStore();
 
 const factoryId = computed(() => authStore.factoryId);
 const currentUserId = computed(() => authStore.user?.id ?? null);
-const canWrite = computed(() => permissionStore.canWrite('procurement'));
+const canWrite = useRequisitionDraftAccess();
 
 const tableData = ref<PurchaseRequisition[]>([]);
 const loading = ref(false);
@@ -249,6 +248,7 @@ async function handleDelete(row: PurchaseRequisition) {
     </section>
 
     <CreateRequisitionDialog
+      v-if="canWrite"
       v-model="createDialogVisible"
       @created="onCreated"
     />

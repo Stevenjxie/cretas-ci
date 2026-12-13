@@ -80,6 +80,9 @@ class InventoryLedgerServiceTest {
         lenient().when(internal.setParameter(anyString(), any())).thenReturn(internal);
         lenient().when(internal.getSingleResult()).thenReturn(0L);
         lenient().when(em.createQuery(anyString(), eq(Long.class))).thenReturn(internal);
+        Query links = mock(Query.class, org.mockito.Mockito.RETURNS_SELF);
+        lenient().when(em.createNativeQuery(anyString())).thenReturn(links);
+        lenient().when(links.getResultList()).thenReturn(java.util.List.of());
         service = new InventoryLedgerServiceImpl(snapshotRepo, materialTypeRepo,
                 accountingPeriodRepo, materialBatchRepo);
         // Inject EntityManager via reflection (Spring would normally inject it)

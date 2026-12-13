@@ -51,7 +51,7 @@ public class PurchaseRequisitionController {
 
     @PostMapping
     @Operation(summary = "创建请购单草稿")
-    @RequirePermission({"procurement:read_write", "procurement:read"})
+    @RequirePermission("procurement:read_write")
     public ApiResponse<PurchaseRequisition> create(
             @PathVariable @NotBlank String factoryId,
             @RequestHeader("Authorization") String authorization,
@@ -87,7 +87,7 @@ public class PurchaseRequisitionController {
 
     @PostMapping("/{id}/submit")
     @Operation(summary = "提交审批 (DRAFT → PENDING_APPROVAL)")
-    @RequirePermission({"procurement:read_write", "procurement:read"})
+    @RequirePermission("procurement:read_write")
     public ApiResponse<PurchaseRequisition> submit(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String id,
@@ -126,7 +126,7 @@ public class PurchaseRequisitionController {
     @PostMapping("/{id}/reopen")
     @Operation(summary = "驳回后重开 (REJECTED → DRAFT, 仅请购人)",
             description = "重开后可 PUT 修改行项目再 submit; 每轮审批留痕见 approval-history")
-    @RequirePermission({"procurement:read_write", "procurement:read"})
+    @RequirePermission("procurement:read_write")
     public ApiResponse<PurchaseRequisition> reopen(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String id,
@@ -138,7 +138,7 @@ public class PurchaseRequisitionController {
 
     @PutMapping("/{id}")
     @Operation(summary = "修改请购单草稿 (仅 DRAFT, 仅请购人)")
-    @RequirePermission({"procurement:read_write", "procurement:read"})
+    @RequirePermission("procurement:read_write")
     public ApiResponse<PurchaseRequisition> updateDraft(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String id,
@@ -185,7 +185,7 @@ public class PurchaseRequisitionController {
     @DeleteMapping("/{id}")
     @Operation(summary = "删除请购单草稿 (仅 DRAFT)",
             description = "状态机约束: 仅 DRAFT 可删. 已提交的请购单请使用 reject 流程")
-    @RequirePermission({"procurement:read_write", "procurement:read"})
+    @RequirePermission("procurement:read_write")
     public ApiResponse<Void> delete(
             @PathVariable @NotBlank String factoryId,
             @PathVariable @NotBlank String id,

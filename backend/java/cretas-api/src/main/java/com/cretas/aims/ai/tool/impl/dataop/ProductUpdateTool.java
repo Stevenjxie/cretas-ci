@@ -27,6 +27,9 @@ public class ProductUpdateTool extends AbstractBusinessTool {
     @Autowired
     private ProductTypeRepository productTypeRepository;
 
+    @Autowired
+    private com.cretas.aims.service.processsecret.ProcessSecretRecipeGuard processSecretGuard;
+
     /** 下架前查在飞销售订单; required=false 只为让隔离测试能不装它, ⛔ null 不等于放行。 */
     @Autowired(required = false)
     private com.cretas.aims.service.product.ProductRetirementGuard productRetirementGuard;
@@ -226,7 +229,11 @@ public class ProductUpdateTool extends AbstractBusinessTool {
         }
         if (unit != null) { product.setUnit(unit); updatedFields.put("unit", unit); }
         if (price != null) { product.setUnitPrice(price); updatedFields.put("price", price); }
-        if (description != null) { product.setNotes(description); updatedFields.put("description", description); }
+        if (description != null && processSecretGuard != null
+                && processSecretGuard.permitsNotesUpdate(factoryId, productTypeId)) {
+            product.setNotes(description);
+            updatedFields.put("description", description);
+        }
 
         if (updatedFields.isEmpty()) {
             return buildSimpleResult("未指定要更新的字段", Map.of("productTypeId", productTypeId));

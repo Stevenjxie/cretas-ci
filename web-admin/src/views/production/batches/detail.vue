@@ -48,6 +48,8 @@ const batch = ref<TableRow | null>(null);
 const isSettlementHistory = computed(() => Boolean(batch.value?.settlementReversalLogId));
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 const canWrite = computed(() => !isSettlementHistory.value && permissionStore.canWrite('production'));
+// 财务只读入口不通往生产计划报工，保留其他岗位原有入口。
+const canOpenPlanEntry = computed(() => !isSettlementHistory.value && authStore.currentRole !== 'finance_manager');
 useNativeDemoAdapters('production-batch-detail-native-demo', createNativeProductionAdapters({
   canWrite: () => canWrite.value,
   canViewPrice: () => canViewPrice.value,
@@ -213,7 +215,7 @@ async function saveAssignments() {
 //  1. isEditMode 反映 query 状态
 //  2. 顶部 header 显示 mode tag (查看 / 编辑)
 //  3. 仅 edit 模式显示"返回列表编辑"按钮 (跳 list.vue 触发 edit dialog)
-const isEditMode = computed(() => !isSettlementHistory.value && route.query.mode === 'edit');
+const isEditMode = computed(() => canWrite.value && route.query.mode === 'edit');
 
 const loading = ref(false);
 interface StageRecordRow {
@@ -1052,7 +1054,7 @@ function goToReversalList() {
             @click="openReversalDialog"
           >{{ t('production.batches_detail.action_05963ba6f90b') }}</UButton>
           <!-- Bug2 修复: 本页只读, 报工/工时录入入口在生产计划页, 头部加直达按钮 (次入口, 主提示见下方 banner) -->
-          <UButton v-if="!isSettlementHistory" color="success" variant="outline" @click="goToProcessEntry">{{ t('production.batches_detail.action_520fbde6f905') }}</UButton>
+          <UButton v-if="canOpenPlanEntry" color="success" variant="outline" @click="goToProcessEntry">{{ t('production.batches_detail.action_520fbde6f905') }}</UButton>
           <CompatButton :icon="Refresh" @click="loadData">{{ t('production.batches_detail.action_aee887434131') }}</CompatButton>
         </div>
       </div>
@@ -1073,7 +1075,7 @@ function goToReversalList() {
       <!-- Bug2 修复 (fool-proof-design.md Rule 5): 本页全程只读, 明确告知报工/工时录入的真实入口,
            避免用户走"批次→详情"这条路径却找不到任何写入功能 (死胡同) -->
       <CompatAlert
-        v-if="!isSettlementHistory"
+        v-if="canOpenPlanEntry"
         type="info"
         :closable="false"
         show-icon
