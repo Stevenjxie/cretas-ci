@@ -346,9 +346,9 @@ class ArApAmountScopePostgresContractTest {
     @Test
     void jsonAndCustomReportsUsePagePolicyAndPreserveOperatingReceipts() throws Exception {
         for (AuthenticatedActor actor : List.of(finance, priceHidden, noLedger, platform)) {
-            boolean visible = actor != noLedger && actor != platform;
+            boolean visible = actor == finance;
             JsonNode report = getData(actor, "reports/finance");
-            assertBalances(report, visible);
+            assertFinanceEndpoint(report, visible);
             if (actor == platform) {
                 // B646 (Steve 12-09): 平台账号跨厂看应收/应付总览、账龄金额遮盖并带提示, 笔数照常。
                 // B647: 报表和自定义报表也遮盖。
@@ -410,7 +410,7 @@ class ArApAmountScopePostgresContractTest {
                 assertThat(report.get("accountsReceivable")).isEqualTo(overview.get("totalReceivable"));
                 assertThat(report.get("accountsPayable")).isEqualTo(overview.get("totalPayable"));
             } else {
-                assertThat(report.has("accountsReceivable")).isFalse();
+                assertThat(report.path("accountsReceivable").isNull()).isTrue();
                 assertThat(report.path("arApAmountNotice").asText()).isEqualTo(DENIED);
                 assertThat(PriceSensitiveContext.shouldHide(PriceSensitive.PURCHASE))
                         .as("the denied HTTP response must release its purchase price mask on this worker")
@@ -429,13 +429,13 @@ class ArApAmountScopePostgresContractTest {
         }
         setFinanceLevel("r");
         JsonNode readOnlyFinance = getData(finance, "reports/finance");
-        assertBalances(readOnlyFinance, true);
+        assertFinanceEndpoint(readOnlyFinance, false);
         assertThat(readOnlyFinance.get("totalRevenue").isNull()).isTrue();
         // Same account retains report entry via the original price grant but loses the finance page grant.
         grants.setRoleModuleOverride(Map.of("finance_manager", Map.of("finance", "-", "analytics", "r"),
                 "viewer", Map.of("finance", "r", "analytics", "r", "sales", "r")));
         grants = configs.save(grants);
-        assertBalances(getData(finance, "reports/finance"), false);
+        assertFinanceEndpoint(getData(finance, "reports/finance"), false);
     }
 
     @Test
@@ -449,7 +449,7 @@ class ArApAmountScopePostgresContractTest {
             var decision = amountAccess.forActor(FACTORY, actor);
             try (var actorScope = AuthenticatedActor.trustedAsyncScope(actor);
                  var readScope = ArApAmountAccess.bind(decision)) {
-                boolean visible = actor != noLedger && actor != platform;
+                boolean visible = actor == finance;
                 JsonNode month = mapper.valueToTree(reports.getMonthlyReport(FACTORY, TODAY.getYear(), TODAY.getMonthValue()));
                 assertBalances(month.path("finance"), visible);
                 JsonNode year = mapper.valueToTree(reports.getYearlyReport(FACTORY, TODAY.getYear()));
@@ -479,7 +479,7 @@ class ArApAmountScopePostgresContractTest {
             String session = UUID.randomUUID().toString();
             IntentExecuteResponse positive = ask(tool, intent, session, finance);
             assertBalances(financeData(positive), true);
-            assertBalances(financeData(ask(tool, intent, session, priceHidden)), true);
+            assertBalances(financeData(ask(tool, intent, session, priceHidden)), false);
             seedOldCache(session, tool.getToolName(), finance);
             IntentExecuteResponse denied = ask(tool, intent, session, noLedger);
             assertBalances(financeData(denied), false);
@@ -491,7 +491,7 @@ class ArApAmountScopePostgresContractTest {
             assertBalances(financeData(ask(tool, intent, session, finance)), true);
             if (tool instanceof ReportFinanceTool) {
                 assertBalances(financeData(stream(tool, intent, session, finance)), true);
-                assertBalances(financeData(stream(tool, intent, session, priceHidden)), true);
+                assertBalances(financeData(stream(tool, intent, session, priceHidden)), false);
                 IntentExecuteResponse streamed = stream(tool, intent, session, noLedger);
                 assertBalances(financeData(streamed), false);
                 assertThat(streamed.getFormattedText()).contains(DENIED);
@@ -513,7 +513,7 @@ class ArApAmountScopePostgresContractTest {
         var intent = AIIntentConfig.builder().intentCode("REPORT_FINANCE").intentName("Report")
                 .intentCategory("REPORT").toolName(tool.getToolName()).build();
         assertBalances(financeData(stream(tool, intent, UUID.randomUUID().toString(), finance)), true);
-        assertBalances(getData(platform, "reports/finance"), false);
+        assertFinanceEndpoint(getData(platform, "reports/finance"), false);
     }
 
     @Test
@@ -537,7 +537,7 @@ class ArApAmountScopePostgresContractTest {
         configs.save(grants);
         permissions.invalidateCache();
         assertThat(getData(sales, "customers/CREDIT/credit-status").path("used").isNumber()).isTrue();
-        assertBalances(getData(sales, "reports/finance"), false);
+        assertFinanceEndpoint(getData(sales, "reports/finance"), false);
     }
 
     @Test
@@ -841,6 +841,12 @@ class ArApAmountScopePostgresContractTest {
 
     @Test
     void typedPlatformAndFactoryActorsWithTheSameIdStayDistinctAndMcpUsesTheVerifiedFactoryUser() throws Exception {
+        // Keep the factory half of the same-ID pair a positive control.
+        var overrides = new java.util.HashMap<>(grants.getRoleModuleOverride());
+        overrides.put("viewer", Map.of("finance", "rw", "analytics", "r", "sales", "r"));
+        grants.setRoleModuleOverride(overrides);
+        grants = configs.save(grants);
+        permissions.invalidateCache();
         enableUnifiedToolReadAccess();
         seedLedgerOwners();
         setLedgerScope("ALL");
@@ -1270,6 +1276,17 @@ class ArApAmountScopePostgresContractTest {
         assertThat(response.getStatus()).as("tool status: %s", response.getMessage()).isIn("SUCCESS", "COMPLETED");
         JsonNode data = mapper.valueToTree(response.getResultData());
         return data.has("financeData") ? data.path("financeData") : data.path("data");
+    }
+
+    private static void assertFinanceEndpoint(JsonNode report, boolean visible) {
+        if (visible) {
+            assertBalances(report, true);
+            return;
+        }
+        AMOUNTS.keySet().forEach(key -> assertThat(report.path(key).isNull()).as(key).isTrue());
+        assertThat(report.path(ArApReportProjection.NOTICE).asText()).isEqualTo(DENIED);
+        assertThat(report.has("hasArApLedgerEntries")).isFalse();
+        assertThat(report.has("arApLedgerEntryCount")).isFalse();
     }
 
     private static void assertBalances(JsonNode report, boolean visible) {
