@@ -1999,7 +1999,7 @@
   "common.trends.retry": "Impossibile caricare i dati dei trend. Riprova.",
   "common.trends.empty": "Nessun dato di produzione. Inserisci i lotti in {batches} per vedere l’andamento della produzione, del tasso di conformità e dei costi. Per i dati POS o di vendita, come fatturato e numero di ordini, vai a {query} e chiedi “Come è variato il fatturato negli ultimi N giorni?”",
   "common.trends.batches": "Produzione → Lotti",
-  "common.trends.query": "Smart BI → Domande e risposte IA",
+  "common.trends.query": "Smart BI → Domande e risposte AI",
   "common.trends.pos": "Andamento dei ricavi POS",
   "common.trends.revenue": "Ricavi",
   "common.trends.dailyRevenue": "Ricavi medi giornalieri",
