@@ -32,6 +32,40 @@ _REAL_SUMMARY = cross_sheet_aggregator.CrossSheetAggregator._generate_ai_summary
 FACTORY = "F-PRICE-R2"
 
 
+@pytest.mark.parametrize("spec", ["SALES_OR_FINANCE", "PURCHASE", "AR_AP", "UPLOAD", "UNKNOWN"])
+async def test_combined_java_price_specs_require_matching_confirmation(monkeypatch, spec):
+    import httpx
+    from smartbi.services import insight_price_visibility as visibility
+
+    state = SimpleNamespace(auth_method="jwt", factory_id=FACTORY, user_id=42, role="viewer")
+    request = SimpleNamespace(state=state)
+    monkeypatch.setenv("INTERNAL_API_SECRET", "test-only")
+    monkeypatch.setattr(visibility, "java_base_url", lambda: "http://java.test")
+    calls = []
+    headers = {}
+
+    async def get(self, url, **kwargs):
+        calls.append(kwargs["params"].get("spec"))
+        return httpx.Response(200, request=httpx.Request("GET", url), headers=headers,
+                              json={"success": True, "data": {"allowed": True}})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    check = visibility.can_view_insight_prices_for_spec
+    if spec == "UNKNOWN":
+        assert await check(request, spec) is False
+        assert calls == []
+    elif spec == "SALES_OR_FINANCE":
+        assert await check(request, spec) is True
+        assert calls == [None]
+    else:
+        assert await check(request, spec) is False
+        headers["X-Insight-Price-Spec"] = "UPLOAD" if spec == "AR_AP" else "AR_AP"
+        assert await check(request, spec) is False
+        headers["X-Insight-Price-Spec"] = spec
+        assert await check(request, spec) is True
+        assert calls == [spec] * 3
+
+
 @pytest.mark.parametrize("allowed", [True, False])
 async def test_selected_upload_ask_uses_upload_grant(monkeypatch, allowed):
     import pandas as pd
