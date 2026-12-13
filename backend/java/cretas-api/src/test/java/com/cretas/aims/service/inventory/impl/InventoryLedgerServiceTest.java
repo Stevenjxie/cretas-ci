@@ -159,8 +159,23 @@ class InventoryLedgerServiceTest {
     private void stubQueriesWithoutFreeGifts(Query movementQuery) {
         when(em.createQuery(anyString())).thenAnswer(invocation -> {
             String jpql = invocation.getArgument(0);
-            return isAuxiliaryQuery(jpql) ? emptyFreeGiftQuery() : movementQuery;
+            return isAuxiliaryQuery(jpql) ? emptyFreeGiftQuery() : movementResult(jpql, movementQuery);
         });
+    }
+
+    // Existing scalar sequences represent fully priced receipts. JPQL now also counts missing prices.
+    private Query movementResult(String jpql, Query sequence) {
+        if (!jpql.contains("COUNT(i.unitPrice)")) return sequence;
+        Query amounts = mock(Query.class);
+        when(amounts.setParameter(anyString(), any())).thenAnswer(call -> {
+            sequence.setParameter((String) call.getArgument(0), (Object) call.getArgument(1));
+            return amounts;
+        });
+        when(amounts.getResultList()).thenAnswer(call -> {
+            List<?> values = sequence.getResultList();
+            return values.isEmpty() ? values : Collections.singletonList(new Object[]{values.get(0), 0L});
+        });
+        return amounts;
     }
 
     /** Gift, coverage and transfer-trace queries that the movement sequence stubs do not answer. */
@@ -427,7 +442,7 @@ class InventoryLedgerServiceTest {
             if (failingJpqlPrefix != null && normalized.startsWith(failingJpqlPrefix)) {
                 return broken;
             }
-            return isAuxiliaryQuery(jpql) ? empty : ok;
+            return isAuxiliaryQuery(jpql) ? empty : movementResult(jpql, ok);
         });
     }
 
@@ -449,7 +464,7 @@ class InventoryLedgerServiceTest {
             if (jpql.contains("FROM MaterialConsumption")) {
                 throw new IllegalArgumentException("invalid MaterialConsumption query");
             }
-            return jpql.contains("b.sourceDocType = 'FREE_GIFT'") || jpql.contains("b.ownership = :customerOwned") ? emptyFreeGiftQuery() : q;
+            return jpql.contains("b.sourceDocType = 'FREE_GIFT'") || jpql.contains("b.ownership = :customerOwned") ? emptyFreeGiftQuery() : movementResult(jpql, q);
         });
 
         assertThrows(IllegalStateException.class,

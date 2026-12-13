@@ -38,7 +38,7 @@ public class InventoryLedgerLineDTO {
 
     /**
      * B669-AMT: 入库数量中的客户来料部分 (客户来料登记 / 销售订单客户供料 / 客户自有归属).
-     * 客户所有、代加工, 不计本厂采购成本 —— 不进 inboundAmount, 也不进移动均价分母;
+     * 客户所有、代加工, 不进 inboundAmount, 数量仍计入现行混合均价分母;
      * 这是「已知不计成本」, 不是「金额未知」(同 OrderCostBreakdownDTO.customerSuppliedItems 口径).
      * 没有客户来料时不返回.
      */
@@ -67,6 +67,14 @@ public class InventoryLedgerLineDTO {
     private BigDecimal sampleConsumptionQty;
 
     private BigDecimal closingQty;
+
+    /** Valuation status is independent of price masking and absent movements. */
+    private boolean openingAmountUnknown;
+    private boolean inboundAmountUnknown;
+
+    public boolean isAmountUnknown() {
+        return openingAmountUnknown || inboundAmountUnknown;
+    }
 
     // === 金额 (财务角色可见 - @PriceSensitive) ===
     @PriceSensitive
