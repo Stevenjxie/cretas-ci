@@ -66,7 +66,7 @@ class FactoryLanguageConfigToolContractTest {
             if ("prod".equals(profiles) || "pg-prod".equals(profiles)) {
                 var service = context.getBean(FactoryLanguageConfigService.class);
                 assertThatThrownBy(() -> service.confirm("factory", "token"))
-                        .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(404));
+                        .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
                 return;
             }
             assertThat(context.getBeansOfType(FactoryLanguageRecognizer.class)).isEmpty();

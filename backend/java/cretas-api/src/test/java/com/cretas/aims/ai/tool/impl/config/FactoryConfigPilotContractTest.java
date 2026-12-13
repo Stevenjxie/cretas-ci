@@ -8,6 +8,8 @@ import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
 import com.cretas.aims.controller.FactoryConfigAssistantController;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.FactoryFeatureConfigRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.PreviewTokenService;
 import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPilot;
 import com.cretas.aims.service.config.aiconfig.FactoryConfigAssistantPreview;
@@ -28,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 
@@ -35,6 +38,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class FactoryConfigPilotContractTest {
     @ParameterizedTest
@@ -61,10 +67,15 @@ class FactoryConfigPilotContractTest {
     }
 
     @Test
-    void missingPilotRefusesAssistantAndAllServices() {
+    void missingPilotRefusesAssistantAndAllServices() throws Exception {
         try (var context = context("pg-prod", false)) {
             assertThat(context.getBeansOfType(FactoryConfigAssistantPilot.class)).isEmpty();
             var controller = context.getBean(FactoryConfigAssistantController.class);
+            var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "factory", "factory_super_admin");
+            MockMvcBuilders.standaloneSetup(controller).build()
+                    .perform(get("/api/mobile/factory/ai-config/assistant/capability")
+                            .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.enabled").value(false));
             for (String contract : List.of("language", "shortage", "trade-calibers")) {
                 denied(() -> controller.confirm("factory", contract, "token"));
             }
@@ -76,7 +87,7 @@ class FactoryConfigPilotContractTest {
 
     private static void denied(Runnable call) {
         assertThatThrownBy(call::run)
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(404));
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
     }
 
     private static AnnotationConfigApplicationContext context(String profile, boolean withPilot) {

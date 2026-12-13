@@ -63,7 +63,7 @@ class FactoryShortageConfigToolContractTest {
             if ("prod".equals(profiles) || "pg-prod".equals(profiles)) {
                 var service = context.getBean(FactoryShortageConfigService.class);
                 assertThatThrownBy(() -> service.confirm("factory", "token"))
-                        .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(404));
+                        .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
                 return;
             }
             assertThat(context.getBeansOfType(FactoryShortageConfigService.class)).isEmpty();
