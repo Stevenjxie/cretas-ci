@@ -153,6 +153,70 @@ def _run(matcher, query="已完成的订单", cfg=CFG, rows=ROWS, hints=None):
                                   phrase_candidate_codes=hints))
 
 
+@pytest.mark.parametrize("scores,none,expected", [
+    pytest.param({"PURCHASE_ORDER_PERIOD_SUMMARY": .80}, .15, ["PURCHASE_ORDER_PERIOD_SUMMARY"], id="R05"),
+    pytest.param({"PRODUCTION_BATCH_COUNT_QUERY": .96}, .02, ["PRODUCTION_BATCH_COUNT_QUERY"], id="R15"),
+    pytest.param({"MATERIAL_BATCH_QUERY": .01, "INVENTORY_SUMMARY": .04}, .75,
+                 ["INVENTORY_SUMMARY", "MATERIAL_BATCH_QUERY"], id="R04"),
+    pytest.param({"MATERIAL_BATCH_QUERY": .05, "INVENTORY_SUMMARY": .07,
+                  "TODAY_RECEIPTS": .01, "LOW_STOCK_ALERT": .01}, .65,
+                 ["INVENTORY_SUMMARY", "MATERIAL_BATCH_QUERY", "LOW_STOCK_ALERT", "TODAY_RECEIPTS"], id="R01"),
+    pytest.param({}, .99, [], id="no-positive"),
+])
+def test_b411_clarification(monkeypatch, _isolate, scores, none, expected, caplog):
+    from types import SimpleNamespace
+    from ai.api import _log_decision
+
+    business = {**scores, "BALANCE_SHEET": 0.0, "PRODUCTION_MATERIAL_USAGE": 0.0}
+    rows = [dict(ROWS[0], id=str(i), intent_code=c, intent_name=c) for i, c in enumerate(business)]
+
+    class Matcher(ScriptedMatcher):
+        async def shortlist(self, *args):
+            return list(business)
+
+    _aliyun(monkeypatch, _isolate, dist={**business, NONE_KEY: none, CLARIFY_KEY: .01})
+    monkeypatch.setenv("AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", "0.37")
+    trace = em.start_decision_trace()
+    try:
+        result = _run(Matcher(act={"NEED_CLARIFY": .98, "NEW_TASK": .02}), rows=rows)
+        assert result.requiresConfirmation
+        assert [c.intentCode for c in result.topCandidates] == expected
+        assert all(c.confidence > 0 for c in result.topCandidates)
+        if len(expected) > 1:
+            assert result.timingMs["purposeConfirmationOnly"] == 1
+        else:
+            assert (result.bestMatch.intentCode if result.bestMatch else None) == next(iter(expected), None)
+        with caplog.at_level("INFO"):
+            _log_decision(SimpleNamespace(headers={"X-Correlation-ID": "b411"}),
+                          SimpleNamespace(factoryId=FACTORY, history=[], taskState=None, query="test"),
+                          result, trace["_decision_log"])
+        assert "intent_decision_result corr=b411 " in caplog.text
+        assert "act_source=qwen_act act_threshold=0.3700 zero_score_dropped=2" in caplog.text
+    finally:
+        em._decision_trace.set(None)
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_b411_act_fallback_log(monkeypatch, _isolate, available):
+    _aliyun(monkeypatch, _isolate, dist={"ORDER_LIST": .4, NONE_KEY: .3})
+
+    async def act(*args):
+        if not available:
+            raise _boom("timeout")
+        return {"NEED_CLARIFY": .98}
+
+    monkeypatch.setattr(fc, "aliyun_act", act)
+    trace = em.start_decision_trace()
+    try:
+        result = _run(ScriptedMatcher(act=_boom("timeout")))
+        assert [c.intentCode for c in result.topCandidates] == ["ORDER_LIST"]
+        detail = trace["_decision_log"]
+        assert detail["act_source"] == ("aliyun_act" if available else "none")
+        assert detail["act_threshold"] == (.2 if available else None)
+    finally:
+        em._decision_trace.set(None)
+
+
 def test_abstention_keeps_ranked_candidates_for_explicit_choice(monkeypatch, _isolate):
     _aliyun(monkeypatch, _isolate, dist={NONE_KEY: 0.4, "ORDER_STATUS": 0.3,
                                          "ORDER_LIST": 0.2, "RETURN_ORDER_CREATE": 0.1})

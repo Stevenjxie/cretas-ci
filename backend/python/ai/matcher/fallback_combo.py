@@ -186,6 +186,8 @@ class FallbackDecision:
     failures: Dict[str, str] = field(default_factory=dict)         # 哪一边、为什么失败 (计数用)
     timing: Dict[str, int] = field(default_factory=dict)
     choice_probs: Dict[str, float] = field(default_factory=dict)   # 原完整分布，包含特殊选项
+    act_source: str = 'none'
+    act_threshold: Optional[float] = None
 
 
 def _state_text(query: str, role: Optional[str], history, options: List[Dict[str, Any]], notes: str = '') -> str:
@@ -389,6 +391,9 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
     def done(fd: FallbackDecision) -> FallbackDecision:
         fd.failures, fd.timing = failures, timing
         fd.clarify_a = act_clarify
+        if act is not None:
+            # In local mode qwen_act delegates directly to aliyun_act.
+            fd.act_source = act_source if decision_cloud_enabled() else 'aliyun_act'
         fd.intent_source = (source if decision_cloud_enabled() else 'local') if intent is not None else None
         fd.choice_probs = intent or {}
         timing['fallbackMs'] = int((time.time() - t0) * 1000)
@@ -398,7 +403,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         return done(FallbackDecision(hop='buttons', outcome='CLARIFY', intent=None, top=[], reason='no_model_signal'))
     real = _real_ranked(intent)
     # 只用于澄清展示，直接执行和写确认仍由 decide_v3 按原始模型顺序判定。
-    clarify_options = sorted(real, key=lambda c: (-real[c], c))[:5]
+    clarify_options = sorted((c for c in real if real[c] > 0), key=lambda c: (-real[c], c))[:5]
     clarify_intent = clarify_options[0] if clarify_options else None
     if act is None:
         # 只有意图没有动作: 不知道这是续句 / 取消 / 要先问 ⇒ 宁可先问, ⛔ 不直接执行
@@ -436,7 +441,7 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         d = dict(d, intent=clarify_intent, top=clarify_options)
     return done(FallbackDecision(hop='combo' if source == 'aliyun' else 'qwen_only', outcome=d['outcome'],
                                  intent=d['intent'], top=d['top'], act=d['act'], reason=d['reason'],
-                                 intent_probs=real, clarify_p=clarify_p))
+                                 intent_probs=real, clarify_p=clarify_p, act_threshold=clarify_t))
 
 
 __all__ = ['ACTS', 'ACT_TEXT', 'CLARIFY_RULES', 'CLARIFY_RULES_V3', 'META_CONTINUE', 'HOPS', 'decide_v3',

@@ -460,6 +460,8 @@ class Orchestrator:
                     'codes': codes or [], 'purpose': 'WRITE_REQUEST', 'purpose_parse': purpose_meta['parse'], 'purposeSource': purpose_meta['source'],
                     'b_available': fallback is not None and fallback.intent_source == 'aliyun',
                     'clarify_a': fallback.clarify_a if fallback is not None else None,
+                    'act_source': fallback.act_source if fallback else 'none',
+                    'act_threshold': fallback.act_threshold if fallback else None,
                     'fallback_outcome': fallback.outcome if fallback is not None else None,
                     'fallback_intent': fallback.intent if fallback is not None else None,
                     'gate': 'not_evaluated',
@@ -627,6 +629,10 @@ class Orchestrator:
                 'b_available': fallback is not None and fallback.intent_source == 'aliyun',
                 'purpose': purpose.value if purpose is not None else ('UNAVAILABLE' if purpose_enabled else 'DISABLED'),
                 'clarify_a': fallback.clarify_a if fallback is not None else None,
+                'act_source': fallback.act_source if fallback else 'none',
+                'act_threshold': fallback.act_threshold if fallback else None,
+                'zero_score_dropped': sum(model_probs.get(c) == 0 for c in codes or [] if c in by_code)
+                if result is not None and (result.requiresConfirmation or timing.get("decisionClarify")) else 0,
                 'fallback_outcome': fallback.outcome if fallback is not None else None,
                 'fallback_intent': fallback.intent if fallback is not None else None,
                 'f2_prime': int(f2_prime),
@@ -700,7 +706,7 @@ class Orchestrator:
                              and fallback.reason == "clarify_signal")
             if (result is not None and result.requiresConfirmation
                     and (fallback_asks or winner not in (None, NONE_KEY))):
-                candidates = [c for c in result.topCandidates if c.confidence and model_probs.get(c.intentCode, 0) > 0]
+                candidates = [c for c in result.topCandidates if model_probs.get(c.intentCode, 0) > 0]
                 parent_buttons = purpose == RequestPurpose.UNRESOLVED and bool(timing.get("decisionClarify"))
                 if len(candidates) >= 2 and (not restricted or parent_buttons):
                     clarification = self._none_result(query, timing, t0)
@@ -757,7 +763,7 @@ class Orchestrator:
             return result
         if _is_write_row(by_code[selected]):
             held = self._purpose_result(purpose, query, timing, t0)
-            held.topCandidates = result.topCandidates[:1]
+            held.topCandidates = [c for c in result.topCandidates[:1] if model_probs.get(c.intentCode, 0) > 0]
             held.timingMs["purposeConfirmationOnly"] = 1
             return held
         result.topCandidates = [c for c in result.topCandidates if not _is_write_row(by_code[c.intentCode])]
@@ -969,12 +975,12 @@ class Orchestrator:
             ranked.sort(key=lambda kv: (-kv[1], kv[0]))
         candidates = []
         for i, (code, p) in enumerate(ranked[:5]):
-            if i >= 2 and p < 0.03:  # 澄清按钮至少两个, 其余只留有分量的
+            if p <= 0 or (i >= 2 and p < 0.03):
                 break
             row = by_code[code]
             candidates.append(CandidateIntentDto(
                 intentCode=code, intentName=row.get("intent_name") or code,
-                intentCategory=row.get("intent_category"), confidence=round(float(p), 4),
+                intentCategory=row.get("intent_category"), confidence=round(float(p), 4) or float(p),
                 matchMethod=MatchMethod.LLM, description=row.get("description"),
             ))
         timing["totalMs"] = int((time.time() - t0) * 1000)
@@ -1023,14 +1029,14 @@ class Orchestrator:
             timing["fallbackNoSignal"] = 1
         codes: List[str] = []
         for c in ([fb.intent] if fb.intent else []) + list(fb.top):
-            if c in by_code and c not in codes:
+            if c in by_code and c not in codes and fb.intent_probs.get(c, 0.0) > 0:
                 codes.append(c)
         candidates = []
         for c in codes[:5]:
             row = by_code[c]
             candidates.append(CandidateIntentDto(
                 intentCode=c, intentName=row.get("intent_name") or c, intentCategory=row.get("intent_category"),
-                confidence=round(float(fb.intent_probs.get(c, 0.0)), 4),
+                confidence=round(float(fb.intent_probs[c]), 4) or float(fb.intent_probs[c]),
                 matchMethod=MatchMethod.LLM, description=row.get("description"),
             ))
         timing["decisionClarify"] = 1
