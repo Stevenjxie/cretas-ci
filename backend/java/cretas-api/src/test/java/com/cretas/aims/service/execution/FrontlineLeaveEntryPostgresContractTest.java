@@ -172,14 +172,6 @@ class FrontlineLeaveEntryPostgresContractTest {
     @ParameterizedTest
     @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
     void hrReadOnlyDispatcherCanConfirmOwnLeave(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
-        MockMvc behalf = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, BEHALF, Map.of("applicantName", "张三"));
-        JsonNode denied = run(behalf, entry, dispatcher, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
-                "context", Map.of("applicantUserId", teammate.getId())));
-        assertThat(denied.path("message").asText()).contains("只能为本人");
-        assertThat(denied.hasNonNull("confirmableAction")).isFalse();
-        assertThat(tokens.count()).isZero();
-        assertThat(leaves.count()).isZero();
-
         MockMvc mvc = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, REQUEST, Map.of());
         JsonNode preview = run(mvc, entry, dispatcher, FACTORY, Map.of("userInput", REQUEST, "mode", "WRITE"));
         assertThat(preview.path("status").asText()).isEqualTo("PREVIEW");
@@ -193,6 +185,18 @@ class FrontlineLeaveEntryPostgresContractTest {
             assertThat(leave.getUserId()).isEqualTo(dispatcher.getId());
             assertThat(leave.getStatus()).isEqualTo(HrRequestStatus.SUBMITTED);
         });
+    }
+
+    @ParameterizedTest
+    @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
+    void hrReadOnlyDispatcherCannotFileForAnotherUser(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
+        MockMvc behalf = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, BEHALF, Map.of("applicantName", "张三"));
+        JsonNode denied = run(behalf, entry, dispatcher, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
+                "context", Map.of("applicantUserId", teammate.getId())));
+        assertThat(denied.path("message").asText()).contains("只能为本人");
+        assertThat(denied.hasNonNull("confirmableAction")).isFalse();
+        assertThat(tokens.count()).isZero();
+        assertThat(leaves.count()).isZero();
     }
 
     @ParameterizedTest
