@@ -3,6 +3,7 @@ ALTER TABLE material_settlement_reversals
     ADD COLUMN IF NOT EXISTS settlement_id VARCHAR(191),
     ADD COLUMN IF NOT EXISTS detail_id BIGINT,
     ADD COLUMN IF NOT EXISTS net_posted_qty NUMERIC(18,6),
+    ADD COLUMN IF NOT EXISTS unstamped_report_qty NUMERIC(18,6),
     ADD COLUMN IF NOT EXISTS interim BOOLEAN;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_settlement_reversal_detail

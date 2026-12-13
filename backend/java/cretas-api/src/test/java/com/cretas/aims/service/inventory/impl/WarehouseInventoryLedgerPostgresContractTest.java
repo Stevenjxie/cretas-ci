@@ -878,37 +878,41 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true,5,1", "false,6,0"})
-    void reversalPreservesBothPostingPeriodsAndRestoresOnlyInThird(boolean reportFirst, String firstQty, String secondQty) {
+    @CsvSource({"REPORT,5,1", "FORMAL,6,0", "TIE,0,8"})
+    void reversalPreservesBothPostingPeriodsAndRestoresOnlyInThird(String order, String firstQty, String secondQty) {
+        boolean reportFirst = order.equals("REPORT");
+        boolean tie = order.equals("TIE");
         var third = today.withDayOfMonth(1);
         var first = third.minusMonths(2);
         var second = third.minusMonths(1);
-        var stock = batch("REV-RAW", SOURCE, first.minusDays(1), "10", "6", material.getCreatedBy());
-        var settlement = formalSettlement((reportFirst ? second : first).atTime(10, 0));
+        var stock = batch("REV-RAW", SOURCE, first.minusDays(1), "20", tie ? "8" : "6", material.getCreatedBy());
+        var settlement = formalSettlement((reportFirst || tie ? second : first).atTime(10, 0));
         formalLine(settlement, stock, "2");
         formalLine(settlement, stock, "4");
-        var stamp = (reportFirst ? first : second).atTime(9, 0);
+        var stamp = tie ? settlement.getSettledAt() : (reportFirst ? first : second).atTime(9, 0);
         var production = ProductionBatch.builder().factoryId(FACTORY).batchNumber("REV-PRODUCTION")
                 .productTypeId("SKU-A").productionPlanId(settlement.getProductionPlanId()).quantity(BigDecimal.TEN)
                 .unit("kg").status(ProductionBatchStatus.IN_PROGRESS).build();
         em.persist(production);
-        var row = processRow(production.getId(), settlement.getProductionPlanId());
-        for (String qty : List.of("2", "3")) {
-            consumption(stock, qty, "PACKAGING", stamp, stamp, material.getCreatedBy())
-                    .setProductionBatchId(production.getId());
+        processRow(production.getId(), settlement.getProductionPlanId());
+        for (String qty : List.of("2", tie ? "6" : "3")) {
+            var report = consumption(stock, qty, "PACKAGING", stamp, stamp, material.getCreatedBy());
+            report.setProductionBatchId(production.getId());
+            if (reportFirst) report.setProductionPlanId(settlement.getProductionPlanId());
         }
         em.flush();
         var before1 = ledger.getLedger(FACTORY, first, second.minusDays(1), MATERIAL).get(0);
         var before2 = ledger.getLedger(FACTORY, second, third.minusDays(1), MATERIAL).get(0);
         assertThat(before1.getOutboundProductionQty()).isEqualByComparingTo(firstQty);
         assertThat(before2.getOutboundProductionQty()).isEqualByComparingTo(secondQty);
-        var postings = InventoryLedgerServiceImpl.capturePostings(em, FACTORY, settlement.getId());
-        row.setDeletedAt(LocalDateTime.now());
-        var target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(reportReversal);
-        Boolean restored = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target,
-                "restoreSettlementConsumption", FACTORY, settlement.getProductionPlanId(), production.getId(),
-                1L, material.getCreatedBy(), List.of(), true, null, new java.util.HashMap<>(), postings);
-        assertThat(restored).isTrue();
+        var log = com.cretas.aims.entity.ReportReversalLog.builder().factoryId(FACTORY)
+                .planId(settlement.getProductionPlanId()).batchId(production.getId())
+                .submittedBy(material.getCreatedBy()).reason("ledger contract")
+                .status(com.cretas.aims.entity.ReportReversalLog.ReversalStatus.PENDING).build();
+        em.persist(log);
+        em.flush();
+        reportReversal.executeReversal(log.getId(), FACTORY);
+        assertThat(log.getStatus()).isEqualTo(com.cretas.aims.entity.ReportReversalLog.ReversalStatus.DONE);
         em.flush();
         em.clear();
         assertThat(jdbc.queryForList("""
@@ -929,6 +933,23 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(reversal.getOpeningQty()).isEqualByComparingTo(before2.getClosingQty());
         assertThat(reversal.getOutboundProductionQty()).isEqualByComparingTo("-6");
         assertThat(reversal.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+        var next = new ProductionSettlement();
+        next.setId("RESETTLED");
+        next.setFactoryId(FACTORY);
+        next.setProductionPlanId(settlement.getProductionPlanId());
+        next.setPlanNumber("FORMAL-PLAN");
+        next.setIdempotencyKey("RESETTLED");
+        next.setPlannedQuantity(BigDecimal.TEN);
+        next.setPlanStatusAfter(ProductionPlanStatus.COMPLETED);
+        next.setSettledAt(LocalDateTime.now());
+        em.persist(next);
+        var current = em.find(MaterialBatch.class, stock.getId());
+        current.setUsedQuantity(current.getUsedQuantity().add(new BigDecimal("6")));
+        formalLine(next, current, "6");
+        em.flush();
+        var resettled = ledger.getLedger(FACTORY, third, today, MATERIAL).get(0);
+        assertThat(resettled.getOutboundProductionQty()).isZero();
+        assertThat(resettled.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
         jdbc.update("UPDATE material_settlement_reversals SET detail_id = -detail_id WHERE factory_id = ?", FACTORY);
         assertThatThrownBy(() -> ledger.getLedger(FACTORY, first, today, MATERIAL))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("明细关联");
@@ -939,7 +960,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
         em.flush();
         jdbc.execute("DROP TABLE settlement_reversal_report_coverage");
         jdbc.execute("ALTER TABLE material_settlement_reversals DROP COLUMN production_plan_id, DROP COLUMN settlement_id,"
-                + " DROP COLUMN detail_id, DROP COLUMN net_posted_qty, DROP COLUMN interim");
+                + " DROP COLUMN detail_id, DROP COLUMN net_posted_qty, DROP COLUMN unstamped_report_qty, DROP COLUMN interim");
         jdbc.update("""
                 INSERT INTO material_settlement_reversals
                     (id,factory_id,material_type_id,batch_id,posted_at,reversed_at,posted_qty,restored_qty)

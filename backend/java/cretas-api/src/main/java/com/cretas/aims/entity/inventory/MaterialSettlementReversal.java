@@ -50,6 +50,12 @@ public class MaterialSettlementReversal {
     private Long detailId;
     @Column(name = "net_posted_qty", precision = 18, scale = 6)
     private BigDecimal netPostedQty;
+    @Column(name = "unstamped_report_qty", precision = 18, scale = 6)
+    private BigDecimal unstampedReportQty = BigDecimal.ZERO;
+
+    public void preserveUnstampedReport(Integer reportId, BigDecimal quantity) {
+        unstampedReportQty = unstampedReportQty.add(quantity.subtract(coverage.get(reportId)));
+    }
     @Column(name = "interim")
     private Boolean interim;
     @ElementCollection
