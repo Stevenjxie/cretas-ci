@@ -194,6 +194,38 @@ async def test_b289_sales_trend_sentence(chart_endpoint, locale, metric, low, fl
     provider.assert_not_awaited()
 
 
+@pytest.mark.parametrize("locale,output,quality,cost", [
+    ("it-IT", "Produzione giornaliera（kg）", "Tasso di conformità（%）", "Costo giornaliero（元）"),
+    ("en-US", "Daily output（kg）", "Pass rate（%）", "Daily cost（元）"),
+    ("zh-CN", "日产量（kg）", "合格率（%）", "日成本（元）"),
+])
+@pytest.mark.parametrize("kind", ["production", "quality", "cost"])
+async def test_factory_trend_metric_label(chart_endpoint, locale, output, quality, cost, kind):
+    # B712: captured Italian labels and extrema, reduced series in chartFactRequest shape.
+    client, *_ = chart_endpoint
+    metric, dates, values = {
+        "production": (output, ["2026-10-01", "2026-10-03"], [17021.16, 2568]),
+        "quality": (quality, ["2026-10-07", "2026-10-31"], [85.9, 99.6]),
+        "cost": (cost, ["2026-10-01", "2026-10-02"], [120, 140]),
+    }[kind]
+    body = {
+        "chart_type": "BAR" if kind == "cost" else "LINE",
+        "x_dim": "category" if kind == "cost" else "time",
+        "y_metric": "other", "aggregation": "unknown", "domain": "factory",
+        "data_pattern": "source-required", "permission_tier": "finance_visible",
+        "factory_id": FACTORY, "series_values": values, "series_labels": dates, "series_metric": metric,
+    }
+    answer = await client.post(PATH, json=body, headers={**headers(), "Accept-Language": locale})
+    assert answer.status_code == 200
+    finding = answer.json()["data"]["finding"]
+    assert finding.startswith(metric + " · "), finding
+
+
+@pytest.mark.parametrize("invalid", ["a\nb", "<script>", "à" * 41, "a×b", "a÷b"])
+def test_display_metric_rejects_invalid_labels(invalid):
+    assert chart_insight._display_metric(invalid) == ""
+
+
 async def test_b484_unverified_yield_trend_rules_path_leads_with_low_days(chart_endpoint):
     """B484: 良品率趋势 (来源未核实, 有「当天无报工」空点) 的图下文字: 指标名是「良品率」不是「指标」,
     先说最低日和明显偏低的日期, 不再只剩「10-31为 99.50」。"""
