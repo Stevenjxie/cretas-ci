@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from datetime import datetime
 from io import BytesIO
 from types import SimpleNamespace
 
+import jwt
 import pytest
-from fastapi import BackgroundTasks, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
+from httpx import ASGITransport, AsyncClient
 from starlette.requests import Request
 
+from auth_middleware import JWTAuthMiddleware
 from smartbi.api import excel_async
 
 
@@ -73,7 +77,8 @@ class _StatusDb:
 
 @pytest.mark.parametrize(
     ("request_factory", "form_factory", "status"),
-    [(None, "REST-1", 401), ("REST-1", "REST-2", 403)],
+    [(None, "REST-1", 401), ("REST-1", "REST-2", 403),
+     ("PLATFORM", None, 403), (" ", None, 401)],
 )
 def test_async_upload_rejects_missing_or_cross_tenant_before_filesystem(
     monkeypatch, request_factory, form_factory, status,
@@ -98,6 +103,17 @@ def test_async_upload_rejects_missing_or_cross_tenant_before_filesystem(
     assert exc.value.status_code == status
 
 
+@pytest.mark.parametrize("query", [b"factory_id=F001", b"factoryId=F001&factoryId=F006"])
+async def test_async_upload_rejects_conflicting_query(query):
+    with pytest.raises(HTTPException) as exc:
+        await excel_async.auto_parse_async(
+            background_tasks=BackgroundTasks(), request=_request("F006", query),
+            file=UploadFile(filename="orders.xlsx", file=BytesIO(b"xlsx")),
+            factory_id="F006", factoryId=None,
+        )
+    assert exc.value.status_code == 403
+
+
 def test_async_upload_accepts_matching_state_and_persists_same_tenant(monkeypatch, tmp_path):
     db = _UploadDb()
     monkeypatch.setattr(excel_async, "SessionLocal", lambda: db)
@@ -119,6 +135,45 @@ def test_async_upload_accepts_matching_state_and_persists_same_tenant(monkeypatc
     assert response.status_code == 202
     assert json.loads(response.body)["uploadId"] == 73
     assert db.added.factory_id == "REST-1"
+
+
+@pytest.mark.parametrize(("fields", "size", "expected"), [
+    ({"factory_id": ""}, 61_415_153, 202),  # ExcelUpload.vue > 50 MiB
+    ({}, 16, 202),
+    ({"factoryId": "F006"}, 16, 202),
+    ({"factory_id": "F001"}, 16, 403),
+    ({"factory_id": "F006", "factoryId": "F001"}, 16, 403),
+    ({"factory_id": ["F001", "F006"]}, 16, 403),
+])
+async def test_async_multipart_uses_verified_factory(monkeypatch, tmp_path, fields, size, expected):
+    db = _UploadDb()
+    jobs = []
+
+    async def capture_job(**kwargs):
+        jobs.append(kwargs)
+
+    monkeypatch.setattr(excel_async, "SessionLocal", lambda: db)
+    monkeypatch.setattr(excel_async, "ASYNC_TMP_DIR", str(tmp_path))
+    monkeypatch.setattr(excel_async, "_async_worker_impl", capture_job)
+    secret = secrets.token_hex(32)
+    app = FastAPI()
+    app.add_middleware(JWTAuthMiddleware, jwt_secret=secret)
+    app.include_router(excel_async.router)
+    token = jwt.encode({"factoryId": "F006", "userId": 42, "role": "viewer"}, secret, algorithm="HS256")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/smartbi/excel/auto-parse-async",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": ("orders.xlsx", b"x" * size)}, data=fields,
+        )
+    assert response.status_code == expected, response.text
+    if expected == 202:
+        assert response.json()["bytesReceived"] == size
+        assert response.json()["uploadId"] == db.added.id == 73
+        assert len(jobs) == 1
+        assert jobs[0]["factory_id"] == db.added.factory_id == "F006"
+    else:
+        assert db.added is None and not jobs and not list(tmp_path.iterdir())
 
 
 def test_status_query_or_headers_cannot_impersonate_tenant_before_db(monkeypatch):
