@@ -198,6 +198,7 @@ export function factoryTrendOverview(
 // ---------------------------------------------------------------- KPI
 
 export interface FactoryKpiLike {
+  amountsHidden?: boolean;
   unitCost?: Num;
   bomVarianceRate?: Num;
   avgCycleTime?: Num;
@@ -218,15 +219,17 @@ export function fmtCycleMinutes(minutes: number): string {
 /** 概览只放读数可靠的四项; OEE、一次合格率、准时交付等在下方「KPI·指标」看板看 */
 export function factoryKpiOverview(k: FactoryKpiLike | null | undefined): OverviewBlock {
   const bullets: string[] = [];
-  const hasUnitCost = !!k && has(k.unitCost);
+  const hidden = k?.amountsHidden === true;
+  const hasUnitCost = !hidden && !!k && has(k.unitCost);
+  if (hidden) bullets.push(`${tx('common.blacklakeCost.detail.unitCost')} ${tx('common.dashboard.procurement.amountsHidden')}`);
   if (hasUnitCost) bullets.push(tx('common.bizOverview.unitCost', { value: (k!.unitCost as number).toFixed(2) }));
-  if (k && has(k.bomVarianceRate)) {
+  if (!hidden && k && has(k.bomVarianceRate)) {
     bullets.push(tx('common.bizOverview.bomVariance', { value: k.bomVarianceRate.toFixed(2), over: k.bomVarianceRate > 5 ? tx('common.bizOverview.bomOver') : '' }));
   }
   if (k && has(k.avgCycleTime)) bullets.push(tx('common.bizOverview.cycle', { value: fmtCycleMinutes(k.avgCycleTime) }));
   if (k && has(k.outputCompletionRate)) bullets.push(tx('common.bizOverview.completion', { value: k.outputCompletionRate.toFixed(1) }));
   // 没有成本数据时如实说没有 (后端无成本返 null), 不显示「0.00 元」
-  if (bullets.length && !hasUnitCost) bullets.unshift(tx('common.bizOverview.unitCostNone'));
+  if (bullets.length && !hidden && !hasUnitCost) bullets.unshift(tx('common.bizOverview.unitCostNone'));
   return block(
     bullets,
     tx('common.bizOverview.kpiEmpty'),
