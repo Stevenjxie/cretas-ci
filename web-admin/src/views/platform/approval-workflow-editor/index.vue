@@ -178,6 +178,7 @@
       <div v-if="useStepList" class="editor-body step-mode">
         <StepListEditor
           :steps="stepFlow ?? []"
+          :single-signer="isShortage"
           :directory="approvalDirectory"
           :directory-loading="directoryLoading"
           :directory-error="directoryError"
@@ -192,7 +193,7 @@
           只能手敲 URL)。⇒ 把那扇门在这里打开。
           ⛔ 不是把步骤列表换成画布: 简单串行审批用列表确实更省事, 默认不变。
         -->
-        <div v-if="canEditDraft" class="step-mode-escape">
+        <div v-if="canEditDraft && !isShortage" class="step-mode-escape">
           <div class="step-mode-escape-text">
             <strong>要加条件分支、并行审批或汇签？</strong>
             <span>步骤列表只能配「一级一级往下审」和「抄送」。这几种结构要用画布拉节点。</span>
@@ -405,6 +406,7 @@ import JoinNode from './components/nodes/JoinNode.vue'
 import NotifyNode from './components/nodes/NotifyNode.vue'
 import EndNode from './components/nodes/EndNode.vue'
 import PropertyPanel from './components/PropertyPanel.vue'
+import { i18n } from '@/i18n'
 import StepListEditor from './components/StepListEditor.vue'
 import ApprovalWorkflowAIComposer from './components/ApprovalWorkflowAIComposer.vue'
 import WorkflowSimulator from './components/WorkflowSimulator.vue'
@@ -715,7 +717,9 @@ const groupedDecisionTypeOptions = computed<Record<string, DecisionTypeMetadataD
 
 // ==================== Computed ====================
 
+const isShortage = computed(() => selectedDecisionType.value === 'SHORTAGE_DECISION')
 const selectedDecisionTypeLabel = computed(() => (
+  isShortage.value ? i18n.global.t('common.shortageDecision.name') :
   decisionTypeMetadata.value.find(
     (item) => item.decisionType === selectedDecisionType.value,
   )?.chineseName ?? selectedDecisionType.value
@@ -771,10 +775,25 @@ const canEditDraft = computed(() => !showNoApproval.value && !readOnlyWorkflow.v
  * 时画布节点是空的(见 createDefaultDraft), 若这里仍只判 nodes.length, 保存按钮会对
  * 一个已经加好步骤的新审批流恒为 disabled。
  */
+function applyStepPolicy(steps: ApprovalStep[]): ApprovalStep[] {
+  if (!isShortage.value) return steps
+  return steps.map(step => step.type === 'approval'
+    ? { ...step, emptyAction: 'block', mode: 'or', delegateUserId: undefined, delegateUserLabel: undefined }
+    : step)
+}
+
+const validSigner = computed(() => {
+  if (!isShortage.value || !useStepList.value) return true
+  const steps = stepFlow.value
+  return steps?.length === 1 && steps[0].type === 'approval'
+    && steps[0].approver.roles.length === 0 && steps[0].approver.userIds.length === 1
+})
+
 const canSave = computed(() => Boolean(
   canEditDraft.value
   && workflowName.value
   && selectedDecisionType.value
+  && validSigner.value
   && (useStepList.value ? (stepFlow.value?.length ?? 0) > 0 : nodes.value.length > 0),
 ))
 const canPublish = computed(() => currentWorkflow.value?.publishStatus === 'draft')
@@ -916,7 +935,7 @@ function markDraftChanged() {
  */
 function onStepsUpdate(next: ApprovalStep[]) {
   if (!canEditDraft.value) return
-  stepFlow.value = next
+  stepFlow.value = applyStepPolicy(next)
   markDraftChanged()
 }
 
@@ -1407,7 +1426,7 @@ function onDeleteSelected() {
  */
 function serializeStepFlow(): CreateWorkflowRequest | null {
   const steps = stepFlow.value
-  if (!steps) return null
+  if (!steps || !validSigner.value) return null
   try {
     const graph = stepsToGraph({ steps })
     return {
@@ -1500,7 +1519,7 @@ async function deserializeGraph(dto: ApprovalWorkflowDTO) {
    *    ⇒ 步骤列表模式下的保存不可能写回一个被前端丢空的图。
    */
   const flow = graphToSteps(parsedNodes, parsedEdges, dto.startNodeId)
-  stepFlow.value = flow ? flow.steps : null
+  stepFlow.value = flow ? applyStepPolicy(flow.steps) : null
   // ⚠️ 原因必须由 explainStepListFallback **算出来**，⛔ 不许在这里硬编码一句 ——
   // 那句话对「终端 id 不匹配」「有环」「缺通过出边」等原因是假话（本仓 2026-09-01
   // 的事故教训：错的原因会让人去找一个不存在的分支）。graphToSteps 与
@@ -1605,7 +1624,7 @@ function switchBackToStepList(): void {
     ).catch(() => { /* 关闭即可 */ })
     return
   }
-  stepFlow.value = flow.steps
+  stepFlow.value = applyStepPolicy(flow.steps)
   forceGraphMode.value = false
 }
 

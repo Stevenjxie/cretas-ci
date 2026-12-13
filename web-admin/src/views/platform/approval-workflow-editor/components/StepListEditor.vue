@@ -21,6 +21,7 @@
  *
  * 本组件只负责**编辑步骤数组**，不碰接口、不碰版本语义 —— 那些留在 index.vue。
  */
+import { i18n } from '@/i18n'
 import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import type {
@@ -31,6 +32,7 @@ import type {
 import type { ApprovalStep, StepType } from '../lib/stepGraph'
 
 const props = defineProps<{
+  singleSigner?: boolean
   steps: ApprovalStep[]
   directory: ApprovalDirectory | null
   directoryLoading?: boolean
@@ -79,7 +81,22 @@ function patchApprover(index: number, patch: Partial<ApprovalStep['approver']>) 
   patchStep(index, { approver: { ...target.approver, ...patch } })
 }
 
+function selectedUsers(step: ApprovalStep) {
+  const { roles, userIds } = step.approver
+  if (!props.singleSigner) return userIds
+  return !roles.length && userIds.length === 1 ? userIds[0] : undefined
+}
+
+function updateUsers(index: number, value: string[] | string | undefined) {
+  if (props.singleSigner) {
+    patchApprover(index, { roles: [], userIds: typeof value === 'string' && value ? [value] : [] })
+  } else {
+    patchApprover(index, { userIds: Array.isArray(value) ? value.map(String) : [] })
+  }
+}
+
 function addStep(type: StepType) {
+  if (props.singleSigner && (type !== 'approval' || approvalStepCount.value)) return
   const ordinal = props.steps.filter(s => s.type === type).length + 1
   commit([
     ...props.steps,
@@ -89,7 +106,7 @@ function addStep(type: StepType) {
       label: type === 'cc' ? `抄送${ordinal}` : `第 ${approvalStepCount.value + 1} 级审批`,
       approver: { roles: [], userIds: [] },
       mode: 'or',
-      emptyAction: 'pass',
+      emptyAction: props.singleSigner ? 'block' : 'pass',
     },
   ])
 }
@@ -131,6 +148,9 @@ function approverSummary(step: ApprovalStep): string {
     const n = step.approver.roles.length + step.approver.userIds.length
     return n === 0 ? '未选抄送对象，这一步不会通知任何人' : `抄送 ${n} 个对象`
   }
+  if (props.singleSigner && (step.approver.roles.length || step.approver.userIds.length !== 1)) {
+    return i18n.global.t('common.shortageDecision.choose')
+  }
   const roleNames = step.approver.roles
     .map(r => roles.value.find(x => x.name === r)?.displayName ?? r)
   const userNames = step.approver.userIds
@@ -148,6 +168,7 @@ function approverSummary(step: ApprovalStep): string {
   if (step.approver.userIds.length > 0 && step.approver.roles.length > 0) {
     return `${who} —— 指定人员优先于角色`
   }
+  if (props.singleSigner) return who
   return step.mode === 'and' ? `${who} —— 全部通过才算通过` : `${who} —— 任一人通过即可`
 }
 </script>
@@ -232,7 +253,7 @@ function approverSummary(step: ApprovalStep): string {
 
           <el-form label-position="top" class="sl-form">
             <div class="sl-form-row">
-              <el-form-item :label="step.type === 'cc' ? '抄送角色' : '审批角色'">
+              <el-form-item v-if="!singleSigner" :label="step.type === 'cc' ? '抄送角色' : '审批角色'">
                 <el-select
                   :model-value="step.approver.roles"
                   multiple
@@ -257,17 +278,17 @@ function approverSummary(step: ApprovalStep): string {
 
               <el-form-item :label="step.type === 'cc' ? '抄送指定人员' : '指定审批人'">
                 <el-select
-                  :model-value="step.approver.userIds"
-                  multiple
+                  :model-value="selectedUsers(step)"
+                  :multiple="!singleSigner"
                   filterable
                   clearable
                   collapse-tags
                   collapse-tags-tooltip
                   :disabled="readOnly || directoryLoading"
                   :loading="directoryLoading"
-                  placeholder="不选则按角色决定"
+                  :placeholder="singleSigner ? i18n.global.t('common.shortageDecision.choose') : '不选则按角色决定'"
                   class="sl-select"
-                  @update:model-value="(v: string[]) => patchApprover(index, { userIds: v.map(String) })"
+                  @update:model-value="updateUsers(index, $event)"
                 >
                   <el-option
                     v-for="u in users"
@@ -280,7 +301,7 @@ function approverSummary(step: ApprovalStep): string {
             </div>
 
             <div v-if="step.type === 'approval'" class="sl-form-row">
-              <el-form-item label="多人时怎么算通过">
+              <el-form-item v-if="!singleSigner" label="多人时怎么算通过">
                 <el-radio-group
                   :model-value="step.mode ?? 'or'"
                   :disabled="readOnly"
@@ -294,10 +315,10 @@ function approverSummary(step: ApprovalStep): string {
               <el-form-item label="没有审批人时">
                 <el-radio-group
                   :model-value="step.emptyAction ?? 'pass'"
-                  :disabled="readOnly"
+                  :disabled="readOnly || singleSigner"
                   @update:model-value="(v: 'pass' | 'block') => patchStep(index, { emptyAction: v })"
                 >
-                  <el-radio-button value="pass">自动通过</el-radio-button>
+                  <el-radio-button v-if="!singleSigner" value="pass">自动通过</el-radio-button>
                   <el-radio-button value="block">停在这一步</el-radio-button>
                 </el-radio-group>
               </el-form-item>
@@ -317,7 +338,7 @@ function approverSummary(step: ApprovalStep): string {
                 />
               </el-form-item>
 
-              <el-form-item label="超时转派给谁">
+              <el-form-item v-if="!singleSigner" label="超时转派给谁">
                 <el-select
                   :model-value="step.delegateUserId ?? ''"
                   filterable
@@ -351,8 +372,8 @@ function approverSummary(step: ApprovalStep): string {
       </div>
 
       <div class="sl-add-row">
-        <el-button :disabled="readOnly" @click="addStep('approval')">+ 加一级审批</el-button>
-        <el-button :disabled="readOnly" @click="addStep('cc')">+ 加一个抄送</el-button>
+        <el-button v-if="!singleSigner || !approvalStepCount" :disabled="readOnly" @click="addStep('approval')">+ 加一级审批</el-button>
+        <el-button v-if="!singleSigner" :disabled="readOnly" @click="addStep('cc')">+ 加一个抄送</el-button>
       </div>
 
       <div class="sl-terminal sl-end">

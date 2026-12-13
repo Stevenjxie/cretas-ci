@@ -16,6 +16,8 @@
   "common.factoryConfigAssistant.ended": "L’anteprima è terminata. Verifica l’esito dell’operazione.",
   "common.factoryConfigAssistant.enabled": "Attivato",
   "common.factoryConfigAssistant.disabled": "Disattivato",
+  "common.shortageDecision.name": "Decisione sulla carenza di materiali",
+  "common.shortageDecision.choose": "Seleziona un solo approvatore",
   "common.smartBiNav.productionAnalysis": "Analisi dei dati di produzione",
   "common.smartBiNav.bomComparison": "Confronto consumi distinta base",
   "common.smartBiNav.processIo": "Quantità in ingresso e quantità prodotta per fase di produzione",

@@ -41,6 +41,18 @@ vi.mock('../composables/useCanvasEditor', async () => {
   return { useCanvasEditor: () => canvasHarness.state };
 });
 
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
+vi.mock('@/api/approvalWorkflow', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/approvalWorkflow')>(),
+  getDecisionTypes: async () => ({ success: true, data: ['SHORTAGE_DECISION'] }),
+  getDecisionTypesMetadata: async () => ({ success: true, data: [] }),
+  getWorkflowsByDecisionType: async () => ({ success: true, data: [] }),
+  getApprovalDirectory: async () => ({ roles: [], users: [] }),
+}));
+
+import { buildApprovalCatalog, buildOaCanvasQuery } from '@/views/system/approval-chains/approvalCatalog';
+import ApprovalWorkflowEditor from '../../approval-workflow-editor/index.vue';
+import StepListEditor from '../../approval-workflow-editor/components/StepListEditor.vue';
 import CanvasEditor from '../index.vue';
 
 describe('Canvas editor route query synchronization', () => {
@@ -61,6 +73,48 @@ describe('Canvas editor route query synchronization', () => {
     await nextTick();
     expect(canvasHarness.state.activeTab.value).toBe('approval');
 
+    wrapper.unmount();
+  });
+
+  it('opens the shortage chain in step mode and generates a single blocking approval', async () => {
+    const [item] = buildApprovalCatalog([{
+      decisionType: 'SHORTAGE_DECISION', chineseName: '缺料决定', description: '',
+      category: 'QUALITY_MATERIAL', defaultApproverRoles: [], moduleCode: 'SHORTAGE_DECISION', wired: true,
+    }], [], []);
+    routerHarness.route.query = buildOaCanvasQuery(item);
+    const wrapper = shallowMount(CanvasEditor, {
+      global: { stubs: { ApprovalWorkflowEditor: false, StepListEditor: false } },
+    });
+    await flushPromises();
+    const editor = wrapper.getComponent(ApprovalWorkflowEditor);
+    expect(editor.props()).toMatchObject({ initialDecisionType: 'SHORTAGE_DECISION', lockDecisionType: true });
+    const vm = (editor.vm as any).$.setupState;
+    await vm.enableApprovalDraft();
+    await flushPromises();
+    const list = editor.getComponent(StepListEditor);
+    expect(list.props('singleSigner')).toBe(true);
+    const controls = (list.vm as any).$.setupState;
+    controls.addStep('approval');
+    await nextTick();
+    expect(list.props('steps')[0].emptyAction).toBe('block');
+    expect(vm.canSave).toBe(false);
+    controls.patchApprover(0, { userIds: ['42', '43'] });
+    expect(vm.canSave).toBe(false);
+    await nextTick();
+    controls.updateUsers(0, '42');
+    await nextTick();
+    controls.addStep('cc');
+    controls.addStep('approval');
+    await nextTick();
+    expect(vm.canSave).toBe(true);
+    expect(vm.serializeStepFlow()).toMatchObject({
+      decisionType: 'SHORTAGE_DECISION',
+      nodes: [
+        { type: 'start' },
+        { type: 'approval', config: { approverUserIds: ['42'], approverRoles: [], requiredApprovers: 1, approvalMode: 'or', emptyAction: 'block' } },
+        { type: 'end' }, { type: 'end' },
+      ],
+    });
     wrapper.unmount();
   });
 });
