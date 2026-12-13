@@ -25,6 +25,10 @@ import java.util.Optional;
 @Repository
 public interface SmartBiPgExcelUploadRepository extends JpaRepository<SmartBiPgExcelUpload, Long> {
 
+    /** Scope RLS to this SmartBI transaction only, including Hibernate's commit-time DELETE. */
+    @Query(value = "SELECT set_config('app.factory_id', :factoryId, true)", nativeQuery = true)
+    String setTransactionFactory(@Param("factoryId") String factoryId);
+
     /**
      * Find all uploads for a factory
      */
