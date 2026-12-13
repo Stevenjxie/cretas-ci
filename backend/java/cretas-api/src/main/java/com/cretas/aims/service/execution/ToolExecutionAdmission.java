@@ -13,9 +13,9 @@ import java.util.Optional;
  * 工具执行前、与角色无关的两道准入门: 供应商比价身份门 + 工厂功能开关。
  *
  * <p>执行期 ({@link ToolDispatchService} executeWithToolInScope) 与澄清候选
- * ({@link ClarificationCandidateService}) 调的是这同一个方法 —— 候选里出现的按钮,
+ * ({@link ClarificationCandidateService}) 共用这里的两个判断 —— 候选里出现的按钮,
  * 点了不许被这两道门拒掉 (#1747 遗留 M1 / L1; INTENT-DISTILL-20261111 第③步)。
- * 顺序与执行期原来一致: 先身份门, 再功能开关。
+ * 执行期先验供应商身份，再过角色权限门，最后才读功能开关。
  */
 public final class ToolExecutionAdmission {
 
@@ -59,7 +59,7 @@ public final class ToolExecutionAdmission {
      * 供应商比价只给绑定本厂的工厂用户, 且工具与意图必须是正式的那一对 (缓存结果同样受此约束)。
      * 平台管理员替某厂对话时没有工厂用户身份 ⇒ 拒。
      */
-    private static boolean supplierIdentityRefused(ToolExecutor tool, AIIntentConfig intent,
+    static boolean supplierIdentityRefused(ToolExecutor tool, AIIntentConfig intent,
                                                    String factoryId, Long userId) {
         boolean supplierTool = SupplierComparisonReadIntent.TOOL.equals(tool.getToolName());
         boolean supplierIntent = intent != null && SupplierComparisonReadIntent.CODE.equals(intent.getIntentCode());

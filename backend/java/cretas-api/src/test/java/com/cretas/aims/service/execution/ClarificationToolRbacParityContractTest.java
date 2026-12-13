@@ -433,7 +433,7 @@ class ClarificationToolRbacParityContractTest {
     /**
      * 钉住执行期 {@code ToolDispatchService#executeWithToolInScope} 里「按调用者拒绝」的门清单。
      * 候选侧覆盖: 一线写门 / 旧角色串 / 中央 RBAC (同一个 ToolPermissionChain) + READ 模式写拦截 (modeAllowed)。
-     * 工厂关掉的工具 (M1)、供应商比价身份门 (L1): 两边共用 {@link ToolExecutionAdmission#refusal}。
+     * 工厂关掉的工具 (M1)、供应商比价身份门 (L1): 两边共用 {@link ToolExecutionAdmission}。
      * 供应商比价和财务三表跳过会话结果缓存，仍会执行工具。财务三表按调用者范围取数，受限账号仍可查授权凭证。
      * 治理不可用 (DENIED) / 写确认 / 预览不支持 / FAILED 不是「这个人能不能用」。
      * NEED_MORE_INFO 是严格参数抽取失败 (原料批次 / 客户按名查询共用一个出口, B200)，执行时才知道，
@@ -447,7 +447,7 @@ class ClarificationToolRbacParityContractTest {
         String src = java.nio.file.Files.readString(dispatch);
         // 执行期的门包括本体及它委托的准入、旧角色检查和只读写拦截回复；清单口径不变。
         String executeBody = methodBody(src, "    private IntentExecuteResponse executeWithToolInScope(");
-        assertThat(count(executeBody, "admissionRefusalResponse(")).as("执行出口真的调准入门").isEqualTo(1);
+        assertThat(count(executeBody, "admissionRefusalResponse(")).as("身份和开关各有一个拒绝出口").isEqualTo(2);
         assertThat(count(executeBody, "legacyRoleDeniedResponse(")).as("执行出口真的调旧角色检查").isEqualTo(1);
         assertThat(count(executeBody, "return IntentTurnSharedSteps.readModeWriteBlockedResponse(intent);"))
                 .as("执行出口真的返回共享的只读写拦截回复").isEqualTo(1);
@@ -485,15 +485,16 @@ class ClarificationToolRbacParityContractTest {
 
         Map<String, Integer> gates = new LinkedHashMap<>();
         for (String g : List.of("frontlineWriteDenied(", "legacyRoleDenied(", "toolRbacEnforcer.check(",
-                "isToolEnabledForFactory(", "ToolExecutionAdmission.refusal(")) {
+                "isToolEnabledForFactory(", "ToolExecutionAdmission.supplierIdentityRefused(", "ToolExecutionAdmission.toolDisabled(")) {
             gates.put(g, count(body, g));
         }
-        // 身份门 + 功能开关 (M1/L1) 已收进 ToolExecutionAdmission: 执行期只调它一次。
+        // 身份门 + 功能开关 (M1/L1) 已收进 ToolExecutionAdmission: 各自只判一次。
         assertThat(gates).isEqualTo(Map.of("frontlineWriteDenied(", 1, "legacyRoleDenied(", 1,
                 "toolRbacEnforcer.check(", 1, "isToolEnabledForFactory(", 0,
-                "ToolExecutionAdmission.refusal(", 1));
+                "ToolExecutionAdmission.supplierIdentityRefused(", 1, "ToolExecutionAdmission.toolDisabled(", 1));
+        assertThat(executeBody.indexOf("ToolExecutionAdmission.toolDisabled(")).isGreaterThan(rbacAt);
 
-        // 候选侧调的是同一个方法 (接上没有: 不是各写一份)
+        // 候选侧合并调用同一对判断 (接上没有: 不是各写一份)
         String candidates = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "src/main/java/com/cretas/aims/service/execution/ClarificationCandidateService.java"));
         assertThat(count(candidates, "ToolExecutionAdmission.refusal(")).isEqualTo(1);
