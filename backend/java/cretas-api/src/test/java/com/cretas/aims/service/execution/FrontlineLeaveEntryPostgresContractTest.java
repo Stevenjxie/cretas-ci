@@ -120,7 +120,7 @@ class FrontlineLeaveEntryPostgresContractTest {
     private User teammate;
     private User otherFactoryUser;
     private User manager;
-    private User viewer;
+    private User salesManager;
     private User dispatcher;
     private LocalDate tomorrow;
     private final List<SseStreamingService> streams = new java.util.ArrayList<>();
@@ -159,7 +159,7 @@ class FrontlineLeaveEntryPostgresContractTest {
         otherFactoryUser = user(OTHER_FACTORY, "operator", "other-leave");
         manager = user(FACTORY, "factory_super_admin", "manager-leave");
         dispatcher = user(FACTORY, "dispatcher", "dispatcher-leave");
-        viewer = user(FACTORY, "viewer", "viewer-leave");
+        salesManager = user(FACTORY, "sales_manager", "sales-leave");
         tomorrow = LlmParameterGrounding.relativeDateToday().plusDays(1);
         when(approvalChain.requiresApproval(anyString(), any(), any())).thenReturn(true);
     }
@@ -172,6 +172,14 @@ class FrontlineLeaveEntryPostgresContractTest {
     @ParameterizedTest
     @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
     void hrReadOnlyDispatcherCanConfirmOwnLeave(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
+        MockMvc behalf = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, BEHALF, Map.of("applicantName", "张三"));
+        JsonNode denied = run(behalf, entry, dispatcher, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
+                "context", Map.of("applicantUserId", teammate.getId())));
+        assertThat(denied.path("message").asText()).contains("只能为本人");
+        assertThat(denied.hasNonNull("confirmableAction")).isFalse();
+        assertThat(tokens.count()).isZero();
+        assertThat(leaves.count()).isZero();
+
         MockMvc mvc = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, REQUEST, Map.of());
         JsonNode preview = run(mvc, entry, dispatcher, FACTORY, Map.of("userInput", REQUEST, "mode", "WRITE"));
         assertThat(preview.path("status").asText()).isEqualTo("PREVIEW");
@@ -275,7 +283,8 @@ class FrontlineLeaveEntryPostgresContractTest {
     void toolGateAndTenantCheckStillApplyWithLegacyIntentConfig(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
         MockMvc mvc = entry(entry, submit, SUBMIT, null, REQUEST, Map.of());
         var request = Map.of("userInput", REQUEST, "mode", "WRITE");
-        assertDenied(run(mvc, entry, viewer, FACTORY, request));
+        // The default viewer has hr:read. Use a role with none of the leave permissions.
+        assertDenied(run(mvc, entry, salesManager, FACTORY, request));
         assertDenied(run(mvc, entry, operator, OTHER_FACTORY, request));
         assertThat(tokens.count()).isZero();
         assertThat(leaves.count()).isZero();
@@ -363,7 +372,7 @@ class FrontlineLeaveEntryPostgresContractTest {
         intent.setRequiredPermission(permissions);
         when(h.configService.getAllIntents(FACTORY)).thenReturn(List.of(intent));
         when(h.recognizer.getIntentByCode(OTHER_FACTORY, code)).thenReturn(Optional.of(intent));
-        when(h.recognizer.hasPermission(code, "viewer")).thenReturn(true);
+        when(h.recognizer.hasPermission(code, "sales_manager")).thenReturn(true);
         when(h.recognizer.hasPermission(code, "operator")).thenReturn(true);
         when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
         h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent).confidence(0.99)
@@ -392,11 +401,11 @@ class FrontlineLeaveEntryPostgresContractTest {
         ReflectionTestUtils.setField(h.orchestrator, "intentPermissionGate", intentPermission);
         ReflectionTestUtils.setField(h.sse, "intentPermissionGate", intentPermission);
         ReflectionTestUtils.setField(h.sse, "frontlineWriteGrants", grants);
-        for (User user : List.of(operator, manager, viewer, dispatcher)) {
+        for (User user : List.of(operator, manager, salesManager, dispatcher)) {
             when(h.recognizer.hasPermission(code, user.getRoleCode())).thenReturn(true);
         }
         JwtUtil jwt = mock(JwtUtil.class);
-        for (User user : List.of(operator, manager, viewer, dispatcher)) {
+        for (User user : List.of(operator, manager, salesManager, dispatcher)) {
             when(jwt.getUserIdFromToken(user.getUsername())).thenReturn(user.getId());
             when(jwt.getRoleFromToken(user.getUsername())).thenReturn(user.getRoleCode());
         }
