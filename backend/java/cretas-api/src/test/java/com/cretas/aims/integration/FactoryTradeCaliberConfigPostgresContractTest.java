@@ -16,6 +16,7 @@ import com.cretas.aims.ai.tool.gateway.ToolRuntimeRegistry;
 import com.cretas.aims.ai.tool.impl.config.FactoryTradeCaliberConfigTool;
 import com.cretas.aims.ai.tool.impl.config.FactoryConfigAgentTool;
 import com.cretas.aims.controller.AIIntentConfigController;
+import com.cretas.aims.controller.CanvasFactoryConfigController;
 import com.cretas.aims.config.JwtAuthInterceptor;
 import com.cretas.aims.controller.FactoryTradeCaliberConfigController;
 import com.cretas.aims.controller.ImportReconController;
@@ -58,6 +59,7 @@ import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigService;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigStore;
 import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberRecognizer;
 import com.cretas.aims.service.config.aiconfig.ImportReconToleranceConfig;
+import com.cretas.aims.service.config.aiconfig.WipOverflowConfig;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.governance.ToolSimilarityService;
 import com.cretas.aims.service.execution.BusinessTypeGate;
@@ -180,8 +182,12 @@ class FactoryTradeCaliberConfigPostgresContractTest {
             DefaultToolExecutionGateway.class, JwtUtil.class, JwtAuthInterceptor.class, FactoryLocaleResolver.class,
             BusinessRowScope.class, DataScopeResolver.class, TradeCaliberSettings.class,
             CounterpartyLedgerSummaryService.class,
-            CustomerPriceOverviewService.class, FactorySettingsServiceImpl.class, ImportReconToleranceConfig.class})
+            CustomerPriceOverviewService.class, FactorySettingsServiceImpl.class, ImportReconToleranceConfig.class,
+            WipOverflowConfig.class})
     static class Runtime {
+        @Bean CanvasFactoryConfigController canvas(FactorySettingsRepository settings) {
+            return new CanvasFactoryConfigController(null, null, null, null, null, settings);
+        }
         @Bean ToolSimilarityService similarity() { return mock(ToolSimilarityService.class); }
         @Bean LlmEgressGuard egress() { return LlmEgressGuard.standalone(); }
         @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }
@@ -242,6 +248,8 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     @Autowired private TransactionTemplate transactions;
     @Autowired private ObjectMapper mapper;
     @Autowired private ImportReconToleranceConfig reconTolerance;
+    @Autowired private WipOverflowConfig wip;
+    @Autowired private CanvasFactoryConfigController canvas;
     @Autowired private PreviewTokenService previewTokens;
     @PersistenceContext private EntityManager em;
     private MockMvc mvc;
@@ -258,12 +266,10 @@ class FactoryTradeCaliberConfigPostgresContractTest {
                 """);
     }
 
-    @Test
-    void importToleranceSharesAuditedWritesBetweenRestAndTheFactoryConfigConfirmationFlow() throws Exception {
-        Fixture f = fixture(OTHERS);
-        Account operator = account(f.factory(), "operator");
+    private AIIntentConfigController configAi(Fixture f) {
         var tool = new FactoryConfigAgentTool();
         ReflectionTestUtils.setField(tool, "toleranceConfig", reconTolerance);
+        ReflectionTestUtils.setField(tool, "wipOverflowConfig", wip);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         var guard = new WriteGuardService();
         var registry = mock(ToolRegistry.class);
@@ -299,6 +305,151 @@ class FactoryTradeCaliberConfigPostgresContractTest {
                         call.getArgument(2), call.getArgument(3)));
         when(executor.confirm(anyString(), any(ConfirmationProof.class), any(), anyString())).thenAnswer(call ->
                 orchestrator.confirm(call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3)));
+        return new AIIntentConfigController(intents, executor, null, null, null, jwt, metadata);
+    }
+
+    @Test
+    void canvasWipUsesPagePermissionsAndAuditsTheAdmittedActor() throws Exception {
+        Fixture f = fixture(OTHERS);
+        mvc = MockMvcBuilders.standaloneSetup(canvas)
+                .addInterceptors(auth, new com.cretas.aims.config.RequireRoleInterceptor(mapper))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        String page = "/api/mobile/" + f.factory() + "/canvas-factory-config/settings";
+        long version = row(f.factory()).getVersion();
+        var platform = new Account(null, "super_admin", 42L, jwt.generatePlatformToken(42L, "platform", "super_admin"));
+        var change = Map.of("version", version, "factoryName", "PROBE-NAME", WipOverflowConfig.SETTING, true);
+        call(platform, put(page), change, 200);
+        var saved = row(f.factory());
+        assertThat(saved.getFactoryName()).isEqualTo("PROBE-NAME");
+        assertThat(saved.getWipOverflowOffsetsOtherOrders()).isTrue();
+        assertThat(saved.getVersion()).isEqualTo(version + 1);
+        assertThat(jdbc.queryForMap("select user_id, username from operation_logs where factory_id=? and action=?",
+                f.factory(), WipOverflowConfig.ACTION))
+                .containsEntry("user_id", 42L).containsEntry("username", "PLATFORM_ADMIN:42:platform");
+
+        String otherPage = "/api/mobile/" + f.other() + "/canvas-factory-config/settings";
+        String snapshot = "select to_jsonb(s)::text from factory_settings s where factory_id=?";
+        String before = jdbc.queryForObject(snapshot, String.class, f.other());
+        call(f.admin(), put(otherPage), change, 403);
+        var viewer = new Account(null, "super_admin", 42L,
+                jwt.generatePlatformFactoryViewToken(42L, "viewer", "super_admin", f.other()));
+        call(viewer, put(otherPage), change, 403);
+        call(account(f.other(), "operator"), put(otherPage), change, 403);
+        assertThat(jdbc.queryForObject(snapshot, String.class, f.other())).isEqualTo(before);
+        assertThat(wipLogs(f.other())).isEmpty();
+
+        call(f.admin(), put(page), Map.of("version", version + 1, "factoryName", "LOCAL",
+                WipOverflowConfig.SETTING, false), 200);
+        var local = row(f.factory());
+        assertThat(local.getFactoryName()).isEqualTo("LOCAL");
+        assertThat(local.getWipOverflowOffsetsOtherOrders()).isFalse();
+        assertThat(local.getVersion()).isEqualTo(version + 2);
+        assertThat(wipLogs(f.factory())).hasSize(2).last().isEqualTo(wipLog(f, false));
+    }
+
+    @Test
+    void wipConfirmationAndCanvasShareOneAuditFormat() throws Exception {
+        Fixture f = fixture(OTHERS);
+        mvc = MockMvcBuilders.standaloneSetup(canvas, configAi(f))
+                .addInterceptors(auth, new com.cretas.aims.config.RequireRoleInterceptor(mapper))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .setMessageConverters(new StringHttpMessageConverter(java.nio.charset.StandardCharsets.UTF_8),
+                        new MappingJackson2HttpMessageConverter(mapper)).build();
+        String own = "/api/mobile/" + f.factory();
+        String page = own + "/canvas-factory-config/settings";
+        String ai = own + "/ai-intents";
+        String key = "wipOverflowOffsetsOtherOrders";
+        var body = Map.of("intentCode", FactoryConfigAgentTool.INTENT, "userInput", "以后开启超出来源订单的在产抵其他订单",
+                "context", Map.of("action", "update_wip_overflow", "wipOverflowEnabled", true, "confirmed", true),
+                "claimedPreviewCurrentValues", "{}");
+        assertThat(call(f.admin(), post(ai + "/execute"), body, 200).path("status").asText())
+                .isEqualTo("WRITE_CONFIRM_REQUIRED");
+        call(account(f.factory(), "operator"), post(ai + "/preview"), body, 403);
+        var card = call(f.admin(), post(ai + "/preview"), body, 200).required("confirmableAction");
+        assertThat(card.required("currentValues").required("enabled").booleanValue()).isFalse();
+        assertThat(card.required("newValues").required(key).booleanValue()).isTrue();
+        var proof = Map.of("commandDigest", card.required("commandDigest").asText(),
+                "expiresAt", card.required("expiresAt").asText(), "requestId", "wip-request", "idempotencyKey", "wip-idempotency");
+        String header = "X-Cretas-Confirmation-Token";
+        String token = card.required("confirmToken").asText();
+        String otherAi = "/api/mobile/" + f.other() + "/ai-intents";
+        call(f.admin(), post(otherAi + "/preview"), body, 403);
+        call(f.admin(), post(otherAi + "/confirm").header(header, token), proof, 403);
+        assertThat(call(f.admin(), post(ai + "/confirm").header(header, "forged"), proof, 200)
+                .path("status").asText()).isEqualTo("FAILED");
+        assertThat(wip.isEnabled(f.factory())).isFalse();
+        assertThat(wipLogs(f.factory())).isEmpty();
+        assertThat(call(f.admin(), post(ai + "/confirm").header(header, token), proof, 200)
+                .path("status").asText()).isEqualTo("SUCCESS");
+        assertThat(wip.isEnabled(f.factory())).isTrue();
+        var on = call(f.admin(), get(page), null, 200);
+        assertThat(on.required(key).booleanValue()).isTrue();
+        assertThat(wipLogs(f.factory())).containsExactly(wipLog(f, true));
+        assertThat(call(f.admin(), post(ai + "/confirm").header(header, token), proof, 200)
+                .path("status").asText()).isEqualTo("ALREADY_EXECUTED");
+        var off = call(f.admin(), put(page), Map.of("version", on.required("version"), key, false, "userId", -1), 200);
+        assertThat(off.required(key).asBoolean(true)).isFalse();
+        assertThat(wip.isEnabled(f.factory())).isFalse();
+        assertThat(wipLogs(f.factory())).containsExactly(wipLog(f, true), wipLog(f, false));
+        var same = call(f.admin(), put(page), Map.of("version", off.required("version"), key, false), 200);
+        assertThat(wipLogs(f.factory())).hasSize(2);
+        call(f.admin(), put(page), Map.of("version", same.required("version"), key, true), 200);
+        assertThat(wipLogs(f.factory())).containsExactly(wipLog(f, true), wipLog(f, false), wipLog(f, true));
+        assertThat(wipLogs(f.other())).isEmpty();
+        assertThat(wip.isEnabled(f.other())).isFalse();
+
+        long version = row(f.factory()).getVersion();
+        jdbc.execute("""
+                ALTER TABLE operation_logs ADD CONSTRAINT reject_wip_log
+                CHECK (action IS DISTINCT FROM 'UPDATE_WIP_OVERFLOW_POLICY') NOT VALID
+                """);
+        try {
+            call(f.admin(), put(page), Map.of("version", version, key, false), 409);
+            String originalName = row(f.factory()).getFactoryName();
+            var rejected = mvc.perform(put(page).header("Authorization", "Bearer "
+                            + jwt.generatePlatformToken(42L, "platform", "super_admin"))
+                    .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(
+                            Map.of("version", version, key, false, "factoryName", "ROLLBACK"))))
+                    .andExpect(status().isConflict()).andReturn().getResponse();
+            assertThat(mapper.readTree(rejected.getContentAsByteArray()).path("message").asText())
+                    .isEqualTo("无法写入操作日志，工厂设置未保存");
+            assertThat(row(f.factory()).getFactoryName()).isEqualTo(originalName);
+            assertThat(wip.isEnabled(f.factory())).isTrue();
+            assertThat(row(f.factory()).getVersion()).isEqualTo(version);
+            assertThat(wipLogs(f.factory())).hasSize(3);
+        } finally {
+            jdbc.execute("ALTER TABLE operation_logs DROP CONSTRAINT reject_wip_log");
+        }
+    }
+
+    private List<JsonNode> wipLogs(String factory) throws Exception {
+        var logs = new java.util.ArrayList<JsonNode>();
+        for (String json : jdbc.queryForList("""
+                SELECT to_jsonb(a)::text FROM (
+                    SELECT user_id, module, entity_type, entity_id, old_value, new_value, diff, summary
+                      FROM operation_logs WHERE factory_id = ? AND action = 'UPDATE_WIP_OVERFLOW_POLICY'
+                       AND created_at IS NOT NULL ORDER BY id
+                ) a
+                """, String.class, factory)) {
+            logs.add(precise(json));
+        }
+        return logs;
+    }
+
+    private JsonNode wipLog(Fixture f, boolean enabled) throws Exception {
+        String key = "wipOverflowOffsetsOtherOrders";
+        return precise(mapper.writeValueAsString(Map.of("user_id", f.admin().id(), "module", "FACTORY_CONFIG",
+                "entity_type", "WIP_OVERFLOW_POLICY", "entity_id", f.factory(),
+                "old_value", Map.of(key, !enabled), "new_value", Map.of(key, enabled),
+                "diff", List.of(Map.of("field", key, "from", !enabled, "to", enabled)),
+                "summary", enabled ? "开启：超出来源订单的在产抵其他订单" : "关闭：超出来源订单的在产只抵本单")));
+    }
+
+    @Test
+    void importToleranceSharesAuditedWritesBetweenRestAndTheFactoryConfigConfirmationFlow() throws Exception {
+        Fixture f = fixture(OTHERS);
+        Account operator = account(f.factory(), "operator");
         var source = java.util.Objects.requireNonNull(jdbc.getDataSource());
         // Apply every import-recon migration the store reads (V20261130_50 added import_recon_recorded_scope,
         // which ImportReconStore.summary queries), exactly as ImportReconPostgresContractTest does.
@@ -308,7 +459,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
         when(rowScope.recordCreatorIds(f.factory())).thenReturn(null);
         mvc = MockMvcBuilders.standaloneSetup(
                         new ImportReconController(new ImportReconStore(source, mapper), rowScope, reconTolerance),
-                        new AIIntentConfigController(intents, executor, null, null, null, jwt, metadata))
+                        configAi(f))
                 .addInterceptors(auth).setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new StringHttpMessageConverter(java.nio.charset.StandardCharsets.UTF_8),
                         new MappingJackson2HttpMessageConverter(mapper)).build();
@@ -335,7 +486,7 @@ class FactoryTradeCaliberConfigPostgresContractTest {
 
         var params = Map.of("action", "update_import_recon_tolerance", "toleranceMode", "PERCENT",
                 "toleranceValue", "0.1", "confirmed", true);
-        var previewBody = Map.of("intentCode", intent.getIntentCode(), "userInput", "导入对账容差调整为百分之零点一",
+        var previewBody = Map.of("intentCode", FactoryConfigAgentTool.INTENT, "userInput", "导入对账容差调整为百分之零点一",
                 "context", params, "claimedPreviewCurrentValues", "{}");
         String ai = own + "/ai-intents";
         assertThat(call(f.admin(), post(ai + "/execute"), previewBody, 200).path("status").asText())

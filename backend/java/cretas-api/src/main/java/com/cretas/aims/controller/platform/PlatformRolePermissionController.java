@@ -92,7 +92,7 @@ public class PlatformRolePermissionController {
         // Persist the typed identity in its existing text field, within the same transaction.
         String name = admin.getRealName() == null || admin.getRealName().isBlank()
                 ? admin.getUsername() : admin.getRealName();
-        String auditIdentity = "PLATFORM_ADMIN:" + principal.id() + ":" + name;
+        String auditIdentity = principal.platformAuditIdentity(name);
         PlatformRolePermissionWriteService.WriteResult result =
                 writeService.writePlatform(currentActor, role, module, level, auditIdentity);
         return ApiResponse.success(result.row());
