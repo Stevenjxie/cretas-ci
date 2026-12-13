@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import traceback
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
@@ -13,6 +14,16 @@ from types import SimpleNamespace
 import sys
 
 def serve(channel, url, redis_keys, signing_key):
+    # Spawn does not inherit the parent fixture's socket guard. Only Redis is local.
+    connect = socket.socket.connect
+
+    def offline(sock, address):
+        if isinstance(address, tuple) and address[0] not in {"localhost", "::1", "127.0.0.1"}:
+            raise AssertionError("analysis worker must use the fake provider")
+        return connect(sock, address)
+
+    socket.socket.connect = offline
+    os.environ["LLM_ALIYUN_ENABLED"] = "1"
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smartbi"))
     os.environ["SMARTBI_ANALYSIS_REDIS_URL"] = url
     os.environ.pop("CHART_INSIGHT_DETERMINISTIC_FIRST", None)
