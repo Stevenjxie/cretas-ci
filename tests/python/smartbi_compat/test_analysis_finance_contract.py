@@ -71,6 +71,14 @@ def _make_token(factory_id: str) -> str:
 VOLATILE = frozenset({"generatedAt", "lastUpdated", "cacheExpireAt", "timestamp"})
 
 
+def _expect_empty_profit(metrics):
+    """B029 supersedes just the empty-period values in the historical Java recording."""
+    for metric in metrics:
+        metric.update(value=None, formattedValue="N/A", description="所选期间暂无数据")
+        if metric["metricCode"] in {"GROSS_PROFIT", "GROSS_MARGIN", "ROI"}:
+            metric["alertLevel"] = "YELLOW"
+
+
 def _strip_volatile(obj):
     """Recursively strip timing keys before byte compare."""
     if isinstance(obj, dict):
@@ -89,6 +97,21 @@ def production_app():
 def client(production_app):
     from fastapi.testclient import TestClient
     return TestClient(production_app)
+
+
+@pytest.fixture
+def empty_factory(monkeypatch):
+    """Run empty-period contracts without depending on a local F999 database."""
+    from unittest.mock import AsyncMock, MagicMock
+    from smartbi_compat.tenant import TenantType
+
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__.return_value.fetch = AsyncMock(return_value=[])
+    monkeypatch.setattr("smartbi.config.get_cretas_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr("smartbi_compat.api.analysis_finance.get_tenant_type",
+                        AsyncMock(return_value=TenantType.FACTORY))
+    monkeypatch.setattr("smartbi.services.dashboard_price_projection.amounts_visible",
+                        AsyncMock(return_value=True))
 
 
 class TestAnalysisFinanceComposite:
@@ -113,7 +136,7 @@ class TestAnalysisFinanceComposite:
             f"  golden: {golden_data_keys}"
         )
 
-    def test_f999_composite_byte_shape(self, client, monkeypatch):
+    def test_f999_composite_byte_shape(self, client, monkeypatch, empty_factory):
         """Full byte-shape compare on data block (envelope skipped due to A.5 finding).
 
         Post-PR-B-v2 (PR #135): golden was re-recorded with Java test env
@@ -147,6 +170,7 @@ class TestAnalysisFinanceComposite:
 
         with io.open(GOLDEN_DIR / "analysis-finance-F999-composite.json", encoding="utf-8") as f:
             golden_data = _strip_volatile(json.load(f)["data"])
+        _expect_empty_profit(golden_data["profitMetrics"])
 
         if py_data != golden_data:
             # Show diff
@@ -362,8 +386,8 @@ class TestAnalysisFinanceProfit:
             f"  golden: {golden_data_keys}"
         )
 
-    def test_f999_profit_byte_shape(self, client, monkeypatch):
-        """Full byte-shape compare on data block for empty F999 (5-zero-metric +
+    def test_f999_profit_byte_shape(self, client, monkeypatch, empty_factory):
+        """Full byte-shape compare on data block for empty F999 (5 null metrics +
         empty trendChart data + full options).
         """
         async def fake_empty(_factory_id, _record_type, _start, _end):
@@ -390,6 +414,7 @@ class TestAnalysisFinanceProfit:
 
         with io.open(GOLDEN_DIR / "analysis-finance-F999-profit.json", encoding="utf-8") as f:
             golden_data = _strip_volatile(json.load(f)["data"])
+        _expect_empty_profit(golden_data["metrics"])
 
         if py_data != golden_data:
             diffs = {}
@@ -541,11 +566,8 @@ class TestProfitMetricsArithmetic:
         # net_margin = 15000 / 100000 * 100 = 15
         assert m["NET_MARGIN"]["value"] == 15
 
-    def test_net_profit_absent_net_margin_zero(self):
-        """No 净利 category → net_profit = sum() over empty = Decimal(0).
-        Java reduce(ZERO, +) on empty stream returns ZERO, not null. Only the fallback
-        path explicitly sets null.
-        net_margin = 0 / revenue * 100 = 0, NOT null."""
+    def test_net_profit_absent_net_margin_unknown(self):
+        """Without a net profit record neither net KPI is calculable."""
         from datetime import date
         from decimal import Decimal
         async def fake(_fid, rt, _s, _e):
@@ -558,9 +580,8 @@ class TestProfitMetricsArithmetic:
             return []
         result = self._run("F", self._build_range(), fake)
         m = self._by_code(result)
-        # Path-A with revenue + cost but no 净利 records: net_profit = Decimal(0)
-        assert m["NET_PROFIT"]["value"] == 0
-        assert m["NET_MARGIN"]["value"] == 0
+        assert m["NET_PROFIT"]["value"] is None
+        assert m["NET_MARGIN"]["value"] is None
 
     def test_revenue_without_cost_records_is_missing_not_zero(self):
         """有收入、没有任何 COST 记录 = 成本缺数, 不是成本 0。
