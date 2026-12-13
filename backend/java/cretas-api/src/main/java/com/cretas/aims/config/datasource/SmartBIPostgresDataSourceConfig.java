@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 import jakarta.persistence.EntityManagerFactory;
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -84,7 +86,28 @@ public class SmartBIPostgresDataSourceConfig {
     public DataSource smartbiPostgresDataSource() {
         log.info("Creating SmartBI PostgreSQL DataSource: {}", jdbcUrl);
 
-        HikariDataSource dataSource = new HikariDataSource();
+        HikariDataSource dataSource = new HikariDataSource() {
+            @Override
+            public Connection getConnection() throws SQLException {
+                String scope = SmartBIPostgresTenantScope.current();
+                Connection connection = super.getConnection();
+                try (var statement = connection.prepareStatement(
+                        "SELECT set_config('app.factory_id', ?, false), set_config('app.smartbi_platform_scope', ?, false)")) {
+                    statement.setString(1, scope);
+                    statement.setString(2, SmartBIPostgresTenantScope.PLATFORM.equals(scope) ? "on" : "off");
+                    statement.execute();
+                    connection.commit();
+                    return connection;
+                } catch (SQLException failure) {
+                    try {
+                        connection.close();
+                    } catch (SQLException closeFailure) {
+                        failure.addSuppressed(closeFailure);
+                    }
+                    throw failure;
+                }
+            }
+        };
         dataSource.setJdbcUrl(jdbcUrl);
         dataSource.setUsername(username);
         dataSource.setPassword(password);

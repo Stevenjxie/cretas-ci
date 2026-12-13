@@ -18,6 +18,7 @@ import os
 from typing import Any, Dict
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import asyncpg
 import pytest
 
 # ---------------------------------------------------------------------------
@@ -375,6 +376,15 @@ class TestEtlIntentMatchRecords:
 # _etl_llm_fallback_log — mocked smartbi_pool
 # ===========================================================================
 
+def _fallback_pool(rows):
+    # asyncpg transaction() is synchronous and returns an async context manager.
+    conn = MagicMock(spec=asyncpg.Connection)
+    conn.fetch.return_value = rows
+    pool = MagicMock(spec=asyncpg.Pool)
+    pool.acquire.return_value.__aenter__.return_value = conn
+    return pool
+
+
 class TestEtlLlmFallbackLog:
     def _make_row(self, **overrides) -> Dict[str, Any]:
         base = {
@@ -392,12 +402,7 @@ class TestEtlLlmFallbackLog:
     @pytest.mark.asyncio
     async def test_dry_run_no_writes(self):
         rows = [self._make_row(), self._make_row(factory_id="F001")]
-        mock_cm = AsyncMock()
-        mock_cm.__aenter__ = AsyncMock(return_value=mock_cm)
-        mock_cm.__aexit__ = AsyncMock(return_value=False)
-        mock_cm.fetch = AsyncMock(return_value=rows)
-        mock_pool = MagicMock()
-        mock_pool.acquire = MagicMock(return_value=mock_cm)
+        mock_pool = _fallback_pool(rows)
 
         written = await _mod._etl_llm_fallback_log(
             smartbi_pool=mock_pool,
@@ -405,16 +410,17 @@ class TestEtlLlmFallbackLog:
             dry_run=True,
         )
         assert written == 2
+        conn = mock_pool.acquire.return_value.__aenter__.return_value
+        conn.transaction.assert_called_once_with(readonly=True)
+        conn.execute.assert_awaited_once_with(
+            "SELECT set_config('app.factory_id', $1, true), set_config('app.smartbi_platform_scope', 'on', true)",
+            "__platform__",
+        )
 
     @pytest.mark.asyncio
     async def test_positive_feedback_maps_to_quality_4(self):
         rows = [self._make_row(user_feedback=1)]
-        mock_cm = AsyncMock()
-        mock_cm.__aenter__ = AsyncMock(return_value=mock_cm)
-        mock_cm.__aexit__ = AsyncMock(return_value=False)
-        mock_cm.fetch = AsyncMock(return_value=rows)
-        mock_pool = MagicMock()
-        mock_pool.acquire = MagicMock(return_value=mock_cm)
+        mock_pool = _fallback_pool(rows)
 
         captured_quality: list = []
 
@@ -440,12 +446,7 @@ class TestEtlLlmFallbackLog:
             self._make_row(answer=""),
             self._make_row(),  # valid
         ]
-        mock_cm = AsyncMock()
-        mock_cm.__aenter__ = AsyncMock(return_value=mock_cm)
-        mock_cm.__aexit__ = AsyncMock(return_value=False)
-        mock_cm.fetch = AsyncMock(return_value=rows)
-        mock_pool = MagicMock()
-        mock_pool.acquire = MagicMock(return_value=mock_cm)
+        mock_pool = _fallback_pool(rows)
 
         written = await _mod._etl_llm_fallback_log(
             smartbi_pool=mock_pool,
@@ -618,12 +619,7 @@ class TestGatherCompleteness:
             }
             for i in range(N)
         ]
-        mock_cm = AsyncMock()
-        mock_cm.__aenter__ = AsyncMock(return_value=mock_cm)
-        mock_cm.__aexit__ = AsyncMock(return_value=False)
-        mock_cm.fetch = AsyncMock(return_value=rows)
-        mock_pool = MagicMock()
-        mock_pool.acquire = MagicMock(return_value=mock_cm)
+        mock_pool = _fallback_pool(rows)
 
         written = await _mod._etl_llm_fallback_log(
             smartbi_pool=mock_pool,

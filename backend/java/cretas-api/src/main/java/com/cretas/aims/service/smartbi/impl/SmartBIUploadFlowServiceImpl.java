@@ -1,5 +1,6 @@
 package com.cretas.aims.service.smartbi.impl;
 
+import com.cretas.aims.config.datasource.SmartBIPostgresTenantScope;
 import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.dto.smartbi.BatchUploadResult;
@@ -1753,8 +1754,8 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         final List<SheetInfo> sheetInfoRef = sheetInfoList;
 
         for (SheetConfig config : sheetConfigs) {
-            CompletableFuture<SheetUploadResult> future = CompletableFuture.supplyAsync(() ->
-                processSingleSheet(factoryId, fileName, fileBytesRef, sheetInfoRef, config),
+            CompletableFuture<SheetUploadResult> future = CompletableFuture.supplyAsync(SmartBIPostgresTenantScope.capture(() ->
+                processSingleSheet(factoryId, fileName, fileBytesRef, sheetInfoRef, config)),
                 smartbiExecutor
             ).orTimeout(SHEET_TIMEOUT_SECONDS, TimeUnit.SECONDS)
              .exceptionally(e -> {
@@ -1886,9 +1887,9 @@ public class SmartBIUploadFlowServiceImpl implements SmartBIUploadFlowService {
         final String storedFilePathRef = storedFilePath;
 
         for (SheetConfig config : sheetConfigs) {
-            CompletableFuture<SheetUploadResult> future = CompletableFuture.supplyAsync(() ->
+            CompletableFuture<SheetUploadResult> future = CompletableFuture.supplyAsync(SmartBIPostgresTenantScope.capture(() ->
                 processSingleSheetWithProgress(factoryId, fileName, fileBytesRef, sheetInfoRef, config,
-                        totalSheets, completedCount, safeCallback, storedFilePathRef),
+                        totalSheets, completedCount, safeCallback, storedFilePathRef)),
                 smartbiExecutor
             ).orTimeout(SHEET_TIMEOUT_SECONDS, TimeUnit.SECONDS)
              .exceptionally(e -> {
