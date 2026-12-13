@@ -105,11 +105,15 @@ public class FactoryActualProductionMetrics {
             List<String> missing = new ArrayList<>();
             BigDecimal total = maskCost ? null : aggregate(factoryId, batches, Metric.TOTAL_COST, rows, missing);
             BigDecimal unit = total == null ? null : aggregate(factoryId, batches, Metric.UNIT_COST, rows, missing);
+            if (maskCost) missing.add("COST_MASKED");
+            else if (missing.isEmpty() && (total == null || unit == null)) {
+                missing.add("OUTPUT_WEIGHT_UNVERIFIED");
+            }
             products.add(ProductResult.builder().productTypeId(group.getKey())
                     .productName(name == null || name.isBlank() ? "成品资料待补全" : name)
                     .batchCount(batches.size()).batchNumbers(batches.stream().map(r -> (String) r[1]).toList())
-                    .yieldRate(aggregate(factoryId, batches, Metric.YIELD_RATE, rows, missing))
-                    .goodOutputRate(aggregate(factoryId, batches, Metric.GOOD_OUTPUT_RATE, rows, missing))
+                    .yieldRate(aggregate(factoryId, batches, Metric.YIELD_RATE, rows, new ArrayList<>()))
+                    .goodOutputRate(aggregate(factoryId, batches, Metric.GOOD_OUTPUT_RATE, rows, new ArrayList<>()))
                     .totalCost(missing.isEmpty() ? total : null).unitCost(unit).missingCostItems(missing)
                     .costMasked(maskCost).build());
         }
@@ -166,10 +170,10 @@ public class FactoryActualProductionMetrics {
             BatchYieldDTO flow = yieldReportService.getYield(factoryId, id);
             if (flow == null || !Boolean.TRUE.equals(flow.getComplete()) || Boolean.TRUE.equals(flow.getInProgress())
                     || !positive(flow.getFirstStepInput()) || flow.getLastStepOutputInFirstUnit() == null
-                    || flow.getLastStepOutputInFirstUnit().signum() < 0) return null;
+                    || flow.getLastStepOutputInFirstUnit().signum() < 0) return unavailable(missing, "PRODUCTION_REPORT_INCOMPLETE");
             BigDecimal input = kg(factoryId, flow.getFirstStepInput(), flow.getFirstStepInputUnit());
             BigDecimal output = kg(factoryId, flow.getLastStepOutputInFirstUnit(), flow.getFirstStepInputUnit());
-            if (input == null || output == null) return null;
+            if (input == null || output == null) return unavailable(missing, "OUTPUT_WEIGHT_UNVERIFIED");
             inputKg = inputKg.add(input);
             outputKg = outputKg.add(output);
             if (metric == Metric.YIELD_RATE) continue;
@@ -181,35 +185,33 @@ public class FactoryActualProductionMetrics {
             String defectUnit;
             if (row[6] != null) {
                 if (!("COUNTED".equals(row[7]) || "NONE_CONFIRMED".equals(row[7]))
-                        || ((Number) row[11]).longValue() != 1) return null;
+                        || ((Number) row[11]).longValue() != 1) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
                 defect = decimal(row[8]);
                 defectUnit = (String) row[9];
-                if (defect == null || ("COUNTED".equals(row[7]) ? defect.signum() <= 0 : defect.signum() != 0)) return null;
+                if (defect == null || ("COUNTED".equals(row[7]) ? defect.signum() <= 0 : defect.signum() != 0)) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
             } else {
                 defect = decimal(row[5]);
                 defectUnit = outputUnit;
                 if (!positive(actual) || good == null || defect == null
-                        || actual.compareTo(good.add(defect)) != 0) return null;
+                        || actual.compareTo(good.add(defect)) != 0) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
                 UnitConversionResult counted = units.convert(good, context(factoryId, outputUnit, flow.getLastStepOutputUnit()));
                 if (counted == null || !counted.succeeded() || flow.getLastStepOutput() == null
-                        || counted.quantity().compareTo(flow.getLastStepOutput()) != 0) return null;
+                        || counted.quantity().compareTo(flow.getLastStepOutput()) != 0) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
             }
-            if (defect == null || defect.signum() < 0 || !positive(flow.getLastStepOutput())) return null;
+            if (defect == null || defect.signum() < 0 || !positive(flow.getLastStepOutput())) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
             UnitConversionResult rejected = units.convert(defect, context(factoryId, defectUnit, flow.getLastStepOutputUnit()));
-            if (rejected == null || !rejected.succeeded()) return null;
+            if (rejected == null || !rejected.succeeded()) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
             BigDecimal rejectedKg = output.multiply(rejected.quantity()).divide(flow.getLastStepOutput(), 10, RoundingMode.HALF_UP);
             inspectedKg = inspectedKg.add(output).add(rejectedKg);
             if (metric == Metric.GOOD_OUTPUT_RATE) continue;
 
             // Retain the existing missing-price, estimated-cost and WIP-transfer protections.
             OrderCostBreakdownDTO cost = costBreakdownService.computeByBatch(factoryId, number, false);
-            if (cost == null || !cost.isHasData() || !cost.isCostComplete() || cost.isPriceMasked()
-                    || !"COMPLETE".equals(cost.getCalculationStatus()) || cost.getTotalCost() == null
-                    || cost.getTotalCost().signum() < 0 || cost.getConvertedOutputKg() == null
-                    || cost.getConvertedOutputKg().subtract(output).abs().compareTo(new BigDecimal("0.000001")) > 0
-                    || (cost.getEstimatedAuxItemCount() != null && cost.getEstimatedAuxItemCount() > 0)
-                    || (cost.getPartiallyRecordedAuxItemCount() != null && cost.getPartiallyRecordedAuxItemCount() > 0)
-                    || hasReferencePackagingCost(cost)) return null;
+            if (!verifiedCost(cost, missing)) return null;
+            if (cost.getConvertedOutputKg() == null
+                    || cost.getConvertedOutputKg().subtract(output).abs().compareTo(new BigDecimal("0.000001")) > 0) {
+                return unavailable(missing, "OUTPUT_WEIGHT_UNVERIFIED");
+            }
             totalCost = totalCost.add(cost.getTotalCost());
         }
         return switch (metric) {
@@ -223,12 +225,12 @@ public class FactoryActualProductionMetrics {
     /** Deduplicates shared plan input/cost and uses the persisted finished weight snapshot. */
     private BigDecimal aggregateJointPlans(String factoryId, List<?> rows, List<?> evidenceRows, Metric metric,
                                            List<String> missing) {
-        if (productionSummaryService == null) return null;
+        if (productionSummaryService == null) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
         boolean needsCost = metric == Metric.UNIT_COST || metric == Metric.TOTAL_COST;
         Map<String, List<Object[]>> byPlan = new LinkedHashMap<>();
         for (Object raw : rows) {
             Object[] row = (Object[]) raw;
-            if (row.length <= 14 || row[14] == null || row[14].toString().isBlank()) return null;
+            if (row.length <= 14 || row[14] == null || row[14].toString().isBlank()) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
             byPlan.computeIfAbsent(row[14].toString(), ignored -> new ArrayList<>()).add(row);
         }
         List<MultiOutputActualMetricsService.Plan> plans = new ArrayList<>();
@@ -239,7 +241,7 @@ public class FactoryActualProductionMetrics {
                     || summary.getYieldRawDenominator().signum() <= 0
                     || summary.getTotalFinishedWeight() == null
                     || summary.getTotalFinishedWeight().signum() <= 0
-                    || (metric == Metric.YIELD_RATE && summary.getYieldNote() != null)) return null;
+                    || (metric == Metric.YIELD_RATE && summary.getYieldNote() != null)) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
             OrderCostBreakdownDTO cost = null;
             if (needsCost) {
                 CostRead read = CostRead.forSummary(() -> costBreakdownService.computeByPlan(factoryId, entry.getKey(), false));
@@ -249,12 +251,7 @@ public class FactoryActualProductionMetrics {
                 }
                 cost = read.breakdown();
             }
-            if (needsCost && (cost == null || !cost.isHasData() || !cost.isCostComplete()
-                    || cost.isPriceMasked() || !"COMPLETE".equals(cost.getCalculationStatus())
-                    || cost.getTotalCost() == null || cost.getTotalCost().signum() < 0
-                    || (cost.getEstimatedAuxItemCount() != null && cost.getEstimatedAuxItemCount() > 0)
-                    || (cost.getPartiallyRecordedAuxItemCount() != null && cost.getPartiallyRecordedAuxItemCount() > 0)
-                    || hasReferencePackagingCost(cost))) return null;
+            if (needsCost && !verifiedCost(cost, missing)) return null;
             plans.add(new MultiOutputActualMetricsService.Plan(entry.getKey(), summary.getYieldRawDenominator(), needsCost ? cost.getTotalCost() : null));
             List<?> lines = entityManager.createNativeQuery("""
                     SELECT o.reported_batch_number, o.product_type_id, o.reported_quantity,
@@ -269,7 +266,7 @@ public class FactoryActualProductionMetrics {
                       AND NULLIF(TRIM(o.reported_batch_number),'') IS NOT NULL
                     ORDER BY o.id
                     """).setParameter(1, factoryId).setParameter(2, entry.getKey()).getResultList();
-            if (lines.isEmpty()) return null;
+            if (lines.isEmpty()) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
             List<ProcessSheetInventoryItem> card = processSheetService == null ? List.of()
                     : processSheetService.getInventoryYieldCard(factoryId, entry.getKey());
             BigDecimal matchedWeight = BigDecimal.ZERO;
@@ -279,46 +276,47 @@ public class FactoryActualProductionMetrics {
                         .anyMatch(r -> java.util.Objects.equals(r[1], line[0])
                                 && java.util.Objects.equals(r[12], line[1])
                                 && r.length > 14 && java.util.Objects.equals(r[14], entry.getKey()));
-                if (!inWindow) return null;
+                if (!inWindow) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
                 var matching = card.stream()
                         .filter(i -> java.util.Objects.equals(i.getBatchNumber(), line[0])
                                 && java.util.Objects.equals(i.getProductTypeId(), line[1])
                                 && i.getProductWeight() != null && i.getProductWeight().signum() > 0)
                         .toList();
-                if (matching.size() != 1) return null;
+                if (matching.size() != 1) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
                 ProcessSheetInventoryItem snapshot = matching.getFirst();
                 BigDecimal outputKg = snapshot.getProductWeight();
                 matchedWeight = matchedWeight.add(outputKg);
                 BigDecimal allocated = decimal(line[4]);
-                if (outputKg == null || (needsCost && allocated == null) || line[0] == null || line[1] == null) return null;
-                if (metric != Metric.YIELD_RATE && line[5] == null) return null;
+                if (outputKg == null || (needsCost && allocated == null) || line[0] == null || line[1] == null) return unavailable(missing, "JOINT_ALLOCATION_UNVERIFIED");
+                if (metric != Metric.YIELD_RATE && line[5] == null) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
                 var quality = "NONE_CONFIRMED".equals(line[5])
                         ? MultiOutputActualMetricsService.QualityStatus.NONE_CONFIRMED
                         : "COUNTED".equals(line[5]) && lines.size() == 1 ? MultiOutputActualMetricsService.QualityStatus.COUNTED : null;
-                if (metric != Metric.YIELD_RATE && quality == null) return null;
+                if (metric != Metric.YIELD_RATE && quality == null) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
                 BigDecimal reportedQuantity = decimal(line[2]);
-                if (reportedQuantity == null || reportedQuantity.signum() <= 0) return null;
+                if (reportedQuantity == null || reportedQuantity.signum() <= 0) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
                 if (snapshot.getProduced() == null || snapshot.getProduced().compareTo(reportedQuantity) != 0
-                        || !java.util.Objects.equals(snapshot.getUnit(), line[3])) return null;
+                        || !java.util.Objects.equals(snapshot.getUnit(), line[3])) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
                 if (metric != Metric.YIELD_RATE && quality == MultiOutputActualMetricsService.QualityStatus.NONE_CONFIRMED
-                        && (decimal(line[6]) == null || decimal(line[6]).signum() != 0)) return null;
+                        && (decimal(line[6]) == null || decimal(line[6]).signum() != 0)) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
                 if (quality == MultiOutputActualMetricsService.QualityStatus.COUNTED
-                        && (decimal(line[6]) == null || decimal(line[6]).signum() <= 0)) return null;
+                        && (decimal(line[6]) == null || decimal(line[6]).signum() <= 0)) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
                 BigDecimal defectKg = metric == Metric.YIELD_RATE || quality == MultiOutputActualMetricsService.QualityStatus.NONE_CONFIRMED
                         ? BigDecimal.ZERO : outputKg(factoryId, decimal(line[6]), (String) line[7],
                         (String) line[3], snapshot.getProductWeight().divide(reportedQuantity, 10, RoundingMode.HALF_UP));
-                if (defectKg == null || defectKg.signum() < 0) return null;
+                if (defectKg == null || defectKg.signum() < 0) return unavailable(missing, "QUALITY_COUNT_UNVERIFIED");
                 outputs.add(new MultiOutputActualMetricsService.Output(entry.getKey(), (String) line[0],
                         (String) line[1], outputKg, outputKg, defectKg, quality, allocated));
             }
             if (matchedWeight.subtract(summary.getTotalFinishedWeight()).abs()
-                    .compareTo(new BigDecimal("0.000001")) > 0) return null;
+                    .compareTo(new BigDecimal("0.000001")) > 0) return unavailable(missing, "JOINT_OUTPUT_UNVERIFIED");
         }
         var productIds = rows.stream().map(r -> (String) ((Object[]) r)[12]).filter(java.util.Objects::nonNull).distinct().toList();
         String product = productIds.size() == 1 ? productIds.getFirst() : null;
         MultiOutputActualMetricsService.Metric adapted = MultiOutputActualMetricsService.Metric.valueOf(metric.name());
-        return product == null ? multiOutputMetrics.aggregate(plans, outputs, adapted)
+        BigDecimal result = product == null ? multiOutputMetrics.aggregate(plans, outputs, adapted)
                 : multiOutputMetrics.byProduct(plans, outputs, product, adapted);
+        return result == null && needsCost ? unavailable(missing, "JOINT_ALLOCATION_UNVERIFIED") : result;
     }
 
     private BigDecimal outputKg(String factoryId, BigDecimal quantity, String unit, String snapshotUnit, BigDecimal kgPerUnit) {
@@ -332,6 +330,34 @@ public class FactoryActualProductionMetrics {
         return converted != null && converted.succeeded() ? kgPerUnit.multiply(converted.quantity()) : null;
     }
 
+
+    private static BigDecimal unavailable(List<String> missing, String reason) {
+        missing.add(reason);
+        return null;
+    }
+
+    private boolean verifiedCost(OrderCostBreakdownDTO cost, List<String> missing) {
+        if (cost == null || !cost.isHasData()) {
+            missing.add("NO_COST_COLLECTED");
+        } else if (cost.isPriceMasked()) {
+            missing.add("COST_MASKED");
+        } else {
+            if (!cost.isCostComplete() || !"COMPLETE".equals(cost.getCalculationStatus())
+                    || cost.getTotalCost() == null || cost.getTotalCost().signum() < 0) {
+                if (cost.getMissingCostItems() != null) {
+                    cost.getMissingCostItems().stream().filter(item -> item != null && !item.isBlank())
+                            .map(item -> item.split(":", 2)[0]).distinct().forEach(missing::add);
+                }
+                if (missing.isEmpty()) missing.add("COST_TOTAL_UNVERIFIED");
+            }
+            if (cost.getEstimatedAuxItemCount() != null && cost.getEstimatedAuxItemCount() > 0)
+                missing.add("AUX_ESTIMATED");
+            if (cost.getPartiallyRecordedAuxItemCount() != null && cost.getPartiallyRecordedAuxItemCount() > 0)
+                missing.add("AUX_PARTIALLY_RECORDED");
+            if (hasReferencePackagingCost(cost)) missing.add("PACKAGING_REFERENCE_PRICE");
+        }
+        return missing.isEmpty();
+    }
 
     private boolean hasReferencePackagingCost(OrderCostBreakdownDTO cost) {
         return cost.getPackagingDetails() != null && cost.getPackagingDetails().stream()

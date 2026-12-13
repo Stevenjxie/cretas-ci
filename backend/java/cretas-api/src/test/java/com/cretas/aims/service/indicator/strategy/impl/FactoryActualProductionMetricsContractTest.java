@@ -221,11 +221,38 @@ class FactoryActualProductionMetricsContractTest {
         assertThat(result.getProducts().getLast().getGoodOutputRate()).isNotNull();
     }
 
+    @Test void productCostReportsTheFailedCheckWithoutExposingMaterialIds() {
+        productRows("sku-a", "sku-b");
+        cb.setCostComplete(false);
+        cb.setMissingCostItems(List.of("PACKAGING_PRICE:private-id", "PACKAGING_PRICE:other", "OTHER_COST:B"));
+        LocalDate day = LocalDate.now();
+        var products = metrics.byProduct("FA", day, day, false).getProducts();
+        assertThat(products.getFirst().getMissingCostItems()).isEmpty();
+        assertThat(products.getLast().isCostComplete()).isFalse();
+        assertThat(products.getLast().getTotalCost()).isNull();
+        assertThat(products.getLast().getUnitCost()).isNull();
+        assertThat(products.getLast().getMissingCostItems()).containsExactly("PACKAGING_PRICE", "OTHER_COST");
+
+        a.setComplete(false);
+        b.setLastStepOutput(n("19"));
+        products = metrics.byProduct("FA", day, day, false).getProducts();
+        assertThat(products.getFirst().getMissingCostItems()).containsExactly("PRODUCTION_REPORT_INCOMPLETE");
+        assertThat(products.getLast().getMissingCostItems()).containsExactly("QUALITY_COUNT_UNVERIFIED");
+    }
+
+    @Test void jointProductsExplainMissingAllocation() {
+        var f = jointFixture();
+        f.outputLines().getFirst()[4] = null;
+        assertThat(f.metrics().byProduct("FA", LocalDate.now(), LocalDate.now(), false).getProducts())
+                .allSatisfy(p -> assertThat(p.getMissingCostItems()).containsExactly("JOINT_ALLOCATION_UNVERIFIED"));
+    }
+
     @Test void maskedCostsAreNotComputedAndNoDataIsAnEmptyPeriod() {
         Query query = productRows("sku-a", "sku-b");
         var result = metrics.byProduct("FA", LocalDate.now(), LocalDate.now(), true);
         assertThat(result.getProducts()).allSatisfy(p -> {
             assertThat(p.isCostMasked()).isTrue();
+            assertThat(p.getMissingCostItems()).containsExactly("COST_MASKED");
             assertThat(p.getTotalCost()).isNull(); assertThat(p.getUnitCost()).isNull();
         });
         verifyNoInteractions(costing);
