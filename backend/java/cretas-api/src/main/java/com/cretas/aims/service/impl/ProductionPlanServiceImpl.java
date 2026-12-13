@@ -5747,6 +5747,13 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                         "rawMaterialConsumptions"));
                 continue;
             }
+            if (qty.signum() == 0) {
+                issues.add(issue("RAW_BATCH_QUANTITY_TOO_SMALL",
+                        "原料批次 " + safeBatchRef(batch) + " 换算后不足最小领用量 0.000001 "
+                                + quantityUnit + "，请核对报工数量和单位。",
+                        "rawMaterialConsumptions"));
+                continue;
+            }
             BigDecimal available = settlementPrefillAvailable(factoryId, currentPlanId, batch);
             PendingConsumptionConflict conflict = resolveOtherPendingConsumption(
                     factoryId, currentPlanId, currentProcessBatchIds, batchId);
@@ -5907,24 +5914,21 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (quantity == null || reportedUnit == null || batchUnit == null) {
             return null;
         }
-        if (unitConversionService != null) {
-            BigDecimal converted = unitConversionService.convert(quantity, reportedUnit, batchUnit);
-            if (converted != null) {
-                return converted.stripTrailingZeros();
-            }
+        BigDecimal converted = unitConversionService == null ? null
+                : unitConversionService.convert(quantity, reportedUnit, batchUnit);
+        if (converted == null) {
+            BigDecimal kilograms = toKilograms(quantity, reportedUnit);
+            converted = kilograms == null ? null : fromKilograms(kilograms, batchUnit);
         }
-        BigDecimal kilograms = toKilograms(quantity, reportedUnit);
-        if (kilograms == null) {
-            return null;
-        }
-        return fromKilograms(kilograms, batchUnit);
+        // Match report and stock precision before checking availability or returning the prefill.
+        return converted == null ? null : converted.setScale(6, RoundingMode.HALF_UP).stripTrailingZeros();
     }
 
     private BigDecimal toKilograms(BigDecimal quantity, String unit) {
         String normalized = unit.trim().toLowerCase(Locale.ROOT);
         return switch (normalized) {
             case "kg", "kilogram", "公斤", "千克" -> quantity;
-            case "g", "gram", "克" -> quantity.divide(new BigDecimal("1000"), 9, RoundingMode.HALF_UP);
+            case "g", "gram", "克" -> quantity.movePointLeft(3);
             case "t", "ton", "吨" -> quantity.multiply(new BigDecimal("1000"));
             default -> null;
         };
@@ -5935,8 +5939,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         return switch (normalized) {
             case "kg", "kilogram", "公斤", "千克" -> kilograms.stripTrailingZeros();
             case "g", "gram", "克" -> kilograms.multiply(new BigDecimal("1000")).stripTrailingZeros();
-            case "t", "ton", "吨" -> kilograms.divide(new BigDecimal("1000"), 9, RoundingMode.HALF_UP)
-                    .stripTrailingZeros();
+            case "t", "ton", "吨" -> kilograms.movePointLeft(3);
             default -> null;
         };
     }

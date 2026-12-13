@@ -855,12 +855,22 @@ class WarehouseInventoryLedgerPostgresContractTest {
         em.flush();
         em.clear();
         assertThat(physicalBalance(null).subtract(before)).isEqualByComparingTo("0.126");
-        assertThat(jdbc.queryForObject("""
-                SELECT restored_qty FROM material_settlement_reversals
-                WHERE factory_id = ? AND settlement_id = ? AND detail_id IS NOT NULL
-                """, BigDecimal.class, FACTORY, settlement.getId())).isEqualByComparingTo("0.126");
+        // The stock clamp alone can mask a rounded detail. Check its archived posting too.
+        var archived = jdbc.queryForMap("""
+                SELECT d.quantity, r.posted_qty, r.net_posted_qty, r.restored_qty
+                FROM material_settlement_reversals r
+                JOIN production_settlement_consumptions d
+                  ON d.id = r.detail_id AND d.factory_id = r.factory_id AND d.settlement_id = r.settlement_id
+                WHERE r.factory_id = ? AND r.settlement_id = ?
+                """, FACTORY, settlement.getId());
+        assertThat(archived.get("quantity")).isEqualTo(new BigDecimal("0.126000"));
+        assertThat(archived.get("posted_qty")).isEqualTo(new BigDecimal("0.126000"));
+        assertThat(archived.get("net_posted_qty")).isEqualTo(new BigDecimal("0.000000"));
+        assertThat(archived.get("restored_qty")).isEqualTo(new BigDecimal("0.126000"));
         assertThat(ledger.getLedger(FACTORY, today, today, MATERIAL).get(0).getOutboundProductionQty())
                 .isEqualByComparingTo("-0.126");
+        assertThat(ledger.getLedger(FACTORY, stamp.toLocalDate(), today, MATERIAL).get(0).getOutboundProductionQty())
+                .isEqualByComparingTo("0");
     }
 
     @Test
