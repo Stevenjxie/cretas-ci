@@ -150,6 +150,7 @@ class ProcessSecretCostVarianceToolOverfetchJpaContractTest {
                 production.getCostVarianceReport(F, inv.getArgument(1), inv.getArgument(2), inv.getArgument(3)));
 
         ReportCostVarianceTool target = new ReportCostVarianceTool();
+        ReflectionTestUtils.setField(target, "priceMaskResolver", mock(com.cretas.aims.security.PriceMaskResolver.class));
         ReflectionTestUtils.setField(target, "reportService", reports);
         ReflectionTestUtils.setField(target, "llmCostScope", costScope);
         ReflectionTestUtils.setField(target, "objectMapper", mapper);
