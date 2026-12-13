@@ -399,7 +399,7 @@ def test_endpoint_empty_analysis_type_dispatches_to_composite(client, monkeypatc
         "receivableAging":  {"chartType": "BAR"},
     }
 
-    async def fake_composite(factory_id, range_):
+    async def fake_composite(factory_id, range_, *, show_ledger):
         return sentinel
 
     monkeypatch.setattr(mod, "_get_comprehensive_finance_analysis", fake_composite)
@@ -574,6 +574,11 @@ def test_endpoint_analysis_type_payable_dispatches(client, monkeypatch):
         "agingChart": {"chartType": "BAR"},
     }
 
+    async def allow_ledger(request):
+        return True
+
+    monkeypatch.setattr(mod, "ledger_visible", allow_ledger)
+
     async def fake_payable(factory_id, start_date, end_date):
         return sentinel
 
@@ -674,6 +679,11 @@ def test_endpoint_analysis_type_receivable_dispatches(client, monkeypatch):
         "startDate":    "2026-05-01",
         "trendChart":   {"chartType": "LINE"},
     }
+
+    async def allow_ledger(request):
+        return True
+
+    monkeypatch.setattr(mod, "ledger_visible", allow_ledger)
 
     async def fake_receivable(factory_id, start_date, end_date):
         return sentinel

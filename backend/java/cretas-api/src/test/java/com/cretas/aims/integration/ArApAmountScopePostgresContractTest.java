@@ -175,7 +175,7 @@ class ArApAmountScopePostgresContractTest {
     @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
             type = FilterType.REGEX, pattern = ".*\\.(UserRepository|RoleDefinitionRepository|ArApTransactionRepository"
             + "|FactoryModuleConfigRepository|PlatformRolePermissionRepository|ToolCallCacheRepository|ToolCallRecordRepository)"))
-    @Import({PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
+    @Import({com.cretas.aims.config.PriceSensitiveJacksonConfig.class, PermissionServiceImpl.class, PriceVisibility.class, PriceFieldResponseAdvice.class, ArApAmountAccess.class,
             ArApReportProjection.class, ArApServiceImpl.class, FinanceRowScopeQuery.class,
             FinancePaymentReferenceLock.class,
             BusinessRowScope.class, DataScopeResolver.class, ToolCallRedundancyServiceImpl.class,
@@ -250,6 +250,7 @@ class ArApAmountScopePostgresContractTest {
 
     private static String pgPassword() { return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""); }
 
+    @Autowired private FinanceRowScopeQuery financeScope;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private UserRepository users;
     @Autowired private CustomerRepository customers;
@@ -321,6 +322,7 @@ class ArApAmountScopePostgresContractTest {
         when(mobile.getUserFromToken("fixture")).thenReturn(writer);
         var arApController = new ArApController(ledger, mapper, mobile, null, null);
         ReflectionTestUtils.setField(arApController, "amountAccess", amountAccess);
+        ReflectionTestUtils.setField(arApController, "financeRowScopeQuery", financeScope);
         var creditFixture = creditCustomers().findByIdAndFactoryId("CREDIT", FACTORY);
         when(customers.findByIdAndFactoryId("CREDIT", FACTORY)).thenReturn(creditFixture);
         var creditService = new com.cretas.aims.service.crm.impl.CustomerCreditCheckServiceImpl(customers);
@@ -341,6 +343,127 @@ class ArApAmountScopePostgresContractTest {
         org.springframework.test.util.ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", org.mockito.Mockito.mock(com.cretas.aims.service.execution.WriteConversationAdmission.class));
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", toolRbac);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "viewer,r,false,false", "finance_manager,rw,false,true",
+            "cashier,rw,false,true", "cashier,r,false,true", "cashier,r,true,false"
+    })
+    void ledgerExits(String role, String level, boolean revoke, boolean visible) throws Exception {
+        var actor = switch (role) {
+            case "viewer" -> priceHidden;
+            case "finance_manager" -> finance;
+            default -> user(role);
+        };
+        var overrides = new java.util.HashMap<>(grants.getRoleModuleOverride());
+        overrides.put(role, Map.of("finance", level, "sales", "r", "analytics", "r"));
+        grants.setRoleModuleOverride(overrides);
+        grants = configs.save(grants);
+        permissions.invalidateCache();
+        jdbc.update("UPDATE ar_ap_transactions SET due_date=?, outstanding_amount=amount WHERE id='ar'", TODAY.minusDays(5));
+        var original = ReflectionTestUtils.getField(permissions, "thresholdResolver");
+        try {
+            if (revoke) {
+                var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+                when(thresholds.getString(FACTORY,
+                        com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW, null))
+                        .thenReturn("");
+                ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+            }
+            org.junit.jupiter.api.Assertions.assertAll(
+                    () -> checkMoney(getData(actor, "finance/overview"), "totalReceivable", "12302.11", visible),
+                    () -> checkMoney(getData(actor, "finance/aging?counterpartyType=CUSTOMER").path(0),
+                            "total", "12345.67", visible),
+                    () -> checkMoney(getData(actor, "finance/statement?counterpartyType=CUSTOMER&counterpartyId=ar"
+                            + "&startDate=" + TODAY + "&endDate=" + TODAY), "closingBalance", "12345.67", visible),
+                    () -> checkMoney(getData(actor, "finance/transactions?counterpartyType=CUSTOMER&counterpartyId=ar"),
+                            "amount", "12345.67", visible),
+                    () -> checkMoney(getData(actor, "customers/CREDIT/credit-status"), "used", "9823.57", visible),
+                    () -> assertFinanceEndpoint(getData(actor, "reports/finance"), visible),
+                    () -> checkAgingTool(actor, visible),
+                    () -> checkDashboard(actor, visible),
+                    () -> checkPythonGrant(actor, visible),
+                    () -> checkCollector(actor, visible),
+                    () -> checkHistory(actor, visible));
+        } finally {
+            ReflectionTestUtils.setField(permissions, "thresholdResolver", original);
+        }
+    }
+
+    @Test
+    void hiddenAgingKeepsOwnerScopeAndNeverTurnsAnEmptyScopeIntoFactoryAccess() throws Exception {
+        jdbc.update("INSERT INTO factory_role_data_scopes VALUES (?, 'viewer', 'SELF')", FACTORY);
+        jdbc.update("UPDATE ar_ap_transactions SET operated_by=?, due_date=?, outstanding_amount=amount WHERE id='ar'",
+                finance.id(), TODAY.minusDays(5));
+        var path = "finance/aging?counterpartyType=CUSTOMER";
+        assertThat(getData(priceHidden, path).isEmpty()).isTrue();
+        addLedger(FACTORY, "own", "CUSTOMER", "AR_INVOICE", "9777.99");
+        jdbc.update("UPDATE ar_ap_transactions SET operated_by=?, due_date=?, outstanding_amount=amount WHERE id='own'",
+                priceHidden.id(), TODAY.minusDays(3));
+        var rows = getData(priceHidden, path);
+        assertThat(rows.size()).isOne();
+        assertThat(rows.at("/0/counterpartyId").asText()).isEqualTo("own");
+        checkMoney(rows.path(0), "total", "9777.99", false);
+        assertThat(rows.toString()).doesNotContain("9777.99", "12345.67");
+    }
+
+    private void checkCollector(AuthenticatedActor actor, boolean visible) throws Exception {
+        var margin = mock(com.cretas.aims.service.reports.OperatingReportGrossMarginQuery.class);
+        when(margin.fetch(FACTORY, TODAY, TODAY)).thenReturn(Map.of("rank", List.of()));
+        var income = mock(com.cretas.aims.service.finance.IncomeStatementService.class);
+        var batches = mock(MaterialBatchRepository.class);
+        when(batches.findByFactoryId(FACTORY, org.springframework.data.domain.Pageable.unpaged()))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+        var collector = new com.cretas.aims.service.reports.OperatingReportCollector(
+                mock(com.cretas.aims.client.PythonSmartBIClient.class), margin, ledger, income,
+                mock(com.cretas.aims.service.MaterialBatchService.class), batches, mapper);
+        ReflectionTestUtils.setField(collector, "arApAmounts", amountAccess);
+        var context = mock(com.cretas.aims.service.reports.OperatingReportContext.class,
+                org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        when(context.factoryId()).thenReturn(FACTORY);
+        try (var ignored = ArApAmountAccess.bind(amountAccess.forActor(FACTORY, actor))) {
+            var rows = collector.collect(context, "daily", TODAY, TODAY).aging();
+            if (visible) assertThat((BigDecimal) rows.get(0).get("total")).isEqualByComparingTo("12345.67");
+            else assertThat(rows).isEmpty();
+        }
+    }
+
+    private void checkPythonGrant(AuthenticatedActor actor, boolean visible) {
+        var bridge = new com.cretas.aims.controller.InternalPermissionCheckController(permissions, users);
+        ReflectionTestUtils.setField(bridge, "amounts", amountAccess);
+        var response = bridge.insightPriceView(FACTORY, actor.id(), actor.role(), "AR_AP");
+        assertThat(response.getHeaders().getFirst("X-Insight-Price-Spec")).isEqualTo("AR_AP");
+        assertThat(response.getBody().getData()).containsEntry("allowed", visible);
+        assertThat(bridge.insightPriceView(FACTORY, actor.id(), "wrong-role", "AR_AP").getBody().getData())
+                .containsEntry("allowed", false);
+    }
+
+    private void checkAgingTool(AuthenticatedActor actor, boolean visible) throws Exception {
+        var tool = new AccountsReceivableAgingTool();
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "arApService", ledger);
+        ReflectionTestUtils.setField(tool, "amountAccess", amountAccess);
+        ReflectionTestUtils.setField(tool, "businessRowScope", businessRowScope);
+        ReflectionTestUtils.setField(tool, "customerRepository", customers);
+        var intent = AIIntentConfig.builder().intentCode("ACCOUNTS_RECEIVABLE_AGING").intentName("Aging")
+                .intentCategory("REPORT").toolName(tool.getToolName()).build();
+        var reply = stream(tool, intent, UUID.randomUUID().toString(), actor, "aging");
+        var json = mapper.writeValueAsString(reply);
+        if (visible) assertThat(json).contains("12345.67");
+        else assertThat(json).doesNotContain("12345.67").contains(DENIED);
+    }
+
+    private static void checkMoney(JsonNode data, String key, String expected, boolean visible) {
+        JsonNode row = key.equals("amount") ? data.at("/content/0") : data;
+        if (visible) {
+            assertThat(row.path(key).isNumber()).as("%s: %s", key, data).isTrue();
+            assertThat(row.get(key).decimalValue()).isEqualByComparingTo(expected);
+            assertThat(data.hasNonNull("arApAmountNotice")).isFalse();
+        } else {
+            assertThat(row.path(key).isNull()).as("%s: %s", key, data).isTrue();
+            assertThat(data.path("arApAmountNotice").asText()).isEqualTo(DENIED);
+        }
     }
 
     @Test
@@ -957,6 +1080,13 @@ class ArApAmountScopePostgresContractTest {
 
     @Test
     void operatingReportHistoryAndDownloadsUseTheCurrentReadersLedgerDecision() throws Exception {
+        for (String level : List.of("rw", "-", "rw")) {
+            setFinanceLevel(level);
+            checkHistory(finance, level.equals("rw"));
+        }
+    }
+
+    private void checkHistory(AuthenticatedActor actor, boolean visible) throws Exception {
         var codec = new com.cretas.aims.service.reports.OperatingReportCodec(mapper);
         var projection = new com.cretas.aims.service.reports.OperatingReportProjection(codec);
         ReflectionTestUtils.setField(projection, "arApAmounts", amountAccess);
@@ -1000,28 +1130,32 @@ class ArApAmountScopePostgresContractTest {
         ReflectionTestUtils.setField(controller, "operatingReportExporter",
                 new com.cretas.aims.service.reports.OperatingReportExporter());
         var entry = standaloneSetup(controller).build();
-        for (String level : List.of("rw", "-", "rw")) {
-            setFinanceLevel(level);
-            for (String suffix : List.of("", "/42", "/42/export?format=pdf", "/42/export?format=pptx")) {
-                var result = entry.perform(get("/api/mobile/{factoryId}/ai/reports" + suffix, FACTORY)
-                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, finance))
-                        .andExpect(status().isOk()).andReturn().getResponse();
-                String text = historicalReportText(result.getContentAsByteArray(), suffix);
-                assertThat(text.replace(",", "").contains("93114")).as(suffix + " with grant " + level)
-                        .isEqualTo(level.equals("rw"));
-                if (suffix.equals("/42")) {
-                    assertThat(mapper.readTree(text).path("data").path("outputLocale").asText()).isEqualTo("it-IT");
-                } else if (suffix.contains("format=")) {
-                    String name = org.springframework.http.ContentDisposition.parse(result.getHeader("Content-Disposition")).getFilename();
-                    String extension = suffix.substring(suffix.indexOf('=') + 1);
-                    assertThat(name).isEqualTo(com.cretas.aims.service.reports.OperatingReportOutputText.filename("it-IT", 42L) + "." + extension);
-                }
+        for (String suffix : List.of("", "/42", "/42/export?format=pdf", "/42/export?format=pptx")) {
+            var result = entry.perform(get("/api/mobile/{factoryId}/ai/reports" + suffix, FACTORY)
+                            .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            String text = historicalReportText(result.getContentAsByteArray(), suffix);
+            assertThat(text.replace(",", "").contains("93114")).as(suffix + " for " + actor.role())
+                    .isEqualTo(visible);
+            if (suffix.equals("/42")) {
+                assertThat(mapper.readTree(text).path("data").path("outputLocale").asText()).isEqualTo("it-IT");
+            } else if (suffix.contains("format=")) {
+                String name = org.springframework.http.ContentDisposition.parse(result.getHeader("Content-Disposition")).getFilename();
+                String extension = suffix.substring(suffix.indexOf('=') + 1);
+                assertThat(name).isEqualTo(com.cretas.aims.service.reports.OperatingReportOutputText.filename("it-IT", 42L) + "." + extension);
             }
         }
     }
 
     @Test
     void unifiedSmartBiDashboardUsesTheReadersLedgerDecisionInTheFinanceWorker() throws Exception {
+        for (String level : List.of("rw", "-")) {
+            setFinanceLevel(level);
+            checkDashboard(finance, level.equals("rw"));
+        }
+    }
+
+    private void checkDashboard(AuthenticatedActor actor, boolean visible) throws Exception {
         var financeData = mock(SmartBiFinanceDataRepository.class);
         var row = new SmartBiFinanceData();
         row.setReceivableAmount(new BigDecimal("83112.27"));
@@ -1035,6 +1169,15 @@ class ArApAmountScopePostgresContractTest {
         var service = new FinanceAnalysisServiceImpl(financeData, mock(SmartBiSalesDataRepository.class),
                 new MetricCalculatorServiceImpl(), null, null);
         ReflectionTestUtils.setField(service, "arApAmounts", amountAccess);
+        try (var ignored = ArApAmountAccess.bind(amountAccess.forActor(FACTORY, actor))) {
+            if (visible) {
+                assertThat(mapper.writeValueAsString(service.getReceivableMetrics(FACTORY, TODAY))).contains("83112.27");
+            } else {
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getReceivableMetrics(FACTORY, TODAY))
+                        .isInstanceOf(com.cretas.aims.exception.BusinessException.class).hasMessage(DENIED);
+                org.mockito.Mockito.verifyNoInteractions(financeData);
+            }
+        }
         var controller = new SmartBIDashboardController(null, null, null, service, null,
                 null, null, null, null, null);
         ReflectionTestUtils.setField(controller, "arApAmounts", amountAccess);
@@ -1042,19 +1185,16 @@ class ArApAmountScopePostgresContractTest {
         when(priceAccess.current(FACTORY)).thenReturn(true);
         ReflectionTestUtils.setField(controller, "insightPrices", priceAccess);
         var entry = standaloneSetup(controller).build();
-        for (String level : List.of("rw", "-")) {
-            setFinanceLevel(level);
-            var response = entry.perform(get("/api/mobile/{factoryId}/smart-bi/dashboard", FACTORY)
-                            .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, finance))
-                    .andExpect(status().isOk()).andReturn().getResponse();
-            JsonNode result = mapper.readTree(response.getContentAsString(StandardCharsets.UTF_8)).path("data").path("finance");
-            assertThat(result.isObject()).isTrue();
-            assertThat(result.toString().replace(",", "").contains("83112")).isEqualTo("rw".equals(level));
-            if ("rw".equals(level)) {
-                assertThat(result.path("arApAmountNotice").isTextual()).isFalse();
-            } else {
-                assertThat(result.path("arApAmountNotice").asText()).isEqualTo(DENIED);
-            }
+        var response = entry.perform(get("/api/mobile/{factoryId}/smart-bi/dashboard", FACTORY)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode result = mapper.readTree(response.getContentAsString(StandardCharsets.UTF_8)).path("data").path("finance");
+        assertThat(result.isObject()).isTrue();
+        assertThat(result.toString().replace(",", "").contains("83112")).isEqualTo(visible);
+        if (visible) {
+            assertThat(result.path("arApAmountNotice").isTextual()).isFalse();
+        } else {
+            assertThat(result.path("arApAmountNotice").asText()).isEqualTo(DENIED);
         }
     }
 

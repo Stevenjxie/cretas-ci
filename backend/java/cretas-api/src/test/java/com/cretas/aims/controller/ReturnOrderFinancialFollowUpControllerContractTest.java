@@ -76,12 +76,13 @@ class ReturnOrderFinancialFollowUpControllerContractTest {
     }
 
     @ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void nestedLedgerUsesFinanceReadWithoutMutatingTheManagedEntity(boolean price, boolean finance) throws Exception {
+    void nestedLedgerUsesFinanceWriteWithoutMutatingTheManagedEntity(boolean price, boolean finance) throws Exception {
         var permissions = mock(PermissionService.class); var users = mock(UserRepository.class);
         var actor = new User(); actor.setId(9L); org.mockito.Mockito.lenient().when(users.findById(9L)).thenReturn(Optional.of(actor));
         when(users.findByIdAndFactoryId(9L, "A")).thenReturn(Optional.of(actor));
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(price);
-        when(permissions.hasFreshFinanceRead(actor)).thenReturn(finance);
+        when(permissions.hasFreshFinanceRead(actor)).thenReturn(true);
+        when(permissions.hasPermission(actor, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(finance);
         var advice = new PriceFieldResponseAdvice();
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService", permissions);
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "userRepository", users);

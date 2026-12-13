@@ -434,7 +434,7 @@ class AmbiguousRequestPathEmbeddedTomcatContractTest {
     @DisplayName("encoded values real clients send still reach the controller, decoded")
     void legalEncodedValuesStillWork() throws IOException {
         String decodedCustomerId = "A;b c+%中";
-        when(arApAmountAccess.canViewCounterpartyBalance("F001")).thenReturn(true);
+        when(arApAmountAccess.canEnterCreditStatus("F001")).thenReturn(true);
         when(creditCheckService.checkCreditAvailable("F001", decodedCustomerId, BigDecimal.ZERO))
                 .thenReturn(CreditStatusDTO.builder().customerId(decodedCustomerId).customerName("Encoded customer").build());
         // %3B reaches Java as %3B only through a raw-passing vhost; see the filter's javadoc.

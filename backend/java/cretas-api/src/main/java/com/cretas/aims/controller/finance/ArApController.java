@@ -29,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.cretas.aims.annotation.RequireModule;
+import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.CounterpartyAmountWriteGate;
 import com.cretas.aims.security.RowScopeSupported;
 import com.cretas.aims.security.PriceScope;
@@ -54,7 +55,7 @@ public class ArApController {
     private com.cretas.aims.service.finance.FinanceRowScopeQuery financeRowScopeQuery;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.cretas.aims.security.ArApAmountAccess amountAccess;
+    private ArApAmountAccess amountAccess;
 
     /**
      * AUD-5 B-A3 sister sweep batch 3 (edge audit 2026-05-20): explicit length caps mirror PG
@@ -244,7 +245,7 @@ public class ArApController {
             @RequestParam(defaultValue = "20") int size) {
         PageResponse<ArApTransaction> result = arApService.getTransactions(
                 factoryId, counterpartyType, counterpartyId, page, size);
-        return ApiResponse.success("查询成功", projectTransactions(factoryId, result, true));
+        return ledgerPage(factoryId, projectTransactions(factoryId, result, true));
     }
 
     /**
@@ -269,7 +270,17 @@ public class ArApController {
         PageResponse<ArApTransaction> projected = projectTransactions(factoryId, raw, true);
         LocalDate today = LocalDate.now();
         var rows = projected.getContent().stream().map(t -> receivableRow(t, today)).toList();
-        return ApiResponse.success("查询成功", PageResponse.of(rows, page, size, projected.getTotalElements()));
+        return ledgerPage(factoryId, PageResponse.of(rows, page, size, projected.getTotalElements()));
+    }
+
+    private <T> ApiResponse<PageResponse<T>> ledgerPage(String factoryId, PageResponse<T> page) {
+        if (!ArApAmountAccess.currentOrDenied(amountAccess, factoryId).visible()) {
+            // @PriceSensitive masks each amount at serialization without changing managed entities.
+            var masked = new ArApQueryResponses.MaskedPage<T>();
+            org.springframework.beans.BeanUtils.copyProperties(page, masked);
+            page = masked;
+        }
+        return ApiResponse.success("查询成功", page);
     }
 
     /** 逾期口径见 listReceivableItems; 静态便于单测. */
@@ -317,7 +328,7 @@ public class ArApController {
             @RequestParam(defaultValue = "20") int size) {
         PageResponse<ArApTransaction> result = arApService.getPendingAdjustments(
                 factoryId, counterpartyType, minAmount, maxAmount, fromDate, toDate, page, size);
-        return ApiResponse.success("查询成功", projectTransactions(factoryId, result, false));
+        return ledgerPage(factoryId, projectTransactions(factoryId, result, false));
     }
 
     /**
@@ -378,6 +389,9 @@ public class ArApController {
             throw new IllegalStateException("Finance statement transactions are missing");
         }
         ArApQueryResponses.Statement response = objectMapper.convertValue(summary, ArApQueryResponses.Statement.class);
+        if (!ArApAmountAccess.currentOrDenied(amountAccess, factoryId).visible()) {
+            response.setArApAmountNotice(ArApAmountAccess.deniedMessage());
+        }
         response.setTransactions(rows.stream().map(ArApTransaction.class::cast).toList());
         return ApiResponse.success("查询成功", response);
     }
@@ -388,16 +402,16 @@ public class ArApController {
     public ApiResponse<List<ArApQueryResponses.Aging>> getAgingAnalysis(
             @PathVariable @NotBlank String factoryId,
             @RequestParam CounterpartyType counterpartyType) {
-        var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
-        var rowsOnly = decision.visible() ? decision
-                : com.cretas.aims.security.ArApAmountAccess.rowsOnlyOrDenied(amountAccess, factoryId);
-        // A platform actor gets the same rows with amounts withheld; the service sees that explicit decision.
-        List<Map<String, Object>> aging = rowsOnly.rowsOnly()
-                ? com.cretas.aims.security.ArApAmountAccess.withDecision(rowsOnly,
-                        () -> arApService.getAgingAnalysis(factoryId, counterpartyType))
-                : arApService.getAgingAnalysis(factoryId, counterpartyType);
-        String notice = platformMaskNotice();
-        return ApiResponse.success("查询成功", aging.stream()
+        var decision = ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
+        var rowsOnly = decision.visible() || amountAccess == null ? decision : amountAccess.currentAgingRows(factoryId);
+        if (rowsOnly == null || (!rowsOnly.visible() && !rowsOnly.rowsOnly())) {
+            throw new BusinessException(403, ArApAmountAccess.deniedMessage());
+        }
+        // Preserve owner restrictions when a finance reader is allowed rows but no amounts.
+        List<Map<String, Object>> aging = ArApAmountAccess.withDecision(rowsOnly,
+                () -> arApService.getAgingAnalysis(factoryId, counterpartyType));
+        String notice = decision.visible() ? null : ArApAmountAccess.deniedMessage();
+        return ApiResponse.success(notice == null ? "查询成功" : notice, aging.stream()
                 .map(row -> {
                     var item = objectMapper.convertValue(row, ArApQueryResponses.Aging.class);
                     item.setArApAmountNotice(notice);
@@ -412,7 +426,7 @@ public class ArApController {
     private static String platformMaskNotice() {
         return com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest()
                 .filter(com.cretas.aims.security.AuthenticatedActor::isPlatformAdmin)
-                .map(actor -> com.cretas.aims.security.ArApAmountAccess.deniedMessage()).orElse(null);
+                .map(actor -> ArApAmountAccess.deniedMessage()).orElse(null);
     }
 
     @GetMapping("/overview")
@@ -420,14 +434,14 @@ public class ArApController {
     @RequirePermission({"finance:read_write", "finance:read"})
     public ApiResponse<ArApQueryResponses.Overview> getFinanceOverview(
             @PathVariable @NotBlank String factoryId) {
-        var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
+        var decision = ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
         // A platform actor gets counts and rows only: the service withholds every amount for this decision.
         if (!decision.visible()) {
-            decision = com.cretas.aims.security.ArApAmountAccess.rowsOnlyOrDenied(amountAccess, factoryId);
+            decision = ArApAmountAccess.rowsOnlyOrDenied(amountAccess, factoryId);
         }
         if (!decision.visible() && !decision.rowsOnly()) {
             var hidden = new ArApQueryResponses.Overview();
-            hidden.setArApAmountNotice(com.cretas.aims.security.ArApAmountAccess.deniedMessage());
+            hidden.setArApAmountNotice(ArApAmountAccess.deniedMessage());
             return ApiResponse.success(hidden);
         }
         Map<String, Object> overview = arApService.getFinanceRecordOverview(factoryId, decision);
