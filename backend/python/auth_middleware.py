@@ -530,6 +530,7 @@ class JWTAuthMiddleware:
                         "/api/excel/smart-analyze",
                         "/api/excel/analyze-workbook",
                         "/api/excel/analyze-workbook-stream",
+                        "/api/excel/uploads",
                         "/api/excel/list-sheets",
                         "/api/excel/analyze-sheets",
                         "/api/excel/extract-context",

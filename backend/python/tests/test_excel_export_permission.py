@@ -38,7 +38,7 @@ def post(monkeypatch):
     app.add_middleware(JWTAuthMiddleware, jwt_secret=secret)
     app.include_router(excel.router, prefix="/api/excel")
 
-    async def send(path, grant, rows=None, *, failure=False, merged=False, payload=None, **data):
+    async def send(path, grant, rows=None, *, failure=False, merged=False, payload=None, raw=False, **data):
         book = Workbook()
         for row in rows or [HEAD, *ROWS, *ROWS]:
             book.active.append(row)
@@ -47,7 +47,9 @@ def post(monkeypatch):
         stream = BytesIO()
         book.save(stream)
         headers = {}
-        if grant == "internal":
+        if grant in ("internal", "delegated"):
+            if grant == "delegated":
+                headers.update({"X-Factory-Id": "EXPORT", "X-User-Id": "42"})
             headers["X-Internal-Secret"] = internal
         elif grant != "anonymous":
             factory = "PLATFORM" if grant == "platform" else "EXPORT"
@@ -67,8 +69,12 @@ def post(monkeypatch):
             monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices", check)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            if path == "uploads":
+                return await client.get("/api/excel/uploads", headers=headers, params=data)
             res = await client.post("/api/excel/" + path, headers=headers,
                                     files={"file": ("test.xlsx", payload or stream.getvalue())}, data=data)
+        if raw:
+            return res
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["success"] == (not failure), body
@@ -252,3 +258,124 @@ async def test_import(post, monkeypatch, grant):
     row = body["previewData"][0]
     assert row["销售数量"] == "13"
     assert row["销售收入"] == ("98765" if grant == "internal" else None)
+
+
+IDENTITIES = ["anonymous", "platform", False, True, "internal", "timeout"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", IDENTITIES)
+async def test_workbook_events(post, monkeypatch, grant):
+    from services.unified_analyzer import UnifiedAnalyzer
+
+    async def events(self, **kwargs):
+        yield {"event": "start", "data": {"total_sheets": 1, "sheet_names": ["金额 98765"]}}
+        yield {"event": "sheet", "data": {"sheet_index": 0, "sheet_name": "98765", "progress": "1/1",
+               "result": {"success": True, "metrics": [{"value": 98765}], "charts": [{"data": [98765]}],
+                          "insights": [{"text": "金额 98765"}, {"text": "格式正确"}], "context": "98765"}}}
+        yield {"event": "sheet_error", "data": {"error": "98765"}}
+        yield {"event": "done", "data": {"total_sheets": 1, "success_count": 1}}
+
+    monkeypatch.setattr(UnifiedAnalyzer, "analyze_all_sheets_stream", events)
+    res = await post("analyze-workbook-stream", grant, raw=True)
+    if grant in ("anonymous", "platform"):
+        assert res.status_code == 401
+        return
+    assert res.status_code == 200
+    assert ("98765" in res.text) == (grant in (True, "internal"))
+    assert "格式正确" in res.text and "1/1" in res.text and "event: done" in res.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", IDENTITIES)
+async def test_structure_projection(post, monkeypatch, analysis_cache, grant):
+    async def analyze(*args):
+        return excel.LLMAnalysisResponse(
+            success=True, insights=["格式正确", "98765"], warnings=["金额 98765"],
+            structure=dict(success=True, sheet_name="Sheet", total_rows=3, total_cols=1,
+                           title_rows=[98765], header_rows=[1], data_start_row=2, columns=[],
+                           table_type="sales", table_type_confidence=1, notes=["98765"]))
+
+    monkeypatch.setattr(excel, "_analyze_excel_structure", analyze)
+    body = await post("analyze-structure", grant)
+    assert "格式正确" in body["insights"]
+    assert body["structure"]["title_rows"] == ([98765] if grant in (True, "internal") else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", IDENTITIES)
+async def test_validation_outcome(post, monkeypatch, grant):
+    from services import export_validator as validation
+
+    async def validate(*args, **kwargs):
+        return validation.ValidationResult(False, "Sheet", [
+            validation.ValidationIssue("error", "data", "金额 98765")])
+
+    monkeypatch.setattr(validation.ExportValidator, "validate_export", validate)
+    body = await post("export/batch/validate", grant, failure=True, use_llm="false")
+    assert body["sheets_with_errors"] == 1
+    assert body["validation_results"][0]["issue_count"] == 1
+    assert body["validation_results"][0]["has_errors"]
+    assert bool(body["validation_results"][0]["issues"]) == (grant in (True, "internal"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", IDENTITIES + ["delegated"])
+async def test_upload_scope(post, monkeypatch, grant):
+    from contextlib import asynccontextmanager
+    from smartbi import config
+
+    calls = []
+
+    async def fetch(query, *args):
+        calls.append((" ".join(query.split()), args))
+        return [{"id": 1}]
+
+    @asynccontextmanager
+    async def acquire():
+        yield NS(fetch=fetch)
+
+    async def pool():
+        return NS(acquire=acquire)
+
+    monkeypatch.setattr(config, "get_pg_pool", pool)
+    res = await post("uploads", grant, status="ok")
+    if grant in ("anonymous", "platform", "internal"):
+        assert res.status_code == 401 and not calls
+    else:
+        assert res.json()["data"][0]["id"] == 1
+        assert "WHERE factory_id = $1 AND upload_status = $2" in calls[0][0]
+        assert calls[0][1] == ("EXPORT", "ok")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", IDENTITIES + ["delegated"])
+async def test_save_projection(post, tmp_path, monkeypatch, grant):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SMARTBI_EXCEL_EXPORT_ROOT", str(tmp_path / "root"))
+    res = await post("export/batch/save", grant, raw=True, output_dir="reports")
+    if grant not in ("internal", "delegated"):
+        assert res.status_code == 401 and not list(tmp_path.iterdir())
+        return
+    assert res.json()["success"]
+    files = [p for p in (tmp_path / "root" / "reports").rglob("*") if p.is_file()]
+    assert {p.suffix for p in files} == {".csv", ".md", ".json"}
+    for path in files:
+        data = path.read_text(encoding="utf-8-sig")
+        assert ("98765" in data) == (grant == "internal")
+        assert "鸡翅" in data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["absolute", "parent", "link"])
+async def test_export_directory(post, tmp_path, monkeypatch, case):
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("SMARTBI_EXCEL_EXPORT_ROOT", str(root))
+    other = tmp_path / "other"
+    other.mkdir()
+    (root / "link").symlink_to(other, target_is_directory=True)
+    name = {"absolute": str(other), "parent": "../other", "link": "link"}[case]
+    res = await post("export/batch/save", "internal", raw=True, output_dir=name)
+    assert res.status_code == 400 and not list(other.iterdir())

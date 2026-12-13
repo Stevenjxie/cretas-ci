@@ -2542,8 +2542,33 @@ async def batch_export_all_sheets(
         )
 
 
+def _new_export_directory(name: str):
+    """Reserve a fresh directory below a private, server-owned root."""
+    import os
+    from pathlib import Path, PureWindowsPath
+
+    configured = os.getenv("SMARTBI_EXCEL_EXPORT_ROOT")
+    if not configured or not Path(configured).is_absolute():
+        raise HTTPException(503, "Export directory not configured")
+    relative = Path(name)
+    if (not relative.parts or relative.anchor or PureWindowsPath(name).anchor
+            or "\\" in name or ":" in name or ".." in relative.parts):
+        raise HTTPException(400, "Invalid export directory")
+    try:
+        root = Path(configured).resolve()
+        target = root / relative
+        if target.resolve() != target or not target.is_relative_to(root):
+            raise HTTPException(400, "Invalid export directory")
+        # Never reuse old files or follow links in an existing md/csv tree.
+        target.mkdir(mode=0o700, parents=True, exist_ok=False)
+        return target
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(400, "Invalid or existing export directory") from exc
+
+
 @router.post("/export/batch/save")
 async def batch_export_and_save(
+    request: Request,
     file: UploadFile = File(...),
     output_dir: str = Form(...),
     max_rows_per_md: int = Form(500)
@@ -2553,11 +2578,15 @@ async def batch_export_and_save(
 
     参数:
     - **file**: Excel文件
-    - **output_dir**: 输出目录路径
+    - **output_dir**: 服务端导出根目录下的新相对目录
     - **max_rows_per_md**: Markdown文件最大行数
     """
     from services.data_exporter import BatchExporter
 
+    if getattr(request.state, "auth_method", None) != "internal":
+        raise HTTPException(401, "Internal authentication required")
+    visible = await _preview_amounts_visible(request)
+    target = _new_export_directory(output_dir)
     try:
         filename = file.filename or "workbook.xlsx"
         content = await file.read()
@@ -2565,8 +2594,10 @@ async def batch_export_and_save(
         exporter = BatchExporter()
         saved_files = await exporter.save_to_directory(
             content,
-            output_dir=output_dir,
-            source_filename=filename
+            output_dir=str(target),
+            source_filename=filename if visible else "workbook.xlsx",
+            max_rows_per_md=max_rows_per_md,
+            project_sheet=None if visible else _project_sheet,
         )
 
         return {
@@ -3168,14 +3199,21 @@ async def batch_export_with_validation(
                 use_llm=llm_client is not None
             )
 
+            issue_count = len(validation.issues)
+            has_errors = validation.has_errors()
+            if has_errors:
+                sheets_with_errors += 1
+            elif any(i.level == "warning" for i in validation.issues):
+                sheets_with_warnings += 1
+
             if not visible:
                 _filter_validation(validation)
             validation_results.append({
                 "sheet_index": idx,
                 "sheet_name": sheet_result.name,
                 "success": validation.success,
-                "has_errors": validation.has_errors(),
-                "issue_count": len(validation.issues),
+                "has_errors": has_errors,
+                "issue_count": issue_count,
                 "issues": [
                     {
                         "level": i.level,
@@ -3186,11 +3224,6 @@ async def batch_export_with_validation(
                 ],
                 "llm_review": validation.llm_review
             })
-
-            if validation.has_errors():
-                sheets_with_errors += 1
-            elif any(i.level == "warning" for i in validation.issues):
-                sheets_with_warnings += 1
 
         processing_time = int((time.time() - start_time) * 1000)
 
@@ -3482,11 +3515,37 @@ async def analyze_excel_structure(
         result = await _analyze_excel_structure(content, filename, effective_index, include_recommendations)
         return result.model_dump()
 
-    return await cached_response(
+    result = await cached_response(
         key, generate,
         cacheable=lambda result: result["success"] and bool(result["structure"])
         and result["structure"]["success"] and result["structure"]["method"] == "llm",
     )
+    if await _preview_amounts_visible(http_request):
+        return result
+
+    # Project after cache lookup. Never mutate shared entries on a grant change.
+    from copy import deepcopy
+    view = deepcopy(result)
+    for key in ("insights", "warnings"):
+        view[key] = [text for text in view[key] if safe_text(text)]
+    structure = view.get("structure")
+    if structure:
+        structure["title_rows"] = []
+        structure["notes"] = [text for text in structure["notes"] if safe_text(text)]
+        structure["sheet_name"] = _header(structure["sheet_name"])
+        structure["merged_cells_meaning"] = {}
+        structure["error"] = None
+        for column in structure["columns"]:
+            column["name"] = _header(column["name"])
+            if not safe_text(column["meaning"]):
+                column["meaning"] = ""
+    for item in view["recommendations"]:
+        item["required_columns"] = _headers(item["required_columns"])
+        if not safe_text(item["description"]):
+            item["description"] = ""
+    if view.get("error"):
+        view["error"] = "结构分析失败"
+    return view
 
 
 async def _analyze_excel_structure(content, filename, effective_index, include_recommendations):
@@ -4218,6 +4277,36 @@ async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_inde
         )
 
 
+def _excel_factory(request: Request) -> str:
+    factory = getattr(request.state, "factory_id", None)
+    if (getattr(request.state, "auth_method", None) not in ("jwt", "internal")
+            or not isinstance(factory, str) or not factory.strip() or factory.strip().upper() == "PLATFORM"):
+        raise HTTPException(401, "Factory authentication required")
+    return factory
+
+
+def _restricted_event(kind, data):
+    # UnifiedAnalyzer carries raw samples, derived charts and model prose.
+    # Keep protocol fields separate from the recursive cell/text projection.
+    if kind == "start":
+        return {"total_sheets": data["total_sheets"], "sheet_names": _headers(data["sheet_names"])}
+    if kind == "sheet":
+        result = data["result"]
+        view = {k: result[k] for k in ("success", "totalRows", "totalCols", "processingTimeMs",
+                                      "cacheHit", "fromCache") if k in result}
+        view.update(sheetName=_header(data["sheet_name"]), charts=[], predictions=None, context=None,
+                    fields=_analysis_values(result.get("fields", [])),
+                    metrics=_analysis_values(result.get("metrics", [])),
+                    insights=_analysis_values(result.get("insights", [])),
+                    notes=_analysis_values(result.get("notes", [])))
+        return {"sheet_index": data["sheet_index"], "sheet_name": view["sheetName"],
+                "progress": data["progress"], "result": view}
+    if kind == "done":
+        return {k: data[k] for k in ("total_sheets", "success_count", "error_count", "processing_time_ms",
+                                     "cacheHit", "cacheToken") if k in data}
+    return {"error": "Sheet analysis failed"}
+
+
 @router.post("/analyze-workbook-stream")
 async def analyze_workbook_stream(
     http_request: Request,
@@ -4239,6 +4328,8 @@ async def analyze_workbook_stream(
     """
     import json
 
+    if getattr(http_request.state, "auth_method", None) != "internal":
+        _excel_factory(http_request)
     filename = _fix_filename(file.filename or "")
     ext = "." + filename.split(".")[-1].lower() if "." in filename else ""
     if ext not in [".xlsx", ".xls"]:
@@ -4249,6 +4340,7 @@ async def analyze_workbook_stream(
 
     from services.unified_analyzer import UnifiedAnalyzer, AnalysisOptions
 
+    visible = await _preview_amounts_visible(http_request)
     cache_scope = request_scope(http_request)
 
     async def event_generator():
@@ -4260,7 +4352,8 @@ async def analyze_workbook_stream(
                 cache_scope=cache_scope,
             ):
                 kind = event["event"]
-                data = json.dumps(event["data"], ensure_ascii=False, default=str)
+                payload = event["data"] if visible else _restricted_event(kind, event["data"])
+                data = json.dumps(payload, ensure_ascii=False, default=str)
                 yield f"event: {kind}\ndata: {data}\n\n"
         except Exception as e:
             logger.error(f"Workbook stream error: {e}", exc_info=True)
@@ -4282,8 +4375,9 @@ async def analyze_workbook_stream(
 # ==================== Upload History ====================
 
 @router.get("/uploads")
-async def list_uploads(status: Optional[str] = Query(None)):
+async def list_uploads(request: Request, status: Optional[str] = Query(None)):
     """List uploaded Excel files from the SmartBI database."""
+    factory_id = _excel_factory(request)
     try:
         from smartbi.config import get_pg_pool
         pool = await get_pg_pool()
@@ -4293,10 +4387,11 @@ async def list_uploads(status: Optional[str] = Query(None)):
             query = """
                 SELECT id, file_name, sheet_name, row_count, column_count, upload_status, created_at
                 FROM smart_bi_pg_excel_uploads
+                WHERE factory_id = $1
             """
-            params = []
+            params = [factory_id]
             if status:
-                query += " WHERE upload_status = $1"
+                query += " AND upload_status = $2"
                 params.append(status)
             query += " ORDER BY created_at DESC LIMIT 50"
             rows = await conn.fetch(query, *params)

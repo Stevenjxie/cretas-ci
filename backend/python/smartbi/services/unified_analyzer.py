@@ -2044,7 +2044,6 @@ class UnifiedAnalyzer:
         await self.field_detector.close()
         await self.scenario_detector.close()
         await self.chart_recommender.close()
-        await self.metric_calculator.close()
 
 
 @dataclass
