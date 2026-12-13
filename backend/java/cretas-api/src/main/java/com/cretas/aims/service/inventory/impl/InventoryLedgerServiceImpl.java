@@ -83,17 +83,6 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     THEN COALESCE(c.consumedAt, c.consumptionTime)
                   ELSE COALESCE(c.interimSettledAt, c.consumedAt) END)
             """.formatted(REPORT_SOURCES);
-    private static final String IS_FORMAL_SETTLEMENT_REPORT = """
-            (c.sourceType IN %s AND EXISTS (
-                SELECT s.id FROM ProductionSettlement s
-                WHERE s.factoryId = c.factoryId AND s.settledAt = c.interimSettledAt AND s.deletedAt IS NULL
-                  AND NOT EXISTS (SELECT p.id FROM ProductionPlan p WHERE p.id = s.productionPlanId
-                    AND p.factoryId = s.factoryId AND p.sourceType = 'SAFETY_STOCK')
-                  AND (s.productionPlanId = c.productionPlanId
-                    OR EXISTS (SELECT r.id FROM ProcessSheetRow r WHERE r.factoryId = s.factoryId
-                      AND r.planId = s.productionPlanId AND r.batchId = c.productionBatchId))
-            ))
-            """.formatted(REPORT_SOURCES);
     private static final String IS_PAIRED_RETURN = """
             (c.sourceType = 'MATERIAL_RETURN' AND EXISTS (
                 SELECT i.id FROM FactoryMaterialRequisitionItem i JOIN i.requisition r, MaterialBatch w
@@ -106,15 +95,45 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             """;
     private static final String PRODUCTION_POSTING = """
             (c.sourceType IS NULL OR
-             (c.sourceType NOT IN ('TRANSFER_OUT', 'TRANSFER_IN') AND NOT %s AND NOT %s))
-            """.formatted(IS_PAIRED_RETURN, IS_FORMAL_SETTLEMENT_REPORT);
-    // 普通结单可能改用其他批次或录入不同数量，以真正修改批次的明细为准。
+             (c.sourceType NOT IN ('TRANSFER_OUT', 'TRANSFER_IN') AND NOT %s))
+            """.formatted(IS_PAIRED_RETURN);
     private static final String FORMAL_SETTLEMENT_LINES = """
             FROM ProductionSettlementConsumption l, ProductionSettlement s
             WHERE l.settlementId = s.id AND l.factoryId = s.factoryId AND l.productionPlanId = s.productionPlanId
               AND l.sourceType <> 'SEMI_FINISHED' AND l.quantity > 0
               AND l.deletedAt IS NULL AND s.deletedAt IS NULL
             """;
+
+    // 非末道报工可能没有计划号。仅在工序批能唯一确定计划时补关联。
+    private static final String REPORT_PLAN = """
+            COALESCE(%1$s.productionPlanId, (SELECT MIN(pr.planId) FROM ProcessSheetRow pr
+                WHERE pr.factoryId = %1$s.factoryId AND pr.batchId = %1$s.productionBatchId
+                HAVING COUNT(DISTINCT pr.planId) = 1))
+            """;
+    // 同厂、同计划、同原料批的正式明细按报工戳和 ID 顺序抵扣一次。
+    // 盖戳可能跨月，覆盖量不能按查询窗口重置。期初反推和当期出库共用此表达式。
+    private static final String COVERED_REPORT_QTY = """
+            CASE WHEN c.sourceType IN %1$s AND c.interimSettledAt IS NOT NULL AND c.quantity > 0
+            THEN (SELECT LEAST(c.quantity, GREATEST(0BD, COALESCE(SUM(l.quantity), 0BD) - COALESCE((
+                    SELECT SUM(prev.quantity) FROM MaterialConsumption prev
+                    WHERE prev.factoryId = c.factoryId AND prev.batchId = c.batchId
+                      AND (prev.materialTypeId IS NULL OR prev.materialTypeId = :mid)
+                      AND prev.sourceType IN %1$s AND prev.quantity > 0 AND prev.deletedAt IS NULL
+                      AND (prev.interimSettledAt < c.interimSettledAt
+                        OR (prev.interimSettledAt = c.interimSettledAt AND prev.id < c.id))
+                      AND %2$s = %3$s
+                ), 0BD)))
+                %4$s
+                  AND s.factoryId = c.factoryId AND s.productionPlanId = %3$s
+                  AND l.materialBatchId = c.batchId AND s.settledAt IS NOT NULL
+                  AND EXISTS (SELECT mb.id FROM MaterialBatch mb WHERE mb.id = l.materialBatchId
+                    AND mb.factoryId = l.factoryId AND mb.materialTypeId = :mid
+                    AND mb.productTypeId IS NULL AND mb.byproductSourceReportId IS NULL)
+                  AND NOT EXISTS (SELECT p.id FROM ProductionPlan p WHERE p.id = s.productionPlanId
+                    AND p.factoryId = s.factoryId AND p.sourceType = 'SAFETY_STOCK'))
+            ELSE 0BD END
+            """.formatted(REPORT_SOURCES, REPORT_PLAN.formatted("prev"), REPORT_PLAN.formatted("c"),
+                    FORMAL_SETTLEMENT_LINES);
 
     // 需求单的分配记录连接源批和生产仓批。委外单已经逐笔保存双方批次 ID。
     private static final String INTERNAL_MOVEMENTS = """
@@ -825,7 +844,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private BigDecimal aggregateBatchQtyBefore(String factoryId, String materialTypeId, LocalDate before, String warehouseId) {
         List<Object> result = scopedQuery("""
                 SELECT COALESCE(SUM(b.receiptQuantity - b.usedQuantity + COALESCE((
-                    SELECT SUM(c.quantity) FROM MaterialConsumption c
+                    SELECT SUM(c.quantity - (%s)) FROM MaterialConsumption c
                     WHERE c.factoryId = b.factoryId AND c.batchId = b.id
                       AND ((c.sourceType = 'TRANSFER_OUT'
                             AND COALESCE(c.consumedAt, c.consumptionTime) >= :beforeTime)
@@ -869,7 +888,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 FROM MaterialBatch b
                 WHERE b.factoryId = :fid AND b.materialTypeId = :mid
                   AND b.receiptDate < :before AND b.deletedAt IS NULL
-                """.formatted(PRODUCTION_POSTING, POSTED_AT, FORMAL_SETTLEMENT_LINES), warehouseId,
+                """.formatted(COVERED_REPORT_QTY, PRODUCTION_POSTING, POSTED_AT, FORMAL_SETTLEMENT_LINES), warehouseId,
                         "b.warehouseId = :warehouseId")
                 .setParameter("fid", factoryId)
                 .setParameter("mid", materialTypeId)
@@ -1048,7 +1067,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                               AND b.materialTypeId = :mid AND b.productTypeId IS NULL
                               AND b.byproductSourceReportId IS NULL
                     """ + (warehouseId == null ? "" : " AND b.warehouseId = :warehouseId") + ")), 0) " +
-                    "FROM MaterialConsumption c " +
+                    "- COALESCE(SUM(" + COVERED_REPORT_QTY + "), 0) FROM MaterialConsumption c " +
                     "WHERE c.factoryId = :fid AND (c.materialTypeId = :mid OR (c.materialTypeId IS NULL AND EXISTS "
                     + "(SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId AND b.materialTypeId = :mid))) "
                     + " AND " + PRODUCTION_POSTING

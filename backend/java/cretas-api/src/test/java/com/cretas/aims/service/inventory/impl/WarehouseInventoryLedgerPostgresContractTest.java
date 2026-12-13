@@ -703,11 +703,103 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
-    void formalSettlementBooksItsActualBatchAndQuantityInsteadOfStampedReport() {
+    void formalSettlementDoesNotCoverAnotherBatchEvenAtTheSameStamp() {
         LocalDate day = transferDay.plusDays(2);
         Long owner = material.getCreatedBy();
-        var nominalBatch = batch("NOMINAL-RAW", SOURCE, day.minusDays(1), "10", "0", owner);
+        var nominalBatch = batch("NOMINAL-RAW", SOURCE, day.minusDays(1), "10", "5", owner);
         var actualBatch = batch("ACTUAL-RAW", TARGET, day.minusDays(1), "10", "2", owner);
+        LocalDateTime postedAt = day.atTime(10, 0);
+        var settlement = formalSettlement(postedAt);
+        consumption(nominalBatch, "5", "RAW_MATERIAL", day.minusDays(1).atTime(8, 0), postedAt, owner)
+                .setProductionPlanId(settlement.getProductionPlanId());
+        formalLine(settlement, actualBatch, "2");
+        em.flush();
+
+        var factoryLine = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(factoryLine.getOpeningQty()).isEqualByComparingTo("30");
+        assertThat(factoryLine.getOutboundProductionQty()).isEqualByComparingTo("7");
+        assertThat(factoryLine.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+        var sourceLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, SOURCE).get(0);
+        assertThat(sourceLedger.getOutboundProductionQty()).isEqualByComparingTo("5");
+        assertThat(sourceLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(SOURCE));
+        var targetLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, TARGET).get(0);
+        assertThat(targetLedger.getOutboundProductionQty()).isEqualByComparingTo("2");
+        assertThat(targetLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(TARGET));
+    }
+
+    @Test
+    void stampedReportWithoutAnyFormalDetailStillPostsOnce() {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var stock = batch("NO-LINE", SOURCE, day.minusDays(1), "10", "5", owner);
+        var stamp = day.atTime(10, 0);
+        var settlement = formalSettlement(stamp);
+        consumption(stock, "5", "RAW_MATERIAL", stamp, stamp, owner)
+                .setProductionPlanId(settlement.getProductionPlanId());
+        consumption(stock, "3", "RAW_MATERIAL", stamp, null, owner)
+                .setProductionPlanId(settlement.getProductionPlanId());
+        em.flush();
+        var result = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(result.getOutboundProductionQty()).isEqualByComparingTo("5");
+        assertThat(result.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    @Test
+    void laterDirectReportKeepsTheFractionNotCoveredByItsPlan() {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var stock = batch("PARTIAL", SOURCE, day.minusDays(1), "10", "5.81", owner);
+        var stamp = day.atTime(10, 0);
+        var settlement = formalSettlement(stamp);
+        formalLine(settlement, stock, "5");
+        consumption(stock, "5.81", "PACKAGING", stamp, stamp.plusDays(1), owner)
+                .setProductionPlanId(settlement.getProductionPlanId());
+        em.flush();
+        var late = ledger.getWarehouseLedger(FACTORY, day.plusDays(1), day.plusDays(1), MATERIAL, SOURCE).get(0);
+        assertThat(late.getOutboundProductionQty()).isEqualByComparingTo("0.81");
+        assertThat(late.getClosingQty()).isEqualByComparingTo(physicalBalance(SOURCE));
+    }
+
+    @Test
+    void lateProcessReportUsesOnlyRemainingCoverageAcrossPostingDays() {
+        LocalDate day = transferDay.plusDays(2);
+        Long owner = material.getCreatedBy();
+        var stock = batch("SHARED", SOURCE, day.minusDays(1), "10", "6", owner);
+        var stamp = day.atTime(10, 0);
+        var settlement = formalSettlement(stamp);
+        formalLine(settlement, stock, "2");
+        formalLine(settlement, stock, "3");
+        consumption(stock, "2", "PACKAGING", stamp, stamp, owner)
+                .setProductionPlanId(settlement.getProductionPlanId());
+        var production = ProductionBatch.builder().factoryId(FACTORY).batchNumber("LATE-PRODUCTION")
+                .productTypeId("SKU-A").productionPlanId(settlement.getProductionPlanId()).quantity(BigDecimal.TEN)
+                .unit("kg").status(ProductionBatchStatus.IN_PROGRESS).build();
+        em.persist(production);
+        var row = new ProcessSheetRow();
+        row.setFactoryId(FACTORY);
+        row.setPlanId(settlement.getProductionPlanId());
+        row.setProcessCode("raw");
+        row.setClientRowId("late-row");
+        row.setBatchId(production.getId());
+        row.setRowPayload("{}");
+        em.persist(row);
+        consumption(stock, "3", "PACKAGING", stamp, stamp.plusDays(1), owner)
+                .setProductionBatchId(production.getId());
+        consumption(stock, "1", "PACKAGING", stamp, stamp.plusDays(2), owner)
+                .setProductionPlanId(settlement.getProductionPlanId());
+        em.flush();
+        var first = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(first.getOutboundProductionQty()).isEqualByComparingTo("5");
+        var late = ledger.getLedger(FACTORY, day.plusDays(1), day.plusDays(1), MATERIAL).get(0);
+        assertThat(late.getOpeningQty()).isEqualByComparingTo(first.getClosingQty());
+        assertThat(late.getOutboundProductionQty()).isZero();
+        var last = ledger.getLedger(FACTORY, day.plusDays(2), day.plusDays(2), MATERIAL).get(0);
+        assertThat(last.getOutboundProductionQty()).isEqualByComparingTo("1");
+        assertThat(last.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
+    }
+
+    private ProductionSettlement formalSettlement(LocalDateTime postedAt) {
+        Long owner = material.getCreatedBy();
         var plan = new ProductionPlan();
         plan.setId("FORMAL-PLAN");
         plan.setFactoryId(FACTORY);
@@ -717,9 +809,6 @@ class WarehouseInventoryLedgerPostgresContractTest {
         plan.setPlannedUnit("kg");
         plan.setCreatedBy(owner);
         em.persist(plan);
-        LocalDateTime postedAt = day.atTime(10, 0);
-        consumption(nominalBatch, "5", "RAW_MATERIAL", day.minusDays(1).atTime(8, 0), postedAt, owner)
-                .setProductionPlanId(plan.getId());
         var settlement = new ProductionSettlement();
         settlement.setId("FORMAL-SETTLEMENT");
         settlement.setFactoryId(FACTORY);
@@ -730,26 +819,18 @@ class WarehouseInventoryLedgerPostgresContractTest {
         settlement.setPlanStatusAfter(ProductionPlanStatus.COMPLETED);
         settlement.setSettledAt(postedAt);
         em.persist(settlement);
+        return settlement;
+    }
+
+    private void formalLine(ProductionSettlement settlement, MaterialBatch actualBatch, String quantity) {
         var line = new ProductionSettlementConsumption();
         line.setSettlementId(settlement.getId());
         line.setFactoryId(FACTORY);
         line.setProductionPlanId(settlement.getProductionPlanId());
         line.setSourceType("RAW_MATERIAL");
         line.setMaterialBatchId(actualBatch.getId());
-        line.setQuantity(new BigDecimal("2"));
+        line.setQuantity(new BigDecimal(quantity));
         em.persist(line);
-        em.flush();
-
-        var factoryLine = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
-        assertThat(factoryLine.getOpeningQty()).isEqualByComparingTo("30");
-        assertThat(factoryLine.getOutboundProductionQty()).isEqualByComparingTo("2");
-        assertThat(factoryLine.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
-        var sourceLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, SOURCE).get(0);
-        assertThat(sourceLedger.getOutboundProductionQty()).isZero();
-        assertThat(sourceLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(SOURCE));
-        var targetLedger = ledger.getWarehouseLedger(FACTORY, day, day, MATERIAL, TARGET).get(0);
-        assertThat(targetLedger.getOutboundProductionQty()).isEqualByComparingTo("2");
-        assertThat(targetLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(TARGET));
     }
 
     private BigDecimal physicalBalance(String warehouseId) {
