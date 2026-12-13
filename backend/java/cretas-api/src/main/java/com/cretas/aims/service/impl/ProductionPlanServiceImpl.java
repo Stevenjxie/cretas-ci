@@ -7808,6 +7808,11 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             }
             SemiFinishedInventory lockedSemiFinished = null;
             if ("SEMI_FINISHED".equals(sourceType)) {
+                // The shared detail supports six decimals, but WIP balances still store cents of a unit.
+                if (requestLine.getQuantity() != null && requestLine.getQuantity().stripTrailingZeros().scale() > 2) {
+                    throw new BusinessException(400, "半成品领用数量最多支持 2 位小数")
+                            .withHintTarget("半成品领用");
+                }
                 if (requestLine.getSemiFinishedInventoryId() == null) {
                     throw new BusinessException(400, "半成品领用必须选择半成品库存")
                             .withHintTarget("半成品领用");
