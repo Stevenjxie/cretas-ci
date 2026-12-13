@@ -18,6 +18,7 @@ from typing import Optional
 
 from fastapi import Depends, APIRouter, UploadFile, File, Form, HTTPException
 from efficiency_recognition.api.camera_consent import require_camera_snapshot_ai
+from common.llm_router import AliyunDisabledError
 from pydantic import BaseModel, Field
 
 from ..services.tracking_service import get_tracking_service
@@ -108,6 +109,8 @@ async def identify_workers(request: IdentifyRequest):
             "new_tracks": sum(1 for r in results if r.is_new)
         }
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,

@@ -15,6 +15,7 @@ class Response:
 
 @pytest.fixture
 def real_chain(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     monkeypatch.setattr(router, '_today', lambda: datetime.date(2026, 12, 7))
     monkeypatch.setattr(router, '_QUOTA_STATE_PATH', str(tmp_path / 'quota.json'))
     monkeypatch.setattr(router, '_QUOTA_EXHAUSTED_UNTIL', {})

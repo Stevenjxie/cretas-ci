@@ -29,6 +29,14 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__" and "--dry-run" not in sys.argv:
+    require_aliyun_script()
+
 import psycopg2
 import requests
 
@@ -232,6 +240,7 @@ def call_dashscope_llm(
     Returns:
         Generated text or None on failure.
     """
+    require_aliyun_script()
     if not DASHSCOPE_API_KEY:
         logger.error("DASHSCOPE_API_KEY environment variable not set")
         return None
@@ -253,6 +262,7 @@ def call_dashscope_llm(
 
     for attempt in range(retries):
         try:
+            require_aliyun_script()
             resp = requests.post(
                 DASHSCOPE_API_URL,
                 headers=headers,

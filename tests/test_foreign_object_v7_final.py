@@ -11,6 +11,15 @@ import os
 import sys
 import time
 import re
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+if __name__ == "__main__":
+    require_aliyun_script()
+
 import httpx
 from PIL import Image
 
@@ -60,6 +69,7 @@ async def call_api(client, sem, b64, label):
     async with sem:
         t0 = time.time()
         try:
+            require_aliyun_script()
             resp = await client.post(
                 f"{BASE_URL}/chat/completions",
                 headers={"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"},

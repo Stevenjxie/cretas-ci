@@ -23,6 +23,11 @@ from pathlib import Path
 # Add parent directory to path for config import
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from aliyun_switch import require_aliyun_script  # noqa: E402
+
+if __name__ == "__main__" and "--dry-run" not in sys.argv:
+    require_aliyun_script()
+
 try:
     from openai import OpenAI
 except ImportError:
@@ -117,6 +122,7 @@ def generate_synonyms(client, intent_code: str, seeds: list[str], count: int = 2
 
 请生成 {count} 个同义表达变体。返回 JSON 数组。"""
 
+    require_aliyun_script()
     require_direct_call_allowed(client.api_key, MODEL, client.base_url)
     try:
         response = client.chat.completions.create(

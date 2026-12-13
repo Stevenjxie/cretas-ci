@@ -18,7 +18,7 @@ import pytest
 
 from common import llm_router
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 PY_ROOT = Path(__file__).resolve().parents[1]
 REPO_SCRIPTS = PY_ROOT.parents[1] / "scripts"

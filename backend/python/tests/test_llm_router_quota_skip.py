@@ -26,6 +26,8 @@ import httpx
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
+
 from common import llm_client, llm_router
 from common.llm_router import (
     _QUOTA_EXHAUSTED_UNTIL,

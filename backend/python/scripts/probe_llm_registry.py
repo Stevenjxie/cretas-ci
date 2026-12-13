@@ -20,10 +20,17 @@ import json
 import sys
 from typing import Dict, List, Optional, Tuple
 
-import httpx
+from pathlib import Path
 
-sys.path.insert(0, ".")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from aliyun_switch import decision_cloud_enabled, require_aliyun_script  # noqa: E402
 
+if __name__ == "__main__" and sys.argv[1:] != ["--local-only"]:
+    if sys.argv[1:] != ["--decision-only"] or not decision_cloud_enabled():
+        require_aliyun_script()
+
+import httpx  # noqa: E402
+from common.llm_probe import decision_pairs
 from common import llm_router as r  # noqa: E402
 
 _PROMPT = "用一句话说明什么是库存周转率。"
@@ -72,9 +79,10 @@ def _slots_for(pair: Tuple[str, str]) -> List[r.SLOT]:
     return slots or [r.SLOT.REVIEW]
 
 
-def skip_reason(account: str, model: str) -> Optional[str]:
+def skip_reason(account: str, model: str, decision_only=False) -> Optional[str]:
     """这一条不该发请求的原因(expired / paid_denylist / empty_key …); None = 可以探。"""
-    reason = r._refuse_reason(account, model)
+    reason = (r._slot_refuse_reason(r.SLOT.DECISION, account, model) if decision_only
+              else r._refuse_reason(account, model))
     if reason is not None:
         return reason
     _base, key = r._provider_config(account)
@@ -82,9 +90,9 @@ def skip_reason(account: str, model: str) -> Optional[str]:
 
 
 async def _probe(client: httpx.AsyncClient, account: str, model: str,
-                 slot: r.SLOT) -> Tuple[str, str]:
+                 slot: r.SLOT, decision_only=False) -> Tuple[str, str]:
     # 2026-11-25 Steve 定 (B467): 到期的额度、不允许的型号、没配 key 的账号都不发, 单独记「跳过」, 不算坏。
-    skip = skip_reason(account, model)
+    skip = skip_reason(account, model, decision_only)
     if skip is not None:
         return "skipped", skip
     base, key = r._provider_config(account)
@@ -146,14 +154,14 @@ def _aggregate_verdicts(verdicts: List[Tuple[str, str]]) -> Tuple[str, str]:
     return "+".join(labels), "; ".join(details)
 
 
-async def _run(pairs) -> Dict[Tuple[str, str], Tuple[str, str]]:
+async def _run(pairs, decision_only=False) -> Dict[Tuple[str, str], Tuple[str, str]]:
     sem = asyncio.Semaphore(8)
     results: Dict[Tuple[str, str], Tuple[str, str]] = {}
 
     async with httpx.AsyncClient() as client:
         async def one(pair: Tuple[str, str]) -> None:
             async with sem:
-                verdicts = [await _probe(client, pair[0], pair[1], s)
+                verdicts = [await _probe(client, pair[0], pair[1], s, decision_only)
                             for s in _slots_for(pair)]
             results[pair] = _aggregate_verdicts(verdicts)
 
@@ -161,10 +169,30 @@ async def _run(pairs) -> Dict[Tuple[str, str], Tuple[str, str]]:
     return results
 
 
-def main(account: Optional[str] = None) -> int:
+async def probe_local() -> int:
+    """Probe the registered Canadian 8B once. Never spill to another provider."""
+    account, model = r._LOCAL_PAIR
+    base, _ = r._provider_config(account)
+    if account != "local_canada" or httpx.URL(base).host not in {"localhost", "127.0.0.1", "::1"}:
+        print("[probe] instrument=invalid-local-tunnel")
+        return 2
+    async with httpx.AsyncClient(trust_env=False) as client:
+        label, detail = await _probe(client, account, model, r.SLOT.CHAT)
+    measured = label != "skipped" and detail.isdigit()
+    print(f"[probe] {r._today()} 共探 {int(measured)} 个 (账号,模型) {account}/{model} {label} {detail}")
+    if not measured:
+        return 2
+    return 0 if label == "ok" else 1
+
+
+def main(account: Optional[str] = None, *, decision_only=False) -> int:
+    if not decision_only:
+        require_aliyun_script()
     pairs = [pair for pair in r._SAFE_MODELS if account is None or pair[0] == account]
     missing_a = account in (None, "aliyun_a_vl") and not r._provider_config("aliyun_a_vl")[1].strip()
-    results = asyncio.run(_run(pairs))
+    if decision_only:
+        pairs = decision_pairs(pairs)
+    results = asyncio.run(_run(pairs, True) if decision_only else _run(pairs))
     today = r._today()
 
     # 「dead」只收「注册表说活、实测也应该活, 但探针失败」的条目 —— 真正的
@@ -233,6 +261,10 @@ def main(account: Optional[str] = None) -> int:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--account", choices=("aliyun_a_vl", "aliyun_c_vl"))
-    raise SystemExit(main(parser.parse_args().account))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--account", choices=("aliyun_a_vl", "aliyun_c_vl"))
+    mode.add_argument("--local-only", action="store_true", help="Only probe Canada's 8B on the local tunnel")
+    mode.add_argument("--decision-only", action="store_true")
+    args = parser.parse_args()
+    raise SystemExit(asyncio.run(probe_local()) if args.local_only else main(args.account, decision_only=args.decision_only))

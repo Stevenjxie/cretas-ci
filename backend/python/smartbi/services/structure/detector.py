@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 import openpyxl
 
+from common.llm_router import AliyunDisabledError
+
 logger = logging.getLogger(__name__)
 
 
@@ -341,6 +343,8 @@ class StructureDetector:
                 raw_rows, merged_cells, sheet_name, total_rows, total_cols
             )
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Structure detection failed: {e}", exc_info=True)
             return StructureDetectionResult(
@@ -1300,6 +1304,8 @@ Return JSON only:
 
                         return result
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.warning(f"LLM-VL detection failed: {e}")
 
@@ -1542,6 +1548,8 @@ Return JSON:
                 return None
             return choices[0].get("message", {}).get("content")
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"LLM-VL call failed: {e}")
             return None

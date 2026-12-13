@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @RequiredArgsConstructor
 public class IndustryAnalysisServiceImpl implements IndustryAnalysisService {
+    private final AliyunModelAccess aliyunModels;
 
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
@@ -158,6 +159,7 @@ public class IndustryAnalysisServiceImpl implements IndustryAnalysisService {
      * 调用LLM API生成行业分析
      */
     private IndustryAnalysisDTO generateAnalysisFromAI() {
+        aliyunModels.checkEndpoint(llmBaseUrl);
         LocalDateTime now = LocalDateTime.now();
 
         // 检查API Key配置

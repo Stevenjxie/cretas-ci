@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline")
+
 from ai.matcher import fallback_combo as fc
 from common import llm_router
 

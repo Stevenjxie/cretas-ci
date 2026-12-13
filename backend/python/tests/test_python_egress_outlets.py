@@ -53,6 +53,7 @@ class _Upstream:
 
 @pytest.fixture()
 def upstream(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     up = _Upstream()
     inner = httpx.AsyncClient(transport=httpx.MockTransport(up.handler))
     wrapper = lc._RedactingLLMClient(inner)
@@ -233,6 +234,7 @@ async def test_protected_names_lookup_errors_propagate(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_food_kb_rerank_sends_only_redacted_text(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     from food_kb.services.reranker import DashScopeReranker
 
     seen = []
@@ -259,6 +261,7 @@ async def test_food_kb_rerank_sends_only_redacted_text(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_food_kb_rerank_does_not_send_when_redaction_fails(monkeypatch):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     from food_kb.services.reranker import DashScopeReranker
 
     seen = []

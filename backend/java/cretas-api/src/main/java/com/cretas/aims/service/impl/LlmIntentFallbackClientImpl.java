@@ -1,7 +1,7 @@
 package com.cretas.aims.service.impl;
 
 import com.cretas.aims.i18n.RequestLocaleContext;
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
@@ -134,7 +134,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
 
     private final OkHttpClient httpClient;
 
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
 
     private final DashScopeConfig dashScopeConfig;
 
@@ -278,7 +278,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
     @Autowired
     public LlmIntentFallbackClientImpl(
             @Qualifier("aiServiceHttpClient") @Autowired(required = false) OkHttpClient aiServiceHttpClient,
-            @Autowired(required = false) DashScopeClient dashScopeClient,
+            @Autowired(required = false) RoutedLlmClient dashScopeClient,
             @Autowired(required = false) DashScopeConfig dashScopeConfig,
             @Autowired(required = false) IntentOptimizationSuggestionRepository suggestionRepository,
             @Autowired(required = false) AIIntentConfigRepository intentConfigRepository,
@@ -2933,7 +2933,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
      *
      * 条件：
      * 1. ToolRegistry 可用
-     * 2. DashScopeClient 可用
+     * 2. RoutedLlmClient 可用
      * 3. create_new_intent 工具已注册
      *
      * @return true 表示可以使用 Tool Calling
@@ -2960,7 +2960,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
      * 工作流程：
      * 1. 构建系统提示词，说明当前情况（意图不匹配）
      * 2. 从 ToolRegistry 获取工具定义列表
-     * 3. 调用 DashScopeClient.chatCompletion() 带上 tools 参数
+     * 3. 调用 RoutedLlmClient.chatCompletion() 带上 tools 参数
      * 4. 检查响应中的 tool_calls
      * 5. 如果有 tool_calls，执行对应的 ToolExecutor
      * 6. 返回执行结果

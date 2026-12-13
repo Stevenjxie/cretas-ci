@@ -3,7 +3,7 @@ package com.cretas.aims.service.execution;
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.grounding.FactoryNumberProvenance;
 import com.cretas.aims.ai.tool.ReadReplyNotices;
 import com.cretas.aims.ai.tool.impl.production.ProductionDemandQueryTool;
@@ -40,7 +40,7 @@ import java.util.regex.Pattern;
  *         in {@code formattedText} or {@code message}.</li>
  *     <li>If detected, build a Chinese summary prompt from {@code resultData}
  *         (with underscore keys filtered out), feed to LLM via
- *         {@link DashScopeClient#chatFast(String, String)}.</li>
+ *         {@link RoutedLlmClient#chatFast(String, String)}.</li>
  *     <li>Replace {@code formattedText} (and {@code message} when it's a raw
  *         JSON dump) with LLM-summarized Chinese text (capped at 800 chars).</li>
  *     <li>Fallback to existing template + log warning if LLM unavailable.</li>
@@ -53,7 +53,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class WorkdeskOutputSummarizer {
 
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final ObjectMapper objectMapper;
 
     /**

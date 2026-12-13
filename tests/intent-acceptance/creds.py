@@ -6,6 +6,11 @@
 import os
 import pathlib
 import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
 
 SERVER = os.environ.get("INTENT_ACC_SERVER", "root@47.100.235.168")
 ENV_PROD = "/www/wwwroot/cretas/.env.prod"
@@ -23,6 +28,7 @@ def _parse(text):
 
 
 def aliyun(account="A"):
+    require_aliyun_script()
     names = [f"LLM_ALIYUN_{account}_API_KEY", f"LLM_ALIYUN_{account}_BASE_URL"]
     cmd = ["ssh", "-o", "BatchMode=yes", SERVER, "grep -E '^(%s)=' %s" % ("|".join(names), ENV_PROD)]
     r = subprocess.run(cmd, capture_output=True, timeout=60)

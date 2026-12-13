@@ -19,7 +19,7 @@ import pytest
 from common import llm_router
 from common.llm_router import SLOT
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 Q1_SLOTS = [SLOT.EXTRACTION, SLOT.SIMPLE_TEXT, SLOT.CHART, SLOT.MAPPER]
 # 12-11 PHASE 1b: 这四个槽可用 C、B 的 qwen4-35b-a3b; CHART-SLOT-FREE-1211 再加严格 JSON 两槽(CHART / MAPPER,
@@ -150,10 +150,14 @@ def test_undeployed_tiers_are_skipped_with_a_reason_and_never_enter_a_chain():
 # ── 每一档失败都真回落到下一档 ───────────────────────────────────────────────
 
 def _fallback_cases():
-    for slot in Q1_SLOTS:
-        chain = llm_router.SLOT_MODELS[slot]
-        for idx in range(1, len(chain)):
-            yield slot, idx
+    # Parametrization happens before the offline fixture is installed.
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("LLM_ALIYUN_ENABLED", "1")
+        for slot in Q1_SLOTS:
+            chain = llm_router.SLOT_MODELS[slot]
+            assert len(chain) > 1
+            for idx in range(1, len(chain)):
+                yield slot, idx
 
 
 @pytest.mark.parametrize("mode", ["quota403", "empty", "unreachable"])

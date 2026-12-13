@@ -20,6 +20,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import openpyxl
 
+from common.llm_router import AliyunDisabledError, LocalModelBusy
+
 logger = logging.getLogger(__name__)
 
 
@@ -454,6 +456,10 @@ class StructureDetector:
                 success=False,
                 error="文件不是有效的 xlsx 格式 (可能损坏/非 Excel/旧 .xls 格式). 请确认文件并重新上传.",
             )
+        except AliyunDisabledError:
+            raise
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Structure detection failed: {e}", exc_info=True)
             return StructureDetectionResult(
@@ -957,6 +963,8 @@ Return JSON only:
                     logger.info(f"LLM complex detection: header_rows={header_count}, data_start={data_start}, confidence={result.confidence:.2f}")  # noqa: E501
                     return result
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.warning(f"LLM complex detection failed: {e}")
 
@@ -1050,6 +1058,8 @@ Return JSON only:
 
                     return result
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.warning(f"LLM-fast detection failed: {e}")
 
@@ -1133,6 +1143,8 @@ Return JSON only:
 
                         return result
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.warning(f"LLM-VL detection failed: {e}")
 
@@ -1217,6 +1229,8 @@ Return JSON only:
 
             return result
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"Multi-model detection failed: {e}")
             return self._create_fallback_result(
@@ -1270,6 +1284,8 @@ Return JSON:
                     )
                     return new_result
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.warning(f"Self-correction round {round_num} failed: {e}")
 
@@ -1355,6 +1371,8 @@ Return JSON:
                 cache_put(ckey, content)
             return content
 
+        except LocalModelBusy:
+            raise
         except Exception as e:
             logger.error(f"LLM call failed: {e}")
             return None
@@ -1391,6 +1409,8 @@ Return JSON:
                 return None
             return choices[0].get("message", {}).get("content")
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"LLM-VL call failed: {e}")
             return None

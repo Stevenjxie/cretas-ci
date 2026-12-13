@@ -285,6 +285,7 @@ def sampler(monkeypatch):
 
 
 def test_streams_are_listed_removed_and_stopped_only_for_the_factory_that_added_them(app, monkeypatch, sampler):
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")  # mocked stream loop, exercise tenant isolation when enabled
     _consent(monkeypatch, {"F006": ON, "F007": ON})
     client = TestClient(app)
     f6, f7 = {"x-test-factory": "F006"}, {"x-test-factory": "F007"}

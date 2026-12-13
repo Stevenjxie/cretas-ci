@@ -1,6 +1,6 @@
 package com.cretas.aims.service.skill.impl;
 
-import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.RoutedLlmClient;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -42,7 +42,7 @@ import java.util.stream.Collectors;
  *
  * 集成现有服务:
  * - ToolRegistry: 获取和执行工具
- * - DashScopeClient: LLM 调用
+ * - RoutedLlmClient: LLM 调用
  *
  * @author Cretas Team
  * @version 1.0.0
@@ -57,7 +57,7 @@ public class SkillExecutorImpl implements SkillExecutor {
     private com.cretas.aims.security.ArApAmountAccess arApAmounts;
 
     private final ToolRegistry toolRegistry;
-    private final DashScopeClient dashScopeClient;
+    private final RoutedLlmClient dashScopeClient;
     private final ObjectMapper objectMapper;
 
     /**

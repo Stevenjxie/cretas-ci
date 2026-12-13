@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any
 import logging
 
+from common.llm_router import AliyunDisabledError
+
 logger = logging.getLogger(__name__)
 
 # 尝试导入数据库仓库
@@ -258,6 +260,8 @@ class WorkerTrackingService:
 
             return workers
 
+        except AliyunDisabledError:
+            raise
         except Exception as e:
             logger.error(f"Feature extraction error: {e}")
             return []

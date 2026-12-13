@@ -18,7 +18,7 @@ from common import llm_router
 from common.llm_router import SLOT
 from llm.api import endpoints
 
-pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
+pytestmark = pytest.mark.usefixtures("aliyun_enabled_offline", "egress_as_factory_request")
 
 A = "aliyun_a_vl"
 A_QWEN4 = (A, "qwen4-max")

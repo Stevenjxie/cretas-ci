@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 """Compare DashScope API speed: model x prompt size matrix"""
-import httpx, time, os, sys
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "python"))
+from aliyun_switch import require_aliyun_script  # noqa: E402
+sys.path.pop(0)
+
+require_aliyun_script()
+
+import httpx, time, os
 
 api_key = os.environ.get("DASHSCOPE_API_KEY", "")
 if not api_key:
@@ -37,6 +46,7 @@ def call_llm(model, system_prompt, user_prompt, max_tokens=200):
         "enable_thinking": False
     }
     t0 = time.time()
+    require_aliyun_script()
     r = httpx.post(url, headers=headers, json=payload, timeout=60)
     t1 = time.time()
     d = r.json()

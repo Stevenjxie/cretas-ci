@@ -14,6 +14,7 @@ from typing import Optional
 
 from fastapi import Depends, APIRouter, UploadFile, File, Form
 from efficiency_recognition.api.camera_consent import require_camera_snapshot_ai
+from common.llm_router import AliyunDisabledError
 from pydantic import BaseModel, Field
 
 from ..services.video_analyzer import VideoEfficiencyAnalyzer
@@ -117,6 +118,8 @@ async def analyze_photo(
 
         return results
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,
@@ -165,6 +168,8 @@ async def analyze_photo_base64(request: PhotoAnalysisRequest):
 
         return results
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,
@@ -210,6 +215,8 @@ async def ocr_only(
 
         return result
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,
@@ -242,6 +249,8 @@ async def ocr_only_base64(request: OcrOnlyRequest):
 
         return result
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,
@@ -286,6 +295,8 @@ async def counting_only(
 
         return result
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,
@@ -318,6 +329,8 @@ async def counting_only_base64(request: CountingOnlyRequest):
 
         return result
 
+    except AliyunDisabledError:
+        raise
     except Exception as e:
         return {
             "success": False,

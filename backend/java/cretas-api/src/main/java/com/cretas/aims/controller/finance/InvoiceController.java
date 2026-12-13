@@ -1,5 +1,7 @@
 package com.cretas.aims.controller.finance;
 
+import com.cretas.aims.ai.client.AliyunModelAccess;
+
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.entity.enums.InvoiceStatus;
 import com.cretas.aims.entity.enums.InvoiceType;
@@ -126,7 +128,12 @@ public class InvoiceController {
             @RequestPart(value = "file", required = false) MultipartFile pdfFile,
             @RequestAttribute(value = "userId", required = false) Long userId) {
         var record = invoiceService.issueInvoice(factoryId, invoiceId, pdfFile, userId);
-        return ResponseEntity.ok(Map.of("success", true, "data", record, "message", "发票已开具"));
+        // Issuance already committed. Report the optional OCR failure without inviting a duplicate issue.
+        String message = "发票已开具";
+        if (record.getOcrErrorMessage() != null && record.getOcrErrorMessage().endsWith(AliyunModelAccess.VISION_DISABLED)) {
+            message += "。" + AliyunModelAccess.VISION_DISABLED + "请手动核对发票信息。";
+        }
+        return ResponseEntity.ok(Map.of("success", true, "data", record, "message", message));
     }
 
     @GetMapping

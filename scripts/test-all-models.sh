@@ -1,4 +1,9 @@
 #!/bin/bash
+if [[ "${LLM_ALIYUN_ENABLED:-}" != 1 ]]; then
+    echo "Aliyun is switched off (LLM_ALIYUN_ENABLED != 1)" >&2
+    exit 2
+fi
+
 # === 全模型测试脚本 ===
 # 测试所有 8 个免费额度模型的实际使用场景
 # 指标: 响应时间 (秒) | 返回质量 (内容长度+关键字段)

@@ -11,6 +11,7 @@ from scripts.probe_llm_registry import classify_probe_result
 @pytest.fixture(autouse=True)
 def _probe_account_fixture():
     with pytest.MonkeyPatch.context() as env:
+        env.setenv("LLM_ALIYUN_ENABLED", "1")
         env.setenv("LLM_ALIYUN_A_API_KEY", "synthetic-a-key")
         yield
 
