@@ -27,4 +27,9 @@ public class InventoryLedgerDTO {
 
     /** 每种物料一行 */
     private List<InventoryLedgerLineDTO> lines;
+
+    /** No partial total is reliable if even one material could not be valued. */
+    public boolean isAmountUnknown() {
+        return lines != null && lines.stream().anyMatch(InventoryLedgerLineDTO::isAmountUnknown);
+    }
 }

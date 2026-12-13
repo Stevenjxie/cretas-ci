@@ -608,7 +608,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal closingAmount = null;
         BigDecimal movingAvgUnitPrice = null;
 
-        boolean amountKnown = !inboundValuation.unknown();
+        boolean amountKnown = !opening.unknown() && !inboundValuation.unknown();
         if (amountKnown && (inboundAmount != null || openingAmount != null)) {
             // 若任一金额有值, 估算期末金额 = 期初金额 + 入库金额 +/- 调整金额
             BigDecimal inAmount = nvl(inboundAmount);
@@ -646,6 +646,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .unit(mt.getUnit())
                 .openingQty(openingQty)
                 .openingAmount(openingAmount)
+                .openingAmountUnknown(opening.unknown())
+                .inboundAmountUnknown(inboundValuation.unknown())
                 .inboundQty(inboundQty)
                 .inboundAmount(inboundAmount)
                 .customerSuppliedInboundQty(inboundValuation.customerQty().signum() == 0 ? null : inboundValuation.customerQty())
@@ -672,6 +674,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     /** 期初结存 (数量 + 金额, 金额诚实 null 当无法计算价格时). */
     private record OpeningBalance(BigDecimal qty, BigDecimal amount) {
+        boolean unknown() {
+            // An empty opening needs no valuation. Never dilute priced receipts with unvalued stock.
+            return amount == null && qty.signum() != 0;
+        }
     }
 
     /**
@@ -780,7 +786,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
         BigDecimal newAmount = null;
         // 滚算区间有本厂入库批缺单价: 期初金额未知, 诚实 null (B669-AMT)
-        if (!inboundValuation.unknown() && (inboundAmount != null || baseAmount != null)) {
+        if (!new OpeningBalance(baseQty, baseAmount).unknown() && !inboundValuation.unknown()
+                && (inboundAmount != null || baseAmount != null)) {
             BigDecimal inAmt = nvl(inboundAmount);
             BigDecimal baseAmt = nvl(baseAmount);
             BigDecimal adjAmt = (profitAmount != null || lossAmount != null)
@@ -928,14 +935,13 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     @SuppressWarnings("unchecked")
     private InboundValuation aggregateInboundAmount(String factoryId, String materialTypeId,
                                                LocalDate start, LocalDate end, String warehouseId) {
-        List<Object> result = scopedQuery(
-                "SELECT SUM(i.receivedQuantity * i.unitPrice) " +
+        List<Object[]> result = scopedQuery(
+                "SELECT SUM(i.receivedQuantity * i.unitPrice), COUNT(i) - COUNT(i.unitPrice) " +
                 "FROM PurchaseReceiveItem i JOIN i.receiveRecord r " +
                 "WHERE r.factoryId = :fid AND i.materialTypeId = :mid " +
                 "  AND r.receiveDate BETWEEN :start AND :end " +
                 "  AND r.status = :receiveStatus " +
-                "  AND r.deletedAt IS NULL AND i.deletedAt IS NULL " +
-                "  AND i.unitPrice IS NOT NULL", warehouseId,
+                "  AND r.deletedAt IS NULL AND i.deletedAt IS NULL", warehouseId,
                         "(r.warehouseId = :warehouseId OR (r.warehouseId IS NULL AND EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = i.materialBatchId AND wb.factoryId = r.factoryId AND wb.warehouseId = :warehouseId)))")
                 .setParameter("fid", factoryId)
                 .setParameter("mid", materialTypeId)
@@ -943,17 +949,19 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .setParameter("end", end)
                 .setParameter("receiveStatus", PurchaseReceiveStatus.CONFIRMED)
                 .getResultList();
-        Object val = result.isEmpty() ? null : result.get(0);
+        Object val = result.isEmpty() ? null : result.get(0)[0];
+        boolean purchasePriceUnknown = !result.isEmpty() && toBD(result.get(0)[1]).signum() > 0;
         BigDecimal purchaseAmount = val == null ? null : toBD(val).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-        List<Object> gifts = scopedQuery(
-                "SELECT SUM(b.originalReceiptQuantity * b.unitPrice) FROM MaterialBatch b "
+        List<Object[]> gifts = scopedQuery(
+                "SELECT SUM(b.originalReceiptQuantity * b.unitPrice), COUNT(b) - COUNT(b.unitPrice) FROM MaterialBatch b "
                         + "WHERE b.factoryId = :fid AND b.materialTypeId = :mid "
                         + "AND b.receiptDate BETWEEN :start AND :end "
                         + "AND b.sourceDocType = 'FREE_GIFT' AND b.deletedAt IS NULL", warehouseId,
                         "b.warehouseId = :warehouseId")
                 .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("start", start).setParameter("end", end).getResultList();
-        Object giftVal = gifts.isEmpty() ? null : gifts.get(0);
+        Object giftVal = gifts.isEmpty() ? null : gifts.get(0)[0];
+        boolean giftPriceUnknown = !gifts.isEmpty() && toBD(gifts.get(0)[1]).signum() > 0;
         // B669-AMT: 期内 OPENING 建批与客户来料已计入入库数量 (B669), 金额同口径:
         //   本厂 OPENING 批 = 批次入库单价 × 原始入库量 (与入库数量同一表达式);
         //   客户来料 (客户来料登记 / 销售订单客户供料 / 归属客户自有) 不计本厂采购成本, 只报数量
@@ -979,18 +987,11 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         boolean openingPriceUnknown = opening[2] != null && toBD(opening[2]).signum() > 0;
         boolean hasCompanyOpening = opening[3] != null && toBD(opening[3]).signum() > 0;
         BigDecimal openingAmount = opening[1] == null ? ZERO : toBD(opening[1]);
-        List<Object> giftCounts = scopedQuery(
-                "SELECT COUNT(b) FROM MaterialBatch b "
-                        + "WHERE b.factoryId = :fid AND b.materialTypeId = :mid "
-                        + "AND b.receiptDate BETWEEN :start AND :end "
-                        + "AND b.sourceDocType = 'FREE_GIFT' AND b.deletedAt IS NULL", warehouseId,
-                        "b.warehouseId = :warehouseId")
-                .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
-                .setParameter("start", start).setParameter("end", end).getResultList();
-        boolean hasGift = !giftCounts.isEmpty() && toBD(giftCounts.get(0)).signum() > 0;
         BigDecimal giftAmount = giftVal == null ? ZERO : toBD(giftVal);
-        if (openingPriceUnknown) return new InboundValuation(null, true, customerQty);
-        if (purchaseAmount == null && !hasGift && !hasCompanyOpening) {
+        if (openingPriceUnknown || purchasePriceUnknown || giftPriceUnknown) {
+            return new InboundValuation(null, true, customerQty);
+        }
+        if (purchaseAmount == null && giftVal == null && !hasCompanyOpening) {
             return new InboundValuation(null, false, customerQty);
         }
         return new InboundValuation((purchaseAmount == null ? ZERO : purchaseAmount).add(giftAmount)
