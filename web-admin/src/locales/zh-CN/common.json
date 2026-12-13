@@ -1,4 +1,6 @@
 {
+  "common.attachmentUpload.add": "添加附件",
+  "common.attachmentUpload.sizeLimit": "文件超出上限 {size}",
   "common.smartBiNav.productionAnalysis": "生产数据分析",
   "common.smartBiNav.bomComparison": "BOM 用量对比",
   "common.smartBiNav.processIo": "工序投入产出",

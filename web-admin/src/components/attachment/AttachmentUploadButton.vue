@@ -15,7 +15,7 @@
         :loading="uploading"
         :disabled="uploading"
       >
-        {{ buttonLabel ?? '添加附件' }}
+        {{ buttonLabel ?? t('common.attachmentUpload.add') }}
       </el-button>
     </el-upload>
   </div>
@@ -23,6 +23,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import { ElMessage } from 'element-plus';
 import { Paperclip } from '@element-plus/icons-vue';
 import {
@@ -45,6 +46,7 @@ interface Props {
   maxSize?: number;
 }
 
+const { t } = useT();
 const props = withDefaults(defineProps<Props>(), {
   buttonType: 'primary',
   accept: 'image/*,application/pdf,video/mp4',
@@ -58,7 +60,7 @@ const uploadRef = ref();
 
 function handleBefore(file: File): boolean {
   if (file.size > props.maxSize) {
-    ElMessage.error(`文件超出上限 ${formatSize(props.maxSize)}`);
+    ElMessage.error(t('common.attachmentUpload.sizeLimit', { size: formatSize(props.maxSize) }));
     return false;
   }
   return true;
@@ -78,9 +80,9 @@ async function customUpload(opts: { file: File }): Promise<void> {
       props.factoryId,
     );
     emit('uploaded', saved);
-    ElMessage.success('上传成功');
+    ElMessage.success(t('common.attachmentdropzone.text_844759c9f55f'));
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : '上传失败';
+    const msg = e instanceof Error ? e.message : t('common.attachmentdropzone.text_219481a6dde7');
     ElMessage.error(msg);
   } finally {
     uploading.value = false;

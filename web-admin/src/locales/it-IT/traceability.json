@@ -291,5 +291,21 @@
   "traceability.traceability_tracegraph.text_4a9b1a611a29": "Lotto non più reperibile",
   "traceability.traceability_tracegraph.text_1b13f11edcc3": "{0} passaggi a monte",
   "traceability.traceability_tracegraph.text_150371e079ba": "Collegamento esatto non registrato",
-  "traceability.traceability_tracegraph.text_7450cc5b16e2": "Non registrato"
+  "traceability.traceability_tracegraph.text_7450cc5b16e2": "Non registrato",
+  "traceability.potTrace.title": "Tracciabilità per cottura",
+  "traceability.potTrace.empty": "Nessuna cottura registrata in questa catena. Il richiamo riguarda l’intero lotto.",
+  "traceability.potTrace.failed": "Tracciabilità per cottura non riuscita",
+  "traceability.potTrace.number": "Cottura {number}",
+  "traceability.potTrace.times": "Carico → Scarico",
+  "traceability.potTrace.destination": "Destinazione",
+  "traceability.potTrace.question": "In quali cotture è stato usato questo lotto di materie prime?",
+  "traceability.potTrace.select": "Seleziona un lotto di materie prime della catena",
+  "traceability.potTrace.noBatches": "Nessun lotto di produzione ha utilizzato questo lotto di materie prime.",
+  "traceability.potTrace.narrowed": "Limitato alle cotture interessate",
+  "traceability.potTrace.whole": "Intero lotto",
+  "traceability.potTrace.affected": "Cotture interessate:",
+  "traceability.potTrace.finished": "Prodotti finiti a valle:",
+  "traceability.potTrace.noneYet": "Non ancora disponibili",
+  "traceability.potTrace.outputs": "Lotti di prodotto in uscita interessati:",
+  "traceability.potTrace.excluded": "Lotti di prodotto in uscita che si possono escludere:"
 }

@@ -1316,5 +1316,7 @@
   "common.compatTable.expand": "4bf0fb2140bae8f4bdc32afa69f5b36c3a0ae05ab4982e66d6193d79b2a1fc3c",
   "common.dashboard.blacklake.ordersUnavailable": "9648b418c484e1d421e9e61b72609fb1bebb0eae891f1443eb1b4d20b269c952",
   "common.language.names.zh-CN": "9937e365aaf3a0854053a3179584ad9cd82e1164ea8535b50c1e6ae7102b373c",
-  "common.login.features.weighing.title": "1fcd262390dfad3199d9dd9e3b7c0663e55b5b38deac9d6b4a47f0665a7e8e88"
+  "common.login.features.weighing.title": "1fcd262390dfad3199d9dd9e3b7c0663e55b5b38deac9d6b4a47f0665a7e8e88",
+  "common.attachmentUpload.add": "c8a47d0018480abe1867d4b1248d830a7d3ce6d01a70411bf331e7c7d43e87e5",
+  "common.attachmentUpload.sizeLimit": "155179d3cb5e3826244607a5b11e73486ce171761f13381d9a276b0dfa0fe20c"
 }
