@@ -125,7 +125,12 @@ def _rows():
 
 def test_profit_metric_descriptions_follow_accept_language(client, monkeypatch):
     import re
-    _patch_seams(monkeypatch, _rows())
+    day = date(2026, 11, 3)
+    _patch_seams(monkeypatch, [], {
+        "REVENUE": [{"record_date": day, "category": "营业收入", "actual_amount": Decimal("100")},
+                    {"record_date": day, "category": "净利润", "actual_amount": Decimal("0")}],
+        "COST": [{"record_date": day, "total_cost": Decimal("70")}],
+    })
 
     zh = _descriptions(client, "zh-CN")
     assert {k: zh[k] for k in _ZH} == _ZH
@@ -139,6 +144,12 @@ def test_profit_metric_descriptions_follow_accept_language(client, monkeypatch):
     for table in (it, en):
         for code in _ZH:
             assert not re.search(_HAN, table[code]), (code, table[code])
+
+
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "it-IT"])
+def test_empty_period_description_is_localised(client, monkeypatch, language):
+    _patch_seams(monkeypatch, [])
+    assert set(_descriptions(client, language).values()) == {finance_locale.say("EMPTY_PERIOD", language)}
 
 
 def test_missing_data_description_is_localised(client, monkeypatch):

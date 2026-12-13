@@ -1726,6 +1726,9 @@ def _generate_finance_suggestions(
     """
     suggestions: list[str] = []
     for m in metrics:
+        if m.get("metricCode") == "GROSS_PROFIT" and m.get("value") is None and m.get("description"):
+            suggestions.append(m["description"])
+            continue
         if m.get("alertLevel") != "RED":
             continue
         code = m.get("metricCode")
@@ -1946,7 +1949,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         GROSS_PROFIT / GROSS_MARGIN / ROI = null, 毛利率告警 YELLOW (不是 RED, 缺数
         不是「毛利率偏低」)。
       - finance_data 路径毛利只用收入、成本都有的月份算; 只有成本没有收入的月份不计入。
-      - 完全无数据 (F999 空态) 仍给 Java golden 的 5 个 0。
+      - 空期无可计算的指标，不能将空集合求和的初值当成实测零。
 
     Anomaly clamps:
       gross_margin > 100% or < -100% → null (per Java line 414-416)
@@ -1972,7 +1975,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
 
     if has_finance_data:
         # 与趋势图同一份按月聚合 (period 固定 MONTH, 同 controller line 246)
-        rev_by, cost_by, _net_by = _finance_amounts_by_period(
+        rev_by, cost_by, net_by = _finance_amounts_by_period(
             revenue_records, cost_records, "MONTH"
         )
         matched = [pk for pk in rev_by if pk in cost_by]
@@ -2003,15 +2006,8 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             Decimal("0"),
         )
-        net_profit = sum(
-            (
-                _to_decimal(r["actual_amount"])
-                for r in revenue_records
-                if r.get("category") and "净利" in r["category"]
-                and r.get("actual_amount") is not None
-            ),
-            Decimal("0"),
-        )
+        net_profit = (sum(net_by.values(), Decimal("0"))
+                      if net_by and rev_by.keys() <= net_by.keys() else None)
     else:
         # PR-B sales fallback: when finance_data is empty, fall back to
         # smart_bi_sales_data (Java line 391-405). 餐饮 tenants typically only
@@ -2021,7 +2017,9 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         )
         has_any_data = bool(sales_rows)
         revenue_known = any(r.get("amount") is not None for r in sales_rows)
-        cost_known = not any(_sales_cost_missing_flags(sales_rows))
+        cost_known = any(r.get("cost") is not None for r in sales_rows) and not any(
+            _sales_cost_missing_flags(sales_rows)
+        )
         # Java line 394-403: revenue + cost from sales rows
         total_revenue = sum(
             (
@@ -2074,8 +2072,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
         if (gross_margin_raw > Decimal("100") or gross_margin_raw < Decimal("-100"))
         else gross_margin_raw
     )
-    # 有数据但收入或成本缺数 → 毛利口径不成立。完全无数据 (F999 空态) 保留 Java golden 的 0。
-    gross_incomplete = has_any_data and not (revenue_known and cost_known)
+    gross_incomplete = not (revenue_known and cost_known)
     if gross_incomplete:
         gross_profit = None
         gross_margin = None
@@ -2123,7 +2120,13 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
     else:
         net_profit_alert = "GREEN" if net_profit >= Decimal("0") else "RED"
     roi_alert = "YELLOW" if warn_about_coverage else _determine_roi_alert(roi)
-    missing_desc = _finance_say("MISSING")
+    missing_desc = _finance_say("MISSING" if has_any_data else "EMPTY_PERIOD")
+    net_missing = _finance_say("MISSING_NET" if has_any_data else "EMPTY_PERIOD")
+    net_margin_desc = _finance_say("NET_MARGIN")
+    if net_profit is None:
+        net_margin_desc = net_missing
+    elif not revenue_known and total_revenue == 0:
+        net_margin_desc = missing_desc
 
     return [
         _new_metric_result_dict(
@@ -2167,7 +2170,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             unit="元",
             alert_level=net_profit_alert,
-            description=_finance_say("NET_PROFIT"),
+            description=_finance_say("NET_PROFIT") if net_profit is not None else net_missing,
         ),
         _new_metric_result_dict(
             metric_code="NET_MARGIN",
@@ -2182,7 +2185,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             unit="%",
             alert_level="GREEN",
-            description=_finance_say("NET_MARGIN"),
+            description=net_margin_desc,
         ),
         _new_metric_result_dict(
             metric_code="ROI",
@@ -2196,7 +2199,7 @@ async def _get_profit_metrics(factory_id: str, range_: DateRange) -> list:
             ),
             unit="%",
             alert_level=roi_alert,
-            description=_finance_say("ROI"),
+            description=_finance_say("ROI") if not gross_incomplete else missing_desc,
             cost_only_periods=cost_only_periods,
         ),
     ]
@@ -2219,8 +2222,7 @@ def _build_profit_chart_from_finance_data(
       - `net_profit_by_period` filter: category contains "净利" (净利润 etc).
       - `cost_rows` defensive `.abs()` (Java Bug B fix line 304).
       - `gross_margin > 100% or < -100%` → null (Java line 332-335).
-      - When no "净利" record for a period, `netProfit` defaults to `gross_profit`
-        (Java line 336).
+      - Missing net profit stays null, just as in the KPI.
     """
     revenue_by_period, cost_by_period, net_profit_by_period = _finance_amounts_by_period(
         revenue_rows, cost_rows, period
@@ -2233,8 +2235,7 @@ def _build_profit_chart_from_finance_data(
         revenue = revenue_by_period.get(pk)
         cost = cost_by_period.get(pk)
         net_profit = net_profit_by_period.get(pk)
-        chart_data.append(_new_profit_point(pk, revenue, cost, net_profit,
-                                            net_defaults_to_gross=True))
+        chart_data.append(_new_profit_point(pk, revenue, cost, net_profit))
     return chart_data
 
 
@@ -2281,7 +2282,6 @@ def _new_profit_point(
     revenue: Optional[Decimal],
     cost: Optional[Decimal],
     net_profit: Optional[Decimal],
-    net_defaults_to_gross: bool,
 ) -> dict:
     """One profit trend point, 6 keys [period, revenue, cost, grossProfit, netProfit, grossMargin].
 
@@ -2308,8 +2308,6 @@ def _new_profit_point(
             if (gross_margin_raw > Decimal("100") or gross_margin_raw < Decimal("-100"))
             else gross_margin_raw
         )
-    if net_profit is None and net_defaults_to_gross:
-        net_profit = gross_profit
 
     return {
         "period": period_key,
@@ -2389,7 +2387,7 @@ def _aggregate_profit_by_period_sales(
     """
     amounts = _sales_profit_amounts_by_period(sales_rows, period)
     return [
-        _new_profit_point(key, *amounts[key], None, net_defaults_to_gross=False)
+        _new_profit_point(key, *amounts[key], None)
         for key in sorted(amounts)
     ]
 

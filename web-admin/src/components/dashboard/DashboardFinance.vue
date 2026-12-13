@@ -185,7 +185,7 @@ function navigateTo(route: string) {
             <div class="stat-info">
               <span class="stat-title">{{ card.title }}</span>
               <span class="stat-value" :style="{ color: card.color }">
-                <template v-if="loadError || card.value === null">--</template>
+                <template v-if="loadError || card.value === null">—</template>
                 <template v-else>
                   {{ card.value.toFixed(1) }}
                   <small>{{ card.unit }}</small>
@@ -247,11 +247,11 @@ function navigateTo(route: string) {
               </div>
               <div class="chart-bar cost" :style="{ width: `${financeStats.totalRevenue ? ((financeStats.totalCost ?? 0) / financeStats.totalRevenue) * 100 : 0}%` }">
                 <span class="label">成本</span>
-                <span class="value">{{ financeStats.totalCost === null ? '--' : `¥${(financeStats.totalCost * 10000).toLocaleString()}` }}</span>
+                <span class="value">{{ financeStats.totalCost === null ? '—' : `¥${(financeStats.totalCost * 10000).toLocaleString()}` }}</span>
               </div>
               <div class="chart-bar profit" :style="{ width: `${financeStats.totalRevenue ? ((financeStats.grossProfit ?? 0) / financeStats.totalRevenue) * 100 : 0}%` }">
                 <span class="label">利润</span>
-                <span class="value">{{ financeStats.grossProfit === null ? '--' : `¥${(financeStats.grossProfit * 10000).toLocaleString()}` }}</span>
+                <span class="value">{{ financeStats.grossProfit === null ? '—' : `¥${(financeStats.grossProfit * 10000).toLocaleString()}` }}</span>
               </div>
             </div>
           </div>

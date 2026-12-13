@@ -12,8 +12,8 @@ beforeEach(() => vi.clearAllMocks());
 
 it.each([
   { cost: 20000, hidden: false, expected: ['3.0 万元', '2.0 万元', '1.0 万元', '33.3 %'] },
-  { cost: null, hidden: false, expected: ['3.0 万元', '--', '--', '--'] },
-  { cost: 20000, hidden: true, expected: ['--', '--', '--', '--'] },
+  { cost: null, hidden: false, expected: ['3.0 万元', '—', '—', '—'] },
+  { cost: 20000, hidden: true, expected: ['—', '—', '—', '—'] },
 ])('renders the profit report amounts (cost=$cost, hidden=$hidden)', async ({ cost, hidden, expected }) => {
   vi.mocked(get).mockResolvedValueOnce({
     success: true,
@@ -33,6 +33,27 @@ it.each([
   }));
   expect(wrapper.findAll('.stat-value').map(value => value.text().replace(/\s+/g, ' '))).toEqual(expected);
   expect(wrapper.find('[data-testid="cost-only-periods-note"]').exists()).toBe(false);
+  wrapper.unmount();
+});
+
+it.each([
+  { points: [], value: null, expected: ['—', '—', '—', '—'] },
+  { points: [{ period: '2026-11', revenue: 7833.47, cost: null }], value: null, expected: ['0.8 万元', '—', '—', '—'] },
+  { points: [{ period: '2026-11', revenue: 10000, cost: 10000 }], value: null, expected: ['1.0 万元', '1.0 万元', '—', '—'] },
+  { points: [{ period: '2026-11', revenue: 10000, cost: 10000 }], value: 0, expected: ['1.0 万元', '1.0 万元', '0.0 万元', '0.0 %'] },
+])('distinguishes unavailable profit from break-even ($expected)', async ({ points, value, expected }) => {
+  vi.mocked(get).mockResolvedValueOnce({
+    success: true,
+    data: {
+      trendChart: { data: points },
+      metrics: ['GROSS_PROFIT', 'GROSS_MARGIN', 'ROI'].map(metricCode => ({ metricCode, value })),
+    },
+  });
+  const wrapper = mount(DashboardFinance, { global: { plugins: [ElementPlus] } });
+  await flushPromises();
+  expect(wrapper.findAll('.stat-value').map(el => el.text().replace(/\s+/g, ' '))).toEqual(expected);
+  if (!points.length) expect(wrapper.get('.revenue-overview').text()).toContain('暂无本月收支数据');
+  else expect(wrapper.get('.profit .value').text()).toBe(value === null ? '—' : '¥0');
   wrapper.unmount();
 });
 
