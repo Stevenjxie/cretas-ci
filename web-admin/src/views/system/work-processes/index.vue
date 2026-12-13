@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { ref, computed, onMounted, reactive, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -81,8 +83,8 @@ const outputKindOptions = computed(() => {
   const opts: Array<{ value: 'SEMI' | 'FINISHED'; label: string }> = [];
   const hasSemi = allData.value.some(r => usesSemiFinishedCode(normalizeOutputMaterialKind(r.defaultOutputMaterialKind)));
   const hasFinished = allData.value.some(r => !usesSemiFinishedCode(normalizeOutputMaterialKind(r.defaultOutputMaterialKind)));
-  if (hasSemi) opts.push({ value: 'SEMI', label: '半成品' });
-  if (hasFinished) opts.push({ value: 'FINISHED', label: '成品' });
+  if (hasSemi) opts.push({ value: 'SEMI', get label() { return t('production.work_processes_index.text_763f1c2543bd'); } });
+  if (hasFinished) opts.push({ value: 'FINISHED', get label() { return t('production.work_processes_index.text_55bf161cae0a'); } });
   return opts;
 });
 
@@ -123,7 +125,7 @@ function handleFilterReset() {
 
 // Dialog
 const dialogVisible = ref(false);
-const dialogTitle = ref('新增工序');
+const dialogTitle = ref(t('production.work_processes_index.text_deadaf619c4b'));
 const isEditing = ref(false);
 const formRef = ref();
 const submitting = ref(false);
@@ -187,7 +189,7 @@ function openCategoryDialog(): void {
 function confirmNewCategory(): void {
   const normalized = normalizeCategory(newCategoryName.value);
   if (!normalized) {
-    categoryCreateError.value = '请输入类别名称';
+    categoryCreateError.value = t('production.work_processes_index.text_c38bdf631fef');
     return;
   }
   const duplicate = processCategoryOptions.value.find(
@@ -196,7 +198,7 @@ function confirmNewCategory(): void {
   if (duplicate) {
     formData.processCategory = duplicate;
     isNewCategory.value = false;
-    categoryCreateError.value = `类别“${duplicate}”已存在，已为你选中`;
+    categoryCreateError.value = t('production.work_processes_index.text_e085a14519ce', [duplicate]);
     return;
   }
   formData.processCategory = normalized;
@@ -225,21 +227,21 @@ const maxPct = computed<number | null>({
 
 const formRules = {
   processName: [
-    { required: true, message: '请输入工序名称', trigger: 'blur' },
-    { max: 100, message: '不能超过100个字符', trigger: 'blur' }
+    { required: true, get message() { return t('production.work_processes_index.text_f054e2059c3a'); }, trigger: 'blur' },
+    { max: 100, get message() { return t('production.work_processes_index.text_35680c4e02dd'); }, trigger: 'blur' }
   ],
   processCategory: [
-    { required: true, message: '请选择工序类别', trigger: ['blur', 'change'] }
+    { required: true, get message() { return t('production.work_processes_index.text_53e05df687a6'); }, trigger: ['blur', 'change'] }
   ],
   defaultOutputMaterialKind: [
-    { required: true, message: '请选择默认产出类型', trigger: 'change' }
+    { required: true, get message() { return t('production.work_processes_index.text_737fb860d509'); }, trigger: 'change' }
   ],
   standardYieldMax: [
     {
       validator: (_r: unknown, _v: unknown, cb: (e?: Error) => void) => {
         if (formData.standardYieldMin != null && formData.standardYieldMax != null
           && formData.standardYieldMax <= formData.standardYieldMin) {
-          cb(new Error('上限须大于下限'));
+          cb(new Error(t('production.work_processes_index.text_c4b56cbe9d04')));
         } else {
           cb();
         }
@@ -251,7 +253,7 @@ const formRules = {
     {
       validator: (_r: unknown, value: string | null, cb: (e?: Error) => void) => {
         if (value && value.length > 50) {
-          cb(new Error('不能超过50个字符'));
+          cb(new Error(t('production.work_processes_index.text_0a0a6ead9567')));
           return;
         }
         cb();
@@ -291,12 +293,12 @@ async function handleDetectDuplicates() {
         }
       });
       if (dupGroups.value.length === 0) {
-        ElMessage.success('未检测到重复工序');
+        ElMessage.success(t('production.work_processes_index.text_0f2ad2d84e71'));
         dupPanelVisible.value = false;
       }
     }
   } catch (e) {
-    handleCatchError(e, '检测重复工序失败');
+    handleCatchError(e, t('production.work_processes_index.text_22836f48921a'));
     dupPanelVisible.value = false;
   } finally {
     dupLoading.value = false;
@@ -311,11 +313,11 @@ async function governDuplicateGroup(
   if (!factoryId.value || !duplicateMasters[groupIndex]) return;
   const masterId = duplicateMasters[groupIndex];
   const duplicateIds = group.members.filter(member => member.id !== masterId).map(member => member.id);
-  const action = mode === 'MERGE' ? '合并重复项' : '停用其余';
+  const action = mode === 'MERGE' ? t('production.work_processes_index.text_a930136c9ac9') : t('production.work_processes_index.text_8839810b5f3c');
   try {
     await ElMessageBox.confirm(
-      `主工序：${masterId}\n${action}不会修改现有流程和正在生产的任务，仅影响今后新建/新增选择。`,
-      `${action}确认`,
+      t('production.work_processes_index.text_29786f776e86', [masterId, action]),
+      t('production.work_processes_index.text_ccecd4726c03', [action]),
       { type: 'warning', confirmButtonText: action },
     );
     governingGroup.value = groupIndex;
@@ -326,11 +328,11 @@ async function governDuplicateGroup(
       idempotencyKey: `web-wp-govern-${mode}-${masterId}-${Date.now()}`,
       reason: '工序主数据重复治理，仅影响未来选择',
     });
-    ElMessage.success(`${action}完成；已有流程和生产记录未修改`);
+    ElMessage.success(t('production.work_processes_index.text_15ef5a5a3867', [action]));
     await loadData();
     await handleDetectDuplicates();
   } catch (error) {
-    if (error !== 'cancel') handleCatchError(error, `${action}失败`);
+    if (error !== 'cancel') handleCatchError(error, t('production.work_processes_index.text_d9d08a16d0a5', [action]));
   } finally {
     governingGroup.value = null;
   }
@@ -369,14 +371,14 @@ async function loadData() {
   } catch (e) {
     // UX polish (2026-05-20): interceptor handles 4xx/5xx with backend message;
     // fallback only for network errors (避免双 toast).
-    handleCatchError(e, '加载工序数据失败');
+    handleCatchError(e, t('production.work_processes_index.text_4bcbf20e9985'));
   } finally {
     loading.value = false;
   }
 }
 
 function handleAdd() {
-  dialogTitle.value = '新增工序';
+  dialogTitle.value = t('production.work_processes_index.text_deadaf619c4b');
   isEditing.value = false;
   Object.assign(formData, {
     id: '', processName: '', processCategory: '',
@@ -392,7 +394,7 @@ function handleAdd() {
 }
 
 function handleEdit(row: WorkProcessItem) {
-  dialogTitle.value = '编辑工序';
+  dialogTitle.value = t('production.work_processes_index.text_9a1e7f87f764');
   isEditing.value = true;
   const outputKind = normalizeOutputMaterialKind(row.defaultOutputMaterialKind);
   Object.assign(formData, {
@@ -409,7 +411,7 @@ async function handleSubmit() {
   const valid = await formRef.value?.validate().catch(() => false);
   if (!valid || !factoryId.value) return;
   if (exactNameDuplicate.value) {
-    ElMessage.error(`已存在同名工序「${exactNameDuplicate.value.processName}」，请直接编辑已有工序`);
+    ElMessage.error(t('production.work_processes_index.text_47001d4ec3ca', [exactNameDuplicate.value.processName]));
     return;
   }
 
@@ -425,13 +427,13 @@ async function handleSubmit() {
       defaultOutputMaterialKind: outputKind,
       semiFinishedOutputCode: semiCode,
     };
-    const outputKindLabel = usesSemiFinishedCode(outputKind) ? '半成品' : '成品';
+    const outputKindLabel = usesSemiFinishedCode(outputKind) ? t('production.work_processes_index.text_763f1c2543bd') : t('production.work_processes_index.text_55bf161cae0a');
     if (isEditing.value && formData.id) {
       await updateWorkProcess(factoryId.value, formData.id, payload);
-      ElMessage.success(`工序已更新，默认产出类型：${outputKindLabel}`);
+      ElMessage.success(t('production.work_processes_index.text_d803d01ed843', [outputKindLabel]));
     } else {
       await createWorkProcess(factoryId.value, payload);
-      ElMessage.success(`工序已创建，默认产出类型：${outputKindLabel}`);
+      ElMessage.success(t('production.work_processes_index.text_f39ee64cf59f', [outputKindLabel]));
     }
     dialogVisible.value = false;
     loadData();
@@ -446,11 +448,11 @@ async function handleSubmit() {
 async function handleDelete(row: WorkProcessItem) {
   if (!factoryId.value) return;
   try {
-    await ElMessageBox.confirm(`确定删除工序「${row.processName}」？`, '删除确认', {
+    await ElMessageBox.confirm(t('production.work_processes_index.text_8b6aeb75497c', [row.processName]), t('production.work_processes_index.text_fe43bc43c294'), {
       type: 'warning'
     });
     await deleteWorkProcess(factoryId.value, row.id);
-    ElMessage.success('已删除');
+    ElMessage.success(t('production.work_processes_index.text_077a6d37719a'));
     loadData();
   } catch (e) {
     // Interceptor shows specific toast; dedupe fallback
@@ -462,7 +464,7 @@ async function handleToggle(row: WorkProcessItem) {
   if (!factoryId.value) return;
   try {
     await toggleWorkProcessStatus(factoryId.value, row.id);
-    ElMessage.success(row.isActive ? '已禁用' : '已启用');
+    ElMessage.success(row.isActive ? t('production.work_processes_index.text_bc5a87a757a5') : t('production.work_processes_index.text_dfb802238b38'));
     loadData();
   } catch (e) {
     // Interceptor shows specific toast; dedupe fallback
@@ -502,17 +504,17 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
     <el-card>
       <div class="toolbar">
         <div class="toolbar-left">
-          <h2 style="margin: 0">工序管理</h2>
+          <h2 style="margin: 0">{{ t('production.work_processes_index.text_07ca11f4e121') }}</h2>
           <el-tag type="info">{{ factoryId }}</el-tag>
         </div>
         <div class="toolbar-right">
           <el-button :icon="Refresh" @click="loadData" />
           <!-- C5: duplicate detection -->
           <el-button :icon="Warning" :loading="dupLoading" @click="handleDetectDuplicates">
-            检测重复工序
+            {{ t('production.work_processes_index.text_dde8ddb05d72') }}
           </el-button>
           <el-button v-if="canWrite" type="primary" :icon="Plus" @click="handleAdd">
-            新增工序
+            {{ t('production.work_processes_index.text_deadaf619c4b') }}
           </el-button>
         </div>
       </div>
@@ -530,21 +532,21 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
         <div style="display: flex; justify-content: space-between; align-items: center">
           <span style="font-weight: 600; color: #e6a23c">
             <el-icon style="vertical-align: middle; margin-right: 4px"><Warning /></el-icon>
-            检测到 {{ dupGroups.length }} 组重复工序（规范化名称+类别）
+            {{ t('production.work_processes_index.text_0259eebf57c8') }} {{ dupGroups.length }} {{ t('production.work_processes_index.text_ee731e4e10b9') }}
           </span>
-          <el-button text size="small" @click="dupPanelVisible = false">关闭</el-button>
+          <el-button text size="small" @click="dupPanelVisible = false">{{ t('production.work_processes_index.text_3fd47edce45b') }}</el-button>
         </div>
       </template>
 
       <div v-for="(group, gi) in dupGroups" :key="gi" class="dup-group">
         <div class="dup-group-title">
-          重复组 #{{ gi + 1 }}：
+          {{ t('production.work_processes_index.text_c61c3e95d8b3') }}{{ gi + 1 }}：
           <el-tag size="small">{{ group.processName }}</el-tag>
           <el-tag v-if="group.processCategory" size="small" type="info" style="margin-left: 4px">
             {{ group.processCategory }}
           </el-tag>
           <span class="text-muted" style="margin-left: 8px; font-size: 12px">
-            {{ group.members.length }} 条记录 — 请选择主工序后治理
+            {{ group.members.length }} {{ t('production.work_processes_index.text_6193553411e8') }}
           </span>
           <div v-if="canWrite" class="dup-actions">
             <el-button
@@ -552,36 +554,35 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
               size="small"
               :loading="governingGroup === gi"
               @click="governDuplicateGroup(group, gi, 'MERGE')"
-            >合并重复项</el-button>
+            >{{ t('production.work_processes_index.text_a930136c9ac9') }}</el-button>
             <el-button
               type="warning"
               size="small"
               :loading="governingGroup === gi"
               @click="governDuplicateGroup(group, gi, 'DEACTIVATE_OTHERS')"
-            >停用其余</el-button>
+            >{{ t('production.work_processes_index.text_8839810b5f3c') }}</el-button>
           </div>
         </div>
         <el-table :data="group.members" size="small" style="margin-top: 8px">
-          <el-table-column label="主工序" width="78" v-if="canWrite">
+          <el-table-column :label="t('production.work_processes_index.text_c19cf2bb7554')" width="78" v-if="canWrite">
             <template #default="{ row }">
-              <el-radio v-model="duplicateMasters[gi]" :value="row.id" aria-label="选择为主工序" />
+              <el-radio v-model="duplicateMasters[gi]" :value="row.id" :aria-label="t('production.work_processes_index.text_cd11bf3b5b2a')" />
             </template>
           </el-table-column>
           <el-table-column prop="id" label="ID" width="220" />
-          <el-table-column prop="processName" label="名称" min-width="100" />
-          <el-table-column prop="processCategory" label="类别" width="90" />
-          <el-table-column prop="createdAt" label="创建时间" width="165" />
-          <el-table-column label="引用" min-width="220">
+          <el-table-column prop="processName" :label="t('production.work_processes_index.text_d44e9b3d3b31')" min-width="100" />
+          <el-table-column prop="processCategory" :label="t('production.work_processes_index.text_0d12cbd6562b')" width="90" />
+          <el-table-column prop="createdAt" :label="t('production.work_processes_index.text_07ec86e0f1d4')" width="165" />
+          <el-table-column :label="t('production.work_processes_index.text_e0ec651f0dae')" min-width="220">
             <template #default="{ row }">
               SKU {{ row.referenceStats?.skuAssociationCount || 0 }} ·
-              Workflow {{ row.referenceStats?.workflowVersionCount || 0 }} ·
-              生产任务 {{ row.referenceStats?.productionTaskCount || 0 }}
+              Workflow {{ row.referenceStats?.workflowVersionCount || 0 }} {{ t('production.work_processes_index.text_d6392541e990') }} {{ row.referenceStats?.productionTaskCount || 0 }}
             </template>
           </el-table-column>
-          <el-table-column prop="isActive" label="状态" width="70">
+          <el-table-column prop="isActive" :label="t('production.work_processes_index.text_6320b4a8722a')" width="70">
             <template #default="{ row }">
               <el-tag :type="row.isActive ? 'success' : 'info'" size="small">
-                {{ row.isActive ? '启用' : '禁用' }}
+                {{ row.isActive ? t('production.work_processes_index.text_f4f0ead1116b') : t('production.work_processes_index.text_7df5c456c765') }}
               </el-tag>
             </template>
           </el-table-column>
@@ -595,13 +596,13 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
         <el-input
           v-model="searchKeyword"
           clearable
-          placeholder="搜索工序名称、编码或类别"
+          :placeholder="t('production.work_processes_index.text_13e3a0e911c1')"
           style="width: 260px"
           @input="handleFilterChange"
         />
         <el-select
           v-model="filterCategory"
-          placeholder="全部类别"
+          :placeholder="t('production.work_processes_index.text_33f222a36926')"
           clearable
           style="width: 140px"
           @change="handleFilterChange"
@@ -610,7 +611,7 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
         </el-select>
         <el-select
           v-model="filterOutputKind"
-          placeholder="全部产出类型"
+          :placeholder="t('production.work_processes_index.text_e674e314c075')"
           clearable
           style="width: 140px"
           @change="handleFilterChange"
@@ -619,61 +620,61 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
         </el-select>
         <el-select
           v-model="filterStatus"
-          placeholder="全部状态"
+          :placeholder="t('production.work_processes_index.text_0a379c1e7398')"
           clearable
           style="width: 120px"
           @change="handleFilterChange"
         >
-          <el-option label="启用" value="ACTIVE" />
-          <el-option label="禁用" value="INACTIVE" />
+          <el-option :label="t('production.work_processes_index.text_f4f0ead1116b')" value="ACTIVE" />
+          <el-option :label="t('production.work_processes_index.text_7df5c456c765')" value="INACTIVE" />
         </el-select>
-        <el-button :icon="Refresh" @click="handleFilterReset">重置</el-button>
+        <el-button :icon="Refresh" @click="handleFilterReset">{{ t('production.work_processes_index.text_cb5d682bac3d') }}</el-button>
       </div>
 
       <el-table :data="tableData" v-loading="loading" stripe>
-        <el-table-column prop="processName" label="工序名称" min-width="120" />
-        <el-table-column prop="processCategory" label="类别" width="100">
+        <el-table-column prop="processName" :label="t('production.work_processes_index.text_b2d4837fbf2c')" min-width="120" />
+        <el-table-column prop="processCategory" :label="t('production.work_processes_index.text_0d12cbd6562b')" width="100">
           <template #default="{ row }">
             <el-tag v-if="row.processCategory" size="small">{{ row.processCategory }}</el-tag>
             <span v-else class="text-muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="默认产出类型" width="130">
+        <el-table-column :label="t('production.work_processes_index.text_1532b344f38f')" width="130">
           <template #default="{ row }">
-            <el-tag v-if="usesSemiFinishedCode(outputKindOf(row))" type="success" size="small">半成品</el-tag>
-            <el-tag v-else size="small">成品</el-tag>
+            <el-tag v-if="usesSemiFinishedCode(outputKindOf(row))" type="success" size="small">{{ t('production.work_processes_index.text_763f1c2543bd') }}</el-tag>
+            <el-tag v-else size="small">{{ t('production.work_processes_index.text_55bf161cae0a') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="标准出成率" width="130">
+        <el-table-column :label="t('production.work_processes_index.text_ec72c7dc86e0')" width="130">
           <template #default="{ row }">
             <span v-if="row.standardYieldMin != null && row.standardYieldMax != null">
               {{ (row.standardYieldMin * 100).toFixed(0) }}%~{{ (row.standardYieldMax * 100).toFixed(0) }}%
             </span>
-            <el-tag v-else type="warning" size="small">未配置</el-tag>
+            <el-tag v-else type="warning" size="small">{{ t('production.work_processes_index.text_80a57e03f071') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="estimatedMinutes" label="预估工时(分钟)" width="130">
+        <el-table-column prop="estimatedMinutes" :label="t('production.work_processes_index.text_434595350db4')" width="130">
           <template #default="{ row }">
             {{ row.estimatedMinutes ?? '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="创建时间" width="170">
+        <el-table-column prop="createdAt" :label="t('production.work_processes_index.text_07ec86e0f1d4')" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column prop="isActive" label="状态" width="80">
+        <el-table-column prop="isActive" :label="t('production.work_processes_index.text_6320b4a8722a')" width="80">
           <template #default="{ row }">
             <el-tag :type="row.isActive ? 'success' : 'info'" size="small">
-              {{ row.isActive ? '启用' : '禁用' }}
+              {{ row.isActive ? t('production.work_processes_index.text_f4f0ead1116b') : t('production.work_processes_index.text_7df5c456c765') }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right" v-if="canWrite">
+        <el-table-column :label="t('production.work_processes_index.text_ed31fbb483ee')" width="200" fixed="right" v-if="canWrite">
           <template #default="{ row }">
-            <el-button type="primary" text size="small" @click="handleEdit(row)">编辑</el-button>
+            <el-button type="primary" text size="small" @click="handleEdit(row)">{{ t('production.work_processes_index.text_051836569928') }}</el-button>
             <el-button type="warning" text size="small" @click="handleToggle(row)">
-              {{ row.isActive ? '禁用' : '启用' }}
+              {{ row.isActive ? t('production.work_processes_index.text_7df5c456c765') : t('production.work_processes_index.text_f4f0ead1116b') }}
             </el-button>
-            <el-button type="danger" text size="small" @click="handleDelete(row)">删除</el-button>
+            <el-button type="danger" text size="small" @click="handleDelete(row)">{{ t('production.work_processes_index.text_2f9daa828907') }}</el-button>
           </template>
         </el-table-column>
         <el-table-column label="SOP" width="90" fixed="right">
@@ -684,10 +685,10 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
               size="small"
               data-testid="work-process-sop-button"
               @click="openSop(row)"
-            >SOP 文件</el-button>
+            >{{ t('production.work_processes_index.text_e7b183f432b9') }}</el-button>
           </template>
         </el-table-column>
-        <el-table-column label="自定义字段" width="110" fixed="right" v-if="canEditCustomFields">
+        <el-table-column :label="t('production.work_processes_index.text_7be80bff7cd8')" width="110" fixed="right" v-if="canEditCustomFields">
           <template #default="{ row }">
             <el-button
               type="primary"
@@ -695,7 +696,7 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
               size="small"
               data-testid="work-process-custom-fields-button"
               @click="openCustomFields(row)"
-            >自定义字段</el-button>
+            >{{ t('production.work_processes_index.text_7be80bff7cd8') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -715,17 +716,17 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="620px" :close-on-click-modal="false">
       <el-form ref="formRef" :model="formData" :rules="formRules" label-width="130px">
         <el-alert
-          title="工序主数据不维护投入/产出单位；实际单位由所选 SKU 与 Workflow 端口确定。"
+          :title="t('production.work_processes_index.text_a9277155866d')"
           type="info"
           :closable="false"
           show-icon
           style="margin-bottom: 16px"
         />
-        <el-form-item label="工序名称" prop="processName">
+        <el-form-item :label="t('production.work_processes_index.text_b2d4837fbf2c')" prop="processName">
           <el-autocomplete
             v-model="formData.processName"
             :fetch-suggestions="queryProcessNames"
-            placeholder="如：拆箱、挂晒、卤制"
+            :placeholder="t('production.work_processes_index.text_b75da6b89254')"
             clearable
             style="width: 100%"
           />
@@ -735,21 +736,21 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
             type="error"
             :closable="false"
             show-icon
-            :title="`已存在同名工序「${exactNameDuplicate.processName}」，不能重复创建`"
+            :title="t('production.work_processes_index.text_738bbf3a1694', [exactNameDuplicate.processName])"
           />
         </el-form-item>
-        <el-form-item label="工序类别" prop="processCategory">
+        <el-form-item :label="t('production.work_processes_index.text_219a24192c0d')" prop="processCategory">
           <el-select
             v-model="formData.processCategory"
             filterable
-            placeholder="选择工序类别"
+            :placeholder="t('production.work_processes_index.text_90889af5f69e')"
             clearable
             style="width: 100%"
             @change="handleCategoryChange"
           >
             <el-option
               class="create-category-option"
-              label="＋ 创建新类别"
+              :label="t('production.work_processes_index.text_b25f517e48c6')"
               value="__CREATE_CATEGORY__"
             />
             <el-option
@@ -759,9 +760,9 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
               :value="category"
             />
           </el-select>
-          <span class="form-hint">没有合适类别时可从第一行创建；系统会先检查同厂重复类别。</span>
+          <span class="form-hint">{{ t('production.work_processes_index.text_91c8c178cca1') }}</span>
         </el-form-item>
-        <el-form-item label="默认产出类型" prop="defaultOutputMaterialKind">
+        <el-form-item :label="t('production.work_processes_index.text_1532b344f38f')" prop="defaultOutputMaterialKind">
           <el-radio-group
             v-model="formData.defaultOutputMaterialKind"
             @change="handleOutputKindChange"
@@ -774,48 +775,48 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
               {{ option.label }}
             </el-radio>
           </el-radio-group>
-          <span class="form-hint">该工序加入产品 Workflow 后，系统会据此生成半成品或成品 Cell；默认为半成品，报工人员不可修改。</span>
+          <span class="form-hint">{{ t('production.work_processes_index.text_270b138804b1') }}</span>
         </el-form-item>
 
         <el-collapse v-model="advancedSettings" class="process-advanced">
-          <el-collapse-item name="advanced" title="高级设置（可选）">
-            <el-form-item label="预估工时">
-              <el-input-number v-model="formData.estimatedMinutes" :min="1" placeholder="分钟" style="width: 100%" />
+          <el-collapse-item name="advanced" :title="t('production.work_processes_index.text_7ac518f6bec2')">
+            <el-form-item :label="t('production.work_processes_index.text_94114f74a978')">
+              <el-input-number v-model="formData.estimatedMinutes" :min="1" :placeholder="t('production.work_processes_index.text_bd957bc497aa')" style="width: 100%" />
             </el-form-item>
-            <el-form-item label="标准出成率下限" prop="standardYieldMin">
+            <el-form-item :label="t('production.work_processes_index.text_dc4555d477ce')" prop="standardYieldMin">
               <el-input-number v-model="minPct" :min="0.01" :max="999.99" :step="5" :precision="2"
-                placeholder="如 30 (留空=不校验)" style="width: 100%" />
-              <span class="form-hint">%（留空表示不校验）</span>
+                :placeholder="t('production.work_processes_index.text_a22cbd73e8b8')" style="width: 100%" />
+              <span class="form-hint">{{ t('production.work_processes_index.text_ced51d5dfe72') }}</span>
             </el-form-item>
-            <el-form-item label="标准出成率上限" prop="standardYieldMax">
+            <el-form-item :label="t('production.work_processes_index.text_7e6d3312a158')" prop="standardYieldMax">
               <el-input-number v-model="maxPct" :min="0.01" :max="999.99" :step="5" :precision="2"
-                placeholder="如 60 (留空=不校验)" style="width: 100%" />
+                :placeholder="t('production.work_processes_index.text_ccba0a95e220')" style="width: 100%" />
               <!-- ⛔ 不要在这里写死容差百分比: 容差是工厂可配的 (系统设置 → 生产设置),
                    本页拿不到它, 写一个数字就是把「配置值」冒充成「常量」告诉用户。 -->
-              <span class="form-hint">%（超收预检基准 = 本上限 × 投入量，再按「系统设置 → 生产设置」里配置的超收容差放宽）</span>
+              <span class="form-hint">{{ t('production.work_processes_index.text_3f4b1fe3841f') }}</span>
             </el-form-item>
-            <el-form-item label="需录投入量">
+            <el-form-item :label="t('production.work_processes_index.text_00cb9445ebb8')">
               <el-switch v-model="formData.needsInput" />
-              <span class="form-hint">纯包装/检验类可关闭</span>
+              <span class="form-hint">{{ t('production.work_processes_index.text_51894cce77f7') }}</span>
             </el-form-item>
-            <el-form-item v-if="showSemiFinishedCode" label="半成品产出编码" prop="semiFinishedOutputCode">
+            <el-form-item v-if="showSemiFinishedCode" :label="t('production.work_processes_index.text_ee682711b20b')" prop="semiFinishedOutputCode">
               <el-input
                 v-model="formData.semiFinishedOutputCode"
                 maxlength="50"
                 show-word-limit
-                placeholder="默认留空；需要固定识别码时再配置"
+                :placeholder="t('production.work_processes_index.text_c105de70b360')"
               />
             </el-form-item>
-            <el-form-item label="标准时薪(元/小时)" prop="standardHourlyRate">
+            <el-form-item :label="t('production.work_processes_index.text_f81c964584c0')" prop="standardHourlyRate">
               <el-input-number v-model="formData.standardHourlyRate" :min="0" :step="1" :precision="2"
-                placeholder="留空表示不计算人工成本" style="width: 100%" />
+                :placeholder="t('production.work_processes_index.text_1ca221f7e680')" style="width: 100%" />
             </el-form-item>
           </el-collapse-item>
         </el-collapse>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="handleSubmit">确定</el-button>
+        <el-button @click="dialogVisible = false">{{ t('production.work_processes_index.text_2cd0f3be8738') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('production.work_processes_index.text_fac2a67ad878') }}</el-button>
       </template>
     </el-dialog>
 
@@ -839,33 +840,33 @@ function normalizeSemiOutputCode(value?: string | null): string | null {
 
     <el-dialog
       v-model="categoryDialogVisible"
-      title="创建工序类别"
+      :title="t('production.work_processes_index.text_122d4d1fc30d')"
       width="440px"
       append-to-body
       :close-on-click-modal="false"
     >
       <el-form label-position="top" @submit.prevent="confirmNewCategory">
-        <el-form-item label="类别名称" required :error="categoryCreateError">
+        <el-form-item :label="t('production.work_processes_index.text_99ee3c6dab48')" required :error="categoryCreateError">
           <el-input
             v-model="newCategoryName"
             maxlength="50"
             show-word-limit
             autofocus
-            placeholder="如：包装、前处理、加工"
+            :placeholder="t('production.work_processes_index.text_f98ba03bfd8c')"
             @input="categoryCreateError = ''"
             @keyup.enter="confirmNewCategory"
           />
         </el-form-item>
         <el-alert
-          title="新类别会随当前工序一并保存，不会单独生成空类别。"
+          :title="t('production.work_processes_index.text_f7d415ee5a87')"
           type="info"
           :closable="false"
           show-icon
         />
       </el-form>
       <template #footer>
-        <el-button @click="categoryDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmNewCategory">创建并选中</el-button>
+        <el-button @click="categoryDialogVisible = false">{{ t('production.work_processes_index.text_2cd0f3be8738') }}</el-button>
+        <el-button type="primary" @click="confirmNewCategory">{{ t('production.work_processes_index.text_eee33291914b') }}</el-button>
       </template>
     </el-dialog>
   </div>

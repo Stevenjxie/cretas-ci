@@ -36,7 +36,7 @@ describe('工序指派入口 —— 接线契约', () => {
 
   it('🔴 保存前明确确认 N 道和姓名，不再一下拉就写', () => {
     expect(view).toContain('确认分配操作员');
-    expect(view).toContain('将 ${selectedTasks.value.length} 道工序分给');
+    expect(view).toContain('将 {0} 道工序分给“{1}”{2}。只会更新已勾选的工序，是否继续？", [selectedTasks.value.length, assigneeName, startedNote]');
     expect(view).not.toContain('@change="(v: number | undefined) => handleAssignTask');
   });
 

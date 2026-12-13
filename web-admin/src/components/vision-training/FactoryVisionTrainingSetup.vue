@@ -3,27 +3,27 @@
     <el-skeleton v-if="loading" :rows="4" animated />
     <template v-else-if="loadError">
       <el-alert type="error" :closable="false" :title="friendlyError(loadError)" show-icon />
-      <el-button class="retry" @click="loadFactory">重新读取</el-button>
-      <details class="technical-error"><summary>给维护人员看原始原因</summary><p>{{ loadError }}</p></details>
+      <el-button class="retry" @click="loadFactory">{{ t('quality.vision.reload') }}</el-button>
+      <details class="technical-error"><summary>{{ t('quality.vision.showOriginalReasonToSupport') }}</summary><p>{{ loadError }}</p></details>
     </template>
     <template v-else>
       <div v-if="drafts.length" class="vision-resume">
-        <div class="resume-picker"><label for="vision-saved-project">查看已有检查</label>
+        <div class="resume-picker"><label for="vision-saved-project">{{ t('quality.vision.viewExistingChecks') }}</label>
           <el-select v-model="selectedProject" id="vision-saved-project" data-testid="vision-saved-project"
-            placeholder="选择要查看的检查" :disabled="busy || projectLoading || !!submitting" @change="loadProject">
-            <el-option v-for="(item, index) in drafts" :key="item.project_id" :value="item.project_id" :label="isPreparedExecution(item) ? `学习执行记录 · ${businessValue(item.spec.workstation_id, '检查位置')}` : projectLabel(item, index)" />
+            :placeholder="t('quality.vision.chooseACheckToView')" :disabled="busy || projectLoading || !!submitting" @change="loadProject">
+            <el-option v-for="(item, index) in drafts" :key="item.project_id" :value="item.project_id" :label="isPreparedExecution(item) ? t('quality.vision.execution', { place: businessValue(item.spec.workstation_id, t('quality.vision.inspectionLocation')) }) : projectLabel(item, index)" />
           </el-select>
         </div>
-        <el-button :disabled="busy || projectLoading || !!submitting" @click="newProject">新增检查</el-button>
+        <el-button :disabled="busy || projectLoading || !!submitting" @click="newProject">{{ t('quality.vision.newCheck') }}</el-button>
       </div>
       <el-skeleton v-if="projectLoading" :rows="3" animated />
       <template v-else-if="!selectedProject">
-        <ol class="wizard-steps" aria-label="新增检查步骤">
+        <ol class="wizard-steps" :aria-label="t('quality.vision.newCheckSteps')">
           <li v-for="(label, index) in wizardLabels" :key="label" :class="{ current: wizardStep === index, done: wizardStep > index }"
             :aria-current="wizardStep === index ? 'step' : undefined"><span>{{ index + 1 }}</span>{{ label }}</li>
         </ol>
         <section v-if="wizardStep === 0" data-testid="vision-step-purpose" class="wizard-panel">
-          <h2>想检查什么？</h2><p class="help">选择一项，就能为这项检查准备照片和合格要求。</p>
+          <h2>{{ t('quality.vision.whatDoYouWantToCheck') }}</h2><p class="help">{{ t('quality.vision.chooseOneToPreparePhotosAnd') }}</p>
           <div class="task-choices" data-testid="vision-template">
             <button v-for="item in templates" :key="item.template_id" type="button" :disabled="busy"
               :data-template="item.template_id" :aria-pressed="templateId === item.template_id"
@@ -31,118 +31,118 @@
               <strong>{{ templateName(item) }}</strong><span>{{ templateHint(item) }}</span>
             </button>
           </div>
-          <el-empty v-if="!templates.length" description="本厂还没有可用的检查类型，请联系管理员确认。" />
+          <el-empty v-if="!templates.length" :description="t('quality.vision.noCheckTypesAvailableForThis')" />
         </section>
         <section v-else-if="wizardStep === 1" data-testid="vision-step-location" class="wizard-panel">
-          <h2>在哪检查、检查哪些产品？</h2><p class="help">填写工厂里平时使用的名称即可。</p>
+          <h2>{{ t('quality.vision.whereAndWhichProductsWillYou') }}</h2><p class="help">{{ t('quality.vision.useTheNamesNormallyUsedIn') }}</p>
           <el-form label-position="top" :disabled="busy" class="vision-form">
-            <el-form-item label="生产线或检查位置" required>
-              <el-input v-model="spec.workstation_id" maxlength="100" placeholder="例如：一号包装线出口" data-testid="vision-workstation" />
+            <el-form-item :label="t('quality.vision.productionLineOrInspectionLocation')" required>
+              <el-input v-model="spec.workstation_id" maxlength="100" :placeholder="t('quality.vision.eGPackagingLine1Exit')" data-testid="vision-workstation" />
             </el-form-item>
-            <el-form-item label="要检查的产品" required>
-              <el-input v-model="productsText" :list="productListId" placeholder="例如：卤猪蹄、卤鸭掌" data-testid="vision-products" />
+            <el-form-item :label="t('quality.vision.productsToInspect')" required>
+              <el-input v-model="productsText" :list="productListId" :placeholder="t('quality.vision.eGBraisedPorkTrottersDuck')" data-testid="vision-products" />
               <datalist v-if="productOptions.length" :id="productListId"><option v-for="item in productOptions" :key="item" :value="item" /></datalist>
             </el-form-item>
-            <el-form-item label="产品怎么包装" required>
-              <el-input v-model="packagingText" placeholder="例如：五百克袋装、整盒装" data-testid="vision-packaging" />
+            <el-form-item :label="t('quality.vision.packagingType')" required>
+              <el-input v-model="packagingText" :placeholder="t('quality.vision.eG500GBagsFull')" data-testid="vision-packaging" />
             </el-form-item>
           </el-form>
-          <p class="help">有多种产品或包装时，用顿号“、”隔开。每项最多一百字，最多一百项。</p>
-          <p v-if="(productsText.trim() && !validScope(spec.product_scope)) || (packagingText.trim() && !validScope(spec.packaging_scope))" class="field-warning">请检查名称：每项最多一百字，最多一百项，同一名称不要重复填写。</p>
+          <p class="help">{{ t('quality.vision.separateProductsOrPackagesWithCommas') }}</p>
+          <p v-if="(productsText.trim() && !validScope(spec.product_scope)) || (packagingText.trim() && !validScope(spec.packaging_scope))" class="field-warning">{{ t('quality.vision.checkNamesEnterUpTo100') }}</p>
         </section>
         <section v-else class="wizard-panel" data-testid="vision-preview">
-          <h2>确认这项检查</h2>
+          <h2>{{ t('quality.vision.confirmThisCheck') }}</h2>
           <dl class="business-summary">
-            <div><dt>检查内容</dt><dd>{{ templateName(selectedTemplate) }}</dd></div>
-            <div><dt>检查位置</dt><dd>{{ spec.workstation_id }}</dd></div>
-            <div><dt>产品</dt><dd>{{ spec.product_scope.join('、') }}</dd></div>
-            <div><dt>包装</dt><dd>{{ spec.packaging_scope.join('、') }}</dd></div>
+            <div><dt>{{ t('quality.vision.checkType') }}</dt><dd>{{ templateName(selectedTemplate) }}</dd></div>
+            <div><dt>{{ t('quality.vision.inspectionLocation') }}</dt><dd>{{ spec.workstation_id }}</dd></div>
+            <div><dt>{{ t('quality.firstArticle.product') }}</dt><dd>{{ spec.product_scope.join('、') }}</dd></div>
+            <div><dt>{{ t('quality.vision.packagingTypeAndFormat') }}</dt><dd>{{ spec.packaging_scope.join('、') }}</dd></div>
           </dl>
-          <div class="preparation-note"><strong>接下来需要准备</strong>
-            <ul><li>本厂现场拍摄的合格与不合格照片。</li><li>由质量负责人确认：哪些情况算不合格、照片中要标记哪里。</li>
-              <li>另外留一组本厂新照片，学习后用来试用检查。</li></ul>
+          <div class="preparation-note"><strong>{{ t('quality.vision.whatToPrepareNext') }}</strong>
+            <ul><li>{{ t('quality.vision.photosOfPassingAndFailingExamples') }}</li><li>{{ t('quality.vision.askTheQualityManagerToDefine') }}</li>
+              <li>{{ t('quality.vision.reserveNewFactoryPhotosForA') }}</li></ul>
           </div>
-          <p class="help">保存后可以继续准备资料。保存设置不会开始学习，也不会启用模型。</p>
+          <p class="help">{{ t('quality.vision.continuePreparingMaterialsAfterSavingSaving') }}</p>
         </section>
         <div class="wizard-actions">
-          <el-button v-if="wizardStep > 0" :disabled="busy" @click="wizardStep--">返回上一步</el-button>
+          <el-button v-if="wizardStep > 0" :disabled="busy" @click="wizardStep--">{{ t('quality.vision.back') }}</el-button>
           <el-button type="primary" :loading="busy" :disabled="!canContinue" @click="continueSetup">
-            {{ wizardStep === 2 ? (preview ? '保存检查任务' : '重新确认检查') : '下一步' }}
+            {{ wizardStep === 2 ? (preview ? t('quality.vision.saveCheck') : t('quality.vision.reconfirmCheck')) : t('quality.vision.next') }}
           </el-button>
         </div>
       </template>
       <el-alert v-if="actionError" class="action-error" type="error" :closable="false" :title="friendlyError(actionError)" show-icon />
-      <details v-if="actionError" class="technical-error"><summary>给维护人员看原始原因</summary><p>{{ actionError }}</p></details>
+      <details v-if="actionError" class="technical-error"><summary>{{ t('quality.vision.showOriginalReasonToSupport') }}</summary><p>{{ actionError }}</p></details>
       <div v-if="selectedProject && !draft && !projectLoading" class="recovery-actions">
-        <el-button type="primary" @click="loadProject">重新读取这项检查</el-button><el-button @click="newProject">返回新增检查</el-button>
+        <el-button type="primary" @click="loadProject">{{ t('quality.vision.reloadCheck') }}</el-button><el-button @click="newProject">{{ t('quality.vision.backToNewCheck') }}</el-button>
       </div>
       <section v-if="draft && !projectLoading" class="vision-progress" data-testid="vision-project">
-        <div class="section-heading"><div><p class="eyebrow">本厂检查</p><h2>{{ templateName(draft.template) }}</h2></div>
-          <el-button :loading="projectLoading" :disabled="busy || !!submitting" @click="loadProject">更新进度</el-button></div>
+        <div class="section-heading"><div><p class="eyebrow">{{ t('quality.vision.factoryCheck') }}</p><h2>{{ templateName(draft.template) }}</h2></div>
+          <el-button :loading="projectLoading" :disabled="busy || !!submitting" @click="loadProject">{{ t('quality.vision.updateProgress') }}</el-button></div>
         <dl class="business-summary">
-          <div><dt>检查位置</dt><dd>{{ businessValue(draft.spec.workstation_id, '检查位置') }}</dd></div>
-          <div><dt>产品</dt><dd>{{ businessScope(draft.spec.product_scope, '产品') }}</dd></div>
-          <div><dt>包装</dt><dd>{{ businessScope(draft.spec.packaging_scope, '包装') }}</dd></div>
+          <div><dt>{{ t('quality.vision.inspectionLocation') }}</dt><dd>{{ businessValue(draft.spec.workstation_id, t('quality.vision.inspectionLocation')) }}</dd></div>
+          <div><dt>{{ t('quality.firstArticle.product') }}</dt><dd>{{ businessScope(draft.spec.product_scope, t('quality.firstArticle.product')) }}</dd></div>
+          <div><dt>{{ t('quality.vision.packagingTypeAndFormat') }}</dt><dd>{{ businessScope(draft.spec.packaging_scope, t('quality.vision.packagingTypeAndFormat')) }}</dd></div>
         </dl>
-        <p v-if="draft.template.scope === 'specialized'" class="help">这是本厂专用检查，其他工厂需要用各自的照片重新准备和试用。</p>
-        <p v-if="isPreparedExecution(draft)" class="help">这是已提交资料的学习执行记录，从整理学习数据开始。照片审核与合格要求请回到原检查查看。</p>
+        <p v-if="draft.template.scope === 'specialized'" class="help">{{ t('quality.vision.thisCheckIsFactorySpecificOther') }}</p>
+        <p v-if="isPreparedExecution(draft)" class="help">{{ t('quality.vision.thisTrainingRecordStartsWithDataset') }}</p>
         <VisionPhotoPreparation v-else :factory-id="factoryId" :project-id="draft.project_id" @execution-linked="linkPreparationExecution" />
         <div v-if="preparedExecutionId" class="preparation-note" data-testid="vision-linked-execution">
-          <p>这批照片与合格要求已关联本厂学习记录，可查看数据整理和模型学习的实际进度。</p>
-          <el-button :disabled="projectLoading || !!submitting" @click="openPreparationExecution">查看本次学习进度</el-button>
+          <p>{{ t('quality.vision.photosAndCriteriaAreLinkedTo') }}</p>
+          <el-button :disabled="projectLoading || !!submitting" @click="openPreparationExecution">{{ t('quality.vision.viewTrainingProgress') }}</el-button>
         </div>
-        <details v-else class="execution-details" :open="isPreparedExecution(draft)"><summary>查看后台处理进度与执行记录</summary>
+        <details v-else class="execution-details" :open="isPreparedExecution(draft)"><summary>{{ t('quality.vision.viewBackgroundProgressAndExecutionRecords') }}</summary>
         <div v-if="plan && !isPreparedExecution(draft)" class="next-action" data-testid="vision-next-action">
           <div><strong>{{ nextActionTitle }}</strong><p>{{ nextActionDescription }}</p></div>
           <el-button v-if="nextStage && executable.includes(nextStage)" type="primary" data-testid="vision-next-stage"
             :disabled="!canEnqueue(nextStage)" :loading="!!submitting" @click="enqueue(nextStage)">{{ actionLabels[nextStage] }}</el-button>
-          <el-button v-if="nextStage && !canEnqueue(nextStage)" @click="showPreparation = !showPreparation">{{ showPreparation ? '收起准备清单' : '查看准备清单' }}</el-button>
+          <el-button v-if="nextStage && !canEnqueue(nextStage)" @click="showPreparation = !showPreparation">{{ showPreparation ? t('quality.vision.hideChecklist') : t('quality.vision.viewChecklist') }}</el-button>
         </div>
         <div v-if="showPreparation" class="preparation-note" data-testid="vision-preparation">
-          <strong>请按顺序准备</strong><ul><li>由质量负责人整理本厂合格、不合格照片，确认照片标记和判断要求。</li>
-            <li>请维护人员把照片、检查要求和本厂执行设置接好；系统记录中可核对对应资料。</li>
-            <li>完成学习和效果检查后，用另一组本厂新照片试用。通过前不能启用。</li></ul>
-          <el-button text @click="showTechnical = true">查看交给维护人员的系统记录</el-button>
+          <strong>{{ t('quality.vision.prepareInOrder') }}</strong><ul><li>{{ t('quality.vision.theQualityManagerOrganizesPassingAnd') }}</li>
+            <li>{{ t('quality.vision.askSupportToLinkPhotosRequirements') }}</li>
+            <li>{{ t('quality.vision.afterTrainingAndEvaluationTestWith') }}</li></ul>
+          <el-button text @click="showTechnical = true">{{ t('quality.vision.viewSystemRecordsForSupport') }}</el-button>
         </div>
-        <ol v-if="plan" class="progress-list" aria-label="本厂检查进度">
+        <ol v-if="plan" class="progress-list" :aria-label="t('quality.vision.factoryCheckProgress')">
           <li v-for="(item, index) in plan.items.filter(item => !isPreparedExecution(draft) || item.stage !== 'collect')" :key="item.stage" :data-stage="item.stage">
             <span class="stage-number">{{ index + 1 }}</span><span class="stage-name">{{ stageLabels[item.stage] }}</span>
-            <el-tag :type="stageStatus(item.stage, item.status) === '已完成' ? 'success' : 'info'">{{ stageStatus(item.stage, item.status) }}</el-tag>
+            <el-tag :type="stageStatus(item.stage, item.status) === t('quality.vision.completed') ? 'success' : 'info'">{{ stageStatus(item.stage, item.status) }}</el-tag>
           </li>
         </ol>
         <el-alert v-if="plan" :type="plan.accepted ? 'success' : 'info'" :closable="false" show-icon
-          :title="plan.accepted ? '本厂新照片试用已通过' : '本厂新照片试用待完成'"
-          :description="plan.enabled ? '服务端记录：本厂模型已启用。' : '尚未启用模型；学习完成后，也要先通过本厂试用检查。'" />
+          :title="plan.accepted ? t('quality.vision.trialWithNewFactoryPhotosPassed') : t('quality.vision.trialWithNewFactoryPhotosPending')"
+          :description="plan.enabled ? t('quality.vision.serverConfirmsTheFactoryModelIs') : t('quality.vision.modelInactiveAFactoryTrialMust')" />
         <section v-if="plan?.blockers.length || jobs.length" class="daily-records">
-          <h3>进度说明</h3><p v-for="reason in translatedBlockers" :key="reason">{{ reason }}</p>
+          <h3>{{ t('quality.vision.progressNotes') }}</h3><p v-for="reason in translatedBlockers" :key="reason">{{ reason }}</p>
           <p v-for="job in jobs" :key="job.job_id">{{ stageLabels[job.stage] }}：{{ jobLabels[job.status] }}<template v-if="job.blocked_reason">。{{ friendlyReason(job.blocked_reason) }}</template></p>
         </section>
         </details>
       </section>
       <div v-if="selectedTemplate && !projectLoading" class="technical-section">
-        <el-button text :aria-expanded="showTechnical" data-testid="vision-technical-toggle" @click="showTechnical = !showTechnical">{{ showTechnical ? '收起系统记录' : '系统记录（维护人员）' }}</el-button>
+        <el-button text :aria-expanded="showTechnical" data-testid="vision-technical-toggle" @click="showTechnical = !showTechnical">{{ showTechnical ? t('quality.vision.hideSystemRecords') : t('quality.vision.systemRecordsSupport') }}</el-button>
         <section v-if="showTechnical" data-testid="vision-technical-details" class="technical-details">
-          <p>这里保留原始编号与设置，供维护人员核对。本次设置的记录编号由系统生成；编号不代表照片、判断要求或试用资料已准备完成。</p>
-          <p>工厂编号：{{ factoryId }}<template v-if="draft"> · 项目编号：{{ draft.project_id }}</template></p>
-          <p>检查类型原始编号：{{ selectedTemplate.template_id }} · {{ spec.task_family }}<template v-if="selectedTemplate.adapter_id"> · {{ selectedTemplate.adapter_id }}</template></p>
-          <p>检查位置原值：{{ spec.workstation_id }}；产品原值：{{ spec.product_scope.join('、') }}；包装原值：{{ spec.packaging_scope.join('、') }}</p>
+          <p>{{ t('quality.vision.originalIDsAndSettingsAreRetained') }}</p>
+          <p>{{ t('quality.vision.factoryID', { v0: factoryId }) }}<template v-if="draft"> {{ t('quality.vision.projectID', { v0: draft.project_id }) }}</template></p>
+          <p>{{ t('quality.vision.originalCheckTypeID', { v0: selectedTemplate.template_id, v1: spec.task_family }) }}<template v-if="selectedTemplate.adapter_id"> · {{ selectedTemplate.adapter_id }}</template></p>
+          <p>{{ t('quality.vision.originalLocationProductsPackaging', { v0: spec.workstation_id, v1: spec.product_scope.join('、'), v2: spec.packaging_scope.join('、') }) }}</p>
           <el-form label-position="top" class="vision-form" :disabled="!!draft || busy || !!selectedProject">
-            <el-form-item label="本厂执行设置">
-              <el-select v-model="spec.recipe_id" clearable placeholder="尚未关联执行设置" data-testid="vision-recipe" @change="chooseRecipe">
-                <el-option v-for="(item, index) in matchingRecipes" :key="item.recipe_id" :value="item.recipe_id" :disabled="!item.available" :label="`本厂设置 ${index + 1} · ${item.available ? '可用' : '待接通'}`" />
+            <el-form-item :label="t('quality.vision.factoryExecutionSettings')">
+              <el-select v-model="spec.recipe_id" clearable :placeholder="t('quality.vision.noExecutionSettingsLinked')" data-testid="vision-recipe" @change="chooseRecipe">
+                <el-option v-for="(item, index) in matchingRecipes" :key="item.recipe_id" :value="item.recipe_id" :disabled="!item.available" :label="t('quality.vision.setting', { n: index + 1, status: item.available ? t('quality.vision.available') : t('quality.vision.awaitingConnection') })" />
               </el-select>
             </el-form-item>
             <el-form-item v-for="field in versionFields" :key="field.key" :label="field.label">
               <el-input v-model="spec[field.key]" maxlength="100" :data-testid="`vision-${field.key}`" :disabled="!!draft || !!spec.recipe_id" />
             </el-form-item>
-            <el-form-item v-if="selectedTemplate.ocr_rules_required" label="文字校验规则记录">
+            <el-form-item v-if="selectedTemplate.ocr_rules_required" :label="t('quality.vision.textValidationRuleRecord')">
               <el-input v-model="spec.ocr_rules_version" maxlength="100" data-testid="vision-ocr_rules_version" :disabled="!!draft || !!spec.recipe_id" />
             </el-form-item>
           </el-form>
-          <p>执行设置原始编号：{{ spec.recipe_id || '未关联' }}</p><p v-for="item in matchingRecipes" :key="item.recipe_id">{{ item.recipe_id }}：{{ item.reason }}</p>
+          <p>{{ t('quality.vision.recipe', { id: spec.recipe_id || t('quality.vision.notLinked') }) }}</p><p v-for="item in matchingRecipes" :key="item.recipe_id">{{ item.recipe_id }}：{{ item.reason }}</p>
           <p v-for="reason in plan?.blockers" :key="reason">{{ reason }}</p>
           <p v-for="job in jobs" :key="job.job_id">{{ job.job_id }} · {{ job.stage }} · {{ job.status }} {{ job.blocked_reason || '' }}</p>
-          <p v-if="draft">原始检查位置、编号和版本不会因页面中文化而更改；需要改变检查内容时，请新增检查。</p>
+          <p v-if="draft">{{ t('quality.vision.localizationPreservesOriginalLocationsIDsAnd') }}</p>
         </section>
       </div>
     </template>
@@ -150,6 +150,8 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { getVisionTemplates, listVisionDrafts, getVisionDraft, getVisionPlan, listVisionJobs,
@@ -161,12 +163,20 @@ import { actionLabels, stageLabels, templateName, templateHint, businessValue, b
 import VisionPhotoPreparation from './VisionPhotoPreparation.vue';
 
 const props = withDefaults(defineProps<{ factoryId: string; productOptions?: string[] }>(), { productOptions: () => [] });
-const jobLabels: Record<VisionJob['status'], string> = { queued: '等待处理', running: '正在处理', succeeded: '已完成', failed: '处理失败，请核对记录', blocked: '资料还没准备好' };
+const jobLabels: Record<VisionJob['status'], string> = {
+  get queued() { return t('quality.vision.queued'); },
+  get running() { return t('quality.vision.processing'); },
+  get succeeded() { return t('quality.vision.completed'); },
+  get failed() { return t('quality.vision.processingFailedCheckRecords'); },
+  get blocked() { return t('quality.vision.materialsNotReady'); },
+};
 const executable: VisionStage[] = ['collect', 'dataset', 'train', 'evaluate'];
-const wizardLabels = ['选择检查内容', '填写生产信息', '确认并保存'];
+const wizardLabels = computed(() => [t('quality.vision.chooseACheck'), t('quality.vision.enterProductionDetails'), t('quality.vision.confirmAndSave')]);
 const versionFields = [
-  { key: 'data_version', label: '照片资料记录' }, { key: 'recipe_version', label: '执行设置记录' },
-  { key: 'human_standard_version', label: '合格判断要求记录' }, { key: 'independent_acceptance_version', label: '本厂试用照片记录' },
+  { key: 'data_version', get label() { return t('quality.vision.photoRecords'); } },
+  { key: 'recipe_version', get label() { return t('quality.vision.executionSettingsRecord'); } },
+  { key: 'human_standard_version', get label() { return t('quality.vision.acceptanceCriteriaRecord'); } },
+  { key: 'independent_acceptance_version', get label() { return t('quality.vision.factoryTrialPhotoRecord'); } },
 ] as const;
 const emptySpec = (): VisionTaskSpec => ({ factory_id: props.factoryId, workstation_id: '', task_family: '', product_scope: [], packaging_scope: [],
   ...newSettingReferences(), recipe_id: null });
@@ -203,16 +213,16 @@ const complete = computed(() => !!selectedTemplate.value && !!spec.value.worksta
 const canContinue = computed(() => !busy.value && (wizardStep.value === 0 ? !!selectedTemplate.value : complete.value));
 const nextStage = computed(() => plan.value?.items.find(item => item.stage !== 'preview' && item.status !== 'succeeded')?.stage);
 const translatedBlockers = computed(() => [...new Set((plan.value?.blockers || []).map(friendlyReason))]);
-const nextActionTitle = computed(() => nextStage.value ? `下一步：${stageLabels[nextStage.value]}` : '本次检查准备进度');
+const nextActionTitle = computed(() => nextStage.value ? t('quality.vision.nextStep', { v0: stageLabels[nextStage.value] }) : t('quality.vision.checkPreparationProgress'));
 const nextActionDescription = computed(() => {
   const stage = nextStage.value;
-  if (!stage) return plan.value?.enabled ? '服务端已记录本厂模型启用状态。' : '请核对下面的本厂试用与启用状态。';
+  if (!stage) return plan.value?.enabled ? t('quality.vision.theServerRecordedModelActivationFor') : t('quality.vision.checkTheFactoryTrialAndActivation');
   const job = jobs.value.find(item => item.stage === stage);
-  if (job) return job.status === 'queued' || job.status === 'running' ? '本步骤正在等待或处理中，请稍后点击“更新进度”。' : '本步骤已有执行记录，请核对进度说明；失败时请让维护人员处理。';
-  if (stage === 'independent_acceptance') return '请用没有参与学习的本厂新照片试用，由质量负责人单独验收。';
-  if (stage === 'enable') return '请按现有发布流程单独确认启用，页面不会自动切换模型。';
-  if (!availableRecipe.value || !availableRecipe.value.stage_input_hashes?.[stage]) return '这一步的本厂资料或执行设置还没接好。可以先看准备清单，再请维护人员补齐。';
-  return canEnqueue(stage) ? '本厂设置已接好，可以提交这一步；系统会保留处理结果。' : '前一步还没完成，请先按顺序完成准备，并更新进度。';
+  if (job) return job.status === 'queued' || job.status === 'running' ? t('quality.vision.thisStepIsQueuedOrRunning') : t('quality.vision.executionRecordedCheckProgressNotesAnd');
+  if (stage === 'independent_acceptance') return t('quality.vision.useFreshFactoryPhotosExcludedFrom');
+  if (stage === 'enable') return t('quality.vision.confirmActivationSeparatelyThroughTheRelease');
+  if (!availableRecipe.value || !availableRecipe.value.stage_input_hashes?.[stage]) return t('quality.vision.factoryMaterialsOrSettingsAreMissing');
+  return canEnqueue(stage) ? t('quality.vision.factorySettingsAreReadySubmitThis') : t('quality.vision.finishThePreviousStepsInOrder');
 });
 function chooseTemplate(id: string) {
   if (busy.value) return;
@@ -223,7 +233,7 @@ function chooseTemplate(id: string) {
   // inspection position. New tasks stay unbound until explicitly configured.
 }
 watch(() => JSON.stringify(spec.value), () => { preview.value = null; });
-function message(error: unknown) { return error instanceof Error ? error.message : '检查服务暂时不可用，请稍后重试'; }
+function message(error: unknown) { return error instanceof Error ? error.message : t('quality.vision.inspectionServiceUnavailableTryLater'); }
 function chooseRecipe() {
   const recipe = matchingRecipes.value.find(item => item.recipe_id === spec.value.recipe_id);
   if (!recipe) { Object.assign(spec.value, newSettingReferences()); if (selectedTemplate.value?.ocr_rules_required) spec.value.ocr_rules_version = spec.value.recipe_version; return; }
@@ -245,7 +255,7 @@ async function loadFactory() {
   try {
     const [catalog, saved] = await Promise.all([getVisionTemplates(factory), listVisionDrafts(factory)]);
     if (generation !== factoryGeneration) return;
-    if (saved.some(item => item.spec.factory_id !== factory) || catalog.recipes.some(item => item.factory_id !== factory)) throw new Error('读回的视觉项目范围与当前工厂不一致');
+    if (saved.some(item => item.spec.factory_id !== factory) || catalog.recipes.some(item => item.factory_id !== factory)) throw new Error(t('quality.vision.visionProjectBelongsToADifferent'));
     templates.value = catalog.templates; recipes.value = catalog.recipes; drafts.value = saved;
   } catch (error) { if (generation === factoryGeneration) loadError.value = message(error); }
   finally { if (generation === factoryGeneration) loading.value = false; }
@@ -260,7 +270,7 @@ async function loadProject() {
     const [saved, progress, executions] = await Promise.all([getVisionDraft(factory, project), getVisionPlan(factory, project), listVisionJobs(factory, project)]);
     if (owner !== factoryGeneration || generation !== projectGeneration) return;
     if (saved.spec.factory_id !== factory || saved.project_id !== project || progress.project_id !== project
-      || executions.some(job => job.identity.factory_id !== factory || job.identity.project_id !== project)) throw new Error('读回的训练记录与当前工厂或项目不一致');
+      || executions.some(job => job.identity.factory_id !== factory || job.identity.project_id !== project)) throw new Error(t('quality.vision.trainingRecordsDoNotMatchThis'));
     templateId.value = saved.template.template_id; spec.value = { ...saved.spec, product_scope: [...saved.spec.product_scope], packaging_scope: [...saved.spec.packaging_scope] };
     productsInput.value = saved.spec.product_scope.join('、'); packagingInput.value = saved.spec.packaging_scope.join('、');
     draft.value = saved; plan.value = progress; jobs.value = executions;
@@ -291,7 +301,7 @@ async function previewTask() {
   try {
     const result = await previewVisionTraining(props.factoryId, payload, currentTemplate);
     if (generation !== factoryGeneration || fingerprint !== JSON.stringify(spec.value)) return;
-    if (result.spec.factory_id !== props.factoryId) throw new Error('预览工厂与当前工厂不一致');
+    if (result.spec.factory_id !== props.factoryId) throw new Error(t('quality.vision.previewFactoryMismatch'));
     preview.value = result;
   } catch (error) { if (generation === factoryGeneration) actionError.value = message(error); }
   finally { if (generation === factoryGeneration) busy.value = false; }
@@ -303,16 +313,16 @@ async function saveTask() {
   try {
     const saved = await saveVisionDraft(factory, reviewed);
     if (generation !== factoryGeneration) return;
-    if (saved.spec.factory_id !== factory) throw new Error('保存结果与当前工厂不一致');
+    if (saved.spec.factory_id !== factory) throw new Error(t('quality.vision.savedResultBelongsToAnotherFactory'));
     drafts.value = [saved, ...drafts.value.filter(item => item.project_id !== saved.project_id)];
     selectedProject.value = saved.project_id; await loadProject();
-    if (generation === factoryGeneration && !actionError.value) ElMessage.success('本厂检查任务已保存');
+    if (generation === factoryGeneration && !actionError.value) ElMessage.success(t('quality.vision.factoryCheckSaved'));
   } catch (error) { if (generation === factoryGeneration) actionError.value = message(error); }
   finally { if (generation === factoryGeneration) busy.value = false; }
 }
 function stageStatus(stage: VisionStage, status: VisionReceiptStatus): string {
   const job = jobs.value.find(item => item.stage === stage);
-  return job ? jobLabels[job.status] : status === 'succeeded' ? '已完成' : status === 'failed' ? '处理失败' : '待完成';
+  return job ? jobLabels[job.status] : status === 'succeeded' ? t('quality.vision.completed') : status === 'failed' ? t('quality.vision.processingFailed') : t('quality.vision.pending');
 }
 function canEnqueue(stage: VisionStage): boolean {
   const recipe = availableRecipe.value;
@@ -327,9 +337,9 @@ async function enqueue(stage: VisionStage) {
   try {
     const job = await enqueueVisionStage(factory, project, stage, draft.value.spec.recipe_id);
     if (generation !== factoryGeneration || selectedProject.value !== project) return;
-    if (job.identity.factory_id !== factory || job.identity.project_id !== project) throw new Error('执行任务与当前工厂或项目不一致');
-    if (job.status === 'blocked' || job.status === 'failed') ElMessage.warning('资料或设置还没准备好，请查看进度说明');
-    else ElMessage.success('已提交，等待本厂处理');
+    if (job.identity.factory_id !== factory || job.identity.project_id !== project) throw new Error(t('quality.vision.executionTaskDoesNotMatchThis'));
+    if (job.status === 'blocked' || job.status === 'failed') ElMessage.warning(t('quality.vision.materialsOrSettingsNotReadyCheck'));
+    else ElMessage.success(t('quality.vision.submittedForFactoryProcessing'));
     await loadProject();
   } catch (error) { if (generation === factoryGeneration) actionError.value = message(error); }
   finally { if (generation === factoryGeneration) submitting.value = null; }

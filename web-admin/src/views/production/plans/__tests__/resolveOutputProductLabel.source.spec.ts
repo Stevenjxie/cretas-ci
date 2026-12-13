@@ -1,3 +1,4 @@
+import { zhText } from '@/__tests__/helpers/i18nSource';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -42,9 +43,10 @@ describe('resolveOutputProductLabel — 终端产出/入库产出行的品名解
     // 不改行为, 只改能不能被当前工具解析。
     const body = match[1].replace(/\(p: TableRow\)/, '(p)');
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    const fn = new Function('productTypes', 'rawMaterialTypesForNames', 'id', body);
+    const fn = new Function('t', 'productTypes', 'rawMaterialTypesForNames', 'id', body);
     return (id: unknown) =>
       fn(
+        zhText,
         { value: [{ id: 'PT-1', name: '黄油鸡-成品800g' }] },
         { value: [{ id: 'RMT-2', name: '鸡骨架(副产)' }] },
         id,

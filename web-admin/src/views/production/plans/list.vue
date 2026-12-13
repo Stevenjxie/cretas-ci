@@ -8,7 +8,7 @@ import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
 import { requestLanguage } from '@/i18n/network';
-const { t } = useT();
+const { t, zh } = useT();
 
 import { ref, computed, onMounted, nextTick, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
@@ -318,7 +318,7 @@ async function openDocumentTrace(row: TableRow) {
   try {
     const response = await getProductionDocumentTrace(factoryId.value, String(row.id));
     if (!response.success || !response.data) {
-      throw new Error(response.message || '加载单据追踪失败');
+      throw new Error(response.message || t('production.plans_list.text_3c30ac3df247'));
     }
     documentTrace.value = response.data;
   } catch (error) {
@@ -382,7 +382,7 @@ function assignOperatorDisabledReason(row: TableRow): string {
   const state = assignOperatorState.value[String(row.id || '')];
   if (!state || state.loading) return t('production.plans_list.text_fceb54b5fdb2');
   if (state.error) return state.error;
-  if (!state.candidates || state.candidates.length === 0) return PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP;
+  if (!state.candidates || state.candidates.length === 0) return t(PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP);
   return '';
 }
 
@@ -615,13 +615,13 @@ function planFinishedProductNames(row: TableRow): string[] {
   // 先用服务端随计划下发的名称 (本厂目录解析, 与浏览器是否拿到产品目录无关), 再用本页拉到的目录。
   const serverNames = (row.targetFinishedGoodNames ?? {}) as Record<string, string>;
   const names = targetFinishedGoodNames(targetIds).filter(Boolean).map((label, index) =>
-    label === UNKNOWN_OUTPUT_PRODUCT_LABEL && serverNames[targetIds[index]]
+    label === UNKNOWN_OUTPUT_PRODUCT_LABEL.value && serverNames[targetIds[index]]
       ? serverNames[targetIds[index]]
-      : label === UNKNOWN_OUTPUT_PRODUCT_LABEL && usableOwnName && targetIds.length === 1
+      : label === UNKNOWN_OUTPUT_PRODUCT_LABEL.value && usableOwnName && targetIds.length === 1
         && String(row.productTypeId ?? '') === targetIds[0]
         ? usableOwnName
-        : label === UNKNOWN_OUTPUT_PRODUCT_LABEL && !productCatalogLoaded.value
-          ? PRODUCT_CATALOG_LOADING_LABEL
+        : label === UNKNOWN_OUTPUT_PRODUCT_LABEL.value && !productCatalogLoaded.value
+          ? PRODUCT_CATALOG_LOADING_LABEL.value
           : label);
   if (names.length > 0) return names;
   // ⚠️ 与上面同一条路径: targetFinishedGoodIds 为空时走这里, 原来同样会打出裸 UUID。
@@ -1176,7 +1176,7 @@ async function loadMaterialAdvisories(rows: TableRow[]) {
       const planId = String(row.id);
       const res = await getMaterialAdvisory(factoryId.value, planId);
       if (!res.success || !res.data) {
-        throw new Error(res.message || '加载原料预警失败');
+        throw new Error(res.message || t('production.plans_list.text_a98fccb22eb3'));
       }
       return [planId, res.data] as const;
     })
@@ -1340,16 +1340,16 @@ async function loadBomProcesses(productTypeId: string) {
       // Backend checks: request.getProcessName() != null && !isBlank().
       planForm.value.processName = names.length > 0
         ? names.join('、')
-        : (hasActiveWorkflow.value ? 'Workflow 逐道报工' : '两点报工');
+        : (hasActiveWorkflow.value ? zh('production.plans_list.text_df9e25b54a3c') : zh('production.plans_list.text_ea183fc1dcbc'));
     } else {
       bomProcesses.value = [];
       productWorkProcessList.value = [];
-      planForm.value.processName = hasActiveWorkflow.value ? 'Workflow 逐道报工' : '';
+      planForm.value.processName = hasActiveWorkflow.value ? zh('production.plans_list.text_df9e25b54a3c') : '';
     }
   } catch {
     bomProcesses.value = [];
     productWorkProcessList.value = [];
-    planForm.value.processName = hasActiveWorkflow.value ? 'Workflow 逐道报工' : '';
+    planForm.value.processName = hasActiveWorkflow.value ? zh('production.plans_list.text_df9e25b54a3c') : '';
   }
   // 最终报工模式: workflow 驱动 → 逐道 (skip=false, 让 materialize 生效);
   // 否则 0 legacy 工序 → 强制两点 (skip=true); 有 legacy 工序 → 保留当前选择。
@@ -2425,7 +2425,7 @@ function materialBatchAvailable(batch: MaterialBatchOption | null): number {
 }
 
 function materialBatchUnit(batch: MaterialBatchOption | null): string {
-  return String(batch?.quantityUnit || batch?.unit || '（单位未配置）');
+  return String(batch?.quantityUnit || batch?.unit || t('production.plans_list.text_3d818c80449b'));
 }
 
 function materialBatchLabel(batch: MaterialBatchOption): string {
@@ -2692,7 +2692,7 @@ function buildRawConsumptionPayload() {
       materialTypeId: line.materialTypeId || batch?.materialTypeId || null,
       batchNumber: line.batchNumber || batch?.batchNumber || null,
       quantity: line.quantity,
-      unit: line.unit || materialBatchUnit(batch),
+      unit: line.unit || String(batch?.quantityUnit || batch?.unit || zh('production.plans_list.text_3d818c80449b')),
       warehouseId: line.warehouseId || batch?.warehouseId || null,
       workflowMaterialNodeId: line.workflowMaterialNodeId || null,
       workflowInputPortId: line.workflowInputPortId || null,
@@ -4208,17 +4208,17 @@ function targetFinishedGoodNames(ids: unknown): string[] {
 // (仓库/文员看到 UUID 或空白都无法行动 —— 本仓「禁止降级处理」原则)。
 function resolveOutputProductLabel(id: unknown): string {
   const key = id == null ? '' : String(id).trim();
-  if (!key) return '未识别 SKU';
+  if (!key) return t('production.plans_list.text_9c68a5ae9a09');
   const product = productTypes.value.find((p: TableRow) => String(p.id) === key);
   if (product) return String(product.name);
   const material = rawMaterialTypesForNames.value.find((m) => String(m.id) === key);
   if (material) return String(material.name);
-  return '未知产品(产品档案查不到)';
+  return t('production.plans_list.text_293b5e0a4f6b');
 }
 
 // 与上面函数里的字面量必须一致 (那个函数被测试抽出来单独执行, 不能引用模块级常量); 由测试钉住。
-const UNKNOWN_OUTPUT_PRODUCT_LABEL = '未知产品(产品档案查不到)';
-const PRODUCT_CATALOG_LOADING_LABEL = '产品名加载中…';
+const UNKNOWN_OUTPUT_PRODUCT_LABEL = computed(() => t('production.plans_list.text_293b5e0a4f6b'));
+const PRODUCT_CATALOG_LOADING_LABEL = computed(() => t('production.plans_list.text_f21144263fc6'));
 
 // ==================== View Plan ====================
 const viewDialogVisible = ref(false);
@@ -4335,7 +4335,7 @@ async function handleExport() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `生产计划_${toDateString(new Date())}.xlsx`;
+    a.download = t('production.plans_list.text_b4c91832403e', [toDateString(new Date())]);
     a.click();
     URL.revokeObjectURL(url);
     ElMessage.success(t('production.plans_list.message_5603e0105824'));
@@ -4963,7 +4963,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         :stats="footerSummary?.stats ?? []"
         :loading="footerLoading"
         :show-export="false"
-        @ai-analyze="() => ElMessage.info({ message: `AI 分析 (待接 SmartBI): 分析当前生产计划${formatSummaryForAI(footerSummary, { filter: { status: searchForm.status, keyword: searchForm.keyword } })}`, duration: 8000, showClose: true })"
+        @ai-analyze="() => ElMessage.info({ message: t('production.plans_list.text_c80ac4741f14', [formatSummaryForAI(footerSummary, { filter: { status: searchForm.status, keyword: searchForm.keyword } })]), duration: 8000, showClose: true })"
       />
 
       <div class="pagination-wrapper">

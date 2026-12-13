@@ -2,124 +2,124 @@
   <section class="preparation" data-testid="vision-photo-preparation">
     <div class="heading-row">
       <div>
-        <p class="eyebrow">本厂照片资料</p>
-        <h3>准备训练照片</h3>
-        <p class="help">按四步完成照片、审核和合格要求。只有明确保存的审核结果才会计入准备进度。</p>
+        <p class="eyebrow">{{ t('quality.vision.factoryPhotos') }}</p>
+        <h3>{{ t('quality.vision.prepareTrainingPhotos') }}</h3>
+        <p class="help">{{ t('quality.vision.completePhotosReviewAndCriteriaIn') }}</p>
       </div>
-      <button type="button" class="action-button" :disabled="loading" @click="loadState(true)">重新读取</button>
+      <button type="button" class="action-button" :disabled="loading" @click="loadState(true)">{{ t('quality.vision.reload') }}</button>
     </div>
 
-    <div v-if="loading" class="loading-panel">正在读取照片准备进度…</div>
+    <div v-if="loading" class="loading-panel">{{ t('quality.vision.loadingPhotoPreparationProgress') }}</div>
     <div v-else-if="loadError" class="error-panel" data-testid="preparation-error">
-      <strong>暂时无法读取照片准备进度</strong><p>{{ loadError }}</p>
-      <button type="button" class="action-button" @click="loadState(true)">重新读取</button>
+      <strong>{{ t('quality.vision.cannotLoadPhotoPreparationProgress') }}</strong><p>{{ loadError }}</p>
+      <button type="button" class="action-button" @click="loadState(true)">{{ t('quality.vision.reload') }}</button>
     </div>
     <template v-else-if="state">
       <div v-if="frozen" class="frozen-notice" data-testid="preparation-frozen">
-        <strong>资料已提交，当前已冻结</strong>
-        <p v-if="state.submission?.status === 'waiting_configuration'">资料已提交，等待本厂执行设置接通，尚未开始训练。</p>
-        <p v-else>{{ state.submission?.message || '已进入本厂处理队列，尚未完成训练。' }}</p>
-        <p v-if="state.submission?.status === 'waiting_configuration'">如已接通执行设置，请重新核对本厂执行设置。</p>
+        <strong>{{ t('quality.vision.materialsSubmittedAndLocked') }}</strong>
+        <p v-if="state.submission?.status === 'waiting_configuration'">{{ t('quality.vision.submittedTrainingHasNotStartedBecause') }}</p>
+        <p v-else>{{ state.submission?.message || t('quality.vision.queuedForFactoryProcessingTrainingIs') }}</p>
+        <p v-if="state.submission?.status === 'waiting_configuration'">{{ t('quality.vision.ifSettingsAreConnectedRecheckFactory') }}</p>
       </div>
       <p v-if="actionError" class="error-panel action-error" data-testid="preparation-action-error">{{ actionError }}</p>
 
-      <ol class="wizard-steps" aria-label="照片准备步骤">
+      <ol class="wizard-steps" :aria-label="t('quality.vision.photoPreparationSteps')">
         <li v-for="(label, index) in steps" :key="label" :class="{ current: step === index, done: step > index }">
           <button type="button" class="step-button" :aria-current="step === index ? 'step' : undefined" @click="step = index"><span>{{ index + 1 }}</span>{{ label }}</button>
         </li>
       </ol>
 
       <section v-if="step === 0" class="step-panel" data-testid="preparation-step-upload">
-        <h4>准备照片</h4>
-        <p class="help">每张照片不超过 {{ formatBytes(state.limits.maxBytes) }}，最多 {{ state.limits.maxPhotos }} 张。只能从本地选择 JPEG 或 PNG 照片。</p>
+        <h4>{{ t('quality.vision.preparePhotos') }}</h4>
+        <p class="help">{{ t('quality.vision.upToPhotosEachChooseLocal', { v0: formatBytes(state.limits.maxBytes), v1: state.limits.maxPhotos }) }}</p>
         <div class="upload-columns">
           <div class="upload-card">
-            <h5>用来学习</h5>
-            <p>拍摄合格和不合格照片，作为本次学习资料。</p>
-            <label class="field-label" for="training-capture-group">拍摄批次</label>
-            <input id="training-capture-group" v-model="trainingCaptureGroup" class="text-input" :disabled="frozen || uploading" placeholder="例如：2026-10-15 上午" />
-            <label class="file-picker" :class="{ disabled: frozen || uploading || storageLimitReached }">选择学习照片
+            <h5>{{ t('quality.vision.forTraining') }}</h5>
+            <p>{{ t('quality.vision.photographBothPassingAndFailingExamples') }}</p>
+            <label class="field-label" for="training-capture-group">{{ t('quality.vision.captureBatch') }}</label>
+            <input id="training-capture-group" v-model="trainingCaptureGroup" class="text-input" :disabled="frozen || uploading" :placeholder="t('quality.vision.eG20261015Morning')" />
+            <label class="file-picker" :class="{ disabled: frozen || uploading || storageLimitReached }">{{ t('quality.vision.selectTrainingPhotos') }}
               <input type="file" accept="image/jpeg,image/png" multiple :disabled="frozen || uploading || storageLimitReached" @change="chooseFiles($event, 'training')" />
             </label>
-            <strong class="photo-count">已选 {{ countByPurpose('training') }} 张</strong>
+            <strong class="photo-count">{{ t('quality.vision.selectedPhotos', { v0: countByPurpose('training') }) }}</strong>
           </div>
           <div class="upload-card">
-            <h5>另留本厂试用</h5>
-            <p>试用照片须另批拍摄，不能和学习照片混用。</p>
-            <label class="field-label" for="acceptance-capture-group">拍摄批次</label>
-            <input id="acceptance-capture-group" v-model="acceptanceCaptureGroup" class="text-input" :disabled="frozen || uploading" placeholder="例如：2026-10-16 试用批次" />
-            <label class="file-picker" :class="{ disabled: frozen || uploading || storageLimitReached }">选择试用照片
+            <h5>{{ t('quality.vision.reserveForFactoryTrial') }}</h5>
+            <p>{{ t('quality.vision.takeTrialPhotosSeparatelyDoNot') }}</p>
+            <label class="field-label" for="acceptance-capture-group">{{ t('quality.vision.captureBatch') }}</label>
+            <input id="acceptance-capture-group" v-model="acceptanceCaptureGroup" class="text-input" :disabled="frozen || uploading" :placeholder="t('quality.vision.eG20261016Trial')" />
+            <label class="file-picker" :class="{ disabled: frozen || uploading || storageLimitReached }">{{ t('quality.vision.selectTrialPhotos') }}
               <input type="file" accept="image/jpeg,image/png" multiple :disabled="frozen || uploading || storageLimitReached" @change="chooseFiles($event, 'acceptance')" />
             </label>
-            <strong class="photo-count">已选 {{ countByPurpose('acceptance') }} 张</strong>
+            <strong class="photo-count">{{ t('quality.vision.selectedPhotos', { v0: countByPurpose('acceptance') }) }}</strong>
           </div>
         </div>
-        <p v-if="hasStorageBudget" class="storage-budget" data-testid="storage-budget">已用照片存储：{{ formatBytes(state.limits.storedBytes || 0) }} / {{ formatBytes(state.limits.maxStoredBytes || 0) }}</p>
-        <p v-if="storageLimitReached" class="field-hint" data-testid="storage-limit-message">已达到照片存储上限，暂不能继续上传，请联系维护人员处理。</p>
+        <p v-if="hasStorageBudget" class="storage-budget" data-testid="storage-budget">{{ t('quality.vision.photoStorageUsed', { v0: formatBytes(state.limits.storedBytes || 0), v1: formatBytes(state.limits.maxStoredBytes || 0) }) }}</p>
+        <p v-if="storageLimitReached" class="field-hint" data-testid="storage-limit-message">{{ t('quality.vision.photoStorageFullContactSupportBefore') }}</p>
         <div class="photo-list" data-testid="preparation-photo-list">
-          <div class="list-heading"><strong>照片清单</strong><span>共 {{ state.photos.length }} 张</span></div>
+          <div class="list-heading"><strong>{{ t('quality.vision.photoList') }}</strong><span>{{ t('quality.vision.photos', { v0: state.photos.length }) }}</span></div>
           <button v-for="photo in state.photos" :key="photo.photoId" type="button" class="photo-row" :class="{ selected: selectedPhotoId === photo.photoId }" @click="selectPhoto(photo.photoId)">
             <span class="photo-index">{{ photoIndex(photo.photoId) }}</span><span class="photo-name">{{ photo.fileName }}</span><span>{{ purposeName(photo.purpose) }}</span><span>{{ verdictName(photo.verdict) }}</span>
           </button>
-          <p v-if="!state.photos.length" class="empty-panel">还没有照片，请先从本地选择。</p>
+          <p v-if="!state.photos.length" class="empty-panel">{{ t('quality.vision.noPhotosYetSelectLocalFiles') }}</p>
         </div>
-        <div class="step-next"><button type="button" class="primary-button" data-testid="next-to-review" :disabled="!state.photos.length || frozen || uploading" @click="step = 1">下一步：逐张审核</button></div>
+        <div class="step-next"><button type="button" class="primary-button" data-testid="next-to-review" :disabled="!state.photos.length || frozen || uploading" @click="step = 1">{{ t('quality.vision.nextReviewEachPhoto') }}</button></div>
       </section>
 
       <section v-else-if="step === 1" class="step-panel" data-testid="preparation-step-review">
-        <h4>逐张审核</h4>
-        <p class="help">请选择一张照片，完成判断并点击“我已逐张核对并保存这张”。系统不会自动确认照片。</p>
+        <h4>{{ t('quality.vision.reviewEachPhoto') }}</h4>
+        <p class="help">{{ t('quality.vision.chooseAPhotoGiveAVerdict') }}</p>
         <div class="review-layout" v-if="selectedPhoto">
           <div class="review-photo"><PhotoRegionEditor :image-src="imageSrc" :boxes="reviewBoxes" :labels="state.labels" :active-label="activeLabel" :disabled="frozen || imageLoading || !imageSrc" @update:boxes="reviewBoxes = $event" @update:active-label="activeLabel = $event" /></div>
           <div class="review-form">
             <div class="review-navigation">
-              <label class="field-label" for="review-photo-picker">当前照片（第 {{ currentPhotoNumber }} 张 / 共 {{ state.photos.length }} 张）</label>
+              <label class="field-label" for="review-photo-picker">{{ t('quality.vision.currentPhotoOf', { v0: currentPhotoNumber, v1: state.photos.length }) }}</label>
               <select id="review-photo-picker" class="text-input" :value="selectedPhotoId" :disabled="!canSwitchReview" @change="switchSelectedPhoto">
                 <option v-for="photo in state.photos" :key="photo.photoId" :value="photo.photoId">{{ photo.fileName }} · {{ purposeName(photo.purpose) }}</option>
               </select>
-              <div class="review-switches"><button type="button" class="action-button" :disabled="!canSwitchReview || currentPhotoNumber <= 1" @click="switchPhoto(-1)">上一张</button><button type="button" class="action-button" :disabled="!canSwitchReview || currentPhotoNumber >= state.photos.length" @click="switchPhoto(1)">下一张</button></div>
+              <div class="review-switches"><button type="button" class="action-button" :disabled="!canSwitchReview || currentPhotoNumber <= 1" @click="switchPhoto(-1)">{{ t('quality.vision.previousPhoto') }}</button><button type="button" class="action-button" :disabled="!canSwitchReview || currentPhotoNumber >= state.photos.length" @click="switchPhoto(1)">{{ t('quality.vision.nextPhoto') }}</button></div>
             </div>
             <p class="photo-title">{{ selectedPhoto.fileName }} · {{ purposeName(selectedPhoto.purpose) }}</p>
-            <p v-if="reviewDirty" class="field-hint">当前照片有尚未保存的判断或框选，请先保存后再切换，避免丢失填写。</p>
+            <p v-if="reviewDirty" class="field-hint">{{ t('quality.vision.saveTheCurrentVerdictOrBoxes') }}</p>
             <fieldset :disabled="frozen || savingReview">
-              <legend>这张照片的判断</legend>
+              <legend>{{ t('quality.vision.photoVerdict') }}</legend>
               <label v-for="item in verdicts" :key="item.value" class="radio-line"><input v-model="reviewVerdict" type="radio" :value="item.value" />{{ item.label }}</label>
             </fieldset>
-            <label class="field-label" for="photo-transcription">照片上的正确文字（如有需要）</label>
-            <textarea id="photo-transcription" v-model="reviewTranscription" class="text-input text-area" :disabled="frozen || savingReview" rows="3" placeholder="可填写照片中应显示的文字"></textarea>
-            <p v-if="ocrRequired" class="field-hint">这类照片需要填写正确文字。</p>
-            <button type="button" class="primary-button" :disabled="!canSaveReview || frozen || savingReview" @click="saveReview">{{ savingReview ? '正在保存…' : '我已逐张核对并保存这张' }}</button>
+            <label class="field-label" for="photo-transcription">{{ t('quality.vision.correctTextOnPhotoIfNeeded') }}</label>
+            <textarea id="photo-transcription" v-model="reviewTranscription" class="text-input text-area" :disabled="frozen || savingReview" rows="3" :placeholder="t('quality.vision.enterTheExpectedText')"></textarea>
+            <p v-if="ocrRequired" class="field-hint">{{ t('quality.vision.correctTextIsRequiredForThis') }}</p>
+            <button type="button" class="primary-button" :disabled="!canSaveReview || frozen || savingReview" @click="saveReview">{{ savingReview ? t('quality.vision.saving') : t('quality.vision.reviewedSaveThisPhoto') }}</button>
           </div>
         </div>
-        <p v-else class="empty-panel">请先在“准备照片”中选择一张照片。</p>
-        <div v-if="allReviewed" class="step-next"><button type="button" class="primary-button" data-testid="next-to-standard" :disabled="reviewDirty || frozen" @click="step = 2">下一步：确认合格要求</button></div>
+        <p v-else class="empty-panel">{{ t('quality.vision.selectAPhotoInPreparePhotos') }}</p>
+        <div v-if="allReviewed" class="step-next"><button type="button" class="primary-button" data-testid="next-to-standard" :disabled="reviewDirty || frozen" @click="step = 2">{{ t('quality.vision.nextConfirmAcceptanceCriteria') }}</button></div>
       </section>
 
       <section v-else-if="step === 2" class="step-panel" data-testid="preparation-step-standard">
-        <h4>确认合格要求</h4>
-        <p class="help">填写这次检查的合格和不合格说明，以及允许的漏检、误报上限。必须明确确认后保存。</p>
+        <h4>{{ t('quality.vision.confirmAcceptanceCriteria') }}</h4>
+        <p class="help">{{ t('quality.vision.describePassingAndFailingCasesAnd') }}</p>
         <div class="standard-form">
-          <label class="field-label" for="pass-criteria">什么算合格</label>
+          <label class="field-label" for="pass-criteria">{{ t('quality.vision.passingCriteria') }}</label>
           <textarea id="pass-criteria" v-model="passCriteria" class="text-input text-area" maxlength="2000" :disabled="frozen || savingStandard" rows="4"></textarea>
-          <label class="field-label" for="fail-criteria">什么算不合格</label>
+          <label class="field-label" for="fail-criteria">{{ t('quality.vision.failureCriteria') }}</label>
           <textarea id="fail-criteria" v-model="failCriteria" class="text-input text-area" maxlength="2000" :disabled="frozen || savingStandard" rows="4"></textarea>
           <div class="rate-fields">
-            <label class="field-label">允许漏检上限（0–100%）<input v-model.number="maxMissRate" type="number" min="0" max="100" class="text-input" :disabled="frozen || savingStandard" /></label>
-            <label class="field-label">允许误报上限（0–100%）<input v-model.number="maxFalseAlarmRate" type="number" min="0" max="100" class="text-input" :disabled="frozen || savingStandard" /></label>
+            <label class="field-label">{{ t('quality.vision.maximumMissedDefectRate0100') }}<input v-model.number="maxMissRate" type="number" min="0" max="100" class="text-input" :disabled="frozen || savingStandard" /></label>
+            <label class="field-label">{{ t('quality.vision.maximumFalseAlarmRate0100') }}<input v-model.number="maxFalseAlarmRate" type="number" min="0" max="100" class="text-input" :disabled="frozen || savingStandard" /></label>
           </div>
-          <label class="confirm-line"><input v-model="standardConfirmed" type="checkbox" :disabled="frozen || savingStandard" />我已确认以上合格要求可以用于本次照片审核</label>
-          <p v-if="standardSavedButInvalid" class="field-hint">照片或审核结果有变化，请再次确认并保存合格要求。</p>
-          <button type="button" class="primary-button" :disabled="!canSaveStandard || frozen || savingStandard" @click="saveStandard">{{ savingStandard ? '正在保存…' : '确认并保存合格要求' }}</button>
-          <div v-if="state.standard?.confirmed && !standardSavedButInvalid" class="step-next"><button type="button" class="primary-button" data-testid="next-to-submit" :disabled="frozen || savingStandard" @click="step = 3">下一步：提交训练</button></div>
+          <label class="confirm-line"><input v-model="standardConfirmed" type="checkbox" :disabled="frozen || savingStandard" />{{ t('quality.vision.iConfirmTheseCriteriaApplyTo') }}</label>
+          <p v-if="standardSavedButInvalid" class="field-hint">{{ t('quality.vision.photosOrReviewsChangedConfirmAnd') }}</p>
+          <button type="button" class="primary-button" :disabled="!canSaveStandard || frozen || savingStandard" @click="saveStandard">{{ savingStandard ? t('quality.vision.saving') : t('quality.vision.confirmAndSaveCriteria') }}</button>
+          <div v-if="state.standard?.confirmed && !standardSavedButInvalid" class="step-next"><button type="button" class="primary-button" data-testid="next-to-submit" :disabled="frozen || savingStandard" @click="step = 3">{{ t('quality.vision.nextSubmitForTraining') }}</button></div>
         </div>
       </section>
 
       <section v-else class="step-panel" data-testid="preparation-step-submit">
-        <h4>提交训练</h4>
-        <div class="summary-grid"><div>照片总数<strong>{{ state.photos.length }}</strong></div><div>已审核<strong>{{ reviewedCount }}</strong></div><div>学习照片<strong>{{ countByPurpose('training') }}</strong></div><div>试用照片<strong>{{ countByPurpose('acceptance') }}</strong></div></div>
-        <div v-if="state.blockers.length" class="blocker-panel"><strong>还需要补充</strong><ul><li v-for="blocker in state.blockers" :key="blocker">{{ blocker }}</li></ul></div>
-        <p v-else class="success-hint">服务端检查已具备提交条件，请确认后提交。</p>
-        <button type="button" class="primary-button" data-testid="submit-preparation" :disabled="!canSubmit || submitting" @click="submit">{{ submitting ? '正在提交…' : submitButtonLabel }}</button>
+        <h4>{{ t('quality.vision.submitForTraining') }}</h4>
+        <div class="summary-grid"><div>{{ t('quality.vision.totalPhotos') }}<strong>{{ state.photos.length }}</strong></div><div>{{ t('quality.vision.reviewed') }}<strong>{{ reviewedCount }}</strong></div><div>{{ t('quality.vision.trainingPhotos') }}<strong>{{ countByPurpose('training') }}</strong></div><div>{{ t('quality.vision.trialPhotos') }}<strong>{{ countByPurpose('acceptance') }}</strong></div></div>
+        <div v-if="state.blockers.length" class="blocker-panel"><strong>{{ t('quality.vision.stillNeeded') }}</strong><ul><li v-for="blocker in state.blockers" :key="blocker">{{ blocker }}</li></ul></div>
+        <p v-else class="success-hint">{{ t('quality.vision.serverChecksPassedConfirmToSubmit') }}</p>
+        <button type="button" class="primary-button" data-testid="submit-preparation" :disabled="!canSubmit || submitting" @click="submit">{{ submitting ? t('quality.vision.submitting') : submitButtonLabel }}</button>
         <p v-if="state.submission" class="submission-message" data-testid="submission-message">{{ state.submission.message }}</p>
       </section>
     </template>
@@ -127,6 +127,8 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed, ref, watch } from 'vue';
 import { ApiError } from '@/types/api';
 import { toDateString } from '@/utils/dateFormat';
@@ -141,14 +143,14 @@ const props = defineProps<{ factoryId: string; projectId: string }>();
 const emit = defineEmits<{
   'execution-linked': [link: { factoryId: string; projectId: string; executionProjectId: string | null }];
 }>();
-const steps = ['准备照片', '逐张审核', '确认合格要求', '提交训练'];
+const steps = computed(() => [t('quality.vision.preparePhotos'), t('quality.vision.reviewEachPhoto'), t('quality.vision.confirmAcceptanceCriteria'), t('quality.vision.submitForTraining')]);
 const today = toDateString(new Date());
-const verdicts: Array<{ value: PhotoVerdict; label: string }> = [{ value: 'good', label: '合格' }, { value: 'defect', label: '不合格' }, { value: 'uncertain', label: '无法判断' }];
+const verdicts = computed<Array<{ value: PhotoVerdict; label: string }>>(() => [{ value: 'good', label: t('quality.firstArticle.pass_40') }, { value: 'defect', label: t('quality.firstArticle.fail') }, { value: 'uncertain', label: t('quality.vision.uncertain') }]);
 const state = ref<VisionPreparationState | null>(null);
 const step = ref(0), loading = ref(false), uploading = ref(false), imageLoading = ref(false), savingReview = ref(false), savingStandard = ref(false), submitting = ref(false);
 const loadError = ref(''), actionError = ref('');
 const selectedPhotoId = ref(''), imageSrc = ref(''), reviewVerdict = ref<PhotoVerdict | null>(null), reviewBoxes = ref<VisionPhotoBox[]>([]), reviewTranscription = ref(''), activeLabel = ref('');
-const trainingCaptureGroup = ref(today), acceptanceCaptureGroup = ref(today + ' 试用批次');
+const trainingCaptureGroup = ref(today), acceptanceCaptureGroup = ref(t('quality.vision.trialBatch', { date: today }));
 const passCriteria = ref(''), failCriteria = ref(''), maxMissRate = ref(0), maxFalseAlarmRate = ref(0), standardConfirmed = ref(false);
 let generation = 0, imageGeneration = 0;
 
@@ -171,7 +173,7 @@ const canSwitchReview = computed(() => !reviewDirty.value && !imageLoading.value
 const allReviewed = computed(() => !!state.value?.photos.length && state.value.photos.every(photo => photo.reviewed));
 const canContinueTraining = computed(() => state.value?.canContinueTraining === true);
 const canSubmit = computed(() => !!state.value && ((!frozen.value && state.value.readyToSubmit) || canContinueTraining.value || state.value.submission?.status === 'waiting_configuration'));
-const submitButtonLabel = computed(() => canContinueTraining.value ? '提交本厂模型学习' : state.value?.submission?.status === 'waiting_configuration' ? '重新核对本厂执行设置并继续提交' : '确认提交训练资料');
+const submitButtonLabel = computed(() => canContinueTraining.value ? t('quality.vision.submitForFactoryModelTraining') : state.value?.submission?.status === 'waiting_configuration' ? t('quality.vision.recheckFactorySettingsAndContinue') : t('quality.vision.confirmTrainingSubmission'));
 const hasStorageBudget = computed(() => state.value?.limits.maxStoredBytes !== undefined && state.value?.limits.storedBytes !== undefined);
 const storageLimitReached = computed(() => hasStorageBudget.value && (state.value?.limits.storedBytes || 0) >= (state.value?.limits.maxStoredBytes || 0));
 const ocrRequired = computed(() => state.value?.taskFamily === 'packaging-ocr');
@@ -190,12 +192,12 @@ const canSaveStandard = computed(() => {
     && standardConfirmed.value;
 });
 
-function formatBytes(value: number) { return value >= 1024 * 1024 ? `${Math.round(value / 1024 / 1024)} 兆` : `${Math.round(value / 1024)} 千字节`; }
-function purposeName(value: PreparationPurpose) { return value === 'training' ? '学习照片' : '本厂试用照片'; }
-function verdictName(value: PhotoVerdict | null) { return value === 'good' ? '合格' : value === 'defect' ? '不合格' : value === 'uncertain' ? '无法判断' : '待审核'; }
+function formatBytes(value: number) { return value >= 1024 * 1024 ? t('quality.vision.mb', { v0: Math.round(value / 1024 / 1024) }) : t('quality.vision.kb', { v0: Math.round(value / 1024) }); }
+function purposeName(value: PreparationPurpose) { return value === 'training' ? t('quality.vision.trainingPhotos') : t('quality.vision.factoryTrialPhotos'); }
+function verdictName(value: PhotoVerdict | null) { return value === 'good' ? t('quality.firstArticle.pass_40') : value === 'defect' ? t('quality.firstArticle.fail') : value === 'uncertain' ? t('quality.vision.uncertain') : t('quality.vision.awaitingReview'); }
 function photoIndex(id: string) { return (state.value?.photos.findIndex(photo => photo.photoId === id) || 0) + 1; }
 function countByPurpose(purpose: PreparationPurpose) { return state.value?.photos.filter(photo => photo.purpose === purpose).length || 0; }
-function errorMessage(error: unknown) { return error instanceof Error ? error.message : '照片准备服务暂时不可用，请稍后重试'; }
+function errorMessage(error: unknown) { return error instanceof Error ? error.message : t('quality.vision.photoPreparationUnavailableTryLater'); }
 function syncStandard(value: VisionPreparationState['standard']) {
   if (!value) { passCriteria.value = ''; failCriteria.value = ''; maxMissRate.value = 0; maxFalseAlarmRate.value = 0; standardConfirmed.value = false; return; }
   passCriteria.value = value.passCriteria; failCriteria.value = value.failCriteria; maxMissRate.value = value.maxMissRate; maxFalseAlarmRate.value = value.maxFalseAlarmRate; standardConfirmed.value = value.confirmed;
@@ -214,7 +216,7 @@ async function loadState(preservePosition = false) {
   const previousStep = step.value, previousPhotoId = selectedPhotoId.value;
   const current = ++generation; ++imageGeneration; const factory = props.factoryId; const project = props.projectId;
   state.value = null; loadError.value = ''; actionError.value = ''; selectedPhotoId.value = ''; imageSrc.value = ''; imageLoading.value = false; uploading.value = false; savingReview.value = false; savingStandard.value = false; submitting.value = false; loading.value = true; step.value = 0;
-  trainingCaptureGroup.value = today; acceptanceCaptureGroup.value = `${today} 试用批次`; syncStandard(null);
+  trainingCaptureGroup.value = today; acceptanceCaptureGroup.value = t('quality.vision.trialBatch', { date: today }); syncStandard(null);
   if (!factory || !project) { loading.value = false; return; }
   try {
     const result = await getVisionPreparation(factory, project);
@@ -256,7 +258,7 @@ async function selectPhoto(photoId: string) {
   finally { if (taskGeneration === generation && current === imageGeneration && factory === props.factoryId && project === props.projectId) imageLoading.value = false; }
 }
 function readFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result || '').split(',').pop() || ''); reader.onerror = () => reject(new Error('照片读取失败，请重新选择')); reader.readAsDataURL(file); });
+  return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result || '').split(',').pop() || ''); reader.onerror = () => reject(new Error(t('quality.vision.cannotReadPhotoSelectItAgain'))); reader.readAsDataURL(file); });
 }
 async function chooseFiles(event: Event, purpose: PreparationPurpose) {
   if (frozen.value || !state.value) return;
@@ -265,10 +267,10 @@ async function chooseFiles(event: Event, purpose: PreparationPurpose) {
   uploading.value = true; actionError.value = '';
   try {
     for (const file of files) {
-      if (!['image/jpeg', 'image/png'].includes(file.type)) throw new Error('只能上传 JPEG 或 PNG 照片');
-      if (storageLimitReached.value) throw new Error('已达到照片存储上限，暂不能继续上传');
-      if (file.size > state.value.limits.maxBytes) throw new Error(`照片“${file.name}”超过大小限制`);
-      if (state.value.photos.length >= state.value.limits.maxPhotos) throw new Error('照片数量已达到上限');
+      if (!['image/jpeg', 'image/png'].includes(file.type)) throw new Error(t('quality.vision.onlyJPEGOrPNGPhotosAre'));
+      if (storageLimitReached.value) throw new Error(t('quality.vision.photoStorageFullUploadsPaused'));
+      if (file.size > state.value.limits.maxBytes) throw new Error(t('quality.vision.photoExceedsTheSizeLimit', { v0: file.name }));
+      if (state.value.photos.length >= state.value.limits.maxPhotos) throw new Error(t('quality.vision.photoCountLimitReached'));
       const contentBase64 = await readFile(file);
       if (!state.value || current !== generation || factory !== props.factoryId || project !== props.projectId) return;
       const result = await uploadVisionPreparationPhoto(factory, project, { expectedRevision: state.value.revision, fileName: file.name, contentBase64, purpose, captureGroup: (purpose === 'training' ? trainingCaptureGroup.value : acceptanceCaptureGroup.value).trim() });
@@ -291,7 +293,7 @@ async function saveReview() {
       if (next) await selectPhoto(next.photoId);
     }
   }
-  catch (error) { if (current === generation) actionError.value = error instanceof ApiError && error.status === 409 ? `资料已被其他人修改：${error.message}。请刷新后再继续，刚才的填写仍已保留。` : errorMessage(error); }
+  catch (error) { if (current === generation) actionError.value = error instanceof ApiError && error.status === 409 ? t('quality.vision.someoneElseChangedTheDataRefresh', { v0: error.message }) : errorMessage(error); }
   finally { if (current === generation) savingReview.value = false; }
 }
 async function saveStandard() {
@@ -300,7 +302,7 @@ async function saveStandard() {
   try {
     const result = await saveVisionPreparationStandard(props.factoryId, props.projectId, { expectedRevision: currentState.revision, passCriteria: passCriteria.value.trim(), failCriteria: failCriteria.value.trim(), maxMissRate: maxMissRate.value, maxFalseAlarmRate: maxFalseAlarmRate.value, confirmed: true });
     if (current === generation) applyState(result, true);
-  } catch (error) { if (current === generation) actionError.value = error instanceof ApiError && error.status === 409 ? `资料已被其他人修改：${error.message}。请刷新后再继续，刚才的填写仍已保留。` : errorMessage(error); }
+  } catch (error) { if (current === generation) actionError.value = error instanceof ApiError && error.status === 409 ? t('quality.vision.someoneElseChangedTheDataRefresh', { v0: error.message }) : errorMessage(error); }
   finally { if (current === generation) savingStandard.value = false; }
 }
 async function submit() {
@@ -318,12 +320,12 @@ async function submit() {
     }
   } catch (error) {
     if (current === generation && factory === props.factoryId && project === props.projectId) {
-      actionError.value = error instanceof ApiError && error.status === 409 ? `资料已被其他人修改：${error.message}。请刷新后再继续。` : errorMessage(error);
+      actionError.value = error instanceof ApiError && error.status === 409 ? t('quality.vision.someoneElseChangedTheDataRefresh_477', { v0: error.message }) : errorMessage(error);
       try {
         const recovered = await getVisionPreparation(factory, project);
         if (current === generation && factory === props.factoryId && project === props.projectId) applyState(recovered);
       } catch (refreshError) {
-        if (current === generation && factory === props.factoryId && project === props.projectId) actionError.value = `${actionError.value} 当前状态刷新失败：${errorMessage(refreshError)}`;
+        if (current === generation && factory === props.factoryId && project === props.projectId) actionError.value = t('quality.vision.statusRefreshFailed', { v0: actionError.value, v1: errorMessage(refreshError) });
       }
     }
   }

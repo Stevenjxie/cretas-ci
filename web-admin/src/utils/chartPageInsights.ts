@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 一图一分析（问题 40）PR3：SKU 毛利率 / 物料价格趋势 / 人效看板 / 排产甘特。
  *
@@ -143,9 +145,9 @@ function alertCounts(pts: readonly RatePoint[]) {
 function rateSpread(known: Array<RatePoint & { rate: number }>, what: string, unit: string): string {
   const hi = known.reduce((a, b) => (b.rate > a.rate ? b : a));
   const lo = known.reduce((a, b) => (b.rate < a.rate ? b : a));
-  if (known.length === 1) return `${what}只有 ${hi.name} 有达成率：${r1(hi.rate)}%。`;
-  if (hi.rate === lo.rate) return `${known.length} ${unit}达成率都是 ${r1(hi.rate)}%。`;
-  return `${known.length} ${unit}里达成率最高 ${r1(hi.rate)}%（${hi.name}），最低 ${r1(lo.rate)}%（${lo.name}）。`;
+  if (known.length === 1) return t('production.utils_chartpageinsights.text_3e6de73d7d7a', [what, hi.name, r1(hi.rate)]);
+  if (hi.rate === lo.rate) return t('production.utils_chartpageinsights.text_d0aed64c216e', [known.length, unit, r1(hi.rate)]);
+  return t('production.utils_chartpageinsights.text_ad9c77121e4e', [known.length, unit, r1(hi.rate), hi.name, r1(lo.rate), lo.name]);
 }
 
 /** 图 1：各产品达成率对比（柱） */
@@ -153,14 +155,14 @@ export function buildLaborProductInsight(pts: readonly RatePoint[]): InsightResu
   if (pts.length === 0) return null;
   const { known, unconfigured, above, below } = alertCounts(pts);
   if (known.length === 0) {
-    return rules(`图中 ${pts.length} 个产品都没有配置计划工时，算不出达成率。`, undefined, '到工序配置里补 estimatedMinutes 后才有达成率。');
+    return rules(t('production.utils_chartpageinsights.text_9fc6fe7df704', [pts.length]), undefined, t('production.utils_chartpageinsights.text_81deec936435'));
   }
-  const finding = rateSpread(known, '图中', '个产品');
+  const finding = rateSpread(known, t('production.utils_chartpageinsights.text_8ab8719e680d'), t('production.utils_chartpageinsights.text_ab2dacacbc82'));
   const bits: string[] = [];
-  if (above.length) bits.push(`${above.length} 个超过 ${LABOR_HIGH}%（超时预警：${joinNames(above.map((p) => p.name))}）`);
-  if (below.length) bits.push(`${below.length} 个低于 ${LABOR_LOW}%（低效预警：${joinNames(below.map((p) => p.name))}）`);
-  if (unconfigured) bits.push(`${unconfigured} 个未配置计划工时，图里是空柱`);
-  const implication = bits.length ? `${bits.join('；')}。` : `没有产品触发 ${LABOR_LOW}%~${LABOR_HIGH}% 以外的预警。`;
+  if (above.length) bits.push(t('production.utils_chartpageinsights.text_908c8b9d1ea9', [above.length, LABOR_HIGH, joinNames(above.map((p) => p.name))]));
+  if (below.length) bits.push(t('production.utils_chartpageinsights.text_f27b47c484d0', [below.length, LABOR_LOW, joinNames(below.map((p) => p.name))]));
+  if (unconfigured) bits.push(t('production.utils_chartpageinsights.text_30ab94636496', [unconfigured]));
+  const implication = bits.length ? `${bits.join('；')}。` : t('production.utils_chartpageinsights.text_4766c95082e6', [LABOR_LOW, LABOR_HIGH]);
   return rules(finding, implication);
 }
 
@@ -172,14 +174,14 @@ export function buildLaborBatchInsight(
   if (pts.length === 0) return null;
   const { known, unconfigured, above, below } = alertCounts(pts);
   if (known.length === 0) {
-    return rules(`${opts.productName} 图中 ${pts.length} 批都没有计划工时，算不出达成率。`);
+    return rules(t('production.utils_chartpageinsights.text_0c93387c3dcc', [opts.productName, pts.length]));
   }
-  const finding = `${opts.productName}：${rateSpread(known, '图中', '批')}`;
-  const bits: string[] = [`${above.length} 批超过 ${LABOR_HIGH}%，${below.length} 批低于 ${LABOR_LOW}%`];
-  if (unconfigured) bits.push(`${unconfigured} 批未配置计划工时`);
-  if (opts.totalBatches > opts.shownCap) bits.push(`共 ${opts.totalBatches} 批，图只画前 ${opts.shownCap} 批`);
+  const finding = `${opts.productName}：${rateSpread(known, t('production.utils_chartpageinsights.text_8ab8719e680d'), t('production.utils_chartpageinsights.text_3c7d528881fd'))}`;
+  const bits: string[] = [t('production.utils_chartpageinsights.text_5442d9a7bf01', [above.length, LABOR_HIGH, below.length, LABOR_LOW])];
+  if (unconfigured) bits.push(t('production.utils_chartpageinsights.text_db75120d658b', [unconfigured]));
+  if (opts.totalBatches > opts.shownCap) bits.push(t('production.utils_chartpageinsights.text_83643a86328c', [opts.totalBatches, opts.shownCap]));
   const worst = [...above].sort((a, b) => (b.rate as number) - (a.rate as number))[0];
-  const suggestion = worst ? `先看 ${worst.name}（${r1(worst.rate as number)}%），超出计划最多。` : undefined;
+  const suggestion = worst ? t('production.utils_chartpageinsights.text_d33380ba82cb', [worst.name, r1(worst.rate as number)]) : undefined;
   return rules(finding, `${bits.join('；')}。`, suggestion);
 }
 
@@ -197,7 +199,7 @@ export function buildLaborStepInsight(steps: readonly StepPoint[]): InsightResul
   >;
   const noPlan = steps.length - both.length;
   if (both.length === 0) {
-    return rules(`图中 ${steps.length} 道工序都缺实际或计划工时，没法对比。`);
+    return rules(t('production.utils_chartpageinsights.text_024687a65d7c', [steps.length]));
   }
   const over = both
     .map((s) => ({ ...s, ratio: s.actual / s.planned }))
@@ -205,11 +207,11 @@ export function buildLaborStepInsight(steps: readonly StepPoint[]): InsightResul
   const top = over[0];
   const finding =
     top.actual > top.planned
-      ? `${top.name} 实际 ${top.actual} 分钟，计划 ${top.planned} 分钟，超出 ${r1((top.ratio - 1) * 100)}%，是图中超计划最多的工序。`
-      : `图中 ${both.length} 道可对比工序都没超计划，${top.name} 最接近：实际 ${top.actual} / 计划 ${top.planned} 分钟。`;
+      ? t('production.utils_chartpageinsights.text_5aca4a4f94fd', [top.name, top.actual, top.planned, r1((top.ratio - 1) * 100)])
+      : t('production.utils_chartpageinsights.text_c14164295834', [both.length, top.name, top.actual, top.planned]);
   const overs = over.filter((s) => s.actual > s.planned).length;
-  const bits = [`${both.length} 道可对比工序里 ${overs} 道超计划`];
-  if (noPlan) bits.push(`${noPlan} 道缺实际或计划工时，未纳入比较`);
+  const bits = [t('production.utils_chartpageinsights.text_54e1236828d0', [both.length, overs])];
+  if (noPlan) bits.push(t('production.utils_chartpageinsights.text_73bf9614796b', [noPlan]));
   return rules(finding, `${bits.join('；')}。`);
 }
 

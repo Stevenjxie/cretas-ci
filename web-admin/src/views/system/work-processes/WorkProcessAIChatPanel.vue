@@ -3,8 +3,8 @@
     <template #header>
       <div class="ai-card-header">
         <div>
-          <div class="ai-title">AI 工序助手</div>
-          <div class="ai-subtitle">用自然语言新增或修改工序主数据；投入/产出单位由 SKU 与 Workflow 端口确定。</div>
+          <div class="ai-title">{{ t('production.work_processes_workprocessaichatpanel.text_302d70d492c2') }}</div>
+          <div class="ai-subtitle">{{ t('production.work_processes_workprocessaichatpanel.text_ea8b242e5065') }}</div>
         </div>
         <el-segmented v-model="mode" :options="modeOptions" data-testid="ai-mode-segmented" />
       </div>
@@ -37,10 +37,10 @@
               :disabled="appliedDiffKeys.has(diffKey(diff)) || unknownDiffKeys.has(payloadKey(diff))"
               @click="applyDiff(diff, message.mode)"
             >
-              {{ unknownDiffKeys.has(payloadKey(diff)) ? '结果待核对'
-                : reusedDiffKeys.has(diffKey(diff)) ? '已复用，未新增'
-                : appliedDiffKeys.has(diffKey(diff)) ? '已执行'
-                : message.mode === 'autopilot' ? '确认并执行' : '应用' }}
+              {{ unknownDiffKeys.has(payloadKey(diff)) ? t('production.work_processes_workprocessaichatpanel.text_79989e841c63')
+                : reusedDiffKeys.has(diffKey(diff)) ? t('production.work_processes_workprocessaichatpanel.text_71913aa85537')
+                : appliedDiffKeys.has(diffKey(diff)) ? t('production.work_processes_workprocessaichatpanel.text_5f4d7cf2c82d')
+                : message.mode === 'autopilot' ? t('production.work_processes_workprocessaichatpanel.text_babd9cb7ebf7') : t('production.work_processes_workprocessaichatpanel.text_63c73c4730f4') }}
             </el-button>
           </div>
         </div>
@@ -56,7 +56,7 @@
             data-testid="ai-chat-skeleton-bar"
             :style="{ width: `${w}%` }"
           />
-          <span class="skeleton-caption">正在生成工序方案…</span>
+          <span class="skeleton-caption">{{ t('production.work_processes_workprocessaichatpanel.text_a93623218e6a') }}</span>
         </div>
       </div>
     </div>
@@ -66,15 +66,17 @@
         v-model="input"
         type="textarea"
         :rows="2"
-        placeholder="例如：新建焯水工序，加工类，标准时薪25"
+        :placeholder="t('production.work_processes_workprocessaichatpanel.text_982580bd4142')"
         @keydown.ctrl.enter.prevent="send"
       />
-      <el-button type="primary" :loading="loading" data-testid="ai-chat-send" @click="send">发送</el-button>
+      <el-button type="primary" :loading="loading" data-testid="ai-chat-send" @click="send">{{ t('production.work_processes_workprocessaichatpanel.text_edecf0ae6e51') }}</el-button>
     </div>
   </el-card>
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed, nextTick, onBeforeUnmount, ref, toRaw } from 'vue';
 import { isAxiosError } from 'axios';
 import { ElMessage } from 'element-plus';
@@ -127,9 +129,9 @@ const emit = defineEmits<{
 
 const mode = ref<AIAgentMode>('plan');
 const modeOptions = [
-  { label: '计划', value: 'plan' },
-  { label: '自动', value: 'autopilot' },
-  { label: '建议', value: 'action' },
+  { get label() { return t('production.work_processes_workprocessaichatpanel.text_0f6b1949b093'); }, value: 'plan' },
+  { get label() { return t('production.work_processes_workprocessaichatpanel.text_7eb336e42cb5'); }, value: 'autopilot' },
+  { get label() { return t('production.work_processes_workprocessaichatpanel.text_abee4974732a'); }, value: 'action' },
 ];
 const input = ref('');
 const loading = ref(false);
@@ -143,13 +145,13 @@ onBeforeUnmount(() => activeTimer?.cancel());
 const messages = ref<ChatMessage[]>([
   {
     role: 'system',
-    content: '请描述要新增或修改的工序。计划模式会先生成方案，点击“应用”后才写入。',
+    get content() { return t('production.work_processes_workprocessaichatpanel.text_34364eac6a45'); },
   },
 ]);
 const modeHint = computed(() => ({
-  plan: '计划模式：只生成候选方案；点击“应用”后才会写入。',
-  autopilot: '自动模式：首次只生成候选预览；必须点击“确认并执行”后才会写入。',
-  action: '建议模式：只分析影响并给出建议，不提供执行入口，也不会写入。',
+  get plan() { return t('production.work_processes_workprocessaichatpanel.text_f2cc5c1cf9ae'); },
+  get autopilot() { return t('production.work_processes_workprocessaichatpanel.text_a7ba9ec954e4'); },
+  get action() { return t('production.work_processes_workprocessaichatpanel.text_1c225333d5f5'); },
 }[mode.value]));
 
 function isWorkProcessDiff(diff: CanvasDiff): boolean {
@@ -193,12 +195,12 @@ async function send(): Promise<void> {
     const data = response.data;
     pushMessage({
       role: 'assistant',
-      content: data?.reply || 'AI 未返回内容',
+      content: data?.reply || t('production.work_processes_workprocessaichatpanel.text_9f2ddcc8793a'),
       diffs: data?.diffs || [],
       mode: requestMode,
     });
     if (data?.applied) {
-      ElMessage.warning('安全契约异常：首次 AI 对话不应直接写入；已刷新列表供核对');
+      ElMessage.warning(t('production.work_processes_workprocessaichatpanel.text_29bdd8841b41'));
       emit('applied');
     }
   } catch (e) {
@@ -244,12 +246,12 @@ function handleApplyResult(payload: unknown, key: string, unknownKey: string): v
     appliedDiffKeys.value.add(key);
     if (item.status === 'REUSED') {
       reusedDiffKeys.value.add(key);
-      ElMessage.warning('已复用现有工序，未新增');
-    } else ElMessage.success('工序变更已应用');
+      ElMessage.warning(t('production.work_processes_workprocessaichatpanel.text_a9792f8086d5'));
+    } else ElMessage.success(t('production.work_processes_workprocessaichatpanel.text_0e892af33e87'));
     emit('applied');
   } else if (item.status === 'UNKNOWN') {
     unknownDiffKeys.value.add(unknownKey);
-    ElMessage.warning('执行结果不明，请核对实际记录，勿重复执行');
+    ElMessage.warning(t('production.work_processes_workprocessaichatpanel.text_e01aba64a969'));
   }
 }
 

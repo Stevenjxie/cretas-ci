@@ -129,7 +129,7 @@ async function loadData() {
       }>(`/${factoryId.value}/processing/batches`, { params });
       if (!response.success || !response.data) {
         // 读不到就报错, 不拿已读到的前几页冒充全部
-        throw new Error('加载批次数据失败');
+        throw new Error(t('production.production_bomachievementview.text_dc12730005d8'));
       }
       return { content: response.data.content || [], totalElements: response.data.totalElements || 0 };
     });
@@ -142,7 +142,7 @@ async function loadData() {
     if (pagination.value.page > lastPage) pagination.value.page = lastPage;
   } catch (error: any) {
     console.error('Failed to load batches:', error);
-    bomLoadError.value = error?.message || '加载批次数据失败';
+    bomLoadError.value = error?.message || t('production.production_bomachievementview.text_dc12730005d8');
     if (!error?.actionHint) ElMessage.error(t('production.bomachievementview.message_dc12730005d8'));
   } finally {
     loading.value = false;
@@ -204,13 +204,13 @@ async function enrichBatch(batch: BatchRow): Promise<BatchRow> {
 const kpiCaliber = computed(() => {
   const k = kpi.value;
   if (k.total === 0) return '';
-  if (truncated.value) return `仅基于最近 ${KPI_BATCH_CAP} 个批次（共 ${serverTotal.value} 个）`;
-  if (k.ratedCount === 0) return '无批次有计划数据, 算不出用量比';
-  if (k.ratedCount === k.total) return `基于全部 ${k.total} 个批次`;
-  return `仅基于 ${k.ratedCount}/${k.total} 个有计划数据的批次`;
+  if (truncated.value) return t('production.production_bomachievementview.text_c2cdac11fe5f', [KPI_BATCH_CAP, serverTotal.value]);
+  if (k.ratedCount === 0) return t('production.production_bomachievementview.text_a749a72b4b21');
+  if (k.ratedCount === k.total) return t('production.production_bomachievementview.text_7cd385045cc8', [k.total]);
+  return t('production.production_bomachievementview.text_f1160eb685d3', [k.ratedCount, k.total]);
 });
 
-usePageAiContexts('BOM用量对比', computed(() => buildBomAchievementAiContexts({
+usePageAiContexts(t('production.production_bomachievementview.text_ef6863c692a7'), computed(() => buildBomAchievementAiContexts({
   rows: allRows.value,
   kpi: kpi.value,
   caliber: kpiCaliber.value,
@@ -270,10 +270,10 @@ function getStatusType(status: string): string {
 
 function getStatusText(status: string): string {
   const map: Record<string, string> = {
-    PLANNED: '待生产', PENDING: '待生产',
-    IN_PROGRESS: '生产中',
-    COMPLETED: '已完成',
-    CANCELLED: '已取消',
+    PLANNED: t('production.production_bomachievementview.text_a8ea49009cbf'), PENDING: t('production.production_bomachievementview.text_a8ea49009cbf'),
+    IN_PROGRESS: t('production.production_bomachievementview.text_efc42eb363bc'),
+    COMPLETED: t('production.production_bomachievementview.text_f28461bb49c8'),
+    CANCELLED: t('production.production_bomachievementview.text_a37778f17c5f'),
   };
   return map[status?.toUpperCase()] || status;
 }
@@ -320,7 +320,7 @@ function handleSizeChange(size: number) {
             <CompatDatePicker
               v-model="dateRange"
               type="daterange"
-              range-separator="至"
+              :range-separator="t('production.production_bomachievementview.text_65edbf9f1c67')"
               :start-placeholder="t('production.bomachievementview.start_placeholder_760506491eef')"
               :end-placeholder="t('production.bomachievementview.end_placeholder_895cd52fbbb6')"
               value-format="YYYY-MM-DD"

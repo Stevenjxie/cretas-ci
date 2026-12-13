@@ -109,7 +109,7 @@ async function loadOperators() {
     const res = await getOperatorUsers(factoryId.value);
     if (!res.success || !Array.isArray(res.data)) {
       operators.value = [];
-      operatorsError.value = res.message || '操作员名单加载失败';
+      operatorsError.value = res.message || t('production.batches_detail.text_775408f95288');
       return;
     }
     // 服务端目录已按当前 factoryId + 角色 + active 过滤；这里再钉住响应契约，
@@ -118,7 +118,7 @@ async function loadOperators() {
       op.isActive !== false && (op.roleCode === 'operator' || op.roleCode === 'yield_operator'));
   } catch (error) {
     operators.value = [];
-    operatorsError.value = error instanceof Error ? error.message : '操作员名单加载失败';
+    operatorsError.value = error instanceof Error ? error.message : t('production.batches_detail.text_775408f95288');
   } finally {
     operatorsLoading.value = false;
   }
@@ -161,14 +161,14 @@ async function saveAssignments() {
 
   const assignedTo = assignmentTarget.value === '__UNASSIGNED__' ? null : assignmentTarget.value;
   const assigneeName = assignedTo == null
-    ? '未分配（任何有权限的操作员均可报工）'
+    ? t('production.batches_detail.text_89f3fe2d176b')
     : operatorLabel(operators.value.find((operator) => operator.id === assignedTo)!);
   const startedCount = selectedTasks.value.filter((task) => String(task.status).toUpperCase() === 'IN_PROGRESS').length;
-  const startedNote = startedCount > 0 ? `；其中 ${startedCount} 道已经开工，后端允许改派` : '';
+  const startedNote = startedCount > 0 ? t('production.batches_detail.text_7749f4158284', [startedCount]) : '';
 
   try {
     await ElMessageBox.confirm(
-      `将 ${selectedTasks.value.length} 道工序分给“${assigneeName}”${startedNote}。只会更新已勾选的工序，是否继续？`,
+      t('production.batches_detail.text_c330c279ce74', [selectedTasks.value.length, assigneeName, startedNote]),
       t('production.batches_detail.message_6c9a06c0c97d'),
       { confirmButtonText: t('production.batches_detail.confirmbuttontext_4a1edb18155e'), cancelButtonText: t('production.batches_detail.cancelbuttontext_f2431b58ce17'), type: 'warning' },
     );
@@ -189,17 +189,17 @@ async function saveAssignments() {
     if (result.refreshedTasks) workProcessTasks.value = result.refreshedTasks;
 
     if (result.failed.length === 0) {
-      ElMessage.success(`已保存并回读确认 ${result.succeeded.length} 道工序`);
+      ElMessage.success(t('production.batches_detail.text_02aae4aa2578', [result.succeeded.length]));
       assignmentDialogVisible.value = false;
       selectedTaskIds.value = [];
       assignmentTarget.value = null;
     } else if (result.succeeded.length > 0) {
-      ElMessage.warning(`${result.succeeded.length} 道已成功，${result.failed.length} 道失败；请查看失败明细`);
+      ElMessage.warning(t('production.batches_detail.text_ba61b4970bfd', [result.succeeded.length, result.failed.length]));
     } else {
-      ElMessage.error(`没有工序完成分配；请查看 ${result.failed.length} 条失败原因`);
+      ElMessage.error(t('production.batches_detail.text_3052947975b3', [result.failed.length]));
     }
   } catch (error) {
-    handleCatchError(error, '分配操作员失败');
+    handleCatchError(error, t('production.batches_detail.text_0646a14cd597'));
   } finally {
     assignmentSaving.value = false;
   }
@@ -378,10 +378,10 @@ async function loadBatchCost() {
     const batchNumber = encodeURIComponent(String(expectedBatch));
     const res = await get<unknown>(`/${factoryId.value}/production/batches/${batchNumber}/cost-breakdown`);
     if (!isCurrent()) return;
-    if (!res.success) throw new Error(res.message || '成本读取失败');
+    if (!res.success) throw new Error(res.message || t('production.batches_detail.text_bcda348e011f'));
     batchCost.value = readBatchCostEvidence(res.data, String(expectedBatch));
   } catch (failure) {
-    if (isCurrent()) batchCostError.value = failure instanceof Error ? failure.message : '成本读取失败，请重试';
+    if (isCurrent()) batchCostError.value = failure instanceof Error ? failure.message : t('production.batches_detail.text_020406747d35');
   } finally {
     if (isCurrent()) batchCostLoading.value = false;
   }
@@ -434,29 +434,29 @@ function getStatusType(status: string) {
 
 function getStatusText(status: string) {
   const map: Record<string, string> = {
-    PLANNED: '待生产',
-    PENDING: '待生产',
-    IN_PROGRESS: '生产中',
-    PAUSED: '已暂停',
-    COMPLETED: '已完成',
-    CANCELLED: '已取消'
+    PLANNED: t('production.batches_detail.text_a8ea49009cbf'),
+    PENDING: t('production.batches_detail.text_a8ea49009cbf'),
+    IN_PROGRESS: t('production.batches_detail.text_efc42eb363bc'),
+    PAUSED: t('production.batches_detail.text_eb0c326b60ae'),
+    COMPLETED: t('production.batches_detail.text_f28461bb49c8'),
+    CANCELLED: t('production.batches_detail.text_a37778f17c5f')
   };
   return map[status?.toUpperCase()] || status;
 }
 
 function getQualityStatusText(status: string) {
   const map: Record<string, string> = {
-    PENDING_INSPECTION: '待检验',
-    INSPECTING: '检验中',
-    NEEDS_REVIEW: '待审核',
-    PASSED: '已通过',
-    QUALIFIED: '合格',
-    FAILED: '不合格',
-    PARTIAL_PASS: '部分合格',
-    REWORK_REQUIRED: '需返工',
-    REWORKING: '返工中',
-    REWORK_COMPLETED: '返工完成，待复检',
-    SCRAPPED: '已报废'
+    PENDING_INSPECTION: t('production.batches_detail.text_f671b4fafb42'),
+    INSPECTING: t('production.batches_detail.text_565a03d047ba'),
+    NEEDS_REVIEW: t('production.batches_detail.text_7bf25421c6df'),
+    PASSED: t('production.batches_detail.text_3fa9b684903a'),
+    QUALIFIED: t('production.batches_detail.text_c84ad61b176d'),
+    FAILED: t('production.batches_detail.text_08f69e042710'),
+    PARTIAL_PASS: t('production.batches_detail.text_c01be65770c2'),
+    REWORK_REQUIRED: t('production.batches_detail.text_222f4d0aa21c'),
+    REWORKING: t('production.batches_detail.text_51999da281bd'),
+    REWORK_COMPLETED: t('production.batches_detail.text_cc50f9a153ff'),
+    SCRAPPED: t('production.batches_detail.text_59558db0c090')
   };
   return map[status?.toUpperCase()] || status || '-';
 }
@@ -517,7 +517,7 @@ function formatDuration(minutes: number | null) {
   if (!minutes) return '-';
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  return h > 0 ? `${h}小时${m > 0 ? m + '分钟' : ''}` : `${m}分钟`;
+  return h > 0 ? t('production.batches_detail.text_5cc710270e96', [h, m > 0 ? m + t('production.batches_detail.text_bd957bc497aa') : '']) : t('production.batches_detail.text_e012bc50e7b2', [m]);
 }
 
 // 单元 F: 累计出成率 (0-1 小数) → 百分比文案; 跨单位不可比 (null) → "—"
@@ -541,7 +541,7 @@ async function openOrderYield() {
   orderYieldError.value = '';
   const planId = batch.value?.productionPlanId as string | undefined;
   if (!factoryId.value || !planId) {
-    orderYieldError.value = '本批次未关联生产计划, 无法按订单聚合';
+    orderYieldError.value = t('production.batches_detail.text_db6c0bd174eb');
     return;
   }
   orderYieldLoading.value = true;
@@ -550,7 +550,7 @@ async function openOrderYield() {
     const planRes = await get(`/${factoryId.value}/production-plans/${planId}`);
     const orderId = planRes.success ? (planRes.data?.sourceOrderId as string | undefined) : undefined;
     if (!orderId) {
-      orderYieldError.value = '本批次所属计划未关联销售订单, 无法按订单聚合';
+      orderYieldError.value = t('production.batches_detail.text_555b1dd31555');
       return;
     }
     // 2) 订单 → 全部批次出成率聚合
@@ -558,11 +558,11 @@ async function openOrderYield() {
     if (res.success && res.data) {
       orderYield.value = res.data;
     } else {
-      orderYieldError.value = res.message || '加载订单出成率失败';
+      orderYieldError.value = res.message || t('production.batches_detail.text_e918ed109f03');
     }
   } catch (error) {
     // 拦截器已弹 sticky toast; 这里给弹窗内兜底文案
-    orderYieldError.value = '加载订单出成率失败';
+    orderYieldError.value = t('production.batches_detail.text_e918ed109f03');
     console.error('加载订单出成率失败:', error);
   } finally {
     orderYieldLoading.value = false;
@@ -571,7 +571,7 @@ async function openOrderYield() {
 
 // 单元3: 有 YIELD 数据时顶部展示末道合格产出；质量区仍展示批次总产量（含不良）。
 const hasYield = computed(() => !!yieldData.value?.steps?.length);
-const actualQuantityLabel = computed(() => hasYield.value ? '合格产出' : '实际产量');
+const actualQuantityLabel = computed(() => hasYield.value ? t('production.batches_detail.text_8ef4733a9adc') : t('production.batches_detail.text_a98c596e050c'));
 const displayActualQuantity = computed(() =>
   hasYield.value ? yieldData.value.lastStepOutput : batch.value?.actualQuantity);
 const displayActualUnit = computed(() =>
@@ -587,7 +587,7 @@ const cumulativeDisplay = computed(() => {
   // 用 sameUnit 而非字面比较: 「袋」与 bag 是同一个单位, 字面比较会误报「跨单位不可比」,
   // 而那句提示会把人引去配标准克重 —— 配了也没用, 因为根本不需要换算。
   if (inU != null && outU != null && !sameUnit(inU, outU)) {
-    return '跨单位不可比, 需配产品标准克重';
+    return t('production.batches_detail.text_62728f332414');
   }
   return '—';
 });
@@ -598,9 +598,9 @@ const wipInProgressText = computed(() => {
   const yd = yieldData.value;
   if (!yd?.inProgress) return '';
   const q = yd.wipInProgressQuantity;
-  if (q == null || Number(q) <= 0) return '生产进行中, 出成率完工后才锁定';
+  if (q == null || Number(q) <= 0) return t('production.batches_detail.text_e871c2df4dab');
   const u = yd.wipInProgressUnit || '';
-  return `进行中: 含 ${formatNum(q)} ${u} 在制半成品未计入成品, 出成率完工后才锁定`;
+  return t('production.batches_detail.text_421f2f57d69c', [formatNum(q), u]);
 });
 
 // 适配单元5 (F006 传统报工 展示层): 逐道报工新增字段 — 证据照片 / 工时段 / 副产物 / 损耗 / 留样.
@@ -680,9 +680,9 @@ function stepLegacyFallbackPhotos(row: Record<string, unknown>): string[] {
 // null (legacy 无阶段字段) → 不显示徽标.
 function phaseTag(phase: unknown): { text: string; type: 'info' | 'warning' | 'success' } | null {
   const map: Record<string, { text: string; type: 'info' | 'warning' | 'success' }> = {
-    AWAITING_INPUT: { text: '待投料', type: 'info' },
-    IN_PRODUCTION: { text: '生产中', type: 'warning' },
-    COMPLETED: { text: '已完工', type: 'success' }
+    AWAITING_INPUT: { text: t('production.batches_detail.text_43f8ddad4c9e'), type: 'info' },
+    IN_PRODUCTION: { text: t('production.batches_detail.text_efc42eb363bc'), type: 'warning' },
+    COMPLETED: { text: t('production.batches_detail.text_c7161add6832'), type: 'success' }
   };
   const key = typeof phase === 'string' ? phase.toUpperCase() : '';
   return map[key] || null;
@@ -721,13 +721,13 @@ function segmentText(seg: Record<string, unknown>): string {
   const st = (seg?.startTime as string) || '';
   const et = (seg?.endTime as string) || '';
   const time = st || et ? `${st || '?'}-${et || '?'}` : '';
-  const hc = seg?.headcount != null ? `${seg.headcount}人` : '';
+  const hc = seg?.headcount != null ? t('production.batches_detail.text_68b116d4486c', [seg.headcount]) : '';
   const note = (seg?.note as string) || '';
   return [time, hc, note].filter((x) => !!x).join(' ') || '—';
 }
 // 副产物单条文案: "料头 24.2kg"
 function byproductText(bp: Record<string, unknown>): string {
-  const name = (bp?.name as string) || '副产物';
+  const name = (bp?.name as string) || t('production.batches_detail.text_429a76426c21');
   const qty = bp?.quantity != null ? fmtDash(bp.quantity) : '—';
   const unit = (bp?.unit as string) || '';
   return `${name} ${qty}${unit ? unit : ''}`.trim();
@@ -754,7 +754,7 @@ const evidenceGallery = computed((): GalleryItem[] => {
 
   for (const step of steps) {
     const order = (step.processOrder as number) ?? 0;
-    const name = (step.processName as string) || ('第' + order + '道');
+    const name = (step.processName as string) || t('production.batches_detail.text_cf59ba2e28ee', [order]);
 
     const addUrls = (urls: string[], phase: GalleryItem['phase']) => {
       for (const url of urls) {
@@ -791,18 +791,18 @@ function galleryImageInitialIndex(url: string): number {
 }
 
 function phaseLabel(phase: GalleryItem['phase']): string {
-  if (phase === 'input') return '投入';
-  if (phase === 'output') return '产出';
-  return '证据';
+  if (phase === 'input') return t('production.batches_detail.text_21477bfd41fb');
+  if (phase === 'output') return t('production.batches_detail.text_4c97f9db086d');
+  return t('production.batches_detail.text_d883c636d3f8');
 }
 
 // G6/G7 Wave 4: WIP 区 — 仅有 WIP 行时显示
 const hasWip = computed(() => wipRows.value.length > 0);
 function getWipStatusText(status: string) {
   const map: Record<string, string> = {
-    AVAILABLE: '可领用',
-    DEPLETED: '已领空',
-    RETURNED: '已退回'
+    AVAILABLE: t('production.batches_detail.text_31289236938e'),
+    DEPLETED: t('production.batches_detail.text_676c26eee379'),
+    RETURNED: t('production.batches_detail.text_2e46e85c142b')
   };
   return map[status?.toUpperCase()] || status || '-';
 }
@@ -855,7 +855,7 @@ const plannedQuantityDisplay = computed(() => {
   return planned == null ? '—' : formatNum(planned);
 });
 const efficiencyDisplay = computed(() =>
-  isCrossUnit.value ? '跨单位不可比' : formatPercent(completionRatioPercent(batch.value)));
+  isCrossUnit.value ? t('production.batches_detail.text_3b1bb2554794') : formatPercent(completionRatioPercent(batch.value)));
 const costEvidenceState = computed(() => batchCostState(costBatchMatches.value ? batchCost.value : null, batchCostLoading.value, batchCostError.value));
 const costAmountsVisible = computed(() => costEvidenceState.value === 'COMPLETE' || costEvidenceState.value === 'PARTIAL');
 // 补录入口的资格与“完整金额可展示”是两件事：PARTIAL/UNVERIFIED 且服务明确缺少
@@ -873,9 +873,9 @@ const costSupplementalEditable = computed(() => {
 const closedLoopCost = computed(() => costAmountsVisible.value ? batchCost.value : null);
 const costIsPartial = computed(() => costEvidenceState.value === 'PARTIAL');
 const missingCostLabels = computed(() => missingBatchCostLabels(closedLoopCost.value?.missingCostItems));
-const totalCostLabel = computed(() => costIsPartial.value ? '已归集成本（未完整）' : '完整成本');
-const unitCostLabel = computed(() => costIsPartial.value ? '已归集单位成本' : '单位成本');
-const sellableUnitCostLabel = computed(() => costIsPartial.value ? '已归集可售单位成本' : '可售单位成本');
+const totalCostLabel = computed(() => costIsPartial.value ? t('production.batches_detail.text_79b6d23a5682') : t('production.batches_detail.text_1cbf29d3944c'));
+const unitCostLabel = computed(() => costIsPartial.value ? t('production.batches_detail.text_b38e3226842e') : t('production.batches_detail.text_489ac430bd31'));
+const sellableUnitCostLabel = computed(() => costIsPartial.value ? t('production.batches_detail.text_34f2ec6d28cf') : t('production.batches_detail.text_806d9bd78350'));
 const displayMaterialCost = computed(() => closedLoopCost.value?.rawMaterialCost);
 const displayLaborCost = computed(() => closedLoopCost.value?.laborCost);
 const displayEquipmentCost = computed(() => closedLoopCost.value?.equipmentCost);
@@ -884,12 +884,12 @@ const displayTotalCost = computed(() => costIsPartial.value ? closedLoopCost.val
 const displayUnitCost = computed(() => costIsPartial.value ? closedLoopCost.value?.knownPerBoxCost : closedLoopCost.value?.perBoxCost);
 const displayCostUnit = computed(() => displayProcessUnit(closedLoopCost.value?.costDenominatorUnit || closedLoopCost.value?.outputUnit || batch.value?.unit));
 const unitCostDisplay = computed(() => {
-  if (costEvidenceState.value === 'LOADING') return '读取中';
-  if (costEvidenceState.value === 'ERROR') return '读取失败';
-  if (costEvidenceState.value === 'MASKED') return '权限隐藏';
+  if (costEvidenceState.value === 'LOADING') return t('production.batches_detail.text_465c03b272ea');
+  if (costEvidenceState.value === 'ERROR') return t('production.batches_detail.text_6aa27f14bff1');
+  if (costEvidenceState.value === 'MASKED') return t('production.batches_detail.text_084270f54da2');
   if (costEvidenceState.value === 'SECRET') return PROCESS_SECRET_LABEL;
-  if (costEvidenceState.value === 'UNVERIFIED') return '待核对';
-  return costAmountsVisible.value ? `${formatCost(displayUnitCost.value)}/${displayCostUnit.value}` : '暂无数据';
+  if (costEvidenceState.value === 'UNVERIFIED') return t('production.batches_detail.text_33df16b4afab');
+  return costAmountsVisible.value ? `${formatCost(displayUnitCost.value)}/${displayCostUnit.value}` : t('production.batches_detail.text_497c85690c4c');
 });
 
 async function handleSupplementalCostsSaved(): Promise<void> {
@@ -899,11 +899,11 @@ async function handleSupplementalCostsSaved(): Promise<void> {
 // T140: 工序任务 helpers
 function getTaskStatusText(status: string): string {
   const map: Record<string, string> = {
-    PENDING: '待开工',
-    IN_PROGRESS: '进行中',
-    COMPLETED: '已完工',
-    SKIPPED: '已跳过',
-    CANCELLED: '已取消'
+    PENDING: t('production.batches_detail.text_21f6d811a57c'),
+    IN_PROGRESS: t('production.batches_detail.text_dc9591e56d50'),
+    COMPLETED: t('production.batches_detail.text_c7161add6832'),
+    SKIPPED: t('production.batches_detail.text_71e95b289aad'),
+    CANCELLED: t('production.batches_detail.text_a37778f17c5f')
   };
   return map[status?.toUpperCase()] || status || '-';
 }
@@ -949,6 +949,13 @@ const REVERSAL_REASONS = [
   '其他',
 ] as const;
 const reversalReasonSelected = ref('录入错误');
+const reversalReasonLabel = computed(() => ({
+  '录入错误': t('production.batches_detail.text_df8269972ba9'),
+  '产品变更': t('production.batches_detail.text_41514121d5da'),
+  '质量问题': t('production.batches_detail.text_0f22786cfc73'),
+  '计划调整': t('production.batches_detail.text_a93962504ddd'),
+  '其他': t('production.batches_detail.text_d2909f1647e7'),
+} as Record<string, string>)[reversalReasonSelected.value]);
 const reversalReasonOther = ref('');
 
 function openReversalDialog() {
@@ -985,7 +992,7 @@ async function submitReversal() {
     // 409: 守卫拦截 — 显示后端真实 message + next action (fool-proof Rule 5)
     const err = e as { status?: number; message?: string; actionHint?: string };
     if (err?.status === 409) {
-      const msg = err.message || '无法提交撤回申请';
+      const msg = err.message || t('production.batches_detail.text_d08c27ac5922');
       reversalError.value = {
         message: msg,
         actionHint: err.actionHint || undefined,
@@ -1212,7 +1219,7 @@ function goToReversalList() {
             </div>
           </template>
           <CompatSkeleton v-if="batchCostLoading" :rows="3" animated />
-          <CompatAlert v-else-if="batchCostError" :title="`成本读取失败：${batchCostError}`" type="error" :closable="false">
+          <CompatAlert v-else-if="batchCostError" :title="t('production.batches_detail.text_7d6f4d6db34a', [batchCostError])" type="error" :closable="false">
             <UButton color="neutral" variant="outline" size="sm" @click="loadBatchCost">{{ t('production.batches_detail.action_757fcddb5ede') }}</UButton>
           </CompatAlert>
           <CompatAlert v-else-if="costEvidenceState === 'MASKED'" :title="t('production.batches_detail.title_76cfe59e28e3')" type="warning" :closable="false" />
@@ -1456,7 +1463,7 @@ function goToReversalList() {
             </el-table-column>
             <el-table-column :label="t('production.batches_detail.label_648cd106a0b7')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
-                <span>{{ row.processName || ('第' + row.processOrder + '道') }}</span>
+                <span>{{ row.processName || t('production.batches_detail.text_cf59ba2e28ee', [row.processOrder]) }}</span>
                 <!-- 单元3 (F006 三阶段): 道阶段徽标 — 待投料/生产中/已完工. null (legacy) → 无徽标. -->
                 <CompatTag
                   v-if="phaseTag(row.phase)"
@@ -1653,7 +1660,7 @@ function goToReversalList() {
               <template #default="{ row }">{{ row.processOrder ?? '-' }}</template>
             </CompatTableColumn>
             <CompatTableColumn :label="t('production.batches_detail.label_648cd106a0b7')" min-width="120" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.processName || ('第' + (row.processOrder ?? '?') + '道') }}</template>
+              <template #default="{ row }">{{ row.processName || t('production.batches_detail.text_cf59ba2e28ee', [(row.processOrder ?? '?')]) }}</template>
             </CompatTableColumn>
             <CompatTableColumn :label="t('production.batches_detail.label_ea38cfe6e319')" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">{{ row.intermediateBatchNo || '-' }}</template>
@@ -1811,7 +1818,7 @@ function goToReversalList() {
                     :model-value="selectedTaskIds.includes(task.id)"
                     @update:model-value="(on: unknown) => { selectedTaskIds = on === true ? [...selectedTaskIds.filter((id) => id !== task.id), task.id] : selectedTaskIds.filter((id) => id !== task.id); }"
                     :disabled="isTerminalTaskStatus(task.status) || assignmentSaving"
-                    :aria-label="`选择第${task.processOrder}道工序`"
+                    :aria-label="t('production.batches_detail.text_8cbed16e4895', [task.processOrder])"
                   />
                 </span>
               </CompatTooltip>
@@ -1821,7 +1828,7 @@ function goToReversalList() {
               </div>
               <!-- 工序名 + 状态 -->
               <div class="task-main">
-                <span class="task-name">{{ task.processName || ('第' + task.processOrder + '道工序') }}</span>
+                <span class="task-name">{{ task.processName || t('production.batches_detail.text_1f2eb67b0eb2', [task.processOrder]) }}</span>
                 <CompatTag
                   :type="getTaskStatusType(task.status)"
                   size="small"
@@ -1874,7 +1881,7 @@ function goToReversalList() {
           <div class="assignment-dialog-body">
             <CompatAlert
               :title="t('production.batches_detail.title_783bac6d71fc')"
-              :description="`当前选中 ${selectedTasks.length} 道；指派后只有该操作员本人和主管能报工。`"
+              :description="t('production.batches_detail.text_3683891875d7', [selectedTasks.length])"
               type="info"
               :closable="false"
               show-icon
@@ -1889,7 +1896,7 @@ function goToReversalList() {
                 style="width: 100%"
                 :loading="operatorsLoading"
                 :disabled="assignmentSaving"
-                no-data-text="本工厂没有可用报工员"
+                :no-data-text="t('production.batches_detail.text_4601efded387')"
               >
                 <el-option
                   v-for="op in operators"
@@ -1913,7 +1920,7 @@ function goToReversalList() {
 
             <div v-if="assignmentResult?.failed.length" class="assignment-failures">
               <CompatAlert
-                :title="`${assignmentResult.succeeded.length} 道成功，${assignmentResult.failed.length} 道失败`"
+                :title="t('production.batches_detail.text_901545aedb58', [assignmentResult.succeeded.length, assignmentResult.failed.length])"
                 :description="t('production.batches_detail.description_fc96ac1d4845')"
                 type="warning"
                 :closable="false"
@@ -1998,7 +2005,7 @@ function goToReversalList() {
     <!-- T140: 工序任务详情抽屉 (点击工序行弹出) -->
     <CompatDrawer
       v-model="taskDrawerVisible"
-      :title="selectedTask ? (selectedTask.processName || ('第' + selectedTask.processOrder + '道工序')) + ' 详情' : t('production.batches_detail.title_40270dec525b')"
+      :title="selectedTask ? (selectedTask.processName || t('production.batches_detail.text_1f2eb67b0eb2', [selectedTask.processOrder])) + t('production.batches_detail.text_c9d35ffd096c') : t('production.batches_detail.title_40270dec525b')"
       direction="rtl"
       size="420px"
     >
@@ -2147,7 +2154,7 @@ function goToReversalList() {
     >
       <!-- 批次上下文（fool-proof Rule 2） -->
       <CompatAlert
-        :title="`撤回批次: ${batch?.batchNumber || '#' + batchId}`"
+        :title="t('production.batches_detail.text_e36f5b9901af', [batch?.batchNumber || '#' + batchId])"
         type="warning"
         :closable="false"
         show-icon
@@ -2212,7 +2219,7 @@ function goToReversalList() {
         v-model="reversalReasonOther"
         type="textarea"
         :rows="2"
-        :placeholder="`可选: 补充说明（已选: ${reversalReasonSelected}）`"
+        :placeholder="t('production.batches_detail.text_7995698c6c97', [reversalReasonLabel])"
         maxlength="200"
         show-word-limit
       />

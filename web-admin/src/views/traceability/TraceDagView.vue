@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import ClayIllustration from '@/components/common/ClayIllustration.vue';
 /**
  * 溯源 DAG 追溯线 —— 原料批次 → 工序 → 本批次 → 质检 / 下游批次 / 出货 → 客户, 正查反查一张图。
@@ -9,7 +11,6 @@ import { VueFlow, Handle, MarkerType, Position, useVueFlow, type Dimensions, typ
 import { Background } from '@vue-flow/background';
 import { Controls, ControlButton } from '@vue-flow/controls';
 import type { FullTraceResponse } from '@/api/traceability';
-import { i18n } from '@/i18n';
 import { APP_SCROLL_SELECTOR } from '@/utils/returnNavigation';
 import { layoutTraceDag } from './traceDagLayout';
 import {
@@ -23,7 +24,6 @@ import {
   DAG_NODE_W,
   type TraceNodeKind,
 } from './traceGraph';
-
 import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
 import '@vue-flow/controls/dist/style.css';
@@ -41,16 +41,15 @@ const NODE_H = DAG_NODE_H;
 const FLOW_ID = 'trace-dag-flow';
 const ROOT_ID = 'root';
 const MAX_CANVAS_HEIGHT = 880;
-const { t } = i18n.global;
 
 const KIND_LABEL: Record<TraceNodeKind, string> = {
-  upstream: '上游',
-  stage: '工序',
-  root: '本批次',
-  quality: '质检',
-  downstream: '下游批次',
-  shipment: '出货',
-  customer: '客户',
+  get upstream() { return t('traceability.traceability_tracedagview.text_a9ab292ea9fe'); },
+  get stage() { return t('traceability.traceability_tracedagview.text_648cd106a0b7'); },
+  get root() { return t('traceability.traceability_tracedagview.text_0b44f5887dc3'); },
+  get quality() { return t('traceability.traceability_tracedagview.text_8a4bd8a4a5a9'); },
+  get downstream() { return t('traceability.traceability_tracedagview.text_a8a9d6f9a545'); },
+  get shipment() { return t('traceability.traceability_tracedagview.text_23068a5d80ce'); },
+  get customer() { return t('traceability.traceability_tracedagview.text_ad4af312dbc2'); },
 };
 const nodeIllustrations: Partial<Record<TraceNodeKind, string>> = {
   stage: 'trace-process',
@@ -271,7 +270,7 @@ const chainSummary = computed(() => {
   };
   walk('up', upstream);
   walk('down', downstream);
-  return `上游 ${upstream.size} 个节点，下游 ${downstream.size} 个节点`;
+  return t('traceability.traceability_tracedagview.text_e1538268941d', [upstream.size, downstream.size]);
 });
 
 function onNodeClick(id: string) {
@@ -285,23 +284,23 @@ function clearSelection() {
 }
 
 const actionLabel = computed(() => {
-  const t = selectedNode.value?.target;
-  if (!t) return '';
-  switch (t.type) {
-    case 'individual': return '查看源头个体';
-    case 'batch-evidence': return '查看投入产出与成本';
-    case 'quality': return '查看本批次质检';
-    case 'trace-batch': return `追溯批次 ${t.batchNumber}`;
+  const target = selectedNode.value?.target;
+  if (!target) return '';
+  switch (target.type) {
+    case 'individual': return t('traceability.traceability_tracedagview.text_3c31e6d849ce');
+    case 'batch-evidence': return t('traceability.traceability_tracedagview.text_354140be8c06');
+    case 'quality': return t('traceability.traceability_tracedagview.text_2f624affae13');
+    case 'trace-batch': return t('traceability.traceability_tracedagview.text_462516f9683d', [target.batchNumber]);
   }
   return '';
 });
 function runAction() {
-  const t = selectedNode.value?.target;
-  if (!t) return;
-  if (t.type === 'individual') emit('open-individual', t.id);
-  else if (t.type === 'batch-evidence') emit('open-evidence');
-  else if (t.type === 'quality') emit('open-quality');
-  else emit('open-batch', t.batchNumber);
+  const target = selectedNode.value?.target;
+  if (!target) return;
+  if (target.type === 'individual') emit('open-individual', target.id);
+  else if (target.type === 'batch-evidence') emit('open-evidence');
+  else if (target.type === 'quality') emit('open-quality');
+  else emit('open-batch', target.batchNumber);
 }
 
 const TONE_CLASS: Record<string, string> = {
@@ -330,7 +329,7 @@ const STATE_CLASS: Record<NodeState, string> = {
       :style="{ height: `${canvasHeight}px` }"
       data-testid="trace-dag-canvas"
       role="region"
-      aria-label="追溯线画布"
+      :aria-label="t('traceability.traceability_tracedagview.text_be3a7964b50a')"
       tabindex="0"
     >
       <VueFlow
@@ -381,7 +380,7 @@ const STATE_CLASS: Record<NodeState, string> = {
             <div class="font-semibold text-slate-900" :style="{ fontSize: `${DAG_FONT.title}px`, lineHeight: 1.4 }" :title="data.node.title" data-testid="dag-node-title">{{ data.node.title }}</div>
             <div v-for="l in data.node.lines" :key="l.label" class="flex justify-between gap-2 text-slate-600" :style="{ fontSize: `${DAG_FONT.line}px`, lineHeight: 1.45 }" data-testid="dag-node-line">
               <span class="shrink-0">{{ l.label }}</span>
-              <span :class="{ 'text-slate-400': l.value === '未记录' }">{{ l.value }}</span>
+              <span :class="{ 'text-slate-400': l.value === t('traceability.traceability_tracedagview.text_7450cc5b16e2') }">{{ l.value }}</span>
             </div>
             <Handle id="out-right" type="source" :position="Position.Right" class="trace-dag-handle" />
             <Handle id="out-left" type="source" :position="Position.Left" class="trace-dag-handle" />
@@ -424,7 +423,7 @@ const STATE_CLASS: Record<NodeState, string> = {
       <div class="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
         <div v-for="l in selectedNode.lines" :key="l.label" class="flex gap-2">
           <span class="text-slate-500">{{ l.label }}</span>
-          <span :class="{ 'text-slate-400': l.value === '未记录' }">{{ l.value }}</span>
+          <span :class="{ 'text-slate-400': l.value === t('traceability.traceability_tracedagview.text_7450cc5b16e2') }">{{ l.value }}</span>
         </div>
       </div>
       <p v-if="!selectedNode.linked" class="mt-2 text-xs text-amber-700" data-testid="trace-dag-unlinked">

@@ -160,7 +160,7 @@ async function submitCreate() {
       createdBy: userId.value,
     });
     if (r.success && r.data) {
-      ElMessage.success(`已创建 ECN: ${r.data.ecnNumber}`);
+      ElMessage.success(t('production.bom_ecnlist.text_1dc0354cc31c', [r.data.ecnNumber]));
       queryEcnId.value = r.data.id;
       ecnDetail.value = r.data;
       createDialogVisible.value = false;
@@ -176,7 +176,7 @@ async function submitCreate() {
 async function submitForApproval() {
   if (!ecnDetail.value || !factoryId.value) return;
   await ElMessageBox.confirm(
-    `提交 ECN ${ecnDetail.value.ecnNumber} 进入审批流?`,
+    t('production.bom_ecnlist.text_1caea05a9114', [ecnDetail.value.ecnNumber]),
     t('production.bom_ecnlist.message_9ebe36f8cf23'),
     { confirmButtonText: t('production.bom_ecnlist.confirmbuttontext_08a85f4ab4ba'), cancelButtonText: t('production.bom_ecnlist.cancelbuttontext_2cd0f3be8738'), type: 'info' },
   );
@@ -195,7 +195,7 @@ async function submitForApproval() {
 async function approve() {
   if (!ecnDetail.value || !factoryId.value || !userId.value) return;
   await ElMessageBox.confirm(
-    `审批通过 ECN ${ecnDetail.value.ecnNumber}? 将 cascade approve 关联的 BomVersion DRAFT.`,
+    t('production.bom_ecnlist.text_fa15f8e060a2', [ecnDetail.value.ecnNumber]),
     t('production.bom_ecnlist.message_417c2afc004e'),
     { confirmButtonText: t('production.bom_ecnlist.confirmbuttontext_1e9f2561b7cf'), cancelButtonText: t('production.bom_ecnlist.cancelbuttontext_2cd0f3be8738'), type: 'success' },
   );
@@ -214,12 +214,12 @@ async function approve() {
 async function reject() {
   if (!ecnDetail.value || !factoryId.value || !userId.value) return;
   const reason = await ElMessageBox.prompt(
-    `拒绝 ECN ${ecnDetail.value.ecnNumber}, 请输入原因:`,
+    t('production.bom_ecnlist.text_6787453047d3', [ecnDetail.value.ecnNumber]),
     t('production.bom_ecnlist.message_136de7a8c46f'),
     {
       confirmButtonText: t('production.bom_ecnlist.confirmbuttontext_136de7a8c46f'),
       cancelButtonText: t('production.bom_ecnlist.cancelbuttontext_2cd0f3be8738'),
-      inputValidator: (v: string): boolean | string => (v && v.trim().length > 0) || '原因不能为空',
+      inputValidator: (v: string): boolean | string => (v && v.trim().length > 0) || t('production.bom_ecnlist.text_aae88bfdc590'),
     },
   ).catch((): null => null);
   if (!reason) return;
@@ -542,7 +542,7 @@ onMounted(() => {
     <!-- Sprint 6 W4-C — Impact report dialog -->
     <CompatDialog
       v-model="impactDialogVisible"
-      :title="impactSourceEcn ? `影响报告 — ${impactSourceEcn.ecnNumber}` : t('production.bom_ecnlist.title_5bec115cae93')"
+      :title="impactSourceEcn ? t('production.bom_ecnlist.text_484356fc9bf5', [impactSourceEcn.ecnNumber]) : t('production.bom_ecnlist.title_5bec115cae93')"
       width="640px"
     >
       <div v-loading="impactLoading">

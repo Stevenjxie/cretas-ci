@@ -59,7 +59,7 @@ describe('批次详情深链定位 —— 接线契约 (缺陷51)', () => {
   it('✅ 保留3: 已完工工序的复选框仍禁用, 且原因文案未被改写', () => {
     expect(view).toContain('isTerminalTaskStatus(task.status) || assignmentSaving');
     expect(view).toContain('taskAssignmentDisabledReason(task.status)');
-    const taskAssignment = readFileSync(resolve(HERE, '../taskAssignment.ts'), 'utf8');
+    const taskAssignment = readExpandedSource(resolve(HERE, '../taskAssignment.ts'));
     expect(taskAssignment).toContain('这道工序已经完工，不能再改负责人');
   });
 

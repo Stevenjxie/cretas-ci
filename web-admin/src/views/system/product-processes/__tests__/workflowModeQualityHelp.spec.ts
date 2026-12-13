@@ -1,10 +1,10 @@
+import { readExpandedSource } from '@/__tests__/helpers/i18nSource';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(
-  resolve(import.meta.dirname, '../index.vue'),
-  'utf8',
+const source = readExpandedSource(
+  resolve(import.meta.dirname, '../index.vue')
 );
 const editorSource = readFileSync(
   resolve(import.meta.dirname, '../workflow/ProductProcessWorkflowEditor.vue'),

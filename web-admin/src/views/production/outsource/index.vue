@@ -24,13 +24,12 @@ import {
   exportOutsourceOrders,
   getOutsourceOrder,
   listOutsourceOrders,
-  LINE_STATUS_LABEL,
-  movementReasonText,
+
+  isFeeCompensation,
   movementShowsQuantity,
-  movementTypeText,
-  ORDER_STATUS_LABEL,
+
   ORDER_STATUS_TAG,
-  OUTSOURCE_TYPE_LABEL,
+
   type OutsourceOrderDetail,
   type OutsourceOrderStatus,
   type OutsourceOrderSummary,
@@ -49,6 +48,29 @@ const createVisible = ref(false);
 const exporting = ref(false);
 watch([factoryId, () => authStore.user?.id, canCreate], () => { createVisible.value = false; });
 
+const ORDER_STATUS_LABEL = {
+  get DRAFT() { return t('production.outsource_index.text_2a2fd29bd27a'); },
+  get RELEASED() { return t('production.outsource_index.text_26ad92b5ae57'); },
+  get CLOSED() { return t('production.outsource_index.text_8c09bfd463a1'); },
+  get CANCELLED() { return t('production.outsource_index.text_a37778f17c5f'); },
+};
+const LINE_STATUS_LABEL = {
+  get OPEN() { return t('production.outsource_index.text_dc9591e56d50'); },
+  get COMPLETED() { return t('production.outsource_index.text_f28461bb49c8'); },
+  get CANCELLED() { return t('production.outsource_index.text_a37778f17c5f'); },
+};
+const OUTSOURCE_TYPE_LABEL = {
+  get PROCESS() { return t('production.outsource_index.text_6bafd42c6e5a'); },
+  get WHOLE() { return t('production.outsource_index.text_7191dbeb9d56'); },
+};
+const MOVEMENT_LABEL = {
+  get ISSUE() { return t('production.outsource_index.text_57f08e934760'); },
+  get MATERIAL_RETURN() { return t('production.outsource_index.text_63dfcb81abf4'); },
+  get RECEIVE() { return t('production.outsource_index.text_f4c5c6e23dd4'); },
+  get CONSUME() { return t('production.outsource_index.text_0745d94e813e'); },
+  get GOODS_RETURN() { return t('production.outsource_index.text_28ea9851fa65'); },
+  get LOSS() { return t('production.outsource_index.text_efb295278025'); },
+};
 const STATUS_OPTIONS: OutsourceOrderStatus[] = ['DRAFT', 'RELEASED', 'CLOSED', 'CANCELLED'];
 
 const statusFilter = ref<OutsourceOrderStatus[]>(['DRAFT', 'RELEASED']);
@@ -69,56 +91,56 @@ const detailLoading = ref(false);
 const detailError = ref('');
 const activeTab = ref<'lines' | 'balances' | 'movements'>('lines');
 
-const STATUS_ITEMS = STATUS_OPTIONS.map((s) => ({ label: ORDER_STATUS_LABEL[s], value: s }));
+const STATUS_ITEMS = computed(() => STATUS_OPTIONS.map((s) => ({ label: ORDER_STATUS_LABEL[s], value: s })));
 const BADGE_COLOR = { info: 'neutral', primary: 'primary', success: 'success', warning: 'warning' } as const;
 const R = { class: { th: 'text-right', td: 'text-right' } };
-const listColumns: TableColumn<OutsourceOrderSummary>[] = [
-  { accessorKey: 'orderNo', header: '委外单号' },
-  { id: 'supplier', header: '委外厂' },
-  { id: 'status', header: '状态' },
-  { accessorKey: 'lineCount', header: '任务行', meta: R },
-  { id: 'received', header: '已收合格 / 计划', meta: R },
-  { id: 'balance', header: '委外厂结存', meta: R },
-  { id: 'fee', header: '加工费', meta: R },
-  { id: 'expected', header: '预计回厂' },
-  { id: 'created', header: '创建时间' },
-];
-const lineColumns: TableColumn<OutsourceOrderDetail['lines'][number]>[] = [
-  { accessorKey: 'lineNo', header: '行' },
-  { id: 'type', header: '类型' },
-  { id: 'plan', header: '工单 / 工序' },
-  { id: 'output', header: '产出' },
-  { id: 'planned', header: '计划', meta: R },
-  { id: 'goodDefect', header: '合格 / 不良', meta: R },
-  { id: 'returned', header: '退货 / 返工待收', meta: R },
-  { id: 'remaining', header: '剩余应收', meta: R },
-  { id: 'unitFee', header: '单价', meta: R },
-  { id: 'lineFee', header: '加工费', meta: R },
-  { id: 'lineStatus', header: '状态' },
-];
-const balanceColumns: TableColumn<OutsourceOrderDetail['balances'][number]>[] = [
-  { id: 'line', header: '行' },
-  { accessorKey: 'batchNumber', header: '委外仓批次' },
-  { id: 'material', header: '物料' },
-  { id: 'issued', header: '发出', meta: R },
-  { id: 'current', header: '结存', meta: R },
-  { id: 'price', header: '单价', meta: R },
-];
-const movementColumns: TableColumn<OutsourceOrderDetail['movements'][number]>[] = [
-  { id: 'date', header: '日期' },
-  { id: 'mtype', header: '类型' },
-  { id: 'mline', header: '行' },
-  { id: 'source', header: '来源批次' },
-  { id: 'target', header: '去向批次' },
-  { id: 'qty', header: '数量', meta: R },
-  { id: 'amount', header: '金额', meta: R },
-  { id: 'reason', header: '原因' },
-  { id: 'created', header: '录入时间' },
-];
+const listColumns = computed<TableColumn<OutsourceOrderSummary>[]>(() => [
+  { accessorKey: 'orderNo', header: t('production.outsource_index.text_41d243804344') },
+  { id: 'supplier', header: t('production.outsource_index.text_92e7302ff837') },
+  { id: 'status', header: t('production.outsource_index.text_6320b4a8722a') },
+  { accessorKey: 'lineCount', header: t('production.outsource_index.text_c1b144ad3f74'), meta: R },
+  { id: 'received', header: t('production.outsource_index.text_d7d1050a43dd'), meta: R },
+  { id: 'balance', header: t('production.outsource_index.text_a843bc4b8cbf'), meta: R },
+  { id: 'fee', header: t('production.outsource_index.text_9e0f2e9c406f'), meta: R },
+  { id: 'expected', header: t('production.outsource_index.text_c0c70afecf76') },
+  { id: 'created', header: t('production.outsource_index.text_07ec86e0f1d4') },
+]);
+const lineColumns = computed<TableColumn<OutsourceOrderDetail['lines'][number]>[]>(() => [
+  { accessorKey: 'lineNo', header: t('production.outsource_index.text_4cc7b00050cb') },
+  { id: 'type', header: t('production.outsource_index.text_ba40014ff496') },
+  { id: 'plan', header: t('production.outsource_index.text_0f8429f0b1bc') },
+  { id: 'output', header: t('production.outsource_index.text_4c97f9db086d') },
+  { id: 'planned', header: t('production.outsource_index.text_0f6b1949b093'), meta: R },
+  { id: 'goodDefect', header: t('production.outsource_index.text_2e881c8a18d2'), meta: R },
+  { id: 'returned', header: t('production.outsource_index.text_117f333ce089'), meta: R },
+  { id: 'remaining', header: t('production.outsource_index.text_5b07802f1f5a'), meta: R },
+  { id: 'unitFee', header: t('production.outsource_index.text_af05b87cf68d'), meta: R },
+  { id: 'lineFee', header: t('production.outsource_index.text_9e0f2e9c406f'), meta: R },
+  { id: 'lineStatus', header: t('production.outsource_index.text_6320b4a8722a') },
+]);
+const balanceColumns = computed<TableColumn<OutsourceOrderDetail['balances'][number]>[]>(() => [
+  { id: 'line', header: t('production.outsource_index.text_4cc7b00050cb') },
+  { accessorKey: 'batchNumber', header: t('production.outsource_index.text_5f5ce7e0418c') },
+  { id: 'material', header: t('production.outsource_index.text_6446454e8e36') },
+  { id: 'issued', header: t('production.outsource_index.text_0271678492b8'), meta: R },
+  { id: 'current', header: t('production.outsource_index.text_25f897ec4f96'), meta: R },
+  { id: 'price', header: t('production.outsource_index.text_af05b87cf68d'), meta: R },
+]);
+const movementColumns = computed<TableColumn<OutsourceOrderDetail['movements'][number]>[]>(() => [
+  { id: 'date', header: t('production.outsource_index.text_70d0c1b33626') },
+  { id: 'mtype', header: t('production.outsource_index.text_ba40014ff496') },
+  { id: 'mline', header: t('production.outsource_index.text_4cc7b00050cb') },
+  { id: 'source', header: t('production.outsource_index.text_a4152d73d258') },
+  { id: 'target', header: t('production.outsource_index.text_dd362bffc170') },
+  { id: 'qty', header: t('production.outsource_index.text_5e29d121dda0'), meta: R },
+  { id: 'amount', header: t('production.outsource_index.text_ffc624300de8'), meta: R },
+  { id: 'reason', header: t('production.outsource_index.text_f029d9cb4a76') },
+  { id: 'created', header: t('production.outsource_index.text_10d8d95351a8') },
+]);
 const DETAIL_TABS: TabsItem[] = [
-  { label: t('production.outsource_index.label_c1b144ad3f74'), value: 'lines', slot: 'lines' },
-  { label: t('production.outsource_index.label_a843bc4b8cbf'), value: 'balances', slot: 'balances' },
-  { label: t('production.outsource_index.label_03eef2582d40'), value: 'movements', slot: 'movements' },
+  { get label() { return t('production.outsource_index.label_c1b144ad3f74'); }, value: 'lines', slot: 'lines' },
+  { get label() { return t('production.outsource_index.label_a843bc4b8cbf'); }, value: 'balances', slot: 'balances' },
+  { get label() { return t('production.outsource_index.label_03eef2582d40'); }, value: 'movements', slot: 'movements' },
 ];
 function clearFilters() {
   keyword.value = '';
@@ -162,12 +184,12 @@ async function load() {
       total.value = res.data.totalElements ?? 0;
     } else {
       loadFailed.value = true;
-      loadError.value = res.message || '委外单加载失败';
+      loadError.value = res.message || t('production.outsource_index.text_b0fdc160b135');
       ElMessage.error(loadError.value);
     }
   } catch (e) {
     loadFailed.value = true;
-    loadError.value = errorText(e, '委外单加载失败，请稍后重试');
+    loadError.value = errorText(e, t('production.outsource_index.text_04a2f1428e4b'));
     ElMessage.error(loadError.value);
   } finally {
     loading.value = false;
@@ -221,9 +243,9 @@ async function openDetail(orderId: string) {
   try {
     const res = await getOutsourceOrder(factoryId.value, orderId);
     if (res.success) detail.value = res.data;
-    else detailError.value = res.message || '委外单详情加载失败';
+    else detailError.value = res.message || t('production.outsource_index.text_938249518e8e');
   } catch (e) {
-    detailError.value = errorText(e, '委外单详情加载失败');
+    detailError.value = errorText(e, t('production.outsource_index.text_938249518e8e'));
   } finally {
     detailLoading.value = false;
   }
@@ -287,7 +309,7 @@ watch(() => route.query.orderId, (q) => {
           <ListEmptyExplain
             :load-error="loadError"
             :filtered="hasFilter"
-            empty-title="还没有委外单"
+            :empty-title="t('production.outsource_index.text_7a37aaa38a49')"
             :empty-hint="t(canCreate ? 'production.outsource.emptyCreateHint' : 'production.outsource.emptyHint')"
             @retry="load"
             @clear-filter="clearFilters"
@@ -316,7 +338,7 @@ watch(() => route.query.orderId, (q) => {
     <USlideover
       :open="detailVisible"
       side="right"
-      :title="detail ? `委外单 ${detail.orderNo} — ${detail.supplierName ?? detail.supplierId}` : t('production.outsource_index.title_ecf80ccae82d')"
+      :title="detail ? t('production.outsource_index.text_4ba7c2716cec', [detail.orderNo, detail.supplierName ?? detail.supplierId]) : t('production.outsource_index.title_ecf80ccae82d')"
       :description="t('production.outsource_index.description_a9f414aff600')"
       :ui="{ content: 'cs-outsource-slide', description: 'sr-only' }"
       @update:open="onDrawerChange"
@@ -333,7 +355,7 @@ watch(() => route.query.orderId, (q) => {
             <div><dt>{{ t('production.outsource_index.text_1e8712c6da39') }}</dt><dd class="num">{{ money(detail.feeAmount) }}</dd></div>
             <div><dt>{{ t('production.outsource_index.text_f8b9d0d6d2ed') }}</dt><dd>{{ time(detail.releasedAt) }}</dd></div>
             <div><dt>{{ t('production.outsource_index.text_99eae218558f') }}</dt><dd>{{ time(detail.closedAt) }}</dd></div>
-            <div><dt>{{ t('production.outsource_index.text_a843bc4b8cbf') }}</dt><dd>{{ balanceTotal ? `${balanceTotal} 个批次未清` : t('production.outsource_index.text_8e840f020156') }}</dd></div>
+            <div><dt>{{ t('production.outsource_index.text_a843bc4b8cbf') }}</dt><dd>{{ balanceTotal ? t('production.outsource_index.text_29e1c4c82e46', [balanceTotal]) : t('production.outsource_index.text_8e840f020156') }}</dd></div>
             <div v-if="detail.remark" class="wide"><dt>{{ t('production.outsource_index.text_daede9881787') }}</dt><dd>{{ detail.remark }}</dd></div>
           </dl>
 
@@ -372,13 +394,13 @@ watch(() => route.query.orderId, (q) => {
               <UTable :data="detail.movements" :columns="movementColumns" class="cs-table" data-testid="outsource-movements">
                 <template #empty>{{ t('production.outsource_index.text_00d73a8bfc7d') }}</template>
                 <template #date-cell="{ row }">{{ row.original.bizDate ?? '—' }}</template>
-                <template #mtype-cell="{ row }">{{ movementTypeText(row.original) }}</template>
+                <template #mtype-cell="{ row }">{{ isFeeCompensation(row.original) ? t('production.outsource_index.text_7176cdb385b0') : MOVEMENT_LABEL[row.original.movementType as keyof typeof MOVEMENT_LABEL] ?? row.original.movementType }}</template>
                 <template #mline-cell="{ row }">{{ lineNoById[row.original.lineId] ?? '—' }}</template>
                 <template #source-cell="{ row }">{{ row.original.sourceBatchNumber ?? '—' }}</template>
                 <template #target-cell="{ row }">{{ row.original.targetBatchNumber ?? '—' }}</template>
                 <template #qty-cell="{ row }"><span class="num">{{ movementShowsQuantity(row.original) ? num(row.original.quantity, row.original.unit) : '—' }}</span><span v-if="row.original.defectQuantity" class="muted"> {{ t('production.outsource_index.text_cd201ae553f1') }} {{ row.original.defectQuantity }})</span></template>
                 <template #amount-cell="{ row }"><span class="num">{{ money(row.original.amount) }}</span></template>
-                <template #reason-cell="{ row }">{{ movementReasonText(row.original) }}</template>
+                <template #reason-cell="{ row }">{{ isFeeCompensation(row.original) ? t('production.outsource_index.text_87717454bd59') : row.original.reason }}</template>
                 <template #created-cell="{ row }">{{ time(row.original.createdAt) }}</template>
               </UTable>
             </template>

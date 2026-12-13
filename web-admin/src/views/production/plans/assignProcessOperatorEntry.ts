@@ -25,7 +25,7 @@ import type { ProductionDocumentTrace, ProductionTraceDocument } from '@/types/p
 export const ASSIGN_OPERATOR_FOCUS_QUERY_KEY = 'focusAssignment';
 
 /** 计划尚未生成任何成品批次(还没开工/尚未 spawn)时的提示文案。 */
-export const PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP = '计划尚未生成成品批次';
+export const PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP = 'production.plans_assignprocessoperatorentry.text_40ba1ef5e720';
 
 /**
  * 从计划的单据追踪响应里，挑出「正式生产批次」(即成品批次，已排除 CLERK_WIP 内部工件)。

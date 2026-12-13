@@ -153,14 +153,14 @@ watch(() => [factoryId.value, authStore.user?.id] as const, async ([nextFactory,
     const response = await getRecentTraceability(nextFactory, 1, 20);
     if (request !== recentLookupSequence || requestedFactory !== factoryId.value || requestedActor !== authStore.user?.id) return;
     if (!response.success || !response.data || !Array.isArray(response.data.content)) {
-      throw new Error(response.message || '最近批次数据格式错误，请重试');
+      throw new Error(response.message || t('traceability.traceability_index.text_61149d275144'));
     }
     recentBatches.value = response.data.content;
     recentBatchesStatus.value = 'ready';
   } catch (error) {
     if (request !== recentLookupSequence || requestedFactory !== factoryId.value || requestedActor !== authStore.user?.id) return;
     recentBatchesStatus.value = 'error';
-    recentBatchesError.value = String((error as Error)?.message || '最近批次加载失败');
+    recentBatchesError.value = String((error as Error)?.message || t('traceability.traceability_index.text_26b94b4aa521'));
   }
 }, { immediate: true });
 
@@ -211,7 +211,7 @@ async function lookupSalesOrders() {
   } catch (error) {
     if (request !== salesLookupSequence || requestedFactory !== factoryId.value || requestedActor !== authStore.user?.id) return;
     salesLookupStatus.value = 'error';
-    salesLookupError.value = String((error as Error)?.message || '销售单查询失败');
+    salesLookupError.value = String((error as Error)?.message || t('traceability.traceability_index.text_51cd38f56e94'));
   }
 }
 
@@ -237,13 +237,13 @@ async function selectSalesOrder(order: SalesOrderTraceOption) {
     if (request !== salesLookupSequence || requestedFactory !== factoryId.value || requestedActor !== authStore.user?.id) return;
     salesPlans.value = plans;
     salesBatches.value = batches;
-    if (!documentTrace.success || !documentTrace.data) throw new Error(documentTrace.message || '销售单据链路返回格式错误，请重试');
+    if (!documentTrace.success || !documentTrace.data) throw new Error(documentTrace.message || t('traceability.traceability_index.text_83cb6d0e4a26'));
     salesDocumentTrace.value = documentTrace.data;
     salesLookupStatus.value = 'ready';
   } catch (error) {
     if (request !== salesLookupSequence || requestedFactory !== factoryId.value || requestedActor !== authStore.user?.id) return;
     salesLookupStatus.value = 'error';
-    salesLookupError.value = String((error as Error)?.message || '销售单关联链路查询失败');
+    salesLookupError.value = String((error as Error)?.message || t('traceability.traceability_index.text_9a420c091688'));
   }
 }
 
@@ -266,7 +266,7 @@ function selectSalesBatch(batch: ProductionBatchTraceOption, plan: ProductionPla
 async function runQuery(batchNumber: string) {
   if (!factoryId.value) {
     status.value = 'error';
-    errorMessage.value = '当前账号没有工厂信息，无法查询溯源';
+    errorMessage.value = t('traceability.traceability_index.text_0c2af89d10d3');
     return;
   }
   const request = ++requestSequence;
@@ -284,7 +284,7 @@ async function runQuery(batchNumber: string) {
     if (res.success && res.data) {
       if (res.data.production.factoryId !== requestedFactory) {
         status.value = 'error';
-        errorMessage.value = '返回批次与当前工厂不一致，请重新查询';
+        errorMessage.value = t('traceability.traceability_index.text_13c1382ba1b8');
         return;
       }
       trace.value = res.data;
@@ -292,7 +292,7 @@ async function runQuery(batchNumber: string) {
     } else {
       // 拦截器对 success:false 一律 reject, 这个分支正常到不了; 到了就是拦截器变了。
       status.value = 'error';
-      errorMessage.value = res.message || '溯源查询失败';
+      errorMessage.value = res.message || t('traceability.traceability_index.text_075de7fd8f56');
     }
   } catch (error) {
     if (!isCurrent()) return;
@@ -300,7 +300,7 @@ async function runQuery(batchNumber: string) {
       status.value = 'not-found';
     } else {
       status.value = 'error';
-      errorMessage.value = String((error as Error)?.message || '溯源查询失败');
+      errorMessage.value = String((error as Error)?.message || t('traceability.traceability_index.text_075de7fd8f56'));
     }
   }
 }
@@ -325,12 +325,12 @@ async function downloadEvidencePack(batchNumber: string, withGaps: boolean) {
   evidenceBusy.value = true;
   try {
     const blob = await exportEvidencePack(fid, batchNumber);
-    saveBlob(blob, `验厂证据包-${batchNumber}.zip`);
+    saveBlob(blob, t('traceability.traceability_index.text_507c65bb1dc2', [batchNumber]));
     evidenceNotice.value = withGaps
-      ? { type: 'warning', text: `已下载带缺口的证据包（共 ${evidenceGaps.value.length} 项缺口，见概要表）。证据尚不齐全，不能当作完整证据使用。` }
-      : { type: 'success', text: '验厂证据包已下载，证据齐全。' };
+      ? { type: 'warning', text: t('traceability.traceability_index.text_1da0cc5bdac7', [evidenceGaps.value.length]) }
+      : { type: 'success', text: t('traceability.traceability_index.text_59eb76a422d6') };
   } catch (error) {
-    evidenceNotice.value = { type: 'error', text: `证据包下载失败：${String((error as Error)?.message || '未知错误')}` };
+    evidenceNotice.value = { type: 'error', text: t('traceability.traceability_index.text_60d9040f7ac2', [String((error as Error)?.message || t('traceability.traceability_index.text_13a46616e16f'))]) };
   } finally {
     evidenceBusy.value = false;
   }
@@ -354,11 +354,11 @@ async function handleExportEvidencePack() {
     evidenceNotice.value = {
       type: 'warning',
       text: pack.status === 'GAPS'
-        ? `证据不齐全，缺 ${pack.missingEvidence.length} 项。补齐前不建议用于验厂。`
-        : `证据包状态异常（${pack.status}），无法确认证据齐全。`,
+        ? t('traceability.traceability_index.text_19d088b4d443', [pack.missingEvidence.length])
+        : t('traceability.traceability_index.text_09873bda137f', [pack.status]),
     };
   } catch (error) {
-    evidenceNotice.value = { type: 'error', text: `证据包导出失败：${String((error as Error)?.message || '未知错误')}` };
+    evidenceNotice.value = { type: 'error', text: t('traceability.traceability_index.text_8329cb5192f9', [String((error as Error)?.message || t('traceability.traceability_index.text_13a46616e16f'))]) };
   } finally {
     evidenceBusy.value = false;
   }
@@ -381,7 +381,7 @@ async function loadRecallImpact() {
     const impact = await getRecallImpact(fid, 'PRODUCTION_BATCH', String(batchId));
     if (seq === impactSequence) recallImpact.value = impact;
   } catch (error) {
-    if (seq === impactSequence) recallImpactError.value = String((error as Error)?.message || '召回影响面查询失败');
+    if (seq === impactSequence) recallImpactError.value = String((error as Error)?.message || t('traceability.traceability_index.text_b51d3dc84bb3'));
   } finally {
     if (seq === impactSequence) recallImpactLoading.value = false;
   }
@@ -389,16 +389,16 @@ async function loadRecallImpact() {
 watch(() => trace.value?.production.batchNumber, () => { void loadRecallImpact(); });
 const { t } = useT();
 function boxText(totals?: BoxTotals | null, kind: 'stock' | 'shipped' = 'stock'): string {
-  if (!totals) return '无法折算：本次没有算出箱数';
-  if (totals.complete && totals.totalBoxQuantity != null) return `${totals.totalBoxQuantity} 箱`;
-  const known = totals.knownBoxSubtotal != null ? `；已能折算的部分 ${totals.knownBoxSubtotal} 箱` : '';
+  if (!totals) return t('traceability.traceability_index.text_d4b28e86b083');
+  if (totals.complete && totals.totalBoxQuantity != null) return t('traceability.traceability_index.text_12bdd0683a10', [totals.totalBoxQuantity]);
+  const known = totals.knownBoxSubtotal != null ? t('traceability.traceability_index.text_6a69f0ce8125', [totals.knownBoxSubtotal]) : '';
   // B8: 追溯范围里根本没有成品批次 / 发货单时, 缺的不是箱规 —— 如实说缺什么, 不让人去补箱规
   const codes = new Set((recallImpact.value?.boxExposure?.gaps ?? []).map((g) => g.code));
   if (codes.has('FINISHED_BATCH_SCOPE_EMPTY')) {
-    return `无法折算（追溯范围内没有成品入库批次，箱数按成品入库与发货记录折算，与箱规无关）${known}`;
+    return t('traceability.traceability_index.text_42e87ac1415f', [known]);
   }
   if (kind === 'shipped' && codes.has('SHIPMENT_SCOPE_EMPTY')) {
-    return `无法折算（追溯范围内没有可核验的发货单）${known}`;
+    return t('traceability.traceability_index.text_cb87c43a6614', [known]);
   }
   return t('common.recallBox.unknownSources', { count: totals.unknownSourceCount }) + known;
 }
@@ -488,7 +488,7 @@ function processQuantities(stage: ProcessingStageInfo): string {
   const legacyUnit = stage.stageType === 'PROCESS_SHEET' ? '' : 'kg';
   const inputUnit = stage.inputUnit || legacyUnit;
   const outputUnit = stage.outputUnit || legacyUnit;
-  return `${stage.inputWeight} ${inputUnit ? displayProcessUnit(inputUnit) : '（单位未记录）'} → ${stage.outputWeight} ${outputUnit ? displayProcessUnit(outputUnit) : '（单位未记录）'}`;
+  return `${stage.inputWeight} ${inputUnit ? displayProcessUnit(inputUnit) : t('traceability.traceability_index.text_39907d6930b3')} → ${stage.outputWeight} ${outputUnit ? displayProcessUnit(outputUnit) : t('traceability.traceability_index.text_39907d6930b3')}`;
 }
 function dateOnly(value?: string | null): string {
   return value ? value.split('T')[0] : '';
@@ -637,7 +637,7 @@ function openIndividual(id: string) {
     <CompatResult
       v-else-if="status === 'not-found'"
       icon="warning"
-      :title="`未找到批次 ${queriedBatch}`"
+      :title="t('traceability.traceability_index.text_af82422cdd30', [queriedBatch])"
       :sub-title="t('traceability.index.sub_title_c416567c1d8c')"
       data-testid="trace-not-found"
     />
@@ -646,7 +646,7 @@ function openIndividual(id: string) {
     <CompatAlert
       v-else-if="status === 'error'"
       type="error"
-      :title="`溯源查询失败：${errorMessage}`"
+      :title="t('traceability.traceability_index.text_c5ca73297bb9', [errorMessage])"
       :closable="false"
       show-icon
       data-testid="trace-error"
@@ -685,7 +685,7 @@ function openIndividual(id: string) {
             </template>
             <CompatDescriptions :column="2" size="default">
               <CompatDescriptionsItem v-for="row in productionRows" :key="row.label" :label="row.label">
-                <span :class="{ mono: row.label === '批次号' }">{{ row.value }}</span>
+                <span :class="{ mono: row.label === t('traceability.traceability_index.text_cb5386f1a98a') }">{{ row.value }}</span>
               </CompatDescriptionsItem>
               <CompatDescriptionsItem v-if="qualityLabel" :label="t('traceability.index.label_a19057a3d4b3')">
                 <CompatTag :type="qualityStatusTag(trace.production.qualityStatus)" size="small" data-testid="quality-status">
@@ -814,7 +814,7 @@ function openIndividual(id: string) {
           <CompatTableColumn prop="operatorName" :label="t('traceability.index.label_454ed9f387d4')" width="120" />
           <CompatTableColumn prop="equipmentName" :label="t('traceability.index.label_e1506406a5bd')" width="140" />
           <CompatTableColumn :label="t('traceability.index.label_e77e3d58b0dc')" width="100">
-            <template #default="{ row }">{{ row.durationMinutes != null ? `${row.durationMinutes} 分钟` : '' }}</template>
+            <template #default="{ row }">{{ row.durationMinutes != null ? t('traceability.traceability_index.text_c65627ead130', [row.durationMinutes]) : '' }}</template>
           </CompatTableColumn>
           <CompatTableColumn :label="t('traceability.index.label_282d8f66c77e')" width="160">
             <template #default="{ row }">
@@ -885,7 +885,7 @@ function openIndividual(id: string) {
             <template #default="{ row }">{{ dateOnly(row.inspectionDate) }}</template>
           </CompatTableColumn>
           <CompatTableColumn :label="t('traceability.index.label_d264b078ab42')" width="120">
-            <template #default="{ row }">{{ row.inspectorName || (row.inspectorId != null ? `编号 #${row.inspectorId}` : '') }}</template>
+            <template #default="{ row }">{{ row.inspectorName || (row.inspectorId != null ? t('traceability.traceability_index.text_a23222f6b986', [row.inspectorId]) : '') }}</template>
           </CompatTableColumn>
           <CompatTableColumn :label="t('traceability.index.label_bb7ef73495dd')" width="120">
             <template #default="{ row }">
