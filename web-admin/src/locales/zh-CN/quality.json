@@ -1163,6 +1163,7 @@
   "quality.sampleConsumption.register": "登记抽样",
   "quality.sampleConsumption.retry": "重试",
   "quality.sampleConsumption.reverse": "样品退回",
+  "quality.sampleConsumption.stockActionTitle": "退样后需处理库存",
   "quality.sampleConsumption.reverseHint": "确认样品实物已经退回后再冲销，库存会加回原批次。",
   "quality.sampleConsumption.save": "保存",
   "quality.sampleConsumption.saveError": "保存失败，请重试",

@@ -254,6 +254,7 @@
   "quality.sampleConsumption.confirmSubmit": "Conferma e scala",
   "quality.sampleConsumption.cancelRecord": "Annulla registrazione",
   "quality.sampleConsumption.reverse": "Campione restituito",
+  "quality.sampleConsumption.stockActionTitle": "Scorte da verificare dopo la restituzione del campione",
   "quality.sampleConsumption.reverseHint": "Stornare solo dopo il rientro fisico del campione. La scorta torna al lotto originale.",
   "quality.sampleConsumption.summary": "{item} (lotto {batch}) {quantity} {unit}",
   "quality.sampleConsumption.dispositionTitle": "Destinazione del campione",

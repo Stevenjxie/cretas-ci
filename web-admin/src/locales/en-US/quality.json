@@ -254,6 +254,7 @@
   "quality.sampleConsumption.confirmSubmit": "Confirm and deduct",
   "quality.sampleConsumption.cancelRecord": "Cancel record",
   "quality.sampleConsumption.reverse": "Sample returned",
+  "quality.sampleConsumption.stockActionTitle": "Stock needs attention after sample return",
   "quality.sampleConsumption.reverseHint": "Reverse only after the sample is physically back. Stock returns to the original batch.",
   "quality.sampleConsumption.summary": "{item} (batch {batch}) {quantity} {unit}",
   "quality.sampleConsumption.dispositionTitle": "What happened to the sample",
