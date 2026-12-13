@@ -65,6 +65,20 @@ class ChartRole(str, Enum):
     TOOLTIP = "tooltip"  # Additional info
 
 
+def _looks_numeric_str(v) -> bool:
+    """Cheap check — string parses as float?"""
+    if not isinstance(v, str):
+        return False
+    s = v.strip().replace(',', '')
+    if not s:
+        return False
+    try:
+        float(s)
+        return True
+    except ValueError:
+        return False
+
+
 class FieldDetector:
     """Detects field types and properties from data"""
 
@@ -226,20 +240,6 @@ class FieldDetector:
             results.append(field_info)
 
         return results
-
-
-def _looks_numeric_str(v) -> bool:
-    """Cheap check — string parses as float?"""
-    if not isinstance(v, str):
-        return False
-    s = v.strip().replace(',', '')
-    if not s:
-        return False
-    try:
-        float(s)
-        return True
-    except ValueError:
-        return False
 
     def detect_single_field(self, field_name: str, values: pd.Series) -> dict:
         """

@@ -6,9 +6,11 @@
  */
 import { ref, computed, reactive, nextTick, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { useT } from '@/i18n-pilot/useT';
 import { useAuthStore } from '@/store/modules/auth';
 import {
   uploadAndAnalyze,
+  enrichSheetAnalysis,
   // Step 2D+2-5 (Apr 20 2026): async path now does full streaming persist
   // (smart_bi_dynamic_data + field_definitions) — wiring it in for files >50MB
   // so customers get 200K+ rows without the sync-path 65K cap and without
@@ -42,8 +44,10 @@ import {
 import { KPICard, AIInsightPanel } from '@/components/smartbi';
 import { usePermissionStore } from '@/store/modules/permission';
 import echarts from '@/utils/echarts';
+import SheetInfoStrip from './analysis/SheetInfoStrip.vue';
 import { PRICE_MASKED_TEXT, previewCell } from '@/utils/priceMask';
 
+const { t } = useT();
 const router = useRouter();
 const rootRef = ref<HTMLDivElement>();
 
@@ -64,7 +68,11 @@ const steps = [
 // 分析结果
 const analysisResult = ref<AnalysisResult | null>(null);
 const kpiData = ref<KPIData[]>([]);
-const chartConfigs = ref<ChartConfig[]>([]);
+const chartConfigs = ref<Pick<ChartConfig, 'title' | 'option'>[]>([]);
+const chartNotice = ref('');
+const recommendedChartType = ref('');
+const analyzing = ref(false);
+let analysisEpoch = 0;
 const chartInstances = new Map<string, echarts.ECharts>();
 
 // 解析后的原始数据 (用于传递给 Chat)
@@ -331,6 +339,7 @@ async function handleUpload(file: UploadFile) {
   }
 
   fileList.value = [file];
+  clearAnalysis();
 
   // Bug #25b: preview regions first; CSV skips the dialog (rarely stacked).
   if (ext !== 'csv') {
@@ -412,7 +421,7 @@ async function runUploadAndAnalyze(rawFile: File, region?: TableRegion) {
     parsedTableType.value = pr.table_type || '';
 
     // 保存分析结果
-    if (result.analysis) {
+    if (!result.requiresConfirmation && result.analysis) {
       analysisResult.value = result.analysis;
       kpiData.value = result.analysis.kpis || [];
     }
@@ -602,11 +611,59 @@ function cancelRegionSelection() {
   fileList.value = [];
 }
 
+function clearAnalysis() {
+  analysisEpoch++;
+  analyzing.value = false;
+  currentUploadId.value = null;
+  analysisResult.value = null;
+  kpiData.value = [];
+  chartConfigs.value = [];
+  chartNotice.value = '';
+  recommendedChartType.value = '';
+  chartInstances.forEach(chart => chart.dispose());
+  chartInstances.clear();
+}
+
+async function viewAnalysis() {
+  if (!allFieldsConfirmed.value || analyzing.value || currentStep.value !== 1) return;
+  const id = currentUploadId.value;
+  // Upload already persisted the full sheet. /upload/confirm belongs to the
+  // explicit save step and must not re-import the trimmed preview here.
+  if (!analysisResult.value?.success && id) {
+    const epoch = ++analysisEpoch;
+    const factory = factoryId.value;
+    const active = () => epoch === analysisEpoch && factory === factoryId.value;
+    analyzing.value = true;
+    try {
+      const result = await enrichSheetAnalysis(id, false, undefined, active);
+      if (!active()) return;
+      if (!result.success) {
+        ElMessage.error(result.error || t('smartbi.upload.analysisFailed'));
+        return;
+      }
+      analysisResult.value = { success: true, answer: result.aiAnalysis };
+      chartNotice.value = result.chartNotice || '';
+      recommendedChartType.value = result.charts?.[0]?.chartType || '';
+      chartConfigs.value = result.charts?.length
+        ? result.charts.map(chart => ({ title: chart.title, option: chart.config }))
+        : result.chartConfig && !result.chartNotice ? [{ option: result.chartConfig }] : [];
+    } catch (error) {
+      if (active()) ElMessage.error(error instanceof Error ? error.message : t('smartbi.upload.analysisFailed'));
+      return;
+    } finally {
+      if (epoch === analysisEpoch) analyzing.value = false;
+    }
+  }
+  currentStep.value = 2;
+  await nextTick();
+  renderCharts();
+}
+
 // 渲染所有图表
 function renderCharts() {
   chartConfigs.value.forEach((config, index) => {
     const chartId = `analysis-chart-${index}`;
-    const chartDom = document.getElementById(chartId);
+    const chartDom = rootRef.value?.querySelector<HTMLElement>(`#${chartId}`);
     if (!chartDom || !config.option) return;
 
     // 销毁旧图表
@@ -697,6 +754,7 @@ onMounted(() => {
 
 // 清理图表实例
 onUnmounted(() => {
+  analysisEpoch++;
   resizeObserver?.disconnect();
   resizeObserver = null;
   window.removeEventListener('resize', handleChartResize);
@@ -757,6 +815,7 @@ function prevStep() {
 
 // 重新开始
 function handleReset() {
+  clearAnalysis();
   currentStep.value = 0;
   fileList.value = [];
   selectedDataType.value = '';
@@ -1083,7 +1142,8 @@ function isPriceHeader(header: string): boolean {
           <el-button
             type="primary"
             :disabled="!allFieldsConfirmed"
-            @click="currentStep = 2"
+            :loading="analyzing"
+            @click="viewAnalysis"
           >
             查看分析结果
             <el-icon><ArrowRight /></el-icon>
@@ -1093,6 +1153,14 @@ function isPriceHeader(header: string): boolean {
 
       <!-- 步骤 3: AI 分析结果 -->
       <div v-show="currentStep === 2" class="step-content analysis-result">
+        <SheetInfoStrip
+          v-if="currentUploadId && analysisResult?.success"
+          :detected-data-type="parsedTableType"
+          :recommended-chart-type="recommendedChartType"
+          :chart-notice="chartNotice"
+          :saved-rows="parseResult.totalRows"
+          description=""
+        />
         <!-- KPI 卡片 -->
         <div v-if="kpiData.length > 0" class="kpi-grid">
           <KPICard
@@ -1147,8 +1215,7 @@ function isPriceHeader(header: string): boolean {
         <!-- 无分析结果时的提示 -->
         <div v-if="!analysisResult?.success && !kpiData.length" class="no-analysis">
           <el-icon :size="48" color="#909399"><DataAnalysis /></el-icon>
-          <p>暂无 AI 分析结果</p>
-          <p class="sub-text">您可以继续提问获取更多洞察</p>
+          <p>{{ t('smartbi.upload.fileNotSaved') }}</p>
         </div>
 
         <div class="step-actions">
