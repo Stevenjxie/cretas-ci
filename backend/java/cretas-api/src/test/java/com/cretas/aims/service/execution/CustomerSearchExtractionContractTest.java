@@ -218,6 +218,7 @@ class CustomerSearchExtractionContractTest {
         assertThat(data.path("keyword").asText()).isEqualTo("海桐");
         assertThat(data.path("customers").toString()).contains("海桐").doesNotContain("远山");
         verify(service).searchCustomersInActorScope("F006", "海桐");
+        verify(service, never()).searchCustomersInActorScope("F006", null);
         verify(service, never()).searchCustomersInActorScope("F006", "远山");
         verify(llm).chatWithTools(anyString(), anyString(), anyList());
     }

@@ -107,6 +107,8 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         int limit = Math.clamp(getInteger(params, "limit", 20), 1, 100);
         String keyword = getString(params, "keyword", "");
         boolean archiveInput = NamedReadQuery.hasArchiveTarget(input, NamedReadPhrases.Domain.CUSTOMER);
+        // 调用方可在请求 context 中预填 keyword。这里只用它决定非档案查询是否跳过原话解析；
+        // 实际检索词来自调度合并后的 params，客户范围仍由 searchCustomersInActorScope 限定。
         boolean suppliedKeyword = context.get("request") instanceof IntentExecuteRequest request
                 && request.getContext() != null && request.getContext().get("keyword") instanceof String supplied
                 && !supplied.isBlank();
