@@ -1,5 +1,6 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
+import { requestLanguage } from '@/i18n/network';
 
 export interface WorkspaceRouteSnapshot {
   fullPath: string;
@@ -208,6 +209,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     delete freshAt.value[cacheKeyFor(key)];   // 旧实例的计时跟着旧键一起作废
     closeEpochs.value[key] = (closeEpochs.value[key] || 0) + 1;
   }
+
+  // Server labels follow Accept-Language. Remount the active page now and
+  // inactive pages on next visit. Late responses stay on the old instances.
+  watch(requestLanguage, () => {
+    for (const tab of tabs.value) {
+      if (tab.dirty) continue;
+      invalidateCache(tab.key);
+      if (tab.key === activeKey.value) freshAt.value[cacheKeyFor(tab.key)] = Date.now();
+    }
+  });
 
   /**
    * 【方案 B: 时间兜底】切回一个已打开的标签时, 距上次取数太久就换缓存键让它重新 mount。
