@@ -243,7 +243,10 @@ public class SkillExecutorImpl implements SkillExecutor {
                         context.getUserId(), preflight.denied());
                 SkillResult refused = SkillResult.error(skill.getName(), preflight.unavailable()
                                 ? "权限校验暂不可用，未执行任何操作。"
-                                : "你没有运行「" + displayName(skill) + "」所需的全部权限（其中 " + preflight.denied().size()
+                                : preflight.refusedOnlyByFactorySwitch()
+                                ? switchedOffMessage(skill, preflight.switchedOff().size())
+                                : "你没有运行「" + displayName(skill) + "」所需的全部权限（共检查 " + preflight.checked()
+                                        + " 项，其中 " + (preflight.denied().size() - preflight.switchedOff().size())
                                         + " 项数据你在系统里无权直接查看），未执行任何操作。请联系工厂管理员开通对应权限。",
                         executedTools, System.currentTimeMillis() - startTime);
                 refused.setPermissionDenied(true);
@@ -1835,7 +1838,25 @@ public class SkillExecutorImpl implements SkillExecutor {
     }
 
     /** Result of the permission preflight: tools checked, tools denied, or the check unavailable. */
-    private record Preflight(int checked, List<String> denied, boolean unavailable) {
+    private record Preflight(int checked, List<String> denied, boolean unavailable, List<String> switchedOff) {
+        Preflight(int checked, List<String> denied, boolean unavailable) {
+            this(checked, denied, unavailable, List.of());
+        }
+
+        /**
+         * B108: 被拒的工具全是工厂功能开关关掉的 (含 DAG 节点的备用工具), 没有一项是调用人的权限问题。
+         * 仍然整项拒绝、什么都不跑 (#1769 终审第 1 条), 只是回复要说「功能被关了」而不是「你没权限」。
+         */
+        boolean refusedOnlyByFactorySwitch() {
+            return !unavailable && !denied.isEmpty() && switchedOff.containsAll(denied);
+        }
+    }
+
+    /** B108: 开关拒绝的回复。不点工具名 (内部标识), 只说原因和下一步。 */
+    static String switchedOffMessage(SkillDefinition skill, int switchedOffCount) {
+        return "「" + displayName(skill) + "」用到的功能里有 " + switchedOffCount
+                + " 项已在本厂「功能配置」中关闭（或本厂未开通），未执行任何操作。"
+                + "这不是你的账号权限问题；需要使用请联系工厂管理员在「功能配置」中开启。";
     }
 
     /** The gateway's own admission for a governed tool: principal re-read from the database, then policy resolve. */
@@ -1923,40 +1944,37 @@ public class SkillExecutorImpl implements SkillExecutor {
         Long userId = parseUserId(context.getUserId());
         String userRole = context.getUserRole();
         List<String> denied = new ArrayList<>();
+        List<String> switchedOff = new ArrayList<>();
         int checked = 0;
         for (String toolName : tools) {
             Optional<ToolExecutor> tool = toolRegistry.getExecutor(toolName);
             if (tool.isEmpty()) {
                 continue;  // missing tools fail at context validation
             }
-            // #1769 终审第 1 条: 执行期 executeSingleTool 遇工厂关掉的工具抛 "Tool disabled for factory"
-            // (DAG / 契约 / 多工具三路都经过它); 预检按同一个开关判, 候选与关键词抢先才不会放出点了就失败的 Skill。
-            if (com.cretas.aims.service.execution.ToolExecutionAdmission.toolDisabled(toolRegistry, factoryId, toolName)) {
-                checked++;
-                denied.add(toolName);
-                continue;
-            }
+            // Only callers who pass normal admission may learn the factory switch state.
+            boolean admitted;
             if (toolRuntimeRegistry != null && toolRuntimeRegistry.isGoverned(toolName)) {
-                checked++;
-                if (!gatewayAdmits(tool.get(), context)) {
-                    denied.add(toolName);
+                admitted = gatewayAdmits(tool.get(), context);
+            } else {
+                if (toolPermissionChain == null) {
+                    return new Preflight(checked, denied, true);
                 }
-                continue;
-            }
-            if (toolPermissionChain == null) {
-                return new Preflight(checked, denied, true);
+                Map<String, Object> rbacCtx = new HashMap<>();
+                com.cretas.aims.service.execution.TrustedExecutionContext.enforcePrincipal(
+                        rbacCtx, factoryId, userId, userRole);
+                var fixedIntent = tool.get() instanceof com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool
+                        ? com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool.canonicalIntent() : null;
+                admitted = toolPermissionChain.denyReason(tool.get(), factoryId, userRole, fixedIntent, rbacCtx).isEmpty();
             }
             checked++;
-            Map<String, Object> rbacCtx = new HashMap<>();
-            com.cretas.aims.service.execution.TrustedExecutionContext.enforcePrincipal(
-                    rbacCtx, factoryId, userId, userRole);
-            var fixedIntent = tool.get() instanceof com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool
-                    ? com.cretas.aims.ai.tool.impl.purchase.PurchaseGrantExecuteTool.canonicalIntent() : null;
-            if (toolPermissionChain.denyReason(tool.get(), factoryId, userRole, fixedIntent, rbacCtx).isPresent()) {
+            if (!admitted) {
                 denied.add(toolName);
+            } else if (com.cretas.aims.service.execution.ToolExecutionAdmission.toolDisabled(toolRegistry, factoryId, toolName)) {
+                denied.add(toolName);
+                switchedOff.add(toolName);
             }
         }
-        return new Preflight(checked, List.copyOf(denied), false);
+        return new Preflight(checked, List.copyOf(denied), false, List.copyOf(switchedOff));
     }
 
     private static Long parseUserId(String userId) {
