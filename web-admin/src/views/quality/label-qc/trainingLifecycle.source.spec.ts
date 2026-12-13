@@ -10,7 +10,9 @@ const source = (path: string): string =>
 describe('label QC training lifecycle UI contract', () => {
   const page = sourceWithChinese(source('src/views/quality/label-qc/index.vue'));
   const api = source('src/api/labelQc.ts');
-const workbench = sourceWithChinese(source('src/views/quality/label-qc/LabelQcReviewWorkbench.vue'));
+  // Compare shortcut bindings and their translated text for both static and reactive labels.
+  const workbench = sourceWithChinese(source('src/views/quality/label-qc/LabelQcReviewWorkbench.vue'))
+    .replace(/get text\(\) \{ return ('[^']+'); \}/g, 'text: $1');
 
   it('separates daily review, reviewed-data management, and archives', () => {
     expect(page).toContain('待人工审核');

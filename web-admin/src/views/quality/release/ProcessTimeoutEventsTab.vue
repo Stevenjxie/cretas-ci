@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
+import { translateUnitLabel } from '@/i18n/unitLabels';
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 
@@ -15,7 +16,6 @@ import { computed, onMounted, ref } from 'vue';
 
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import {
-  PROCESS_TIME_START_LABELS,
   decideProcessTimeEvent,
   listProcessTimeEventRecords,
   listProcessTimeEvents,
@@ -25,38 +25,51 @@ import {
 import { handleCatchError } from '@/utils/errorToast';
 import { displayProcessUnit } from '@/utils/processSheetUnits';
 import {
-  REVIEW_REJECT_TIP,
-  START_MISSING_RELEASE_TIP,
   formatBackendTime,
-  formatDuration,
   isReviewRecord,
   parseBackendTime,
-  recordKindText,
 } from '@/utils/processTimeLimit';
 
 const props = defineProps<{ factoryId: string }>();
 const emit = defineEmits<{ count: [value: number] }>();
 
-const eventColumns: TableColumn<ProcessTimeLimitEvent>[] = [
-  { accessorKey: 'batchNumber', header: '批次号' },
-  { accessorKey: 'processName', header: '工序' },
-  { id: 'limit', header: '时限' },
-  { id: 'start', header: '起算' },
-  { id: 'deadline', header: '截止' },
-  { id: 'overdue', header: '已超时' },
-  { id: 'qty', header: '超时数量' },
-  { id: 'actions', header: '操作' },
-];
-const recordColumns: TableColumn<ProcessTimeLimitEvent>[] = [
-  { id: 'result', header: '结果' },
-  { accessorKey: 'batchNumber', header: '批次号' },
-  { accessorKey: 'processName', header: '工序' },
-  { id: 'qty', header: '超时数量' },
-  { accessorKey: 'conclusion', header: '复检结论' },
-  { id: 'decidedBy', header: '处置人' },
-  { id: 'decidedAt', header: '处置时间' },
-  { id: 'validUntil', header: '放行有效到' },
-];
+const PROCESS_TIME_START_LABELS = {
+  get RAW_RECEIVED() { return t('quality.release.rawReceived'); },
+  get RAW_OUTBOUND() { return t('quality.release.rawOutbound'); },
+  get THAW_MARKED() { return t('quality.release.thaw'); },
+  get OUTPUT_POSTED() { return t('quality.release.posted'); },
+  get OUTPUT_REPORTED() { return t('quality.release.reported'); },
+  get UPSTREAM_COMPLETED() { return t('quality.release.completed'); },
+};
+function formatDuration(minutes: number) {
+  const h = Math.floor(Math.abs(minutes) / 60);
+  const m = Math.abs(minutes) % 60;
+  return !h ? t('quality.release.minutes', { m }) : !m ? t('quality.release.hours', { h }) : t('quality.release.duration', { h, m });
+}
+function recordKindText(item: ProcessTimeLimitEvent) {
+  if (item.recordKind === 'WARN_EXCEEDED') return t('quality.release.exceeded');
+  return item.recordKind === 'WARN_START_MISSING' ? t('quality.release.noStart') : null;
+}
+const eventColumns = computed<TableColumn<ProcessTimeLimitEvent>[]>(() => [
+  { accessorKey: 'batchNumber', header: t('quality.release.batchNumber') },
+  { accessorKey: 'processName', header: t('quality.firstArticle.process') },
+  { id: 'limit', header: t('quality.release.timeLimit') },
+  { id: 'start', header: t('quality.release.from') },
+  { id: 'deadline', header: t('quality.release.deadline') },
+  { id: 'overdue', header: t('quality.release.overdueBy') },
+  { id: 'qty', header: t('quality.release.overdueQuantity') },
+  { id: 'actions', header: t('quality.firstArticle.actions') },
+]);
+const recordColumns = computed<TableColumn<ProcessTimeLimitEvent>[]>(() => [
+  { id: 'result', header: t('quality.release.result') },
+  { accessorKey: 'batchNumber', header: t('quality.release.batchNumber') },
+  { accessorKey: 'processName', header: t('quality.firstArticle.process') },
+  { id: 'qty', header: t('quality.release.overdueQuantity') },
+  { accessorKey: 'conclusion', header: t('quality.release.reinspectionResult') },
+  { id: 'decidedBy', header: t('quality.release.handledBy') },
+  { id: 'decidedAt', header: t('quality.release.handledAt') },
+  { id: 'validUntil', header: t('quality.release.releaseValidUntil') },
+]);
 
 const loading = ref(false);
 const loadError = ref<string | null>(null);
@@ -70,41 +83,41 @@ const current = ref<ProcessTimeLimitEvent | null>(null);
 const decision = ref<ProcessTimeLimitDecision | null>(null);
 const conclusion = ref('');
 
-const RELEASE_PRESETS = ['复检感官合格', '中心温度复测合格', '微生物复检合格'];
-const REJECT_PRESETS = ['感官异常（异味/变色）', '中心温度不达标', '微生物超标', '超时过久，不再使用'];
-const conclusionPresets = computed(() => (decision.value === 'REJECTED' ? REJECT_PRESETS : RELEASE_PRESETS));
+const RELEASE_PRESETS = computed(() => [t('quality.release.sensoryRecheckPassed'), t('quality.release.coreTemperatureRecheckPassed'), t('quality.release.microbiologicalRecheckPassed')]);
+const REJECT_PRESETS = computed(() => [t('quality.release.abnormalOdorOrColor'), t('quality.release.coreTemperatureOutsideLimits'), t('quality.release.microbialLimitsExceeded'), t('quality.release.overdueTooLongDiscard')]);
+const conclusionPresets = computed(() => (decision.value === 'REJECTED' ? REJECT_PRESETS.value : RELEASE_PRESETS.value));
 
 const decidedRecords = computed(() => records.value.filter((item) => item.status !== 'OPEN'));
 
 const dialogTitle = computed(() => (current.value
-  ? `超时处置 — ${current.value.processName ?? '工序'} (${current.value.batchNumber ?? '批次号缺失'})`
-  : '超时处置'));
+  ? `${t('quality.release.overdueHandling')} — ${current.value.processName ?? t('quality.firstArticle.process')} (${current.value.batchNumber ?? t('quality.release.batchNumberMissing')})`
+  : t('quality.release.overdueHandling')));
 
 const decisionTip = computed(() => {
   const item = current.value;
   if (!item || !decision.value) return '';
   if (decision.value === 'RELEASED') {
-    if (item.recordKind === 'WARN_START_MISSING') return START_MISSING_RELEASE_TIP;
+    if (item.recordKind === 'WARN_START_MISSING') return t('quality.release.reviewStart');
     return item.recheckValidMinutes == null
-      ? '放行后这批料不再限时'
-      : `放行后 ${formatDuration(item.recheckValidMinutes)} 内可以领用，过了还要再处置`;
+      ? t('quality.release.noTimeLimitAppliesAfterRelease')
+      : t('quality.release.useWithinAfterReleaseANew', { v0: formatDuration(item.recheckValidMinutes) });
   }
-  if (isReviewRecord(item)) return REVIEW_REJECT_TIP;
+  if (isReviewRecord(item)) return t('quality.release.reviewReject');
   return item.targetType === 'SEMI_FINISHED'
-    ? `判不合格后，超时的 ${qty(item)} 从库存转出，不能再领用`
-    : '判不合格后，整批标为不合格，不能再领用';
+    ? t('quality.release.rejectionRemovesTheOverdueQuantityFrom', { v0: qty(item) })
+    : t('quality.release.rejectionMarksTheEntireBatchAs');
 });
 
 const submitDisabledReason = computed(() => {
-  if (!decision.value) return '请选择处置结果';
-  if (!conclusion.value.trim()) return '请填写复检结论';
+  if (!decision.value) return t('quality.release.selectADecision');
+  if (!conclusion.value.trim()) return t('quality.release.enterTheReinspectionResult');
   return null;
 });
 
 function qty(item: ProcessTimeLimitEvent): string {
   return item.expiredQuantity == null
     ? '—'
-    : `${Number(item.expiredQuantity)} ${displayProcessUnit(item.unit)}`.trim();
+    : `${Number(item.expiredQuantity)} ${translateUnitLabel(displayProcessUnit(item.unit))}`.trim();
 }
 
 function overdueText(item: ProcessTimeLimitEvent): string {
@@ -127,7 +140,7 @@ async function reload(): Promise<void> {
       listProcessTimeEventRecords(props.factoryId),
     ]);
     if (!open.success || !recent.success) {
-      loadError.value = open.message || recent.message || '超时清单加载失败';
+      loadError.value = open.message || recent.message || t('quality.release.failedToLoadOverdueItems');
       return;
     }
     events.value = Array.isArray(open.data) ? open.data : [];
@@ -135,8 +148,8 @@ async function reload(): Promise<void> {
     loadedAt.value = Date.now();
     emit('count', events.value.length);
   } catch (e) {
-    loadError.value = '超时清单加载失败，请点「刷新」重试';
-    handleCatchError(e, '超时清单加载失败');
+    loadError.value = t('quality.release.failedToLoadOverdueItemsSelect');
+    handleCatchError(e, t('quality.release.failedToLoadOverdueItems'));
   } finally {
     loading.value = false;
   }
@@ -165,12 +178,12 @@ async function submitDecision(): Promise<void> {
       conclusion: conclusion.value.trim(),
     });
     if (res.success) {
-      ElMessage.success(`${res.message || '已处置'} ${item.batchNumber ?? ''}`.trim());
+      ElMessage.success(`${res.message || t('quality.release.handled')} ${item.batchNumber ?? ''}`.trim());
       dialogVisible.value = false;
       await reload();
     }
   } catch (e) {
-    handleCatchError(e, '提交失败，请重试');
+    handleCatchError(e, t('quality.release.submissionFailedTryAgain'));
     await reload();
     // 别人已处置过: 这条不在清单里了, 对话框留着只能再失败一次
     if (!events.value.some((event) => event.id === item.id)) dialogVisible.value = false;

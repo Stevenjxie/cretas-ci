@@ -40,7 +40,7 @@ export function safeArchiveName(value: string): string {
     .replace(/\s+/g, ' ')
     .replace(/[. ]+$/g, '')
     .trim();
-  return (normalized || '未命名SKU').slice(0, 80);
+  return (normalized || localize('quality.labelReview.unnamedSKU')).slice(0, 80);
 }
 
 export function photoArchiveEntryName(
@@ -137,7 +137,7 @@ function zipPhotoEntries(entries: Record<string, Uint8Array>): Blob {
 export async function createPhotoArchive(detail: LabelQcTaskDetail): Promise<PhotoArchive> {
   const entries = await createTaskPhotoEntries(detail);
 
-  const basename = `${safeArchiveName(detail.task.skuName)}_${archiveTimestamp(detail.task.createdAt)}_照片备份`;
+  const basename = localize('quality.labelReview.photoBackup', { v0: safeArchiveName(detail.task.skuName), v1: archiveTimestamp(detail.task.createdAt) });
   return {
     blob: zipPhotoEntries(entries),
     filename: `${basename}.zip`,
@@ -160,7 +160,7 @@ export async function createBulkPhotoArchive(
     if (!detail.photos.length) {
       throw new Error(localize('quality.photoarchive.text_f9d3e7f1545c', { sku: detail.task.skuName }));
     }
-    const batchName = safeArchiveName(detail.task.batchNumber.trim() || '未命名批次');
+    const batchName = safeArchiveName(detail.task.batchNumber.trim() || localize('quality.labelReview.unnamedBatch'));
     return [
       safeArchiveName(detail.task.skuName),
       archiveTimestamp(detail.task.createdAt),
@@ -181,7 +181,7 @@ export async function createBulkPhotoArchive(
 
   return {
     blob: zipPhotoEntries(entries),
-    filename: `质检照片批量备份_${archiveTimestamp(exportedAt)}_${details.length}批.zip`,
+    filename: localize('quality.labelReview.qcPhotosBatchesZip', { v0: archiveTimestamp(exportedAt), v1: details.length }),
     photoCount,
   };
 }

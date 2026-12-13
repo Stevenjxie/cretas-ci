@@ -19,8 +19,8 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { getActiveWorkProcesses, type WorkProcessItem } from '@/api/processProduction';
 import {
   deactivateStandard, getInspection, getPolicy, judgeInspection, listInspections, listStandards, listTasks,
-  MODE_HINT, MODE_LABEL, previewJudge, previewStandard, requestInspection, saveStandard, STATUS_COLOR,
-  STATUS_LABEL, TASK_FA_COLOR, updatePolicy, voidInspection,
+  previewJudge, previewStandard, requestInspection, saveStandard, STATUS_COLOR,
+  TASK_FA_COLOR, updatePolicy, voidInspection,
   type FirstArticleMode, type FirstArticleStatus, type InspectionView, type JudgePreview, type PolicyView,
   type StandardPreview, type StandardRequest, type StandardView, type TaskRow, type Verdict,
 } from '@/api/firstArticle';
@@ -45,7 +45,23 @@ const policy = ref<PolicyView | null>(null);
 const policyFailed = ref(false);
 const modeDraft = ref<FirstArticleMode>('OFF');
 const policyConfirm = ref(false);
-const MODE_ITEMS = (['OFF', 'WARN', 'BLOCK'] as FirstArticleMode[]).map((m) => ({ label: MODE_LABEL[m], value: m }));
+const MODE_LABEL = {
+  get OFF() { return t('quality.firstArticle.off'); },
+  get WARN() { return t('quality.firstArticle.warn'); },
+  get BLOCK() { return t('quality.firstArticle.block'); },
+};
+const MODE_HINT = {
+  get OFF() { return t('quality.firstArticle.offHint'); },
+  get WARN() { return t('quality.firstArticle.warnHint'); },
+  get BLOCK() { return t('quality.firstArticle.blockHint'); },
+};
+const STATUS_LABEL = {
+  get PENDING() { return t('quality.firstArticle.pending'); },
+  get PASSED() { return t('quality.firstArticle.firstArticlePassed'); },
+  get FAILED() { return t('quality.firstArticle.firstArticleFailed'); },
+  get VOID() { return t('quality.firstArticle.void'); },
+};
+const MODE_ITEMS = computed(() => (['OFF', 'WARN', 'BLOCK'] as FirstArticleMode[]).map((m) => ({ label: MODE_LABEL[m], value: m })));
 
 async function loadPolicy() {
   policyFailed.value = false;
@@ -61,17 +77,17 @@ async function confirmPolicy() {
     if (!res.success) { ElMessage.error(res.message || t('quality.first_article_index.message_6309a3bb5ba4')); return; }
     policy.value = res.data;
     policyConfirm.value = false;
-    ElMessage.success(`首检开关已改为「${MODE_LABEL[modeDraft.value]}」`);
-  } catch (e) { ElMessage.error(errorText(e, '保存失败')); }
+    ElMessage.success(t('quality.firstArticle.firstArticleModeChangedTo', { v0: MODE_LABEL[modeDraft.value] }));
+  } catch (e) { ElMessage.error(errorText(e, t('quality.firstArticle.saveFailed'))); }
 }
 
 // ==================== 页签 ====================
 const activeTab = ref<'tasks' | 'inspections' | 'standards'>('tasks');
-const TABS: TabsItem[] = [
+const TABS = computed<TabsItem[]>(() => [
   { label: t('quality.first_article_index.label_3860d246825f'), value: 'tasks', slot: 'tasks' },
   { label: t('quality.first_article_index.label_ccee82e49032'), value: 'inspections', slot: 'inspections' },
   { label: t('quality.first_article_index.label_0c042d2f6c04'), value: 'standards', slot: 'standards' },
-];
+]);
 
 // ==================== 工序首检表 ====================
 const openOnly = ref(true);
@@ -80,16 +96,16 @@ const taskTotal = ref(0);
 const taskPage = ref(1);
 const taskLoading = ref(false);
 const taskFailed = ref(false);
-const taskColumns: TableColumn<TaskRow>[] = [
-  { id: 'batch', header: '批次' },
-  { id: 'process', header: '工序' },
-  { accessorKey: 'productTypeId', header: '产品' },
-  { id: 'taskStatus', header: '任务状态' },
-  { id: 'started', header: '开工时间' },
-  { accessorKey: 'standardName', header: '首检标准' },
-  { id: 'fa', header: '首检状态' },
-  { id: 'actions', header: '操作' },
-];
+const taskColumns = computed<TableColumn<TaskRow>[]>(() => [
+  { id: 'batch', header: t('quality.firstArticle.batch') },
+  { id: 'process', header: t('quality.firstArticle.process') },
+  { accessorKey: 'productTypeId', header: t('quality.firstArticle.product') },
+  { id: 'taskStatus', header: t('quality.firstArticle.taskStatus') },
+  { id: 'started', header: t('quality.firstArticle.startTime') },
+  { accessorKey: 'standardName', header: t('quality.firstArticle.firstArticleStandard') },
+  { id: 'fa', header: t('quality.firstArticle.firstArticleStatus') },
+  { id: 'actions', header: t('quality.firstArticle.actions') },
+]);
 async function loadTasks() {
   taskLoading.value = true;
   taskFailed.value = false;
@@ -97,7 +113,7 @@ async function loadTasks() {
     const res = await listTasks(factoryId.value, { openOnly: openOnly.value, page: taskPage.value, size: 20 });
     if (res.success && res.data) { taskRows.value = res.data.content ?? []; taskTotal.value = res.data.totalElements ?? 0; }
     else { taskFailed.value = true; ElMessage.error(res.message || t('quality.first_article_index.message_892c598f642e')); }
-  } catch (e) { taskFailed.value = true; ElMessage.error(errorText(e, '工序首检表加载失败')); }
+  } catch (e) { taskFailed.value = true; ElMessage.error(errorText(e, t('quality.firstArticle.failedToLoadFirstArticleTasks'))); }
   finally { taskLoading.value = false; }
 }
 function faColor(row: TaskRow) {
@@ -136,7 +152,7 @@ async function confirmRequest() {
     ElMessage.success(t('quality.first_article_index.message_a0c652da89a9'));
     requestTarget.value = null;
     await Promise.all([loadTasks(), loadInspections()]);
-  } catch (e) { ElMessage.error(errorText(e, '送检失败')); }
+  } catch (e) { ElMessage.error(errorText(e, t('quality.firstArticle.inspectionRequestFailed'))); }
   finally { requestSubmitting.value = false; }
 }
 
@@ -148,7 +164,7 @@ const judgeNotes = ref('');
 const judgeSelfReason = ref('');
 const judgePreviewData = ref<JudgePreview | null>(null);
 const judgeBusy = ref(false);
-const VERDICT_ITEMS = [{ label: t('quality.first_article_index.label_c650fd09f09a'), value: 'PASSED' }, { label: t('quality.first_article_index.label_655a0b0d7e8f'), value: 'FAILED' }];
+const VERDICT_ITEMS = computed(() => [{ label: t('quality.first_article_index.label_c650fd09f09a'), value: 'PASSED' }, { label: t('quality.first_article_index.label_655a0b0d7e8f'), value: 'FAILED' }]);
 async function openJudge(inspectionId: number) {
   try {
     const res = await getInspection(factoryId.value, inspectionId);
@@ -159,7 +175,7 @@ async function openJudge(inspectionId: number) {
     judgeNotes.value = '';
     judgeSelfReason.value = '';
     judgePreviewData.value = null;
-  } catch (e) { ElMessage.error(errorText(e, '首检单读取失败')); }
+  } catch (e) { ElMessage.error(errorText(e, t('quality.firstArticle.failedToReadInspection'))); }
 }
 function judgeBody() {
   const built = buildResults(judgeTarget.value?.standardItems ?? [], judgeValues.value);
@@ -179,7 +195,7 @@ async function runJudgePreview() {
     if (!res.success || !res.data) { judgePreviewData.value = null; ElMessage.error(res.message || t('quality.first_article_index.message_9094e63b8f45')); return; }
     judgePreviewData.value = res.data;
     if (!judgeVerdict.value && res.data.autoVerdict) judgeVerdict.value = res.data.autoVerdict;
-  } catch (e) { judgePreviewData.value = null; ElMessage.error(errorText(e, '预览失败')); }
+  } catch (e) { judgePreviewData.value = null; ElMessage.error(errorText(e, t('quality.firstArticle.previewFailed'))); }
   finally { judgeBusy.value = false; }
 }
 function onJudgeInputChanged() {
@@ -197,10 +213,10 @@ async function confirmJudge() {
     if (!check.data.canSubmit) { ElMessage.warning(check.data.message); return; }
     const res = await judgeInspection(factoryId.value, judgeTarget.value.id, body);
     if (!res.success) { ElMessage.error(res.message || t('quality.first_article_index.message_932117448417')); return; }
-    ElMessage.success(`已判定：${res.data ? STATUS_LABEL[res.data.status] : ''}`);
+    ElMessage.success(t('quality.firstArticle.verdictRecorded', { v0: res.data ? STATUS_LABEL[res.data.status] : '' }));
     judgeTarget.value = null;
     await Promise.all([loadTasks(), loadInspections()]);
-  } catch (e) { ElMessage.error(errorText(e, '判定失败')); }
+  } catch (e) { ElMessage.error(errorText(e, t('quality.firstArticle.verdictFailed'))); }
   finally { judgeBusy.value = false; }
 }
 
@@ -211,22 +227,22 @@ const inspectionPage = ref(1);
 const inspectionStatus = ref<FirstArticleStatus | 'ALL'>('ALL');
 const inspectionLoading = ref(false);
 const inspectionFailed = ref(false);
-const INSPECTION_STATUS_ITEMS = [
+const INSPECTION_STATUS_ITEMS = computed(() => [
   { label: t('quality.first_article_index.label_0a379c1e7398'), value: 'ALL' },
   ...(['PENDING', 'PASSED', 'FAILED', 'VOID'] as FirstArticleStatus[]).map((s) => ({ label: STATUS_LABEL[s], value: s })),
-];
-const inspectionColumns: TableColumn<InspectionView>[] = [
-  { accessorKey: 'id', header: '单号' },
-  { id: 'process', header: '工序' },
-  { accessorKey: 'taskId', header: '工序任务' },
-  { id: 'standard', header: '标准' },
-  { id: 'status', header: '状态' },
-  { id: 'sample', header: '送检数量' },
-  { id: 'requested', header: '送检时间' },
-  { id: 'judged', header: '判定时间' },
-  { id: 'notes', header: '说明' },
-  { id: 'actions', header: '操作' },
-];
+]);
+const inspectionColumns = computed<TableColumn<InspectionView>[]>(() => [
+  { accessorKey: 'id', header: t('quality.firstArticle.recordID') },
+  { id: 'process', header: t('quality.firstArticle.process') },
+  { accessorKey: 'taskId', header: t('quality.firstArticle.processTask') },
+  { id: 'standard', header: t('quality.firstArticle.standard') },
+  { id: 'status', header: t('quality.firstArticle.status') },
+  { id: 'sample', header: t('quality.firstArticle.sampleQuantity') },
+  { id: 'requested', header: t('quality.firstArticle.requestedAt') },
+  { id: 'judged', header: t('quality.firstArticle.judgedAt') },
+  { id: 'notes', header: t('quality.firstArticle.notes') },
+  { id: 'actions', header: t('quality.firstArticle.actions') },
+]);
 async function loadInspections() {
   inspectionLoading.value = true;
   inspectionFailed.value = false;
@@ -236,13 +252,13 @@ async function loadInspections() {
     });
     if (res.success && res.data) { inspectionRows.value = res.data.content ?? []; inspectionTotal.value = res.data.totalElements ?? 0; }
     else { inspectionFailed.value = true; ElMessage.error(res.message || t('quality.first_article_index.message_f5682bfdd0ba')); }
-  } catch (e) { inspectionFailed.value = true; ElMessage.error(errorText(e, '首检单加载失败')); }
+  } catch (e) { inspectionFailed.value = true; ElMessage.error(errorText(e, t('quality.firstArticle.failedToLoadInspections'))); }
   finally { inspectionLoading.value = false; }
 }
 function inspectionNote(i: InspectionView) {
-  if (i.status === 'VOID') return `作废：${i.voidReason ?? ''}`;
+  if (i.status === 'VOID') return t('quality.firstArticle.voided', { v0: i.voidReason ?? '' });
   const failed = (i.results ?? []).filter((r) => r.pass === false).map((r) => r.name);
-  const parts = [failed.length ? `不合格项：${failed.join('、')}` : '', i.judgeNotes ?? '', i.requestNotes ?? ''];
+  const parts = [failed.length ? t('quality.firstArticle.failedChecks', { v0: failed.join('、') }) : '', i.judgeNotes ?? '', i.requestNotes ?? ''];
   return parts.filter(Boolean).join('；') || '—';
 }
 
@@ -259,7 +275,7 @@ async function confirmVoid() {
     voidTarget.value = null;
     voidReason.value = '';
     await Promise.all([loadTasks(), loadInspections()]);
-  } catch (e) { ElMessage.error(errorText(e, '作废失败')); }
+  } catch (e) { ElMessage.error(errorText(e, t('quality.firstArticle.couldNotVoidInspection'))); }
 }
 
 // ==================== 首检标准 ====================
@@ -268,14 +284,14 @@ const includeInactive = ref(false);
 const standardsLoading = ref(false);
 const standardsFailed = ref(false);
 const processes = ref<WorkProcessItem[]>([]);
-const standardColumns: TableColumn<StandardView>[] = [
-  { accessorKey: 'name', header: '标准' },
-  { id: 'process', header: '工序' },
-  { id: 'items', header: '检验项' },
-  { id: 'state', header: '状态' },
-  { id: 'updated', header: '更新时间' },
-  { id: 'actions', header: '操作' },
-];
+const standardColumns = computed<TableColumn<StandardView>[]>(() => [
+  { accessorKey: 'name', header: t('quality.firstArticle.standard') },
+  { id: 'process', header: t('quality.firstArticle.process') },
+  { id: 'items', header: t('quality.firstArticle.checks') },
+  { id: 'state', header: t('quality.firstArticle.status') },
+  { id: 'updated', header: t('quality.firstArticle.updatedAt') },
+  { id: 'actions', header: t('quality.firstArticle.actions') },
+]);
 async function loadStandards() {
   standardsLoading.value = true;
   standardsFailed.value = false;
@@ -283,7 +299,7 @@ async function loadStandards() {
     const res = await listStandards(factoryId.value, includeInactive.value);
     if (res.success && res.data) standards.value = res.data;
     else { standardsFailed.value = true; ElMessage.error(res.message || t('quality.first_article_index.message_ed6025acd05a')); }
-  } catch (e) { standardsFailed.value = true; ElMessage.error(errorText(e, '首检标准加载失败')); }
+  } catch (e) { standardsFailed.value = true; ElMessage.error(errorText(e, t('quality.firstArticle.failedToLoadFirstArticleStandards'))); }
   finally { standardsLoading.value = false; }
 }
 async function loadProcesses() {
@@ -293,7 +309,7 @@ async function loadProcesses() {
   } catch { /* 工序下拉读不到时, 保存预览会报「工序不存在」; 不造假选项 */ }
 }
 const processItems = computed(() => processes.value.map((p) => ({ label: p.processName, value: p.id })));
-const TYPE_ITEMS = [{ label: t('quality.first_article_index.label_c5500a58e0c5'), value: 'NUMERIC' }, { label: t('quality.first_article_index.label_bb7486f4410f'), value: 'OPTION' }];
+const TYPE_ITEMS = computed(() => [{ label: t('quality.first_article_index.label_c5500a58e0c5'), value: 'NUMERIC' }, { label: t('quality.first_article_index.label_bb7486f4410f'), value: 'OPTION' }]);
 
 const editOpen = ref(false);
 const editId = ref<number | null>(null);
@@ -332,7 +348,7 @@ async function runStandardPreview() {
     const res = await previewStandard(factoryId.value, body);
     if (!res.success || !res.data) { editPreview.value = null; ElMessage.error(res.message || t('quality.first_article_index.message_9094e63b8f45')); return; }
     editPreview.value = res.data;
-  } catch (e) { editPreview.value = null; ElMessage.error(errorText(e, '预览失败')); }
+  } catch (e) { editPreview.value = null; ElMessage.error(errorText(e, t('quality.firstArticle.previewFailed'))); }
   finally { editBusy.value = false; }
 }
 async function confirmStandard() {
@@ -342,10 +358,10 @@ async function confirmStandard() {
   try {
     const res = await saveStandard(factoryId.value, body);
     if (!res.success || !res.data) { ElMessage.error(res.message || t('quality.first_article_index.message_6309a3bb5ba4')); return; }
-    ElMessage.success(`已保存：${res.data.name} 第 ${res.data.revision} 版（${res.data.items.length} 项）`);
+    ElMessage.success(t('quality.firstArticle.savedRevisionChecks', { v0: res.data.name, v1: res.data.revision, v2: res.data.items.length }));
     editOpen.value = false;
     await Promise.all([loadStandards(), loadTasks()]);
-  } catch (e) { ElMessage.error(errorText(e, '保存失败')); }
+  } catch (e) { ElMessage.error(errorText(e, t('quality.firstArticle.saveFailed'))); }
   finally { editBusy.value = false; }
 }
 
@@ -361,7 +377,7 @@ async function confirmDeactivate() {
     deactivateTarget.value = null;
     deactivateReason.value = '';
     await Promise.all([loadStandards(), loadTasks()]);
-  } catch (e) { ElMessage.error(errorText(e, '停用失败')); }
+  } catch (e) { ElMessage.error(errorText(e, t('quality.firstArticle.couldNotDeactivate'))); }
 }
 
 onMounted(async () => {
@@ -401,7 +417,7 @@ onMounted(async () => {
           <UAlert v-if="taskFailed" color="error" variant="subtle" :title="t('quality.first_article_index.title_451e09b4a700')" class="mx-5 mb-3" />
           <UTable :data="taskRows" :columns="taskColumns" :loading="taskLoading" class="cs-table" data-testid="first-article-tasks">
             <template #empty>{{ t('quality.first_article_index.text_dd4a0040c7ae') }}</template>
-            <template #batch-cell="{ row }">{{ row.original.batchNumber ?? `批次 ${row.original.productionBatchId}` }}</template>
+            <template #batch-cell="{ row }">{{ row.original.batchNumber ?? t('quality.firstArticle.batch_36', { v0: row.original.productionBatchId }) }}</template>
             <template #process-cell="{ row }">{{ row.original.processName ?? row.original.workProcessId }}</template>
             <template #taskStatus-cell="{ row }">{{ row.original.taskStatusLabel }}</template>
             <template #started-cell="{ row }">{{ time(row.original.actualStartAt) }}</template>
@@ -494,7 +510,7 @@ onMounted(async () => {
     <UModal :open="!!requestTarget" :title="t('quality.first_article_index.title_b93377ba40e1')" :description="t('quality.first_article_index.description_c8e5edf26e11')" :ui="{ footer: 'justify-end', description: 'sr-only' }" @update:open="(v: boolean) => { if (!v) requestTarget = null; }">
       <template #body>
         <div v-if="requestTarget" class="form">
-          <p>{{ requestTarget.batchNumber ?? `批次 ${requestTarget.productionBatchId}` }} · {{ requestTarget.processName }}{{ t('quality.first_article_index.text_2f552c7e4412') }}{{ requestTarget.standardName }}{{ t('quality.first_article_index.text_20a8d5da9d08') }}</p>
+          <p>{{ requestTarget.batchNumber ?? t('quality.firstArticle.batch_36', { v0: requestTarget.productionBatchId }) }} · {{ requestTarget.processName }}{{ t('quality.first_article_index.text_2f552c7e4412') }}{{ requestTarget.standardName }}{{ t('quality.first_article_index.text_20a8d5da9d08') }}</p>
           <div class="row2">
             <UFormField :label="t('quality.first_article_index.label_8d726c77d651')"><UInput v-model="requestForm.quantity" :placeholder="t('quality.first_article_index.placeholder_81157070d9a2')" class="w-full" /></UFormField>
             <UFormField :label="t('quality.first_article_index.label_80b19d68b149')"><UInput v-model="requestForm.unit" :placeholder="t('quality.first_article_index.placeholder_56d1484cd0c8')" class="w-full" /></UFormField>
@@ -509,26 +525,26 @@ onMounted(async () => {
     </UModal>
 
     <!-- 判定: 填实测值 → 服务端预览 → 确认 -->
-    <UModal :open="!!judgeTarget" :title="judgeTarget ? `首检单 ${judgeTarget.id} · ${judgeTarget.processName ?? ''}` : t('quality.first_article_index.title_ccee82e49032')" :description="t('quality.first_article_index.description_a54a1b04b47c')" :dismissible="false" :ui="{ footer: 'justify-end', content: 'max-w-[760px]', description: 'sr-only' }" @update:open="(v: boolean) => { if (!v) judgeTarget = null; }">
+    <UModal :open="!!judgeTarget" :title="judgeTarget ? t('quality.firstArticle.inspection', { v0: judgeTarget.id, v1: judgeTarget.processName ?? '' }) : t('quality.first_article_index.title_ccee82e49032')" :description="t('quality.first_article_index.description_a54a1b04b47c')" :dismissible="false" :ui="{ footer: 'justify-end', content: 'max-w-[760px]', description: 'sr-only' }" @update:open="(v: boolean) => { if (!v) judgeTarget = null; }">
       <template #body>
         <div v-if="judgeTarget" class="form" data-testid="fa-judge-dialog">
           <p class="muted">{{ t('quality.first_article_index.text_2db2e2f29f91') }}{{ judgeTarget.standardName }}{{ t('quality.first_article_index.text_64a154d101d3') }} {{ judgeTarget.standardRevision }} {{ t('quality.first_article_index.text_327220b5aec9') }} {{ judgeTarget.statusLabel }}<template v-if="judgeTarget.sampleQuantity != null"> {{ t('quality.first_article_index.text_b28a204c6391') }} {{ judgeTarget.sampleQuantity }} {{ judgeTarget.sampleUnit }}</template></p>
           <template v-if="judgeTarget.status === 'PENDING' && canJudge">
             <div v-for="it in judgeTarget.standardItems" :key="it.key ?? it.name" class="item-line">
               <span class="item-name">{{ it.name }}<span v-if="it.required !== false" class="req">*</span></span>
-              <span class="muted rule">{{ it.type === 'NUMERIC' ? `${it.lower ?? ''} ~ ${it.upper ?? ''} ${it.unit ?? ''}` : `合格：${(it.passOptions ?? []).join(' / ')}` }}</span>
+              <span class="muted rule">{{ it.type === 'NUMERIC' ? `${it.lower ?? ''} ~ ${it.upper ?? ''} ${it.unit ?? ''}` : t('quality.firstArticle.pass', { v0: (it.passOptions ?? []).join(' / ') }) }}</span>
               <UInput v-if="it.type === 'NUMERIC'" v-model="judgeValues[it.key ?? '']" :placeholder="t('quality.first_article_index.placeholder_f82856d03d1c')" class="w-36" @update:model-value="onJudgeInputChanged" />
               <USelect v-else v-model="judgeValues[it.key ?? '']" :items="(it.options ?? []).map((o) => ({ label: o, value: o }))" :placeholder="t('quality.first_article_index.placeholder_c11330b85234')" class="w-36" @update:model-value="onJudgeInputChanged" />
               <span v-if="judgePreviewData" class="pass" :class="{ bad: judgePreviewData.results.find((r) => r.key === it.key)?.pass === false }">
-                {{ (() => { const r = judgePreviewData.results.find((x) => x.key === it.key); return r == null || r.pass == null ? '未填' : r.pass ? '合格' : '不合格'; })() }}
+                {{ (() => { const r = judgePreviewData.results.find((x) => x.key === it.key); return r == null || r.pass == null ? t('quality.firstArticle.missing') : r.pass ? t('quality.firstArticle.pass_40') : t('quality.firstArticle.fail'); })() }}
               </span>
             </div>
             <UFormField :label="t('quality.first_article_index.label_906bda48c91b')"><URadioGroup v-model="judgeVerdict" orientation="horizontal" :items="VERDICT_ITEMS" @update:model-value="onJudgeInputChanged" /></UFormField>
             <UFormField :label="t('quality.first_article_index.label_4262c45dc797')"><UTextarea v-model="judgeNotes" :rows="2" :maxlength="500" :placeholder="t('quality.first_article_index.placeholder_f74228032d9d')" class="w-full" @update:model-value="onJudgeInputChanged" /></UFormField>
-            <UFormField v-if="judgePreviewData?.selfJudge" :label="t('quality.first_article_index.label_60200031c7d0')" help="这张单是你送检的；本厂允许本人判定时必须写明原因，会留痕">
+            <UFormField v-if="judgePreviewData?.selfJudge" :label="t('quality.first_article_index.label_60200031c7d0')" :help="t('quality.firstArticle.youRequestedThisInspectionIfSelf')">
               <UTextarea v-model="judgeSelfReason" :rows="2" :maxlength="500" :placeholder="t('quality.first_article_index.placeholder_f71c16280aa3')" class="w-full" data-testid="fa-self-reason" @update:model-value="onJudgeInputChanged" />
             </UFormField>
-            <UAlert v-if="judgePreviewData" :color="judgePreviewData.canSubmit ? 'info' : 'warning'" variant="subtle" :title="`系统按标准算出：${judgePreviewData.autoVerdict === 'PASSED' ? '首检合格' : '首检不合格'}`" :description="judgePreviewData.message" data-testid="fa-judge-preview" />
+            <UAlert v-if="judgePreviewData" :color="judgePreviewData.canSubmit ? 'info' : 'warning'" variant="subtle" :title="t('quality.firstArticle.auto', { status: judgePreviewData.autoVerdict === 'PASSED' ? t('quality.firstArticle.firstArticlePassed') : t('quality.firstArticle.firstArticleFailed') })" :description="judgePreviewData.message" data-testid="fa-judge-preview" />
           </template>
           <template v-else>
             <div v-for="r in judgeTarget.results ?? []" :key="r.key" class="item-line">
@@ -612,8 +628,8 @@ onMounted(async () => {
             <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-plus" @click="editDrafts.push(emptyDraft('OPTION')); onEditChanged()">{{ t('quality.first_article_index.action_be60c8d8bf21') }}</UButton>
           </div>
           <UAlert v-if="editPreview" color="info" variant="subtle" data-testid="fa-standard-preview"
-            :title="`${editPreview.action === 'CREATE' ? '新建' : '修订为第 ' + editPreview.nextRevision + ' 版'}：${editPreview.processName} · ${editPreview.name}`"
-            :description="editPreview.items.map((it, i) => `${it.name}（${editPreview!.ruleTexts[i]}${it.required === false ? '，选检' : ''}）`).join('；')" />
+            :title="`${editPreview.action === 'CREATE' ? t('quality.firstArticle.create') : t('quality.firstArticle.revise', { version: editPreview.nextRevision })}：${editPreview.processName} · ${editPreview.name}`"
+            :description="editPreview.items.map((it, i) => `${it.name}（${editPreview!.ruleTexts[i]}${it.required === false ? t('quality.firstArticle.optional') : ''}）`).join('；')" />
         </div>
       </template>
       <template #footer>

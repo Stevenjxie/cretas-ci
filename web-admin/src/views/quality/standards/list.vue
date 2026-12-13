@@ -7,7 +7,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
-import { i18n } from '@/i18n';
+import { useT } from '@/i18n-pilot/useT';
 
 import { Plus, Search, Refresh, Check, Close } from '@element-plus/icons-vue';
 import type { TableRow } from '@/types/api';
@@ -16,7 +16,7 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('quality'));
-const { t } = i18n.global;
+const { t } = useT();
 
 const loading = ref(false);
 const tableData = ref<TableRow[]>([]);
@@ -51,7 +51,6 @@ const bindingForm = ref({ productTypeId: '', overrideMinValue: null as number | 
 
 // 新建/编辑对话框
 const dialogVisible = ref(false);
-const dialogTitle = ref('新建质检标准');
 const dialogLoading = ref(false);
 const editingId = ref<string | null>(null);
 const itemForm = ref({
@@ -70,26 +69,26 @@ const itemForm = ref({
   enabled: true
 });
 
-const categories = [
-  { value: 'SENSORY', label: '感官检测' },
-  { value: 'PHYSICAL', label: '物理检测' },
-  { value: 'CHEMICAL', label: '化学检测' },
-  { value: 'MICROBIOLOGICAL', label: '微生物检测' },
-  { value: 'PACKAGING', label: '包装检测' }
-];
+const categories = computed(() => [
+  { value: 'SENSORY', label: t('quality.standards.sensory') },
+  { value: 'PHYSICAL', label: t('quality.standards.physical') },
+  { value: 'CHEMICAL', label: t('quality.standards.chemical') },
+  { value: 'MICROBIOLOGICAL', label: t('quality.standards.microbiological') },
+  { value: 'PACKAGING', label: t('quality.standards.packaging') }
+]);
 
-const severities = [
-  { value: 'CRITICAL', label: '严重' },
-  { value: 'MAJOR', label: '主要' },
-  { value: 'MINOR', label: '次要' }
-];
+const severities = computed(() => [
+  { value: 'CRITICAL', label: t('quality.standards.critical') },
+  { value: 'MAJOR', label: t('quality.standards.major') },
+  { value: 'MINOR', label: t('quality.standards.minor') }
+]);
 
-const valueTypes = [
-  { value: 'RANGE', label: '范围' },
-  { value: 'NUMERIC', label: '数值' },
-  { value: 'TEXT', label: '文本' },
-  { value: 'BOOLEAN', label: '是/否' },
-];
+const valueTypes = computed(() => [
+  { value: 'RANGE', label: t('quality.standards.range') },
+  { value: 'NUMERIC', label: t('quality.standards.number') },
+  { value: 'TEXT', label: t('quality.standards.text') },
+  { value: 'BOOLEAN', label: t('quality.standards.yesNo') },
+]);
 
 onMounted(() => {
   loadData();
@@ -118,9 +117,9 @@ async function submitBinding() {
   bindingLoading.value = true;
   try {
     const response = await post(`/${factoryId.value}/quality-check-items/bindings`, { qualityCheckItemId: bindingItem.value.id, ...bindingForm.value, enabled: true });
-    if (!response.success) throw new Error(response.message || '绑定失败');
-    ElMessage.success('产品标准绑定成功'); bindingVisible.value = false; loadData();
-  } catch (error) { ElMessage.error(error instanceof Error ? error.message : '绑定失败'); }
+    if (!response.success) throw new Error(response.message || t('quality.standards.linkFailed'));
+    ElMessage.success(t('quality.standards.productStandardLinked')); bindingVisible.value = false; loadData();
+  } catch (error) { ElMessage.error(error instanceof Error ? error.message : t('quality.standards.linkFailed')); }
   finally { bindingLoading.value = false; }
 }
 
@@ -140,7 +139,7 @@ async function loadData() {
       tableData.value = response.data.content || [];
       pagination.value.total = response.data.totalElements || 0;
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载数据失败');
+      ElMessage.error(response.message || t('quality.standards.failedToLoadData'));
     }
   } catch (error) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -195,7 +194,6 @@ function handleSizeChange(size: number) {
 
 function handleCreate() {
   editingId.value = null;
-  dialogTitle.value = '新建质检标准';
   itemForm.value = {
     itemName: '',
     category: '',
@@ -216,7 +214,6 @@ function handleCreate() {
 
 function handleEdit(row: TableRow) {
   editingId.value = row.id;
-  dialogTitle.value = '编辑质检标准';
   itemForm.value = {
     itemName: row.itemName || '',
     category: row.category || '',
@@ -237,7 +234,7 @@ function handleEdit(row: TableRow) {
 
 async function submitForm() {
   if (!itemForm.value.itemName || !itemForm.value.category) {
-    ElMessage.warning('请填写名称和类别');
+    ElMessage.warning(t('quality.standards.enterANameAndCategory'));
     return;
   }
 
@@ -256,12 +253,12 @@ async function submitForm() {
       response = await post(`/${factoryId.value}/quality-check-items`, payload);
     }
     if (response.success) {
-      ElMessage.success(editingId.value ? '更新成功' : '创建成功');
+      ElMessage.success(editingId.value ? t('quality.standards.updated') : t('quality.standards.created'));
       dialogVisible.value = false;
       loadData();
       loadStatistics();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('quality.standards.operationFailed'));
     }
   } catch (error) {
     // Interceptor already shows specific sticky toast; debug-only log.
@@ -273,17 +270,17 @@ async function submitForm() {
 
 async function handleDelete(row: TableRow) {
   try {
-    await ElMessageBox.confirm(`确定要删除质检项「${row.itemName}」吗？`, '删除确认', { type: 'warning' });
+    await ElMessageBox.confirm(t('quality.standards.deleteInspectionItem', { v0: row.itemName }), t('quality.standards.confirmDeletion'), { type: 'warning' });
   } catch { return; }
 
   try {
     const response = await del(`/${factoryId.value}/quality-check-items/${row.id}`);
     if (response.success) {
-      ElMessage.success('删除成功');
+      ElMessage.success(t('quality.standards.deleted'));
       loadData();
       loadStatistics();
     } else {
-      ElMessage.error(response.message || '删除失败');
+      ElMessage.error(response.message || t('quality.standards.deletionFailed'));
     }
   } catch (e) {
     // Interceptor shows specific toast; dedupe fallback
@@ -298,10 +295,10 @@ async function handleToggleEnabled(row: TableRow) {
     const response = await post(`/${factoryId.value}/quality-check-items/batch/${action}`, [row.id]);
     if (response.success) {
       row.enabled = newEnabled;
-      ElMessage.success(newEnabled ? '已启用' : '已禁用');
+      ElMessage.success(newEnabled ? t('quality.standards.enabled') : t('quality.standards.disabled'));
       loadStatistics();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('quality.standards.operationFailed'));
     }
   } catch (e) {
     // Interceptor shows specific toast; dedupe fallback
@@ -311,11 +308,11 @@ async function handleToggleEnabled(row: TableRow) {
 
 function getCategoryText(category: string) {
   const map: Record<string, string> = {
-    SENSORY: '感官检测',
-    PHYSICAL: '物理检测',
-    CHEMICAL: '化学检测',
-    MICROBIOLOGICAL: '微生物检测',
-    PACKAGING: '包装检测'
+    SENSORY: t('quality.standards.sensory'),
+    PHYSICAL: t('quality.standards.physical'),
+    CHEMICAL: t('quality.standards.chemical'),
+    MICROBIOLOGICAL: t('quality.standards.microbiological'),
+    PACKAGING: t('quality.standards.packaging')
   };
   return map[category] || category;
 }
@@ -342,9 +339,9 @@ function getSeverityType(severity: string) {
 
 function getSeverityText(severity: string) {
   const map: Record<string, string> = {
-    CRITICAL: '严重',
-    MAJOR: '主要',
-    MINOR: '次要'
+    CRITICAL: t('quality.standards.critical'),
+    MAJOR: t('quality.standards.major'),
+    MINOR: t('quality.standards.minor')
   };
   return map[severity] || severity || '-';
 }
@@ -391,25 +388,25 @@ const filteredData = computed(() => {
       <UCard class="stat-card" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.totalCount ?? '—' }}</div>
-          <div class="stat-label">质检项总数</div>
+          <div class="stat-label">{{ t('quality.standards.totalInspectionItems') }}</div>
         </div>
       </UCard>
       <UCard class="stat-card success" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.enabledCount ?? '—' }}</div>
-          <div class="stat-label">已启用</div>
+          <div class="stat-label">{{ t('quality.standards.enabled') }}</div>
         </div>
       </UCard>
       <UCard class="stat-card warning" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.requiredCount ?? '—' }}</div>
-          <div class="stat-label">必检项</div>
+          <div class="stat-label">{{ t('quality.standards.requiredChecks') }}</div>
         </div>
       </UCard>
       <UCard class="stat-card danger" >
         <div class="stat-content">
           <div class="stat-value">{{ statistics.criticalCount ?? '—' }}</div>
-          <div class="stat-label">严重级别</div>
+          <div class="stat-label">{{ t('quality.standards.criticalItems') }}</div>
         </div>
       </UCard>
     </div>
@@ -418,12 +415,12 @@ const filteredData = computed(() => {
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title">质检标准管理</span>
-            <span class="data-count">共 {{ pagination.total }} 条记录</span>
+            <span class="page-title">{{ t('quality.standards.inspectionStandards') }}</span>
+            <span class="data-count">{{ t('quality.standards.records', { v0: pagination.total }) }}</span>
           </div>
           <div class="header-right">
             <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate">
-              新建标准
+              {{ t('quality.standards.newStandard') }}
             </CompatButton>
           </div>
         </div>
@@ -432,13 +429,13 @@ const filteredData = computed(() => {
       <div class="search-bar">
         <CompatInput
           v-model="searchForm.keyword"
-          placeholder="搜索名称/编号"
+          :placeholder="t('quality.standards.searchByNameOrCode')"
           :prefix-icon="Search"
           clearable
           style="width: 220px"
           @keyup.enter="handleSearch"
         />
-        <CompatSelect v-model="searchForm.category" placeholder="全部类别" clearable style="width: 150px">
+        <CompatSelect v-model="searchForm.category" :placeholder="t('quality.standards.allCategories')" clearable style="width: 150px">
           <CompatOption
             v-for="cat in categories"
             :key="cat.value"
@@ -446,72 +443,72 @@ const filteredData = computed(() => {
             :value="cat.value"
           />
         </CompatSelect>
-        <CompatButton type="primary" :icon="Search" @click="handleSearch">搜索</CompatButton>
-        <CompatButton :icon="Refresh" @click="handleRefresh">重置</CompatButton>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('quality.standards.search') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('quality.standards.reset') }}</CompatButton>
       </div>
 
-      <CompatTable :data="filteredData" v-loading="loading" empty-text="暂无数据" stripe border style="width: 100%">
-        <CompatTableColumn prop="itemCode" label="编号" width="120" />
-        <CompatTableColumn prop="itemName" label="检测项目" min-width="150" show-overflow-tooltip />
+      <CompatTable :data="filteredData" v-loading="loading" :empty-text="t('quality.standards.noData')" stripe border style="width: 100%">
+        <CompatTableColumn prop="itemCode" :label="t('quality.standards.code')" width="120" />
+        <CompatTableColumn prop="itemName" :label="t('quality.standards.inspectionItem')" min-width="150" show-overflow-tooltip />
         <CompatTableColumn :label="t('quality.inspectionStage.version')" width="110">
           <template #default="{ row }">{{ row.version != null ? `v${row.version}` : '—' }}</template>
         </CompatTableColumn>
-        <CompatTableColumn prop="category" label="类别" width="120" align="center">
+        <CompatTableColumn prop="category" :label="t('quality.standards.category')" width="120" align="center">
           <template #default="{ row }">
             <CompatTag :type="getCategoryType(row.category)" size="small">
               {{ getCategoryText(row.category) }}
             </CompatTag>
           </template>
         </CompatTableColumn>
-        <CompatTableColumn label="标准值" width="160">
+        <CompatTableColumn :label="t('quality.standards.standardValue')" width="160">
           <template #default="{ row }">
             {{ formatStandard(row) }}
           </template>
         </CompatTableColumn>
-        <CompatTableColumn prop="checkMethod" label="检测方法" min-width="120" show-overflow-tooltip />
-        <CompatTableColumn prop="severity" label="严重程度" width="100" align="center">
+        <CompatTableColumn prop="checkMethod" :label="t('quality.standards.testMethod')" min-width="120" show-overflow-tooltip />
+        <CompatTableColumn prop="severity" :label="t('quality.standards.severity')" width="100" align="center">
           <template #default="{ row }">
             <CompatTag :type="getSeverityType(row.severity)" size="small">
               {{ getSeverityText(row.severity) }}
             </CompatTag>
           </template>
         </CompatTableColumn>
-        <CompatTableColumn prop="isRequired" label="必检" width="70" align="center">
+        <CompatTableColumn prop="isRequired" :label="t('quality.standards.required')" width="70" align="center">
           <template #default="{ row }">
             <CompatIcon v-if="row.isRequired" color="#67C23A"><Check /></CompatIcon>
             <span v-else>-</span>
           </template>
         </CompatTableColumn>
-        <CompatTableColumn prop="enabled" label="状态" width="80" align="center">
+        <CompatTableColumn prop="enabled" :label="t('quality.firstArticle.status')" width="80" align="center">
           <template #default="{ row }">
             <CompatTag :type="row.enabled ? 'success' : 'info'" size="small">
-              {{ row.enabled ? '启用' : '禁用' }}
+              {{ row.enabled ? t('quality.standards.enable') : t('quality.standards.disable') }}
             </CompatTag>
           </template>
         </CompatTableColumn>
-        <CompatTableColumn prop="bindingCount" label="绑定" width="70" align="center">
+        <CompatTableColumn prop="bindingCount" :label="t('quality.standards.link')" width="70" align="center">
           <template #default="{ row }">
             {{ row.bindingCount || 0 }}
           </template>
         </CompatTableColumn>
-        <CompatTableColumn label="操作" width="200" fixed="right" align="center">
+        <CompatTableColumn :label="t('quality.firstArticle.actions')" width="200" fixed="right" align="center">
           <template #default="{ row }">
-            <UButton color="primary" variant="link" size="sm" @click="handleEdit(row)">编辑</UButton>
+            <UButton color="primary" variant="link" size="sm" @click="handleEdit(row)">{{ t('quality.standards.edit') }}</UButton>
             <CompatButton
               v-if="canWrite"
               :type="row.enabled ? 'warning' : 'success'"
               link
               size="small"
               @click="handleToggleEnabled(row)"
-            >{{ row.enabled ? '禁用' : '启用' }}</CompatButton>
+            >{{ row.enabled ? t('quality.standards.disable') : t('quality.standards.enable') }}</CompatButton>
             <UButton
               v-if="canWrite"
               color="error"
               variant="link"
               size="sm"
               @click="handleDelete(row)"
-            >删除</UButton>
-            <UButton v-if="canWrite" color="primary" variant="link" size="sm" @click="openBinding(row)">绑定产品</UButton>
+            >{{ t('quality.standards.delete') }}</UButton>
+            <UButton v-if="canWrite" color="primary" variant="link" size="sm" @click="openBinding(row)">{{ t('quality.standards.linkProduct') }}</UButton>
           </template>
         </CompatTableColumn>
       </CompatTable>
@@ -530,13 +527,13 @@ const filteredData = computed(() => {
     </UCard>
 
     <!-- 新建/编辑对话框 -->
-    <CompatDialog v-model="dialogVisible" :title="dialogTitle" width="600px">
+    <CompatDialog v-model="dialogVisible" :title="editingId ? t('quality.standards.editInspectionStandard') : t('quality.standards.newInspectionStandard')" width="600px">
       <CompatForm :model="itemForm" label-width="100px">
-        <CompatFormItem label="检测名称" required>
-          <UInput v-model="itemForm.itemName" placeholder="如：菌落总数" />
+        <CompatFormItem :label="t('quality.standards.testName')" required>
+          <UInput v-model="itemForm.itemName" :placeholder="t('quality.standards.eGTotalPlateCount')" />
         </CompatFormItem>
-        <CompatFormItem label="检测类别" required>
-          <CompatSelect v-model="itemForm.category" placeholder="选择类别" data-testid="quality-category" style="width: 100%">
+        <CompatFormItem :label="t('quality.standards.testCategory')" required>
+          <CompatSelect v-model="itemForm.category" :placeholder="t('quality.standards.selectACategory')" data-testid="quality-category" style="width: 100%">
             <CompatOption
               v-for="cat in categories"
               :key="cat.value"
@@ -545,33 +542,33 @@ const filteredData = computed(() => {
             />
           </CompatSelect>
         </CompatFormItem>
-        <CompatFormItem label="检测方法">
-          <UInput v-model="itemForm.checkMethod" placeholder="如：平板计数法" />
+        <CompatFormItem :label="t('quality.standards.testMethod')">
+          <UInput v-model="itemForm.checkMethod" :placeholder="t('quality.standards.eGPlateCountMethod')" />
         </CompatFormItem>
-        <CompatFormItem label="标准依据">
-          <UInput v-model="itemForm.standardReference" placeholder="如：GB 4789.2-2022" />
+        <CompatFormItem :label="t('quality.standards.referenceStandard')">
+          <UInput v-model="itemForm.standardReference" :placeholder="t('quality.standards.eGGB478922022')" />
         </CompatFormItem>
-        <CompatFormItem label="值类型" required>
+        <CompatFormItem :label="t('quality.standards.valueType')" required>
           <CompatSelect v-model="itemForm.valueType" data-testid="quality-value-type" style="width: 100%">
             <CompatOption v-for="type in valueTypes" :key="type.value" :label="type.label" :value="type.value" />
           </CompatSelect>
         </CompatFormItem>
-        <CompatFormItem label="标准值">
+        <CompatFormItem :label="t('quality.standards.standardValue')">
           <CompatSelect v-if="itemForm.valueType === 'BOOLEAN'" v-model="itemForm.standardValue" data-testid="quality-boolean-value" style="width: 100%">
-            <CompatOption label="是" value="true" />
-            <CompatOption label="否" value="false" />
+            <CompatOption :label="t('quality.standards.yes')" value="true" />
+            <CompatOption :label="t('quality.standards.no')" value="false" />
           </CompatSelect>
-          <UInput v-else v-model="itemForm.standardValue" placeholder="如：≤10000 CFU/g" />
+          <UInput v-else v-model="itemForm.standardValue" :placeholder="t('quality.standards.eG10000CFUG')" />
         </CompatFormItem>
-        <CompatFormItem v-if="itemForm.valueType === 'RANGE' || itemForm.valueType === 'NUMERIC'" label="范围值">
+        <CompatFormItem v-if="itemForm.valueType === 'RANGE' || itemForm.valueType === 'NUMERIC'" :label="t('quality.standards.limits')">
           <div style="display: flex; gap: 8px; align-items: center;">
-            <CompatInputNumber v-model="itemForm.minValue" :precision="2" placeholder="最小值" style="flex: 1" />
+            <CompatInputNumber v-model="itemForm.minValue" :precision="2" :placeholder="t('quality.standards.minimum')" style="flex: 1" />
             <span>~</span>
-            <CompatInputNumber v-model="itemForm.maxValue" :precision="2" placeholder="最大值" style="flex: 1" />
-            <UInput v-model="itemForm.unit" placeholder="单位" style="width: 80px" />
+            <CompatInputNumber v-model="itemForm.maxValue" :precision="2" :placeholder="t('quality.standards.maximum')" style="flex: 1" />
+            <UInput v-model="itemForm.unit" :placeholder="t('quality.standards.unit')" style="width: 80px" />
           </div>
         </CompatFormItem>
-        <CompatFormItem label="严重程度">
+        <CompatFormItem :label="t('quality.standards.severity')">
           <CompatSelect v-model="itemForm.severity" style="width: 100%">
             <CompatOption
               v-for="s in severities"
@@ -581,35 +578,35 @@ const filteredData = computed(() => {
             />
           </CompatSelect>
         </CompatFormItem>
-        <CompatFormItem label="描述">
+        <CompatFormItem :label="t('quality.standards.description')">
           <CompatInput v-model="itemForm.description" type="textarea" :rows="2" />
         </CompatFormItem>
-        <CompatFormItem label="选项">
-          <CompatCheckbox v-model="itemForm.isRequired">必检项</CompatCheckbox>
-          <CompatCheckbox v-model="itemForm.enabled">启用</CompatCheckbox>
+        <CompatFormItem :label="t('quality.standards.options')">
+          <CompatCheckbox v-model="itemForm.isRequired">{{ t('quality.standards.requiredChecks') }}</CompatCheckbox>
+          <CompatCheckbox v-model="itemForm.enabled">{{ t('quality.standards.enable') }}</CompatCheckbox>
         </CompatFormItem>
       </CompatForm>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="dialogVisible = false">取消</UButton>
+        <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('quality.standards.cancel') }}</UButton>
         <UButton color="primary" :loading="dialogLoading" @click="submitForm">
-          {{ editingId ? '更新' : '创建' }}
+          {{ editingId ? t('quality.standards.update') : t('quality.standards.createStandard') }}
         </UButton>
       </template>
     </CompatDialog>
-    <CompatDialog v-model="bindingVisible" title="绑定产品质检标准" width="520px">
+    <CompatDialog v-model="bindingVisible" :title="t('quality.standards.linkProductInspectionStandard')" width="520px">
       <CompatForm label-width="120px">
-        <CompatFormItem label="质检项目"><span>{{ bindingItem?.itemName }}</span></CompatFormItem>
-        <CompatFormItem label="产品" required>
-          <CompatSelect v-model="bindingForm.productTypeId" filterable style="width: 100%" placeholder="选择产品">
+        <CompatFormItem :label="t('quality.standards.qualityCheck')"><span>{{ bindingItem?.itemName }}</span></CompatFormItem>
+        <CompatFormItem :label="t('quality.firstArticle.product')" required>
+          <CompatSelect v-model="bindingForm.productTypeId" filterable style="width: 100%" :placeholder="t('quality.standards.selectAProduct')">
             <CompatOption v-for="product in productTypes" :key="product.id" :label="product.name || product.id" :value="product.id" />
           </CompatSelect>
         </CompatFormItem>
-        <CompatFormItem label="覆盖最小值"><CompatInputNumber v-model="bindingForm.overrideMinValue" :precision="2" /></CompatFormItem>
-        <CompatFormItem label="覆盖最大值"><CompatInputNumber v-model="bindingForm.overrideMaxValue" :precision="2" /></CompatFormItem>
-        <CompatFormItem label="覆盖标准值"><UInput v-model="bindingForm.overrideStandardValue" /></CompatFormItem>
-        <CompatFormItem label="必检覆盖"><CompatSelect v-model="bindingForm.overrideIsRequired" clearable><CompatOption label="必检" :value="true" /><CompatOption label="非必检" :value="false" /></CompatSelect></CompatFormItem>
+        <CompatFormItem :label="t('quality.standards.overrideMinimum')"><CompatInputNumber v-model="bindingForm.overrideMinValue" :precision="2" /></CompatFormItem>
+        <CompatFormItem :label="t('quality.standards.overrideMaximum')"><CompatInputNumber v-model="bindingForm.overrideMaxValue" :precision="2" /></CompatFormItem>
+        <CompatFormItem :label="t('quality.standards.overrideStandardValue')"><UInput v-model="bindingForm.overrideStandardValue" /></CompatFormItem>
+        <CompatFormItem :label="t('quality.standards.overrideRequirement')"><CompatSelect v-model="bindingForm.overrideIsRequired" clearable><CompatOption :label="t('quality.standards.required')" :value="true" /><CompatOption :label="t('quality.standards.optional')" :value="false" /></CompatSelect></CompatFormItem>
       </CompatForm>
-      <template #footer><UButton color="neutral" variant="outline" @click="bindingVisible = false">取消</UButton><UButton color="primary" :loading="bindingLoading" @click="submitBinding">绑定</UButton></template>
+      <template #footer><UButton color="neutral" variant="outline" @click="bindingVisible = false">{{ t('quality.standards.cancel') }}</UButton><UButton color="primary" :loading="bindingLoading" @click="submitBinding">{{ t('quality.standards.link') }}</UButton></template>
     </CompatDialog>
   </div>
 </template>
