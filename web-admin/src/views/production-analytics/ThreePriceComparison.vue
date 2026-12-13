@@ -167,13 +167,16 @@ const categoryOptions = computed(() => {
 });
 
 const summaryText = computed(() => {
-  const { t } = i18n.global;
   const items = rows.value;
-  const total = items.length;
   // Masked responses retain budget flags but omit both costs and the variance.
-  if (!canViewPrice.value || items.some(r => r.overheadStatus === 'HIDDEN_BY_PERMISSION')) {
-    return t('common.bizHub.cost.threePriceMasked', { total, over: items.filter(r => r.overBudget).length });
-  }
+  return !canViewPrice.value || items.some(r => r.overheadStatus === 'HIDDEN_BY_PERMISSION')
+    ? i18n.global.t('common.bizHub.cost.threePriceMasked', { total: items.length, over: items.filter(r => r.overBudget).length })
+    : summarizeVisibleCosts(items);
+});
+
+function summarizeVisibleCosts(items: readonly ThreePriceRow[]): string {
+  const { t } = i18n.global;
+  const total = items.length;
   const comparable = items.filter(r => r.standardCost != null && r.actualCost != null);
   const compared = comparable.length;
   const missing = total - compared;
@@ -184,7 +187,8 @@ const summaryText = computed(() => {
     return over ? t('common.bizHub.cost.threePriceMixedOver', counts) : t('common.bizHub.cost.threePriceMixed', counts);
   }
   return over ? t('common.bizHub.cost.threePriceOver', counts) : t('common.bizHub.cost.threePriceAll', counts);
-});
+}
+
 const emptyText = computed(() => (
   overBudgetOnly.value || category.value
     ? i18n.global.t('common.bizHub.cost.threePriceFilteredEmpty')
