@@ -1138,6 +1138,11 @@ public class ToolDispatchService {
                     && !"processing_batch_detail".equals(tool.getToolName())
                     && !"report_bom_cost".equals(tool.getToolName())
                     && !"report_trends".equals(tool.getToolName())
+                    && !"report_production".equals(tool.getToolName())
+                    && !"report_production_weekly_comparison".equals(tool.getToolName())
+                    && !"report_finance".equals(tool.getToolName())
+                    && !"payment_status".equals(tool.getToolName())
+                    && !"report_payment_status".equals(tool.getToolName())
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
                     && !com.cretas.aims.ai.tool.impl.material.FinishedGoodsReceiptStatusTool.TOOL_NAME.equals(tool.getToolName())
                     && !ROW_SCOPED_READ_TOOLS.contains(tool.getToolName());

@@ -390,7 +390,7 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         return new ToolPriceDecision(null, Set.of());
     }
 
-    private static ToolPriceDecision boundToolPrice(Long userId) {
+    static ToolPriceDecision boundToolPrice(Long userId) {
         ToolPriceDecision decision = TOOL_PRICE.get();
         if (decision != null && (decision.actor() == null || java.util.Objects.equals(decision.actor().id(), userId))) {
             return decision;
