@@ -1,4 +1,6 @@
 {
+  "common.shortageDecision.name": "缺料决定",
+  "common.shortageDecision.choose": "请选择一名审批人",
   "common.smartBiNav.productionAnalysis": "生产数据分析",
   "common.smartBiNav.bomComparison": "BOM 用量对比",
   "common.smartBiNav.processIo": "工序投入产出",

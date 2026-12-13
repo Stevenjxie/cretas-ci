@@ -131,6 +131,7 @@ describe('新建业务审批(无既有定义)必须直接进入步骤列表, ⛔
     expect(api.createWorkflow).toHaveBeenCalledTimes(1);
     const payload = api.createWorkflow.mock.calls[0][1];
     const approvalNode = payload.nodes.find((n: { type: string }) => n.type === 'approval');
+    expect(approvalNode?.config.emptyAction).toBe('pass');
     expect(approvalNode?.label, '保存的图里没有用户刚加的那一级审批').toBe('财务审批');
     expect(
       payload.nodes.some((n: { label?: string }) => n.label === '主管审批'),
