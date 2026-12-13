@@ -4812,6 +4812,25 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 @media (max-width: 540px) {
+  .quick-questions, .recommend-area {
+    .questions-list, .recommend-chips {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      padding-inline: 0;
+    }
+
+    :deep(.el-button) {
+      min-width: 0;
+      padding: 6px 4px;
+      border-radius: 10px;
+      line-height: 1.35;
+      text-align: center;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .ai-query-page {
     height: auto;
     min-height: calc(100dvh - var(--header-height, 56px) - 70px);
