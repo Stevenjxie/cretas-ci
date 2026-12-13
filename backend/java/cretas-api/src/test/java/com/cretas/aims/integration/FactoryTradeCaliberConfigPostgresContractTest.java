@@ -309,6 +309,46 @@ class FactoryTradeCaliberConfigPostgresContractTest {
     }
 
     @Test
+    void canvasWipUsesPagePermissionsAndAuditsTheAdmittedActor() throws Exception {
+        Fixture f = fixture(OTHERS);
+        mvc = MockMvcBuilders.standaloneSetup(canvas)
+                .addInterceptors(auth, new com.cretas.aims.config.RequireRoleInterceptor(mapper))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        String page = "/api/mobile/" + f.factory() + "/canvas-factory-config/settings";
+        long version = row(f.factory()).getVersion();
+        var platform = new Account(null, "super_admin", 42L, jwt.generatePlatformToken(42L, "platform", "super_admin"));
+        var change = Map.of("version", version, "factoryName", "PROBE-NAME", WipOverflowConfig.SETTING, true);
+        call(platform, put(page), change, 200);
+        var saved = row(f.factory());
+        assertThat(saved.getFactoryName()).isEqualTo("PROBE-NAME");
+        assertThat(saved.getWipOverflowOffsetsOtherOrders()).isTrue();
+        assertThat(saved.getVersion()).isEqualTo(version + 1);
+        assertThat(jdbc.queryForMap("select user_id, username from operation_logs where factory_id=? and action=?",
+                f.factory(), WipOverflowConfig.ACTION))
+                .containsEntry("user_id", 42L).containsEntry("username", "PLATFORM_ADMIN:42:platform");
+
+        String otherPage = "/api/mobile/" + f.other() + "/canvas-factory-config/settings";
+        String snapshot = "select to_jsonb(s)::text from factory_settings s where factory_id=?";
+        String before = jdbc.queryForObject(snapshot, String.class, f.other());
+        call(f.admin(), put(otherPage), change, 403);
+        var viewer = new Account(null, "super_admin", 42L,
+                jwt.generatePlatformFactoryViewToken(42L, "viewer", "super_admin", f.other()));
+        call(viewer, put(otherPage), change, 403);
+        call(account(f.other(), "operator"), put(otherPage), change, 403);
+        assertThat(jdbc.queryForObject(snapshot, String.class, f.other())).isEqualTo(before);
+        assertThat(wipLogs(f.other())).isEmpty();
+
+        call(f.admin(), put(page), Map.of("version", version + 1, "factoryName", "LOCAL",
+                WipOverflowConfig.SETTING, false), 200);
+        var local = row(f.factory());
+        assertThat(local.getFactoryName()).isEqualTo("LOCAL");
+        assertThat(local.getWipOverflowOffsetsOtherOrders()).isFalse();
+        assertThat(local.getVersion()).isEqualTo(version + 2);
+        assertThat(wipLogs(f.factory())).hasSize(2).last().isEqualTo(wipLog(f, false));
+    }
+
+    @Test
     void wipConfirmationAndCanvasShareOneAuditFormat() throws Exception {
         Fixture f = fixture(OTHERS);
         mvc = MockMvcBuilders.standaloneSetup(canvas, configAi(f)).addInterceptors(auth)
@@ -332,6 +372,9 @@ class FactoryTradeCaliberConfigPostgresContractTest {
                 "expiresAt", card.required("expiresAt").asText(), "requestId", "wip-request", "idempotencyKey", "wip-idempotency");
         String header = "X-Cretas-Confirmation-Token";
         String token = card.required("confirmToken").asText();
+        String otherAi = "/api/mobile/" + f.other() + "/ai-intents";
+        call(f.admin(), post(otherAi + "/preview"), body, 403);
+        call(f.admin(), post(otherAi + "/confirm").header(header, token), proof, 403);
         assertThat(call(f.admin(), post(ai + "/confirm").header(header, "forged"), proof, 200)
                 .path("status").asText()).isEqualTo("FAILED");
         assertThat(wip.isEnabled(f.factory())).isFalse();
@@ -342,7 +385,8 @@ class FactoryTradeCaliberConfigPostgresContractTest {
         var on = call(f.admin(), get(page), null, 200);
         assertThat(on.required(key).booleanValue()).isTrue();
         assertThat(wipLogs(f.factory())).containsExactly(wipLog(f, true));
-        call(f.admin(), post(ai + "/confirm").header(header, token), proof, 200);
+        assertThat(call(f.admin(), post(ai + "/confirm").header(header, token), proof, 200)
+                .path("status").asText()).isEqualTo("FAILED");
         var off = call(f.admin(), put(page), Map.of("version", on.required("version"), key, false, "userId", -1), 200);
         assertThat(off.required(key).asBoolean(true)).isFalse();
         assertThat(wip.isEnabled(f.factory())).isFalse();
