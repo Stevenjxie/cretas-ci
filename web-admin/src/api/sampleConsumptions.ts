@@ -25,6 +25,7 @@ export interface SampleConsumption {
   disposition: SampleDisposition | null;
   registeredAt: string;
   closeReason: string | null;
+  stockActionHint?: string | null;
 }
 
 export interface SamplePortion {

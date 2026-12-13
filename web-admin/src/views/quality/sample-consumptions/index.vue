@@ -32,6 +32,8 @@ const draft = ref<SampleType[]>([]);
 const policyLoaded = ref(false);
 const savingPolicy = ref(false);
 const rows = ref<SampleConsumption[]>([]);
+// 处置提示只随首次冲销返回，列表刷新后仍需保留。
+const stockHints = reactive(new Map<number, string>());
 const total = ref(0);
 const page = ref(1);
 const loading = ref(false);
@@ -147,15 +149,16 @@ async function savePolicy() {
 }
 
 /** 写操作失败时拦截器已经把后端原文弹出来了, 这里保留弹窗和输入。 */
-async function run(action: () => Promise<{ success: boolean }>): Promise<boolean> {
-  if (acting.value) return false;
+async function run<T extends { success: boolean }>(action: () => Promise<T>): Promise<T | undefined> {
+  if (acting.value) return;
   acting.value = true;
   try {
     const result = await action();
-    if (result.success) await load();
-    return result.success;
+    if (!result.success) return;
+    await load();
+    return result;
   } catch {
-    return false;
+    return;
   } finally {
     acting.value = false;
   }
@@ -184,7 +187,12 @@ async function submitClose() {
   if (!target || !id) return;
   // 原因要落库: 固定中文, 不随界面语言变
   const text = reason.value === 'other' ? reasonText.value.trim() : useT().zh(`quality.sampleConsumption.reason.${reason.value}`);
-  if (text && await run(() => closeSample(id, target.row.id, target.action, text))) closing.value = null;
+  if (!text) return;
+  const result = await run(() => closeSample(id, target.row.id, target.action, text));
+  if (!result || id !== factoryId.value) return;
+  closing.value = null;
+  const hint = result.data?.stockActionHint?.trim();
+  if (target.action === 'reverse' && hint) stockHints.set(target.row.id, hint);
 }
 
 function registered() {
@@ -194,6 +202,7 @@ function registered() {
 
 watch(factoryId, () => {
   ++sequence;
+  stockHints.clear();
   policyLoaded.value = false;
   consuming.value = [];
   draft.value = [];
@@ -233,6 +242,11 @@ watch(factoryId, () => {
         <UFormField :label="label('batch')"><UInput v-model="filters.batchNumber" class="w-44" /></UFormField>
         <UButton type="submit" :loading="loading">{{ label('search') }}</UButton>
       </form>
+      <UAlert v-for="[id, hint] in stockHints" :key="id" color="warning" variant="subtle" role="alert"
+        :title="label('stockActionTitle')" close class="mx-4 mb-3 w-auto" data-testid="sample-stock-hint"
+        @update:open="stockHints.delete(id)">
+        <template #description>{{ hint }}</template>
+      </UAlert>
       <UAlert v-if="error" color="error" variant="subtle" :title="error" class="mx-4 mb-3"
         :actions="[{ label: label('retry'), onClick: load }]" />
       <UTable :data="rows" :columns="columns" :loading="loading" class="cs-table">
