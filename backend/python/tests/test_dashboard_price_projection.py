@@ -546,7 +546,7 @@ async def test_dashboard_requires_acknowledged_ledger_grant_and_rechecks_every_r
     monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
     for policy.allowed, policy.ledger_ack in [(True, False), (True, True), (False, True)]:
         result = await call(client, ("GET", f"{BASE}/dashboard", {}))
-        assert ("83112" in result.text) == (policy.allowed and policy.ledger_ack)
+        assert ("83112" in str(result.json()["data"])) == (policy.allowed and policy.ledger_ack)
     assert seen == [False, True, False]
     assert policy.ledger_calls == 3
 
@@ -771,7 +771,8 @@ async def test_operating_report_source_is_complete_for_the_scheduler_and_cut_for
     policy.allowed = True
     for attempt in (person, {**SERVICE, "X-User-Id": "42"}):
         priced = await read(attempt)
-        assert "98765" in priced.text and "amountsHidden" not in priced.text
+        assert priced.json()["data"]["summary"]["totalAmountWithTax"] == 98765
+        assert "amountsHidden" not in priced.text
 
     monkeypatch.delenv("INTERNAL_API_SECRET")
     assert (await read(SERVICE)).status_code == 401, "no configured key: nothing is a service call"
@@ -1207,6 +1208,8 @@ def test_operating_names_survive(name):
 
 async def test_receivable_uses_same_acknowledged_grant_without_replaying_amount(entry):
     client, policy, monkeypatch = entry
+    # Keep a collision in the envelope so a whole-response search fails deterministically.
+    monkeypatch.setattr("smartbi_compat.schema_compat._now_iso", lambda: "2026-12-14T20:12:17.999897")
     reads = []
 
     async def upload(factory, kind, start, end):
@@ -1224,10 +1227,12 @@ async def test_receivable_uses_same_acknowledged_grant_without_replaying_amount(
     assert reads == [(FACTORY, "AR"), (FACTORY, "AR")]
     reads.clear()
     for policy.allowed, policy.ledger_ack, policy.available in [
-        (False, True, True), (True, False, True), (True, True, False),
+        (True, False, True), (False, True, True), (True, True, False),
     ]:
         response = await call(client, route)
         assert "arSource" not in response.text and "-123.45" not in response.text
-        assert "999" not in response.text
-        assert response.json()["data"]["amountsHidden"] is True
+        data = response.json()["data"]
+        assert "999" not in str(data)
+        assert data["metrics"] is None
+        assert data["amountsHidden"] is True
         assert reads == []

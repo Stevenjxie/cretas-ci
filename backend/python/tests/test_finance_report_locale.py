@@ -83,6 +83,9 @@ def _priced_caller(monkeypatch):
 
 @pytest.mark.parametrize("view", ["overview", "receivable", "payable"])
 def test_finance_revoked_even_with_general_price_access(client, monkeypatch, view):
+    # Overview includes generatedAt and lastUpdated, whose microseconds can spell the amount.
+    monkeypatch.setattr(mod, "_utc_now_iso", lambda: "2026-12-14T20:12:17")
+
     async def denied(_request, spec):
         assert spec == "AR_AP"
         return False
