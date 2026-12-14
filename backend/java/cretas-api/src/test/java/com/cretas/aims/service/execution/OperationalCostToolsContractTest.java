@@ -48,6 +48,11 @@ import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.cretas.aims.ai.tool.impl.supplyimpact.SupplyImpactQueryTool;
+import com.cretas.aims.dto.supplyimpact.SupplyImpactDTO;
+import com.cretas.aims.service.supplyimpact.SupplyImpactService;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.canvas.ThresholdKeys;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
@@ -57,6 +62,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -109,13 +115,13 @@ class OperationalCostToolsContractTest {
     private ToolDispatchService dispatch;
     private final ToolRegistry registry = mock(ToolRegistry.class);
     private PriceMaskResolver resolver;
+    private final PermissionServiceImpl permissions = new PermissionServiceImpl();
     private final MobileService mobile = mock(MobileService.class);
 
     @BeforeEach
     void setUp() {
         PlatformRolePermissionRepository l1 = mock(PlatformRolePermissionRepository.class);
         FactoryModuleConfigRepository l2 = mock(FactoryModuleConfigRepository.class);
-        var permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "platformRepo", l1);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
         when(l2.findByFactoryIdAndConfigVersion(anyString(), anyInt())).thenReturn(List.of());
@@ -132,7 +138,7 @@ class OperationalCostToolsContractTest {
         // Isolate the cost gate even where analytics access has been granted independently.
         levels.put("viewer", Map.of("analytics", "rw", "finance", "r"));
         long id = 300;
-        for (String role : ROLES) {
+        for (String role : List.of("finance_manager", "viewer", "warehouse_manager", "procurement_manager")) {
             User u = new User();
             u.setId(++id);
             u.setFactoryId(F);
@@ -392,6 +398,65 @@ class OperationalCostToolsContractTest {
     void trendsDeclareCost() {
         assertThat(com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionRegistry.resolve(trends)
                 .orElseThrow().fields()).extracting(Enum::name).contains("COST");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"warehouse_manager,false,false", "procurement_manager,true,false",
+            "finance_manager,false,true", "finance_manager,true,true"})
+    void supplyPriceVisibility(String role, boolean price, boolean cost) throws Exception {
+        levels.put("warehouse_manager", Map.of("analytics", "r", "finance", "r"));
+        levels.put("procurement_manager", Map.of("procurement", "rw", "finance", "r"));
+        var thresholds = mock(ThresholdResolverService.class);
+        when(thresholds.getString(F, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
+                .thenReturn(price && cost ? "procurement_manager,finance_manager" : "procurement_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        var service = mock(SupplyImpactService.class);
+        var tool = new SupplyImpactQueryTool();
+        ReflectionTestUtils.setField(tool, "supplyImpactService", service);
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
+        var source = SupplyImpactDTO.PriceView.builder().percent(BigDecimal.TEN)
+                .currentUnitPrice(new BigDecimal("771.21"))
+                .products(List.of(SupplyImpactDTO.ProductCostChange.builder().planNumber("PLAN-42")
+                        .materialQuantityPerPlanUnit(new BigDecimal("775.21"))
+                        .unitCostBefore(new BigDecimal("772.21")).unitCostDelta(new BigDecimal("773.21"))
+                        .planCostDelta(new BigDecimal("774.21")).reason("采购价771.21，成本变化773.21").build()))
+                .gaps(List.of(SupplyImpactDTO.Gap.builder().code("MATERIAL_NO_UNIT_PRICE")
+                        .message("快照价771.21，计划成本变化774.21").build())).build();
+        String original = mapper.writeValueAsString(source);
+        when(service.price(eq(F), eq("M1"), any())).thenReturn(source);
+        bind(role);
+        var response = call(tool, role, Map.of("event", "price", "materialTypeId", "M1", "percent", 10));
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        String tree = mapper.writeValueAsString(response.getResultData());
+        String display = new ResultFormatterServiceImpl().format(response);
+        assertThat(tree).contains("PLAN-42", "MATERIAL_NO_UNIT_PRICE", "percent");
+        assertThat(display).contains("影响分析完成");
+        var analysis = mapper.readTree(tree).path("analysis");
+        var product = analysis.path("products").get(0);
+        assertThat(analysis.has("currentUnitPrice")).isEqualTo(price);
+        for (String key : List.of("unitCostBefore", "unitCostDelta", "planCostDelta")) {
+            assertThat(product.has(key)).as(key).isEqualTo(cost);
+        }
+        assertThat(product.has("materialQuantityPerPlanUnit")).isEqualTo(price && cost);
+        assertThat(display.contains("采购单价按权限不显示")).isEqualTo(!price);
+        assertThat(display.contains("产品成本按权限不显示")).isEqualTo(!cost);
+        if (price) assertThat(analysis.path("currentUnitPrice").asText()).isEqualTo("771.21");
+        else assertThat(tree + display).doesNotContain("771.21", "775.21");
+        if (cost) {
+            assertThat(product.path("unitCostBefore").asText()).isEqualTo("772.21");
+            assertThat(product.path("unitCostDelta").asText()).isEqualTo("773.21");
+            assertThat(product.path("planCostDelta").asText()).isEqualTo("774.21");
+        } else assertThat(tree + display).doesNotContain("772.21", "773.21", "774.21");
+        if (price && cost) {
+            assertThat(tree).contains("采购价771.21", "快照价771.21", "775.21");
+            RequestContextHolder.resetRequestAttributes();
+            var anonymous = call(tool, role, Map.of("event", "price", "materialTypeId", "M1", "percent", 10));
+            assertThat(mapper.writeValueAsString(anonymous.getResultData())
+                    + new ResultFormatterServiceImpl().format(anonymous)).contains("PLAN-42")
+                    .doesNotContain("771.21", "772.21", "773.21", "774.21", "775.21");
+        } else assertThat(tree + display).doesNotContain("775.21", "采购价771.21", "快照价771.21");
+        assertThat(mapper.writeValueAsString(source)).isEqualTo(original);
+        verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
     }
 
     @ParameterizedTest

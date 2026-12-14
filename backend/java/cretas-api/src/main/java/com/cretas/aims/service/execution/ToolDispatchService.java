@@ -1141,6 +1141,7 @@ public class ToolDispatchService {
                     && !"report_production".equals(tool.getToolName())
                     && !"report_production_weekly_comparison".equals(tool.getToolName())
                     && !"report_finance".equals(tool.getToolName())
+                    && !"supply_impact_query".equals(tool.getToolName())
                     && !"payment_status".equals(tool.getToolName())
                     && !"report_payment_status".equals(tool.getToolName())
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
