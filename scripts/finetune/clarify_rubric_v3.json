@@ -2,7 +2,7 @@
  "version": 3,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "b985e219b32ed04c7bab2f9e21c7142e861ff5ae",
+ "source_head": "aa53ca82ffd90d7196b7a1cf978a154c5c74124b",
  "purpose": "v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。",
  "rules": [
   {
@@ -524,7 +524,7 @@
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/factorycatalog/ProductSalesRankingTool.java:48"
     ],
     "REPORT_FINANCE": [
-     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:42"
+     "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:47"
     ],
     "INCOME_STATEMENT_QUERY": [
      "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/workdesk/IncomeStatementQueryTool.java:57"
@@ -5266,7 +5266,7 @@
     {
      "param": "period",
      "description": "时间周期：today(今日), week(本周), month(本月), quarter(本季度), year(本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:54",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:59",
      "default": "month"
     }
    ],
@@ -5274,29 +5274,29 @@
     {
      "param": "costCenter",
      "description": "成本中心ID，筛选特定成本中心的数据",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:81"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:86"
     },
     {
      "param": "endDate",
      "description": "结束日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:68"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:73"
     },
     {
      "param": "financeType",
      "description": "财务类型筛选",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:75"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:80"
     },
     {
      "param": "startDate",
      "description": "开始日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:61"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:66"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:42"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:47"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:90"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportFinanceTool.java:95"
    ],
    "confusions": [
     "C_MONEY_VIEW"
@@ -5447,7 +5447,7 @@
     {
      "param": "period",
      "description": "时间周期：today(今日), week(本周), month(本月), quarter(本季度), year(本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:71",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:76",
      "default": "week"
     }
    ],
@@ -5455,19 +5455,19 @@
     {
      "param": "endDate",
      "description": "结束日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:85"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:90"
     },
     {
      "param": "startDate",
      "description": "开始日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:78"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:83"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:58"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:63"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:94"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportProductionTool.java:99"
    ]
   },
   "REPORT_QUALITY": {
@@ -5565,19 +5565,19 @@
     {
      "param": "comparisonType",
      "description": "对比方式：MOM=环比（默认），YOY=同比（去年同期）。只要日序列时可省略。",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:90",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:95",
      "default": "见描述"
     },
     {
      "param": "days",
      "description": "趋势分析的天数范围",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:84",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:89",
      "default": "30"
     },
     {
      "param": "period",
      "description": "时间周期：today(今日), week(本周), month(本月), quarter(本季度), year(本年)",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:54",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:59",
      "default": "month"
     }
    ],
@@ -5585,24 +5585,24 @@
     {
      "param": "endDate",
      "description": "结束日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:68"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:73"
     },
     {
      "param": "metric",
      "description": "趋势指标类型",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:75"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:80"
     },
     {
      "param": "startDate",
      "description": "开始日期，格式: yyyy-MM-dd",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:61"
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:66"
     }
    ],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:42"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:47"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:101"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportTrendsTool.java:106"
    ]
   },
   "RETURN_ORDER_LIST": {
