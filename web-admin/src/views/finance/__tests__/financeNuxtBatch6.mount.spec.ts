@@ -346,6 +346,7 @@ describe('inventory-ledger 进销存台账', () => {
       ['INVALID_SETTLEMENT_REVERSAL', '结算撤回'],
     ] as const;
     const rows = [{ ...lines[0], ...customerMeasures, closingQty: 10 }, { ...lines[0], materialCode: 'M2' },
+      { ...lines[0], materialCode: 'M3', customerSuppliedInboundQty: 0 },
       ...unavailableRows.map(([unknownReason], i) => ({
         ...lines[0], materialCode: `U${i}`, quantityUnknown: true, unknownReason,
       }))];
@@ -362,7 +363,8 @@ describe('inventory-ledger 进销存台账', () => {
     const headers = w.findAll('th').map(cell => cell.text());
     expect(headers.slice(-10)).toEqual(['客户期初', '客户来料入库', '客户生产领用', '客户销售出库', '客户调入',
       '客户调出', '客户盘盈', '客户盘亏', '客户抽样消耗', '客户期末']);
-    const [known, missing, ...unknown] = w.findAll('tbody tr');
+    const [known, missing, zero, ...unknown] = w.findAll('tbody tr');
+    expect(zero.findAll('td')[headers.indexOf('客户来料入库')].text()).toBe('0.000000');
     expect(known.findAll('td')[headers.indexOf('期末数量')].text()).toBe('10.000000');
     expect(known.findAll('td').slice(-10).map(cell => cell.text())).toEqual(
       Object.values(customerMeasures).map(value => value.toFixed(6)));

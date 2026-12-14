@@ -41,6 +41,7 @@ public class InventoryLedgerLineDTO {
 
     // Physical quantities include both owners. Customer movements are quantity-only.
     private BigDecimal customerOpeningQty;
+    private BigDecimal customerSuppliedInboundQty;
     private BigDecimal customerOutboundProductionQty;
     private BigDecimal customerOutboundSalesQty;
     private BigDecimal customerTransferInQty;
@@ -54,10 +55,6 @@ public class InventoryLedgerLineDTO {
     private BigDecimal ownOutboundQty;
     private BigDecimal ownClosingQty;
     private boolean adjustmentAmountUnknown;
-
-    /** Omitted for zero to preserve the original inbound contract. */
-    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    private BigDecimal customerSuppliedInboundQty;
 
     private BigDecimal outboundProductionQty;  // 生产领用
     private BigDecimal outboundSalesQty;        // 销售出货

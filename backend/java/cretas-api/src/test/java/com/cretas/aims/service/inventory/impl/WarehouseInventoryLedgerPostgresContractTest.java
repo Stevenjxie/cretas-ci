@@ -373,7 +373,8 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(line.getClosingAmount()).isNull();
         assertThat(line.getOutboundAmount()).isNull();
         assertThat(line.getMovingAvgUnitPrice()).isNull();
-        assertThat(line.getCustomerSuppliedInboundQty()).isNull();
+        assertThat(line.isQuantityUnknown()).isFalse();
+        assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("0");
     }
 
     /** B669-AMT r2 (B1): 归属为空的历史 OPENING 批按本厂处理 — 有价计入库金额, 不被三值逻辑吃成 0. */
@@ -392,7 +393,8 @@ class WarehouseInventoryLedgerPostgresContractTest {
         var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
         assertThat(line.getInboundQty()).isEqualByComparingTo("10");
         assertThat(line.getInboundAmount()).isEqualByComparingTo("40.00");
-        assertThat(line.getCustomerSuppliedInboundQty()).isNull();
+        assertThat(line.isQuantityUnknown()).isFalse();
+        assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("0");
         assertThat(line.getClosingAmount()).isEqualByComparingTo("40.00");
     }
 
@@ -520,6 +522,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(line.isQuantityUnknown()).isTrue();
         assertThat(line.getUnknownReason()).isEqualTo("LEGACY_OWNERSHIP_UNKNOWN");
         assertThat(line.getCustomerOpeningQty()).isNull();
+        assertThat(line.getCustomerSuppliedInboundQty()).isNull();
         assertThat(line.getOwnClosingQty()).isNull();
         assertThat(line.getClosingAmount()).isNull();
     }

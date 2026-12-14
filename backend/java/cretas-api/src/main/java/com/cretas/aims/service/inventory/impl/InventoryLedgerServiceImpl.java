@@ -828,7 +828,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .adjustmentAmountUnknown(adjustmentUnknown)
                 .ownOpeningQty(opening.own()).ownInboundQty(ownInbound).ownOutboundQty(ownOutbound).ownClosingQty(ownClosing)
                 .customerOpeningQty(opening.customer())
-                .customerSuppliedInboundQty(inbound.customerQty().signum() == 0 ? null : inbound.customerQty())
+                .customerSuppliedInboundQty(inbound.customerQty())
                 .customerOutboundProductionQty(customer.production()).customerOutboundSalesQty(customer.sales())
                 .customerTransferInQty(customer.transferIn()).customerTransferOutQty(customer.transferOut())
                 .customerStocktakeProfitQty(customer.gain()).customerStocktakeLossQty(customer.loss())
