@@ -5,6 +5,7 @@ import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.impl.report.ReportProductionTool;
 import com.cretas.aims.service.ParameterExtractionLearningService;
@@ -172,6 +173,9 @@ class UnsupportedConditionsContractTest {
         var tool = mock(ToolExecutor.class);
         when(tool.getToolName()).thenReturn("report_production");
         when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        var rbac = mock(ToolRbacEnforcer.class);
+        when(rbac.check(eq(tool), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
+        ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
         when(tool.getParametersSchema()).thenReturn(Map.of("type", "object", "x-llm-extract-optional", true,
                 "properties", Map.of("period", Map.of("type", "string")), "required", List.of()));
         when(tool.preview(any(), anyMap())).thenReturn("{\"success\":true}");

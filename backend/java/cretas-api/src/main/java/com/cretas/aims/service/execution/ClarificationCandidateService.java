@@ -547,7 +547,7 @@ public class ClarificationCandidateService {
     private java.util.Optional<Denial> callerDenial(AIIntentConfig config, String factoryId, Long userId,
                                                    String userRole, boolean rankReadChoice) {
         java.util.Optional<Denial> permission = permissionDenial(config, factoryId, userId, userRole);
-        // An intent-level denial must not give an unregistered or disabled tool a rank.
+        // An intent-level denial must not give an unregistered tool a rank.
         if (permission.isPresent() && (!rankReadChoice || toolRegistry == null
                 || config.getToolName() == null || config.getToolName().isBlank())) {
             return permission;
@@ -580,15 +580,17 @@ public class ClarificationCandidateService {
                 if (toolPermissionChain == null) {
                     return Denial.other();
                 }
-                // #1747 遗留 M1 / L1: 工厂关掉的工具、供应商比价的身份门 —— 与执行期同一个判定
-                if (ToolExecutionAdmission.refusal(toolRegistry, tool, config, factoryId, userId).isPresent()) {
+                // 与执行期一致：先验供应商身份及权限，无权时不读取工厂开关。
+                if (ToolExecutionAdmission.supplierIdentityRefused(tool, config, factoryId, userId)) {
                     return Denial.other();
                 }
                 if (intentDenial.isPresent()) return intentDenial;
                 java.util.Map<String, Object> trusted = new HashMap<>();
                 TrustedExecutionContext.enforcePrincipal(trusted, factoryId, userId, userRole);
                 java.util.Optional<String> reason = toolPermissionChain.denyReason(tool, factoryId, userRole, config, trusted);
-                return reason.isPresent() ? Denial.permission(reason.get()) : java.util.Optional.empty();
+                if (reason.isPresent()) return Denial.permission(reason.get());
+                return ToolExecutionAdmission.toolDisabled(toolRegistry, factoryId, tool.getToolName())
+                        ? Denial.other() : java.util.Optional.empty();
             }
             // 只有 tool_name 为空才走显式 Skill (IntentExecutionOrchestrator 3.5); 配了但没注册的工具上面已不出
             if (toolName == null || toolName.isBlank()) {
