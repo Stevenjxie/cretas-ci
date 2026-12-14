@@ -300,3 +300,28 @@ def test_weak_write_still_asks(monkeypatch, _isolate, snapshot):
     res = _do_match(CodesMatcher([r["intent_code"] for r in rows], act={"NEW_TASK": .95, "NEED_CLARIFY": .05}),
                     "报一下", rows)
     assert res.requiresConfirmation is True and "fallbackWriteToJava" not in res.timingMs
+
+
+# ── C. CONTINUE-RESUME-1215: 退路选中「继续上一件事」时, 模型排在它后面的几件事也要带给 Java ──────────────
+CONTEXT_CONTINUE = {"id": "9", "business_type": "FACTORY", "factory_id": None, "intent_code": "CONTEXT_CONTINUE",
+                    "intent_name": "继续上一件事", "intent_category": "SYSTEM", "description": "接着做上一件事",
+                    "sensitivity_level": "LOW", "is_active": True, "required_permission": None}
+
+
+@pytest.mark.parametrize("mode,perms", [(None, None), ("OPERATE", ["production:read_write"])], ids=ENTRY_IDS)
+def test_fallback_continue_choice_carries_the_ranked_runner_ups(monkeypatch, _isolate, snapshot, mode, perms):
+    """12-15 00:30 线上: Luna 超时, 退路给 [CONTEXT_CONTINUE 0.74, WORK_PROCESS_TASK_COMPLETE 0.26] 并执行, 交给 Java 的
+    候选只有 CONTEXT_CONTINUE —— Java 看不到紧跟着的就是被挂起的报工, 回了「上次您查询的是」。"""
+    rows = [CONTEXT_CONTINUE, WORK_COMPLETE, MATERIAL_QUERY, REPORT_INVENTORY]
+    snapshot(rows)
+    _luna(monkeypatch, raises=asyncio.TimeoutError())
+    _aliyun(monkeypatch, _isolate, dist={"CONTEXT_CONTINUE": .7389, "WORK_PROCESS_TASK_COMPLETE": .2607,
+                                         "MATERIAL_BATCH_QUERY": .0001, "REPORT_INVENTORY": 0.0,
+                                         NONE_KEY: 0.0, CLARIFY_KEY: .0002})
+    res = _do_match(CodesMatcher([r["intent_code"] for r in rows], act={"NEW_TASK": .95, "NEED_CLARIFY": .05}),
+                    "继续报工", rows, mode=mode, perms=perms)
+    # 选中的仍是模型选的那个 (改不改去恢复由 Java 按任务状态定), 只是把后面的顺序和分数如实带上; 0 分的不带
+    assert res.bestMatch is not None and res.bestMatch.intentCode == "CONTEXT_CONTINUE"
+    assert res.requiresConfirmation is False
+    assert [(c.intentCode, c.confidence) for c in res.topCandidates] == [
+        ("CONTEXT_CONTINUE", 0.7389), ("WORK_PROCESS_TASK_COMPLETE", 0.2607), ("MATERIAL_BATCH_QUERY", 0.0001)]

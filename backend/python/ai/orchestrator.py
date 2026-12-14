@@ -73,6 +73,8 @@ CANCEL_REPLY = reply_text("cancel", DEFAULT_LANGUAGE)
 #      再按 WriteGuardService.isWriteIntent (码含 _COMPLETE) 出显式写确认卡 / 先列可选工序 (ServerConfirmationMarker 只能
 #      由服务端写确认铸出, 调用方上下文里的确认字段被 withoutCallerConfirmation 剥掉), 未确认不调写工具。
 # ⛔ 扩这个集合前先确认新意图同样只能经服务端写确认落库。
+# 与 Java SseStreamingService.CONTINUATION_OPTIONS 一致 (ContextContinueTool 的三个意图码)。
+CONTINUATION_INTENTS = frozenset({"CONTEXT_CONTINUE", "CONTINUE_LAST_OPERATION", "SYSTEM_RESUME_LAST_ACTION"})
 PURPOSE_UNAVAILABLE_WRITE_PASS_INTENTS = frozenset({"WORK_PROCESS_TASK_COMPLETE"})
 
 logger = logging.getLogger(__name__)
@@ -1017,7 +1019,20 @@ class Orchestrator:
                 matchMethod=MatchMethod.LLM, description=row.get("description"),
             )
             timing["totalMs"] = int((time.time() - t0) * 1000)
-            return self._build_result(query=query, top_candidates=[cand], method=MatchMethod.LLM,
+            ranked = [cand]
+            if fb.intent in CONTINUATION_INTENTS:
+                # CONTINUE-RESUME-1215: 选中的是「继续上一件事」时把模型排在它后面的几件事也带回去 —— Java 要看
+                # 紧跟着的是不是被挂起的那个任务 (是则回到那个任务, 不是重查上一次查询)。只带意图码和模型给的分。
+                for code, p in sorted(fb.intent_probs.items(), key=lambda kv: -kv[1]):
+                    if len(ranked) >= 5:
+                        break
+                    if code != fb.intent and code in by_code and isinstance(p, (int, float)) and p > 0:
+                        other = by_code[code]
+                        ranked.append(CandidateIntentDto(
+                            intentCode=code, intentName=other.get("intent_name") or code,
+                            intentCategory=other.get("intent_category"), confidence=round(float(p), 4),
+                            matchMethod=MatchMethod.LLM, description=other.get("description")))
+            return self._build_result(query=query, top_candidates=ranked, method=MatchMethod.LLM,
                                       visible_intents=visible_intents, min_confidence=0.0, timing=timing)
         if fb.hop == "buttons":
             timing["fallbackNoSignal"] = 1
