@@ -219,7 +219,8 @@ def test_decision_log_once_contains_distribution_without_sentence(monkeypatch, _
     for field in ('corr=corr-123', 'factory=F_FB_COMBO', 'purpose=CURRENT', 'cands=3',
                   'ORDER_STATUS:0.3000', 'none=0.4000', 'clarify_b=0.1000', 'clarify_a=0.0100',
                   'fallback=EXECUTE/ORDER_STATUS', 'gate=fail:', 'final=CLARIFY_CANDIDATES',
-                  'returned_cands=[ORDER_STATUS,ORDER_LIST]', 'history_turns=0', 'query_len=25', 'task_state_fp=-'):
+                  'returned_cands=[ORDER_STATUS,ORDER_LIST]', 'history_turns=0', 'query_len=25', 'task_state_fp=-',
+                  'main_top=[] main_none=- main_clarify=- main_ask=-'):  # B 答的这一轮, 主路字段留空, 不重复记
         assert field in lines[0]
     assert 'SENTINEL_PRIVATE_SENTENCE' not in lines[0]
 

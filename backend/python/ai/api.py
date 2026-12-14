@@ -214,6 +214,14 @@ def attach_decision_trace(result, trace) -> None:
         logger.debug("attach decision trace failed", exc_info=True)
 
 
+# 「为什么先问 / 为什么直接办」的标记 (orchestrator 写进 timingMs 的名字), 按出现顺序进日志的 why= 字段。
+DECISION_WHY_MARKS = (
+    'lunaPredicateUnavailable', 'lunaAsk', 'lunaTwoWay', 'lunaWriteWeak', 'lunaWriteNearTie',
+    'lunaReadWithDefaults', 'lunaWriteToConfirm', 'decisionClarify', 'decisionModelAbstained',
+    'decisionNoSelection', 'decisionNone', 'purposeReadOnly', 'purposeConfirmationOnly',
+)
+
+
 def _log_decision(request, body, result, detail):
     """Log only bounded identifiers and numeric model output, never request text."""
     import math
@@ -235,6 +243,16 @@ def _log_decision(request, body, result, detail):
     ranked = sorted(((token(k), v) for k, v in b_probs.items()
                      if k not in ('__NONE__', '__CLARIFY__', '__ASK__', '__ASK_UNAVAILABLE__') and token(k) != '-'
                      and isinstance(v, (int, float)) and math.isfinite(v)), key=lambda x: -x[1])[:5]
+    # LUNA-DECISION-LOG-1214: 主路 (Luna / 读概率链) 作决定时上面的 top / none / clarify_b 全是空的 (只在 B 作答时填),
+    # 线上看不出它为什么先问。这里补主路自己的前五、不选 / 先问清楚 / 判先问概率, 以及是哪条规则压成先问的。
+    # 只有意图码、数字和我们自己的标记名, 没有原话。字段加在行尾, 旧字段位置和含义不变。
+    special = ('__NONE__', '__CLARIFY__', '__ASK__', '__ASK_UNAVAILABLE__')
+    main_probs = {} if detail.get('b_available') else probs
+    main_ranked = sorted(((token(k), v) for k, v in main_probs.items()
+                          if k not in special and token(k) != '-'
+                          and isinstance(v, (int, float)) and math.isfinite(v)), key=lambda x: -x[1])[:5]
+    marks = getattr(result, 'timingMs', None) or {}
+    why = [name for name in DECISION_WHY_MARKS if marks.get(name)]
     candidates = getattr(result, 'topCandidates', None) or []
     returned = [token(getattr(c, 'intentCode', None)) for c in candidates]
     final = ('NONE' if result is None else
@@ -244,7 +262,7 @@ def _log_decision(request, body, result, detail):
     tasks = sanitize_task_state(body.taskState)
     state = [(t['intentCode'], sorted(t['params'])) for t in tasks]
     fp = hashlib.sha256(json.dumps(state, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()[:16] if state else '-'
-    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s',
+    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s main_top=[%s] main_none=%s main_clarify=%s main_ask=%s why=%s',
                 token(request.headers.get('X-Correlation-ID')), token(body.factoryId), token(detail.get('purpose')),
                 detail.get('purpose_parse') if detail.get('purpose_parse') in ('strict', 'alias', 'fail', 'workspace_fallback', 'write_choice_fail') else 'fail',
                 len(detail.get('codes') or []), ','.join(f'{c}:{number(p)}' for c, p in ranked),
@@ -252,7 +270,9 @@ def _log_decision(request, body, result, detail):
                 token(detail.get('fallback_outcome')), token(detail.get('fallback_intent')),
                 detail.get('gate', 'not_evaluated'), int(detail.get('f2_prime', 0)),
                 int((getattr(result, 'timingMs', None) or {}).get('decisionModelAbstained') == 1), final, ','.join(returned), len(body.history or []),
-                detail.get('purposeSource') if detail.get('purposeSource') in ('generative', 'workspace', 'workspace_decision_fallback', 'none') else 'none', len(body.query), fp)
+                detail.get('purposeSource') if detail.get('purposeSource') in ('generative', 'workspace', 'workspace_decision_fallback', 'none') else 'none', len(body.query), fp,
+                ','.join(f'{c}:{number(p)}' for c, p in main_ranked), number(main_probs.get('__NONE__')),
+                number(main_probs.get('__CLARIFY__')), number(main_probs.get('__ASK__')), ','.join(why) or '-')
 
 
 # ======================================================================
