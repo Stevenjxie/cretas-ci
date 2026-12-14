@@ -513,3 +513,56 @@ async def test_r2_upload_fallback_restricts_sales_viewer(entry, monkeypatch, str
     assert policy.specs == ["UPLOAD"]
     reply = dict(_events(response))["done"] if stream else response.json()
     assert reply["success"] and "73" in reply["answer"] and "98765" not in response.text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_db_only_never_reselects_upload(entry, monkeypatch, stream):
+    client, policy = entry
+    policy.sales_allowed = True
+    policy.allowed = False
+    source = AsyncMock(return_value=(None, None))
+    lookup = AsyncMock(return_value={"id": 77})
+    rows = AsyncMock(return_value=[{"row_data": {"销售额": 98765}}])
+    cached = AsyncMock(return_value={"answer_text": "上传销售额98765", "charts": [], "warning": None})
+
+    @asynccontextmanager
+    async def acquire():
+        yield SimpleNamespace(fetchrow=lookup, fetch=rows, fetchval=AsyncMock(return_value=1))
+
+    async def model(self, prompt, *args, completion, **kwargs):
+        yield "经营数据不足，请补充统计范围。"
+        completion.completed = True
+
+    monkeypatch.setattr(chat, "_general_analysis_source", source)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm_stream_text", model)
+    monkeypatch.setattr(chat.InsightGenerator, "generate_text_analysis", AsyncMock(return_value="经营数据不足，请补充统计范围。"))
+    monkeypatch.setattr(chat, "_capture_qa_distillation", AsyncMock())
+    monkeypatch.setattr("smartbi.services.llm_answer_cache.LlmAnswerCache.get", cached)
+    monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=SimpleNamespace(acquire=acquire)))
+    monkeypatch.setattr("smartbi.agent.synthesis_router.match_factory_synthesis", lambda _: False)
+    path = "/api/chat/general-analysis" + ("-stream" if stream else "")
+    response = await client.post(path, json={"query": "分析经营情况", "allow_tenant_data_fallback": True},
+                                 headers=headers(role="viewer", stream=stream))
+    assert response.status_code == 200
+    reply = dict(_events(response))["done"] if stream else response.json()
+    assert reply["success"] and "经营数据不足" in reply["answer"]
+    assert policy.specs == ["SALES_OR_FINANCE"]
+    source.assert_awaited_once()
+    assert "98765" not in response.text
+    cached.assert_not_awaited()
+    for spy in (lookup, rows):
+        assert not [call for call in spy.await_args_list if "smart_bi_pg_excel_uploads" in call.args[0]
+                    or "smart_bi_dynamic_data" in call.args[0]]
+
+
+async def test_db_only_skips_upload_answer_with_null_id():
+    # Signed routes already skip the legacy cache. Exercise its shared read
+    # boundary independently so that earlier exits cannot hide a missing guard.
+    query = "分析经营情况"
+    stored = {(FACTORY, query, None): {"answer_text": "上传销售额98765"}}
+    cache = SimpleNamespace(get=AsyncMock(side_effect=lambda *key: stored.get(key)))
+    assert await chat._cached_upload_answer(cache, FACTORY, query, None, allow_upload_read=False) is None
+    cache.get.assert_not_awaited()
+    hit = await chat._cached_upload_answer(cache, FACTORY, query, None, allow_upload_read=True)
+    assert hit == stored[FACTORY, query, None]
+    cache.get.assert_awaited_once_with(FACTORY, query, None)

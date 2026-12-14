@@ -1440,17 +1440,18 @@ _PRICE_CODE_PREFIXES = frozenset({"P", "RMB", "CNY", "USD", "EUR", "HKD", "JPY",
 
 
 _CN_NUMERALS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟"
-_CN_NUMBER_CELL = re.compile(
-    rf"[{_CN_NUMERALS}]+|(?:约|共|合计)?\s*(?=[{_CN_NUMERALS}]*[百千万亿佰仟])"
-    rf"[{_CN_NUMERALS}]+\s*[元块圆]?(?:整|左右)?"
-)
-_CN_MONEY_UNIT = re.compile(rf"[{_CN_NUMERALS}\d]\s*圆")
+_CN_NUMBER_CELL = re.compile(rf"[{_CN_NUMERALS}]+")
+_CN_MONEY_UNIT = re.compile(rf"[{_CN_NUMERALS}]\s*[块元圆点]|\d\s*圆")
+# Consume the whole run before checking its suffix, so 十一楼 cannot match just 十.
+_CN_RUN = re.compile(rf"([{_CN_NUMERALS}]+)\s*([号楼店层期区线路栋室班组]|车间)?")
+_CN_SCALE = re.compile(r"[十百千万亿拾佰仟]")
 
 
 def _restricted_text_has_amount(text) -> bool:
     """One amount judgement for projected cells and the exit check."""
     return bool(contains_amount_label(text) or contains_amount(text)
-                or _CN_MONEY_UNIT.search(text) or _CN_NUMBER_CELL.fullmatch(text.strip()))
+                or _CN_MONEY_UNIT.search(text) or _CN_NUMBER_CELL.fullmatch(text.strip())
+                or any(not run[2] and _CN_SCALE.search(run[1]) for run in _CN_RUN.finditer(text)))
 
 
 def _is_number_with_physical_unit(text) -> bool:
@@ -1799,6 +1800,13 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
         return response
     finally:
         llm_turn_usage.end_turn(token)
+
+
+async def _cached_upload_answer(cache, factory_id, query, upload_id, *, allow_upload_read, **options):
+    """Both normal and timeout reads share the same upload policy, even for a null ID."""
+    if not allow_upload_read:
+        return None
+    return await cache.get(factory_id, query, upload_id, **options)
 
 
 async def _fallback_source(request, http_request, factory_id):
@@ -4227,8 +4235,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     _lac_pool = await _get_pool_lac()
                     if _lac_pool is not None:
                         _lac_svc = LlmAnswerCache(_lac_pool)
-                        _llm_cache_hit = await _lac_svc.get(
-                            _session_factory_id, _normalized_q, upload_id, upload_grounding=upload_grounding,
+                        _llm_cache_hit = await _cached_upload_answer(
+                            _lac_svc, _session_factory_id, _normalized_q, upload_id,
+                            allow_upload_read=allow_upload_read, upload_grounding=upload_grounding,
                             product_share=product_share,
                         )
                         if _llm_cache_hit:
@@ -4595,8 +4604,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         _fb_pool = await get_pg_pool()
                         if _fb_pool is not None:
                             _norm_q_fb = normalize_for_match(request.effective_query)
-                            _cache_fallback = await _LAC_FB(_fb_pool).get(
-                                _session_factory_id, _norm_q_fb, upload_id, upload_grounding=upload_grounding,
+                            _cache_fallback = await _cached_upload_answer(
+                                _LAC_FB(_fb_pool), _session_factory_id, _norm_q_fb, upload_id,
+                                allow_upload_read=allow_upload_read, upload_grounding=upload_grounding,
                                 product_share=product_share,
                             )
                     except Exception as _fb_err:
@@ -4871,7 +4881,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # yield done, so any code after yield never runs. _spawn_bg
             # schedules background task which keeps running after this
             # generator closes (anchored in _PENDING_BG_TASKS).
-            if (use_legacy_cache and request.allow_tenant_data_fallback
+            if (use_legacy_cache and allow_upload_read and request.allow_tenant_data_fallback
                     and not chat_session_parent and _session_factory_id
                     and full_text and completion.completed and not _llm_truncated):
                 try:
