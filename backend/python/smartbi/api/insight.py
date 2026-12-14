@@ -397,7 +397,7 @@ def _restricted_summary_rows(rows, monetary_names=()) -> tuple[List[Dict[str, An
     rowCount / nullCount stay true. Dropped columns whose header is a price label are
     returned as masked columns; their values never enter the summary.
     """
-    from smartbi.api.chat import _OPERATING_DIMENSIONS, _restricted_operating_rows
+    from smartbi.api.chat import _SUMMARY_DIMENSIONS, _restricted_operating_rows
 
     unsafe = set()
     projected: List[Dict[str, Any]] = []
@@ -413,11 +413,11 @@ def _restricted_summary_rows(rows, monetary_names=()) -> tuple[List[Dict[str, An
                 numeric.add(name)
         safe = _restricted_operating_rows(
             [{key: value for key, value in row.items() if key.strip() not in monetary_names}],
-            sample_only=False, structured=True)
+            sample_only=False, structured_dimensions=_SUMMARY_DIMENSIONS)
         kept_row = safe[0] if safe else {}
         for key, value in row.items():
             name = key.strip()
-            if (name.lower() in _OPERATING_DIMENSIONS and value is not None
+            if (name.lower() in _SUMMARY_DIMENSIONS and value is not None
                     and not (isinstance(value, str) and not value.strip()) and kept_row.get(name) != value):
                 unsafe.add(name)
         projected.append(kept_row)
