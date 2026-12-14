@@ -23,7 +23,10 @@ from typing import Optional, AsyncGenerator
 import httpx
 
 from config import get_settings  # noqa: F401  -- kept for _get_active_model legacy callers
-from common.llm_router import LocalModelBusy, call_chain, call_chain_stream, insights_stream_timeout, SLOT
+from common.llm_router import (
+    LocalModelBusy, SLOT, call_chain, call_chain_stream,
+    insights_stream_timeout, text_analysis_timeout,
+)
 from common.llm_client import EgressRedactionError
 from common.llm_metrics import llm_caller_context
 from common.utils.llm_limiter import llm_rate_limit, get_semaphore
@@ -395,7 +398,9 @@ async def generate_text_analysis(
     try:
         async with llm_rate_limit():
             with llm_caller_context("insight_text_analysis"):
-                result = await call_chain(SLOT.INSIGHTS, payload, timeout=LLM_TIMEOUT_BASE)
+                result = await call_chain(
+                    SLOT.INSIGHTS, payload, timeout=text_analysis_timeout(LLM_TIMEOUT_BASE),
+                )
         return result["choices"][0]["message"]["content"]
     except (EgressRedactionError, LocalModelBusy):
         # 外发被拦 (没有工厂 / 脱敏失败) 不是供应商故障: ⛔ 不重试、不返回空串, 原样抛给调用方报错

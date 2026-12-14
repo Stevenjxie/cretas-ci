@@ -487,6 +487,7 @@ export async function crossSheetAnalysis(params: {
   try {
     return await pythonFetch('/api/smartbi/cross-sheet-analysis', {
       method: 'POST',
+      timeoutMs: 120_000, // Allow the local insights chain up to 115s.
       body: JSON.stringify({
         upload_ids: params.uploadIds,
         sheet_names: params.sheetNames
