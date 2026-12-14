@@ -11,6 +11,15 @@ import com.cretas.aims.entity.finance.Voucher;
 import com.cretas.aims.entity.inventory.InventoryLedgerSnapshot;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.service.inventory.InventoryLedgerSnapshotService;
+import com.cretas.aims.service.finance.AccountingPeriodService;
+import com.cretas.aims.service.finance.ArApService;
+import com.cretas.aims.service.finance.IncomeStatementService;
+import com.cretas.aims.service.finance.ClosingReadinessService;
+import com.cretas.aims.service.finance.MonthCloseService;
+import com.cretas.aims.service.finance.impl.MonthCloseServiceImpl;
+import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import static org.mockito.Mockito.when;
 import com.cretas.aims.testutil.FactoryCatalogJpaFixtures;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,7 +65,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ActiveProfiles("test")
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
-@Import({WarehouseLedgerTestConfiguration.class, InventoryLedgerSnapshotServiceImpl.class})
+@Import({WarehouseLedgerTestConfiguration.class, InventoryLedgerSnapshotServiceImpl.class,
+        MonthCloseServiceImpl.class, com.fasterxml.jackson.databind.ObjectMapper.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     private static final String FACTORY = "F006";
@@ -69,6 +79,8 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     private static final LocalDate MAR_END = LocalDate.of(2026, 3, 31);
     private static final Path MIGRATION = Path.of(
             "src/main/resources/db/flyway/V20261211_70__inventory_ledger_snapshots_unique_live_only.sql");
+    private static final Path OWNERSHIP_MIGRATION = Path.of(
+            "src/main/resources/db/flyway/V20261214_675__inventory_ledger_snapshot_customer_closing_qty.sql");
     private static final String FULL_KEYS = """
             SELECT count(*) FROM pg_index ix
             WHERE ix.indrelid = 'inventory_ledger_snapshots'::regclass
@@ -79,6 +91,11 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired InventoryLedgerSnapshotService service;
     @Autowired InventoryLedgerServiceImpl ledger;
+    @Autowired MonthCloseService monthClose;
+    @MockBean AccountingPeriodService periods;
+    @MockBean IncomeStatementService income;
+    @MockBean ArApService arAp;
+    @MockBean ClosingReadinessService readiness;
 
     private Long operator;
 
@@ -332,6 +349,149 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         assertThat(liveFigures(FACTORY, MAR)).isEqualTo(regenerated);
     }
 
+    @Test
+    void repairKeepsAnAllOwnedLegacySnapshotWhenHistoryRulesOutCustomerStock() {
+        seedWithPreviousSnapshots(AccountingPeriod.Status.CLOSED);
+        jdbc.update("""
+                UPDATE inventory_ledger_snapshots
+                SET closing_qty = CASE material_type_id WHEN 'M1' THEN 140 WHEN 'M2' THEN 50 ELSE 0 END,
+                    customer_closing_qty = NULL
+                WHERE factory_id = ? AND accounting_period_id = ?
+                """, FACTORY, MAR);
+        var before = liveFigures(FACTORY, MAR);
+        assertThat(before).hasSize(3).allSatisfy(row -> assertThat(row).containsEntry("customer_closing_qty", null));
+
+        service.createForPeriod(FACTORY, MAR);
+        em.flush();
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(before);
+        var result = service.repairMissingInventorySnapshots(FACTORY, MAR);
+
+        assertThat(result.created()).isZero();
+        assertThat(result.existing()).isEqualTo(3);
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(before);
+    }
+
+    @Test
+    void monthCloseRecordsUnresolvedMaterialAndFreezesNormalStock() {
+        period(MAR, FACTORY, 3, AccountingPeriod.Status.PENDING_CLOSE);
+        batch("UNKNOWN-MAR", "M1", MAR_START, "5", null);
+        em.find(MaterialBatch.class, "UNKNOWN-MAR").setOwnership(null);
+        batch("NORMAL-MAR", "M2", MAR_START, "10", "OPENING", "2.50");
+        em.flush();
+        when(periods.findPeriod(FACTORY, 2026, 3)).thenReturn(java.util.Optional.of(em.find(AccountingPeriod.class, MAR)));
+        when(income.generate(FACTORY, 2026, 3, 2026, 3)).thenReturn(new IncomeStatementDTO());
+        when(arAp.getPendingAdjustments(FACTORY, 1, 1)).thenReturn(new com.cretas.aims.dto.common.PageResponse<>());
+
+        var result = monthClose.executeClose(FACTORY, 2026, 3, operator);
+        em.flush();
+        em.clear();
+        assertThat(result.getPeriod().getStatus()).isEqualTo(AccountingPeriod.Status.CLOSED);
+        assertThat(em.find(AccountingPeriod.class, MAR).getStatus()).isEqualTo(AccountingPeriod.Status.CLOSED);
+        assertThat(liveFigures(FACTORY, MAR)).noneMatch(row -> "M1".equals(row.get("material_type_id")))
+                .anySatisfy(row -> assertThat(row).containsEntry("material_type_id", "M2")
+                        .containsEntry("closing_qty", new BigDecimal("10.000000"))
+                        .containsEntry("closing_amount", new BigDecimal("25.00")));
+        assertThat(count("SELECT count(*) FROM operation_logs WHERE factory_id='F006' "
+                + "AND action='CREATE_INVENTORY_SNAPSHOTS' AND new_value->>'accountingPeriodId'='REGEN-P-MAR' "
+                + "AND new_value->'skippedMaterials'->>'M1'='OWNERSHIP_UNRESOLVED'")).isOne();
+    }
+
+    @Test
+    void snapshotFreezesAdjustedOwnBalancePriceAndLedgerDisplaysIt() {
+        period("PRICE-JAN", FACTORY, 1, AccountingPeriod.Status.CLOSED);
+        period(FEB, FACTORY, 2, AccountingPeriod.Status.CLOSED);
+        var day = LocalDate.of(2026, 2, 1);
+        batch("PRICE-BASE", "M1", day, "10", "OPENING", "1");
+        batch("PRICE-GAIN", "M1", day, "10", "OPENING", "3");
+        batch("PRICE-CUSTOMER", "M1", day, "5", "CUSTOMER_MATERIAL_ARRIVAL", null);
+        em.find(MaterialBatch.class, "PRICE-GAIN").setOriginalReceiptQuantity(BigDecimal.ZERO);
+        var gain = new com.cretas.aims.entity.MaterialBatchAdjustment();
+        gain.setId("PRICE-ADJ");
+        gain.setMaterialBatchId("PRICE-GAIN");
+        gain.setAdjustmentType("increase");
+        gain.setQuantityBefore(BigDecimal.ZERO);
+        gain.setQuantityAfter(BigDecimal.TEN);
+        gain.setAdjustmentQuantity(BigDecimal.TEN);
+        gain.setAdjustmentTime(day.atTime(10, 0));
+        gain.setAdjustedBy(operator);
+        gain.setReason("Stock count");
+        em.persist(gain);
+        em.flush();
+        assertThat(ledger.getLedger(FACTORY, day, day, "M1").getFirst().getMovingAvgUnitPrice())
+                .isEqualByComparingTo("2");
+        regenerate(FACTORY, FEB);
+        assertThat(liveFigures(FACTORY, FEB).getFirst())
+                .containsEntry("closing_qty", new BigDecimal("25.000000"))
+                .containsEntry("customer_closing_qty", new BigDecimal("5.000000"))
+                .containsEntry("closing_amount", new BigDecimal("40.00"))
+                .containsEntry("closing_unit_price", new BigDecimal("2.0000"));
+    }
+
+    @Test
+    void regenerationInMonthOrderReplacesLegacyOwnershipAndCarriesBothBalances() {
+        period("REGEN-P-JAN", FACTORY, 1, AccountingPeriod.Status.CLOSED);
+        period(FEB, FACTORY, 2, AccountingPeriod.Status.CLOSED);
+        period(MAR, FACTORY, 3, AccountingPeriod.Status.CLOSED);
+        snapshot("LEGACY-FEB-M1", FACTORY, FEB, "M1", "50", null);
+        snapshot("FEB-M2", FACTORY, FEB, "M2", "0");
+        snapshot("FEB-M3", FACTORY, FEB, "M3", "0");
+        snapshot("STALE-MAR-M1", FACTORY, MAR, "M1", "60");
+        snapshot("MAR-M2", FACTORY, MAR, "M2", "0");
+        snapshot("MAR-M3", FACTORY, MAR, "M3", "0");
+        batch("OWN-FEB", "M1", LocalDate.of(2026, 2, 10), "30", "OPENING", "2.50");
+        batch("CUSTOMER-FEB", "M1", LocalDate.of(2026, 2, 11), "20", "CUSTOMER_MATERIAL_ARRIVAL", null);
+        batch("OWN-MAR", "M1", LocalDate.of(2026, 3, 10), "4", "OPENING", "2.50");
+        batch("CUSTOMER-MAR", "M1", LocalDate.of(2026, 3, 11), "6", "CUSTOMER_MATERIAL_ARRIVAL", null);
+        em.flush();
+        em.clear();
+
+        var marchBefore = liveFigures(FACTORY, MAR);
+        service.createForPeriod(FACTORY, MAR);
+        em.flush();
+        assertThat(count("SELECT count(*) FROM operation_logs WHERE action='CREATE_INVENTORY_SNAPSHOTS' "
+                + "AND new_value->'skippedMaterials'->>'M1'='LEGACY_OWNERSHIP_UNKNOWN'")).isOne();
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(marchBefore);
+        assertThatThrownBy(() -> regenerate(FACTORY, MAR))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("LEGACY_OWNERSHIP_UNKNOWN");
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(marchBefore);
+        assertThat(count("SELECT count(*) FROM operation_logs WHERE action = 'REGENERATE_INVENTORY_SNAPSHOTS'"))
+                .isZero();
+
+        var february = regenerate(FACTORY, FEB);
+        assertThat(february.openingSource()).isEqualTo(InventoryLedgerSnapshotService.OPENING_LEDGER_NO_SNAPSHOT);
+        assertThat(february.changedRows()).isEqualTo(1);
+        assertThat(liveFigures(FACTORY, FEB).getFirst())
+                .containsEntry("material_type_id", "M1")
+                .containsEntry("closing_qty", new BigDecimal("50.000000"))
+                .containsEntry("customer_closing_qty", new BigDecimal("20.000000"))
+                .containsEntry("closing_amount", new BigDecimal("75.00"))
+                .containsEntry("closing_unit_price", new BigDecimal("2.5000"));
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(marchBefore);
+
+        var marchLine = ledger.getLedger(FACTORY, MAR_START, MAR_END, null).stream()
+                .filter(line -> line.getMaterialTypeId().equals("M1")).findFirst().orElseThrow();
+        assertThat(marchLine.getOpeningQty()).isEqualByComparingTo("50");
+        assertThat(marchLine.getCustomerOpeningQty()).isEqualByComparingTo("20");
+        assertThat(marchLine.getOpeningQty().subtract(marchLine.getCustomerOpeningQty()))
+                .isEqualByComparingTo("30");
+        assertThat(marchLine.getOpeningAmount()).isEqualByComparingTo("75");
+        assertThatThrownBy(() -> service.repairMissingInventorySnapshots(FACTORY, MAR))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("customer closing quantity");
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(marchBefore);
+
+        var march = regenerate(FACTORY, MAR);
+        assertThat(march.openingSource()).isEqualTo(InventoryLedgerSnapshotService.OPENING_PREVIOUS_PERIOD_SNAPSHOT);
+        assertThat(march.changedRows()).isEqualTo(1);
+        assertThat(liveFigures(FACTORY, MAR).getFirst())
+                .containsEntry("material_type_id", "M1")
+                .containsEntry("closing_qty", new BigDecimal("60.000000"))
+                .containsEntry("customer_closing_qty", new BigDecimal("26.000000"))
+                .containsEntry("closing_amount", new BigDecimal("85.00"))
+                .containsEntry("closing_unit_price", new BigDecimal("2.5000"));
+        assertThat(count("SELECT count(*) FROM operation_logs WHERE action = 'REGENERATE_INVENTORY_SNAPSHOTS'"))
+                .isEqualTo(2);
+    }
+
     // ------------------------------------------------------------------ 6
 
     @Test
@@ -387,6 +547,34 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
                 + "(id, factory_id, accounting_period_id, material_type_id, snapshot_type, closing_qty, created_at, updated_at) "
                 + "VALUES ('KEY-DUP', 'F006', '" + MAR + "', 'M1', 'PERIOD_CLOSE', 3, now(), now())"))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void ownershipMigrationKeepsOldRowsUnsplitAndMatchesPhysicalQuantityType() throws IOException {
+        period(FEB, FACTORY, 2, AccountingPeriod.Status.CLOSED);
+        snapshot("BEFORE-OWNERSHIP-M1", FACTORY, FEB, "M1", "50", null);
+        em.flush();
+        em.clear();
+        jdbc.execute("ALTER TABLE inventory_ledger_snapshots DROP COLUMN customer_closing_qty");
+
+        jdbc.execute(Files.readString(OWNERSHIP_MIGRATION, StandardCharsets.UTF_8));
+
+        assertThat(liveFigures(FACTORY, FEB)).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("closing_qty", new BigDecimal("50.000000"));
+            assertThat(row).containsEntry("customer_closing_qty", null);
+        });
+        assertThat(rows("""
+                SELECT format_type(customer.atttypid, customer.atttypmod) AS customer_type,
+                       format_type(total.atttypid, total.atttypmod) AS total_type,
+                       customer.attnotnull AS required, customer.atthasdef AS has_default
+                FROM pg_attribute customer
+                JOIN pg_attribute total ON total.attrelid = customer.attrelid AND total.attname = 'closing_qty'
+                WHERE customer.attrelid = 'inventory_ledger_snapshots'::regclass
+                  AND customer.attname = 'customer_closing_qty'
+                """)).singleElement().satisfies(row -> assertThat(row).containsEntry("customer_type", "numeric(18,6)")
+                .containsEntry("total_type", "numeric(18,6)")
+                .containsEntry("required", false)
+                .containsEntry("has_default", false));
     }
 
     // ------------------------------------------------------------------ fixtures
@@ -445,7 +633,7 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     /** 活行里业务上有意义的列 (不含 id 与时间戳: 重算每次换新行)。 */
     private List<Map<String, Object>> liveFigures(String factoryId, String periodId) {
         return jdbc.queryForList("SELECT material_type_id, material_code, material_name, unit, closing_qty, "
-                + "closing_unit_price, closing_amount, snapshot_type FROM inventory_ledger_snapshots "
+                + "customer_closing_qty, closing_unit_price, closing_amount, snapshot_type FROM inventory_ledger_snapshots "
                 + "WHERE factory_id = ? AND accounting_period_id = ? AND deleted_at IS NULL "
                 + "ORDER BY material_type_id", factoryId, periodId);
     }
@@ -491,6 +679,11 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     }
 
     private void snapshot(String id, String factoryId, String periodId, String materialTypeId, String closing) {
+        snapshot(id, factoryId, periodId, materialTypeId, closing, BigDecimal.ZERO);
+    }
+
+    private void snapshot(String id, String factoryId, String periodId, String materialTypeId, String closing,
+                          BigDecimal customerClosing) {
         InventoryLedgerSnapshot snapshot = new InventoryLedgerSnapshot();
         snapshot.setId(id);
         snapshot.setFactoryId(factoryId);
@@ -500,11 +693,17 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         snapshot.setMaterialName("重算测试物料 " + materialTypeId);
         snapshot.setUnit("kg");
         snapshot.setClosingQty(new BigDecimal(closing));
+        snapshot.setCustomerClosingQty(customerClosing);
         snapshot.setSnapshotType(SnapshotType.PERIOD_CLOSE);
         em.persist(snapshot);
     }
 
     private void batch(String id, String materialTypeId, LocalDate receiptDate, String receipt, String sourceDocType) {
+        batch(id, materialTypeId, receiptDate, receipt, sourceDocType, null);
+    }
+
+    private void batch(String id, String materialTypeId, LocalDate receiptDate, String receipt, String sourceDocType,
+                       String unitPrice) {
         MaterialBatch batch = new MaterialBatch();
         batch.setId(id);
         batch.setBatchNumber(id);
@@ -515,6 +714,7 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         batch.setWarehouseId(WAREHOUSE);
         batch.setReceiptDate(receiptDate);
         batch.setReceiptQuantity(new BigDecimal(receipt));
+        batch.setUnitPrice(unitPrice == null ? null : new BigDecimal(unitPrice));
         batch.setUsedQuantity(BigDecimal.ZERO);
         batch.setQuantityUnit("kg");
         batch.setStatus(MaterialBatchStatus.AVAILABLE);

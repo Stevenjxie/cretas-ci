@@ -42,7 +42,7 @@ interface InventoryLedgerLineDTO {
   unit: string | null;
   // 数量 (全角色可见)
   quantityUnknown?: boolean;
-  unknownReason?: string;
+  unknownReason?: string | null;
   openingQty: number | null;
   inboundQty: number | null;
   outboundProductionQty: number | null;
@@ -52,6 +52,16 @@ interface InventoryLedgerLineDTO {
   adjustQty: number | null;
   closingQty: number | null;
   sampleConsumptionQty?: number | null;
+  customerOpeningQty?: number | null;
+  customerSuppliedInboundQty?: number | null;
+  customerOutboundProductionQty?: number | null;
+  customerOutboundSalesQty?: number | null;
+  customerTransferInQty?: number | null;
+  customerTransferOutQty?: number | null;
+  customerStocktakeProfitQty?: number | null;
+  customerStocktakeLossQty?: number | null;
+  customerSampleConsumptionQty?: number | null;
+  customerClosingQty?: number | null;
   warehouseStock?: {
     staleDays: number;
     lastOutboundDate: string | null;
@@ -185,9 +195,13 @@ function fmtPrice(v: number | null): string {
 
 const isMasked = (v: number | null | undefined) => v === null || v === undefined;
 function unknownTip(row: InventoryLedgerLineDTO): string {
-  return row.unknownReason === 'INVALID_SETTLEMENT_REVERSAL'
-    ? t('warehouse.ledger.invalidReversal')
-    : t('warehouse.ledger.amountUnknownOrHidden');
+  switch (row.unknownReason) {
+    case 'INVALID_SETTLEMENT_REVERSAL': return t('warehouse.ledger.invalidReversal');
+    case 'OWNERSHIP_UNRESOLVED': return t('warehouse.ledger.ownershipUnresolved');
+    case 'NEGATIVE_OWN_STOCK': return t('warehouse.ledger.negativeOwnStock');
+    case 'LEGACY_OWNERSHIP_UNKNOWN': return t('warehouse.ledger.legacyOwnershipUnknown');
+    default: return t('warehouse.ledger.amountUnknownOrHidden');
+  }
 }
 
 type AmountState = 'masked' | 'unknown' | 'warehouse' | 'unresolved' | 'absent';
@@ -330,6 +344,11 @@ onMounted(() => {
 });
 
 const QTY_KEYS = ['openingQty', 'inboundQty', 'outboundProductionQty', 'outboundSalesQty', 'transferInQty', 'transferOutQty', 'adjustQty', 'sampleConsumptionQty', 'closingQty'] as const;
+const CUSTOMER_QTY_KEYS = [
+  'customerOpeningQty', 'customerSuppliedInboundQty', 'customerOutboundProductionQty',
+  'customerOutboundSalesQty', 'customerTransferInQty', 'customerTransferOutQty',
+  'customerStocktakeProfitQty', 'customerStocktakeLossQty', 'customerSampleConsumptionQty', 'customerClosingQty',
+] as const;
 const AMT_KEYS = ['openingAmount', 'inboundAmount', 'outboundAmount', 'adjustAmount', 'closingAmount'] as const;
 const R = { th: 'text-right', td: 'text-right' };
 const baseColumns: CsTableColumn<InventoryLedgerLineDTO>[] = [
@@ -352,8 +371,10 @@ const baseColumns: CsTableColumn<InventoryLedgerLineDTO>[] = [
   { id: 'movingAvgUnitPrice', header: '移动均价', meta: { class: R } },
 ];
 const columns = computed<CsTableColumn<InventoryLedgerLineDTO>[]>(() => {
-  if (!loadedWarehouse.value) return baseColumns;
-  const scoped = [...baseColumns];
+  const scoped = [...baseColumns, ...CUSTOMER_QTY_KEYS.map((id) => ({
+    id, header: t(`warehouse.ledger.${id}`), meta: { class: R },
+  }))];
+  if (!loadedWarehouse.value) return scoped;
   if (tableData.value.some((row) => row.sampleConsumptionQty != null)) {
     scoped.splice(scoped.findIndex((column) => column.id === 'closingQty'), 0,
       { id: 'sampleConsumptionQty', header: t('warehouse.ledger.sampleConsumption'), meta: { class: R } });
@@ -417,6 +438,9 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
         color="info" variant="soft" icon="i-lucide-info" class="mx-5 mb-3"
         :title="t('warehouse.ledger.amountColumnsNeedPermission')"
       />
+      <p v-if="tableData.length" class="muted mx-5 mb-3" data-testid="ledger-own-amount-note">
+        {{ t('warehouse.ledger.ownAmountNote') }}
+      </p>
 
       <div class="scroll">
         <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table" data-testid="ledger-table">
@@ -426,6 +450,10 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
           <template v-for="k in QTY_KEYS" :key="k" #[`${k}-cell`]="{ row }">
             <span v-if="row.original.quantityUnknown" class="num masked" :title="unknownTip(row.original)" data-testid="ledger-unknown">—</span>
             <span v-else class="num" :class="{ 'text-danger': k === 'adjustQty' && (row.original.adjustQty ?? 0) < 0 }">{{ fmtQty(row.original[k]) }}</span>
+          </template>
+          <template v-for="k in CUSTOMER_QTY_KEYS" :key="k" #[`${k}-cell`]="{ row }">
+            <span v-if="row.original.quantityUnknown" class="num masked" :title="unknownTip(row.original)">—</span>
+            <span v-else class="num">{{ fmtQty(row.original[k]) }}</span>
           </template>
           <template v-for="k in AMT_KEYS" :key="k" #[`${k}-cell`]="{ row }">
             <!-- 遮蔽 (null) 只显示「—」+ 原生 title; 真实 0 金额显示 0.00。UTooltip 需全局 UApp, 暂用 title -->
