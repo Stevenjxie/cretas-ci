@@ -12,6 +12,7 @@ Usage:
 """
 from __future__ import annotations
 
+from common.ai_failures import failure_text
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -59,9 +60,9 @@ def egress_refusal_message(err: BaseException) -> str:
     把工厂数据发给模型 (复审 M2)。"""
     if "NoEgressFactoryError" in str(err) or isinstance(err, NoEgressFactoryError):
         if _egress_platform_caller.get():
-            return "AI 分析没有发出：平台账号不能直接对工厂数据做 AI 分析"
-        return "AI 分析没有发出：无法确定这份数据属于哪家工厂，请登录后重试"
-    return "AI 分析没有发出：发给模型前的脱敏没有完成，请稍后重试"
+            return failure_text("platform")
+        return failure_text("factory")
+    return failure_text("privacy")
 
 
 import contextvars as _contextvars  # noqa: E402
@@ -97,8 +98,8 @@ def _check_destination(url: Any) -> None:
             if decision_cloud_enabled():
                 return
             from common.llm_router import AliyunDisabledError
-            raise AliyunDisabledError("云端决策模型已停用")
-        require_aliyun("此功能暂不可用，已停用云端模型，本地没有可用的替代模型")
+            raise AliyunDisabledError(failure_text("decision"))
+        require_aliyun(failure_text("disabled"))
 
 
 async def _check_request(request: httpx.Request) -> None:

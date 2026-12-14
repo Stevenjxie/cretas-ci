@@ -12,6 +12,7 @@ These endpoints use DashScope LLM to handle:
 
 Java backend calls these via RestTemplate at http://localhost:8083/api/ai/...
 """
+from common.ai_failures import failure_text
 import hashlib
 import logging
 import time
@@ -252,7 +253,7 @@ async def parse_rule(request: RuleParseRequest):
         raise
     except Exception as e:
         logger.error(f"Rule parse error: {e}", exc_info=True)
-        return {"success": False, "message": "处理失败，请稍后重试", "data": None}
+        return {"success": False, "message": failure_text("processing"), "data": None}
 
 
 @router.post("/state-machine/parse")
@@ -277,7 +278,7 @@ async def parse_state_machine(request: StateMachineParseRequest):
         raise
     except Exception as e:
         logger.error(f"State machine parse error: {e}", exc_info=True)
-        return {"success": False, "message": "处理失败，请稍后重试", "data": None}
+        return {"success": False, "message": failure_text("processing"), "data": None}
 
 
 @router.get("/rule/health")
@@ -326,7 +327,7 @@ async def classify_intent(raw_request: Request):
         raise
     except Exception as e:
         logger.error(f"Intent classify error: {e}", exc_info=True)
-        return {"success": False, "message": "处理失败，请稍后重试", "data": None}
+        return {"success": False, "message": failure_text("processing"), "data": None}
 
 
 @router.get("/intent/health")
@@ -364,7 +365,7 @@ async def parse_data_operation(request: DataOperationParseRequest):
         raise
     except Exception as e:
         logger.error(f"Data operation parse error: {e}", exc_info=True)
-        return {"success": False, "message": "处理失败，请稍后重试", "data": None}
+        return {"success": False, "message": failure_text("processing"), "data": None}
 
 
 @router.post("/form/generate-schema")
@@ -390,7 +391,7 @@ async def generate_form_schema(request: FormSchemaRequest):
         raise
     except Exception as e:
         logger.error(f"Form schema generate error: {e}", exc_info=True)
-        return {"success": False, "message": "处理失败，请稍后重试", "data": None}
+        return {"success": False, "message": failure_text("processing"), "data": None}
 
 
 @router.post("/factory/batch-initialize")
@@ -425,4 +426,4 @@ async def batch_initialize_factory(request: FactoryInitRequest):
         raise
     except Exception as e:
         logger.error(f"Factory batch initialize error: {e}", exc_info=True)
-        return {"success": False, "message": "处理失败，请稍后重试", "data": None}
+        return {"success": False, "message": failure_text("processing"), "data": None}

@@ -33,6 +33,7 @@ from fastapi import APIRouter, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
+from common.ai_failures import failure_text
 from common.llm_client import EgressRedactionError, _egress_factory
 from common.llm_router import AliyunDisabledError, LocalModelBusy, SLOT, LLMChainExhausted, call_chain, call_chain_stream, is_vision_request
 from common.llm_metrics import llm_caller_context
@@ -189,7 +190,7 @@ def _redaction_blocked(exc: EgressRedactionError) -> JSONResponse:
     return JSONResponse(
         status_code=503,
         content=error_response(
-            "AI 请求在发送前脱敏失败，已拦截，未发送任何内容",
+            failure_text("redaction"),
             ErrorCode.SERVICE_UNAVAILABLE,
             data={"reason": "EGRESS_REDACTION_FAILED"},
         ),
@@ -241,7 +242,7 @@ async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
             return JSONResponse(
                 status_code=503,
                 content=error_response(
-                    "No eligible SOP vision model responded",
+                    failure_text("visionUnavailable"),
                     ErrorCode.SERVICE_UNAVAILABLE,
                     data={"reason": "LLM_PROVIDERS_EXHAUSTED", "slot": exc.slot},
                 ),
@@ -267,6 +268,9 @@ async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]
             yield f"data: {json.dumps({'type': 'error', 'message': exc.user_message}, ensure_ascii=False)}\n\n"
         except LocalModelBusy as exc:
             yield f"data: {json.dumps({'type': 'error', 'message': str(exc), 'reason': exc.reason}, ensure_ascii=False)}\n\n"
+        except LLMChainExhausted:
+            event = {"type": "error", "message": failure_text("unavailable"), "reason": "LLM_PROVIDERS_EXHAUSTED"}
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except RuntimeError as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
@@ -398,7 +402,7 @@ async def vision(
             return JSONResponse(
                 status_code=503,
                 content=error_response(
-                    "视觉识别模型暂时不可用",
+                    failure_text("visionUnavailable"),
                     ErrorCode.SERVICE_UNAVAILABLE,
                     data={"reason": "LLM_PROVIDERS_EXHAUSTED", "slot": exc.slot},
                 ),

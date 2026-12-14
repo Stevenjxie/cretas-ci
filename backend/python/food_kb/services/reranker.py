@@ -28,6 +28,7 @@ LLM_ALIYUN_A):
       pgvector order (no crash). Re-audit when this handler starts logging 403.
 """
 
+from common.ai_failures import failure_text
 import logging
 import time
 from typing import List, Dict, Any, Optional
@@ -97,7 +98,7 @@ class DashScopeReranker:
             Falls back to original order if reranker fails.
         """
         from common.llm_router import require_aliyun
-        require_aliyun("文档重排暂不可用：已停用云端模型，本地没有可用的重排模型")
+        require_aliyun(failure_text("rerank"))
         if not self.is_enabled or not documents:
             return documents[:top_n]
 

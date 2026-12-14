@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+from common.ai_failures import failure_text
 import asyncio
 import contextvars
 import json
@@ -275,7 +276,7 @@ async def cloud_chat(system: str, user: str) -> LlmReply:
             except Exception as local_exc:
                 if route is not None:
                     route["local_fallback"] = "failed"
-                raise RuntimeError("知识库问答暂不可用：云端聊天模型额度已用完，本地模型也未能回答，请稍后再试。") from local_exc
+                raise RuntimeError(failure_text("quota")) from local_exc
             if served.get("served_by") == "local_canada/qwen3:8b":
                 served["served_by"] = "mac-mini/qwen3:8b"
     provider, separator, model = served.get("served_by", "").partition("/")

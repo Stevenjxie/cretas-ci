@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.client;
 
 import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.MediaType;
@@ -99,10 +100,10 @@ public class F006BossQuestionClient {
                          boolean thinking, Consumer<Metadata> onMeta, Consumer<String> onToken,
                          Cancellation cancellation) throws IOException {
         if (!shouldRoute(factoryId, userId, role)) {
-            throw new IOException("当前账号不能使用本地 AI 通道");
+            throw new IOException(ErrorMessages.text("ai.failure.miniDenied"));
         }
         if (secret == null || secret.isBlank()) {
-            throw new IOException("本地 AI 服务认证配置缺失");
+            throw new IOException(ErrorMessages.text("ai.failure.miniAuth"));
         }
         if (question == null || question.isBlank() || question.length() > 2000) {
             throw new IOException("问题长度应为 1 至 2000 字");
@@ -122,7 +123,7 @@ public class F006BossQuestionClient {
         cancellation.attach(call);
         try (Response response = call.execute()) {
             if (!response.isSuccessful() || response.body() == null) {
-                throw new IOException("本地 AI 服务暂时不可用，请稍后重试");
+                throw new IOException(ErrorMessages.text("ai.failure.miniService"));
             }
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                     response.body().byteStream(), StandardCharsets.UTF_8))) {
@@ -200,21 +201,21 @@ public class F006BossQuestionClient {
     }
 
     private static IOException invalidStream() {
-        return new IOException("本地 AI 回答未完整完成，请重试");
+        return new IOException(ErrorMessages.text("ai.failure.miniIncomplete"));
     }
 
     private static IOException streamError(String code) {
         if ("MINI_TIMEOUT".equals(code)) {
-            return new SocketTimeoutException("本地 AI 响应超时，请重试");
+            return new SocketTimeoutException(ErrorMessages.text("ai.failure.MINI_TIMEOUT"));
         }
         return new IOException(switch (code) {
-            case "MINI_BUSY" -> "本地 AI 正忙，请稍后重试";
-            case "MINI_KB_UNAVAILABLE" -> "食品知识库暂时无法查询，本次未能核实出处，请稍后重试。";
+            case "MINI_BUSY" -> ErrorMessages.text("ai.failure.MINI_BUSY");
+            case "MINI_KB_UNAVAILABLE" -> ErrorMessages.text("ai.failure.MINI_KB_UNAVAILABLE");
             // 2026-11-17 F006 数字成本会计: 只显示「未能完成回答」, 看不出是没连上还是答一半断了。原因说出来, 不静默
-            case "MINI_UNAVAILABLE" -> "本地 AI 没能回答：本地模型服务连不上或返回了无法使用的内容，请稍后重试";
-            case "MINI_INCOMPLETE" -> "本地 AI 没能回答：回答中途中断，请重试";
-            default -> "本地 AI 没能回答（原因代码 "
-                    + (code != null && code.matches("[A-Z_]{1,40}") ? code : "UNKNOWN") + "），请稍后重试";
+            case "MINI_UNAVAILABLE" -> ErrorMessages.text("ai.failure.MINI_UNAVAILABLE");
+            case "MINI_INCOMPLETE" -> ErrorMessages.text("ai.failure.MINI_INCOMPLETE");
+            default -> ErrorMessages.text("ai.failure.unknown", "reason",
+                    code != null && code.matches("[A-Z_]{1,40}") ? code : "UNKNOWN");
         });
     }
 }

@@ -12,6 +12,7 @@ import sqlite3
 
 import httpx
 
+from common.ai_failures import failure_text
 from common.llm_client import _protected_names_for_egress
 from common.llm_egress_audit import EgressAuditRecord, record_egress
 from common.llm_egress_text import redact_texts
@@ -110,7 +111,7 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
         # L4 review-fix B1: 占锁的若是通用问答影子任务, 请它让路; 真实请求不因影子返回 MINI_BUSY
         await shadow_gate.preempt_shadow()
     if _inflight.locked():
-        yield {"type": "error", "code": "MINI_BUSY", "message": "本地 AI 正忙，请稍后重试"}
+        yield {"type": "error", "code": "MINI_BUSY", "message": failure_text("MINI_BUSY")}
         return
     # No await between the locked check and the immediate uncontended acquisition.
     await _inflight.acquire()
@@ -138,10 +139,10 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
                 host_lease = acquire_host_lease()
             except MiniBusy:
                 status = 429
-                yield {"type": "error", "code": "MINI_BUSY", "message": "本地 AI 正忙，请稍后重试"}
+                yield {"type": "error", "code": "MINI_BUSY", "message": failure_text("MINI_BUSY")}
                 return
         except (OSError, sqlite3.Error):
-            yield {"type": "error", "code": "MINI_UNAVAILABLE", "message": "本地 AI 通道暂时不可用，请稍后重试"}
+            yield {"type": "error", "code": "MINI_UNAVAILABLE", "message": failure_text("miniService")}
             return
         with llm_caller_context("f006_boss_question", factory_id):
             try:
@@ -150,7 +151,7 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
                 logger.warning("f006_boss_question knowledge_lookup_failed correlation=%s reason=%s",
                                correlation, type(exc.__cause__ or exc).__name__)
                 yield {"type": "error", "code": "MINI_KB_UNAVAILABLE",
-                       "message": "食品知识库暂时无法查询，本次未能核实出处，请稍后重试。"}
+                       "message": failure_text("MINI_KB_UNAVAILABLE")}
                 return
             if knowledge:
                 payload["knowledge"] = knowledge
@@ -193,7 +194,7 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
                                 if frame.get("done_reason") != "stop":
                                     status = 502
                                     yield {"type": "error", "code": "MINI_INCOMPLETE",
-                                           "message": "本地 AI 回答未完整完成，请重试"}
+                                           "message": failure_text("miniIncomplete")}
                                     return
                                 if not content.strip():
                                     raise ValueError("empty answer")
@@ -217,7 +218,7 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
                         raise ValueError("missing terminal frame")
     except (TimeoutError, httpx.TimeoutException):
         status = 504
-        yield {"type": "error", "code": "MINI_TIMEOUT", "message": "本地 AI 响应超时，请重试"}
+        yield {"type": "error", "code": "MINI_TIMEOUT", "message": failure_text("MINI_TIMEOUT")}
     except (httpx.HTTPError, ValueError, TypeError) as exc:
         # 2026-11-19: 上游 4xx/5xx 只记状态码和响应体前 200 字 (网关错误体不含提问/回答原文)
         upstream = ""
@@ -233,7 +234,7 @@ async def stream_question(question: str, enable_thinking: bool, *, factory_id: s
         except Exception:
             pass
         yield {"type": "error", "code": "MINI_UNAVAILABLE",
-               "message": "本地 AI 没能回答：本地模型服务连不上或返回了无法使用的内容，请稍后重试"}
+               "message": failure_text("MINI_UNAVAILABLE")}
     finally:
         try:
             elapsed = int((time.monotonic() - started) * 1000)

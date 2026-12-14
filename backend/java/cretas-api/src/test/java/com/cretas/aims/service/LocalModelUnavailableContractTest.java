@@ -4,16 +4,35 @@ import com.cretas.aims.ai.client.PythonLLMClient;
 import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 class LocalModelUnavailableContractTest {
+    @Test
+    void pythonAnalysisFailureKeepsCodeAndUsesItalian() throws java.io.IOException {
+        var service = new AIAnalysisService();
+        var python = mock(PythonSmartBIClient.class);
+        ReflectionTestUtils.setField(service, "pythonSmartBIClient", python);
+        when(python.analyzeGeneral(eq("F006"), eq("42"), any()))
+                .thenThrow(new java.io.IOException("private upstream detail"));
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            var result = service.analyzeCost("F006", 42L, "batch-7", Map.of("totalCost", 12),
+                    null, "Cost", false, 50);
+            verify(python).analyzeGeneral(eq("F006"), eq("42"), any());
+            assertEquals(false, result.get("success"));
+            assertEquals("AI_UNAVAILABLE", result.get("errorCode"));
+            assertEquals("Il servizio AI è temporaneamente non disponibile. Riprova più tardi.", result.get("error"));
+        }
+    }
+
     @Test
     void unavailableDoesNotRetryViaGeneralAnalysis() {
         var service = new AIAnalysisService();

@@ -7,6 +7,7 @@ import com.cretas.aims.security.BusinessRowScope;
 
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.dto.MobileDTO;
 import com.cretas.aims.dto.AIRequestDTO;
@@ -1164,7 +1165,6 @@ public class AIEnterpriseService {
     static final String PLATFORM_NO_BATCHES_MESSAGE = "该时间段内没有批次数据，未发给 AI 分析";
     static final String PLATFORM_ALL_FAILED_MESSAGE = "该时间段内的批次成本数据都没有取到，未发给 AI 分析";
     static final String PLATFORM_ALL_CUSTOMER_HELD_MESSAGE = "该时间段内的批次都是客户侧保管产品，核心工艺不在云端，无法读取，未发给 AI 分析";
-    static final String PLATFORM_AI_UNAVAILABLE_MESSAGE = "AI服务暂时不可用，请稍后重试";
 
     /**
      * 平台专用入口的时间范围成本分析 (Steve 2026-11-04)。唯一调用方是
@@ -1215,7 +1215,7 @@ public class AIEnterpriseService {
             throw platformAnalysisFailure(aiResult);
         }
         if (!(aiResult.get("aiAnalysis") instanceof String analysis) || analysis.isBlank()) {
-            throw new BusinessException(503, PLATFORM_AI_UNAVAILABLE_MESSAGE);
+            throw new BusinessException(503, ErrorMessages.text("ai.failure.unavailable")).withCode("AI_UNAVAILABLE");
         }
 
         return MobileDTO.AICostAnalysisResponse.builder()
@@ -1262,10 +1262,13 @@ public class AIEnterpriseService {
     /** 保密 / 脱敏不让发是「不给」(403), 其余是模型这边的问题 (503); 消息都是成本分析汇合点给的那一句。 */
     private static BusinessException platformAnalysisFailure(Map<String, Object> aiResult) {
         Object error = aiResult == null ? null : aiResult.get("error");
-        String message = error instanceof String text && !text.isBlank() ? text : PLATFORM_AI_UNAVAILABLE_MESSAGE;
+        String message = error instanceof String text && !text.isBlank() ? text : ErrorMessages.text("ai.failure.unavailable");
         boolean refused = aiResult != null && (Boolean.TRUE.equals(aiResult.get("processSecret"))
                 || AIAnalysisService.EGRESS_REFUSED_MESSAGE.equals(message));
-        return new BusinessException(refused ? 403 : 503, message);
+        BusinessException failure = new BusinessException(refused ? 403 : 503, message);
+        return !refused && (aiResult == null || "AI_UNAVAILABLE".equals(aiResult.get("errorCode"))
+                || message.equals(ErrorMessages.text("ai.failure.unavailable")))
+                ? failure.withCode("AI_UNAVAILABLE") : failure;
     }
 
     /**
@@ -1451,7 +1454,8 @@ public class AIEnterpriseService {
                             .name("error")
                             .data(Map.of(
                                     "type", "error",
-                                    "message", "分析服务暂时不可用，请稍后重试")));
+                                    "errorCode", "AI_ANALYSIS_UNAVAILABLE",
+                                    "message", ErrorMessages.text("ai.failure.analysis"))));
                     emitter.complete();
                 } catch (Exception ex) {
                     emitter.completeWithError(ex);
