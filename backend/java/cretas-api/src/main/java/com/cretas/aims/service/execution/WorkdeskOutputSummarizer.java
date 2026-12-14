@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -149,17 +150,22 @@ public class WorkdeskOutputSummarizer {
 
         // formattedText 是 Skill 的「未返回可直接展示的明细」占位 → 数据其实在, 也要出摘要。
         // 只看 formattedText: message 会写进对话记忆, 换成带真名的摘要会让名字随历史再发给模型。
-        boolean ftDirty = isDirty(formattedText) || isSkillNoDisplayPlaceholder(formattedText)
+        boolean needsFormatting = isDirty(formattedText) || isSkillNoDisplayPlaceholder(formattedText);
+        boolean needsMessage = isDirty(message);
+        boolean ftDirty = needsFormatting
                 || foreign && formattedText != null && !AiOutputLanguage.valid(formattedText, language);
-        boolean msgDirty = isDirty(message)
-                || foreign && message != null && !AiOutputLanguage.valid(message, language);
+        boolean msgDirty = needsMessage || foreign && message != null && !AiOutputLanguage.valid(message, language);
 
         if (!ftDirty && !msgDirty) {
             return; // both clean, nothing to do
         }
 
+        // Both entries have already applied the caller's price view and the tool formatter.
+        // On translation failure keep the same display and history fields as zh, independently.
+        boolean localizedResult = foreign && !"WRITE".equals(response.getAiMode())
+                && ("SUCCESS".equals(response.getStatus()) || "COMPLETED".equals(response.getStatus()));
         Attempt attempt = treeFailed ? Attempt.REFUSED : tryLlmSummarize(resultData, response, factoryId);
-        if (attempt.privacyRefused()) {
+        if (attempt.privacyRefused() && !localizedResult) {
             // 脱敏不了就不发: 结构化摘要只在本机拼, 不出服务器
             String local = buildDeterministicFallback(resultData, response, PRIVACY_FALLBACK_HEADER);
             if (local != null && isDirty(local)) {
@@ -191,12 +197,23 @@ public class WorkdeskOutputSummarizer {
         // 换成只由 resultData 拼出来的确定性摘要 (by construction 只含工具数)。
         // ⚠️ 提示词里那句「不要编造」管不住这件事 —— 生产上它确实写过「比上月增长 43568.21%」。
         if (summary != null && !summary.isBlank()) {
-            summary = numberProvenance.enforceWithUnits(PROVENANCE_SITE, summary, language,
+            var checked = numberProvenance.enforceWithUnits(PROVENANCE_SITE, summary, language,
                     () -> buildDeterministicFallback(resultData, response, PROVENANCE_FALLBACK_HEADER),
-                    stripUnderscoreKeys(resultData)).text();
+                    stripUnderscoreKeys(resultData));
+            summary = checked.text();
+            // Provenance catches invented values, but a fluent translation can also omit facts.
+            if (localizedResult && (checked.decision() == FactoryNumberProvenance.Decision.FALLBACK_TEMPLATE
+                    || !needsFormatting && !values(formattedText).equals(
+                            values(AiOutputLanguage.numbersForProvenance(summary, language))))) {
+                summary = null;
+            }
         }
         if (summary == null || summary.isBlank()) {
-            if (foreign) {
+            if (localizedResult) {
+                ftDirty = needsFormatting;
+                msgDirty = needsMessage;
+                if (!ftDirty && !msgDirty) return;
+            } else if (foreign) {
                 if (ftDirty) response.setFormattedText(AiOutputLanguage.unavailable(language));
                 if (msgDirty) response.setMessage(AiOutputLanguage.unavailable(language));
                 return;
@@ -204,7 +221,8 @@ public class WorkdeskOutputSummarizer {
             // LLM unavailable (DashScope quota / network / timeout) OR returned dirty —
             // degrade gracefully to a deterministic Java-side strip-and-template summary
             // instead of keeping dirty _toolCount / raw-JSON text.
-            summary = buildDeterministicFallback(resultData, response);
+            summary = buildDeterministicFallback(resultData, response,
+                    attempt.privacyRefused() ? PRIVACY_FALLBACK_HEADER : LLM_UNAVAILABLE_HEADER);
             // Defensive: if even the deterministic fallback is somehow dirty, hard-strip
             // underscore-key JSON fragments so the user never sees raw metadata.
             if (summary != null && isDirty(summary)) {
@@ -239,6 +257,11 @@ public class WorkdeskOutputSummarizer {
                     message != null ? message.length() : 0);
             response.setMessage(summary);
         }
+    }
+
+    private List<BigDecimal> values(String text) {
+        return numberProvenance.extract(text).stream()
+                .map(token -> token.value().stripTrailingZeros()).sorted().toList();
     }
 
     /**
