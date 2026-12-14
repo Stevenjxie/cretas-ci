@@ -12,13 +12,27 @@ thinking and returns empty content) and has cloud-only fields dropped. A backgro
 keeps 8B and the configured Canada 27B resident (keep_alive=-1). A cold 27B returns
 503 immediately so the router can fall back to 8B while the background thread warms it.
 Token: ~/cretas-llm/token (0600). Nothing here ever prints the token.
+
+Physical slot gate (2026-12-14). Ollama serves the 27B with NUM_PARALLEL=1 and queues up to 512
+requests behind it; the callers on 47 give up after their own timeout, but the queued work still
+ran to completion and the next request waited behind work nobody was reading. Now every request
+for the 8B or the 27B takes that model's one slot here, in arrival order, before it is sent to Ollama
+(since 12-14 the decision layer runs on the 8B, one call ~2s, so it queues too):
+  * `X-Cretas-Deadline-Ms: N` = the caller stops waiting N ms from now. No slot by then -> 503
+    `local_busy`, nothing is sent to Ollama. Non-streaming: no answer by then -> the upstream
+    connection is closed (Ollama stops generating) and the caller gets 504 `deadline_exceeded`.
+  * No header (streams): waits for the slot as it used to wait inside Ollama, up to 300s.
+A 503 `local_busy` means "never reached the model": the router does not count it as a failure.
+Other extra models are not gated. Rollback: CRETAS_LLM_SLOT_GATE=0 and restart the launchd service.
 """
 import hmac
 import http.client
 import json
 import os
+import socket
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LISTEN = ("127.0.0.1", 11500)
@@ -29,6 +43,9 @@ EXTRA_KEEP_ALIVE = os.environ.get("CRETAS_LLM_EXTRA_KEEP_ALIVE", "30m")
 WARM_EXTRA_MODEL = "qwen3.8:27b-cretas16k"
 TOKEN = open(os.path.expanduser("~/cretas-llm/token"), encoding="utf-8").read().strip()
 MAX_BODY = 512 * 1024
+DEADLINE_HEADER = "X-Cretas-Deadline-Ms"
+UPSTREAM_TIMEOUT_S = 300.0
+SLOT_GATE = os.environ.get("CRETAS_LLM_SLOT_GATE", "1").strip() != "0"
 DROP = {"enable_thinking", "thinking_budget", "logprobs", "top_logprobs", "stream_options", "response_format_ext"}
 
 
@@ -76,6 +93,53 @@ def _warm():
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
             print(f"ollama warmup: {type(exc).__name__}", flush=True)
         time.sleep(60)
+
+
+class Slot:
+    """One physical runner slot, handed out in arrival order. A waiter that runs out of time leaves the line."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._line = deque()
+        self._held = False
+
+    def acquire(self, timeout):
+        ticket = object()
+        end = time.monotonic() + timeout
+        with self._cond:
+            self._line.append(ticket)
+            try:
+                while self._held or self._line[0] is not ticket:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        return False
+                    self._cond.wait(left)
+                self._held = True
+                return True
+            finally:
+                self._line.remove(ticket)
+                self._cond.notify_all()
+
+    def release(self):
+        with self._cond:
+            self._held = False
+            self._cond.notify_all()
+
+    def waiting(self):
+        with self._cond:
+            return len(self._line)
+
+
+SLOTS = {MODEL: Slot(), WARM_EXTRA_MODEL: Slot()}  # one runner slot per model
+
+
+def _deadline_seconds(raw):
+    """Header value in ms -> seconds the caller will still wait; None when absent or not a sane number."""
+    try:
+        seconds = int(str(raw).strip()) / 1000.0
+    except (TypeError, ValueError):
+        return None
+    return min(seconds, UPSTREAM_TIMEOUT_S) if seconds > 0 else None
 
 
 class H(BaseHTTPRequestHandler):
@@ -134,10 +198,29 @@ class H(BaseHTTPRequestHandler):
             req.pop(k, None)
         req.setdefault("reasoning_effort", "none")
         req["stream"] = bool(req.get("stream"))
-        up = http.client.HTTPConnection(*OLLAMA, timeout=300)
+        started = time.monotonic()
+        budget = _deadline_seconds(self.headers.get(DEADLINE_HEADER))
+        slot = SLOTS.get(model) if SLOT_GATE else None
+        if slot is not None and not slot.acquire(UPSTREAM_TIMEOUT_S if budget is None else budget):
+            print("slot busy model=%s waited_ms=%d waiting=%d" % (model, (time.monotonic() - started) * 1000, slot.waiting()), flush=True)
+            return self._send(503, {"error": "local_busy"})
+        try:
+            self._forward(req, model, budget, started)
+        finally:
+            if slot is not None:
+                slot.release()
+
+    def _forward(self, req, model, budget, started):
+        timeout = UPSTREAM_TIMEOUT_S
+        if budget is not None and not req["stream"]:
+            # What is left of the caller's patience after the wait for the slot. Closing the upstream
+            # connection at that point is what makes Ollama stop generating.
+            timeout = max(0.05, budget - (time.monotonic() - started))
+        up = http.client.HTTPConnection(*OLLAMA, timeout=timeout)
         try:
             up.request("POST", "/v1/chat/completions", json.dumps(req), {"Content-Type": "application/json"})
             r = up.getresponse()
+            data = None if req["stream"] else r.read()  # before any header goes out: a timeout here can still answer 504
             self.send_response(r.status)
             self.send_header("Content-Type", r.getheader("Content-Type", "application/json"))
             if req["stream"]:
@@ -151,10 +234,16 @@ class H(BaseHTTPRequestHandler):
                     self.wfile.flush()
                 self.wfile.write(b"0\r\n\r\n")
             else:
-                data = r.read()
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+        except socket.timeout:
+            up.close()
+            print("deadline exceeded after_ms=%d" % ((time.monotonic() - started) * 1000), flush=True)
+            try:
+                self._send(504, {"error": "deadline_exceeded"})
+            except Exception:
+                pass
         except Exception:
             try:
                 self._send(502, {"error": "upstream_unavailable"})

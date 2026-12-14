@@ -330,3 +330,48 @@ def test_chat_busy_wait_and_27b_window_share_one_local_budget(configured_router,
     model, cap, started = attempts[-1]
     assert cap == hop_8b
     assert started + cap <= wait_budget + hop_8b + 1e-6
+
+
+def test_router_sends_its_own_attempt_timeout_to_the_local_proxy_only(configured_router, monkeypatch):
+    """入口: call_chain。发给 mini 的每次非流式请求带上本次尝试的超时; 发给别家的不带。"""
+    router, seen = configured_router, []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        seen.append((account, json['model'], timeout.read, (headers or {}).get(router._LOCAL_DEADLINE_HEADER)))
+        if account != 'local_canada' or json['model'] == P27[1]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        return httpx.Response(200, json={'model': P8[1], 'choices': [{'message': {'content': 'a long enough answer'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    local = [row for row in seen if row[0] == 'local_canada']
+    assert [row[1] for row in local] == [P27[1], P8[1]] and len(seen) > len(local)        # 两类请求都真的发了
+    assert all(row[3] == str(router._local_deadline_ms(row[2])) for row in local)
+    assert all(row[2] * 1000 - 500 <= int(row[3]) < row[2] * 1000 for row in local)   # 早于自己的超时, 最多早 0.5s
+    assert all(row[3] is None for row in seen if row[0] != 'local_canada')
+
+
+@pytest.mark.parametrize('body,counted', [({'error': 'local_busy'}, False), ({'error': 'model_warming'}, True),
+                                          ({'error': 'deadline_exceeded'}, True)], ids=['busy', 'warming', 'deadline'])
+def test_proxy_busy_is_not_a_breaker_failure_but_real_failures_are(configured_router, monkeypatch, body, counted):
+    """入口: call_chain。mini 代理回「到点没轮到槽」(503 local_busy) 说明请求没进模型, 不记熔断;
+    别的 503 / 504 照旧记, 连续 2 次后 60 秒内不再发 (阴性对照)。12-14 线上: 决策层全走本地 8B,
+    并发下两次排队超时就熔断, 之后全部退成点按钮。"""
+    router, sent = configured_router, []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        if account != 'local_canada':
+            return httpx.Response(503, json={'error': 'unavailable'})
+        sent.append(json['model'])
+        return httpx.Response(504 if body['error'] == 'deadline_exceeded' else 503, json=body)
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    monkeypatch.setenv('LLM_LOCAL_BUSY_WAIT_S', '0')
+    for _ in range(3):
+        with pytest.raises(router.LLMChainExhausted):
+            asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    assert sent[:4] == [P27[1], P8[1], P27[1], P8[1]]              # 必然发生: 前两轮两个本地模型都真的发了
+    assert sent.count(P8[1]) == (2 if counted else 3), sent        # 记了熔断 ⇒ 第三轮不再发
+    assert router._cb_should_skip(f'local_canada/{P8[1]}') is counted
