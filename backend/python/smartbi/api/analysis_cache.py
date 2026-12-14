@@ -241,9 +241,7 @@ async def get_analysis_cache(upload_id: int, request: Request):
 @router.post("/analysis-cache/{upload_id}")
 async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: Request):
     """
-    Save a complete EnrichResult to the database.
-    Uses a single 'enrichment_cache' analysis_type record with all data in JSONB.
-    Upserts: replaces existing cache for the same upload_id.
+    Merge supplied enrichment fields into the upload's JSONB cache.
     """
     factory_id = _caller_factory(request)
     if body.factory_id and body.factory_id != factory_id:
@@ -252,18 +250,8 @@ async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: R
         return {"success": False, "message": "PostgreSQL not enabled"}
 
     try:
-        # Build the JSONB payload
-        payload: Dict[str, Any] = {}
-        if body.charts:
-            payload["charts"] = body.charts
-            if body.charts:
-                payload["chartConfig"] = body.charts[0].get("config")
-        if body.kpiSummary:
-            payload["kpiSummary"] = body.kpiSummary
         scope = request_scope(request)
         ai = body.model_dump(include={"aiAnalysis", "aiCacheToken", "structuredAI"}, exclude_none=True)
-        if body.financialMetrics:
-            payload["financialMetrics"] = body.financialMetrics
 
         request.state.upload_price_scope = True
         visible = await price_projection.amounts_visible(request)
@@ -275,11 +263,24 @@ async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: R
                 SmartBiPgAnalysisResult.analysis_type == "enrichment_cache"
             ).first()
             previous = (existing.analysis_result or {}) if existing else {}
-            if not visible:
+            payload = dict(previous)
+            if visible:
+                changes = body.model_dump(include=set(_SHARED), exclude_unset=True)
+                payload.update(changes)
+                if "charts" in changes:
+                    payload["chartConfig"] = body.charts[0].get("config") if body.charts else None
+                # Restricted reads fall back to saved charts/KPIs for empty shared values.
+                # Invalidate all role snapshots even on an explicit clear.
+                if "charts" in changes or "kpiSummary" in changes:
+                    payload.pop(_RESTRICTED_VIEW, None)
+                # Only a complete pair can retire the precompute flag. Scoped AI below
+                # always restores it for readers predating role-scoped results.
+                if payload.get("charts") and payload.get("kpiSummary"):
+                    payload.pop("_partial", None)
+            else:
                 # A restricted caller only holds a projected view: the shared document stays exactly as stored, and
                 # what this caller built is kept apart for the next caller like it.
-                view = {key: payload[key] for key in ("charts", "kpiSummary") if key in payload}
-                payload = {**previous}
+                view = {key: value for key, value in (("charts", body.charts), ("kpiSummary", body.kpiSummary)) if value}
                 if view and scope and not payload.get("charts"):
                     views = dict(previous.get(_RESTRICTED_VIEW) or {})
                     views[scope.prefix] = {**views.get(scope.prefix, {}), **view}
@@ -295,6 +296,11 @@ async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: R
                 scoped_ai[tier] = ai
             if scoped_ai:
                 payload["aiByScope"] = scoped_ai
+                if visible:
+                    # A legacy top-level answer has no owner. Never carry it into
+                    # a scoped document that an older reader might open.
+                    for key in ("aiAnalysis", "aiCacheToken", "structuredAI"):
+                        payload.pop(key, None)
                 # Older versions only read top-level AI fields. Ask them to
                 # enrich again if a rollback encounters this scoped document.
                 payload["_partial"] = True
