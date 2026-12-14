@@ -56,8 +56,12 @@ def post(monkeypatch):
             token = jwt.encode({"factoryId": factory, "role": "viewer", "userId": 42}, secret, algorithm="HS256")
             headers["Authorization"] = "Bearer " + token
 
+        specs = []
         if grant not in ("anonymous", "platform", "internal"):
-            async def check(request):
+            async def check(request, spec):
+                specs.append(spec)
+                if spec == "SALES_OR_FINANCE":
+                    return True
                 state = request.state
                 if (getattr(state, "factory_id", None), getattr(state, "auth_method", None),
                         getattr(state, "user_id", None)) != ("EXPORT", "jwt", 42):
@@ -66,13 +70,15 @@ def post(monkeypatch):
                     raise TimeoutError
                 return grant
 
-            monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices", check)
+            monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices_for_spec", check)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             if path == "uploads":
                 return await client.get("/api/excel/uploads", headers=headers, params=data)
             res = await client.post("/api/excel/" + path, headers=headers,
                                     files={"file": ("test.xlsx", payload or stream.getvalue())}, data=data)
+        if specs:
+            assert specs == ["UPLOAD"]
         if raw:
             return res
         assert res.status_code == 200, res.text

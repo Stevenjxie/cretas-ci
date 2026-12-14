@@ -1702,7 +1702,11 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
 async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     factory_id = _require_trusted_factory_id(http_request)
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
-    if upload_id is not None or request.data:
+    probe = (request.context or {}).get("ask_chart_probe")
+    upload_probe = isinstance(probe, dict) and probe.get("upload_id") is not None
+    # Without a selected sheet, the general analysis can still read the tenant's latest upload.
+    fallback = request.allow_tenant_data_fallback and probe is None and not request.chart_context
+    if upload_id is not None or request.data or upload_probe or fallback:
         http_request.state.upload_price_scope = True
     if request.source_scope and upload_id is None:
         raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
@@ -1724,6 +1728,11 @@ async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: 
     selected_upload = request.has_selected_upload(upload_id)
     source = None
     if selected_upload or (request.allow_tenant_data_fallback and not request.data):
+        if not getattr(http_request.state, "upload_price_scope", False):
+            # A business chart follow-up was not handled and will fall through to an upload.
+            http_request.state.upload_price_scope = True
+            if not await can_view_insight_prices(http_request):
+                return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
         source = await _general_analysis_source(request, factory_id, upload_id)
         _, source_upload_id = source
         if source_upload_id is not None or selected_upload or upload_id is not None:
@@ -2381,6 +2390,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 yield _sse_event("done", {"success": False, "answer": failure})
 
             return _analysis_stream_response(http_request, source_failed(), prelocalized=True)
+    if request.allow_tenant_data_fallback and not production_synthesis:
+        http_request.state.upload_price_scope = True
     can_view_prices = await can_view_insight_prices(http_request)
     if not can_view_prices and not production_synthesis:
         async def restricted_events():

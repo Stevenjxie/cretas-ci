@@ -93,9 +93,11 @@ async def entry(monkeypatch):
         assert request.url.path == "/api/internal/permissions/insight-price-view"
         params = dict(request.url.params)
         policy.calls.append(params)
+        spec = params.get("spec", "SALES_OR_FINANCE")
         assert (params["factoryId"], params["userId"]) == (FACTORY, "42")
         return httpx.Response(200 if policy.available else 503,
-                              json={"success": True, "data": {"allowed": policy.allowed}})
+                              headers={"X-Insight-Price-Spec": spec},
+                              json={"success": True, "data": {"allowed": policy.allowed if spec == "UPLOAD" else True}})
 
     transport = httpx.MockTransport(check)
     monkeypatch.setattr(insight_price_visibility.httpx, "AsyncClient",
@@ -140,6 +142,7 @@ async def entry(monkeypatch):
     app.include_router(materialized_analytics.router, prefix="/api/smartbi")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client, policy
+    assert all(call.get("spec") == "UPLOAD" for call in policy.calls)
 
 
 GOLD = "/api/smartbi/gold/analysis-results"
@@ -295,8 +298,8 @@ async def test_visible_tier_is_unchanged(entry, monkeypatch, path):
 
     # What these routes returned before the projection existed.
     with monkeypatch.context() as patch:
-        patch.setattr(gold_reads, "can_view_insight_prices", granted)
-        patch.setattr(materialized_analytics, "can_view_insight_prices", granted)
+        patch.setattr(gold_reads, "can_view_upload_prices", granted)
+        patch.setattr(materialized_analytics, "can_view_upload_prices", granted)
         assert await _get(client, path, role="finance_manager") == visible
     for row in policy.rows:
         if row["template_code"] in _items(visible):

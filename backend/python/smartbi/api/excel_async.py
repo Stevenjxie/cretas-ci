@@ -263,13 +263,17 @@ async def _preview_amounts_visible(request: Request) -> bool:
     user and persists the rows it gets back, so it reads them whole. A platform account is masked, the same
     as the upload row data and analysis cache.
     """
-    from smartbi.services import dashboard_price_projection as price_projection
+    from smartbi.services import dashboard_price_projection as price_projection, insight_price_visibility
 
     if price_projection.service_principal(request):
         return True
     if price_projection.platform_reader(request):
         return False
-    return await price_projection.amounts_visible(request) is True
+    try:
+        return await insight_price_visibility.can_view_upload_prices(request) is True
+    except Exception as exc:
+        logger.warning("Upload price check failed (%s); using restricted data", type(exc).__name__)
+        return False
 
 
 def _preview_dimension(name: str, value) -> bool:

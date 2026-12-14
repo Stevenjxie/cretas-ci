@@ -83,18 +83,21 @@ JWT_USER = {"auth_method": "jwt", "factory_id": FACTORY, "role": "viewer", "user
 
 @pytest.fixture
 async def entry(monkeypatch):
-    policy = SimpleNamespace(allowed=False, error=None, calls=0)
+    policy = SimpleNamespace(allowed=False, error=None, calls=0, specs=[])
     db = _Db()
 
-    async def price_check(_request):
+    async def price_check(_request, spec):
+        policy.specs.append(spec)
         policy.calls += 1
+        if spec == "SALES_OR_FINANCE":
+            return True
         if policy.error:
             raise policy.error
         return policy.allowed
 
     from smartbi.services import insight_price_visibility
 
-    monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices", price_check)
+    monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices_for_spec", price_check)
     monkeypatch.setattr(excel_async, "SessionLocal", lambda: db)
     _Identity.identity = dict(JWT_USER)
     app = FastAPI()
@@ -102,6 +105,7 @@ async def entry(monkeypatch):
     app.include_router(excel_async.router)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield SimpleNamespace(client=client, policy=policy, db=db)
+    assert policy.specs == ["UPLOAD"] * policy.calls
 
 
 async def _status(entry, upload_id=91):

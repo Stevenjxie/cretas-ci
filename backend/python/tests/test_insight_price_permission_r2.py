@@ -76,7 +76,7 @@ async def test_selected_upload_ask_uses_upload_grant(monkeypatch, allowed):
 
     async def grant(request, spec):
         checked.append(spec)
-        return allowed
+        return allowed if spec == "UPLOAD" else True
 
     async def calculate(*args, **kwargs):
         restricted.append(kwargs["restricted"])
@@ -133,15 +133,16 @@ def _model_result(data):
 async def entry(monkeypatch, analysis_cache):
     policy = SimpleNamespace(allowed=False, calls=0, error=None)
 
-    async def price_check(_request):
+    async def price_check(_request, spec):
+        if spec == "SALES_OR_FINANCE":
+            return True
+        assert spec == "UPLOAD"
         policy.calls += 1
         if policy.error:
             raise policy.error
         return policy.allowed
 
-    monkeypatch.setattr(insight, "can_view_insight_prices", price_check)
-    monkeypatch.setattr(cross_sheet, "can_view_insight_prices", price_check)
-    monkeypatch.setattr(chart_insight, "can_view_insight_prices", price_check)
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", price_check)
 
     # Real generator (real cache path); only the model call is replaced.
     model_calls = []
