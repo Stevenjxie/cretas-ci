@@ -51,12 +51,12 @@ public class PurchaseGrantCallerService {
                     .filter(t -> PurchaseGrantExecuteTool.NAME.equals(t.getToolName()))
                     .filter(t -> t instanceof PurchaseGrantExecuteTool)
                     .orElseThrow(() -> new BusinessException(403, "采购授权工具未挂载或已停用"));
-            if (!registry.isToolEnabledForFactory(factory, PurchaseGrantExecuteTool.NAME)) {
-                throw new BusinessException(403, "采购授权工具已停用");
-            }
             TrustedExecutionContext.enforcePrincipal(params, factory, actor.id(), actor.role());
             permissions.denyReason(tool, factory, actor.role(), PurchaseGrantExecuteTool.canonicalIntent(), params)
                     .ifPresent(reason -> { throw new BusinessException(403, reason); });
+            if (!registry.isToolEnabledForFactory(factory, PurchaseGrantExecuteTool.NAME)) {
+                throw new BusinessException(403, "采购授权工具已停用");
+            }
         } catch (BusinessException refused) {
             throw audited(factory, grant, refused);
         }

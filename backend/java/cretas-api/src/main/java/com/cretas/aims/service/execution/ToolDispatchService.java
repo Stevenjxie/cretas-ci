@@ -679,8 +679,8 @@ public class ToolDispatchService {
 
             // 1.4. W9 红线 (AI-RBAC) — SITE B: central enforce. Covers sensitive write tools that do NOT
             // override requiresPermission() (the legacy check above misses them). Uses the same
-            // PermissionService matrix as controller @RequirePermission (fail-closed). previewOnly is
-            // allowed (it previews, not executes).
+            // PermissionService matrix as controller @RequirePermission (fail-closed). Preview admission runs
+            // in executeToolPreviewBody for both preview entries.
             if (!Boolean.TRUE.equals(request.getPreviewOnly())) {
                 ToolRbacEnforcer.Decision rbac = toolRbacEnforcer.check(tool, wgCtx);
                 if (!rbac.isAllowed()) {
@@ -713,7 +713,7 @@ public class ToolDispatchService {
             // 1.5. 预览模式（不支持预览的请求已在上方 fail closed）
             if (Boolean.TRUE.equals(request.getPreviewOnly())) {
                 log.info("Tool preview 模式: tool={}, intentCode={}", tool.getToolName(), intent.getIntentCode());
-                // 工具开关 / 供应商身份 / 一线 / 旧逐工具角色检查上面都已判过, 直接进预览本体
+                // 供应商身份 / 一线 / 旧逐工具角色检查已通过，预览本体再验权限和开关
                 return executeToolPreviewBody(tool, factoryId, request, intent, userId, userRole);
             }
 
@@ -1693,7 +1693,7 @@ public class ToolDispatchService {
     /**
      * 直接调预览 (显式意图码的预览分支, 两入口一份) 与执行出口里的预览同一套门: 工具开关 TOOL_DISABLED、
      * 供应商身份 (ToolExecutionAdmission)、一线未开放、旧逐工具角色检查 (ToolPermissionChain)。
-     * 过不了的不跑预览、不铸确认令牌 (PR-3b 终审 M1)。W9 权限矩阵按原口径不管只读预览。
+     * 过不了的不跑预览、不铸确认令牌 (PR-3b 终审 M1)。只读预览也可能返回业务数据，沿用执行权限。
      */
     private IntentExecuteResponse executeToolPreviewInScope(ToolExecutor tool, String factoryId,
                                                      IntentExecuteRequest request,
@@ -1741,7 +1741,7 @@ public class ToolDispatchService {
                                                      IntentExecuteRequest request,
                                                      AIIntentConfig intent,
                                                      Long userId, String userRole) {
-        if (tool.requiresPermissionForPreview()) {
+        if (tool.getAccessMode() == ToolExecutor.AccessMode.READ || tool.requiresPermissionForPreview()) {
             ToolRbacEnforcer.Decision permission = toolRbacEnforcer.check(
                     tool, TrustedExecutionContext.principal(factoryId, userId, userRole));
             if (!permission.isAllowed()) {

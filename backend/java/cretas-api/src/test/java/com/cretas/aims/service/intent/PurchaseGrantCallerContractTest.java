@@ -92,6 +92,24 @@ class PurchaseGrantCallerContractTest {
             assertThat(context.getBean(PurchaseGrantExecuteTool.class).getAccessMode()).isEqualTo(com.cretas.aims.ai.tool.ToolExecutor.AccessMode.WRITE);
         }
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void grantPermissionBeforeSwitch(boolean enabled, boolean allowed) {
+        when(registry.isToolEnabledForFactory("F006", PurchaseGrantExecuteTool.NAME)).thenReturn(enabled);
+        when(permissions.denyReason(any(), any(), any(), any(), any()))
+                .thenReturn(allowed ? Optional.empty() : Optional.of("无采购权限"));
+        if (enabled && allowed) {
+            assertThat(service.executeGrant("F006", GRANT, 1L, PurchaseGrantCallerService.Channel.TOOL)
+                    .purchaseOrderId()).isEqualTo("PO-ONLY-DRAFT");
+        } else {
+            assertThatThrownBy(() -> service.executeGrant("F006", GRANT, 1L, PurchaseGrantCallerService.Channel.TOOL))
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining(allowed ? "采购授权工具已停用" : "无采购权限");
+            verify(controlled, never()).executeLater(any(), any(), any());
+        }
+        if (!allowed) verify(registry, never()).isToolEnabledForFactory("F006", PurchaseGrantExecuteTool.NAME);
+    }
+
     @Test void realToolReachesCanonicalControlledExecutionWithOnlyTaskAndCas() throws Exception {
         assertThat(service.executeGrant("F006", GRANT, 1L, PurchaseGrantCallerService.Channel.TOOL).purchaseOrderId()).isEqualTo("PO-ONLY-DRAFT");
         var call = org.mockito.ArgumentCaptor.forClass(ToolCall.class);
