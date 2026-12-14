@@ -317,6 +317,16 @@ public class ProcessSecretAccessService {
 
     private Decision decideWithPolicy(AuthenticatedActor actor, String factoryId, ProcessSecretPolicy policy,
                                       ProcessSecretStorageMode mode, ProcessSecretAction action) {
+        return decideWithGrant(actor, factoryId, policy, mode, () -> {
+            ProcessSecretGranteeType type = granteeTypeOf(actor, factoryId);
+            return type != null && grantRepository.findActive(factoryId, policy.getProductTypeId(), type,
+                    actor.id(), LocalDateTime.now(ProcessSecretPolicyService.BUSINESS_ZONE)).stream()
+                    .anyMatch(grant -> grant.allows(action));
+        });
+    }
+
+    private Decision decideWithGrant(AuthenticatedActor actor, String factoryId, ProcessSecretPolicy policy,
+                                     ProcessSecretStorageMode mode, java.util.function.BooleanSupplier granted) {
         if (actor == null) {
             return new Decision(Outcome.DENY, mode, "未识别的调用者");
         }
@@ -331,14 +341,40 @@ public class ProcessSecretAccessService {
         if (isOwner(actor, factoryId, policy)) {
             return new Decision(Outcome.ALLOW, mode, "保密负责人");
         }
-        ProcessSecretGranteeType granteeType = granteeTypeOf(actor, factoryId);
-        if (granteeType != null) {
-            boolean granted = grantRepository.findActive(factoryId, policy.getProductTypeId(), granteeType,
-                            actor.id(), LocalDateTime.now(ProcessSecretPolicyService.BUSINESS_ZONE)).stream()
-                    .anyMatch(grant -> grant.allows(action));
-            if (granted) return new Decision(Outcome.ALLOW, mode, "有效授权");
-        }
+        if (granted.getAsBoolean()) return new Decision(Outcome.ALLOW, mode, "有效授权");
         return new Decision(Outcome.DENY, mode, "该产品工艺已设为保密，需要保密负责人授权");
+    }
+
+    /** Fresh decisions for one factory and one request. Never reuse grants across loads. */
+    public Set<String> visibleNoteIds(AuthenticatedActor actor, String factoryId, Set<String> ids) {
+        if (actor == null || factoryId == null || factoryId.isBlank() || ids.isEmpty()) return Set.of();
+        var rows = policyRepository.findNotePolicies(factoryId, ids, granteeTypeOf(actor, factoryId),
+                actor.id(), LocalDateTime.now(ProcessSecretPolicyService.BUSINESS_ZONE));
+        if (rows.isEmpty()) return ids;
+        boolean process = secrecy.isOn(factoryId, SecrecyItem.PROCESS_SECRET);
+        boolean held = secrecy.isOn(factoryId, SecrecyItem.CUSTOMER_HELD);
+        Map<String, Decision> decisions = new java.util.LinkedHashMap<>();
+        for (var row : rows) {
+            var policy = row.getPolicy();
+            var mode = effectiveMode(policy.getStorageMode(), process, held);
+            if (mode != null) {
+                decisions.put(policy.getProductTypeId(), decideWithGrant(actor, factoryId, policy, mode, row::getGranted));
+            }
+        }
+        if (decisions.isEmpty()) return ids;
+        boolean recorded;
+        try {
+            auditRecorder.recordNotes(factoryId, actor, decisions);
+            recorded = true;
+        } catch (RuntimeException failure) {
+            log.warn("Product notes audit unavailable for factory={}", factoryId);
+            recorded = false;
+        }
+        Set<String> visible = new java.util.HashSet<>(ids);
+        for (var entry : decisions.entrySet()) {
+            if (!recorded || !entry.getValue().permitted()) visible.remove(entry.getKey());
+        }
+        return visible;
     }
 
     static boolean isOwner(AuthenticatedActor actor, String factoryId, ProcessSecretPolicy policy) {

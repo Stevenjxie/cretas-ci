@@ -120,6 +120,16 @@ class ProductionSettingsNotesContractTest {
                 null, null, null, null)).build();
     }
 
+    @Test void lookupFailureMasksAndPreservesStoredNotes() throws Exception {
+        var mvc = productApi();
+        when(access.decide(actor, "F", "P", VIEW_FULL)).thenThrow(new IllegalStateException("offline"));
+        mvc.perform(put(PRODUCTS + "/P").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
+                .contentType("application/json").content("{\"name\":\"Fillet\",\"unit\":\"kg\",\"notes\":\"blind\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("Fillet"))
+                .andExpect(jsonPath("$.data.notes").doesNotExist());
+        assertThat(products.findById("P").orElseThrow().getNotes()).isEqualTo("secret-step");
+    }
+
     @Test void hiddenNotesSurviveRoundTripAndBlindEditsButOwnerCanEdit() throws Exception {
         var mvc = productApi();
         var stored = products.findById("P").orElseThrow();
@@ -150,13 +160,42 @@ class ProductionSettingsNotesContractTest {
         for (String path : List.of("/P", "", "/active")) {
             doReturn(allow, deny).doThrow(new IllegalStateException("policy unavailable"))
                     .when(access).decide(actor, "F", "P", VIEW_FULL);
+            doReturn(java.util.Set.of("P"), java.util.Set.of()).doThrow(new IllegalStateException("offline"))
+                    .when(access).visibleNoteIds(actor, "F", java.util.Set.of("P"));
             for (boolean allowed : List.of(true, false, false)) {
                 String body = mvc.perform(get(PRODUCTS + path).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
                 assertThat(body).contains("Fish");
+                assertThat(body.contains("notesMasked")).isEqualTo(path.equals("/P") && !allowed);
                 assertThat(body.contains("secret-step")).as(path).isEqualTo(allowed);
             }
         }
+    }
+
+    @Test void failedBatchAuditHidesProtectedNotesOnly() throws Exception {
+        var mvc = productApi();
+        var policies = mock(com.cretas.aims.repository.processsecret.ProcessSecretPolicyRepository.class);
+        var events = mock(com.cretas.aims.repository.processsecret.ProcessSecretAccessEventRepository.class);
+        var row = mock(com.cretas.aims.repository.processsecret.ProcessSecretPolicyRepository.NotePolicy.class);
+        when(row.getPolicy()).thenReturn(com.cretas.aims.entity.processsecret.ProcessSecretPolicy.builder()
+                .factoryId("F").productTypeId("P").ownerUserId(7L)
+                .storageMode(com.cretas.aims.entity.processsecret.ProcessSecretStorageMode.CLOUD_RESTRICTED).build());
+        when(policies.findNotePolicies(eq("F"), eq(java.util.Set.of("P", "Q")), any(), eq(7L), any()))
+                .thenReturn(List.of(row));
+        var other = new ProductType();
+        other.setFactoryId("F");
+        other.setId("Q");
+        other.setNotes("ordinary");
+        var first = products.findById("P").orElseThrow();
+        when(products.findVisibleByFactoryIdAndIsActiveTrue("F")).thenReturn(List.of(first, other));
+        var real = new ProcessSecretAccessService(policies, null,
+                new com.cretas.aims.service.processsecret.ProcessSecretAuditRecorder(events));
+        ReflectionTestUtils.setField(service, "processSecretGuard", new ProcessSecretRecipeGuard(null, real));
+        when(events.saveAll(anyList())).thenThrow(new IllegalStateException("audit offline"));
+        String body = mvc.perform(get(PRODUCTS + "/active").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("ordinary").doesNotContain("secret-step");
+        verify(events).saveAll(anyList());
     }
 
     @Test void unidentifiedCallerCannotSeeNotes() throws Exception {
@@ -178,7 +217,7 @@ class ProductionSettingsNotesContractTest {
         var tool = new com.cretas.aims.ai.tool.impl.dataop.ProductUpdateTool();
         ReflectionTestUtils.setField(tool, "productTypeRepository", products);
         ReflectionTestUtils.setField(tool, "processSecretGuard", new ProcessSecretRecipeGuard(null, access));
-        when(access.decide(actor, "F", "P", VIEW_FULL)).thenReturn(deny, allow);
+        when(access.decide(actor, "F", "P", VIEW_FULL)).thenThrow(new IllegalStateException("offline")).thenReturn(deny, allow);
         var edit = com.cretas.aims.entity.processsecret.ProcessSecretAction.EDIT;
         when(access.decide(actor, "F", "P", edit)).thenReturn(allow);
         when(access.audit(eq("F"), eq("P"), eq(actor), eq(edit), anyString(), anyString(), anyString()))
@@ -187,6 +226,8 @@ class ProductionSettingsNotesContractTest {
         var call = ToolCall.of("2", tool.getToolName(),
                 "{\"productTypeId\":\"P\",\"productName\":\"Fillet\",\"description\":\"blind\"}");
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            tool.execute(call, Map.of("factoryId", "F", "userId", 7L));
+            assertThat(stored.getNotes()).isEqualTo("secret-step");
             tool.execute(call, Map.of("factoryId", "F", "userId", 7L));
             assertThat(stored.getName()).isEqualTo("Fillet");
             assertThat(stored.getNotes()).isEqualTo("secret-step");
@@ -200,7 +241,8 @@ class ProductionSettingsNotesContractTest {
         var tool = new ProductTypeQueryTool();
         ReflectionTestUtils.setField(tool, "productTypeService", service);
         ReflectionTestUtils.setField(tool, "objectMapper", json);
-        when(access.decide(actor, "F", "P", VIEW_FULL)).thenReturn(allow, deny);
+        when(access.visibleNoteIds(actor, "F", java.util.Set.of("P")))
+                .thenReturn(java.util.Set.of("P"), java.util.Set.of());
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             for (boolean allowed : List.of(true, false)) {
                 String body = tool.execute(ToolCall.of("1", tool.getToolName(), "{}"),

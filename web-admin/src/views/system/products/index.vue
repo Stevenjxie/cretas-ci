@@ -138,6 +138,7 @@ interface ProductType {
   temperatureZone?: string;
   imageUrl?: string;
   notes?: string;
+  notesMasked?: boolean;
   isActive: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -317,6 +318,7 @@ const dialogTitle = ref('新增产品');
 const isEditing = ref(false);
 const formRef = ref();
 const submitting = ref(false);
+const notesMasked = ref(false);
 
 // 表单数据
 const formData = reactive<Partial<ProductType>>({
@@ -954,6 +956,7 @@ function resetForm() {
   formData.boxConversionCoefficient = undefined; // T148: 装箱换算内联行字段
   formData.temperatureZone = '';
   formData.imageUrl = '';
+  notesMasked.value = false;
   formData.notes = '';
   formData.standardCost = null;
   formData.targetGrossMargin = null;
@@ -998,6 +1001,7 @@ async function handleEdit(row: ProductType) {
     resetForm();
     isEditing.value = true;
     Object.assign(formData, product);
+    notesMasked.value = product.notesMasked === true;
     formData.productCategory = product.productCategory || activeTab.value;
     formData.gramsPerUnit = product.gramsPerUnit ?? undefined;
     hydrateNetContent(
@@ -1147,7 +1151,7 @@ async function handleSubmit() {
       baseProductName: formData.baseProductName || null, // T123: 产品基础名
       temperatureZone: formData.temperatureZone,
       imageUrl: formData.imageUrl,
-      notes: formData.notes,
+      ...(notesMasked.value ? {} : { notes: formData.notes }),
       // 扩展字段 — 从 productExtendedFields 自动收集
       ...Object.fromEntries(
         productExtendedFields.value.map(f => [f.key, formData[f.key as keyof typeof formData] ?? null])
@@ -2076,7 +2080,8 @@ watch(aiProductDialogVisible, (visible) => {
         </el-form-item>
 
         <el-form-item label="备注" prop="notes">
-          <el-input v-model="formData.notes" type="textarea" :rows="3" placeholder="请输入备注信息" />
+          <el-input v-model="formData.notes" type="textarea" :rows="3" :readonly="notesMasked"
+            :placeholder="notesMasked ? fileText('production.product.notesMasked') : fileText('production.product.notesPlaceholder')" />
         </el-form-item>
 
         <el-form-item label="质检放行">

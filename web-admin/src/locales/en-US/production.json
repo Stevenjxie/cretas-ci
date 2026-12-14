@@ -1,4 +1,6 @@
 {
+  "production.product.notesMasked": "Process confidentiality applies. You do not have permission to view or edit these notes.",
+  "production.product.notesPlaceholder": "Enter notes",
   "production.productCost.title": "Cost by product",
   "production.productCost.refresh": "Refresh",
   "production.productCost.orderCount": "{count} orders",

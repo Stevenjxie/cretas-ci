@@ -125,6 +125,15 @@ public class ProcessSecretRecipeGuard {
         return decision.permitted() && recorded;
     }
 
+    public java.util.Set<String> visibleNoteIds(String factoryId, java.util.Set<String> ids) {
+        try {
+            return accessService.visibleNoteIds(currentActor(), factoryId, ids);
+        } catch (RuntimeException unavailable) {
+            log.warn("Product list notes hidden: policy unavailable for factory={}", factoryId);
+            return java.util.Set.of();
+        }
+    }
+
     /** A hidden optional field is ignored during an ordinary product edit. No disclosure is requested here. */
     public boolean permitsNotesUpdate(String factoryId, String productTypeId) {
         if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()) return false;

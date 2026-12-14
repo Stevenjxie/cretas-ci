@@ -1,4 +1,6 @@
 {
+  "production.product.notesMasked": "受工艺保密保护，无权限查看或修改",
+  "production.product.notesPlaceholder": "请输入备注信息",
   "production.analysis_index.label_1115782be9ce": "成品出厂核算",
   "production.analysis_index.label_4d682a3defa6": "生产数据分析",
   "production.analysis_index.label_e31a6eceb31d": "车间实时生产报表",
