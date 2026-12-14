@@ -1,4 +1,10 @@
 {
+  "arBalance": "应收余额",
+  "arUploads": "上传数据 · 回款率、账龄、逾期和趋势",
+  "arUploadError": "上传数据暂不可用",
+  "arNoUpload": "暂无上传数据",
+  "arRate": "回款率",
+  "arTrendError": "趋势暂不可用",
   "cashflow": {
     "title": "现金流分析",
     "operating_cf": "经营现金流",

@@ -93,6 +93,9 @@ public class MetricResult {
      */
     private String description;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.Map<String, Object> arSource;
+
     /** Months excluded from the profit calculation because only cost was uploaded. */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<String> costOnlyPeriods;

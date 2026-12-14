@@ -1,4 +1,10 @@
 {
+  "arBalance": "Saldo crediti",
+  "arUploads": "Dati caricati · Incassi, anzianità, scaduti e andamento",
+  "arUploadError": "Dati caricati temporaneamente non disponibili",
+  "arNoUpload": "Nessun dato caricato",
+  "arRate": "Tasso di incasso",
+  "arTrendError": "Andamento temporaneamente non disponibile",
   "cashflow": {
     "title": "Analisi dei flussi di cassa",
     "operating_cf": "Flusso di cassa operativo",

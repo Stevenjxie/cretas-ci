@@ -646,6 +646,29 @@ class PlatformCustomerDashboardGoldContractTest {
     }
 
     @Test
+    void goldReceivableAndFinanceOverviewCarryCurrentBalanceAndSource() throws Exception {
+        String token = factoryToken("factory_super_admin", true);
+        Map<String, Object> source = Map.of("source", "LEDGER", "status", "OK", "asOf", "2026-12-14T00:00:00Z");
+        String label = "当前往来台账，不随所选月份变化";
+        var metric = com.cretas.aims.dto.smartbi.MetricResult.builder().metricCode("AR_BALANCE")
+                .metricName("应收余额").value(BigDecimal.ZERO).formattedValue("0.00")
+                .description(label).arSource(source).build();
+        when(finance.getReceivableMetrics(eq(FACTORY), any())).thenReturn(List.of(metric));
+        JsonNode direct = readGoldQuery(token, "应收余额", SmartBIIntent.QUERY_RECEIVABLE);
+        assertThat(direct.path("responseText").asText()).contains(label, "0.00");
+        assertThat(direct.at("/data/0/arSource/source").asText()).isEqualTo("LEDGER");
+
+        stubCostSource();
+        var card = KPICard.builder().key("AR_BALANCE").title("应收余额").rawValue(BigDecimal.ZERO)
+                .value("0.00").description(label).arSource(source).build();
+        when(finance.getFinanceOverview(eq(FACTORY), any(), any())).thenReturn(
+                DashboardResponse.builder().kpiCards(List.of(card)).build());
+        JsonNode overview = readGoldQuery(token, "财务概览", SmartBIIntent.QUERY_FINANCE_OVERVIEW);
+        assertThat(overview.path("responseText").asText()).contains(label, "0.00");
+        assertThat(overview.at("/data/kpiCards/0/arSource/status").asText()).isEqualTo("OK");
+    }
+
+    @Test
     void goldFinanceOverviewAttachesCostChartToExistingCharts() throws Exception {
         stubFinanceOverviewWithCostSource();
         JsonNode answer = readGoldQuery(factoryToken("factory_super_admin", true),

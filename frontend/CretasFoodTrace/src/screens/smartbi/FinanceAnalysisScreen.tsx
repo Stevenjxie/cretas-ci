@@ -14,7 +14,7 @@
  * @since 2026-01-18
  */
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   ScrollView,
@@ -117,6 +117,14 @@ interface FinanceAlert {
 
 // Full finance data
 interface FinanceAnalysisData {
+  amountsHidden?: boolean;
+  arApAmountNotice?: string;
+  metrics?: Array<{
+    metricCode: string;
+    value: number | null;
+    formattedValue: string;
+    arSource?: { label: string; status: string; uploadStatus: string; trendStatus: string };
+  }>;
   kpi: FinanceKPI;
   costBreakdown: CostBreakdownItem[];
   trends: FinanceTrendPoint[];
@@ -354,7 +362,13 @@ export function FinanceAnalysisScreen() {
     { label: '本年度', days: 365 },
   ];
 
+  const latestRequest = useRef(0);
+  const balance = financeData?.metrics?.find(metric => metric.metricCode === 'AR_BALANCE');
+  const source = balance?.arSource;
+  const rate = financeData?.metrics?.find(metric => metric.metricCode === 'COLLECTION_RATE');
   const loadData = useCallback(async () => {
+    const request = ++latestRequest.current;
+    setFinanceData(null);
     try {
       setError(null);
       setErrorKind('retryable');
@@ -367,6 +381,7 @@ export function FinanceAnalysisScreen() {
         factoryId: factoryId || undefined,
       });
 
+      if (request !== latestRequest.current) return;
       if (response.success && response.data) {
         setFinanceData(response.data);
       } else {
@@ -374,6 +389,7 @@ export function FinanceAnalysisScreen() {
         setError(response.message || t('errors.loadFailed', { defaultValue: '加载失败' }));
       }
     } catch (err) {
+      if (request !== latestRequest.current) return;
       console.error('Load finance analysis failed:', err);
       const kind = classifySmartBIError(err);
       setFinanceData(null);
@@ -382,20 +398,19 @@ export function FinanceAnalysisScreen() {
         ? t('smartbi:errors.financeNotLaunched', { defaultValue: '财务分析还没上线' })
         : t('errors.loadFailed', { defaultValue: '数据加载失败，请重试' }));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === latestRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [selectedType, dateRange, getFactoryId, t]);
 
   useFocusEffect(
     useCallback(() => {
       loadData();
+      return () => { latestRequest.current += 1; };
     }, [loadData])
   );
-
-  useEffect(() => {
-    loadData();
-  }, [selectedType, dateRange]);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
@@ -544,6 +559,21 @@ export function FinanceAnalysisScreen() {
             />
             <Text style={errorKind === 'unavailable' ? styles.unavailableText : styles.errorText}>{error}</Text>
           </View>
+        )}
+
+        {financeData?.amountsHidden && <Text>{financeData.arApAmountNotice}</Text>}
+        {selectedType === 'receivable' && !financeData?.amountsHidden && source && (
+          <Surface style={[styles.kpiCard, { width: 'auto' }]} elevation={1}>
+            <Text style={styles.kpiTitle}>{t('smartbi:arBalance')}</Text>
+            {source.status === 'OK' && <Text style={styles.kpiValue}>{balance?.formattedValue}</Text>}
+            <Text>{source.label}</Text>
+            <Text style={styles.kpiTitle}>
+              {source.uploadStatus === 'UNAVAILABLE' ? t('smartbi:arUploadError')
+                : source.uploadStatus === 'EMPTY' ? t('smartbi:arNoUpload') : t('smartbi:arUploads')}
+            </Text>
+            {rate?.value != null && <Text>{t('smartbi:arRate')} · {rate.formattedValue}</Text>}
+            {source.trendStatus === 'UNAVAILABLE' && <Text>{t('smartbi:arTrendError')}</Text>}
+          </Surface>
         )}
 
         {/* KPI Cards */}

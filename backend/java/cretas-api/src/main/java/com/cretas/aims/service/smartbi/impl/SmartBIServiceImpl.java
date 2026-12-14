@@ -517,7 +517,10 @@ public class SmartBIServiceImpl implements SmartBIService {
                 && salesService != null && salesService.servesGoldPrimary(factoryId)
                 ? goldDashboardBuilder.emptyPeriodNotice(factoryId, start, end) : null;
         Object data = null;
-        if (goldNotice == null) {
+        boolean financeOverview = intentResult.getIntent() == SmartBIIntent.QUERY_FINANCE_OVERVIEW;
+        boolean receivable = intentResult.getIntent() == SmartBIIntent.QUERY_RECEIVABLE;
+        // Daily Gold coverage does not describe the current ledger.
+        if (goldNotice == null || financeOverview) {
             data = shipmentProfit ? shippedGrossProfitChatQuery.load(factoryId, start, end)
                     : executeIntent(factoryId, intentResult);
         }
@@ -525,7 +528,26 @@ public class SmartBIServiceImpl implements SmartBIService {
 
         // 6. 生成响应文本
         // FIX BUG #5 (Apr 15 2026): try LLM-summarized analysis first; fall back to template only if LLM fails
+        KPICard balance = null;
+        String ledgerNotice = null;
+        if (financeOverview && data instanceof DashboardResponse dashboard) {
+            ledgerNotice = dashboard.getArApAmountNotice();
+            if (dashboard.getKpiCards() != null) {
+                balance = dashboard.getKpiCards().stream()
+                        .filter(card -> card.getArSource() != null).findFirst().orElse(null);
+            }
+        } else if (receivable && data instanceof List<?> rows && !rows.isEmpty()
+                && rows.get(0) instanceof MetricResult metric && metric.getArSource() != null) {
+            balance = KPICard.builder().key(metric.getMetricCode()).title(metric.getMetricName())
+                    .rawValue(metric.getValue()).value(metric.getFormattedValue()).unit(metric.getUnit())
+                    .description(metric.getDescription()).arSource(metric.getArSource()).build();
+        }
         String responseText = goldNotice;
+        if (balance != null) {
+            String amount = balance.getRawValue() == null ? "" : " CNY " + balance.getValue();
+            String line = balance.getTitle() + amount + " · " + balance.getDescription();
+            responseText = goldNotice == null ? line : goldNotice + "\n" + line;
+        }
         if (responseText == null) {
             if (shipmentProfit) {
                 // The shipment reader uses null to represent denied access.
@@ -541,6 +563,8 @@ public class SmartBIServiceImpl implements SmartBIService {
         if (responseText == null || responseText.isBlank()) {
             responseText = generateResponseText(intentResult, data);
         }
+
+        if (ledgerNotice != null) responseText += "\n" + ledgerNotice;
 
         // 7. 生成图表配置
         List<ChartConfig> charts = hasData ? generateChartConfig(intentResult, data) : List.of();
@@ -558,13 +582,15 @@ public class SmartBIServiceImpl implements SmartBIService {
         List<String> followUpQuestions = generateFollowUpQuestions(intentResult);
 
         // 9. 更新对话记忆（复用 AI Chat 会话记忆能力）
-        if (!shipmentProfit) {
+        // Never replay a permission-dependent balance from history after a role change.
+        boolean privateAnswer = shipmentProfit || receivable || financeOverview;
+        if (!privateAnswer) {
             updateConversationMemory(request.getSessionId(), request, intentResult, responseText);
         }
 
         // 10-11. 保存查询历史 + 记录使用 (transactional writes)
         long elapsed = System.currentTimeMillis() - startTime;
-        persistQueryRecord(factoryId, userId, request, intentResult, shipmentProfit ? null : responseText, elapsed);
+        persistQueryRecord(factoryId, userId, request, intentResult, privateAnswer ? null : responseText, elapsed);
 
         // 12. 构建响应
         Map<String, Object> parameters = intentResult.getParameters() != null ?
@@ -574,6 +600,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         }
 
         return NLQueryResponse.builder()
+                .data(balance == null ? null : data)
                 .responseText(responseText)
                 .intent(intentResult.getIntent().getCode())
                 .parameters(parameters)

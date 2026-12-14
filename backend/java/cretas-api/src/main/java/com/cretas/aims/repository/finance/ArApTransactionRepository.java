@@ -21,9 +21,18 @@ import com.cretas.aims.service.finance.FinanceOwnershipSql;
 @Repository
 public interface ArApTransactionRepository extends JpaRepository<ArApTransaction, String> {
 
-    String AR_NET_AMOUNT = "CASE WHEN t.transaction_type='AR_INVOICE' THEN t.amount "
+    String AR_EFFECTIVE_AMOUNT = "CASE WHEN t.transaction_type='AR_INVOICE' THEN t.amount "
             + "WHEN t.transaction_type IN ('AR_ADJUSTMENT','AR_REFUND') AND t.approval_status='APPROVED' THEN t.amount "
-            + "WHEN t.transaction_type IN ('AR_PAYMENT','AR_CREDIT_NOTE') THEN -ABS(t.amount) ELSE 0 END";
+            + "WHEN t.transaction_type IN ('AR_PAYMENT','AR_CREDIT_NOTE') THEN -ABS(t.amount) END";
+    String AR_NET_AMOUNT = "COALESCE(" + AR_EFFECTIVE_AMOUNT + ",0)";
+
+    // Same net expression as scoped reports. SUM ignores ineffective entries and
+    // stays null only when there is no posting, including AP-only factories.
+    @Query(value = "SELECT SUM(" + AR_EFFECTIVE_AMOUNT + ") FROM ar_ap_transactions t "
+            + "WHERE t.factory_id=:factoryId AND t.counterparty_type='CUSTOMER' AND t.deleted_at IS NULL",
+            nativeQuery = true)
+    BigDecimal currentReceivableOrNull(@Param("factoryId") String factoryId);
+
     String AP_NET_AMOUNT = "CASE WHEN t.transaction_type='AP_INVOICE' THEN t.amount "
             + "WHEN t.transaction_type='AP_ADJUSTMENT' AND t.approval_status='APPROVED' THEN t.amount "
             + "WHEN t.transaction_type IN ('AP_PAYMENT','AP_CREDIT_NOTE') THEN -ABS(t.amount) ELSE 0 END";
