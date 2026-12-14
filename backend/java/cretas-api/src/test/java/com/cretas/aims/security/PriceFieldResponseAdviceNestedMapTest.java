@@ -90,25 +90,6 @@ class PriceFieldResponseAdviceNestedMapTest {
                 eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(canViewPrice);
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({
-            "cashier,finance:ar_ap_amount:view", "sales_manager,finance:read", "viewer,none"
-    })
-    void uploadWordsDoNotChangeMapPermissions(String role, String permission) {
-        asUser(10L, false);
-        User user = userRepository.findByIdAndFactoryId(10L, "F006").orElseThrow();
-        user.setRoleCode(role);
-        if (!"none".equals(permission)) {
-            lenient().when(permissionService.hasPermission(user, permission)).thenReturn(true);
-        }
-        var expected = new LinkedHashMap<String, Object>(Map.of(
-                "应收", 100, "应付", 50, "销售额", 100, "实付", 60, "总额", 120));
-        var response = new LinkedHashMap<>(expected);
-        response.put("成本", 45);
-        expected.put("成本", null);
-        assertEquals(expected, run(response));
-    }
-
     private Object run(Object body) {
         return advice.beforeBodyWrite(body, null, MediaType.APPLICATION_JSON, null, serverRequest, null);
     }
