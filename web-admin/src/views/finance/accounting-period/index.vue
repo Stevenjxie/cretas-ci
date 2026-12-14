@@ -17,7 +17,6 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { get, post } from '@/api/request';
-import { pythonFetch } from '@/api/smartbi/common';
 import { i18n } from '@/i18n';
 import { badgeColor } from '@/utils/csBadge';
 import { enumLabel, RECONCILIATION_STATUS_LABELS } from '@/utils/enumDisplay';
@@ -198,9 +197,9 @@ const skipsUnavailable = ref(false);
 
 async function loadSnapshotSkips(context: ActionContext, request: number) {
   try {
-    const result = await pythonFetch<{ success: boolean; data: SnapshotSkip[] }>(
-      `/api/smartbi/financial-dashboard/inventory-snapshot-skips?factory_id=${encodeURIComponent(context.factoryId)}`,
-      { preserveResponseKeys: true },
+    const result = await get<SnapshotSkip[]>(
+      `/${context.factoryId}/finance/accounting-periods/inventory-snapshot-skips`,
+      { _silent: true },
     );
     if (request !== periodRequest || !isCurrentAction(context)) return;
     if (result?.success !== true || !Array.isArray(result.data) ||
@@ -211,7 +210,7 @@ async function loadSnapshotSkips(context: ActionContext, request: number) {
     }
     snapshotSkips.value = result.data;
   } catch (error) {
-    // Finance readers may lack analytics access to this optional list.
+    // Keep a denied optional request silent. Other failures show the inline warning.
     if (error && typeof error === 'object' && 'status' in error && error.status === 403) return;
     if (request === periodRequest && isCurrentAction(context)) skipsUnavailable.value = true;
   }
