@@ -6,6 +6,7 @@ import com.cretas.aims.dto.finance.report.StatementAmountProjection;
 import com.cretas.aims.entity.finance.AccountingPeriod;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.finance.AccountingPeriodService;
+import com.cretas.aims.service.finance.InventorySnapshotSkipQuery;
 import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.inventory.InventoryLedgerSnapshotService;
 import com.cretas.aims.exception.BusinessException;
@@ -51,7 +52,18 @@ public class AccountingPeriodController {
     @Autowired
     private StatementAmountAccess statementAmountAccess;
     @Autowired
+    private InventorySnapshotSkipQuery skipQuery;
+    @Autowired
     private BusinessRowScope businessRowScope;
+
+    @GetMapping("/inventory-snapshot-skips")
+    public ResponseEntity<ApiResponse<List<InventorySnapshotSkipQuery.Skip>>> inventorySnapshotSkips(
+            @PathVariable String factoryId, HttpServletRequest request) {
+        if (!factoryId.equals(attribute(request, "factoryId"))) {
+            return ResponseEntity.status(403).build();
+        }
+        return ResponseEntity.ok(ApiResponse.success(skipQuery.list(factoryId)));
+    }
 
     /**
      * 列出 factory 内全部期间, 按年月 DESC. admin UI grid 用.
