@@ -109,7 +109,11 @@ public class ReportFinanceRatioTool extends AbstractBusinessTool {
         }
 
         Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
-        finance = SalesAmountProjection.project(finance, replyShowsPriceSpec(context, PriceSensitive.SALES));
+        boolean salesVisible = replyShowsPriceSpec(context, PriceSensitive.SALES);
+        boolean revenueHidden = !salesVisible && FinanceFigures.figure(finance, "totalRevenue") != null;
+        boolean profitHidden = revenueHidden && !finance.containsKey("totalProfit")
+                && FinanceFigures.figure(finance, "totalCost") != null && FinanceFigures.profitUnavailableReason(finance) == null;
+        finance = SalesAmountProjection.project(finance, salesVisible);
         result.put("financeData", finance);
 
         Double totalRevenue = FinanceFigures.figure(finance, "totalRevenue");
@@ -196,14 +200,14 @@ public class ReportFinanceRatioTool extends AbstractBusinessTool {
                 Double profitMargin = netProfit != null && revenue != null ? (netProfit / revenue) * 100 : null;
                 Double assetTurnover = revenue != null && totalAssets != null ? revenue / totalAssets : null;
                 Double equityMultiplier = totalAssets != null && equityD != null ? totalAssets / equityD : null;
-                if (netProfit == null) missing.add("净利润");
-                if (revenue == null) missing.add("营业收入");
+                if (netProfit == null && !profitHidden) missing.add("净利润");
+                if (!revenueHidden && revenue == null) missing.add("营业收入");
                 if (totalAssets == null) missing.add("总资产");
                 if (equityD == null) missing.add("股东权益");
                 if (profitMargin != null) result.put("profitMargin", profitMargin);
                 if (assetTurnover != null) result.put("assetTurnover", assetTurnover);
                 if (equityMultiplier != null) result.put("equityMultiplier", equityMultiplier);
-                if (missing.isEmpty()) {
+                if (!revenueHidden && missing.isEmpty()) {
                     result.put("dupontROE", (profitMargin / 100) * assetTurnover * equityMultiplier * 100);
                 }
                 visibleKeys.addAll(FinanceFigures.keys(FinanceFigures.profitInputKeys(finance),
@@ -218,6 +222,11 @@ public class ReportFinanceRatioTool extends AbstractBusinessTool {
         FinanceFigures.sameVisibilityForAmounts(visibleKeys);
 
         result.put("ratioName", ratioName);
+        if (revenueHidden && missing.isEmpty() && "DUPONT".equals(ratioType)) {
+            result.put("dataSufficient", false);
+            result.put("message", ratioName + "：销售金额按权限不显示");
+            return result;
+        }
         result.put("dataSufficient", missing.isEmpty());
         if (!missing.isEmpty()) {
             result.put("missingFields", missing);

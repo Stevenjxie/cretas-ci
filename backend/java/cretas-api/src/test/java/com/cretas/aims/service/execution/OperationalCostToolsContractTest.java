@@ -394,6 +394,87 @@ class OperationalCostToolsContractTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"month,false", "month,true", "year,false", "year,true", "forecast,false", "forecast,true",
+            "salesTwin,false", "salesTwin,true", "workshop,false", "workshop,true"})
+    void nestedRevenue(String shape, boolean visible) throws Exception {
+        String role = visible ? "sales_manager" : "warehouse_manager";
+        levels.put(role, Map.of("analytics", "r", "dashboard", "r", "finance", "r", "sales", visible ? "r" : "-"));
+        bind(role);
+        var finance = Map.of("totalRevenue", 846.52, "totalCost", 711.22, "totalProfit", 135.30);
+        Map<String, Object> report = switch (shape) {
+            case "month" -> Map.of("finance", finance);
+            case "year" -> Map.of("yearFinance", finance, "monthlyTrend", List.of(Map.of("finance", finance)));
+            case "forecast" -> Map.of("avgDailyRevenue", 846.52, "expectedRevenue", 1693.04);
+            default -> Map.of("totalRevenue", 846.52, "revenue", 415.21, "salesAmount", 431.31);
+        };
+        when(reports.getDashboardOverview(eq(F), anyString())).thenReturn(report);
+        ToolExecutor tool = switch (shape) {
+            case "salesTwin" -> new com.cretas.aims.ai.tool.impl.sales.SalesReportTool();
+            case "workshop" -> new com.cretas.aims.ai.tool.impl.report.ReportWorkshopDailyTool();
+            default -> new com.cretas.aims.ai.tool.impl.report.ReportSalesTool();
+        };
+        ReflectionTestUtils.setField(tool, "reportService", reports);
+        var reply = call(tool, role, Map.of("period", shape.equals("year") ? "yearly" : "monthly"));
+        assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+        if (!visible) {
+            assertThat(mapper.writeValueAsString(reply)).doesNotContain("846.52", "1693.04", "415.21", "431.31");
+            assertThat(reply.getMessage()).contains("销售金额");
+        }
+        checkRevenue(mapper.writeValueAsString(advice.maskedViewFor(reply.getResultData(), idOf.get(role))), shape, visible);
+        assertThat(report.toString()).contains("846.52");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"month,false", "month,true", "year,false", "year,true", "forecast,false", "forecast,true"})
+    void nestedRestRevenue(String shape, boolean visible) throws Exception {
+        String role = visible ? "sales_manager" : "warehouse_manager";
+        levels.put(role, Map.of("analytics", "r", "finance", "r", "sales", visible ? "r" : "-"));
+        bind(role);
+        var finance = Map.of("totalRevenue", 846.52, "totalCost", 711.22, "totalProfit", 135.30);
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(shape.equals("month")
+                ? Map.of("finance", finance) : Map.of("yearFinance", finance, "monthlyTrend", List.of(Map.of("finance", finance))));
+        when(reports.getForecastReport(F, "production", 2)).thenReturn(Map.of("avgDailyRevenue", 846.52, "expectedRevenue", 1693.04));
+        var mvc = MockMvcBuilders.standaloneSetup(new ReportController(reports, resolver, null, null, null))
+                .setControllerAdvice(advice).setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        var response = mvc.perform(get("/api/mobile/" + F + "/reports/" + (shape.equals("forecast") ? "forecast" : "finance"))
+                .param("type", "production").param("days", "2").header("Authorization", "Bearer " + role)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        checkRevenue(mapper.readTree(response.getContentAsByteArray()).required("data").toString(), shape, visible);
+    }
+
+    private void checkRevenue(String json, String shape, boolean visible) {
+        assertThat(json).doesNotContain("711.22", "135.3");
+        if (!visible) {
+            assertThat(json).contains("销售金额").doesNotContain("846.52", "1693.04", "415.21", "431.31");
+            return;
+        }
+        assertThat(json).contains("846.52");
+        if (shape.equals("year")) assertThat(json.split("846[.]52", -1)).hasSize(3);
+        if (shape.equals("forecast")) assertThat(json).contains("1693.04");
+        if (shape.equals("salesTwin") || shape.equals("workshop")) assertThat(json).contains("415.21", "431.31");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"dupont,true", "dupont,false", "ratio,true", "ratio,false"})
+    void revenueReason(String key, boolean present) throws Exception {
+        reportGrants(false);
+        var data = new HashMap<String, Object>(Map.of("totalAssets", 2000, "totalProfit", 200, "totalEquity", 1000));
+        if (present) data.put("totalRevenue", 846.52);
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(data);
+        ToolExecutor tool = key.equals("dupont") ? new com.cretas.aims.ai.tool.impl.finance.FinanceDupontTool()
+                : new com.cretas.aims.ai.tool.impl.report.ReportFinanceRatioTool();
+        ReflectionTestUtils.setField(tool, "reportService", reports);
+        bind("procurement_manager");
+        var reply = call(tool, "procurement_manager", Map.of("ratioType", "DUPONT"));
+        assertThat(reply.getStatus()).isEqualTo("SUCCESS");
+        String json = mapper.writeValueAsString(reply.getResultData());
+        if (present) assertThat(json).contains("按权限不显示").doesNotContain("数据不足", "营业收入", "dupontROE");
+        else assertThat(json).contains("数据不足", "营业收入").doesNotContain("按权限不显示");
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"report_sales", "report_dashboard_overview", "dashboard/overview", "customer_revenue_trend"})
     void dashboardAndCustomerSales(String exit) throws Exception {
         for (String role : List.of("warehouse_manager", "sales_manager")) {
