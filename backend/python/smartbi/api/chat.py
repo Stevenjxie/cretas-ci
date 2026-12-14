@@ -1344,7 +1344,7 @@ def _safe_upload_dimension(field, value):
         return False
     if field in {"spec", "规格"} and _is_number_with_physical_unit(text):
         return True
-    if _CELL_DATE.fullmatch(text) or _CELL_TIME.fullmatch(text):
+    if _valid_cell_date(text) or _valid_cell_time(text):
         return True
     if not re.search(r"\d", text):
         return True
@@ -1405,22 +1405,45 @@ _PHYSICAL_UNITS = frozenset(
 )
 _CELL_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 _CELL_NUMBER_UNIT = re.compile(r"([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([^\d\s,.+-]+)")
-_MONTH_PART = r"(?:0?[1-9]|1[0-2])"
-_DAY_PART = r"(?:0?[1-9]|[12][0-9]|3[01])"
+_YEAR_PART = r"(?:19|20)\d\d"
 _CELL_DATE = re.compile(
-    rf"\d{{4}}[-/]{_MONTH_PART}(?:[-/]{_DAY_PART})?|\d{{4}}年(?:{_MONTH_PART}月(?:{_DAY_PART}[日号])?)?"
-    rf"|{_MONTH_PART}月(?:{_DAY_PART}[日号])?"
+    rf"{_YEAR_PART}[-/]\d{{1,2}}(?:[-/]\d{{1,2}})?|{_YEAR_PART}年(?:\d{{1,2}}月(?:\d{{1,2}}[日号])?)?"
+    r"|\d{1,2}月(?:\d{1,2}[日号])?"
 )
-_CELL_TIME = re.compile(
-    rf"(?:\d{{4}}-{_MONTH_PART}-{_DAY_PART}[ T])?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z?"
-)
+_CELL_TIME = re.compile(r"(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z?")
+
+
+def _valid_cell_date(text: str) -> bool:
+    if not _CELL_DATE.fullmatch(text):
+        return False
+    numbers = [int(n) for n in re.findall(r"\d+", text)]
+    # For month/day without a year, allow Feb 29 but never Feb 30.
+    year = numbers.pop(0) if numbers[0] >= 100 else 2000
+    month, day = (numbers + [1, 1])[:2]
+    try:
+        date(year, month, day)
+        return True
+    except ValueError:
+        return False
+
+
+def _valid_cell_time(text: str) -> bool:
+    if _CELL_TIME.fullmatch(text):
+        return True
+    stamp = re.fullmatch(rf"({_YEAR_PART}-\d{{1,2}}-\d{{1,2}})[ T](.+)", text)
+    return bool(stamp and _valid_cell_date(stamp[1]) and _CELL_TIME.fullmatch(stamp[2]))
+
+
 _CELL_CODE = re.compile(r"([A-Za-z]{1,4})[-_]?\d+")
 # Letter prefixes that name a currency or a price list are not business codes.
 _PRICE_CODE_PREFIXES = frozenset({"P", "RMB", "CNY", "USD", "EUR", "HKD", "JPY", "GBP", "PHP", "RS", "INR", "KRW"})
 
 
 _CN_NUMERALS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟"
-_CN_NUMBER_CELL = re.compile(rf"[{_CN_NUMERALS}]+")
+_CN_NUMBER_CELL = re.compile(
+    rf"[{_CN_NUMERALS}]+|(?:约|共|合计)?\s*(?=[{_CN_NUMERALS}]*[百千万亿佰仟])"
+    rf"[{_CN_NUMERALS}]+\s*[元块圆]?(?:整|左右)?"
+)
 _CN_MONEY_UNIT = re.compile(rf"[{_CN_NUMERALS}\d]\s*圆")
 
 
@@ -1462,7 +1485,7 @@ def _restricted_cell(field, value):
         return "keep" if _CELL_NUMBER.fullmatch(text) or _is_number_with_physical_unit(text) else "drop"
     if not contains_amount(text, include_unqualified=True):
         return "keep"
-    if _CELL_DATE.fullmatch(text) or _is_number_with_physical_unit(text):
+    if _valid_cell_date(text) or _is_number_with_physical_unit(text):
         return "keep"
     code = _CELL_CODE.fullmatch(text)
     if code and code.group(1).upper() not in _PRICE_CODE_PREFIXES:

@@ -223,6 +223,61 @@ class SmartBIUploadDataPriceMaskContractTest {
                 .andExpect(jsonPath("$.data.data[1]").value(expected));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "1200/12,2025-12",
+            "8000-5,2026年",
+            "3000年,2025/12/31",
+            "2025/02/29,2024/02/29",
+            "2026年4月31日,2026年4月30日",
+            "2025-02-29 12:30,2024-02-29 12:30",
+            "三万块,一号店",
+            "约三万,三楼",
+            "三万元整,一号店",
+            "共一千二百,三楼",
+            "合计三万左右,三楼",
+    })
+    void viewerChecksDimensionCells(String amount, String visible) throws Exception {
+        MockMvc client = mvc(false, false);
+        storedRow.clear();
+        storedRow.put("客户", amount);
+        storedRow.put("区域", visible);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("客户"), field("区域")));
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("客户")))
+                .andExpect(jsonPath("$.data.data[0].客户").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.data[0].区域").value(visible));
+    }
+
+    @Test
+    void viewerKeepsPhysicalSpecsOnly() throws Exception {
+        MockMvc client = mvc(false, false);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("spec"), field("规格")));
+        for (String spec : List.of("1,000g", "2小时", "3分钟", "4批", "5卷", "6托盘", "7秒", "8度", "9kWh")) {
+            storedRow.clear();
+            storedRow.put("spec", spec);
+            storedRow.put("规格", "1,000元");
+            fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("规格")))
+                    .andExpect(jsonPath("$.data.data[0].spec").value(spec))
+                    .andExpect(jsonPath("$.data.data[0].规格").value(org.hamcrest.Matchers.nullValue()));
+        }
+    }
+
+    @Test
+    void amountHintVetoesRegisteredCode() throws Exception {
+        MockMvc client = mvc(false, true);
+        storedRow.clear();
+        storedRow.put("ID", 123);
+        storedRow.put("费用编号", 98765);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("ID"), field("费用编号")));
+        try (var registry = mockStatic(SmartBIUploadController.class, CALLS_REAL_METHODS)) {
+            registry.when(() -> SmartBIUploadController.registeredDimension("费用编号")).thenReturn(true);
+            fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("费用编号")))
+                    .andExpect(jsonPath("$.data.data[0].ID").value(123))
+                    .andExpect(jsonPath("$.data.data[0].费用编号").value(org.hamcrest.Matchers.nullValue()));
+            registry.verify(() -> SmartBIUploadController.registeredDimension("费用编号"), atLeastOnce());
+        }
+    }
+
     private ResultActions fetch(MockMvc mvc) throws Exception {
         return mvc.perform(get("/api/mobile/F006/smart-bi/uploads/9/data")
                         .requestAttr("userId", 9L).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, ACTOR))

@@ -820,16 +820,36 @@ public class SmartBIUploadController {
             "XAD", "XFO", "XFU", "YUM", "ZMK", "ZWD", "ZWN", "ZWR");
     private static final java.util.Set<String> CURRENCY_NAMES = java.util.Set.of(
             "人民币", "美元", "欧元", "英镑", "日元", "港币", "港元", "澳元", "加元", "新加坡元", "韩元", "新台币", "RMB");
+    private static final String YEAR_PART = "(?:19|20)\\d\\d";
+    private static final String TIME_PART = "(?:[01]?\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?Z?";
     private static final java.util.regex.Pattern DIMENSION_DATE = java.util.regex.Pattern.compile(
-            "\\d{4}[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12][0-9]|3[01]))?|\\d{4}年(?:(?:0?[1-9]|1[0-2])月(?:(?:0?[1-9]|[12][0-9]|3[01])[日号])?)?"
-            + "|(?:\\d{4}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])[ T])?(?:[01]?\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?Z?");
+            YEAR_PART + "[-/]\\d{1,2}(?:[-/]\\d{1,2})?|" + YEAR_PART + "年(?:\\d{1,2}月(?:\\d{1,2}[日号])?)?"
+            + "|(?:" + YEAR_PART + "-\\d{1,2}-\\d{1,2}[ T])?" + TIME_PART);
+
+    private static boolean validDimensionDate(String text) {
+        if (!DIMENSION_DATE.matcher(text).matches()) return false;
+        String day = text.split("[ T]", 2)[0];
+        if (day.contains(":")) return true;
+        String[] parts = day.split("[-/年月日号]");
+        try {
+            java.time.LocalDate.of(Integer.parseInt(parts[0]),
+                    parts.length > 1 ? Integer.parseInt(parts[1]) : 1,
+                    parts.length > 2 ? Integer.parseInt(parts[2]) : 1);
+            return true;
+        } catch (java.time.DateTimeException invalid) {
+            return false;
+        }
+    }
+
     private static final java.util.regex.Pattern CODE_FIELD = java.util.regex.Pattern.compile(
             ".*(?:编码|编号|号|_id|_code|_no)|sku|id|code");
     private static final String CN_DIGITS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟";
     private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile(
-            "[\\p{Nd}\\p{Sc}元]|^[" + CN_DIGITS + "]+$|[" + CN_DIGITS + "]\\s*圆");
+            "[\\p{Nd}\\p{Sc}元]|^[" + CN_DIGITS + "]+$|[" + CN_DIGITS + "]\\s*圆"
+            + "|^(?:约|共|合计)?\\s*(?=[" + CN_DIGITS + "]*[百千万亿佰仟])[" + CN_DIGITS + "]+\\s*[元块圆]?(?:整|左右)?$");
     private static final java.util.regex.Pattern SPEC_UNIT = java.util.regex.Pattern.compile(
-            "(?i)\\d+(?:\\.\\d+)?\\s*(?:g|kg|t|ml|l|m|cm|mm|pcs|升|毫升|米|厘米|毫米|公斤|千克|克|吨|个|箱|袋|件)");
+            "(?i)[-+]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*"
+            + "(?:g|kg|t|ml|l|m|cm|mm|小时|分钟|个|箱|袋|件|批|卷|托盘|升|毫升|米|厘米|毫米|公斤|千克|克|吨|秒|度|千瓦时|kwh|wh|pcs)");
 
     private static boolean currencyField(String name) {
         return name != null && CURRENCY_FIELDS.contains(name.strip().toLowerCase(java.util.Locale.ROOT));
@@ -839,10 +859,14 @@ public class SmartBIUploadController {
         return column != null && OPERATING_MEASURE.matcher(column.strip()).matches();
     }
 
+    static boolean registeredDimension(String field) {
+        return OPERATING_DIMENSIONS.contains(field);
+    }
+
     private static boolean operatingDimension(String column) {
         if (column == null) return false;
         String field = column.strip().toLowerCase(java.util.Locale.ROOT);
-        return OPERATING_DIMENSIONS.contains(field) && (currencyField(field) || !CODE_FIELD.matcher(field).matches()
+        return registeredDimension(field) && (currencyField(field) || !CODE_FIELD.matcher(field).matches()
                 || !monetaryHint(field));
     }
 
@@ -895,7 +919,7 @@ public class SmartBIUploadController {
             return CURRENCIES.contains(currency) || CURRENCY_NAMES.contains(currency);
         }
         if ((field.equals("spec") || field.equals("规格")) && SPEC_UNIT.matcher(trimmed).matches()) return true;
-        if (DIMENSION_DATE.matcher(trimmed).matches() || !AMOUNT_HINT.matcher(trimmed).find()) return true;
+        if (validDimensionDate(trimmed) || !AMOUNT_HINT.matcher(trimmed).find()) return true;
         boolean product = java.util.Set.of("产品名称", "产品名", "产品", "product", "product_name").contains(field);
         if (!(code && trimmed.matches("[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*"))
                 && !(product && trimmed.matches("[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\\d+(?:[-_]\\d+)*"))) return false;

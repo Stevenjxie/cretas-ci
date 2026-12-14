@@ -235,3 +235,49 @@ async def test_amount_hint_vetoes_even_a_registered_code(upload, monkeypatch):
     result = await upload("preview", False, [["ID", *sorted(aliases)], row, row])
     assert result["rows"] == [[123, *([None] * len(aliases))]] * 2
     assert result["maskedColumns"] == sorted(aliases)
+
+
+_DIMENSION_CASES = [
+    ("1200/12", "2025-12"),
+    ("8000-5", "2026年"),
+    ("3000年", "2025/12/31"),
+    ("2025/02/29", "2024/02/29"),
+    ("2026年4月31日", "2026年4月30日"),
+    ("2025-02-29 12:30", "2024-02-29 12:30"),
+    ("三万块", "一号店"),
+    ("约三万", "三楼"),
+    ("三万元整", "一号店"),
+    ("共一千二百", "三楼"),
+    ("合计三万左右", "三楼"),
+ ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount,visible", _DIMENSION_CASES)
+async def test_r2_upload_dimensions(upload, amount, visible):
+    row = [amount, visible, "QA-D01", 98765]
+    result = await upload("preview", False, [["客户", "区域", "单号", "金额"], row, row])
+    assert result["rows"] == [[None, visible, "QA-D01", None]] * 2
+
+
+@pytest.mark.asyncio
+async def test_r2_upload_mixed_blank_header(upload):
+    result = await upload("preview", False, [
+        ["单号", None, None, "金额"], ["QA-D01", "甲", "华东", 98765], ["QA-D02", 12345, "华南", 54321],
+    ])
+    assert result["rows"] == [["QA-D01", None, "华东", None], ["QA-D02", None, "华南", None]]
+
+
+def test_r2_upload_java_samples_and_units():
+    from pathlib import Path
+    import re
+    from smartbi.api.chat import _PHYSICAL_UNITS
+
+    src = Path(__file__).resolve().parents[2] / "java/cretas-api/src"
+    controller = "java/com/cretas/aims/controller"
+    tests = (src / "test" / controller / "SmartBIUploadDataPriceMaskContractTest.java").read_text(encoding="utf8")
+    cases = tests.split("void viewerChecksDimensionCells")[0].rsplit("@org.junit.jupiter.params.provider.CsvSource({", 1)[1]
+    assert re.findall(r'"([^",]+),([^",]+)"', cases) == _DIMENSION_CASES
+    java = (src / "main" / controller / "SmartBIUploadController.java").read_text(encoding="utf8")
+    units = java.split("SPEC_UNIT = ", 1)[1].split(";", 1)[0].rsplit("(?:", 1)[1].split(")", 1)[0]
+    assert set(units.split("|")) == _PHYSICAL_UNITS
