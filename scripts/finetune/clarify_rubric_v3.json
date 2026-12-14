@@ -2,7 +2,7 @@
  "version": 3,
  "batch": "INTENT-DISTILL-20261111",
  "generated_by": "scripts/finetune/build_clarify_rubric.py",
- "source_head": "aa53ca82ffd90d7196b7a1cf978a154c5c74124b",
+ "source_head": "923b718e550a3b7621a948e5404550ffb1724963",
  "purpose": "v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。",
  "rules": [
   {
@@ -5101,28 +5101,28 @@
     {
      "param": "limit",
      "description": "返回前几名，默认 10，最多 30",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:59",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:64",
      "default": "见描述"
     },
     {
      "param": "order",
      "description": "highest=成本最高在前(默认) / lowest=最低在前",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:58",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:63",
      "default": "见描述"
     },
     {
      "param": "productName",
      "description": "产品名（可选）；有完全同名只看它，否则列出所有包含该名的产品；不填则排所有有 BOM 的产品",
-     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:57",
+     "source": "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:62",
      "default": "见描述"
     }
    ],
    "optional": [],
    "schema_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:53"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:58"
    ],
    "required_source": [
-    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:65"
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/ai/tool/impl/report/ReportBomCostRankTool.java:70"
    ]
   },
   "REPORT_COST_VARIANCE": {
