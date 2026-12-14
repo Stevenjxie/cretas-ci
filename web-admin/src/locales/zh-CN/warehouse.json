@@ -1,4 +1,5 @@
 {
+  "warehouse.ledger.invalidReversal": "结算撤回记录不完整或关联不匹配，无法确定数量和金额",
   "warehouse.documents.title": "单据查询",
   "warehouse.documents.warehouse": "仓库",
   "warehouse.documents.allWarehouses": "全部仓库",

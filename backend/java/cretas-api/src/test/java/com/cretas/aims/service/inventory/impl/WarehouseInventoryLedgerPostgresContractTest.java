@@ -1033,12 +1033,13 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(resettled.getOutboundProductionQty()).isZero();
         assertThat(resettled.getClosingQty()).isEqualByComparingTo(physicalBalance(null));
         jdbc.update("UPDATE material_settlement_reversals SET detail_id = -detail_id WHERE factory_id = ?", FACTORY);
-        assertThatThrownBy(() -> ledger.getLedger(FACTORY, first, today, MATERIAL))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("明细关联");
+        var mismatched = ledger.getLedger(FACTORY, first, today, MATERIAL).get(0);
+        assertThat(mismatched.getUnknownReason()).isEqualTo("INVALID_SETTLEMENT_REVERSAL");
+        assertThat(mismatched.getClosingQty()).isNull();
     }
 
     @Test
-    void migrationLeavesLegacyRowsUnlinkedAndLedgerRefusesThem() {
+    void migrationLeavesLegacyRowsUnlinkedAndLedgerMarksMaterialUnknown() {
         em.flush();
         jdbc.execute("ALTER TABLE material_settlement_reversals DROP COLUMN production_plan_id, DROP COLUMN settlement_id,"
                 + " DROP COLUMN detail_id, DROP COLUMN net_posted_qty, DROP COLUMN consumption_id, DROP COLUMN covered_qty, DROP COLUMN interim");
@@ -1052,8 +1053,10 @@ class WarehouseInventoryLedgerPostgresContractTest {
                 .execute(jdbc.getDataSource());
         assertThat(jdbc.queryForObject("SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_process_sheet_rows_factory_batch'",
                 String.class)).contains("(factory_id, batch_id)");
-        assertThatThrownBy(() -> ledger.getLedger(FACTORY, today, today, MATERIAL))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("legacy");
+        var legacy = ledger.getLedger(FACTORY, today, today, MATERIAL).get(0);
+        assertThat(legacy.isQuantityUnknown()).isTrue();
+        assertThat(legacy.getUnknownReason()).isEqualTo("INVALID_SETTLEMENT_REVERSAL");
+        assertThat(legacy.getClosingQty()).isNull();
     }
 
     @Test

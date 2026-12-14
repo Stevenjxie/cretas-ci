@@ -349,7 +349,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .filter(mt -> materialTypeId == null || materialTypeId.equals(mt.getId()))
                 .map(mt -> {
                     var line = buildLine(factoryId, mt, start, end, null, LedgerReadMode.NORMAL, warehouseId);
-                    line.setWarehouseStock(policy.forMaterial(mt));
+                    if (!line.isQuantityUnknown()) line.setWarehouseStock(policy.forMaterial(mt));
                     return line;
                 })
                 .toList();
@@ -566,6 +566,13 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     }
 
     private List<Object> buildDataRow(InventoryLedgerLineDTO line, boolean includePrices) {
+        if (line.isQuantityUnknown()) {
+            List<Object> blank = new ArrayList<>(Collections.nCopies(buildHeaderRow(includePrices).size(), ""));
+            blank.set(0, nvlStr(line.getMaterialCode()));
+            blank.set(1, nvlStr(line.getMaterialName()));
+            blank.set(2, nvlStr(line.getUnit()));
+            return blank;
+        }
         List<Object> row = new ArrayList<>(List.of(
                 nvlStr(line.getMaterialCode()),
                 nvlStr(line.getMaterialName()),
@@ -616,7 +623,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         }
         rows.get(0).add(ledgerLabel("sampleQty"));
         for (int i = 0; i < lines.size(); i++) {
-            rows.get(i + 1).add(qtyCell(lines.get(i).getSampleConsumptionQty()));
+            var line = lines.get(i);
+            rows.get(i + 1).add(line.isQuantityUnknown() ? "" : qtyCell(line.getSampleConsumptionQty()));
         }
     }
 
@@ -643,7 +651,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     }
 
     // Native SQL intentionally reads soft-deleted source rows hidden by Hibernate @Where.
-    private void validateReversalLinks(String factoryId, String materialId, String warehouseId) {
+    @Override
+    public boolean hasInvalidReversalLinks(String factoryId, String materialId, String warehouseId) {
         var query = em.createNativeQuery("""
                 SELECT r.id FROM material_settlement_reversals r
                 WHERE r.factory_id = :fid AND r.material_type_id = :mid
@@ -666,17 +675,19 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                       AND b.id = r.batch_id AND b.warehouse_id = :warehouseId)
                 """)).setParameter("fid", factoryId).setParameter("mid", materialId);
         if (warehouseId != null) query.setParameter("warehouseId", warehouseId);
-        var invalid = query.setMaxResults(1).getResultList();
-        if (!invalid.isEmpty()) {
-            throw new IllegalStateException("结算撤回缺少有效计划、结算、明细关联或净入账量，无法重建台账 " + invalid.get(0));
-        }
+        return !query.setMaxResults(1).getResultList().isEmpty();
     }
 
     private InventoryLedgerLineDTO buildLine(String factoryId, RawMaterialType mt,
                                               LocalDate start, LocalDate end,
                                               InventoryLedgerSnapshot openingSnap,
                                               InventoryLedgerService.LedgerReadMode readMode, String warehouseId) {
-        validateReversalLinks(factoryId, mt.getId(), warehouseId);
+        if (hasInvalidReversalLinks(factoryId, mt.getId(), warehouseId)) {
+            return InventoryLedgerLineDTO.builder()
+                    .materialTypeId(mt.getId()).materialCode(mt.getCode()).materialName(mt.getName()).unit(mt.getUnit())
+                    .quantityUnknown(true).unknownReason("INVALID_SETTLEMENT_REVERSAL")
+                    .openingAmountUnknown(true).inboundAmountUnknown(true).build();
+        }
         // === 期初 (2026-07 修复: 滚算至 start 前一天真实结存, 不透传可能过期的快照) ===
         OpeningBalance opening;
         if (warehouseId == null) {

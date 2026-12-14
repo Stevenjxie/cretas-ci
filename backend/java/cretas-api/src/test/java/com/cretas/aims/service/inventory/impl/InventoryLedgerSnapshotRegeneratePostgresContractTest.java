@@ -126,6 +126,45 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     // ------------------------------------------------------------------ 1 + 2 + 3
 
     @Test
+    void badReversalOnlySuppressesItsOwnMaterialAndSnapshot() throws Exception {
+        seedWithPreviousSnapshots(AccountingPeriod.Status.CLOSED);
+        jdbc.update("""
+                INSERT INTO material_settlement_reversals
+                    (id,factory_id,material_type_id,batch_id,posted_at,reversed_at,posted_qty,restored_qty,interim,net_posted_qty)
+                VALUES ('bad',?, 'M1','REGEN-M1-MAR','2026-03-12','2026-03-13',1,1,false,1)
+                """, FACTORY);
+        var controller = new com.cretas.aims.controller.inventory.InventoryLedgerController(ledger, null, null);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/api/mobile/{factoryId}/inventory/ledger", FACTORY)
+                        .param("startDate", MAR_START.toString()).param("endDate", MAR_END.toString()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        var rows = controller.getLedger(FACTORY, MAR_START, MAR_END, null).getBody().getData().getLines();
+        var bad = rows.stream().filter(row -> "M1".equals(row.getMaterialTypeId())).findFirst().orElseThrow();
+        assertThat(bad.isQuantityUnknown()).isTrue();
+        assertThat(bad.isAmountUnknown()).isTrue();
+        assertThat(bad.getUnknownReason()).isEqualTo("INVALID_SETTLEMENT_REVERSAL");
+        assertThat(bad.getOpeningQty()).isNull();
+        assertThat(bad.getClosingQty()).isNull();
+        assertThat(bad.getClosingAmount()).isNull();
+        var good = rows.stream().filter(row -> "M2".equals(row.getMaterialTypeId())).findFirst().orElseThrow();
+        assertThat(good.isQuantityUnknown()).isFalse();
+        assertThat(good.getOpeningQty()).isEqualByComparingTo("50");
+        assertThat(good.getClosingQty()).isEqualByComparingTo("50");
+
+        regenerate(FACTORY, MAR);
+        assertThat(liveClosing(FACTORY, MAR)).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "M2", "50.000000", "M3", "0.000000"));
+        assertThat(count("SELECT count(*) FROM operation_logs WHERE factory_id='F006' "
+                + "AND new_value->'skippedMaterials'->>'M1' = 'INVALID_SETTLEMENT_REVERSAL'")).isOne();
+        period("REGEN-APR", FACTORY, 4, AccountingPeriod.Status.CLOSED);
+        em.flush();
+        regenerate(FACTORY, "REGEN-APR");
+        assertThat(liveClosing(FACTORY, "REGEN-APR")).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "M2", "50.000000", "M3", "0.000000"));
+    }
+
+    @Test
     void staleRowsAreSoftDeletedAndReplacedWhileOtherFactoriesPeriodsVouchersAndBatchesStayAsTheyWere() {
         seedWithPreviousSnapshots(AccountingPeriod.Status.CLOSED);
         var otherFactoryBefore = rows("SELECT * FROM inventory_ledger_snapshots WHERE factory_id <> 'F006' ORDER BY id");

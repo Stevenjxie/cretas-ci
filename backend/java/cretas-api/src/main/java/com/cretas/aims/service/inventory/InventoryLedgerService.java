@@ -18,6 +18,9 @@ import java.util.List;
  * 静态方法用于生成金蝶 per-movement 凭证摘要.
  */
 public interface InventoryLedgerService {
+    /** A missing previous snapshot is only expected while the material is still unquantifiable. */
+    boolean hasInvalidReversalLinks(String factoryId, String materialId, String warehouseId);
+
 
     /**
      * Controls whether a ledger read may use presentation-only fallbacks.
