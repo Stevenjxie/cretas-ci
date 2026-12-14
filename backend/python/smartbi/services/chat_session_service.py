@@ -731,10 +731,13 @@ class ChatSessionService:
     async def prune_expired(self) -> int:
         """Delete expired sessions. Returns row count."""
         try:
-            async with self._pool.acquire() as conn:
-                result = await conn.execute(
-                    "DELETE FROM smart_bi_chat_session WHERE expires_at < NOW()"
-                )
+            from smartbi.tenant_ctx import cross_tenant_scope
+
+            with cross_tenant_scope("chat session expiry cleanup"):
+                async with self._pool.acquire() as conn:
+                    result = await conn.execute(
+                        "DELETE FROM smart_bi_chat_session WHERE expires_at < NOW()"
+                    )
                 # asyncpg returns "DELETE N" — extract N
                 if isinstance(result, str) and result.startswith("DELETE "):
                     return int(result.split()[1])

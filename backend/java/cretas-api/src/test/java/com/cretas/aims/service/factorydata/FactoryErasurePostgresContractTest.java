@@ -646,10 +646,11 @@ class FactoryErasurePostgresContractTest {
                 + "CREATE TABLE smart_bi_distillation_samples (id bigint PRIMARY KEY, factory_id varchar(64), input_text text, metadata jsonb);"
                 + "CREATE TABLE smart_bi_llm_egress_audit (id bigint PRIMARY KEY, created_at timestamp NOT NULL, call_site text NOT NULL,"
                 + " provider text NOT NULL, model text NOT NULL, factory_id text, status_code integer);"
-                // prod 同款行级安全: 读在 GUC 为空或等于本厂时可见, 删只在 GUC 等于本厂时允许
+                // 读取绑定本厂或显式平台 scope，删除仅绑定本厂。
                 + "ALTER TABLE smart_bi_uploads ENABLE ROW LEVEL SECURITY; ALTER TABLE smart_bi_uploads FORCE ROW LEVEL SECURITY;"
                 + "CREATE POLICY sel ON smart_bi_uploads FOR SELECT USING (factory_id = current_setting('app.factory_id', true)"
-                + " OR current_setting('app.factory_id', true) = '' OR current_setting('app.factory_id', true) IS NULL);"
+                + " OR (current_setting('app.factory_id', true) = '__platform__'"
+                + " AND current_setting('app.smartbi_platform_scope', true) = 'on'));"
                 + "CREATE POLICY del ON smart_bi_uploads FOR DELETE USING (factory_id = current_setting('app.factory_id', true));"
                 + "CREATE POLICY ins ON smart_bi_uploads FOR INSERT WITH CHECK (true);"
                 + "CREATE POLICY upd ON smart_bi_uploads FOR UPDATE USING (true);"
