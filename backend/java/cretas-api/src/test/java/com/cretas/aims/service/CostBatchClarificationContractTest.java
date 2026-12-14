@@ -6,6 +6,12 @@ import com.cretas.aims.dto.MobileDTO;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.AIQuotaUsage;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.repository.AIAnalysisResultRepository;
+import com.cretas.aims.repository.AIQuotaUsageRepository;
+import com.cretas.aims.repository.config.AIIntentConfigRepository;
+import com.cretas.aims.repository.config.AIQuotaConfigRepository;
 import com.cretas.aims.repository.AIAuditLogRepository;
 import com.cretas.aims.security.*;
 import com.cretas.aims.service.execution.ClarificationCandidateService;
@@ -26,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class CostBatchClarificationContractTest {
@@ -35,6 +42,10 @@ class CostBatchClarificationContractTest {
     @Mock ProcessingService processing;
     @Mock AIAuditLogRepository audit;
     @Mock IntentPermissionGate gate;
+    @Mock AIQuotaUsageRepository quota;
+    @Mock AIQuotaConfigRepository prices;
+    @Mock AIIntentConfigRepository catalog;
+    @Mock AIAnalysisResultRepository results;
     private final IntentConfigManagementService configs = mock(IntentConfigManagementService.class);
     @Spy ClarificationCandidateService candidates = new ClarificationCandidateService(
             configs, mock(IntentPermissionGate.class), mock(IntentAccessModeFilter.class), new WriteGuardService());
@@ -68,9 +79,14 @@ class CostBatchClarificationContractTest {
         when(processing.getBatchById("F006", "B")).thenReturn(batch);
         when(configs.resolveBusinessDomain("F006")).thenReturn("FACTORY");
         finance = config("REPORT_FINANCE", "Finance", true);
-        config("COST_QUERY", "Cost", true);
+        finance.setQuotaCost(3);
+        var cost = config("COST_QUERY", "Cost", true);
+        when(gate.check(same(cost), eq(7L), eq("manager"))).thenReturn(IntentPermissionGate.PermissionCheck.legacy());
+        when(intents.hasPermission("F006", "COST_QUERY", "manager")).thenReturn(true);
+        when(quota.findByFactoryIdAndWeekStart(eq("F006"), any())).thenReturn(Optional.of(
+                AIQuotaUsage.builder().usedCount(0).quotaLimit(10).build()));
         config("PRIVATE_QUERY", "Private", false);
-        when(gate.check(finance, 7L, "manager")).thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+        when(gate.check(same(finance), eq(7L), eq("manager"))).thenReturn(IntentPermissionGate.PermissionCheck.allowed());
         doReturn(null).when(enterprise).getQuotaInfo("F006");
         when(analysis.analyzeScopedCost(eq("F006"), eq(7L), eq("B"), any(), eq("query"), anyBoolean(), anyInt()))
                 .thenReturn(Map.of("success", true, "aiAnalysis", "result"));
@@ -138,12 +154,119 @@ class CostBatchClarificationContractTest {
     void clearMatchRunsAnalysis() {
         recognize(IntentMatchResult.builder().bestMatch(finance).confidence(.99).build());
         assertThat(run(null).getAnalysis()).isEqualTo("result");
-        verify(audit).save(argThat(row -> "REPORT_FINANCE".equals(row.getQuestionType())));
+        assertFinanceCharge();
     }
 
     @Test
     void explicitSelectionDoesNotRecognizeAgain() {
         assertThat(run("COST_QUERY").getAnalysis()).isEqualTo("result");
+        verify(intents).hasPermission("F006", "COST_QUERY", "manager");
+        verify(intents, never()).recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), anyLong(), anyString());
+    }
+
+    private void assertFinanceCharge() {
+        verify(quota).incrementUsedCount(eq("F006"), any(), eq(3));
+        verify(audit).save(argThat(row -> "REPORT_FINANCE".equals(row.getQuestionType())
+                && Integer.valueOf(3).equals(row.getQuotaCost())));
+    }
+
+    @Test
+    void explicitPermittedUsesRecognizedCharge() {
+        assertThat(run("REPORT_FINANCE").getAnalysis()).isEqualTo("result");
+        verify(gate).check(same(finance), eq(7L), eq("manager"));
+        assertFinanceCharge();
+    }
+
+    private void rejected(String type, int code, String message) {
+        assertThatThrownBy(() -> run(type)).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(code);
+            assertThat(e.getMessage()).contains(message);
+        });
+        verifyNoInteractions(analysis, quota, prices, results);
+        verify(processing, never()).getBatchCostAnalysis(any(), any());
+    }
+
+    @Test
+    void explicitQuotaExhaustedStopsBeforeAnalysis() {
+        when(quota.findByFactoryIdAndWeekStart(eq("F006"), any())).thenReturn(Optional.of(
+                AIQuotaUsage.builder().usedCount(8).quotaLimit(10).build()));
+        assertThatThrownBy(() -> run("REPORT_FINANCE")).isInstanceOf(AIEnterpriseService.QuotaExceededException.class);
+        verifyNoInteractions(analysis);
+        verify(quota, never()).incrementUsedCount(any(), any(), anyInt());
+    }
+
+    @Test
+    void explicitDenied() {
+        when(gate.check(same(finance), eq(7L), eq("manager"))).thenReturn(IntentPermissionGate.PermissionCheck.denied("finance:read"));
+        rejected("REPORT_FINANCE", 403, "您没有权限执行此类AI操作");
+    }
+
+    @Test
+    void explicitLegacyPermissionDenied() {
+        when(intents.hasPermission("F006", "COST_QUERY", "manager")).thenReturn(false);
+        rejected("COST_QUERY", 403, "您没有权限执行此类AI操作");
+    }
+
+    @Test
+    void explicitMissingForFactory() {
+        when(intents.getIntentByCode("F006", "REPORT_FINANCE")).thenReturn(Optional.empty());
+        rejected("REPORT_FINANCE", 403, "当前工厂未开放此类 AI 分析");
+    }
+
+    @Test
+    void explicitDisabled() {
+        finance.setIsActive(false);
+        rejected("REPORT_FINANCE", 403, "当前工厂未开放此类 AI 分析");
+    }
+
+    @Test
+    void explicitDisabledCustomIntent() {
+        when(catalog.existsByIntentCodeInFactoryScope("CUSTOM_COST", "F006")).thenReturn(true);
+        rejected("CUSTOM_COST", 403, "当前工厂未开放此类 AI 分析");
+    }
+
+    @Test
+    void unknownType() {
+        rejected("REPORT_NOT_IN_CATALOG", 400, "reportType");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"batch", "default", "followup"})
+    void legacyBatchModes(String mode) {
+        assertThat(run(mode).getAnalysis()).isEqualTo("result");
+        if ("followup".equals(mode)) {
+            verify(quota).incrementUsedCount(eq("F006"), any(), eq(1));
+        } else {
+            verifyNoInteractions(quota);
+        }
+        verifyNoInteractions(intents, gate);
+    }
+
+    @Test
+    void legacyHistorical() {
+        when(scope.creatorIdsForSubject(eq("F006"), any())).thenReturn(null);
+        when(results.save(any())).thenAnswer(call -> call.getArgument(0));
+        assertThat(run("historical").getAnalysis()).isEqualTo("该时间段内暂无生产数据");
+        verify(quota).incrementUsedCount(eq("F006"), any(), eq(1));
         verifyNoInteractions(intents);
+    }
+
+    @Test
+    void confirmationAlone() {
+        var result = IntentMatchResult.builder().bestMatch(finance).confidence(.99).requiresConfirmation(true).build();
+        assertThat(result.needsCandidateSelection()).isFalse();
+        recognize(result);
+        assertClarification();
+    }
+
+    @Test
+    void everyCandidateDenied() {
+        when(configs.hasPermission("F006", "REPORT_FINANCE", "manager")).thenReturn(false);
+        recognize(IntentMatchResult.builder().bestMatch(finance).confidence(.46)
+                .topCandidates(List.of(option("REPORT_FINANCE", .46), option("PRIVATE_QUERY", .43))).build());
+        var json = assertClarification();
+        assertThat(json.path("suggestedActions").isArray()).isTrue();
+        assertThat(json.path("suggestedActions").size()).isZero();
+        assertThat(json.toString()).doesNotContain("REPORT_FINANCE", "PRIVATE_QUERY");
     }
 }

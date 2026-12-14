@@ -23,6 +23,8 @@ import com.cretas.aims.repository.config.AIQuotaConfigRepository;
 import com.cretas.aims.repository.config.AIReportPromptConfigRepository;
 import com.cretas.aims.entity.config.AIReportPromptConfig;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.ai.catalog.FactoryIntentCatalog;
+import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.exception.BusinessException;
 import org.slf4j.Logger;
@@ -259,9 +261,12 @@ public class AIEnterpriseService {
     @org.springframework.context.annotation.Lazy
     private ClarificationCandidateService clarificationCandidates;
 
-    private record CostDecision(String type, ClarificationCandidateService.Clarification clarification) {
+    @Autowired
+    private AIIntentConfigRepository intentConfigs;
+
+    private record CostDecision(String type, int intentCost, ClarificationCandidateService.Clarification clarification) {
         static CostDecision analyze(String type) {
-            return new CostDecision(type, null);
+            return new CostDecision(type, 0, null);
         }
     }
 
@@ -403,8 +408,10 @@ public class AIEnterpriseService {
             }
 
             // 2. 配额检查（followup和historical消耗配额）
-            if ("followup".equals(questionType) || "historical".equals(questionType)) {
-                checkQuotaOrThrow(factoryId, questionType);
+            int quotaCost = ("followup".equals(questionType) || "historical".equals(questionType))
+                    ? getQuotaCostFromConfig(factoryId, questionType) : decision.intentCost();
+            if (quotaCost > 0) {
+                checkQuotaOrThrow(factoryId, quotaCost);
             }
 
             // 3. 调用AI服务生成分析
@@ -443,8 +450,7 @@ public class AIEnterpriseService {
             }
 
             // 4. 消耗配额
-            if ("followup".equals(questionType) || "historical".equals(questionType)) {
-                int quotaCost = getQuotaCostFromConfig(factoryId, questionType);
+            if (quotaCost > 0) {
                 consumeQuota(factoryId, quotaCost);
             }
 
@@ -459,8 +465,6 @@ public class AIEnterpriseService {
             }
 
             // 6. 记录审计日志
-            int quotaCost = ("followup".equals(questionType) || "historical".equals(questionType))
-                    ? getQuotaCostFromConfig(factoryId, questionType) : 0;
             logAuditRecord(factoryId, userId, request, questionType, true, quotaCost,
                            System.currentTimeMillis() - startTime, false, httpRequest);
 
@@ -2169,9 +2173,12 @@ public class AIEnterpriseService {
      */
     private CostDecision determineQuestionType(String factoryId, MobileDTO.AICostAnalysisRequest request,
                                          HttpServletRequest httpRequest) {
-        // 1. 优先使用显式指定的reportType (向后兼容)
-        if (request.getReportType() != null && !request.getReportType().isEmpty()) {
-            return CostDecision.analyze(request.getReportType());
+        String explicit = request.getReportType();
+        if (explicit != null && !explicit.isEmpty()) {
+            return switch (explicit) {
+                case "batch", "default", "followup", "historical" -> CostDecision.analyze(explicit);
+                default -> authorizeCostIntent(factoryId, explicit, requireCostActor(httpRequest), true);
+            };
         }
 
         // 2. 如果没有问题，返回默认
@@ -2188,7 +2195,7 @@ public class AIEnterpriseService {
                 || Boolean.TRUE.equals(matchResult.getRequiresConfirmation())
                 || (matchResult.getClarificationQuestion() != null && !matchResult.getClarificationQuestion().isBlank())) {
             try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
-                return new CostDecision(null, clarificationCandidates.clarifyCost(
+                return new CostDecision(null, 0, clarificationCandidates.clarifyCost(
                         matchResult, factoryId, actor.id(), userRole));
             }
         }
@@ -2197,9 +2204,22 @@ public class AIEnterpriseService {
             return CostDecision.analyze("followup");
         }
 
-        String intentCode = matchResult.getBestMatch().getIntentCode();
-        AIIntentConfig intent = aiIntentService.getIntentByCode(factoryId, intentCode)
-                .orElseThrow(() -> new BusinessException(403, "当前工厂未开放此类 AI 分析"));
+        return authorizeCostIntent(factoryId, matchResult.getBestMatch().getIntentCode(), actor, false);
+    }
+
+    private CostDecision authorizeCostIntent(String factoryId, String intentCode, AuthenticatedActor actor,
+                                             boolean explicit) {
+        String userRole = actor.role();
+        AIIntentConfig intent = aiIntentService.getIntentByCode(factoryId, intentCode).orElse(null);
+        if (intent == null || !Boolean.TRUE.equals(intent.getIsActive())) {
+            // The active lookup omits disabled rows. Only consult this factory and the platform catalog.
+            String canonical = FactoryIntentCatalog.canonicalCode(intentCode);
+            if (explicit && intent == null && !FactoryIntentCatalog.canonicalCodes().contains(canonical)
+                    && !intentConfigs.existsByIntentCodeInFactoryScope(canonical, factoryId)) {
+                throw new BusinessException(400, "未知的 reportType");
+            }
+            throw new BusinessException(403, "当前工厂未开放此类 AI 分析");
+        }
 
         IntentPermissionGate.PermissionCheck access;
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
@@ -2220,10 +2240,8 @@ public class AIEnterpriseService {
             // TODO: 集成 ApprovalChainService 触发审批
         }
 
-        log.debug("Intent recognized: {} (category={}, sensitivity={}) for question: {}",
-                intentCode, intent.getIntentCategory(), intent.getSensitivityLevel(), question);
-
-        return CostDecision.analyze(intentCode);
+        int cost = intent.getQuotaCost() == null ? 1 : intent.getQuotaCost();
+        return new CostDecision(intentCode, cost, null);
     }
 
     /**
@@ -2245,13 +2263,14 @@ public class AIEnterpriseService {
      * 检查配额
      */
     private void checkQuotaOrThrow(String factoryId, String questionType) {
+        checkQuotaOrThrow(factoryId, getQuotaCostFromConfig(factoryId, questionType));
+    }
+
+    private void checkQuotaOrThrow(String factoryId, int required) {
         LocalDate weekStart = getWeekStart(LocalDate.now());
         AIQuotaUsage quota = quotaUsageRepository
                 .findByFactoryIdAndWeekStart(factoryId, weekStart)
                 .orElseGet(() -> createNewQuota(factoryId, weekStart));
-
-        // 从数据库获取配额消耗规则
-        int required = getQuotaCostFromConfig(factoryId, questionType);
 
         if (quota.getUsedCount() + required > quota.getQuotaLimit()) {
             throw new QuotaExceededException(

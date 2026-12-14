@@ -138,6 +138,9 @@ public class ClarificationCandidateService {
     /** Cost analysis accepts read choices only and never promotes the remaining choice. */
     public Clarification clarifyCost(IntentMatchResult result, String factoryId, Long userId, String userRole) {
         var actions = buildCandidateActions(result, factoryId, userId, userRole, MODE_READ);
+        if (actions.stream().noneMatch(action -> "SELECT_INTENT".equals(action.getActionCode()))) {
+            actions = List.of();
+        }
         String question = result.getClarificationQuestion();
         return new Clarification(actions, question == null || question.isBlank()
                 ? clarificationMessage(actions) : question, STATUS_NEED_CLARIFICATION);
