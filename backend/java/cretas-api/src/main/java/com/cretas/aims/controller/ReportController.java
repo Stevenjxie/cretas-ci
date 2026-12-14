@@ -286,8 +286,10 @@ public class ReportController {
             report.put("accountsPayable", null);
             report.put("customerPrepayments", null);
         }
-        return ApiResponse.success(SalesAmountProjection.project(report,
-                !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)));
+        // Without a sales permission decision, keep the report but withhold its sales amounts.
+        boolean salesVisible = priceMaskResolver != null
+                && !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES);
+        return ApiResponse.success(SalesAmountProjection.project(report, salesVisible));
     }
 
     // quality 和 equipment 报表已移至 ProcessingController
