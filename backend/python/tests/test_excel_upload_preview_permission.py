@@ -281,7 +281,11 @@ _DIMENSION_CASES = [
     ("一百二十层", "三成"),
     ("三万号", "二十三楼"),
     ("一千二百组", "二十一号"),
-    ("预算三万", "一百二层"),
+    ("预算三万", "一百店"),
+    ("一百二层", "二百号"),
+    ("九百九号", "二十一号"),
+    ("四百二楼", "二十三楼"),
+    ("五佰一店", "五佰店"),
     ("发票五", "发票组"),
     ("应收八", "应收部门"),
     ("工资五", "工资组"),
@@ -353,6 +357,17 @@ async def test_partial_dimensions(upload, path):
     assert result.get("rows", result.get("previewData")) == [
         ["QA-A", "一号店", "1,000g", "2025-12", None],
         ["QA-B", None, "2斤", None, None], ["QA-C", "华东", None, None, None]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["备注", "Note", "Notes", "Remark", "Remarks", "Nota"])
+async def test_notes_follow_dimension_rules(upload, name):
+    result = await upload("preview", False, [
+        ["单号", name, "其他列"], ["QA-A", "2025-12", "2025-12"],
+        ["QA-B", "正常", "正常"], ["QA-C", "三点五万", "三点五万"],
+    ])
+    assert set(result["maskedColumns"]) == {name, "其他列"}
+    assert result["rows"] == [["QA-A", "2025-12", None], ["QA-B", "正常", None], ["QA-C", None, None]]
 
 
 def test_finance_vocabulary_matches_java():

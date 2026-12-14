@@ -277,7 +277,7 @@ async def _preview_amounts_visible(request: Request) -> bool:
 
 def _masked_preview(rows: list) -> tuple[list, list]:
     """maskedColumns lists headers with any denied cell. Only null cells are hidden."""
-    from smartbi.api.chat import _restricted_operating_rows, _valid_cell_date
+    from smartbi.api.chat import _OPERATING_DIMENSIONS, _restricted_operating_rows
     from smartbi.services.insight_price_visibility import parse_operating_quantity
 
     masked: dict = {}
@@ -286,14 +286,13 @@ def _masked_preview(rows: list) -> tuple[list, list]:
         if not isinstance(row, dict):
             continue
         # The summary deliberately vetoes entire columns. Preview each row independently.
-        approved = _restricted_operating_rows([row], sample_only=False, structured=True)
+        approved = _restricted_operating_rows(
+            [row], sample_only=False, structured_dimensions=_OPERATING_DIMENSIONS)
         safe = approved[0] if approved else {}
         copy = dict(row)
         for key, value in row.items():
             name = str(key).strip()
             if value is None or (isinstance(value, str) and not value.strip()):
-                continue
-            if name == "备注" and isinstance(value, str) and _valid_cell_date(value.strip()):
                 continue
             if name in safe and (safe[name] == value or (
                     isinstance(value, str) and safe[name] == parse_operating_quantity(value))):
