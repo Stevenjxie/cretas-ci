@@ -641,7 +641,7 @@ public class ReportController {
     }
 
     // AI 说明和推理也会复述预测值或历史金额。
-    private static Map<String, Object> withoutForecastAmounts(Map<String, Object> report) {
+    private static Map<String, Object> withoutForecastAmounts(Map<?, ?> report) {
         var copy = new LinkedHashMap<String, Object>();
         for (String key : List.of("type", "forecastDays", "method", "processSecretNote", "excludedProtectedProductCount")) {
             if (report.containsKey(key)) copy.put(key, report.get(key));
@@ -660,8 +660,8 @@ public class ReportController {
         private Object projectData(Object node, String section) {
             if (node instanceof List<?> list) return list.stream().map(item -> projectData(item, section)).toList();
             if (!(node instanceof Map<?, ?> map)) return node;
-            var copy = new LinkedHashMap<String, Object>();
-            map.forEach((key, value) -> copy.put((String) key, projectData(value, (String) key)));
+            var copy = new LinkedHashMap<Object, Object>();
+            map.forEach((key, value) -> copy.put(key, projectData(value, String.valueOf(key))));
             if (maskCost && "cost".equalsIgnoreCase(String.valueOf(copy.get("type")))
                     && (copy.containsKey("forecastData") || copy.containsKey("historicalSummary"))) {
                 return withoutForecastAmounts(copy);

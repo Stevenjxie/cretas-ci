@@ -8,6 +8,10 @@ import com.cretas.aims.dto.report.PlanCostVarianceDTO;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.service.report.impl.ProductionReportServiceImpl;
+import com.cretas.aims.service.impl.ReportServiceImpl;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.service.BomService;
 import com.cretas.aims.service.production.PlanCostVarianceService;
@@ -333,6 +337,38 @@ class OperationalCostToolsContractTest {
         }
         verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
         verify(redundancy, never()).cacheResult(anyString(), eq(tool.getToolName()), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"viewer,false", "procurement_manager,false", "finance_manager,false", "finance_manager,true"})
+    void customSupplyChainPreservesRatingDistributions(String role, boolean both) throws Exception {
+        reportGrants(both);
+        var suppliers = mock(SupplierRepository.class);
+        var customers = mock(CustomerRepository.class);
+        when(suppliers.getSupplierRatingDistribution(F)).thenReturn(List.of(
+                new Object[]{null, 3L}, new Object[]{5, 7L}));
+        when(customers.getCustomerRatingDistribution(F)).thenReturn(List.of(
+                new Object[]{1, 4L}, new Object[]{4, 9L}));
+        var service = mock(ProductionReportServiceImpl.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(service, "supplierRepository", suppliers);
+        ReflectionTestUtils.setField(service, "customerRepository", customers);
+        var facade = new ReportServiceImpl(null, null, service, null, null);
+        var controller = new ReportController(facade, resolver, mock(PlanCostVarianceService.class),
+                mock(ProductionPlanRepository.class), mock(ProcessSecretLlmCostScope.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        PriceSensitiveContext.clear();
+        var response = mvc.perform(post("/api/mobile/" + F + "/reports/custom")
+                .contentType("application/json").content(mapper.writeValueAsString(Map.of("reportType", "supply_chain")))
+                .header("Authorization", "Bearer " + role)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var data = mapper.readTree(response.getContentAsByteArray()).at("/data/data");
+        assertThat(data.required("supplierRatingDistribution")).isEqualTo(
+                mapper.valueToTree(Map.of(0, 3, 1, 0, 2, 0, 3, 0, 4, 0, 5, 7)));
+        assertThat(data.required("customerRatingDistribution")).isEqualTo(
+                mapper.valueToTree(Map.of(0, 0, 1, 4, 2, 0, 3, 0, 4, 9, 5, 0)));
     }
 
     @ParameterizedTest
