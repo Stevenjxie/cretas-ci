@@ -228,7 +228,7 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         AIIntentService intentService = mock(AIIntentService.class);
         AIIntentConfig intent = AIIntentConfig.builder().intentCode("default").intentName("单批成本")
                 .requiredPermission("finance:read").build();
-        when(intentService.recognizeIntentWithConfidence(eq("查看本批成本"), eq(FACTORY), eq(1), eq(7L), any()))
+        when(intentService.recognizeIntentWithConfidence(eq("查看本批成本"), eq(FACTORY), eq(3), eq(7L), any()))
                 .thenReturn(IntentMatchResult.builder()
                         .bestMatch(AIIntentConfig.builder().intentCode("default").build()).confidence(0.99).build());
         when(intentService.getIntentByCode(FACTORY, "default")).thenReturn(Optional.of(intent));
