@@ -160,7 +160,7 @@ class CrossSheetAggregator:
             charts = self._build_comparison_charts(kpi_comparison, all_sheet_data)
 
             # BI-PRICE-R2 L3: the hidden tier uses its own quantity-only prompt version.
-            prompt_version = "cross-sheet-summary-v2" if can_view_prices else "cross-sheet-summary-qty-v1"
+            prompt_version = "cross-sheet-summary-v3" if can_view_prices else "cross-sheet-summary-qty-v1"
             key = result_key(cache_scope, "cross-sheet-summary", (all_sheet_data, kpi_comparison),
                              prompt_version=prompt_version, model_version="insights-routing-v1")
             llm_fallback = False
@@ -512,7 +512,7 @@ class CrossSheetAggregator:
                 system_text = "你是食品企业财务分析师。" + STYLE
                 prompt = (
                     "系统已列示以下统计结果。各表可能重叠，禁止相加、排名或推算贡献。"
-                    "仅基于这些结果补充不含数字的原因说明和核对建议。"
+                    "仅补充原因和核对建议，优先用不带数字的完整句子。引用数字时每句只写一个表或产品及对应指标和数值。"
                     "亏损金额、影响金额未提供时不可估算。\n" + facts
                 )
             else:
@@ -552,7 +552,7 @@ class CrossSheetAggregator:
             raw = restore_in_scope(result["choices"][0]["message"]["content"])
             if not can_view_prices:
                 return raw
-            explanation = commentary(raw)
+            explanation = commentary(raw, facts)
             if not explanation:
                 return facts
             if products or any("收入" in k or k == "销售额"

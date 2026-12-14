@@ -486,7 +486,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceMaskResolver
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/PriceSensitiveJacksonModifierTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/security/Sp9Sp10CostMaskingIT.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIAnalysisServiceProcessSecretPromptTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIAnalysisServicePythonClientTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceStreamEgressTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceStreamTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/AIEnterpriseServiceTenantForwardingTest.java

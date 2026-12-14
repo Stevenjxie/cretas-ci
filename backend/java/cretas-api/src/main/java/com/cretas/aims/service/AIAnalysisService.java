@@ -288,7 +288,11 @@ public class AIAnalysisService {
         }
 
         if (result == null) {
-            result = analyzeCostViaPython(factoryId, userId, batchId, AiOutputLanguage.prompt(sentInput, language), sessionId,
+            // A free-form question can replace the entire body on the unscoped path.
+            boolean renderedBatch = !costData.containsKey("timeRangeBatches")
+                    && !costData.containsKey("comparisonData")
+                    && (rowScoped || customMessage == null || customMessage.trim().isEmpty());
+            result = analyzeCostViaPython(factoryId, userId, batchId, renderedBatch, AiOutputLanguage.prompt(sentInput, language), sessionId,
                     enableThinking, thinkingBudget, platformRun != null, read);
         }
         restoreAnalysisText(result, redacted);
@@ -748,7 +752,7 @@ public class AIAnalysisService {
     /**
      * 通过 Python 服务调用进行成本分析（原有逻辑）
      */
-    private Map<String, Object> analyzeCostViaPython(String factoryId, Long userId, String batchId,
+    private Map<String, Object> analyzeCostViaPython(String factoryId, Long userId, String batchId, boolean renderedBatch,
                                                       String message,
                                                       String sessionId,
                                                       Boolean enableThinking,
@@ -760,6 +764,7 @@ public class AIAnalysisService {
                     // 工艺保密系统约束: Java → Python 通用分析的合同没有 system 字段 (Python 自己拼 system),
                     // 只能放在正文最前面; 有保密产品的工厂才带
                     .message(withHarness(factoryId, message))
+                    .batchCost(renderedBatch ? Boolean.TRUE : null)
                     .sessionId(sessionId != null && !sessionId.isBlank() ? sessionId : null)
                     .enableThinking(enableThinking != null ? enableThinking : true)
                     .thinkingBudget(thinkingBudget != null ? thinkingBudget : 50)
@@ -940,9 +945,10 @@ public class AIAnalysisService {
         if (costSummary != null) {
             sb.append("【成本汇总】\n");
             sb.append("总成本: ¥").append(formatMoney(getBigDecimalValue(costSummary, "totalCost"))).append("\n");
-            sb.append("• 原料: ").append(formatPercent(costSummary.get("materialCostRatio"))).append("%");
-            sb.append(" | 人工: ").append(formatPercent(costSummary.get("laborCostRatio"))).append("%");
-            sb.append(" | 设备: ").append(formatPercent(costSummary.get("equipmentCostRatio"))).append("%\n");
+            sb.append("• 原料: ").append(batchShare(costSummary, "materialCost"));
+            sb.append(" | 人工: ").append(batchShare(costSummary, "laborCost"));
+            sb.append(" | 设备: ").append(batchShare(costSummary, "equipmentCost")).append("\n");
+            appendOtherCost(sb, costSummary);
             sb.append("单位成本: ¥").append(formatMoney(getBigDecimalValue(costSummary, "unitCost"))).append("/kg\n\n");
         }
 
@@ -965,9 +971,9 @@ public class AIAnalysisService {
         if (costSummary != null) {
             sb.append("▶ 成本结构基准：\n");
             BigDecimal totalCost = getBigDecimalValue(costSummary, "totalCost");
-            BigDecimal materialCostRatio = getBigDecimalValue(costSummary, "materialCostRatio");
-            BigDecimal laborCostRatio = getBigDecimalValue(costSummary, "laborCostRatio");
-            BigDecimal equipmentCostRatio = getBigDecimalValue(costSummary, "equipmentCostRatio");
+            BigDecimal materialCostRatio = batchShareValue(costSummary, "materialCost");
+            BigDecimal laborCostRatio = batchShareValue(costSummary, "laborCost");
+            BigDecimal equipmentCostRatio = batchShareValue(costSummary, "equipmentCost");
 
             if (materialCostRatio.compareTo(BigDecimal.ZERO) > 0) {
                 String status = materialCostRatio.compareTo(new BigDecimal("60")) > 0 ? "⚠️偏高" :
@@ -1074,9 +1080,11 @@ public class AIAnalysisService {
 
         // 成本结构（紧凑格式）
         sb.append("成本: ¥").append(formatMoney(getBigDecimalValue(costData, "totalCost"))).append("\n");
-        sb.append("原料 ").append(formatPercent(costData.get("materialCostRatio"))).append("% | ");
-        sb.append("人工 ").append(formatPercent(costData.get("laborCostRatio"))).append("% | ");
-        sb.append("设备 ").append(formatPercent(costData.get("equipmentCostRatio"))).append("%\n\n");
+        sb.append("原料 ").append(batchShare(costData, "materialCost")).append(" | ");
+        sb.append("人工 ").append(batchShare(costData, "laborCost")).append(" | ");
+        sb.append("设备 ").append(batchShare(costData, "equipmentCost")).append("\n\n");
+
+        appendOtherCost(sb, costData);
 
         // 生产指标（仅关键数据）
         BigDecimal actualQty = getBigDecimalValue(batch, "actualQuantity");
@@ -1630,6 +1638,30 @@ public class AIAnalysisService {
     private String formatMoney(BigDecimal value) {
         if (value == null) return "0.00";
         return value.setScale(2, RoundingMode.HALF_UP).toString();
+    }
+
+    private BigDecimal batchShareValue(Map<String, Object> costs, String key) {
+        BigDecimal total = getBigDecimalValue(costs, "totalCost");
+        if (total.signum() > 0 && costs.get(key) != null) {
+            // ProcessingServiceImpl rounds the fraction before multiplying by 100.
+            return getBigDecimalValue(costs, key).movePointRight(2)
+                    .divide(total, 2, RoundingMode.HALF_UP);
+        }
+        return getBigDecimalValue(costs, key + "Ratio");
+    }
+
+    private String batchShare(Map<String, Object> costs, String key) {
+        boolean exactSource = costs.get(key) != null && getBigDecimalValue(costs, "totalCost").signum() > 0;
+        if (!exactSource && costs.get(key + "Ratio") == null) {
+            return "未知";
+        }
+        return (exactSource ? "" : "约") + formatPercent(batchShareValue(costs, key)) + "%";
+    }
+
+    private void appendOtherCost(StringBuilder sb, Map<String, Object> costs) {
+        if (costs.get("otherCost") != null) {
+            sb.append("其他费用: ¥").append(formatMoney(getBigDecimalValue(costs, "otherCost"))).append("\n");
+        }
     }
 
     private String formatPercent(Object value) {

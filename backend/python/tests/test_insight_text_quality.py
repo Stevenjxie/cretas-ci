@@ -49,7 +49,7 @@ async def cross(monkeypatch, output, key="offline"):
 
 async def test_conclusion(monkeypatch):
     call = stub(monkeypatch, "您好。作为您的资深分析师，我已仔细审阅。\n请核对原料消耗。")
-    text = await llm_client.generate_text_analysis(BATCH)
+    text = await llm_client.generate_text_analysis(BATCH, batch_cost=True)
     assert text.startswith("本批次总成本") and "11,157.68" in text and "16.22" in text
     assert "您好" not in text and "资深分析师" not in text and "核对原料" in text
     assert "结论" in str(call.await_args)
@@ -63,7 +63,7 @@ async def test_unrelated_text_keeps_identifiers(monkeypatch):
 
 async def test_format(monkeypatch):
     stub(monkeypatch, "### **核对领料记录**\n---\n* *建议查看 `BOM`。")
-    text = await llm_client.generate_text_analysis(BATCH)
+    text = await llm_client.generate_text_analysis(BATCH, batch_cost=True)
     assert "核对领料记录" in text and "物料清单" in text
     assert not any(c in text for c in ("#", "*", "---", "`"))
 
@@ -108,7 +108,7 @@ async def test_fields(monkeypatch):
 
 async def test_batch_percent(monkeypatch):
     stub(monkeypatch, "人工占比为96.1%。设备占比为８１％。")
-    text = await llm_client.generate_text_analysis(BATCH)
+    text = await llm_client.generate_text_analysis(BATCH, batch_cost=True)
     assert "人工占比为96.1%" not in text and "８１" not in text
     assert "11,157.68" in text
 
@@ -118,7 +118,7 @@ async def test_java_basic_batch(monkeypatch, quantity, expected):
     call = stub(monkeypatch, "您好！汇总成本为零。原料占比为99%。")
     text = await llm_client.generate_text_analysis(
         "- 总成本: ¥0\n批次 - 产品\n\n成本: ¥11157.68\n"
-        f"原料 96.00% | 人工 3.00% | 设备 1.00%\n\n产量: {quantity}kg | 良品率: 98%"
+        f"原料 96.00% | 人工 3.00% | 设备 1.00%\n\n产量: {quantity}kg | 良品率: 98%", batch_cost=True
     )
     assert text.startswith("本批次总成本为 11,157.68 元")
     assert "96.00%" in text and "99%" not in text and "为零" not in text

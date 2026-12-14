@@ -365,7 +365,7 @@ async def call_llm_stream_text(
 # ---------------------------------------------------------------------------
 
 async def generate_text_analysis(
-    text: str, *, model_override: Optional[str] = None
+    text: str, *, batch_cost: bool = False, model_override: Optional[str] = None
 ) -> str:
     """Analyze free-form text via multi-provider router (INSIGHTS slot).
 
@@ -376,7 +376,7 @@ async def generate_text_analysis(
     # cache (90% off vs implicit 80% off). Sister sweep with call_llm_stream_text.
     from .plain_analysis import STYLE, batch_conclusion, commentary
 
-    conclusion = batch_conclusion(text)
+    conclusion = batch_conclusion(text) if batch_cost else ""
     system_role = (
         "你是一位服务于食品加工企业的资深分析师。"
         "请根据提供的数据进行深入分析，给出关键发现和可执行建议。"
@@ -385,7 +385,7 @@ async def generate_text_analysis(
     )
     if conclusion:
         system_role = "你是一位食品加工企业分析师。" + STYLE + (
-            "系统会先展示批次成本结论。只补充不带数字的解释及核对建议。"
+            "系统会先展示批次成本结论。只补充原因和核对建议，优先用不带数字的完整句子。引用数字时逐字照录结论中的项目和数值。"
             "区间汇总和批次明细口径不同，不得混用。BOM 写作物料清单。"
         )
         text = conclusion + "\n\n" + text
@@ -416,7 +416,7 @@ async def generate_text_analysis(
         raw = result["choices"][0]["message"]["content"]
         if not conclusion:
             return raw
-        explanation = commentary(raw)
+        explanation = commentary(raw, conclusion)
         return "\n\n".join(filter(None, (conclusion, explanation)))
     except (EgressRedactionError, LocalModelBusy):
         # 外发被拦 (没有工厂 / 脱敏失败) 不是供应商故障: ⛔ 不重试、不返回空串, 原样抛给调用方报错

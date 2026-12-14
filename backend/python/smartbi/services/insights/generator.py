@@ -387,9 +387,9 @@ class InsightGenerator:
     # Backward-compat delegates (used by chat.py)
     # ------------------------------------------------------------------
 
-    async def generate_text_analysis(self, text: str) -> str:
+    async def generate_text_analysis(self, text: str, *, batch_cost: bool = False) -> str:
         return await llm.generate_text_analysis(
-            text, model_override=self.model_override,
+            text, model_override=self.model_override, batch_cost=batch_cost,
         )
 
     async def _call_llm_stream_text(

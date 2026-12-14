@@ -581,10 +581,12 @@ public class PythonSmartBIClient {
                     analysisRequest.getMessage(),
                     null,
                     null,
+                    null,
                     analysisRequest.getSessionId(),
                     analysisRequest.getEnableThinking(),
                     analysisRequest.getThinkingBudget(),
-                    analysisRequest.getAllowTenantDataFallback());
+                    analysisRequest.getAllowTenantDataFallback(),
+                    null, null, null, analysisRequest.getBatchCost());
         } catch (IllegalArgumentException invalidRequest) {
             throw new IOException("Python SmartBI general analysis request is invalid");
         }
@@ -824,7 +826,16 @@ public class PythonSmartBIClient {
             @JsonProperty("allow_tenant_data_fallback") Boolean allowTenantDataFallback,
             @JsonProperty("context") Map<String, Object> context,
             @JsonProperty("sheet_id") String sheetId,
-            @JsonProperty("upload_explicitly_selected") Boolean uploadExplicitlySelected) {
+            @JsonProperty("upload_explicitly_selected") Boolean uploadExplicitlySelected,
+            @JsonProperty("batch_cost") Boolean batchCost) {
+
+        public GeneralAnalysisCall(
+                String query, List<Map<String, Object>> data, String tableType, String expectedIntent,
+                String sessionId, Boolean enableThinking, Integer thinkingBudget, Boolean allowTenantDataFallback,
+                Map<String, Object> context, String sheetId, Boolean uploadExplicitlySelected) {
+            this(query, data, tableType, expectedIntent, sessionId, enableThinking, thinkingBudget,
+                    allowTenantDataFallback, context, sheetId, uploadExplicitlySelected, null);
+        }
 
         /** 旧 9 参形态: 不带上传表 (JSON 与改动前逐字相同, NON_NULL 省掉两个新字段)。 */
         public GeneralAnalysisCall(
