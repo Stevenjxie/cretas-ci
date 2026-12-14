@@ -32,7 +32,6 @@ vi.mock('@/api/voucher', async (orig) => ({
 }));
 
 import ArApPage from '../ar-ap/index.vue';
-vi.mock('@/api/smartbi/common', () => ({ pythonFetch: mocks.skips }));
 import PeriodPage from '../accounting-period/index.vue';
 import TemplatePage from '../voucher-template/index.vue';
 
@@ -252,7 +251,9 @@ describe('accounting-period 期间结账', () => {
     id: `p${month}`, factoryId: 'F006', year: 2026, month, status, adjustDeadline: '2026-02-01T00:00:00Z',
     reportReadyAt: '2026-02-01T00:00:00Z', reconciliationStatus: 'PASS', netProfitSnapshot: 12,
   });
-  const setup = (rows: unknown[]) => mocks.get.mockResolvedValue({ success: true, data: rows });
+  const skipPath = '/F006/finance/accounting-periods/inventory-snapshot-skips';
+  const setup = (rows: unknown[]) => mocks.get.mockImplementation(async (url: string) =>
+    url === skipPath ? mocks.skips() : { success: true, data: rows });
 
   it.each([
     [403, false],
@@ -263,6 +264,7 @@ describe('accounting-period 期间结账', () => {
     mocks.skips.mockClear().mockRejectedValueOnce(Object.assign(new Error('fetch failed'), { status }));
     const w = mount(PeriodPage, { global: { stubs } });
     await flushPromises();
+    expect(mocks.get).toHaveBeenCalledWith(skipPath, { _silent: true });
     expect(mocks.skips).toHaveBeenCalledTimes(1);
     expect(w.text().includes('无法读取库存快照')).toBe(warning);
     expect(btn(w, '确认结账').attributes('disabled')).toBeUndefined();
