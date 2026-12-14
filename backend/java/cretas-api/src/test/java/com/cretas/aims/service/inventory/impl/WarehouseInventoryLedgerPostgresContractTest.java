@@ -567,6 +567,62 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
+    void cancelledSalesReceiptAndWorkshopCopyRequireDeletedSourceDocuments() {
+        LocalDate day = transferDay.minusDays(15);
+        Long owner = material.getCreatedBy();
+        var order = new com.cretas.aims.entity.inventory.SalesOrder();
+        order.setId("CANCELLED-ORDER");
+        order.setFactoryId(FACTORY);
+        order.setOrderNumber("CANCELLED-ORDER");
+        order.setCustomerId("CUSTOMER-" + FACTORY);
+        order.setOrderDate(day);
+        order.setCreatedBy(owner);
+        em.persist(order);
+        var task = new com.cretas.aims.entity.inventory.SalesOrderSuppliedMaterialRequirement();
+        task.setFactoryId(FACTORY);
+        task.setCustomerId(order.getCustomerId());
+        task.setSalesOrderId(order.getId());
+        task.setMaterialTypeId(MATERIAL);
+        task.setMaterialName(material.getName());
+        task.setExpectedQuantity(BigDecimal.TEN);
+        task.setUnit("kg");
+        task.setExpectedArrivalAt(day.atStartOfDay());
+        task.setTargetWarehouseId(SOURCE);
+        em.persist(task);
+        var source = batch("CANCELLED-SALES", SOURCE, day, "10", "1", owner);
+        source.setSourceDocType("SALES_ORDER_CUSTOMER_SUPPLIED");
+        source.setSourceDocId(task.getId());
+        source.setDeletedAt(day.atTime(12, 0));
+        em.flush();
+        assertThat(ledger.hasCustomerOwnedHistory(FACTORY, MATERIAL, day)).isTrue();
+        task.setDeletedAt(source.getDeletedAt());
+        order.setDeletedAt(source.getDeletedAt());
+        em.flush();
+        assertThat(ledger.hasCustomerOwnedHistory(FACTORY, MATERIAL, day)).isFalse();
+
+        var req = new FactoryMaterialRequisition();
+        req.setId("CANCELLED-MR");
+        req.setFactoryId(FACTORY);
+        req.setRequisitionNo("CANCELLED-MR");
+        req.setProductionPlanId("LEDGER-PLAN");
+        req.setSourceWarehouseId(SOURCE);
+        req.setTargetWarehouseId(TARGET);
+        req.setTransferredAt(day.atTime(8, 0));
+        req.setStatus(FactoryMaterialRequisition.Status.CLOSED);
+        em.persist(req);
+        var workshop = batch("CANCELLED-WORKSHOP", TARGET, day, "1", "0", owner);
+        workshop.setSourceDocType("MATERIAL_REQUISITION");
+        workshop.setSourceDocId(req.getId());
+        workshop.setOwnership(com.cretas.aims.entity.enums.InventoryOwnership.CUSTOMER_OWNED);
+        workshop.setDeletedAt(source.getDeletedAt());
+        em.flush();
+        assertThat(ledger.hasCustomerOwnedHistory(FACTORY, MATERIAL, day)).isTrue();
+        req.setDeletedAt(source.getDeletedAt());
+        em.flush();
+        assertThat(ledger.hasCustomerOwnedHistory(FACTORY, MATERIAL, day)).isFalse();
+    }
+
+    @Test
     void deletedReceiptAndNoticeAreIgnoredOnlyWhileUnreferenced() {
         LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
         Long owner = material.getCreatedBy();

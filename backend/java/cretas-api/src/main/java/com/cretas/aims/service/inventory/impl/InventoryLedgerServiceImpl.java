@@ -968,12 +968,31 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         return customerOnly ? " AND " + customerBatch(path) : "";
     }
 
-    // A cancelled receipt is absent only if both records were deleted and no posting
+    // A cancelled receipt or workshop batch is absent only if its source was also deleted and no posting
     // in the interval still relies on that batch. A missing notice is not proof of cancellation.
     private static final String CANCELLED_RECEIPT = """
-            (b.deleted_at IS NOT NULL AND b.source_doc_type IS NOT DISTINCT FROM 'CUSTOMER_MATERIAL_ARRIVAL'
-             AND EXISTS (SELECT 1 FROM customer_material_arrival_notices n
-                         WHERE n.factory_id = b.factory_id AND n.id = b.source_doc_id AND n.deleted_at IS NOT NULL)
+            (b.deleted_at IS NOT NULL AND CASE b.source_doc_type
+               WHEN 'CUSTOMER_MATERIAL_ARRIVAL' THEN EXISTS (
+                   SELECT 1 FROM customer_material_arrival_notices n
+                   WHERE n.factory_id = b.factory_id AND n.id = b.source_doc_id AND n.deleted_at IS NOT NULL)
+               WHEN 'SALES_ORDER_CUSTOMER_SUPPLIED' THEN EXISTS (
+                   SELECT 1 FROM sales_order_supplied_material_requirements q
+                   JOIN sales_orders s ON s.id = q.sales_order_id AND s.factory_id = q.factory_id
+                   WHERE q.factory_id = b.factory_id AND q.id = b.source_doc_id AND q.material_type_id = b.material_type_id
+                     AND q.deleted_at IS NOT NULL AND s.deleted_at IS NOT NULL)
+               WHEN 'MATERIAL_REQUISITION' THEN EXISTS (
+                   SELECT 1 FROM factory_material_requisitions r
+                   WHERE r.factory_id = b.factory_id AND r.id = b.source_doc_id AND r.deleted_at IS NOT NULL
+                     AND b.ownership = 'CUSTOMER_OWNED')
+               ELSE false END
+             AND NOT EXISTS (
+                 SELECT 1 FROM factory_material_requisitions r
+                 JOIN factory_material_requisition_items i ON i.requisition_id = r.id AND i.deleted_at IS NULL
+                 WHERE r.factory_id = b.factory_id AND r.deleted_at IS NULL AND i.material_type_id = b.material_type_id
+                   AND r.transferred_at >= :fromTime AND r.transferred_at < :untilTime
+                   AND EXISTS (SELECT 1 FROM jsonb_array_elements(
+                       CASE WHEN jsonb_typeof(i.batch_numbers) = 'array' THEN i.batch_numbers ELSE '[]' END) a
+                       WHERE b.id IN (a->>'batchId', a->>'materialBatchId', a->>'id', a->>'workshopBatchId')))
              AND NOT EXISTS (SELECT 1 FROM postings p WHERE p.batch_id = b.id)
              AND NOT EXISTS (SELECT 1 FROM material_batch_adjustments a
                          WHERE a.material_batch_id = b.id AND a.deleted_at IS NULL
