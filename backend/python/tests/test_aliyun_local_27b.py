@@ -3,7 +3,7 @@ import asyncio
 import datetime
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -160,6 +160,36 @@ def test_insights_nonstream_limits(nodes, monkeypatch):
     assert r._local_27b_attempt_budget(slot, 40, explicit_timeout=True) == 5
     assert r._local_27b_attempt_budget(slot, 0) == 12
     assert r._local_27b_attempt_budget(slot, 26) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prices", [True, False])
+async def test_cross_sheet_insights_budget(nodes, monkeypatch, prices):
+    from smartbi.api import cross_sheet
+    from services import cross_sheet_aggregator as sheets
+
+    api, hits, outcomes = nodes
+    monkeypatch.setattr(cross_sheet, "can_view_insight_prices", AsyncMock(return_value=prices))
+    monkeypatch.setattr(cross_sheet, "insight_tier_scope", lambda *args: None)
+    monkeypatch.setattr(sheets, "get_settings", lambda: SimpleNamespace(llm_api_key="offline"))
+    monkeypatch.setattr(sheets.CrossSheetAggregator, "_fetch_sheet_data",
+                        AsyncMock(return_value=[{"销量": 12}, {"销量": 18}]))
+    http = SimpleNamespace(state=SimpleNamespace(factory_id="F006"))
+    request = cross_sheet.CrossSheetRequest(upload_ids=[1, 2], sheet_names=["甲", "乙"])
+
+    # Advance only the router clock on the first HTTP failure. The second
+    # provider must get the five seconds remaining in the 115s chain.
+    clock = Mock(wraps=r.time)
+    clock.monotonic.side_effect = lambda: 110.0 if hits else 0.0
+    monkeypatch.setattr(r, "time", clock)
+    outcomes.update({1: "timeout", 2: "ok", 3: "ok"})
+    response = await cross_sheet.cross_sheet_analysis(request, http)
+    assert outcomes["timeouts"] == [110, 5]
+    assert response.success and response.aiSummary == "local answer"
+    assert "local answer" in ask(api, "insights").text
+    assert outcomes["timeouts"] == [110, 5, 12]
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 25) == 1
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26) == 0
 
 
 @pytest.mark.asyncio

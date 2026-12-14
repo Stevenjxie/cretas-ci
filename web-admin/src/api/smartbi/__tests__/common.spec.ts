@@ -27,6 +27,26 @@ describe('pythonFetch', () => {
     vi.clearAllMocks();
   });
 
+  it('keeps cross-sheet analysis alive for the 115s chain and aborts at 120s', async () => {
+    const { crossSheetAnalysis } = await import('../analysis');
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetch).mockImplementationOnce((_, init) => new Promise<Response>(resolve => {
+        init?.signal?.addEventListener('abort', () => resolve(new Response(null, { status: 204 })));
+      }));
+      const pending = crossSheetAnalysis({ uploadIds: [1, 2], sheetNames: ['A', 'B'] });
+      await vi.advanceTimersByTimeAsync(115_000);
+      const [url, options] = vi.mocked(fetch).mock.calls[0];
+      expect(url).toContain('/api/smartbi/cross-sheet-analysis');
+      expect(options?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(options?.signal?.aborted).toBe(true);
+      await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('returns null for 204 No Content without attempting JSON parse', async () => {
     const jsonMock = vi.fn().mockRejectedValue(new SyntaxError('Unexpected end of JSON input'));
     (global.fetch as any).mockResolvedValue({
