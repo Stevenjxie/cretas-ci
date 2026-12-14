@@ -402,7 +402,8 @@ public class ReportController {
         if ("cost".equalsIgnoreCase(type) && maskReportCosts(authorization)) {
             report = withoutForecastAmounts(report);
         }
-        return ApiResponse.success(report);
+        return ApiResponse.success(SalesAmountProjection.project(report,
+                !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)));
     }
 
     /**
