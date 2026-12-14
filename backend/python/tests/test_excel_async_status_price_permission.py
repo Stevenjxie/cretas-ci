@@ -166,6 +166,41 @@ async def test_one_unsafe_product_masks_whole_column(entry, unsafe):
     assert body["previewData"] == [{"产品名称": None}, {"产品名称": None}]
 
 
+@pytest.mark.parametrize("mixed", [None, "¥1,234", "1,234", "USD-120", "QA_COST_120"])
+async def test_upload_5306_dimensions_checked_as_whole_columns(entry, mixed):
+    from smartbi.api.insight import _restricted_summary_rows
+
+    safe = {"订单日期": "2026-12-14", "产品名称": "鸡腿", "产品编码": "P00123",
+            "客户名称": "华东食品", "省份": "浙江", "区域": "华东", "销售数量": 3, "币种": "CNY"}
+    hidden = {"销售单价": 10, "销售金额": 30, "销售成本": 18, "销售毛利": 12, "金额单位": "万元"}
+    rows = [dict(safe, **hidden), dict(safe, **hidden, 币种="人民币")]
+    if mixed:
+        rows[1]["产品编码"] = mixed
+        hidden["产品编码"] = None
+    entry.db.rows = rows
+    body = (await _status(entry)).json()
+    assert set(body["maskedColumns"]) == set(hidden)
+    assert body["previewData"] == [dict(row, **dict.fromkeys(hidden)) for row in rows]
+    projected, _ = _restricted_summary_rows(rows)
+    assert projected == [{k: v for k, v in row.items() if k not in hidden} for row in rows]
+
+
+async def test_currency_requires_only_currency_text_and_metadata_cannot_override_money(entry):
+    from smartbi.api.insight import _restricted_summary_rows
+    from smartbi.services.dashboard_price_projection import monetary_fields
+
+    rows = [{"币种": "USD", "客户名称": "华东", "状态": "完成", "产品编码": 123},
+            {"币种": "说明", "客户名称": "华南", "状态": "处理中", "产品编码": 456}]
+    entry.db.rows = rows
+    assert (await _status(entry)).json()["maskedColumns"] == ["币种"]
+    veto = monetary_fields([("币种", "currency_code", "STRING", "dimension", None),
+                            ("客户名称", "cost", "STRING", "dimension", None)])
+    assert veto == {"客户名称"}
+    projected, masked = _restricted_summary_rows(rows, veto)
+    assert set(masked) == {"币种", "客户名称"}
+    assert projected == [{"状态": "完成", "产品编码": 123}, {"状态": "处理中", "产品编码": 456}]
+
+
 async def test_user_without_price_permission_gets_amounts_masked(entry):
     entry.policy.allowed = False
     response = await _status(entry)

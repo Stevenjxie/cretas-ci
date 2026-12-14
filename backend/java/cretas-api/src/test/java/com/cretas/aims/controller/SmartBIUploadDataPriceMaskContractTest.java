@@ -84,7 +84,7 @@ class SmartBIUploadDataPriceMaskContractTest {
         SmartBIUploadController controller = new SmartBIUploadController(mock(ExcelDynamicParserService.class),
                 mock(SmartBIUploadFlowService.class), mock(PythonSmartBIClient.class), mock(PythonSmartBIConfig.class),
                 mapper, analysis, uploads);
-        InsightPriceAccess insight = mock(InsightPriceAccess.class);
+        insight = mock(InsightPriceAccess.class);
         when(insight.current("F006")).thenReturn(true); // Both F006 readers pass the module read gate.
         when(insight.currentUpload("F006")).thenReturn(insightAllows);
         ReflectionTestUtils.setField(controller, "insightPrices", insight);
@@ -111,6 +111,74 @@ class SmartBIUploadDataPriceMaskContractTest {
         DynamicAnalysisService.FieldDefinitionDTO dto = new DynamicAnalysisService.FieldDefinitionDTO();
         dto.setOriginalName(name);
         return dto;
+    }
+
+    private InsightPriceAccess insight;
+
+    @Test
+    void upload5306KeepsEightDimensionsAndMeasuresAndMasksFiveColumns() throws Exception {
+        for (String tier : List.of("viewer", "1551", "failure", "mixed")) {
+            boolean visible = tier.equals("1551");
+            MockMvc client = mvc(visible, false);
+            if (tier.equals("failure")) when(insight.currentUpload("F006")).thenThrow(new IllegalStateException());
+            var headers = List.of("订单日期", "产品名称", "产品编码", "客户名称", "省份", "区域", "销售数量",
+                    "销售单价", "销售金额", "销售成本", "销售毛利", "金额单位", "币种");
+            var values = List.of("2026-12-14", "鸡腿", "P00123", "华东食品", "浙江", "华东", 3,
+                    10, 30, 18, 12, "万元", "CNY");
+            storedRow.clear();
+            for (int i = 0; i < headers.size(); i++) storedRow.put(headers.get(i), values.get(i));
+            var next = new LinkedHashMap<>(storedRow);
+            next.put("币种", "人民币");
+            if (tier.equals("mixed")) next.put("客户名称", "¥1,234");
+            when(analysis.getFieldDefinitions(9L)).thenReturn(headers.stream().map(name -> {
+                var dto = field(name);
+                dto.setStandardName(name.equals("币种") ? "currency_code" : name);
+                dto.setSemanticType(name.equals("销售数量") ? "measure" : "dimension");
+                return dto;
+            }).toList());
+            when(analysis.getDataPage("F006", 9L, 0, 50)).thenReturn(new PageImpl<>(List.of(
+                    SmartBiDynamicData.builder().rowData(storedRow).build(),
+                    SmartBiDynamicData.builder().rowData(next).build())));
+            var hidden = new java.util.ArrayList<>(headers.subList(7, 12));
+            if (tier.equals("mixed")) hidden.add(0, "客户名称");
+            if (visible) hidden.clear();
+            var result = fetch(client).andExpect(jsonPath("$.data.maskedColumns").value(hidden));
+            for (int index = 0; index < 2; index++) {
+                var expected = new LinkedHashMap<>(index == 0 ? storedRow : next);
+                hidden.forEach(key -> expected.put(key, null));
+                result.andExpect(jsonPath("$.data.data[" + index + "]").value(expected));
+            }
+        }
+    }
+
+    @Test
+    void dimensionVetoesAndCurrencyValidationAreColumnWide() throws Exception {
+        MockMvc client = mvc(false, false);
+        var customer = field("客户名称");
+        customer.setStandardName("cost");
+        var region = field("区域");
+        region.setSemanticType("measure");
+        var status = field("状态");
+        status.setFieldType("STRING");
+        var fields = List.of(customer, region, status, field("产品编码"), field("币种"), field("备注"), field("网点"));
+        when(analysis.getFieldDefinitions(9L)).thenReturn(fields);
+        var first = Map.<String, Object>of("客户名称", "甲", "区域", "华东", "状态", "完成", "产品编码", "SKU-01",
+                "币种", "USD", "备注", "自由文本", "网点", "北站");
+        for (String amount : List.of("USD-120", "1,234", "QA_COST_120", "￥５６", "120.50")) {
+            var second = new LinkedHashMap<>(first);
+            second.put("产品编码", amount);
+            second.put("币种", "说明");
+            when(analysis.getDataPage("F006", 9L, 0, 50)).thenReturn(new PageImpl<>(List.of(
+                    SmartBiDynamicData.builder().rowData(first).build(),
+                    SmartBiDynamicData.builder().rowData(second).build())));
+            var hidden = List.of("客户名称", "区域", "产品编码", "币种", "备注");
+            var result = fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains(hidden.toArray())));
+            for (int index = 0; index < 2; index++) {
+                var expected = new LinkedHashMap<>(first);
+                hidden.forEach(key -> expected.put(key, null));
+                result.andExpect(jsonPath("$.data.data[" + index + "]").value(expected));
+            }
+        }
     }
 
     private ResultActions fetch(MockMvc mvc) throws Exception {
