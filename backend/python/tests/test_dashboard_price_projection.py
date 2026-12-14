@@ -108,7 +108,8 @@ async def entry(monkeypatch):
             policy.ledger_calls += 1
             return httpx.Response(200 if policy.available else 503,
                                   headers={"X-Insight-Price-Spec": spec} if policy.ledger_ack else {},
-                                  json={"success": True, "data": {"allowed": policy.allowed}})
+                                  json={"success": True, "data": {"allowed": policy.allowed,
+                                        "arLedger": getattr(policy, "ar_ledger", None)}})
         policy.calls += 1
         return httpx.Response(200 if policy.available else 503,
                               headers={"X-Insight-Price-Spec": spec} if spec in {"PURCHASE", "UPLOAD"} and policy.purchase_ack else {},
@@ -1092,3 +1093,31 @@ def test_names_that_only_look_like_counts_stay_hidden(name):
 @pytest.mark.parametrize("name", ["bill_count", "ORDER_COUNT", "orderCount", "sales_quantity", "订单数", "销售数量（kg）", "产量", "合格率"])
 def test_operating_names_survive(name):
     assert projection.names_operating(name)
+
+
+async def test_receivable_uses_same_acknowledged_grant_without_replaying_amount(entry):
+    client, policy, monkeypatch = entry
+    reads = []
+
+    async def upload(factory, kind, start, end):
+        reads.append((factory, kind))
+        return [{"receivable_amount": 999, "record_date": end, "aging_days": 12, "upload_id": 3}]
+
+    monkeypatch.setattr(analysis_finance, "_query_finance_data", upload)
+    route = ("GET", f"{BASE}/analysis/finance", {**DATES, "analysisType": "receivable"})
+    policy.allowed = True
+    policy.ar_ledger = {"status": "OK", "amount": -123.45, "asOf": "2026-12-14T01:00:00Z"}
+    first = await call(client, route)
+    metric = first.json()["data"]["metrics"][0]
+    assert metric["value"] == -123.45
+    assert metric["arSource"]["source"] == "LEDGER"
+    assert reads == [(FACTORY, "AR"), (FACTORY, "AR")]
+    reads.clear()
+    for policy.allowed, policy.ledger_ack, policy.available in [
+        (False, True, True), (True, False, True), (True, True, False),
+    ]:
+        response = await call(client, route)
+        assert "arSource" not in response.text and "-123.45" not in response.text
+        assert "999" not in response.text
+        assert response.json()["data"]["amountsHidden"] is True
+        assert reads == []

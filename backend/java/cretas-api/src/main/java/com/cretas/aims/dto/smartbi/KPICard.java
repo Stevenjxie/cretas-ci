@@ -93,6 +93,9 @@ public class KPICard {
      */
     private String description;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.Map<String, Object> arSource;
+
     /**
      * 目标值（可选）
      * 如果有目标值，可用于显示完成进度

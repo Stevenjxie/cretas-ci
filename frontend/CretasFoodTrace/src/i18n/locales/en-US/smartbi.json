@@ -1,4 +1,10 @@
 {
+  "arBalance": "Receivables balance",
+  "arUploads": "Uploads · Collection rate, aging, overdue amounts and trends",
+  "arUploadError": "Uploads temporarily unavailable",
+  "arNoUpload": "No uploaded data",
+  "arRate": "Collection rate",
+  "arTrendError": "Trend temporarily unavailable",
   "cashflow": {
     "title": "Cash Flow Analysis",
     "operating_cf": "Operating Cash Flow",

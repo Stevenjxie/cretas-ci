@@ -27,6 +27,7 @@ import logging
 import os
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from contextvars import ContextVar
 from typing import Any, Optional
 
 from dateutil.relativedelta import relativedelta
@@ -1505,6 +1506,8 @@ async def _query_finance_data(
             "[finance_data] pool acquisition failed factory=%s record_type=%s: %s",
             factory_id, record_type, e,
         )
+        if record_type == "AR":
+            raise RuntimeError("AR upload pool unavailable")
         return []
 
     if pool is None:
@@ -1512,6 +1515,8 @@ async def _query_finance_data(
             "[finance_data] pool is None factory=%s record_type=%s; returning empty rows",
             factory_id, record_type,
         )
+        if record_type == "AR":
+            raise RuntimeError("AR upload pool unavailable")
         return []
 
     sql = """
@@ -1525,6 +1530,7 @@ async def _query_finance_data(
         FROM smart_bi_finance_data
         WHERE factory_id = $1
           AND record_type = $2
+          AND deleted_at IS NULL
           AND record_date BETWEEN $3 AND $4
     """
 
@@ -1659,6 +1665,11 @@ def _convert_metrics_to_kpi_cards(metrics: list[dict]) -> list[dict]:
             status=status,
             description=m.get("description"),
         ))
+        if "arSource" in m:
+            cards[-1]["arSource"] = m["arSource"]
+            cards[-1]["description"] = m["arSource"]["label"]
+        elif m.get("source") == "UPLOAD":
+            cards[-1]["description"] = _finance_say("AR_SECTION") + " · " + m["description"]
     return cards
 
 
@@ -1850,10 +1861,60 @@ def _build_empty_dashboard_response() -> dict:
     )
 
 
+# Request-local, propagated into dashboard gather tasks. Never cache a grant or amount.
+_current_ar: ContextVar[tuple | None] = ContextVar("current_ar", default=None)
+
+
 async def ledger_visible(request: Request, *, dashboard: bool = False) -> bool:
+    _current_ar.set(None)
     if platform_reader(request):
         return dashboard
-    return await insight_price_visibility.can_view_insight_prices_for_spec(request, "AR_AP")
+    request.state.ar_ledger = None
+    allowed = await insight_price_visibility.can_view_insight_prices_for_spec(request, "AR_AP")
+    if allowed:
+        _current_ar.set((getattr(request.state, "factory_id", None), request.state.ar_ledger))
+    return allowed
+
+
+async def _ar_upload(factory_id: str, start: date, end: date):
+    try:
+        rows = await _query_finance_data(factory_id, "AR", start, end)
+        return rows, "OK" if rows else "EMPTY"
+    except Exception as exc:
+        logger.warning("AR upload unavailable for %s (%s)", factory_id, type(exc).__name__)
+        return [], "UNAVAILABLE"
+
+
+def _balance(factory_id, upload_status, upload_net):
+    snapshot = _current_ar.get()
+    ledger = snapshot[1] if snapshot and snapshot[0] == factory_id else None
+    if isinstance(ledger, dict) and ledger.get("asOf"):
+        if ledger.get("status") == "EMPTY" and ledger.get("amount") is None:
+            return "UPLOAD", upload_status, upload_net if upload_status == "OK" else None, ledger["asOf"]
+        if ledger.get("status") == "OK":
+            try:
+                amount = Decimal(str(ledger["amount"]))
+                if amount.is_finite():
+                    return "LEDGER", "OK", amount, ledger["asOf"]
+            except (KeyError, ArithmeticError, ValueError):
+                pass
+    return "LEDGER", "UNAVAILABLE", None, None
+
+
+async def _attach_ar(result, factory_id, end, show_ledger, *, legacy_metrics=None):
+    if not show_ledger:
+        result["arApAmountNotice"] = _finance_say("AR_AP_DENIED")
+        return result
+    rows, status = await _ar_upload(factory_id, end - relativedelta(years=1), end)
+    metrics = await _get_receivable_metrics(factory_id, end, rows, status)
+    if legacy_metrics is not None and rows:
+        legacy_metrics.extend(metrics)
+    result["kpiCards"] = [c for c in result["kpiCards"] if c.get("key") != "AR_BALANCE"]
+    result["kpiCards"].extend(_convert_metrics_to_kpi_cards(metrics if rows else metrics[:1]))
+    if rows:
+        result.setdefault("charts", {})["应收账款账龄分布"] = await _get_receivable_aging_chart(factory_id, end, rows)
+        result.setdefault("rankings", {})["overdue_customers"] = await _get_overdue_customer_ranking(factory_id, end, rows)
+    return result
 
 
 async def _get_finance_overview(factory_id: str, range_: DateRange, *, show_ledger: bool) -> dict:
@@ -1874,22 +1935,19 @@ async def _get_finance_overview(factory_id: str, range_: DateRange, *, show_ledg
     if gold_primary_enabled:
         try:
             gold_response = await _build_finance_overview_from_gold(factory_id, range_)
-            if gold_response is not None:
-                logger.info(
-                    "[gold-primary] finance factory=%s served from Gold", factory_id
-                )
-                return gold_response
-            logger.info(
-                "[gold-primary] finance factory=%s Gold empty — skipping legacy",
-                factory_id,
-            )
-            return _build_empty_dashboard_response()
         except Exception as e:
             # Mirror Java line 143-146: any Gold failure → fall through to legacy.
             logger.warning(
                 "[gold-primary] finance factory=%s failed, falling back to legacy: %s",
                 factory_id, str(e),
             )
+        else:
+            if gold_response is None:
+                logger.info("[gold-primary] finance factory=%s Gold empty — skipping legacy", factory_id)
+                gold_response = _build_empty_dashboard_response()
+            else:
+                logger.info("[gold-primary] finance factory=%s served from Gold", factory_id)
+            return await _attach_ar(gold_response, factory_id, range_.end_date, show_ledger)
 
     return await _build_finance_overview_legacy(factory_id, range_, show_ledger=show_ledger)
 
@@ -1911,8 +1969,7 @@ async def _build_finance_overview_legacy(
       182-189  build DashboardResponse
     """
     profit_metrics = await _get_profit_metrics(factory_id, range_)
-    receivable_metrics = await _get_receivable_metrics(factory_id, range_.end_date) if show_ledger else []
-    metric_results = profit_metrics + receivable_metrics
+    metric_results = profit_metrics
     kpi_cards = _convert_metrics_to_kpi_cards(metric_results)
 
     profit_trend = await _get_profit_trend_chart(
@@ -1923,25 +1980,18 @@ async def _build_finance_overview_legacy(
         "利润趋势分析": profit_trend,
         "成本结构分析": await _get_cost_structure_chart(factory_id, range_.start_date, range_.end_date),
     }
-    if show_ledger:
-        charts["应收账款账龄分布"] = await _get_receivable_aging_chart(factory_id, range_.end_date)
-
-    overdue_rankings = await _get_overdue_customer_ranking(factory_id, range_.end_date) if show_ledger else []
-    rankings = {"overdue_customers": overdue_rankings}
-
-    ai_insights = _generate_finance_insights(metric_results, overdue_rankings)
-    suggestions = _generate_finance_suggestions(metric_results, overdue_rankings)
-
     result = _new_dashboard_response_dict(
         kpi_cards=kpi_cards,
         charts=charts,
-        rankings=rankings,
-        ai_insights=ai_insights,
-        suggestions=suggestions,
+        rankings={},
+        ai_insights=[],
+        suggestions=[],
         last_updated=_utc_now_iso(),
     )
-    if not show_ledger:
-        result["arApAmountNotice"] = _finance_say("AR_AP_DENIED")
+    await _attach_ar(result, factory_id, range_.end_date, show_ledger, legacy_metrics=metric_results)
+    overdue = result["rankings"].get("overdue_customers", [])
+    result["aiInsights"] = _generate_finance_insights(metric_results, overdue)
+    result["suggestions"] = _generate_finance_suggestions(metric_results, overdue)
     return result
 
 
@@ -2588,7 +2638,7 @@ async def _get_cost_trend_chart(
     )
 
 
-async def _get_receivable_aging_chart(factory_id: str, end_date: date) -> dict:
+async def _get_receivable_aging_chart(factory_id: str, end_date: date, ar_data: list[dict]) -> dict:
     """4-bucket BAR chart of outstanding AR by aging.
 
     Mirror Java FinanceAnalysisServiceImpl.getReceivableAgingChart (line 586-624).
@@ -2597,9 +2647,6 @@ async def _get_receivable_aging_chart(factory_id: str, end_date: date) -> dict:
     Composite path (_get_comprehensive_finance_analysis) calls this — replacement keeps
     {agingBucket, amount, percentage, alertLevel} shape so composite F999 golden stays valid.
     """
-    # Java line 591 — date.minusYears(1). Use relativedelta (calendar-aware leap-year clamp).
-    start_window = end_date - relativedelta(years=1)
-    ar_data = await _query_finance_data(factory_id, "AR", start_window, end_date)
 
     aging_buckets = _calculate_aging_buckets(ar_data)
     total_ar = sum(aging_buckets.values(), Decimal("0"))
@@ -2637,15 +2684,13 @@ async def _get_receivable_aging_chart(factory_id: str, end_date: date) -> dict:
 
 
 async def _get_receivable_metrics(
-    factory_id: str, end_date: date
-) -> list[dict]:
+    factory_id: str, end_date: date, ar_data: list[dict], upload_status: str) -> list[dict]:
     """5 metrics: AR_BALANCE / COLLECTION_RATE / AGING_30_RATIO / AGING_60_RATIO / AGING_90_RATIO.
 
     Mirror Java FinanceAnalysisServiceImpl.getReceivableMetrics (line 627-732).
     Data window: [end_date - 1 year, end_date] (Java line 631 minusYears(1)).
     """
     start_window = end_date - relativedelta(years=1)
-    ar_data = await _query_finance_data(factory_id, "AR", start_window, end_date)
 
     # Java line 636-639 — totalReceivable, null-filtered (Rule 1)
     total_receivable = sum(
@@ -2665,16 +2710,25 @@ async def _get_receivable_metrics(
     metrics: list[dict] = []
 
     # ===== Metric 1: AR_BALANCE (Java line 647-656) =====
-    ar_balance = total_receivable - total_collection
+    source, status, ar_balance, as_of = _balance(factory_id, upload_status, total_receivable - total_collection)
+    batch = ar_data[0].get("upload_id") if ar_data else None
+    label = _finance_say("AR_" + (source if status == "OK" else status)).format(
+        start_window, end_date, batch if batch is not None else "—")
     metrics.append(_new_metric_result_dict(
         metric_code="AR_BALANCE",
         metric_name=_finance_say("RECEIVABLE_BALANCE_NAME"),
-        value=_decimal_to_number(ar_balance.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
-        formatted_value=_format_currency(ar_balance),
+        value=_decimal_to_number(ar_balance.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if ar_balance is not None else None,
+        formatted_value=_format_currency(ar_balance) if ar_balance is not None else label,
         unit="元",
-        alert_level="GREEN",  # Java line 654 — hardcoded GREEN
+        alert_level="GREEN" if ar_balance is not None else None,
         description=_finance_say("RECEIVABLE_BALANCE_DESC"),
     ))
+
+    metrics[0]["arSource"] = {
+        "source": source, "status": status, "asOf": as_of, "label": label,
+        "uploadStatus": upload_status, "windowStart": start_window.isoformat(),
+        "windowEnd": end_date.isoformat(), "uploadId": batch,
+    }
 
     # ===== Metric 2: COLLECTION_RATE (Java line 658-670) =====
     # Java line 659 — zero-guard (totalReceivable > 0).
@@ -2731,21 +2785,21 @@ async def _get_receivable_metrics(
             description=_finance_say(f"{code}_DESC"),
         ))
 
+    for metric in metrics[1:]:
+        metric["source"] = "UPLOAD"
+        if not ar_data:
+            metric.update(value=None, formattedValue=_finance_say("AR_" + upload_status), alertLevel=None)
     return metrics
 
 
 async def _get_overdue_customer_ranking(
-    factory_id: str, end_date: date
-) -> list[dict]:
+    factory_id: str, end_date: date, ar_data: list[dict]) -> list[dict]:
     """Top-10 customers by overdue outstanding amount.
 
     Mirror Java FinanceAnalysisServiceImpl.getOverdueCustomerRanking (line 734-783).
     1-year window. Per-customer aggregation (sum outstanding, max aging_days).
     AlertLevel by max aging: >90 RED, >60 YELLOW, else GREEN.
     """
-    start_window = end_date - relativedelta(years=1)
-    ar_data = await _query_finance_data(factory_id, "AR", start_window, end_date)
-
     # Java line 741-756 — per-customer aggregation. Python dict 3.7+ insertion-order
     # parity with Java LinkedHashMap.
     customer_overdue: dict[str, list] = {}  # name → [Decimal total, int max_aging]
@@ -2804,8 +2858,7 @@ async def _get_overdue_customer_ranking(
 
 
 async def _get_receivable_trend_chart(
-    factory_id: str, start_date: date, end_date: date
-) -> dict:
+    factory_id: str, start_date: date, end_date: date, ar_data: list[dict]) -> dict:
     """Monthly LINE_BAR chart of receivable / collection / balance.
 
     Mirror Java FinanceAnalysisServiceImpl.getReceivableTrendChart (line 786-827).
@@ -2814,7 +2867,6 @@ async def _get_receivable_trend_chart(
     options.series key order locked from F999 golden (Java Map.of(2) hash order
     emits {name, type} per Rule 8). data items: {period, receivable, collection, balance}.
     """
-    ar_data = await _query_finance_data(factory_id, "AR", start_date, end_date)
 
     # Java line 793 — TreeMap = sorted by key (yyyy-MM string sort = chronological)
     monthly_data: dict[str, list] = {}  # period → [Decimal receivable, Decimal collection]
@@ -3009,7 +3061,7 @@ async def _get_comprehensive_finance_analysis(factory_id: str, range_: DateRange
     overview = await _get_finance_overview(factory_id, range_, show_ledger=show_ledger)
     profit_metrics = await _get_profit_metrics(factory_id, range_)
     cost_structure = await _get_cost_structure_chart(factory_id, range_.start_date, range_.end_date)
-    receivable_aging = await _get_receivable_aging_chart(factory_id, range_.end_date) if show_ledger else None
+    receivable_aging = overview["charts"].get("应收账款账龄分布") if show_ledger else None
 
     return {
         "overview":         overview,
@@ -3101,10 +3153,14 @@ async def _get_receivable_analysis(factory_id: str, start_date: date, end_date: 
     [endDate, overdueRanking, metrics, agingChart, trendChart, startDate].
     Compare uses dict-eq (key order ignored) per Phase 2A foundation gate.
     """
-    metrics = await _get_receivable_metrics(factory_id, end_date)
-    aging_chart = await _get_receivable_aging_chart(factory_id, end_date)
-    overdue_ranking = await _get_overdue_customer_ranking(factory_id, end_date)
-    trend_chart = await _get_receivable_trend_chart(factory_id, start_date, end_date)
+    start = end_date - relativedelta(years=1)
+    rows, status = await _ar_upload(factory_id, start, end_date)
+    metrics = await _get_receivable_metrics(factory_id, end_date, rows, status)
+    aging_chart = await _get_receivable_aging_chart(factory_id, end_date, rows) if rows else None
+    overdue_ranking = await _get_overdue_customer_ranking(factory_id, end_date, rows) if rows else []
+    trend, trend_status = await _ar_upload(factory_id, start_date, end_date)
+    trend_chart = await _get_receivable_trend_chart(factory_id, start_date, end_date, trend) if trend else None
+    metrics[0]["arSource"].update(trendStatus=trend_status, trendUploadId=trend[0].get("upload_id") if trend else None)
 
     return {
         "startDate": start_date.isoformat(),

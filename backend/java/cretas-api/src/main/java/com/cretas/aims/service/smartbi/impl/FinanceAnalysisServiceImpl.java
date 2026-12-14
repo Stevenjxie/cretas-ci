@@ -145,6 +145,21 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.security.ArApAmountAccess arApAmounts;
 
+    @Autowired
+    private com.cretas.aims.repository.finance.ArApTransactionRepository ledger;
+
+    private DashboardResponse withCurrentReceivable(DashboardResponse dashboard, String factoryId, LocalDate end) {
+        if (!showsLedger(factoryId)) {
+            return dashboard.toBuilder().arApAmountNotice(
+                    com.cretas.aims.security.ArApAmountAccess.deniedMessage()).build();
+        }
+        List<KPICard> cards = new ArrayList<>();
+        if (dashboard.getKpiCards() != null) cards.addAll(dashboard.getKpiCards());
+        cards.removeIf(card -> MetricCalculatorService.AR_BALANCE.equals(card.getKey()));
+        cards.addAll(convertToKPICards(List.of(getReceivableMetrics(factoryId, end).get(0))));
+        return dashboard.toBuilder().kpiCards(cards).build();
+    }
+
     private boolean showsLedger(String factoryId) {
         return com.cretas.aims.security.ArApAmountAccess.currentOrDenied(arApAmounts, factoryId).wholeFactory();
     }
@@ -173,20 +188,20 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 if (goldResponse != null) {
                     log.info("[gold-primary] finance factory={} range={}..{} served from Gold",
                             factoryId, startDate, endDate);
-                    return goldResponse;
+                    return withCurrentReceivable(goldResponse, factoryId, endDate);
                 }
                 // Gold returned null = revenue=0 AND bills=0 in Silver. Gold is authoritative
                 // for this factory, including when the requested range is empty.
                 log.info("[gold-primary] finance factory={} range={}..{} Gold empty — skipping legacy",
                         factoryId, startDate, endDate);
-                return DashboardResponse.builder()
+                return withCurrentReceivable(DashboardResponse.builder()
                         .kpiCards(java.util.Collections.emptyList())
                         .charts(new LinkedHashMap<>())
                         .rankings(new LinkedHashMap<>())
                         .aiInsights(new ArrayList<>())
                         .suggestions(new ArrayList<>())
                         .lastUpdated(java.time.LocalDateTime.now())
-                        .build();
+                        .build(), factoryId, endDate);
             } catch (Exception e) {
                 log.warn("[gold-primary] finance query failed factory={}", factoryId, e);
                 throw GoldDashboardBuilder.GoldReadException.queryFailed(e);
@@ -197,22 +212,25 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         List<MetricResult> metricResults = new ArrayList<>();
         metricResults.addAll(getProfitMetrics(factoryId, startDate, endDate));
         boolean showLedger = showsLedger(factoryId);
-        if (showLedger) metricResults.addAll(getReceivableMetrics(factoryId, endDate));
+        List<MetricResult> receivables = showLedger ? getReceivableMetrics(factoryId, endDate) : List.of();
+        metricResults.addAll(receivables);
+        boolean hasUpload = showLedger && receivables.stream().map(MetricResult::getArSource)
+                .filter(Objects::nonNull).allMatch(source -> "OK".equals(source.get("uploadStatus")));
         List<KPICard> kpiCards = convertToKPICards(metricResults);
 
         // 获取关键图表
         List<ChartConfig> chartList = new ArrayList<>();
         chartList.add(getProfitTrendChart(factoryId, startDate, endDate, PERIOD_MONTH));
-        if (showLedger) chartList.add(getReceivableAgingChart(factoryId, endDate));
+        if (hasUpload) chartList.add(getReceivableAgingChart(factoryId, endDate));
         Map<String, ChartConfig> charts = new LinkedHashMap<>();
         for (ChartConfig chart : chartList) {
             charts.put(chart.getTitle() != null ? chart.getTitle().replace(" ", "_") : "chart_" + charts.size(), chart);
         }
 
         // 获取逾期客户排名
-        List<RankingItem> overdueRankings = showLedger ? getOverdueCustomerRanking(factoryId, endDate) : List.of();
+        List<RankingItem> overdueRankings = hasUpload ? getOverdueCustomerRanking(factoryId, endDate) : List.of();
         Map<String, List<RankingItem>> rankings = new LinkedHashMap<>();
-        if (showLedger) rankings.put("overdue_customers", overdueRankings);
+        if (hasUpload) rankings.put("overdue_customers", overdueRankings);
 
         // 生成AI洞察
         List<AIInsight> aiInsights = generateFinanceInsights(metricResults, overdueRankings);
@@ -675,33 +693,52 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         requireLedger(factoryId);
         log.info("获取应收指标: factoryId={}, date={}", factoryId, date);
 
-        List<SmartBiFinanceData> arData = filterToLatestUpload(financeDataRepository.findByFactoryIdAndRecordTypeAndRecordDateBetween(
-                factoryId, RecordType.AR, date.minusYears(1), date));
-
+        var current = com.cretas.aims.service.finance.CurrentReceivable.read(ledger, factoryId);
+        List<SmartBiFinanceData> arData;
+        String uploadStatus;
+        try {
+            arData = filterToLatestUpload(financeDataRepository.findByFactoryIdAndRecordTypeAndRecordDateBetween(
+                    factoryId, RecordType.AR, date.minusYears(1), date));
+            uploadStatus = arData.isEmpty() ? "EMPTY" : "OK";
+        } catch (RuntimeException failure) {
+            log.warn("AR upload unavailable for {} ({})", factoryId, failure.getClass().getSimpleName());
+            arData = List.of();
+            uploadStatus = "UNAVAILABLE";
+        }
+        BigDecimal totalReceivable = arData.stream().map(SmartBiFinanceData::getReceivableAmount)
+                .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalCollection = arData.stream().map(SmartBiFinanceData::getCollectionAmount)
+                .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean fallback = "EMPTY".equals(current.status());
+        String status = fallback ? uploadStatus : current.status();
+        BigDecimal balance = fallback && !arData.isEmpty()
+                ? totalReceivable.subtract(totalCollection) : current.amount();
+        Long batch = arData.isEmpty() ? null : arData.get(0).getUploadId();
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("source", fallback ? "UPLOAD" : "LEDGER");
+        source.put("status", status);
+        source.put("asOf", current.asOf());
+        source.put("uploadStatus", uploadStatus);
+        source.put("windowStart", date.minusYears(1).toString());
+        source.put("windowEnd", date.toString());
+        source.put("uploadId", batch);
+        if (!arData.isEmpty()) {
+            source.put("uploadedReceivable", totalReceivable);
+            source.put("uploadedCollection", totalCollection);
+        }
+        String key = balance == null ? status : fallback ? "UPLOAD" : "LEDGER";
+        String note = com.cretas.aims.service.finance.FinanceReportText.say("ar." + key,
+                date.minusYears(1).toString(), date.toString(), batch == null ? "—" : batch.toString());
         List<MetricResult> metrics = new ArrayList<>();
-
-        // 计算汇总值
-        BigDecimal totalReceivable = arData.stream()
-                .map(SmartBiFinanceData::getReceivableAmount)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal totalCollection = arData.stream()
-                .map(SmartBiFinanceData::getCollectionAmount)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        // 应收余额
-        BigDecimal arBalance = totalReceivable.subtract(totalCollection);
         metrics.add(MetricResult.builder()
                 .metricCode(MetricCalculatorService.AR_BALANCE)
-                .metricName("应收余额")
-                .value(arBalance.setScale(DISPLAY_SCALE, ROUNDING_MODE))
-                .formattedValue(formatCurrency(arBalance))
-                .unit("元")
-                .alertLevel(MetricResult.AlertLevel.GREEN.name())
-                .description("尚未收回的应收账款总额")
-                .build());
+                .metricName(com.cretas.aims.service.finance.FinanceReportText.say("ar.name"))
+                .value(balance == null ? null : balance.setScale(DISPLAY_SCALE, ROUNDING_MODE))
+                .formattedValue(balance == null ? note : formatCurrency(balance))
+                .unit("元").arSource(source)
+                .alertLevel(balance == null ? null : MetricResult.AlertLevel.GREEN.name())
+                .description(note).build());
+        if (arData.isEmpty()) return metrics;
 
         // 回款率
         BigDecimal collectionRate = totalReceivable.compareTo(BigDecimal.ZERO) > 0
@@ -775,6 +812,10 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .description("账龄超过90天的高风险应收款占比")
                 .build());
 
+        for (MetricResult metric : metrics.subList(1, metrics.size())) {
+            metric.setDescription(com.cretas.aims.service.finance.FinanceReportText.say("ar.section")
+                    + " · " + metric.getDescription());
+        }
         return metrics;
     }
 
@@ -879,6 +920,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                     .trend(trend)
                     .status(status)
                     .description(metric.getDescription())
+                    .arSource(metric.getArSource())
                     .build());
         }
         return kpiCards;

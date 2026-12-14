@@ -13,6 +13,11 @@ from common.locale import ACCEPT_LANGUAGE, DEFAULT_LANGUAGE, resolve_locale
 
 _TEXTS: dict[str, dict[str, str]] = {
     "zh-CN": {
+        "AR_LEDGER": "当前往来台账，不随所选月份变化",
+        "AR_UPLOAD": "上传应收减回款，结束日往前一年（{0} 至 {1}），最近批次 {2}",
+        "AR_EMPTY": "暂无数据",
+        "AR_UNAVAILABLE": "暂不可用",
+        "AR_SECTION": "上传数据",
         "AR_AP_DENIED": "没有查看往来金额的权限",
         "GROSS_PROFIT": "销售收入减去销售成本",
         "GROSS_MARGIN": "毛利额占销售收入的比例",
@@ -59,6 +64,11 @@ _TEXTS: dict[str, dict[str, str]] = {
         "BUDGET_REMAINING_DESC": "剩余可用预算额度",
     },
     "en-US": {
+        "AR_LEDGER": "Current ledger, independent of the selected month",
+        "AR_UPLOAD": "Uploaded receivables less collections, one year ending on the end date ({0} to {1}), latest batch {2}",
+        "AR_EMPTY": "No data",
+        "AR_UNAVAILABLE": "Temporarily unavailable",
+        "AR_SECTION": "Uploaded data",
         "AR_AP_DENIED": "You do not have permission to view receivable, payable, or advance balances.",
         "GROSS_PROFIT": "Sales revenue minus cost of sales",
         "GROSS_MARGIN": "Gross profit as a share of sales revenue",
@@ -105,6 +115,11 @@ _TEXTS: dict[str, dict[str, str]] = {
         "BUDGET_REMAINING_DESC": "Remaining available budget",
     },
     "it-IT": {
+        "AR_LEDGER": "Saldo contabile attuale, indipendente dal mese selezionato",
+        "AR_UPLOAD": "Crediti caricati meno incassi, anno fino alla data finale ({0} – {1}), ultimo lotto {2}",
+        "AR_EMPTY": "Nessun dato",
+        "AR_UNAVAILABLE": "Temporaneamente non disponibile",
+        "AR_SECTION": "Dati caricati",
         "AR_AP_DENIED": "Non hai il permesso di visualizzare gli importi di crediti, debiti o anticipi.",
         "GROSS_PROFIT": "Ricavi di vendita meno costo del venduto",
         "GROSS_MARGIN": "Margine lordo in percentuale dei ricavi di vendita",
