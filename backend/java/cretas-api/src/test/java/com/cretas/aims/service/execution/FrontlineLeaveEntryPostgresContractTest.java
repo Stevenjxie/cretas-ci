@@ -34,6 +34,10 @@ import com.cretas.aims.service.PreviewTokenService;
 import com.cretas.aims.service.hr.impl.LeaveBalanceServiceImpl;
 import com.cretas.aims.service.hr.impl.LeaveRequestServiceImpl;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.entity.config.FactoryModuleConfig;
+import com.cretas.aims.entity.permission.PlatformRolePermission;
+import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
+import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.service.impl.PreviewTokenServiceImpl;
 import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.utils.JwtUtil;
@@ -114,6 +118,8 @@ class FrontlineLeaveEntryPostgresContractTest {
     @Autowired private LeaveBalanceRepository balances;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PermissionServiceImpl permissions;
+    @Autowired private FactoryModuleConfigRepository configs;
+    @Autowired private PlatformRolePermissionRepository roles;
     @Autowired private LeaveRequestRepository leaves;
     @Autowired private AiFrontlineIntentGrantRepository overrides;
     @Autowired private IntentPreviewTokenRepository tokens;
@@ -150,6 +156,8 @@ class FrontlineLeaveEntryPostgresContractTest {
 
     @BeforeEach
     void seed() {
+        configs.deleteAllInBatch();
+        roles.deleteAllInBatch();
         tokens.deleteAllInBatch();
         overrides.deleteAllInBatch();
         leaves.deleteAllInBatch();
@@ -173,6 +181,49 @@ class FrontlineLeaveEntryPostgresContractTest {
         salesManager = user(FACTORY, "sales_manager", "sales-leave");
         tomorrow = LlmParameterGrounding.relativeDateToday().plusDays(1);
         when(approvalChain.requiresApproval(anyString(), any(), any())).thenReturn(true);
+    }
+
+    private void seedHrRead() {
+        configs.saveAndFlush(FactoryModuleConfig.builder().factoryId(FACTORY).moduleCode("hr")
+                .configVersion(1).roleModuleOverride(Map.of()).build());
+        PlatformRolePermission row = new PlatformRolePermission();
+        row.setRoleCode("dispatcher");
+        row.setModuleCode("hr");
+        row.setPermissionLevel("r");
+        roles.saveAndFlush(row);
+    }
+
+    @Test
+    void configuredDispatcherSelf() throws Exception {
+        seedHrRead();
+        var execute = StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE;
+        var mvc = entry(execute, submit, SUBMIT, SUBMIT_PERMISSIONS, REQUEST, Map.of());
+        JsonNode preview = run(mvc, execute, dispatcher, FACTORY, Map.of("userInput", REQUEST, "mode", "WRITE"));
+        assertThat(preview.path("status").asText()).isEqualTo("PREVIEW");
+        assertThat(preview.at("/confirmableAction/newValues/申请人").asText()).isEqualTo("本人");
+        assertThat(leaves.count()).isZero();
+    }
+
+    @Test
+    void configuredPreviewChecksPermissionBeforeDisabledSwitch() throws Exception {
+        seedHrRead();
+        var mvc = entry(StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE, submit,
+                SUBMIT, null, REQUEST, Map.of(), false); // Legacy intent without an earlier intent-level denial.
+        for (User actor : List.of(dispatcher, salesManager)) {
+            var request = Map.of("userInput", REQUEST, "intentCode", SUBMIT, "previewOnly", true,
+                    "context", Map.of("applicantScope", "SELF", "startDate", tomorrow.toString(),
+                            "endDate", tomorrow.toString()));
+            JsonNode result = body(mvc, auth(post(PATH + "/preview", FACTORY), actor)
+                    .contentType("application/json").content(mapper.writeValueAsString(request))).path("data");
+            if (actor == dispatcher) {
+                assertThat(result.path("status").asText()).isEqualTo("TOOL_DISABLED");
+            } else {
+                assertDenied(result);
+            }
+            assertThat(result.hasNonNull("confirmableAction")).isFalse();
+        }
+        assertThat(tokens.count()).isZero();
+        assertThat(leaves.count()).isZero();
     }
 
     @AfterEach
@@ -201,6 +252,7 @@ class FrontlineLeaveEntryPostgresContractTest {
     @ParameterizedTest
     @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
     void hrReadOnlyDispatcherCannotFileForAnotherUser(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
+        seedHrRead();
         MockMvc behalf = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, BEHALF, Map.of("applicantName", "张三"));
         JsonNode denied = run(behalf, entry, dispatcher, FACTORY, Map.of("userInput", BEHALF, "mode", "WRITE",
                 "context", Map.of("applicantUserId", teammate.getId())));
@@ -213,6 +265,7 @@ class FrontlineLeaveEntryPostgresContractTest {
     @ParameterizedTest
     @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
     void operatorOnlyWritesTheirOwnLeaveAfterConfirm(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
+        seedHrRead();
         MockMvc mvc = entry(entry, submit, SUBMIT, SUBMIT_PERMISSIONS, REQUEST, Map.of("durationHours", 1));
         JsonNode preview = run(mvc, entry, operator, FACTORY,
                 Map.of("userInput", REQUEST, "mode", "WRITE", "context", Map.of(
@@ -297,6 +350,7 @@ class FrontlineLeaveEntryPostgresContractTest {
     @ParameterizedTest
     @EnumSource(StreamTurnCollectorEntryParityContractTest.Entry.class)
     void toolGateAndTenantCheckStillApplyWithLegacyIntentConfig(StreamTurnCollectorEntryParityContractTest.Entry entry) throws Exception {
+        seedHrRead();
         MockMvc mvc = entry(entry, submit, SUBMIT, null, REQUEST, Map.of());
         var request = Map.of("userInput", REQUEST, "mode", "WRITE");
         // The default viewer has hr:read. Use a role with none of the leave permissions.
@@ -412,6 +466,11 @@ class FrontlineLeaveEntryPostgresContractTest {
 
     private MockMvc entry(StreamTurnCollectorEntryParityContractTest.Entry entry, ToolExecutor tool, String code,
                           String permissions, String input, Map<String, Object> applicant) throws Exception {
+        return entry(entry, tool, code, permissions, input, applicant, true);
+    }
+
+    private MockMvc entry(StreamTurnCollectorEntryParityContractTest.Entry entry, ToolExecutor tool, String code,
+                          String permissions, String input, Map<String, Object> applicant, boolean enabled) throws Exception {
         var h = new StreamTurnCollectorEntryParityContractTest.Harness(entry);
         var intent = h.intent(code, "请假", tool.getToolName(), tool.getAccessMode());
         intent.setRequiredPermission(permissions);
@@ -423,6 +482,7 @@ class FrontlineLeaveEntryPostgresContractTest {
         h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent).confidence(0.99)
                 .matchMethod(IntentMatchResult.MatchMethod.LLM).build());
         h.useRealDispatch();
+        when(h.toolRegistry.isToolEnabledForFactory(FACTORY, tool.getToolName())).thenReturn(enabled);
         when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(new ChatCompletionResponse());
         when(h.dispatchLlm.hasToolCalls(any())).thenReturn(true);
         Map<String, Object> modelSlots = new java.util.HashMap<>(applicant);
