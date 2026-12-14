@@ -11,6 +11,7 @@ quota_skip; deepseek-v4.1-flash quota_skip; ..."。目的这一步在 Luna 能�
 以及 Luna 对目的题答得对不对 (要上线后跑探针看)。
 """
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +30,8 @@ class World:
     def __init__(self, monkeypatch, *, luna_on=True, workspace_on=True, cloud_on=True,
                  luna=None, workspace=None, generative=None):
         self.calls = []
+        self.now, self.cost, self.timeouts, self.generative_budget = 100.0, {}, [], None
+        monkeypatch.setattr(d, "time", SimpleNamespace(monotonic=lambda: self.now))
         self.luna, self.workspace, self.generative = luna or {}, workspace or {}, generative
         monkeypatch.setattr(llm_router, "decision_cloud_enabled", lambda: cloud_on)
         monkeypatch.setattr(llm_router, "decision_choice_available", lambda: luna_on)
@@ -52,17 +55,28 @@ class World:
             return {"X": 1.0}
         return self._dist(choices, answer)
 
+    def _spend(self, who, timeout):
+        """这次调用花掉多少假时钟 (默认 0); 花的比给的超时多 = 超时。"""
+        self.timeouts.append((who, round(timeout, 2)))
+        cost = self.cost.get(who, 0.0)
+        self.now += min(cost, timeout)
+        if cost > timeout:
+            raise llm_router.LLMChainExhausted(f"{who}: timeout")
+
     async def _luna(self, messages, choices, *, name="intent", timeout=6.0, pair=None):
         self.calls.append(("luna", name))
+        self._spend("luna", timeout)
         assert messages and messages[0]["role"] == "user" and "查库存" in messages[0]["content"]
         return self._answer(self.luna, choices, name)
 
     async def _workspace(self, state, choices, *, name="intent", timeout=6.0, **_):
         self.calls.append(("workspace", name))
+        self._spend("workspace", timeout)
         return self._answer(self.workspace, choices, name)
 
-    async def _generative(self, payload, **_):
+    async def _generative(self, payload, total_timeout=None, **_):
         self.calls.append(("generative", "purpose"))
+        self.generative_budget = total_timeout
         if self.generative is None:
             raise llm_router.LLMChainExhausted(QUOTA)
         return {"choices": [{"message": {"content": self.generative}}]}
@@ -152,3 +166,68 @@ def test_write_round_without_luna_keeps_the_old_order(monkeypatch):
     world = World(monkeypatch, luna_on=False, generative='{"purpose": "CURRENT"}')
     assert ask(WRITES)[0] == RequestPurpose.CURRENT
     assert world.calls == [("generative", "purpose")]
+
+
+# ---- LUNA-TIMEOUTS-1214 (第 6 项): 整步一个截止时间; Luna 已经答不上就不再等它第二次 ----
+
+def test_the_generative_chain_only_gets_what_the_choice_questions_left(monkeypatch):
+    """r378 复审 P1: 以前最坏 Luna 2s + 工作空间 2s + 生成链 6s = 10s。整步预算就是一次决策调用的 6s:
+    两道选择题各超时 2s 之后, 生成链只拿剩下的 2s。"""
+    world = World(monkeypatch, generative='{"purpose": "CURRENT"}')
+    world.cost = {"luna": 9.0, "workspace": 9.0}
+    assert ask()[0] == RequestPurpose.CURRENT
+    assert world.timeouts == [("luna", 2.0), ("workspace", 2.0)]
+    assert world.generative_budget == pytest.approx(2.0)
+    assert world.now == pytest.approx(104.0)
+
+
+def test_choice_first_with_nothing_slow_gives_the_generative_chain_the_whole_budget(monkeypatch):
+    world = World(monkeypatch, generative='{"purpose": "CURRENT"}')
+    assert ask()[0] == RequestPurpose.CURRENT
+    assert world.generative_budget == pytest.approx(6.0)
+
+
+def test_a_spent_budget_does_not_start_the_generative_chain(monkeypatch):
+    """写轮次四道选择题都拖到超时 (2+2+... 封顶在 6s 内): 预算用完, 生成链不再开, 如实 None。"""
+    world = World(monkeypatch, luna={"purpose": "WRITE_REQUEST"})
+    world.cost = {"luna": 1.9, "workspace": 9.0}
+
+    async def slow_matcher():
+        d.PURPOSE_PARSE.set("unset")
+        return await DecisionMatcher(timeout_s=4.0).request_purpose("查库存", "operator", [], WRITES)
+    # 预算 4s: 目的题 Luna 花 1.9s 答上; 写操作题 Luna 花 1.9s 答不上; 工作空间只拿到剩下的 0.2s 也超时
+    assert asyncio.run(slow_matcher()) is None
+    assert ("generative", "purpose") not in world.calls
+    assert world.timeouts == [("luna", 2.0), ("luna", 2.0), ("workspace", 0.2)]   # 每次给出去的超时
+
+
+def test_old_order_write_round_keeps_its_own_budgets(monkeypatch):
+    """Luna 不能用的写轮次顺序和预算都不动: 生成链拿整份, 之后的工作空间选择题仍是各 2s。"""
+    world = World(monkeypatch, luna_on=False,
+                  workspace={"purpose": "WRITE_REQUEST", "purpose_write_intent": "ORDER_CREATE"})
+    assert ask(WRITES)[0] == WriteRequest("ORDER_CREATE")
+    assert world.generative_budget is None
+    assert world.timeouts == [("workspace", 2.0), ("workspace", 2.0)]
+
+
+def test_luna_that_failed_the_purpose_is_not_asked_the_write_question(monkeypatch):
+    """r378 复审 P1 后半: 目的题上 Luna 已经失败, 写操作题直接问工作空间, 不再等 Luna 一次。"""
+    world = World(monkeypatch, workspace={"purpose": "WRITE_REQUEST", "purpose_write_intent": "ORDER_CREATE"})
+    assert ask(WRITES) == (WriteRequest("ORDER_CREATE"), "strict", "workspace")
+    assert world.calls == [("luna", "purpose"), ("workspace", "purpose"), ("workspace", "purpose_write_intent")]
+
+
+def test_source_label_names_who_answered_the_last_question(monkeypatch):
+    """r378 复审 P2 (标记): Luna 答目的、工作空间答写操作 ⇒ source 记 workspace。这是记法, 不是缺陷。"""
+    world = World(monkeypatch, luna={"purpose": "WRITE_REQUEST"}, workspace={"purpose_write_intent": "ORDER_CREATE"})
+    assert ask(WRITES)[2] == "workspace"
+
+
+def test_unanswered_write_question_then_generative_current_is_todays_behaviour(monkeypatch):
+    """r378 复审 P2 (缺测试): 目的=写、但哪个写操作谁都答不上之后, 生成链仍会被问; 它回 CURRENT 时
+    write_choice_fail 这个限制就没有了 (返回 CURRENT)。与 Luna 开着时的旧行为一致, 这里钉住现状,
+    改它要另开卡: 不在本卡里悄悄变严或变松。"""
+    world = World(monkeypatch, luna={"purpose": "WRITE_REQUEST"}, generative='{"purpose": "CURRENT"}')
+    got, parse, source = ask(WRITES)
+    assert got == RequestPurpose.CURRENT and source == "generative" and parse != "write_choice_fail"
+    assert world.calls[-1] == ("generative", "purpose")

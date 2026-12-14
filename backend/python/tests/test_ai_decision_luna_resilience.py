@@ -339,6 +339,39 @@ def test_disconnect_and_429_open_then_only_one_probe_restores_primary(monkeypatc
 
 
 @pytest.mark.usefixtures("local_only")
+def test_one_slow_turn_does_not_take_luna_away_from_the_next_question(monkeypatch):
+    """LUNA-TIMEOUTS-1214: 一轮里「选意图」「判先问」同时超时 (Luna 慢了一下) 只算一次慢。
+    生产 12-14 这样的一轮自己就把熔断打开, 紧跟着的问题全部跳过 Luna 走退路 (3 次超时带出 8 次 cb_open)。
+    真的 llm_router + 真的 guard + 真的 HTTP 连接, 只有供应商是本机假的; 两个请求像一轮对话那样同时发。"""
+    choices = [("A", "ORDER_LIST：订单列表"), ("B", "ORDER_STATUS：订单状态")]
+    messages = [{"role": "user", "content": "查订单列表"}]
+
+    async def turn(timeout):
+        return await asyncio.gather(
+            llm_router.call_decision_choice(messages, choices, name="intent", timeout=timeout),
+            llm_router.call_decision_predicate(messages, "需要先问清楚", name="ask", timeout=timeout),
+            return_exceptions=True)
+
+    def reasons(results):
+        return [str(r).rsplit(": ", 1)[-1] if isinstance(r, Exception) else "ok" for r in results]
+
+    async def run():
+        async with routes(monkeypatch) as (supplier, _client):
+            assert reasons(await turn(2.0)) == ["ok", "ok"]
+            supplier.mode.update(choice="slow", predicate="slow")
+            assert reasons(await turn(0.3)) == ["timeout", "timeout"]      # 一轮慢: 两个一起超时
+            supplier.mode.update(choice="ok", predicate="ok")
+            assert reasons(await turn(2.0)) == ["ok", "ok"]                # 下一轮 Luna 照常答, 没有 cb_open
+            supplier.mode.update(choice="slow", predicate="slow")
+            assert reasons(await turn(0.3)) == ["timeout", "timeout"]
+            assert reasons(await turn(0.3)) == ["timeout", "timeout"]      # 连着第二轮慢: 这才打开
+            supplier.mode.update(choice="ok", predicate="ok")
+            assert reasons(await turn(2.0)) == ["cb_open", "cb_open"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
 def test_circuit_is_scoped_to_endpoint_and_missing_configuration_is_counted(monkeypatch, caplog):
     async def run():
         async with routes(monkeypatch) as (supplier, client):

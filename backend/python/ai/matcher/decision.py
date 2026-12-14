@@ -26,6 +26,7 @@ import os
 from contextvars import ContextVar
 import random
 import re
+import time
 from enum import Enum
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Union
@@ -385,6 +386,7 @@ class RequestPurpose(str, Enum):
 PURPOSE_LABEL_ALIASES = {"CLARIFY": "UNRESOLVED", "NEED_CLARIFY": "UNRESOLVED"}
 PURPOSE_PARSE = ContextVar("purpose_parse", default="fail")
 PURPOSE_SOURCE = ContextVar("purpose_source", default="none")
+PURPOSE_MIN_GENERATIVE_S = 0.3  # 选择题把整步预算用得只剩这么点时, 不再开生成链 (它来不及答)
 
 PURPOSE_OPTIONS = (
     "CURRENT=请求查询现有业务事实/状态或实际办理操作，含委婉请求和已明确要办但缺参数的情况；"
@@ -603,15 +605,16 @@ class DecisionMatcher:
         self.shortlist_size = shortlist_size
 
     async def _call(self, payload: Dict[str, Any], body_validator=None, content_validator=None,
-                    *, free_logprobs_only: bool = False) -> Dict[str, Any]:
+                    *, free_logprobs_only: bool = False, total_timeout: Optional[float] = None) -> Dict[str, Any]:
         from common.llm_metrics import llm_caller_context  # type: ignore
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import SLOT, call_chain  # type: ignore
 
         # 按原话识别意图: 外发只抹号码, 不认公司名人名 (与 Java LlmEgressGuard.utterance 一致)
+        budget = self.timeout_s if total_timeout is None else min(self.timeout_s, total_timeout)
         with llm_caller_context("ai_decision"), utterance_egress():
-            return await call_chain(SLOT.DECISION, payload, timeout=self.timeout_s,
-                                    total_timeout=self.timeout_s, body_validator=body_validator,
+            return await call_chain(SLOT.DECISION, payload, timeout=budget,
+                                    total_timeout=budget, body_validator=body_validator,
                                     content_validator=content_validator,
                                     free_decision_logprobs_only=free_logprobs_only)
 
@@ -693,8 +696,11 @@ class DecisionMatcher:
         # 带写操作目录的轮次: Luna 能用就同样先问选择题 (两道: 目的, 再选写操作); 否则维持原顺序, 先生成链后选择题。
         choice_first = write_options is None or decision_choice_available()
         write_choice_failed = False
+        # 选择题在前时整步共用一个截止时间 (= 一次决策调用的预算 timeout_s): 选择题用掉多少, 生成链只拿剩下的。
+        # 不然最坏是 Luna 2s + 工作空间 2s + 生成链 6s = 10s, 写轮 14s (复审 r378 P1)。
+        deadline = time.monotonic() + self.timeout_s if choice_first else None
         if choice_first:
-            purpose = await self._request_purpose_workspace(query, role, history, write_options)
+            purpose = await self._request_purpose_workspace(query, role, history, write_options, deadline=deadline)
             if purpose is not None:
                 PURPOSE_PARSE.set("strict")
                 if PURPOSE_SOURCE.get() == "none":
@@ -706,7 +712,10 @@ class DecisionMatcher:
                    "max_tokens": 64 if write_options is not None else 32}
         failure = None
         try:
-            body=await self._call(payload,content_validator=valid)
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining < PURPOSE_MIN_GENERATIVE_S:
+                raise TimeoutError("purpose deadline spent before the generative chain")
+            body=await self._call(payload,content_validator=valid,total_timeout=remaining)
             content=((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             parsed = parse_request_purpose(content, write_options)
             if parsed is not None:
@@ -730,7 +739,10 @@ class DecisionMatcher:
             PURPOSE_PARSE.set("fail")
         return None
 
-    async def _request_purpose_workspace(self, query, role, history, write_options=None) -> Optional[Union[RequestPurpose, WriteRequest]]:
+    async def _request_purpose_workspace(self, query, role, history, write_options=None, *,
+                                         deadline: Optional[float] = None) -> Optional[Union[RequestPurpose, WriteRequest]]:
+        """目的选择题 (写轮次再加一道「哪个写操作」)。PURPOSE_SOURCE 记的是**最后一道题**由谁答:
+        Luna 答目的、工作空间答写操作 ⇒ 记 workspace; 两道都是 Luna ⇒ decision_choice。"""
         from common.llm_metrics import llm_caller_context  # type: ignore
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
@@ -743,22 +755,31 @@ class DecisionMatcher:
         workspace = aliyun_decision_enabled()
         if not decision_cloud_enabled() or not (native or workspace):
             return None
-        timeout = min(2.0, self.timeout_s / 2)
+        cap = min(2.0, self.timeout_s / 2)
+        luna_failed = False
+
+        def left() -> float:
+            remaining = cap if deadline is None else min(cap, deadline - time.monotonic())
+            if remaining <= 0.05:
+                raise TimeoutError("purpose deadline spent")
+            return remaining
 
         async def ask(text, options, name):
-            if native:
+            nonlocal luna_failed
+            if native and not luna_failed:   # Luna 在这一轮已经答不上一道题, 下一道不再等它一次
                 try:
                     dist = await call_decision_choice([{"role": "user", "content": text}], options,
-                                                      name=name, timeout=timeout)
+                                                      name=name, timeout=left())
                     if isinstance(dist, Mapping) and set(dist) == {value for value, _ in options}:
                         PURPOSE_SOURCE.set("decision_choice")
                         return dist
                     logger.warning("request purpose native choice returned no usable distribution name=%s", name)
                 except Exception as ex:  # noqa: BLE001
                     logger.warning("request purpose native choice unavailable name=%s: %s", name, str(ex)[:200])
-                if not workspace:
-                    raise RuntimeError("no purpose choice model available")
-            dist = await call_aliyun_decision_choice(text, options, name=name, timeout=timeout)
+                luna_failed = True
+            if not workspace:
+                raise RuntimeError("no purpose choice model available")
+            dist = await call_aliyun_decision_choice(text, options, name=name, timeout=left())
             PURPOSE_SOURCE.set("workspace")
             return dist
         # 选项说明 = 我们自己的目的清单 PURPOSE_OPTIONS (按「；」分条), 不是对用户原话的规则

@@ -4031,7 +4031,7 @@ async def _post_decisions(
         raise LLMChainExhausted(slot_label, [f"{cb_key}: {type(exc).__name__}"]) from None
     finally:
         finish_level_candidate(candidate_usage, accepted=outcome == "success")
-        _decisions_guard.finish(admission, healthy=healthy)
+        _decisions_guard.finish(admission, healthy=healthy, timeout=outcome == "timeout")
         record_decision_outcome(slot_label, outcome)
 
 
