@@ -74,6 +74,7 @@ export interface AllocationMethod {
 }
 
 export interface PlanCostVariance {
+  amountsHidden?: boolean;
   planId: string;
   planNumber: string | null;
   productTypeId: string | null;
@@ -111,6 +112,7 @@ export interface PlanCostVariance {
 }
 
 export interface CostVarianceReport {
+  amountsHidden?: boolean;
   comparable: boolean | null;
   comparabilityReason: string | null;
   standardCostBasis: string | null;

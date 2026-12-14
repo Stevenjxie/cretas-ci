@@ -13,7 +13,7 @@ export interface CostVarianceAiInput {
 
 /**
  * 成本差异页「问 AI」上下文。金额用页面同一套格式化 (costVarianceFormat):
- * 后端按权限 / 可比性给 null 的项写「无法比较」, ⛔ 不补 0。
+ * Distinguish permission masking from missing data without substituting zero.
  */
 export function buildCostVarianceAiContexts(input: CostVarianceAiInput): AnalysisChartContext[] {
   const dataScope = `${input.range[0]} 至 ${input.range[1]}`;
@@ -25,8 +25,9 @@ export function buildCostVarianceAiContexts(input: CostVarianceAiInput): Analysi
   const unavailableMetrics = ([
     ['标准成本', r.totalBomCost], ['差异', r.totalVariance], ['价格差', r.priceVariance], ['用量差', r.usageVariance],
     ['替代料差', r.substituteVariance], ['人工差', r.laborVariance], ['期间实际总成本', r.totalActualCost],
-  ] as const).filter(([, v]) => v == null).map(([name]) => name);
-  const summary = [
+  ] as const).filter(([, v]) => r.amountsHidden || v == null).map(([name]) => name);
+  const notice = i18n.global.t('common.costVariance.cost');
+  const summary = r.amountsHidden ? notice : [
     `标准成本（可比部分）${money(r.totalBomCost)}`,
     `差异 ${signedMoney(r.totalVariance)}（${rate(r.totalVarianceRate)}）`,
     `价格差 ${signedMoney(r.priceVariance)}`,
@@ -38,7 +39,11 @@ export function buildCostVarianceAiContexts(input: CostVarianceAiInput): Analysi
     `可比计划 ${r.comparedPlanCount ?? '未知'} · 无法比较 ${r.incomparablePlanCount ?? '未知'}`,
   ].join('；') + (r.comparabilityReason ? `。说明：${r.comparabilityReason}` : '');
   const plans = r.planVariances ?? [];
-  const planText = summarizeRows(plans, (p) => `${p.planNumber || p.planId} ${p.productName || '—'}：标准 ${money(p.standardCost)}，实际 ${money(p.actualCost)}，差异 ${signedMoney(p.totalVariance)}（${rate(p.varianceRate)}）`, 8);
+  const planText = summarizeRows(plans, (p) => {
+    const label = `${p.planNumber || p.planId} ${p.productName || '—'}：`;
+    if (r.amountsHidden || p.amountsHidden) return label + notice;
+    return label + `标准 ${money(p.standardCost)}，实际 ${money(p.actualCost)}，差异 ${signedMoney(p.totalVariance)}（${rate(p.varianceRate)}）`;
+  }, 8);
   return [
     { key: 'cost-variance-summary', title: i18n.global.t('common.pageAiCtx.costVarianceSummary'), dataSummary: summary, dataScope, unavailableMetrics },
     { key: 'cost-variance-plans', title: i18n.global.t('common.pageAiCtx.planCostVariance'), dataSummary: planText || '所选期间没有生产计划', dataScope },

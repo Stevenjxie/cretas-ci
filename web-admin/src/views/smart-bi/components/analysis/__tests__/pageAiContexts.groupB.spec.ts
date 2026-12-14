@@ -237,6 +237,19 @@ const report: CostVarianceReport = {
 };
 
 describe('buildCostVarianceAiContexts', () => {
+  it('honors report masking even without a per-plan flag', () => {
+    const list = buildCostVarianceAiContexts({
+      report: { ...report, amountsHidden: true, totalBomCost: null, totalVariance: null },
+      range: ['2026-10-28', '2026-11-27'], loading: false, error: '',
+    });
+    for (const key of ['cost-variance-summary', 'cost-variance-plans']) {
+      const { dataSummary } = byKey(list, key);
+      expect(dataSummary).toContain('经营成本查看权限');
+      expect(dataSummary).toContain('已隐藏');
+      expect(dataSummary).not.toMatch(/无法比较|¥|%/);
+    }
+    expect(byKey(list, 'cost-variance-plans').dataSummary).toContain('PP-001');
+  });
   it('summarizes the period cards and per-plan rows', () => {
     const list = buildCostVarianceAiContexts({ report, range: ['2026-10-28', '2026-11-27'], loading: false, error: '' });
     const sum = byKey(list, 'cost-variance-summary');

@@ -44,6 +44,7 @@ const reworkOutputLine = {
 };
 
 beforeEach(() => {
+  api.download.mockReset();
   api.report.mockReset(); api.plan.mockReset(); api.message.mockReset();
   api.report.mockResolvedValue({ success: true, data: {
     comparable: true, comparabilityReason: null, standardCostBasis: '标准成本 = 计划锁定配方的标准用量 × 开计划时物料单价快照',
@@ -79,6 +80,66 @@ function mountPage() {
 }
 
 describe('成本差异报表 (缺口 09/10)', () => {
+  it.each([
+    ['both', false, false],
+    ['purchase only', false, true],
+    ['operating only', true, false],
+    ['neither', true, true],
+    ['incomparable', false, false],
+  ] as const)('%s: independent price and cost permissions', async (scenario, priceMasked, amountsHidden) => {
+    const missing = scenario === 'incomparable';
+    const unavailable = amountsHidden || missing;
+    const line = { ...reworkLine, lineType: 'MATERIAL', snapshotUnitPrice: priceMasked ? null : 10,
+      actualUnitPrice: priceMasked ? null : 12, standardAmount: null, actualAmount: null, reworkVariance: null };
+    const data = { ...planSummary, priceMasked, amountsHidden, comparabilityReason: null, recoveredMaterialNote: null,
+      lines: [line], ...(unavailable && { standardCost: null, actualCost: null, totalVariance: null, varianceRate: null,
+        priceVariance: null, usageVariance: null, substituteVariance: null, laborVariance: null, reworkVariance: null,
+        reworkStatus: missing ? 'INCOMPARABLE' : 'COMPARABLE', reworkPriceMasked: amountsHidden }) };
+    api.plan.mockResolvedValueOnce({ success: true, data });
+    const wrapper = mountPage();
+    try {
+      await flushPromises();
+      await wrapper.get('[data-testid="plan-detail-P1"]').trigger('click');
+      await flushPromises();
+      const panel = document.body.querySelector('[data-testid="plan-cost-variance-detail"]')!;
+      const totals = [...panel.querySelectorAll('.summary-grid strong, .summary-grid small')].map(el => el.textContent);
+      expect(totals).toHaveLength(9);
+      if (unavailable) expect(totals).toEqual(Array(9).fill(missing ? '无法比较' : '因权限已隐藏'));
+      else expect(totals.slice(0, 4)).toEqual(['¥1000.00', '¥1200.00', '+¥200.00', '+20.00%']);
+      expect(panel.textContent?.includes('采购价查看权限')).toBe(priceMasked);
+      expect(panel.textContent?.includes('经营成本查看权限')).toBe(amountsHidden);
+      expect(panel.textContent?.includes('¥10.0000')).toBe(!priceMasked);
+      expect(panel.textContent?.includes('¥12.0000')).toBe(!priceMasked);
+      if (amountsHidden) {
+        expect(panel.textContent).not.toContain('无法比较');
+        (panel.querySelector('[data-testid="plan-cost-variance-export"]') as HTMLElement).click();
+        await flushPromises();
+        const rows = api.download.mock.calls.at(-1)![0].flat();
+        expect(rows).toContain('因权限已隐藏');
+        expect(rows).not.toContain('无法比较');
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('applies the report flag to plan summaries and period exports', async () => {
+    api.report.mockResolvedValueOnce({ success: true, data: { amountsHidden: true, planVariances: [planSummary] } });
+    const wrapper = mountPage();
+    try {
+      await flushPromises();
+      const cells = wrapper.get('[data-testid="cost-variance-plans"]').text();
+      expect(cells).toContain('因权限已隐藏');
+      expect(cells).not.toMatch(/¥|%/);
+      await wrapper.get('[data-testid="cost-variance-export"]').trigger('click');
+      const rows = api.download.mock.calls[0][0].flat();
+      expect(rows).toContain('因权限已隐藏');
+      expect(rows).not.toContain('¥1000.00');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('汇总把差异拆成价格差/用量差, 后端给 null 的分项写「无法比较」不写 0', async () => {
     const wrapper = mountPage(); await flushPromises();
     expect(api.report).toHaveBeenCalledWith('F006', expect.any(String), expect.any(String));
