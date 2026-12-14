@@ -691,18 +691,15 @@ public class SmartBIUploadController {
                 // Keep the same UPLOAD decision through response serialization.
                 markUploadAmountsVisible();
             } else {
-                var monetary = fields.stream().filter(SmartBIUploadController::monetaryDefinition)
+                var denied = fields.stream().filter(field -> monetaryDefinition(field)
+                                || (operatingDimension(field.getOriginalName())
+                                    && (Boolean.TRUE.equals(field.getIsMeasure())
+                                        || "measure".equalsIgnoreCase(field.getSemanticType())
+                                        || "measure".equalsIgnoreCase(field.getFieldType()))))
                         .map(DynamicAnalysisService.FieldDefinitionDTO::getOriginalName)
                         .filter(java.util.Objects::nonNull).map(String::strip).collect(java.util.stream.Collectors.toSet());
-                var hidden = new java.util.LinkedHashSet<>(maskedColumns(headers, rows));
-                hidden.addAll(monetary);
-                maskedColumns = new java.util.ArrayList<>(hidden);
-                rows = keepOperatingCells(rows);
-                for (var row : rows) {
-                    if (row != null && !monetary.isEmpty()) {
-                        row.replaceAll((name, value) -> name != null && monetary.contains(name.strip()) ? null : value);
-                    }
-                }
+                maskedColumns = maskedColumns(headers, rows, denied);
+                rows = keepOperatingCells(rows, maskedColumns);
             }
 
             TableDataResponse response = TableDataResponse.builder()
@@ -725,11 +722,15 @@ public class SmartBIUploadController {
 
     // Metadata can veto an operating alias. Missing or stale classifications never grant access.
     private static boolean monetaryDefinition(DynamicAnalysisService.FieldDefinitionDTO field) {
-        return java.util.stream.Stream.of(field.getStandardName(), field.getSemanticType(),
-                        field.getFieldType(), field.getFormatPattern())
-                .filter(java.util.Objects::nonNull)
-                .anyMatch(hint -> com.cretas.aims.security.PriceFieldResponseAdvice.looksLikeMoneyKey(hint)
-                        || hint.matches("(?i).*(?:currency|monetary|[元￥¥$€£]|CNY|RMB|USD|EUR).*"));
+        return monetaryHint(field.getFormatPattern())
+                || java.util.stream.Stream.of(field.getStandardName(), field.getSemanticType(), field.getFieldType())
+                .filter(hint -> !(currencyField(field.getOriginalName()) && currencyField(hint)))
+                .anyMatch(SmartBIUploadController::monetaryHint);
+    }
+
+    private static boolean monetaryHint(String hint) {
+        return hint != null && (com.cretas.aims.security.PriceFieldResponseAdvice.looksLikeMoneyKey(hint)
+                || hint.matches("(?i).*(?:currency|monetary|[元￥¥$€£]|CNY|RMB|USD|EUR).*"));
     }
 
     /** Same UPLOAD check as Python's analysis cache and quick summary. */
@@ -755,8 +756,8 @@ public class SmartBIUploadController {
         }
         rows = rows == null ? List.of() : rows;
         List<String> headers = parsed.getHeaders() == null ? List.of() : parsed.getHeaders();
-        List<String> masked = maskedColumns(headers, rows);
-        parsed.setPreviewData(keepOperatingCells(rows));
+        List<String> masked = maskedColumns(headers, rows, java.util.Set.of());
+        parsed.setPreviewData(keepOperatingCells(rows, masked));
         parsed.setMaskedColumns(masked);
         parsed.setPriceRestricted(true);
         return parsed;
@@ -783,10 +784,32 @@ public class SmartBIUploadController {
             java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
     static final java.util.Set<String> OPERATING_DIMENSIONS = java.util.Set.of(
             "date", "month", "product", "product_name", "category", "store", "region", "channel",
-            "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道");
+            "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道",
+            "订单日期", "订单时间", "时间", "年月", "下单时间", "生产日期", "销售日期", "发货日期",
+            "order_date", "order_time", "time", "datetime", "timestamp", "time_period", "production_date", "sales_date",
+            "编码", "编号", "产品编码", "产品编号", "商品编码", "商品编号", "客户编码", "客户编号", "门店编码", "门店编号",
+            "供应商编码", "供应商编号", "订单编号", "订单号", "批次号", "工单号", "sku", "code", "id", "product_code",
+            "product_id", "sku_code", "customer_code", "supplier_code", "store_code", "order_id", "order_no",
+            "产品名", "商品名称", "客户", "客户名称", "供应商", "供应商名称", "门店名称", "商品分类", "产品分类", "状态", "订单状态",
+            "customer", "customer_name", "supplier", "supplier_name", "store_name", "status", "order_status",
+            "省份", "省", "城市", "市", "区域", "网点", "网点名称", "province", "city", "area", "outlet",
+            "币种", "币种代码", "货币代码", "currency", "currency_code");
+    private static final java.util.Set<String> CURRENCY_FIELDS = java.util.Set.of(
+            "币种", "币种代码", "货币代码", "currency", "currency_code");
+    private static final java.util.Set<String> CURRENCIES = java.util.Currency.getAvailableCurrencies().stream()
+            .map(java.util.Currency::getCurrencyCode).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    private static final java.util.Set<String> CURRENCY_NAMES = java.util.Set.of(
+            "人民币", "美元", "欧元", "英镑", "日元", "港币", "港元", "澳元", "加元", "新加坡元", "韩元", "新台币", "RMB");
     private static final java.util.regex.Pattern DIMENSION_DATE = java.util.regex.Pattern.compile(
-            "\\d{4}[-/]\\d{1,2}(?:[-/]\\d{1,2})?|\\d{4}年(?:\\d{1,2}月(?:\\d{1,2}[日号])?)?");
-    private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile("[0-9¥￥$元]");
+            "\\d{4}[-/]\\d{1,2}(?:[-/]\\d{1,2})?|\\d{4}年(?:\\d{1,2}月(?:\\d{1,2}[日号])?)?"
+            + "|(?:\\d{4}-\\d\\d?-\\d\\d?[ T])?\\d\\d?:\\d\\d(?::\\d\\d(?:\\.\\d+)?)?Z?");
+    private static final java.util.regex.Pattern CODE_FIELD = java.util.regex.Pattern.compile(
+            ".*(?:编码|编号|号|_id|_code|_no)|sku|id|code");
+    private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile("[\\p{Nd}\\p{Sc}元]");
+
+    private static boolean currencyField(String name) {
+        return name != null && CURRENCY_FIELDS.contains(name.strip().toLowerCase(java.util.Locale.ROOT));
+    }
 
     private static boolean operatingMeasure(String column) {
         return column != null && OPERATING_MEASURE.matcher(column.strip()).matches();
@@ -796,42 +819,63 @@ public class SmartBIUploadController {
         return column != null && OPERATING_DIMENSIONS.contains(column.strip().toLowerCase(java.util.Locale.ROOT));
     }
 
-    /** 无价档下不在允许名单里的列 (保持表头顺序, 再补行里多出来的键)。 */
-    static List<String> maskedColumns(List<String> headers, List<Map<String, Object>> rows) {
-        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>(headers);
-        for (Map<String, Object> row : rows) {
-            if (row != null) names.addAll(row.keySet());
+    /** Any suspect dimension cell vetoes that column across the entire result page. */
+    private static List<String> maskedColumns(List<String> headers, List<Map<String, Object>> rows,
+                                               java.util.Set<String> denied) {
+        var names = new java.util.LinkedHashSet<>(headers);
+        var unsafe = new java.util.HashSet<>(denied);
+        for (var row : rows) {
+            if (row == null) continue;
+            names.addAll(row.keySet());
+            row.forEach((name, value) -> {
+                if (operatingDimension(name) && value != null && !safeDimension(name, value)) {
+                    unsafe.add(name.strip());
+                }
+            });
         }
-        return names.stream().filter(name -> !operatingMeasure(name) && !operatingDimension(name)).toList();
+        return names.stream().filter(name -> name == null || unsafe.contains(name.strip())
+                || (!operatingMeasure(name) && !operatingDimension(name))).toList();
     }
 
-    /** 在副本上只留: 数量列的有限数值, 维度列里不含数字/货币的文本 (日期形状除外); 其余格一律 null。 */
-    static List<Map<String, Object>> keepOperatingCells(List<Map<String, Object>> rows) {
+    private static List<Map<String, Object>> keepOperatingCells(List<Map<String, Object>> rows, List<String> masked) {
+        var hidden = new java.util.HashSet<>(masked);
         List<Map<String, Object>> kept = new java.util.ArrayList<>(rows.size());
-        for (Map<String, Object> row : rows) {
+        for (var row : rows) {
             if (row == null) {
                 kept.add(null);
                 continue;
             }
-            Map<String, Object> copy = new java.util.LinkedHashMap<>();
-            for (Map.Entry<String, Object> cell : row.entrySet()) {
-                copy.put(cell.getKey(), visibleWithoutPrice(cell.getKey(), cell.getValue()) ? cell.getValue() : null);
-            }
+            var copy = new java.util.LinkedHashMap<>(row);
+            copy.replaceAll((name, value) -> {
+                if (hidden.contains(name)) return null;
+                if (operatingDimension(name)) return value;
+                return value instanceof Number number && Double.isFinite(number.doubleValue()) ? value : null;
+            });
             kept.add(copy);
         }
         return kept;
     }
 
-    private static boolean visibleWithoutPrice(String column, Object value) {
-        if (operatingMeasure(column)) {
-            return value instanceof Number number && !(value instanceof Boolean)
-                    && Double.isFinite(number.doubleValue());
+    private static boolean safeDimension(String name, Object value) {
+        String field = name.strip().toLowerCase(java.util.Locale.ROOT);
+        boolean code = !currencyField(field) && CODE_FIELD.matcher(field).matches();
+        if (value instanceof Number) return code && value.toString().matches("[0-9]+");
+        if (!(value instanceof String text)) return false;
+        String trimmed = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC).strip();
+        if (trimmed.isEmpty()) return true;
+        if (currencyField(field)) {
+            String currency = trimmed.toUpperCase(java.util.Locale.ROOT);
+            return CURRENCIES.contains(currency) || CURRENCY_NAMES.contains(currency);
         }
-        if (operatingDimension(column) && value instanceof String text) {
-            String trimmed = text.strip();
-            return DIMENSION_DATE.matcher(trimmed).matches() || !AMOUNT_HINT.matcher(trimmed).find();
+        if (DIMENSION_DATE.matcher(trimmed).matches() || !AMOUNT_HINT.matcher(trimmed).find()) return true;
+        boolean product = java.util.Set.of("产品名称", "产品名", "产品", "product", "product_name").contains(field);
+        if (!(code && trimmed.matches("[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*"))
+                && !(product && trimmed.matches("[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\\d+(?:[-_]\\d+)*"))) return false;
+        for (String word : trimmed.toUpperCase(java.util.Locale.ROOT).split("[^A-Z]+")) {
+            if (CURRENCIES.contains(word) || monetaryHint(word) || "RS".equals(word) || "YUAN".equals(word)
+                    || (!code && "P".equals(word))) return false;
         }
-        return false;
+        return true;
     }
 
     // ==================== Field Definition Backfill ====================

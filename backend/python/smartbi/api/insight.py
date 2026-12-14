@@ -397,6 +397,9 @@ def _restricted_summary_rows(rows, monetary_names=()) -> tuple[List[Dict[str, An
     rowCount / nullCount stay true. Dropped columns whose header is a price label are
     returned as masked columns; their values never enter the summary.
     """
+    from smartbi.api.chat import _OPERATING_DIMENSIONS, _restricted_operating_rows
+
+    unsafe = set()
     projected: List[Dict[str, Any]] = []
     seen: Dict[str, None] = {}
     numeric: set = set()
@@ -408,13 +411,25 @@ def _restricted_summary_rows(rows, monetary_names=()) -> tuple[List[Dict[str, An
             seen.setdefault(name, None)
             if _numeric_cell(value):
                 numeric.add(name)
-        safe = _restricted_rows([{key: value for key, value in row.items() if key.strip() not in monetary_names}])
-        projected.append(safe[0] if safe else {})
+        safe = _restricted_operating_rows(
+            [{key: value for key, value in row.items() if key.strip() not in monetary_names}],
+            sample_only=False, structured=True)
+        kept_row = safe[0] if safe else {}
+        for key, value in row.items():
+            name = key.strip()
+            if (name.lower() in _OPERATING_DIMENSIONS and value is not None
+                    and not (isinstance(value, str) and not value.strip()) and kept_row.get(name) != value):
+                unsafe.add(name)
+        projected.append(kept_row)
+    if unsafe:
+        for row in projected:
+            for name in unsafe:
+                row.pop(name, None)
     kept = {key for row in projected for key in row}
     # Review F7: every dropped column that held numbers (总价/采购价/GMV/均价…) or carries a price label is
     # listed as masked, so the page says 按权限不显示 instead of the column silently vanishing.
     masked = [name for name in seen if name not in kept
-              and (name in monetary_names or name in numeric or is_price_label(name))]
+              and (name in unsafe or name in monetary_names or name in numeric or is_price_label(name))]
     return projected, masked
 
 
