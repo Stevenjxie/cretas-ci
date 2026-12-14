@@ -2830,9 +2830,9 @@ def _positive_seconds(key: str, default: float) -> float:
     return value if 0 < value < float("inf") else default
 
 
-def _insights_stream_hop() -> float:
+def _insights_stream_hop(default: Optional[float] = None) -> float:
     # Canada proxy: 29.4s to first content at ~3k tokens, before queueing.
-    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", 60.0)
+    return _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", default or 60.0)
 
 
 def _insights_stream_total() -> float:
@@ -2855,12 +2855,14 @@ def insights_stream_timeout(default: float) -> float:
 
 def _local_27b_attempt_budget(
     slot: SLOT, chain_elapsed: float, *, stream: bool = False, explicit_timeout: bool = False,
+    first_content_timeout: Optional[float] = None,
 ) -> float:
     if _requires_27b(slot):
         if stream and slot is SLOT.INSIGHTS:
-            # Leave 30s for failover after a full first attempt by default.
+            # Keep a shared chain cap even for callers with longer prefill.
             chain = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", 90.0)
-            return max(0.0, min(_insights_stream_hop(), chain - chain_elapsed))
+            hop = _insights_stream_hop(first_content_timeout)
+            return max(0.0, min(hop, chain - chain_elapsed))
         if slot is SLOT.INSIGHTS:
             if explicit_timeout:
                 hop = _positive_seconds("LLM_LOCAL_27B_INSIGHTS_MAX_HOP_S", 110.0)
@@ -4429,6 +4431,7 @@ async def call_chain_stream(
     timeout: Optional[float] = None,
     *,
     include_completion: bool = False,
+    first_content_timeout: Optional[float] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """见 ``_call_chain_stream_attempts``; 与 ``call_chain`` 一样先查好保密产品名, 查不了就不发。"""
     _check_request_policy(slot, payload, chain)
@@ -4438,6 +4441,7 @@ async def call_chain_stream(
     try:
         async for event in _call_chain_stream_attempts(
             slot, payload, chain, timeout, include_completion=include_completion,
+            first_content_timeout=first_content_timeout,
         ):
             yield event
     finally:
@@ -4454,6 +4458,7 @@ async def _call_chain_stream_attempts(
     timeout: float = 45.0,
     *,
     include_completion: bool = False,
+    first_content_timeout: Optional[float] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """Streaming variant of call_chain — yields token deltas with provider fallback.
 
@@ -4523,7 +4528,10 @@ async def _call_chain_stream_attempts(
             continue
         attempt_27b = None
         if account == _AURORA_ACCOUNT or (account, model) == _LOCAL_27B_PAIR:
-            attempt_27b = _local_27b_attempt_budget(slot, time.monotonic() - chain_started, stream=True)
+            attempt_27b = _local_27b_attempt_budget(
+                slot, time.monotonic() - chain_started, stream=True,
+                first_content_timeout=first_content_timeout,
+            )
             if attempt_27b <= 0:
                 logger.info("[llm_router_stream] slot=%s %s/%s skipped_27b_late", slot.value, account, model)
                 errors.append(f"{account}/{model}: skipped_27b_late")
@@ -4606,6 +4614,14 @@ async def _call_chain_stream_attempts(
             stream_url = f"{base_url}/v1/messages"
 
         first_delta_yielded = False
+        frame_seen = reasoning_seen = False
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+
+        def log_first(kind: str) -> None:
+            logger.info("[llm_router_stream] first_%s slot=%s elapsed_ms=%d",
+                        kind, slot.value, round((loop.time() - started) * 1000))
+
         stream_error_text = ""
         restorer: Optional[StreamRestorer] = None
         try:
@@ -4618,8 +4634,10 @@ async def _call_chain_stream_attempts(
             # the existing per-read timeout and partial-result behavior.
             read_deadline = total_deadline
             if attempt_27b is not None:
-                first_content_deadline = asyncio.get_running_loop().time() + min(request_timeout, attempt_27b)
-                read_deadline = first_content_deadline
+                # The cumulative wait may exceed an individual httpx read.
+                budget = (attempt_27b if local_insights and first_content_timeout is not None
+                          else min(request_timeout, attempt_27b))
+                read_deadline = started + budget
                 if total_deadline is not None:
                     read_deadline = min(read_deadline, total_deadline)
             async with AsyncExitStack() as stream:
@@ -4682,6 +4700,9 @@ async def _call_chain_stream_attempts(
                     else:
                         continue
 
+                    if not frame_seen:
+                        log_first("frame")
+                        frame_seen = True
                     if data_str == "[DONE]":
                         protocol_done = True
                         break
@@ -4691,6 +4712,9 @@ async def _call_chain_stream_attempts(
                         continue
 
                     if is_anthropic:
+                        if not reasoning_seen and (obj.get("delta") or {}).get("thinking"):
+                            log_first("reasoning")
+                            reasoning_seen = True
                         text, usage_update, err_label = _anthropic_stream_event(obj)
                         if usage_update:
                             stream_in = usage_update.get("input", stream_in)
@@ -4707,6 +4731,7 @@ async def _call_chain_stream_attempts(
                             break
                         if text:
                             if not first_delta_yielded:
+                                log_first("content")
                                 _note_served(account, model)
                             first_delta_yielded = True
                             ready = restorer.push(text)
@@ -4740,10 +4765,16 @@ async def _call_chain_stream_attempts(
                     if choices:
                         finish_reason = choices[0].get("finish_reason") or finish_reason
                         delta = choices[0].get("delta") or {}
+                        if not reasoning_seen and any(
+                            delta.get(k) for k in ("reasoning", "reasoning_content", "thinking")
+                        ):
+                            log_first("reasoning")
+                            reasoning_seen = True
                         content = delta.get("content")
                         if content:
                             read_deadline = total_deadline
                             if not first_delta_yielded:
+                                log_first("content")
                                 _note_served(account, model)
                             first_delta_yielded = True
                             ready = restorer.push(content)
