@@ -126,7 +126,7 @@ class AliyunSwitchContractTest {
                         assertThat(response.getStatusCode().value()).isEqualTo(503);
                         assertThat(response.getBody().getSuccess()).isFalse();
                         assertThat(response.getBody().getErrorCode()).isEqualTo("ALIYUN_DISABLED");
-                        assertThat(response.getBody().getMessage()).contains("阿里云模型已关闭", "暂无本地替代");
+                        assertThat(response.getBody().getMessage()).isEqualTo("此功能暂不可用，云端模型已关闭，暂无本地替代。");
                         var routed = ctx.getBean(RoutedLlmClient.class);
                         assertThat(routed).isSameAs(ctx.getBean(PythonLLMClient.class));
                         assertThat(routed.chat("s", "x")).isEqualTo("local");

@@ -11,6 +11,7 @@ import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.cache.SemanticCacheHit;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.conversation.ConversationContext;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
@@ -22,13 +23,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.SocketPolicy;
 import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -188,6 +193,41 @@ class SseF006BossMiniContractTest {
         verify(service, never()).sendSseEvent(eq(emitter), eq("result"), any());
         verify(service, never()).sendSseEvent(eq(emitter), eq("complete"), any());
         verify(emitter).complete();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN,本地 AI 正忙，请稍后重试",
+            "en-US,Local AI is busy. Please try again later.",
+            "it-IT,L’AI locale è occupata. Riprova più tardi."
+    })
+    void miniBusyUsesRequestLanguageOnStreamWorker(String locale, String expected) throws Exception {
+        try (MockWebServer python = new MockWebServer()) {
+            python.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"type\":\"error\",\"code\":\"MINI_BUSY\"}\n\n"));
+            ReflectionTestUtils.setField(service, "f006BossQuestionClient", new F006BossQuestionClient(
+                    python.url("/").toString(), "test-secret", true, new OkHttpClient(), new ObjectMapper()));
+            var http = new MockHttpServletRequest();
+            http.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(
+                    AuthenticatedActorType.FACTORY_USER, 77L, "F006", "factory_super_admin"));
+            var previous = RequestContextHolder.getRequestAttributes();
+            try (var ignored = RequestLocaleContext.bind(locale)) {
+                RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(http));
+                service.executeStream("F006", IntentExecuteRequest.builder().userInput(QUESTION).build(),
+                        77L, "factory_super_admin");
+            } finally {
+                RequestContextHolder.setRequestAttributes(previous);
+                service.destroy();
+            }
+            assertThat(service.getSseExecutor().awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            var request = python.takeRequest(1, TimeUnit.SECONDS);
+            assertThat(request).isNotNull();
+            assertThat(request.getHeader("Accept-Language")).isEqualTo(locale);
+            assertThat(sentPayloads("error")).containsExactly(Map.of("status", "FAILED", "message", expected));
+            assertThat(sentPayloads("result")).isEmpty();
+            assertThat(sentPayloads("complete")).isEmpty();
+            verifyNoInteractions(cloud);
+        }
     }
 
     @Test
