@@ -27,6 +27,8 @@ class ReportBomCostRankToolContractTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private ReportBomCostRankTool tool;
+    private final com.cretas.aims.security.PriceMaskResolver resolver =
+            mock(com.cretas.aims.security.PriceMaskResolver.class);
     private BomService bom;
     private ProductTypeRepository types;
 
@@ -66,6 +68,7 @@ class ReportBomCostRankToolContractTest {
         bom = mock(BomService.class);
         types = mock(ProductTypeRepository.class);
         tool = new ReportBomCostRankTool();
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
         ReflectionTestUtils.setField(tool, "bomService", bom);
         ReflectionTestUtils.setField(tool, "productTypeRepository", types);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
@@ -124,6 +127,7 @@ class ReportBomCostRankToolContractTest {
     @Test
     void callerWithoutCostView_getsNoAmountsNoChart_andBomIsNotEvenQueried() throws Exception {
         ReflectionTestUtils.setField(tool, "priceView", AiBiToolTestSupport.priceView(false));
+        when(resolver.shouldMaskOperationalCost()).thenReturn(true);
         JsonNode r = run("{}");
         assertFalse(r.get("data").get("data").has("rows"));
         assertFalse(r.get("data").get("data").has("charts"));
@@ -184,6 +188,7 @@ class ReportBomCostRankToolContractTest {
     @Test
     void callerWithoutCostView_neverQueriesBomAtAll() throws Exception {
         ReflectionTestUtils.setField(tool, "priceView", AiBiToolTestSupport.priceView(false));
+        when(resolver.shouldMaskOperationalCost()).thenReturn(true);
         run("{}");
         org.mockito.Mockito.verify(bom, org.mockito.Mockito.never()).calculateProductCost(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }

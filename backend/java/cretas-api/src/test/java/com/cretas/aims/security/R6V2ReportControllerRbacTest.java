@@ -80,11 +80,11 @@ class R6V2ReportControllerRbacTest {
         // operational-dashboard access fix.
         List<Method> leakingMethods = List.of(
                 ReportController.class.getDeclaredMethod(
-                        "getInventoryReport", String.class, LocalDate.class),
+                        "getInventoryReport", String.class, LocalDate.class, String.class),
                 ReportController.class.getDeclaredMethod(
                         "getFinanceReport", String.class, LocalDate.class, LocalDate.class),
                 ReportController.class.getDeclaredMethod(
-                        "getSalesReport", String.class, LocalDate.class, LocalDate.class),
+                        "getSalesReport", String.class, LocalDate.class, LocalDate.class, String.class),
                 ReportController.class.getDeclaredMethod(
                         "getCostVarianceReport", String.class, LocalDate.class, LocalDate.class, String.class)
         );

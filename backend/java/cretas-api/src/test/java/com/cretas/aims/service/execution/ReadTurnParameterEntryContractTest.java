@@ -392,7 +392,16 @@ class ReadTurnParameterEntryContractTest {
 
     private static BomCacheFixture bomCacheFixture(Entry entry) throws Exception {
         var h = new Harness(entry);
+        // Keep the cache/replay contract on a cacheable test tool. The production rank always bypasses
+        // this cache and is covered under its real name by OperationalCostToolsContractTest.
         var tool = org.mockito.Mockito.spy(new com.cretas.aims.ai.tool.impl.report.ReportBomCostRankTool());
+        org.mockito.Mockito.doReturn("report_cache_fixture").when(tool).getToolName();
+        var resolver = mock(com.cretas.aims.security.PriceMaskResolver.class);
+        org.mockito.stubbing.Answer<Boolean> masked = call -> !h.activePriceAdvice.showsSpec(USER,
+                com.cretas.aims.security.PriceFieldResponseAdvice.FINANCE_READ_PERMISSION);
+        when(resolver.shouldMaskOperationalCost()).thenAnswer(masked);
+        when(resolver.shouldMaskOperationalCost(org.mockito.ArgumentMatchers.nullable(String.class))).thenAnswer(masked);
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
         String name = tool.getToolName();
         var products = mock(com.cretas.aims.repository.ProductTypeRepository.class);
         var bom = mock(com.cretas.aims.service.BomService.class);

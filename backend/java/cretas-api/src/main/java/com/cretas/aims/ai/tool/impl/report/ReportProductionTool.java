@@ -1,5 +1,7 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.BlacklakeSourceAnswer;
 import com.cretas.aims.client.BlacklakeMetricClient;
@@ -32,6 +34,9 @@ public class ReportProductionTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Autowired
     private ExternalIntegrationService externalIntegrationService;
@@ -151,6 +156,11 @@ public class ReportProductionTool extends AbstractBusinessTool {
         result.put("startDate", startDate.format(DateTimeFormatter.ISO_DATE));
         result.put("endDate", endDate.format(DateTimeFormatter.ISO_DATE));
         result.put("generatedAt", today.format(DateTimeFormatter.ISO_DATE));
+        if (OperationalCostVisibility.masked(priceMaskResolver)) {
+            productionData = new HashMap<>(productionData);
+            productionData.keySet().retainAll(List.of("totalOutput", "dailyOutput", "processSecretNote",
+                    "excludedProtectedProductCount"));
+        }
         result.put("data", productionData);
 
         // 添加查询条件摘要

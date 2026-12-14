@@ -1,5 +1,28 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.tool.impl.report.ReportProductionTool;
+import com.cretas.aims.ai.tool.impl.report.ReportBomCostRankTool;
+import com.cretas.aims.controller.ReportController;
+import com.cretas.aims.dto.bom.BomCostSummaryDTO;
+import com.cretas.aims.dto.report.PlanCostVarianceDTO;
+import com.cretas.aims.entity.ProductType;
+import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.CustomerRepository;
+import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.service.report.impl.ProductionReportServiceImpl;
+import com.cretas.aims.service.impl.ReportServiceImpl;
+import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.service.BomService;
+import com.cretas.aims.service.production.PlanCostVarianceService;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import com.cretas.aims.ai.tool.impl.report.ReportProductionWeeklyComparisonTool;
+import com.cretas.aims.ai.tool.impl.report.ReportFinanceTool;
+import com.cretas.aims.ai.tool.impl.sales.PaymentStatusTool;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
@@ -8,6 +31,9 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.processing.ProcessingBatchDetailTool;
 import com.cretas.aims.ai.tool.impl.report.ReportBomCostTool;
+import com.cretas.aims.ai.tool.impl.report.ReportTrendsTool;
+import com.cretas.aims.service.ReportService;
+import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.dto.ai.CostAIContext;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
@@ -41,6 +67,11 @@ import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.cretas.aims.ai.tool.impl.supplyimpact.SupplyImpactQueryTool;
+import com.cretas.aims.dto.supplyimpact.SupplyImpactDTO;
+import com.cretas.aims.service.supplyimpact.SupplyImpactService;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.canvas.ThresholdKeys;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
@@ -50,6 +81,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -74,6 +106,8 @@ class OperationalCostToolsContractTest {
     private final Map<String, Map<String, String>> levels = new HashMap<>();
     private final ProcessingBatchDetailTool batchTool = new ProcessingBatchDetailTool();
     private final ReportBomCostTool bom = new ReportBomCostTool();
+    private final ReportTrendsTool trends = new ReportTrendsTool();
+    private final ReportService reports = mock(ReportService.class);
     private final ProductionBatch batch = new ProductionBatch();
     private final CostAIContext product = CostAIContext.builder()
             .factoryId(F).productTypeId("PX").productName("Widget").batchCount(3)
@@ -98,13 +132,15 @@ class OperationalCostToolsContractTest {
     private final ToolCallRedundancyService redundancy = mock(ToolCallRedundancyService.class);
     private final PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
     private ToolDispatchService dispatch;
+    private final ToolRegistry registry = mock(ToolRegistry.class);
+    private PriceMaskResolver resolver;
+    private final PermissionServiceImpl permissions = new PermissionServiceImpl();
     private final MobileService mobile = mock(MobileService.class);
 
     @BeforeEach
     void setUp() {
         PlatformRolePermissionRepository l1 = mock(PlatformRolePermissionRepository.class);
         FactoryModuleConfigRepository l2 = mock(FactoryModuleConfigRepository.class);
-        var permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "platformRepo", l1);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
         when(l2.findByFactoryIdAndConfigVersion(anyString(), anyInt())).thenReturn(List.of());
@@ -121,7 +157,7 @@ class OperationalCostToolsContractTest {
         // Isolate the cost gate even where analytics access has been granted independently.
         levels.put("viewer", Map.of("analytics", "rw", "finance", "r"));
         long id = 300;
-        for (String role : ROLES) {
+        for (String role : List.of("finance_manager", "viewer", "warehouse_manager", "procurement_manager")) {
             User u = new User();
             u.setId(++id);
             u.setFactoryId(F);
@@ -139,8 +175,20 @@ class OperationalCostToolsContractTest {
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
         ReflectionTestUtils.setField(advice, "userRepository", users);
         ReflectionTestUtils.setField(advice, "objectMapper", mapper);
-        PriceMaskResolver resolver = new PriceMaskResolver(mobile, users, permissions);
-        for (var tool : List.of(batchTool, bom)) {
+        resolver = new PriceMaskResolver(mobile, users, permissions);
+        ReflectionTestUtils.setField(trends, "reportService", reports);
+        when(reports.getTrendsDashboard(eq(F), anyString(), anyString(), anyInt())).thenReturn(Map.of(
+                "productionTrend", List.of(Map.of("output", 82, "value", 82, "unitCost", 31.41)),
+                "qualityTrend", List.of(Map.of("passRate", 93, "value", 93)),
+                "materialTrend", List.of(Map.of("quantity", 4, "value", 861.21)),
+                "equipmentTrend", List.of(Map.of("date", "2026-02-01", "value", 862.21)),
+                "orderTrend", List.of(Map.of("orderCount", 3, "value", 863.21)),
+                "costTrend", List.of(Map.of("value", 83.17, "totalCost", 83.17))));
+        when(reports.getPeriodComparisonReport(eq(F), any(), any(), any(), any())).thenAnswer(inv ->
+                new HashMap<>(Map.of("period1", new HashMap<>(Map.of("output", 80, "orderCount", 7, "cost", 100)),
+                        "period2", new HashMap<>(Map.of("output", 120, "cost", 147.81, "costRatio", 52.36)),
+                        "comparison", new HashMap<>(Map.of("outputChangeRate", 50, "costChangeRate", 47.81)))));
+        for (var tool : List.of(batchTool, bom, trends)) {
             ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
         }
         batch.setBatchNumber("BT-42");
@@ -163,7 +211,7 @@ class OperationalCostToolsContractTest {
         ReflectionTestUtils.setField(bom, "aiContextService", contexts);
         ReflectionTestUtils.setField(bom, "llmCostScope", scope);
 
-        ToolRegistry registry = mock(ToolRegistry.class);
+
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
         dispatch = new ToolDispatchService(registry, mapper, mock(DashScopeClient.class),
                 redundancy, mock(SelfCorrectionService.class),
@@ -180,6 +228,232 @@ class OperationalCostToolsContractTest {
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
         ReflectionTestUtils.setField(dispatch, "priceUserRepository", users);
         ReflectionTestUtils.setField(dispatch, "pricePermissionService", permissions);
+    }
+
+    @Test
+    void trendsRespectRequestCostVisibility() throws Exception {
+        levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
+        bind("finance_manager");
+        var visible = call(trends, "finance_manager", Map.of());
+        assertThat(visible.getStatus()).isEqualTo("SUCCESS");
+        assertThat(mapper.writeValueAsString(visible.getResultData())).contains("100", "147.81", "47.81", "83.17");
+        assertThat(mapper.writeValueAsString(visible.getResultData())).contains("861.21", "862.21", "863.21");
+        assertThat(new ResultFormatterServiceImpl().format(visible)).contains("100", "147.81", "47.81%");
+        bind("viewer");
+        hiddenTrends("viewer");
+        bind("finance_manager", false);
+        hiddenTrends("finance_manager");
+        RequestContextHolder.resetRequestAttributes();
+        hiddenTrends("finance_manager");
+        bind("finance_manager");
+        when(mobile.getUserFromToken("finance_manager")).thenThrow(new IllegalStateException());
+        hiddenTrends("finance_manager");
+        PriceMaskResolver broken = mock(PriceMaskResolver.class);
+        when(broken.shouldMaskOperationalCost(any())).thenThrow(new IllegalStateException());
+        ReflectionTestUtils.setField(trends, "priceMaskResolver", broken);
+        hiddenTrends("finance_manager");
+        verify(redundancy, never()).isRedundant(anyString(), eq(trends.getToolName()), any());
+    }
+
+    private void hiddenTrends(String role) throws Exception {
+        var response = call(trends, role, Map.of());
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        String display = new ResultFormatterServiceImpl().format(response);
+        String payload = mapper.writeValueAsString(response);
+        assertThat(payload + display).doesNotContain("上期 100", "147.81", "47.81", "83.17", "31.41", "52.36",
+                "costTrend", "costChange", "unitCost", "costRatio", "成本：本期");
+        assertThat(response.getMessage()).contains("当前权限下不显示成本金额");
+        assertThat(display).contains("当前权限下不显示成本金额", "本期 120", "上期 80", "50%");
+        var data = mapper.valueToTree(response.getResultData());
+        assertThat(data.at("/comparison/period1/cost").isMissingNode()).isTrue();
+        assertThat(data.at("/comparison/period2/cost").isMissingNode()).isTrue();
+        assertThat(data.at("/comparison/period1/orderCount").asInt()).isEqualTo(7);
+        assertThat(data.at("/data/qualityTrend/0/passRate").asInt()).isEqualTo(93);
+        assertThat(data.at("/data/productionTrend/0/value").asInt()).isEqualTo(82);
+        assertThat(data.at("/data/qualityTrend/0/value").asInt()).isEqualTo(93);
+        assertThat(data.at("/data/materialTrend/0/quantity").asInt()).isEqualTo(4);
+        assertThat(data.at("/data/orderTrend/0/orderCount").asInt()).isEqualTo(3);
+        assertThat(payload + display).doesNotContain("861.21", "862.21", "863.21");
+        assertThat(data.at("/data/productionTrend/0/output").asInt()).isEqualTo(82);
+    }
+
+    @Test
+    void dailyCostSeriesIsHiddenEvenWithoutComparison() throws Exception {
+        bind("viewer");
+        var response = call(trends, "viewer", Map.of("metric", "COST"), "只要日序列，不比较");
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        var data = mapper.valueToTree(response.getResultData());
+        assertThat(data.has("comparison")).isFalse();
+        assertThat(data.path("metric").asText()).isEqualTo("COST");
+        assertThat(mapper.writeValueAsString(response)).doesNotContain("83.17", "31.41", "costTrend", "unitCost");
+        assertThat(new ResultFormatterServiceImpl().format(response)).contains("当前权限下不显示成本金额");
+    }
+
+    private void reportGrants(boolean both) {
+        levels.put("procurement_manager", Map.of("analytics", "rw", "finance", "r"));
+        var thresholds = mock(ThresholdResolverService.class);
+        when(thresholds.getString(F, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
+                .thenReturn(both ? "procurement_manager,finance_manager" : "procurement_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"viewer,false,false", "procurement_manager,true,false",
+            "finance_manager,false,true", "finance_manager,true,true"})
+    void rankUsesCurrentCostGrant(String role, boolean price, boolean cost) throws Exception {
+        reportGrants(price && cost);
+        bind(role);
+        var tool = new ReportBomCostRankTool();
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
+        var types = mock(ProductTypeRepository.class);
+        var service = mock(BomService.class);
+        var product = new ProductType();
+        product.setId("PX");
+        product.setName("Widget");
+        var amount = new BigDecimal("845.73");
+        when(types.findByFactoryIdAndIsActiveTrue(F)).thenReturn(List.of(product));
+        when(service.getProductTypesWithBom(F)).thenReturn(List.of("PX"));
+        when(service.calculateProductCost(F, "PX")).thenReturn(BomCostSummaryDTO.builder()
+                .totalCost(amount).costUnit("元/盒").materialCosts(List.of(
+                        BomCostSummaryDTO.MaterialCostItem.builder().subtotal(amount).build())).build());
+        ReflectionTestUtils.setField(tool, "productTypeRepository", types);
+        ReflectionTestUtils.setField(tool, "bomService", service);
+        var result = call(tool, role, Map.of());
+        assertThat(result.getStatus()).isEqualTo("SUCCESS");
+        var data = mapper.valueToTree(result.getResultData()).path("data");
+        if (cost) {
+            assertThat(result.getMessage()).contains("845.73");
+            assertThat(data.at("/rows/0/totalCost").decimalValue()).isEqualByComparingTo(amount);
+            assertThat(data.at("/charts/0/option/series/0/data/0").decimalValue()).isEqualByComparingTo(amount);
+            // A dispatch actor alone cannot replace the missing HTTP authorization header.
+            bind(role, false);
+            var missingHeader = call(tool, role, Map.of());
+            assertThat(missingHeader.getMessage()).contains("按当前账号权限不显示");
+            assertThat(mapper.writeValueAsString(missingHeader)).doesNotContain("845.73", "Widget");
+        } else {
+            assertThat(mapper.writeValueAsString(result)).doesNotContain("845.73", "Widget");
+            assertThat(result.getMessage()).contains("按当前账号权限不显示");
+            verify(service, never()).getProductTypesWithBom(anyString());
+        }
+        verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
+        verify(redundancy, never()).cacheResult(anyString(), eq(tool.getToolName()), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"viewer,false", "procurement_manager,false", "finance_manager,false", "finance_manager,true"})
+    void customSupplyChainPreservesRatingDistributions(String role, boolean both) throws Exception {
+        reportGrants(both);
+        var suppliers = mock(SupplierRepository.class);
+        var customers = mock(CustomerRepository.class);
+        when(suppliers.getSupplierRatingDistribution(F)).thenReturn(List.of(
+                new Object[]{null, 3L}, new Object[]{5, 7L}));
+        when(customers.getCustomerRatingDistribution(F)).thenReturn(List.of(
+                new Object[]{1, 4L}, new Object[]{4, 9L}));
+        var service = mock(ProductionReportServiceImpl.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(service, "supplierRepository", suppliers);
+        ReflectionTestUtils.setField(service, "customerRepository", customers);
+        var facade = new ReportServiceImpl(null, null, service, null, null);
+        var controller = new ReportController(facade, resolver, mock(PlanCostVarianceService.class),
+                mock(ProductionPlanRepository.class), mock(ProcessSecretLlmCostScope.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        PriceSensitiveContext.clear();
+        var response = mvc.perform(post("/api/mobile/" + F + "/reports/custom")
+                .contentType("application/json").content(mapper.writeValueAsString(Map.of("reportType", "supply_chain")))
+                .header("Authorization", "Bearer " + role)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var data = mapper.readTree(response.getContentAsByteArray()).at("/data/data");
+        assertThat(data.required("supplierRatingDistribution")).isEqualTo(
+                mapper.valueToTree(Map.of(0, 3, 1, 0, 2, 0, 3, 0, 4, 0, 5, 7)));
+        assertThat(data.required("customerRatingDistribution")).isEqualTo(
+                mapper.valueToTree(Map.of(0, 0, 1, 4, 2, 0, 3, 0, 4, 9, 5, 0)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"viewer,false,false,false", "procurement_manager,true,false,false",
+            "finance_manager,false,true,false", "finance_manager,true,true,false", "viewer,false,false,true"})
+    void reportWire(String role, boolean price, boolean cost, boolean sales) throws Exception {
+        reportGrants(price && cost);
+        if (sales) levels.put(role, Map.of("finance", "r", "sales", "r"));
+        var plans = mock(ProductionPlanRepository.class);
+        var variance = mock(PlanCostVarianceService.class);
+        when(plans.findByIdAndFactoryId("P1", F)).thenReturn(Optional.of(new ProductionPlan()));
+        var controller = new ReportController(reports, resolver, variance, plans, mock(ProcessSecretLlmCostScope.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        var money = new BigDecimal("636.42");
+        var unit = new BigDecimal("319.83");
+        when(variance.computeForPlan(eq(F), eq("P1"), org.mockito.ArgumentMatchers.anyBoolean())).thenAnswer(inv -> {
+            boolean masked = inv.getArgument(2);
+            return PlanCostVarianceDTO.builder().planId("P1").priceMasked(masked).comparable(true)
+                    .actualCost(money).standardCost(money).totalVariance(money).priceVariance(money)
+                    .usageVariance(money).laborVariance(money).substituteVariance(money).varianceRate(money)
+                    .recoveredMaterialNote(masked ? null : "636.42元")
+                    .allocationMethods(List.of(PlanCostVarianceDTO.AllocationMethod.builder().outputs(List.of(
+                            PlanCostVarianceDTO.AllocationOutput.builder().allocatedCost(money).build())).build()))
+                    .lines(List.of(PlanCostVarianceDTO.Line.builder().lineType("MATERIAL").materialName("Flour").actualQuantity(BigDecimal.TEN)
+                            .actualUnitPrice(masked ? null : unit).snapshotUnitPrice(masked ? null : unit)
+                            .actualAmount(masked ? null : money).usageVariance(money).build(),
+                            PlanCostVarianceDTO.Line.builder().lineType("LABOR")
+                                    .snapshotUnitPrice(masked ? null : money).build())).build();
+        });
+        var inventory = Map.<String, Object>of("totalValue", 781.24, "totalBatches", 7);
+        var orders = Map.<String, Object>of("averageOrderValue", 982.56, "totalOrders", 8);
+        var forecast = Map.<String, Object>of("type", "cost", "forecastData", List.of(Map.of("value", 631.41)),
+                "historicalSummary", Map.of("total", 632.42, "average", 633.43), "aiAnalysis", "634.44元",
+                "reasoningContent", "635.45元");
+        when(reports.getInventoryReport(eq(F), any())).thenReturn(inventory);
+        when(reports.getSalesReport(eq(F), any(), any())).thenReturn(orders);
+        when(reports.getForecastReport(F, "cost", 1)).thenReturn(forecast);
+        when(reports.getForecastReport(F, "production", 1)).thenReturn(Map.of("type", "production",
+                "forecastData", List.of(Map.of("value", 731.41))));
+        when(reports.getCustomReport(F, Map.of("reportType", "sales"))).thenReturn(Map.of("data", orders));
+        when(reports.getCustomReport(F, Map.of())).thenReturn(Map.of("data", Map.of(
+                "sales", orders, "inventory", inventory, "forecast", forecast,
+                "equipment", Map.of("totalValue", 137.89))));
+        String root = "/api/mobile/" + F + "/reports/";
+        var responses = new java.util.ArrayList<String>();
+        for (var request : List.of(get(root + "cost-variance/plans/P1"), get(root + "inventory"),
+                get(root + "sales"), get(root + "forecast?type=cost&days=1"),
+                get(root + "forecast?type=production&days=1"),
+                post(root + "custom").contentType("application/json").content("{}"),
+                post(root + "custom").contentType("application/json").content(mapper.writeValueAsString(
+                        Map.of("reportType", "sales"))))) {
+            PriceSensitiveContext.clear();
+            var response = mvc.perform(request.header("Authorization", "Bearer " + role)
+                    .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            responses.add(mapper.readTree(response.getContentAsByteArray()).required("data").toString());
+        }
+        var plan = responses.get(0);
+        assertThat(plan).contains("Flour", "actualQuantity", "P1");
+        assertThat(plan.contains("319.83")).isEqualTo(price);
+        assertThat(plan.contains("636.42")).isEqualTo(cost);
+        var details = mapper.readTree(plan);
+        assertThat(details.required("amountsHidden").asBoolean()).isEqualTo(!cost);
+        assertThat(details.required("priceMasked").asBoolean()).isEqualTo(!price);
+        for (String key : List.of("actualCost", "standardCost", "totalVariance", "priceVariance",
+                "usageVariance", "laborVariance", "substituteVariance", "varianceRate")) {
+            assertThat(details.path(key).isNumber()).as(key).isEqualTo(cost);
+        }
+        for (String key : List.of("snapshotUnitPrice", "actualUnitPrice")) {
+            assertThat(details.at("/lines/0/" + key).isNumber()).as(key).isEqualTo(price);
+        }
+        verify(variance).computeForPlan(F, "P1", !price);
+        assertThat(responses.get(1)).contains("totalBatches");
+        assertThat(responses.get(2)).contains("totalOrders");
+        assertThat(responses.get(4)).contains("731.41");
+        assertThat(responses.get(5)).contains("137.89", "totalBatches", "totalOrders");
+        for (int i : List.of(1, 5)) assertThat(responses.get(i).contains("781.24")).isEqualTo(price);
+        for (int i : List.of(2, 5, 6)) assertThat(responses.get(i).contains("982.56")).isEqualTo(sales);
+        for (int i : List.of(3, 5)) {
+            for (String value : List.of("631.41", "632.42", "633.43", "634.44", "635.45")) {
+                assertThat(responses.get(i).contains(value)).as(value).isEqualTo(cost);
+            }
+        }
     }
 
     @AfterEach
@@ -201,13 +475,17 @@ class OperationalCostToolsContractTest {
     }
 
     private IntentExecuteResponse call(ToolExecutor tool, String role, Map<String, Object> params) {
+        return call(tool, role, params, tool.getToolName());
+    }
+
+    private IntentExecuteResponse call(ToolExecutor tool, String role, Map<String, Object> params, String input) {
         ReflectionTestUtils.setField(tool, "priceView", advice);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         String name = tool.getToolName();
         var intent = AIIntentConfig.builder().intentCode(name.toUpperCase(java.util.Locale.ROOT))
                 .intentCategory("REPORT").intentName(name).toolName(name).build();
         return dispatch.executeWithTool(tool, F, IntentExecuteRequest.builder()
-                .userInput(name).context(new HashMap<>(params)).build(), intent, idOf.get(role), role, null);
+                .userInput(input).context(new HashMap<>(params)).build(), intent, idOf.get(role), role, null);
     }
 
     @ParameterizedTest
@@ -218,6 +496,9 @@ class OperationalCostToolsContractTest {
             String expected = language.equals("en-US") ? "The amounts are hidden" : "Gli importi non sono visibili";
             assertThat(call(batchTool, "viewer", Map.of("batchId", "BT-42")).getMessage()).contains(expected);
             assertThat(call(bom, "viewer", Map.of()).getMessage()).contains(expected);
+            var response = call(trends, "viewer", Map.of());
+            assertThat(response.getMessage()).contains(expected);
+            assertThat(new ResultFormatterServiceImpl().format(response)).contains(expected);
         }
     }
 
@@ -297,5 +578,162 @@ class OperationalCostToolsContractTest {
             case "product" -> "Widget";
             default -> "excludedProtectedProductCount";
         });
+    }
+
+    @Test
+    void trendsDeclareCost() {
+        assertThat(com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionRegistry.resolve(trends)
+                .orElseThrow().fields()).extracting(Enum::name).contains("COST");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"warehouse_manager,false,false", "procurement_manager,true,false",
+            "finance_manager,false,true", "finance_manager,true,true"})
+    void supplyPriceVisibility(String role, boolean price, boolean cost) throws Exception {
+        levels.put("warehouse_manager", Map.of("analytics", "r", "finance", "r"));
+        levels.put("procurement_manager", Map.of("procurement", "rw", "finance", "r"));
+        var thresholds = mock(ThresholdResolverService.class);
+        when(thresholds.getString(F, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
+                .thenReturn(price && cost ? "procurement_manager,finance_manager" : "procurement_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+        var service = mock(SupplyImpactService.class);
+        var tool = new SupplyImpactQueryTool();
+        ReflectionTestUtils.setField(tool, "supplyImpactService", service);
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
+        var source = SupplyImpactDTO.PriceView.builder().percent(BigDecimal.TEN)
+                .currentUnitPrice(new BigDecimal("771.21"))
+                .products(List.of(SupplyImpactDTO.ProductCostChange.builder().planNumber("PLAN-42")
+                        .materialQuantityPerPlanUnit(new BigDecimal("775.21"))
+                        .unitCostBefore(new BigDecimal("772.21")).unitCostDelta(new BigDecimal("773.21"))
+                        .planCostDelta(new BigDecimal("774.21")).reason("采购价771.21，成本变化773.21").build()))
+                .gaps(List.of(SupplyImpactDTO.Gap.builder().code("MATERIAL_NO_UNIT_PRICE")
+                        .message("快照价771.21，计划成本变化774.21").build())).build();
+        String original = mapper.writeValueAsString(source);
+        when(service.price(eq(F), eq("M1"), any())).thenReturn(source);
+        bind(role);
+        var response = call(tool, role, Map.of("event", "price", "materialTypeId", "M1", "percent", 10));
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        String tree = mapper.writeValueAsString(response.getResultData());
+        String display = new ResultFormatterServiceImpl().format(response);
+        assertThat(tree).contains("PLAN-42", "MATERIAL_NO_UNIT_PRICE", "percent");
+        assertThat(display).contains("影响分析完成");
+        var analysis = mapper.readTree(tree).path("analysis");
+        var product = analysis.path("products").get(0);
+        assertThat(analysis.has("currentUnitPrice")).isEqualTo(price);
+        for (String key : List.of("unitCostBefore", "unitCostDelta", "planCostDelta")) {
+            assertThat(product.has(key)).as(key).isEqualTo(cost);
+        }
+        assertThat(product.has("materialQuantityPerPlanUnit")).isEqualTo(price && cost);
+        assertThat(display.contains("采购单价按权限不显示")).isEqualTo(!price);
+        assertThat(display.contains("产品成本按权限不显示")).isEqualTo(!cost);
+        if (price) assertThat(analysis.path("currentUnitPrice").asText()).isEqualTo("771.21");
+        else assertThat(tree + display).doesNotContain("771.21", "775.21");
+        if (cost) {
+            assertThat(product.path("unitCostBefore").asText()).isEqualTo("772.21");
+            assertThat(product.path("unitCostDelta").asText()).isEqualTo("773.21");
+            assertThat(product.path("planCostDelta").asText()).isEqualTo("774.21");
+        } else assertThat(tree + display).doesNotContain("772.21", "773.21", "774.21");
+        if (price && cost) {
+            assertThat(tree).contains("采购价771.21", "快照价771.21", "775.21");
+            RequestContextHolder.resetRequestAttributes();
+            var anonymous = call(tool, role, Map.of("event", "price", "materialTypeId", "M1", "percent", 10));
+            assertThat(mapper.writeValueAsString(anonymous.getResultData())
+                    + new ResultFormatterServiceImpl().format(anonymous)).contains("PLAN-42")
+                    .doesNotContain("771.21", "772.21", "773.21", "774.21", "775.21");
+        } else assertThat(tree + display).doesNotContain("775.21", "采购价771.21", "快照价771.21");
+        assertThat(mapper.writeValueAsString(source)).isEqualTo(original);
+        verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"production", "weekly", "finance", "payment", "reportPayment"})
+    void reportVisibility(String key) throws Exception {
+        levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
+        when(reports.getProductionReport(eq(F), any(), any())).thenReturn(Map.of("totalOutput", 82, "totalCost", 771.21));
+        when(reports.getTrendAnalysisReport(eq(F), eq("cost"), anyInt())).thenReturn(Map.of("type", "cost",
+                "trendData", List.of(Map.of("date", "2026-01-01", "value", 771.21))));
+        when(reports.getFinanceReport(eq(F), any(), any())).thenReturn(Map.of(
+                "planCount", 8, "totalCost", 771.21, "materialCost", 772.21, "laborCost", 773.21,
+                "equipmentCost", 774.21, "otherCost", 775.21, "avgCostPerPlan", 776.21,
+                "totalProfit", 777.21, "profitMargin", 78.21));
+        ToolExecutor tool = switch (key) {
+            case "production" -> new ReportProductionTool();
+            case "weekly" -> new ReportProductionWeeklyComparisonTool();
+            case "finance" -> new ReportFinanceTool();
+            case "reportPayment" -> new com.cretas.aims.ai.tool.impl.report.ReportPaymentStatusTool();
+            default -> new PaymentStatusTool();
+        };
+        Map<String, Object> params = key.equals("weekly") ? Map.of("type", "cost") : Map.of();
+        if (key.equals("production")) ReflectionTestUtils.setField(tool, "clock", java.time.Clock.systemUTC());
+        ReflectionTestUtils.setField(tool, "reportService", reports);
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
+        for (String role : ROLES) {
+            bind(role);
+            var response = call(tool, role, params);
+            String tree = mapper.writeValueAsString(response.getResultData());
+            String display = new ResultFormatterServiceImpl().format(response);
+            assertThat(tree).as(key).contains(switch (key) {
+                case "production" -> "totalOutput";
+                case "weekly" -> "production_weekly_comparison";
+                default -> "planCount";
+            });
+            assertThat(response.getStatus()).isEqualTo("SUCCESS");
+            if (role.equals("finance_manager")) {
+                assertThat(tree).contains("771.21");
+                if (key.equals("finance")) assertThat(display).contains("777.21", "78.21%", "772.21");
+            } else {
+                assertThat(tree + display).doesNotContain("771.21", "772.21", "773.21", "774.21",
+                        "775.21", "776.21", "777.21", "78.21", "totalCost", "totalProfit", "profitMargin");
+            }
+        }
+        verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"finance_manager", "viewer", "anonymous"})
+    void streamedCost(String scenario) throws Exception {
+        String role = scenario.equals("anonymous") ? "finance_manager" : scenario;
+        levels.put("viewer", Map.of("analytics", "r", "finance", "r"));
+        if (!scenario.equals("anonymous")) bind(role, false);
+        var intents = mock(com.cretas.aims.service.AIIntentService.class);
+        var intent = AIIntentConfig.builder().intentCode("REPORT_TRENDS").intentName("趋势")
+                .toolName("report_trends").intentCategory("REPORT").isActive(true).build();
+        when(intents.getIntentByCode(F, "REPORT_TRENDS")).thenReturn(Optional.of(intent));
+        when(intents.hasPermission("REPORT_TRENDS", role)).thenReturn(true);
+        when(registry.getExecutor("report_trends")).thenReturn(Optional.of(trends));
+        ReflectionTestUtils.setField(trends, "priceView", advice);
+        ReflectionTestUtils.setField(trends, "objectMapper", mapper);
+        var sse = spy(new SseStreamingService(intents, null, new com.cretas.aims.config.IntentKnowledgeBase(),
+                null, mapper, registry, dispatch, null, mock(DashScopeClient.class), new com.cretas.aims.config.DashScopeConfig()));
+        ReflectionTestUtils.setField(sse, "writeConversationAdmission", mock(WriteConversationAdmission.class));
+        var factories = mock(com.cretas.aims.repository.FactoryRepository.class);
+        var factoryRow = new com.cretas.aims.entity.Factory();
+        factoryRow.setId(F);
+        factoryRow.setType(com.cretas.aims.entity.enums.FactoryType.FACTORY);
+        when(factories.findById(F)).thenReturn(Optional.of(factoryRow));
+        ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy",
+                new com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy(factories,
+                        new com.cretas.aims.ai.capability.FactoryCapabilityPackSelector(
+                                new com.cretas.aims.ai.capability.FactoryCapabilityPackRegistry()), false));
+        var domain = mock(BusinessTypeGate.class);
+        when(domain.resolveDomain(F)).thenReturn("FACTORY");
+        ReflectionTestUtils.setField(sse, "businessTypeGate", domain);
+        ReflectionTestUtils.setField(sse, "writeGuardService", new WriteGuardService());
+        var result = new java.util.concurrent.CompletableFuture<String>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            String event = inv.getArgument(1);
+            if ("result".equals(event) || "error".equals(event)) result.complete(mapper.writeValueAsString(inv.getArgument(2)));
+            return null;
+        }).when(sse).sendSseEvent(any(), anyString(), any());
+        try {
+            sse.executeStream(F, IntentExecuteRequest.builder().intentCode("REPORT_TRENDS").userInput("趋势")
+                    .context(new HashMap<>()).build(), idOf.get(role), role);
+            String json = result.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(json).contains("SUCCESS", "productionTrend");
+            if (scenario.equals("finance_manager")) assertThat(json).contains("83.17");
+            else assertThat(json).doesNotContain("83.17", "costTrend");
+        } finally {
+            sse.destroy();
+        }
     }
 }

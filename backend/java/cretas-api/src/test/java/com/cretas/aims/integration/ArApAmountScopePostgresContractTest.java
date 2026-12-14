@@ -43,6 +43,7 @@ import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.ReportService;
 import com.cretas.aims.service.AIIntentService;
@@ -326,7 +327,8 @@ class ArApAmountScopePostgresContractTest {
         var creditFixture = creditCustomers().findByIdAndFactoryId("CREDIT", FACTORY);
         when(customers.findByIdAndFactoryId("CREDIT", FACTORY)).thenReturn(creditFixture);
         var creditService = new com.cretas.aims.service.crm.impl.CustomerCreditCheckServiceImpl(customers);
-        http = standaloneSetup(new ReportController(reports, null, null, null, null), arApController,
+        var priceMask = new PriceMaskResolver(mobile, users, permissions);
+        http = standaloneSetup(new ReportController(reports, priceMask, null, null, null), arApController,
                 new com.cretas.aims.controller.CustomerCreditController(creditService, amountAccess))
                 .setControllerAdvice(advice, new com.cretas.aims.exception.GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))

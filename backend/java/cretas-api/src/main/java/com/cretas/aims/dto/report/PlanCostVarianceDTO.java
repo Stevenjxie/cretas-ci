@@ -108,6 +108,30 @@ public class PlanCostVarianceDTO {
     private int customerSuppliedItemCount;
     /** 价格被脱敏 (无采购价查看权限): 单价与逐项金额为 null。 */
     private boolean priceMasked;
+    private boolean amountsHidden;
+
+    /** 与期间差异报表一样只复制允许显示的字段。采购单价独立于经营成本，保留上游脱敏结果。 */
+    public PlanCostVarianceDTO withoutOperationalCosts() {
+        return builder().amountsHidden(true).priceMasked(priceMasked).reworkPriceMasked(true)
+                .planId(planId).planNumber(planNumber).planStatus(planStatus)
+                .productTypeId(productTypeId).productName(productName)
+                .comparable(comparable).comparabilityReason(comparabilityReason)
+                .snapshotCapturedAt(snapshotCapturedAt).pinnedBomRecipeIds(pinnedBomRecipeIds)
+                .outputQuantity(outputQuantity).outputUnit(outputUnit).outputKg(outputKg)
+                .reworkStatus(reworkStatus).reworkQuantityText(reworkQuantityText)
+                .reworkOutputQuantityText(reworkOutputQuantityText)
+                .comparableItemCount(comparableItemCount).incomparableItemCount(incomparableItemCount)
+                .customerSuppliedItemCount(customerSuppliedItemCount)
+                .lines(lines == null ? null : lines.stream().map(line -> Line.builder()
+                        .lineType(line.lineType).materialTypeId(line.materialTypeId).materialName(line.materialName)
+                        .materialCategory(line.materialCategory).parentMaterialTypeId(line.parentMaterialTypeId)
+                        .priceUnit(line.priceUnit).standardQuantity(line.standardQuantity).actualQuantity(line.actualQuantity)
+                        .snapshotUnitPrice(!priceMasked && line.materialPrice() ? line.snapshotUnitPrice : null)
+                        .actualUnitPrice(!priceMasked && line.materialPrice() ? line.actualUnitPrice : null)
+                        .reworkPoolNo(line.reworkPoolNo).priceSource(line.priceSource).reworkSources(line.reworkSources)
+                        .status(line.status).reasons(line.reasons).build()).toList())
+                .build();
+    }
 
     @Builder.Default
     private List<Line> lines = new ArrayList<>();
@@ -120,6 +144,10 @@ public class PlanCostVarianceDTO {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Line {
+        private boolean materialPrice() {
+            return "MATERIAL".equals(lineType) || "SUBSTITUTE".equals(lineType) || "UNPLANNED".equals(lineType);
+        }
+
         /** MATERIAL / SUBSTITUTE / UNPLANNED / LABOR / REWORK (回投) / REWORK_OUTPUT (回料产出转出)。 */
         private String lineType;
         private String materialTypeId;
