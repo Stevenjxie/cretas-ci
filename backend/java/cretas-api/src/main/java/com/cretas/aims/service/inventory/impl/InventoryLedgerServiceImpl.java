@@ -456,7 +456,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         for (InventoryLedgerLineDTO line : lines) {
             rows.add(buildDataRow(line, includePrices));
         }
-        appendSampleColumn(rows, lines);
+        appendOptionalColumns(rows, lines);
 
         writeRawRows(out, rows);
 
@@ -493,7 +493,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         for (InventoryLedgerLineDTO line : lines) {
             rows.add(buildDataRow(line, includePrices));
         }
-        appendSampleColumn(rows, lines);
+        appendOptionalColumns(rows, lines);
 
         writeRawRows(out, rows);
 
@@ -617,7 +617,14 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     }
 
     /** 期间内有抽样消耗才多出一列 (放最后), 没有就和以前的导出一样。 */
-    private void appendSampleColumn(List<List<Object>> rows, List<InventoryLedgerLineDTO> lines) {
+    private void appendOptionalColumns(List<List<Object>> rows, List<InventoryLedgerLineDTO> lines) {
+        if (lines.stream().anyMatch(InventoryLedgerLineDTO::isQuantityUnknown)) {
+            rows.get(0).add(ledgerLabel("unknownReason"));
+            for (int i = 0; i < lines.size(); i++) {
+                var line = lines.get(i);
+                rows.get(i + 1).add(line.isQuantityUnknown() ? ledgerLabel("invalidReversal") : "");
+            }
+        }
         if (lines.stream().noneMatch(line -> line.getSampleConsumptionQty() != null)) {
             return;
         }

@@ -838,6 +838,9 @@
     "success": "Handled successfully"
   },
   "ioStatistics": {
+    "unknownTotals": "Totals unavailable. Materials with unknown quantities: {{count}}.",
+    "invalidReversal": "Check the settlement reversal for missing or mismatched records.",
+    "unknownQuantity": "Quantity unknown. Check stock movements.",
     "title": "I/O Statistics",
     "headerSubtitle": "View inbound/outbound statistics",
     "loading": "Loading...",

@@ -152,6 +152,22 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         assertThat(good.getOpeningQty()).isEqualByComparingTo("50");
         assertThat(good.getClosingQty()).isEqualByComparingTo("50");
 
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind("zh-CN")) {
+            var out = new java.io.ByteArrayOutputStream();
+            ledger.exportInventoryLedger(FACTORY, MAR_START, MAR_END, "M1", false, out);
+            try (var book = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                    new java.io.ByteArrayInputStream(out.toByteArray()))) {
+                var sheet = book.getSheetAt(0);
+                int reason = sheet.getRow(0).getLastCellNum() - 1;
+                assertThat(sheet.getRow(0).getCell(reason).getStringCellValue()).isEqualTo("数量未知原因");
+                assertThat(sheet.getRow(1).getCell(reason).getStringCellValue()).contains("结算撤回");
+                for (int i = 3; i < reason; i++) {
+                    var cell = sheet.getRow(1).getCell(i);
+                    assertThat(cell == null || cell.toString().isBlank()).isTrue();
+                }
+            }
+        }
+
         regenerate(FACTORY, MAR);
         assertThat(liveClosing(FACTORY, MAR)).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "M2", "50.000000", "M3", "0.000000"));
@@ -162,6 +178,29 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         regenerate(FACTORY, "REGEN-APR");
         assertThat(liveClosing(FACTORY, "REGEN-APR")).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "M2", "50.000000", "M3", "0.000000"));
+
+        // Correct the fixture to a valid interim reversal, posted and restored within March.
+        assertThat(jdbc.update("UPDATE material_settlement_reversals SET interim=true "
+                + "WHERE factory_id=? AND id='bad'", FACTORY)).isOne();
+        assertThatThrownBy(() -> regenerate(FACTORY, "REGEN-APR"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("factory material catalog");
+        regenerate(FACTORY, MAR);
+        regenerate(FACTORY, "REGEN-APR");
+        for (var month : List.of(MAR, "REGEN-APR")) {
+            assertThat(liveClosing(FACTORY, month)).containsExactlyInAnyOrderEntriesOf(Map.of(
+                    "M1", "140.000000", "M2", "50.000000", "M3", "0.000000"));
+        }
+    }
+
+    @Test
+    void missingPreviousSnapshotWithoutInvalidReversalStillFailsBeforeReplacement() {
+        seedWithPreviousSnapshots(AccountingPeriod.Status.CLOSED);
+        var before = liveFigures(FACTORY, MAR);
+        assertThat(jdbc.update("UPDATE inventory_ledger_snapshots SET deleted_at=now() "
+                + "WHERE factory_id=? AND id='FEB-M1'", FACTORY)).isOne();
+        assertThatThrownBy(() -> regenerate(FACTORY, MAR))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("factory material catalog");
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(before);
     }
 
     @Test

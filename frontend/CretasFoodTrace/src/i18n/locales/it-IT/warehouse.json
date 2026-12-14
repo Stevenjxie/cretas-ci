@@ -843,6 +843,9 @@
     "success": "Gestione confermata"
   },
   "ioStatistics": {
+    "unknownTotals": "Totali non disponibili. Materiali con quantità sconosciuta: {{count}}.",
+    "invalidReversal": "Verifica se lo storno della liquidazione contiene dati mancanti o incoerenti.",
+    "unknownQuantity": "Quantità sconosciuta. Verifica i movimenti di magazzino.",
     "title": "Statistiche di entrata e uscita",
     "headerSubtitle": "Consultare il report dei movimenti di magazzino",
     "loading": "Caricamento…",
