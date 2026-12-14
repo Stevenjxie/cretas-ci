@@ -9,8 +9,10 @@ import com.cretas.aims.entity.inventory.PurchaseReceiveRecord;
 import com.cretas.aims.repository.finance.AccountingPeriodRepository;
 import com.cretas.aims.repository.inventory.InventoryLedgerSnapshotRepository;
 import com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl;
+import com.cretas.aims.service.inventory.TradeJpaQueryTestSupport;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -27,12 +29,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /** Real JPA gate for the factory/source-event idempotency lookup used by FREE_GIFT. */
-@DataJpaTest
+@DataJpaTest(showSql = false, properties = {"spring.jpa.hibernate.ddl-auto=create",
+        "spring.flyway.enabled=false", "spring.sql.init.mode=never"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ActiveProfiles("test")
 @EntityScan(basePackages = "com.cretas.aims.entity")
 @EnableJpaRepositories(basePackages = "com.cretas.aims.repository")
-class FreeGiftInboundRepositoryQueryValidationTest {
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class FreeGiftInboundPostgresRepositoryQueryValidationTest extends TradeJpaQueryTestSupport {
 
     @Autowired private MaterialBatchRepository repository;
     @Autowired private EntityManager entityManager;
@@ -40,6 +44,7 @@ class FreeGiftInboundRepositoryQueryValidationTest {
 
     @BeforeEach
     void seedConstraintValidReferences() {
+        assertThat(entityManager.createNativeQuery("SELECT version()").getSingleResult().toString()).startsWith("PostgreSQL");
         receiver = com.cretas.aims.testutil.FactoryCatalogJpaFixtures.seed(entityManager).first();
     }
 
