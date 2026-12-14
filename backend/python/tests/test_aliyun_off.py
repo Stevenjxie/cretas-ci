@@ -59,7 +59,7 @@ def transport(monkeypatch, egress_as_factory_request):
         fmt = payload.get("response_format", {})
         content = "local answer"
         if "json_schema" in fmt:
-            keys = fmt["json_schema"]["schema"]["properties"]["probabilities"]["required"]
+            keys = fmt["json_schema"]["schema"]["properties"]["probabilities"]["properties"]
             content = json.dumps({"probabilities": {key: int(i == 0) for i, key in enumerate(keys)}})
         elif payload.get("max_tokens") == 32:
             content = '{"purpose":"CURRENT"}'
@@ -124,12 +124,15 @@ async def test_local_decisions(transport):
 
 
 @pytest.mark.asyncio
-async def test_invalid_distribution_never_becomes_a_decision(monkeypatch):
+@pytest.mark.parametrize("name", ["intent", "act"])
+async def test_invalid_distribution_never_becomes_a_decision(monkeypatch, name):
     async def invalid(slot, payload, **kwargs):
-        for content in ('{}', '{"probabilities":{"A":1,"B":1}}', '{"probabilities":{"A":true,"B":0}}'):
+        for content in ('{}', '{"probabilities":{"A":1,"B":1}}', '{"probabilities":{"A":true,"B":0}}',
+                        '{"probabilities":{"1":true}}', '{"probabilities":{"1":1,"2":1}}',
+                        '{"probabilities":{"1":0.8}}', '{"probabilities":{"1":1,"3":0}}'):
             assert kwargs["content_validator"](content) == "bad_distribution"
         return {"choices": [{"message": {"content": content}}]}
 
     monkeypatch.setattr(router, "call_chain", invalid)
     with pytest.raises(router.LLMChainExhausted, match="bad_distribution"):
-        await router.local_choice("test", [("A", "A"), ("B", "B")], name="act", timeout=1)
+        await router.local_choice("test", [("A", "A"), ("B", "B")], name=name, timeout=1)

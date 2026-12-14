@@ -390,6 +390,8 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         fd.failures, fd.timing = failures, timing
         fd.clarify_a = act_clarify
         fd.intent_source = (source if decision_cloud_enabled() else 'local') if intent is not None else None
+        if getattr(intent, 'account', None) in ('glm_a', 'glm_c', 'glm_b', 'local'):
+            fd.intent_source = intent.account
         fd.choice_probs = intent or {}
         timing['fallbackMs'] = int((time.time() - t0) * 1000)
         return fd
@@ -425,7 +427,12 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         clarify_p = float(act.get('NEED_CLARIFY', 0.0))
         ask_source = act_source
     if b_primary:
-        timing['askSource' + {'b_intent': 'BIntent', 'c_intent': 'CIntent', 'local_intent': 'LocalIntent', 'unknown_intent': 'UnknownIntent', 'qwen_act': 'QwenAct', 'aliyun_act': 'AliyunAct'}[ask_source]] = 1
+        source_labels = {
+            'b_intent': 'BIntent', 'c_intent': 'CIntent', 'local_intent': 'LocalIntent',
+            'glm_a_intent': 'GlmAIntent', 'glm_c_intent': 'GlmCIntent', 'glm_b_intent': 'GlmBIntent',
+            'unknown_intent': 'UnknownIntent', 'qwen_act': 'QwenAct', 'aliyun_act': 'AliyunAct',
+        }
+        timing['askSource' + source_labels[ask_source]] = 1
         timing['askThresholdMilli'] = round(clarify_t * 1000)
         logger.info('decision fallback askSource=%s askThreshold=%s', ask_source, clarify_t)
     sig: Dict[str, Any] = dict(intent=intent, act=act, clarify_p=clarify_p)
