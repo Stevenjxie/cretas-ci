@@ -111,6 +111,30 @@ class ApsConstraintGeneratorJpaContractTest {
         lineId = line(F, "一号线").getId();
     }
 
+    @Test
+    void standardPreviewReadsPersistedSharesOnceAndDoesNotCreateOrChangePlans() {
+        product(F, "PT-A", "A", "800", "kg");
+        plan(F, "PP-OLD", "OLD", "PT-A", "200", "kg", null);
+        plan(F, "PP-NEW", "NEW", "PT-A", "700", "kg", null);
+        generator.generate(F, request(DAY, "PP-OLD"), 7L);
+        em.flush();
+        em.clear();
+        long before = lineScheduleRepository.count();
+        assertThat(before).isPositive();
+        var preview = generator.previewStandardCapacity(F,
+                new com.cretas.aims.dto.scheduling.StandardCapacityPreview.Request(
+                        DAY, 1, lineId, List.of("PP-NEW")));
+        assertThat(preview.occupiedDays()).isEqualByComparingTo("0.25");
+        assertThat(preview.loadRate()).isEqualByComparingTo("1.125");
+        assertThat(preview.items().get(0).suggested()).isEqualByComparingTo("600");
+        em.flush();
+        em.clear();
+        assertThat(lineScheduleRepository.count()).isEqualTo(before);
+        var unchanged = planRepository.findByIdAndFactoryId("PP-NEW", F).orElseThrow();
+        assertThat(unchanged.getPlannedQuantity()).isEqualByComparingTo("700");
+        assertThat(unchanged.getStatus()).isEqualTo(ProductionPlanStatus.PENDING);
+    }
+
     // ==================== 场景 1: 同一设备两个产品同日 → 被错开 ====================
 
     @Test

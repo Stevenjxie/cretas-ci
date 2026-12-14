@@ -87,7 +87,7 @@ public class ScheduleConstraintReader {
     public record Constraints(Map<String, PlanConstraint> byPlan, List<FixedOccupancy> fixed,
                               List<EquipmentDayBlock> blocks, Map<String, String> equipmentLabels,
                               Map<String, List<Need>> materialNeeds, Map<String, Supply> materialSupply,
-                              List<String> warnings) {
+                              List<String> warnings, Set<String> alreadyScheduled) {
     }
 
     public Constraints read(String factoryId, LocalDate firstDay, String lineId, List<PlanInput> plans,
@@ -181,7 +181,8 @@ public class ScheduleConstraintReader {
             byPlan.put(id, new PlanConstraint(equipmentByPlan.getOrDefault(id, Set.of()), unavailable.get(id),
                     predecessors.getOrDefault(id, Set.of()), List.copyOf(notes.get(id))));
         }
-        return new Constraints(byPlan, fixed, blocks, equipment.labels(), needs, supply, warnings);
+        return new Constraints(byPlan, fixed, blocks, equipment.labels(), needs, supply, warnings,
+                Set.copyOf(alreadyScheduled));
     }
 
     // ==================== 设备 ====================

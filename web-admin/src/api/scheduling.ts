@@ -8,6 +8,35 @@ import { toDateString } from '@/utils/dateFormat';
 
 // ==================== 类型定义 ====================
 
+export interface StandardCapacityPreview {
+  productionLineId: string;
+  lineName: string;
+  firstDay: string;
+  days: number;
+  occupiedDays: number;
+  loadRate?: number | null;
+  items: Array<{
+    planId: string;
+    planNumber: string;
+    productName: string;
+    unit: string;
+    standardUnit?: string;
+    standardPerDay?: number | null;
+    theoretical?: number | null;
+    historyPerDay?: number | null;
+    rawInputHistory: boolean;
+    remaining?: number | null;
+    suggested?: number | null;
+    status: string;
+  }>;
+}
+
+export function previewStandardCapacity(factoryId: string, request: {
+  firstDay: string; days: number; productionLineId: string; planIds: string[];
+}) {
+  return post<StandardCapacityPreview>(`/${factoryId}/scheduling/standard-capacity/preview`, request);
+}
+
 export interface SchedulingPlan {
   id: string;
   factoryId: string;
