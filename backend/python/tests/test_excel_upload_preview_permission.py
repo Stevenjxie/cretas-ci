@@ -184,3 +184,54 @@ async def test_upload_spec_on_java_request(monkeypatch, path, allowed):
     assert specs == ["UPLOAD"]
     for amount in ("98765", "54321"):
         assert (amount in response.text) is allowed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["detect-regions", "preview"])
+async def test_viewer_preserves_operating_cells_by_position(upload, path):
+    labels = ["单号", "ID", "output_quantity", "规格", "spec", None, None, "金额ID", "cost_code", "销售收入"]
+    row = ["QA-D01", 123, 12, "500g", "10kg", "华东", 98765, 54321, 43210, 87654]
+    result = await upload(path, False, [labels, row, row])
+    rows = result["regions"][0]["previewData"] if path == "detect-regions" else result["rows"]
+    assert [list(map(str, r[:6])) for r in rows] == [list(map(str, row[:6]))] * 2
+    assert [r[6:] for r in rows] == [[None] * 4] * 2
+
+
+@pytest.mark.asyncio
+async def test_viewer_vetoes_suspicious_dimensions(upload):
+    result = await upload("detect-regions", False, [
+        ["日期", "客户", "区域", "规格", "批次号", "币种", "订单号"],
+        ["2026/12/14", "甲", "华北", "500g", "B-01", "XCG", "QA-D01"],
+        ["1200/30", "三万", "一千二百", "￥123", "DEM-01", "人民币", "QA-D02"],
+    ])
+    assert result["regions"][0]["previewData"] == [
+        [None] * 5 + ["XCG", "QA-D01"], [None] * 5 + ["人民币", "QA-D02"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", [False, True])
+async def test_export_json_declares_masked_columns(upload, grant, monkeypatch):
+    import json
+    from unittest.mock import AsyncMock
+    from services.structure_detector import StructureDetector
+
+    monkeypatch.setattr(StructureDetector, "_call_llm", AsyncMock(return_value=None))
+    monkeypatch.setattr(StructureDetector, "_call_llm_vl", AsyncMock(return_value=None))
+    result = await upload("export/json", grant, [["单号", *HEADERS], *[["QA-D01", *r] for r in ROWS]])
+    assert result["maskedColumns"] == ([] if grant else HEADERS[3:])
+    row = json.loads(result["content"])["rows"][0]
+    assert row["单号"] == "QA-D01"
+    assert row["销售收入"] == (98765 if grant else None)
+
+
+@pytest.mark.asyncio
+async def test_amount_hint_vetoes_even_a_registered_code(upload, monkeypatch):
+    from smartbi.api import chat
+
+    # Exercise the override independently of today's exact whitelist.
+    aliases = {"费用编号", "收入编号", "revenue_id", "cost_code", "利润号"}
+    monkeypatch.setattr(chat, "_OPERATING_DIMENSIONS", chat._OPERATING_DIMENSIONS | aliases)
+    row = [123, *([98765] * len(aliases))]
+    result = await upload("preview", False, [["ID", *sorted(aliases)], row, row])
+    assert result["rows"] == [[123, *([None] * len(aliases))]] * 2
+    assert result["maskedColumns"] == sorted(aliases)

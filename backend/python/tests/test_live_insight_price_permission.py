@@ -458,3 +458,20 @@ async def test_implicit_upload_uses_upload_policy(entry, monkeypatch, stream, al
     assert policy.specs == ["UPLOAD"]
     reply = dict(_events(response))["done"] if stream else response.json()
     assert reply["success"] and reply["answer"] == ("98765" if allowed else "7")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_business_fallback_uses_regular_policy(entry, monkeypatch, stream):
+    client, policy = entry
+    policy.sales_allowed = False
+    policy.allowed = True
+    source = AsyncMock(return_value=(None, None))
+    monkeypatch.setattr(chat, "_general_analysis_source", source)
+    monkeypatch.setattr("smartbi.agent.synthesis_router.match_factory_synthesis", lambda _: False)
+    monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=None))
+    path = "/api/chat/general-analysis" + ("-stream" if stream else "")
+    response = await client.post(path, json={"query": "分析经营情况", "allow_tenant_data_fallback": True},
+                                 headers=headers(role="viewer", stream=stream))
+    assert response.status_code == 200
+    assert policy.specs == ["SALES_OR_FINANCE"]
+    source.assert_awaited_once()

@@ -1296,14 +1296,14 @@ _OPERATING_DIMENSIONS = _PROSE_DIMENSIONS | {
     "订单日期", "订单时间", "时间", "年月", "下单时间", "生产日期", "销售日期", "发货日期",
     "order_date", "order_time", "time", "datetime", "timestamp", "time_period", "production_date", "sales_date",
     "编码", "编号", "产品编码", "产品编号", "商品编码", "商品编号", "客户编码", "客户编号", "门店编码", "门店编号",
-    "供应商编码", "供应商编号", "订单编号", "订单号", "批次号", "工单号", "sku", "code", "id", "product_code",
+    "供应商编码", "供应商编号", "订单编号", "单号", "规格", "spec", "", "订单号", "批次号", "工单号", "sku", "code", "id", "product_code",
     "product_id", "sku_code", "customer_code", "supplier_code", "store_code", "order_id", "order_no",
     "产品名", "商品名称", "客户", "客户名称", "供应商", "供应商名称", "门店名称", "商品分类", "产品分类", "状态", "订单状态",
     "customer", "customer_name", "supplier", "supplier_name", "store_name", "status", "order_status",
     "省份", "省", "城市", "市", "区域", "网点", "网点名称", "province", "city", "area", "outlet",
     "币种", "币种代码", "货币代码", "currency", "currency_code",
 }
-# ISO 4217 identifiers (iso-codes), never a free-form currency description.
+# Pin both ISO lists (including legacy JDK codes) so currency prefixes cannot become visible IDs.
 _CURRENCY_CODES = frozenset((
     "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP "
     "BYN BZD CAD CDF CHF CLP CNY COP CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP "
@@ -1312,7 +1312,10 @@ _CURRENCY_CODES = frozenset((
     "MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB "
     "RWF SAR SBD SCR SDG SEK SGD SHP SLL SOS SRD SSP STD SVC SYP SZL THB TJS TMT TND TOP TRY TTD "
     "TWD TZS UAH UGX USD UYU UZS VEF VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD XDR XOF XPD XPF "
-    "XPT XSU XTS XUA XXX YER ZAR ZMW ZWL MRU STN SLE VES VED UYW ZWG XCG"
+    "XPT XSU XTS XUA XXX YER ZAR ZMW ZWL MRU STN SLE VES VED UYW ZWG XCG "
+    "ADP AFA ATS AYM AZM BEF BGL BOV BYB BYR CHE CHW CLF COU CSD CYP DEM EEK ESP FIM "
+    "FRF GHC GRD GWP IEP ITL LTL LUF LVL MGF MTL MXV MZM NLG PTE ROL RUR SDD SIT SKK "
+    "SRG TMM TPE TRL USN USS UYI VEB XAD XFO XFU YUM ZMK ZWD ZWN ZWR"
 ).split())
 _UPLOAD_CURRENCY_CODE_FIELDS = {"币种", "币种代码", "货币代码", "currency", "currency_code"}
 _CURRENCY_NAMES = {"人民币", "美元", "欧元", "英镑", "日元", "港币", "港元", "澳元", "加元", "新加坡元", "韩元", "新台币", "RMB"}
@@ -1328,6 +1331,10 @@ def _safe_upload_dimension(field, value):
         currency = value.strip().upper()
         return currency in _CURRENCY_CODES or currency in _CURRENCY_NAMES
     code = field.endswith(("编码", "编号", "号", "_id", "_code", "_no")) or field in {"sku", "id", "code"}
+    if code:
+        from smartbi.services.dashboard_price_projection import names_money
+        if names_money(field):
+            return False
     if type(value) is int:
         return code and value >= 0
     if not isinstance(value, str):
@@ -1335,7 +1342,9 @@ def _safe_upload_dimension(field, value):
     text = unicodedata.normalize("NFKC", value).strip()
     if "元" in text or any(unicodedata.category(c) == "Sc" for c in text) or _restricted_text_has_amount(text):
         return False
-    if _CELL_DATE.fullmatch(text) or re.fullmatch(r"(?:\d{4}-\d\d?-\d\d?[ T])?\d\d?:\d\d(?::\d\d(?:\.\d+)?)?Z?", text):
+    if field in {"spec", "规格"} and _is_number_with_physical_unit(text):
+        return True
+    if _CELL_DATE.fullmatch(text) or _CELL_TIME.fullmatch(text):
         return True
     if not re.search(r"\d", text):
         return True
@@ -1396,8 +1405,14 @@ _PHYSICAL_UNITS = frozenset(
 )
 _CELL_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 _CELL_NUMBER_UNIT = re.compile(r"([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([^\d\s,.+-]+)")
+_MONTH_PART = r"(?:0?[1-9]|1[0-2])"
+_DAY_PART = r"(?:0?[1-9]|[12][0-9]|3[01])"
 _CELL_DATE = re.compile(
-    r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d{4}年(?:\d{1,2}月(?:\d{1,2}[日号])?)?|\d{1,2}月(?:\d{1,2}[日号])?"
+    rf"\d{{4}}[-/]{_MONTH_PART}(?:[-/]{_DAY_PART})?|\d{{4}}年(?:{_MONTH_PART}月(?:{_DAY_PART}[日号])?)?"
+    rf"|{_MONTH_PART}月(?:{_DAY_PART}[日号])?"
+)
+_CELL_TIME = re.compile(
+    rf"(?:\d{{4}}-{_MONTH_PART}-{_DAY_PART}[ T])?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?Z?"
 )
 _CELL_CODE = re.compile(r"([A-Za-z]{1,4})[-_]?\d+")
 # Letter prefixes that name a currency or a price list are not business codes.
@@ -1631,7 +1646,9 @@ async def _restricted_general_analysis(
     request: GeneralAnalysisRequest, http_request: Request, factory_id: str, upload_id: Optional[int], locale: str,
 ) -> GeneralAnalysisResponse:
     start = time.monotonic()
-    source_rows, source_upload_id = await _general_analysis_source(request, factory_id, upload_id)
+    source = getattr(http_request.state, "fallback_source", None)
+    source_rows, source_upload_id = source if source is not None else await _general_analysis_source(
+        request, factory_id, upload_id)
     rows = _restricted_operating_rows(source_rows)
     internal = getattr(http_request.state, "auth_method", None) == "internal"
     query = request.effective_query
@@ -1761,6 +1778,14 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
         llm_turn_usage.end_turn(token)
 
 
+async def _fallback_source(request, http_request, factory_id):
+    # Bind the permission decision and the restricted response to the same lookup.
+    source = await _general_analysis_source(request, factory_id, None)
+    http_request.state.fallback_source = source
+    http_request.state.upload_price_scope = source[1] is not None
+    return source
+
+
 async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     factory_id = _require_trusted_factory_id(http_request)
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
@@ -1768,8 +1793,11 @@ async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: 
     upload_probe = isinstance(probe, dict) and probe.get("upload_id") is not None
     # Without a selected sheet, the general analysis can still read the tenant's latest upload.
     fallback = request.allow_tenant_data_fallback and probe is None and not request.chart_context
-    if upload_id is not None or request.data or upload_probe or fallback:
+    source = None
+    if upload_id is not None or request.data or upload_probe:
         http_request.state.upload_price_scope = True
+    elif fallback:
+        source = await _fallback_source(request, http_request, factory_id)
     if request.source_scope and upload_id is None:
         raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
     locale = request_ai_locale(http_request)
@@ -1788,14 +1816,14 @@ async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: 
     if (chart_answer := await _ask_chart_answer(request, upload_id, locale)) is not None:
         return GeneralAnalysisResponse(**chart_answer)
     selected_upload = request.has_selected_upload(upload_id)
-    source = None
     if selected_upload or (request.allow_tenant_data_fallback and not request.data):
-        if not getattr(http_request.state, "upload_price_scope", False):
-            # A business chart follow-up was not handled and will fall through to an upload.
-            http_request.state.upload_price_scope = True
-            if not await can_view_insight_prices(http_request):
-                return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
-        source = await _general_analysis_source(request, factory_id, upload_id)
+        if source is None:
+            if getattr(http_request.state, "upload_price_scope", False):
+                source = await _general_analysis_source(request, factory_id, upload_id)
+            else:
+                source = await _fallback_source(request, http_request, factory_id)
+                if source[1] is not None and not await can_view_insight_prices(http_request):
+                    return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
         _, source_upload_id = source
         if source_upload_id is not None or selected_upload or upload_id is not None:
             return await _bound_upload_json(
@@ -2452,8 +2480,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 yield _sse_event("done", {"success": False, "answer": failure})
 
             return _analysis_stream_response(http_request, source_failed(), prelocalized=True)
-    if request.allow_tenant_data_fallback and not production_synthesis:
-        http_request.state.upload_price_scope = True
+    if production_synthesis:
+        allow_upload_read = False
+    elif request.allow_tenant_data_fallback and validated_upload_id is None and not request.data:
+        source = await _fallback_source(request, http_request, trusted_factory_id)
+        # A DB decision must never authorize a later upload selection.
+        allow_upload_read = source[1] is not None
     can_view_prices = await can_view_insight_prices(http_request)
     if not can_view_prices and not production_synthesis:
         async def restricted_events():
@@ -2793,7 +2825,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 # 味美 11-19 (B3): 「全部数据」(没选数据源) 时先按问题和各表列名/表名的重合度
                 # 选表; 一份都不沾边才走下面原来的模板匹配 / 行数最多。
                 if (
-                    request.allow_tenant_data_fallback
+                    allow_upload_read and request.allow_tenant_data_fallback
                     and not upload_id
                     and not request.template_code
                     and user_q
@@ -2826,7 +2858,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 pool = await get_pg_pool()
                 matched_code = request.template_code
                 use_legacy_materialization = cache_identity() is None
-                if request.allow_tenant_data_fallback and not upload_id and pool is not None:
+                if allow_upload_read and request.allow_tenant_data_fallback and not upload_id and pool is not None:
                     async with pool.acquire() as conn:
                         if matched_code and use_legacy_materialization:
                             row = await conn.fetchrow(
