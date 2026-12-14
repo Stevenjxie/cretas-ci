@@ -528,6 +528,40 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
+    void gapRollsForwardEachOwnerAndRejectsOverdrawEvenWhenPhysicalTotalIsPositive() {
+        LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
+        Long owner = material.getCreatedBy();
+        var own = batch("OWN-GAP", SOURCE, first.minusDays(1), "30", "20", owner);
+        own.setSourceDocType("OPENING");
+        own.setUnitPrice(new BigDecimal("2.50"));
+        persistClosingSnapshot(first.minusDays(1), new BigDecimal("30"), BigDecimal.ZERO, new BigDecimal("75"));
+        var customer = batch("CUSTOMER-GAP", SOURCE, first, "20", "5", owner);
+        customer.setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+        var time = first.atTime(9, 0);
+        consumption(customer, "5", "RAW_MATERIAL", time, time, owner);
+        consumption(own, "20", "RAW_MATERIAL", time, time, owner);
+        em.flush();
+
+        LocalDate next = first.plusDays(1);
+        var line = ledger.getLedger(FACTORY, next, next, MATERIAL).getFirst();
+        assertThat(line.getOpeningQty()).isEqualByComparingTo("25");
+        assertThat(line.getCustomerOpeningQty()).isEqualByComparingTo("15");
+        assertThat(line.getOwnOpeningQty()).isEqualByComparingTo("10");
+        assertThat(line.getOpeningAmount()).isEqualByComparingTo("25");
+        assertThat(line.getMovingAvgUnitPrice()).isEqualByComparingTo("2.5");
+
+        consumption(own, "11", "RAW_MATERIAL", time.plusDays(1), time.plusDays(1), owner);
+        em.flush();
+        for (var date : List.of(next, next.plusDays(1))) {
+            var invalid = ledger.getLedger(FACTORY, date, date, MATERIAL).getFirst();
+            assertThat(invalid.isQuantityUnknown()).isTrue();
+            assertThat(invalid.isAmountUnknown()).isTrue();
+            assertThat(invalid.getUnknownReason()).isEqualTo("NEGATIVE_OWN_STOCK");
+            assertThat(invalid.getClosingAmount()).isNull();
+        }
+    }
+
+    @Test
     void postedSettlementWithMissingBatchMakesOwnershipUnknown() {
         LocalDate day = transferDay.minusDays(15);
         var stock = batch("UNRESOLVED-OPEN", SOURCE, day, "10", "0", material.getCreatedBy());

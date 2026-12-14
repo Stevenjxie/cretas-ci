@@ -716,7 +716,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 throw new UnknownBalance("INVALID_SETTLEMENT_REVERSAL");
             }
             OpeningBalance opening = warehouseId == null
-                    ? resolveOpening(factoryId, mt.getId(), start, openingSnap, readMode)
+                    ? resolveOpening(factoryId, mt, start, openingSnap, readMode)
                     : reconstructOpening(factoryId, mt.getId(), start, warehouseId);
             return calculatePeriod(factoryId, mt, start, end, opening, openingSnap != null, readMode, warehouseId);
         } catch (UnknownBalance e) {
