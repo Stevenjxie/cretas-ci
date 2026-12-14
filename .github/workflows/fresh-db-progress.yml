@@ -175,6 +175,18 @@ jobs:
           cache: ${{ runner.environment == 'github-hosted' && 'maven' || '' }}
           cache-dependency-path: workflow-source/backend/java/cretas-api/pom.xml
 
+      # 2026-12-15: 上面 setup-java 那份缓存来自 `mvn test`, 不含本闸 `mvn package` 要的打包阶段插件 ⇒ 每次现下,
+      # 12-14 两次被 Maven Central 429 / 取不到打红 (run 49208147009、49131497121, 都靠人工重跑)。
+      # maven-cache-warm.yml 的 warm-package 在 main 上真跑一次 package 后存成 maven-freshdb-*; 这里叠在上面恢复。
+      # 没命中 (还没预热 / 被淘汰) 就退化成现状, 不会更慢。自建机共用常驻 ~/.m2, 不恢复 (理由同 java-gate-pr.yml)。
+      - name: Restore Maven repository with package-phase plugins (warmed on main)
+        if: ${{ runner.environment != 'self-hosted' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-freshdb-${{ hashFiles('workflow-source/backend/java/cretas-api/pom.xml') }}
+          restore-keys: maven-freshdb-
+
       # After setup-java: on GitHub-hosted the default java is not 21 until setup-java runs.
       - name: Fresh DB runner preflight
         id: preflight

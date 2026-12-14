@@ -66,3 +66,43 @@ jobs:
           "$MVN" -B test -Dtest="$TEST" -Dsurefire.failIfNoSpecifiedTests=false -Dspring.profiles.active=test \
             -DargLine="-XX:+EnableDynamicAgentLoading -Xshare:off -Xmx3g"
           du -sm ~/.m2/repository | sed 's/^/READING: m2_size_mb=/'
+
+  # 2026-12-15: Fresh DB progress ratchet 跑的是 `mvn package` (打可执行 jar), 上面那份缓存只来自 `mvn test`,
+  # 不含打包阶段的插件 (maven-jar-plugin、spring-boot repackage 及其依赖) ⇒ Fresh DB 每次现下。
+  # 12-14 两次红都在这: run 49208147009 maven-jar-plugin:pom:3.3.0 被 Maven Central 429;
+  # run 49131497121 maven-common-artifact-filters / maven-shade-plugin 取不到 (当时缓存已命中 158MB)。
+  # 单独一个 key (maven-freshdb-*): 在 maven-gate 那份之上真跑一次 package 再保存, Java Gate 的缓存不动。
+  warm-package:
+    needs: warm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      # 精确 key 命中 -> 跳过; 否则从 maven-gate 那份起步 (restore-keys 命中不算 cache-hit), 跑完保存成完整的一份。
+      - name: Maven repository cache (with package-phase plugins)
+        id: m2pkg
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-freshdb-${{ hashFiles('backend/java/cretas-api/pom.xml') }}
+          restore-keys: |
+            maven-gate-${{ hashFiles('backend/java/cretas-api/pom.xml') }}
+            maven-gate-
+
+      - name: Resolve package-phase plugins (same command as fresh-db-gate.sh)
+        if: steps.m2pkg.outputs.cache-hit != 'true'
+        working-directory: backend/java/cretas-api
+        env:
+          MAVEN_OPTS: -Xmx2g
+        run: |
+          set -euo pipefail
+          MVN=$(bash "$GITHUB_WORKSPACE/scripts/ci/resolve-maven.sh")
+          "$MVN" -B package -Dmaven.test.skip=true
+          du -sm ~/.m2/repository | sed 's/^/READING: m2_pkg_size_mb=/'
