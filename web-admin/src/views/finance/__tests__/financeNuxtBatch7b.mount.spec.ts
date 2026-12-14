@@ -254,6 +254,30 @@ describe('accounting-period 期间结账', () => {
   });
   const setup = (rows: unknown[]) => mocks.get.mockResolvedValue({ success: true, data: rows });
 
+  it.each([
+    [403, false],
+    [500, true],
+    [undefined, true],
+  ] as const)('snapshot request status %s shows warning = %s', async (status, warning) => {
+    setup([period('CLOSED'), period('PENDING_CLOSE', 3)]);
+    mocks.skips.mockClear().mockRejectedValueOnce(Object.assign(new Error('fetch failed'), { status }));
+    const w = mount(PeriodPage, { global: { stubs } });
+    await flushPromises();
+    expect(mocks.skips).toHaveBeenCalledTimes(1);
+    expect(w.text().includes('无法读取库存快照')).toBe(warning);
+    expect(btn(w, '确认结账').attributes('disabled')).toBeUndefined();
+  });
+
+  it.each([{}, { success: true, data: [null] }, { success: true, data: [{}] }])(
+    'warns on malformed snapshot response %j', async response => {
+      setup([period('CLOSED')]);
+      mocks.skips.mockResolvedValueOnce(response);
+      const w = mount(PeriodPage, { global: { stubs } });
+      await flushPromises();
+      expect(w.text()).toContain('无法读取库存快照');
+    },
+  );
+
   it('shows skipped materials and reasons without disabling close', async () => {
     setup([period('CLOSED'), period('PENDING_CLOSE', 3)]);
     mocks.skips.mockResolvedValueOnce({ success: true, data: [

@@ -203,12 +203,16 @@ async function loadSnapshotSkips(context: ActionContext, request: number) {
       { preserveResponseKeys: true },
     );
     if (request !== periodRequest || !isCurrentAction(context)) return;
-    if (!result.success || !Array.isArray(result.data)) {
+    if (result?.success !== true || !Array.isArray(result.data) ||
+        !result.data.every(row => [row?.periodId, row?.materialId, row?.reason]
+          .every(field => typeof field === 'string' && field.trim().length > 0))) {
       skipsUnavailable.value = true;
       return;
     }
     snapshotSkips.value = result.data;
-  } catch {
+  } catch (error) {
+    // Finance readers may lack analytics access to this optional list.
+    if (error && typeof error === 'object' && 'status' in error && error.status === 403) return;
     if (request === periodRequest && isCurrentAction(context)) skipsUnavailable.value = true;
   }
 }

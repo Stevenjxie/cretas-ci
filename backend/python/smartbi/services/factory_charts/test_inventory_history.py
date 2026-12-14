@@ -14,6 +14,22 @@ from .test_cashflow_permissions import (
 )
 
 
+@pytest.mark.parametrize('role,factory', [
+    ('procurement_manager', 'F006'),
+    ('cashier', 'F006'),
+    ('warehouse_manager', 'F006'),
+    ('finance_manager', 'other'),
+])
+async def test_snapshot_skips_require_analytics_and_same_factory(role, factory, monkeypatch):
+    async def unexpected_read(_factory):
+        pytest.fail('denied snapshot list must not reach storage')
+
+    monkeypatch.setattr(finance_sources, 'snapshot_skips', unexpected_read)
+    async with caller(role=role) as client:
+        response = await client.get('/inventory-snapshot-skips', params={'factory_id': factory})
+        assert response.status_code == 403
+
+
 @pytest_asyncio.fixture
 async def snapshots(finance_http, monkeypatch):
     responses, _, _ = finance_http
