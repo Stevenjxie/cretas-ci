@@ -330,3 +330,22 @@ def test_chat_busy_wait_and_27b_window_share_one_local_budget(configured_router,
     model, cap, started = attempts[-1]
     assert cap == hop_8b
     assert started + cap <= wait_budget + hop_8b + 1e-6
+
+
+def test_router_sends_its_own_attempt_timeout_to_the_local_proxy_only(configured_router, monkeypatch):
+    """入口: call_chain。发给 mini 的每次非流式请求带上本次尝试的超时; 发给别家的不带。"""
+    router, seen = configured_router, []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        seen.append((account, json['model'], timeout.read, (headers or {}).get(router._LOCAL_DEADLINE_HEADER)))
+        if account != 'local_canada' or json['model'] == P27[1]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        return httpx.Response(200, json={'model': P8[1], 'choices': [{'message': {'content': 'a long enough answer'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    local = [row for row in seen if row[0] == 'local_canada']
+    assert [row[1] for row in local] == [P27[1], P8[1]] and len(seen) > len(local)        # 两类请求都真的发了
+    assert all(row[3] == str(int(row[2] * 1000)) for row in local)
+    assert all(row[3] is None for row in seen if row[0] != 'local_canada')

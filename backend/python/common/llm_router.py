@@ -2772,6 +2772,7 @@ _LOCAL_27B_MAX_ELAPSED_S = float((os.getenv("LLM_LOCAL_27B_MAX_ELAPSED_S") or "1
 _LOCAL_27B_ATTEMPT_TIMEOUT_S = 4.0
 _CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
+_LOCAL_DEADLINE_HEADER = "X-Cretas-Deadline-Ms"  # 与 docs/ops/local-llm-canada-mini/proxy.py 的 DEADLINE_HEADER 同名
 _INSIGHTS_STREAM_GATE = "insights-stream"
 
 
@@ -3583,6 +3584,10 @@ async def _call_chain_attempts(
                     request_timeout = min(request_timeout, _LOCAL_ATTEMPT_TIMEOUT_S)
                 if attempt_27b is not None:
                     request_timeout = min(request_timeout, attempt_27b)
+                if account == _LOCAL_ACCOUNT:
+                    # 告诉 mini 上的代理我们最多等多久: 到点没轮到就不再发给模型, 到点没答完就停掉这次生成。
+                    # 否则这边超时了, 那边照样排队跑完, 下一个请求排在没人读的工作后面 (CHAT-BUSY-1213)。
+                    headers = {**headers, _LOCAL_DEADLINE_HEADER: str(max(1, int(request_timeout * 1000)))}
                 is_aurora_chart = account == _AURORA_CHART_PAIR[0]
                 # Apr 28 2026 (post-review P1, then reviewer round 2 correction):
                 # API consistency only — bare `timeout=timeout` and
