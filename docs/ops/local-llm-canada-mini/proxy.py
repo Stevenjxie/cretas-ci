@@ -62,7 +62,7 @@ MIN_USEFUL_S = _ms_env("CRETAS_LLM_MIN_USEFUL_MS", 1500)
 # which the router counts toward its breaker. So the main model gets its own, larger floor.
 MIN_USEFUL_MAIN_S = _ms_env("CRETAS_LLM_MIN_USEFUL_MS_MAIN", 2500)
 SLOT_GATE = os.environ.get("CRETAS_LLM_SLOT_GATE", "1").strip() != "0"
-DROP = {"enable_thinking", "thinking_budget", "logprobs", "top_logprobs", "stream_options", "response_format_ext"}
+DROP = {"enable_thinking", "thinking_budget", "logprobs", "top_logprobs", "response_format_ext"}
 
 
 def _resident_models():
@@ -216,6 +216,9 @@ class H(BaseHTTPRequestHandler):
             req.pop(k, None)
         req.setdefault("reasoning_effort", "none")
         req["stream"] = bool(req.get("stream"))
+        options = req.pop("stream_options", None)
+        if req["stream"] and isinstance(options, dict) and options.get("include_usage") is True:
+            req["stream_options"] = {"include_usage": True}
         started = time.monotonic()
         budget = _deadline_seconds(self.headers.get(DEADLINE_HEADER))
         slot = SLOTS.get(model) if SLOT_GATE else None
