@@ -284,19 +284,24 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         return repository.save(req);
     }
 
-    private LeaveRequest checkWithdrawal(LeaveRequest req, Long userId) {
-        if (userId == null || !userId.equals(req.getUserId())) {
-            throw new BusinessException(403, "只能撤回本人的请假申请");
-        }
-        String zone = factorySettings.findByFactoryId(req.getFactoryId())
+    @Override
+    @Transactional(readOnly = true)
+    public LocalDate withdrawalToday(String factoryId) {
+        String zone = factorySettings.findByFactoryId(factoryId)
                 .map(settings -> settings.getTimezone()).filter(value -> !value.isBlank()).orElse("Asia/Shanghai");
-        LocalDate today;
         try {
-            today = LocalDate.now(ZoneId.of(zone.trim()));
+            return LocalDate.now(ZoneId.of(zone.trim()));
         } catch (DateTimeException invalidZone) {
             throw new BusinessException(409, "工厂时区配置无效，请联系管理员")
                     .withHint("请管理员修正工厂时区后，重新预览撤回申请。");
         }
+    }
+
+    private LeaveRequest checkWithdrawal(LeaveRequest req, Long userId) {
+        if (userId == null || !userId.equals(req.getUserId())) {
+            throw new BusinessException(403, "只能撤回本人的请假申请");
+        }
+        LocalDate today = withdrawalToday(req.getFactoryId());
         if (!req.getStartDate().isAfter(today)) {
             throw new BusinessException(409, "假期已开始，请联系主管处理")
                     .withHint("请向主管提供请假单号和实际休假日期，核对考勤记录。");
