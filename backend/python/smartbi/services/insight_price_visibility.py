@@ -17,12 +17,14 @@ _CURRENCY = (
     r"(?:CNY|RMB|USD|EUR|HKD|JPY|GBP|yuan|renminbi|euros?|dollars?|dollari|pounds?|sterling|sterline)(?![a-z])"
 )
 _DIGITS = r"[0-9]+(?:[,.][0-9]+|[ '’][0-9]{3}(?![0-9]))*"
-_NUMBER = rf"{_DIGITS}|[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+"
-_PRICE_LABEL = (
-    r"售价|单价|价格|成本|金额|营业额|销售额|营收|总额|利润|毛利|实付|应收|应付|"
-    r"\b(?:prices?|costs?|amounts?|revenues?|profits?|sales|turnover|margins?|"
-    r"prezz[oi]|cost[oi]|import[oi]|ricav[oi]|fatturat[oi]|util[ei]|profitt[oi]|margin[ei]|vendit[ae])\b"
-)
+CN_NUMERALS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟廿卅卌"
+_NUMBER = rf"{_DIGITS}|[{CN_NUMERALS}]+"
+# Same vocabulary as PriceFieldResponseAdvice. Prose needs word boundaries
+# even for key fragments (e.g. rent in current).
+_FINANCE_CN = "金额|价格|单价|售价|成本|利润|收入|营收|营业|营业额|销售额|总额|毛利|实付|应收|应付|费用|支出|租金|工资|薪酬|薪资|奖金|补贴|社保|税|增值税|税额|发票|报销|预算|实际额"
+_FINANCE_KEYS = "price|cost|amount|revenue|profit|expense|salary|wage|bonus|rent|tax|labor|labour"
+_FINANCE_WORDS = "prices|costs|amounts|revenues|profits|sales|turnover|margins?|prezz[oi]|cost[oi]|import[oi]|ricav[oi]|fatturat[oi]|util[ei]|profitt[oi]|margin[ei]|vendit[ae]"
+_PRICE_LABEL = rf"{_FINANCE_CN}|\b(?:{_FINANCE_KEYS}|{_FINANCE_WORDS})\b"
 _PRICE_LABEL_RE = re.compile(_PRICE_LABEL, re.IGNORECASE)
 _MONEY = re.compile(
     rf"(?:{_CURRENCY})\s*[-+−]?\s*(?:{_NUMBER})"

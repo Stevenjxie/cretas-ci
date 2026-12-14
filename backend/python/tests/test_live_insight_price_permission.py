@@ -566,3 +566,76 @@ async def test_db_only_skips_upload_answer_with_null_id():
     hit = await chat._cached_upload_answer(cache, FACTORY, query, None, allow_upload_read=True)
     assert hit == stored[FACTORY, query, None]
     cache.get.assert_awaited_once_with(FACTORY, query, None)
+
+
+@pytest.mark.parametrize("upload_allowed", [False, True])
+async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_allowed):
+    import asyncio
+    from smartbi.services.llm_answer_cache import LlmAnswerCache
+    from smartbi.services.query_normalizer import normalize_for_match
+
+    # Direct unsigned entry keeps the legacy cache enabled for both decisions.
+    http = SimpleNamespace(state=SimpleNamespace(factory_id=FACTORY, role="viewer", user_id=42),
+                           headers={}, is_disconnected=AsyncMock(return_value=False))
+    query = "分析经营情况"
+
+    async def bind_rows(request, factory_id, upload_id):
+        # Inject identical rows after source selection. Otherwise the DB-only
+        # no-data branch returns before either legacy cache call site.
+        request.data = [{"产品": "甲", "数量": 73}]
+        return None, 77 if upload_allowed else None
+
+    source = AsyncMock(side_effect=bind_rows)
+    specs = []
+
+    async def grant(request, spec):
+        specs.append(spec)
+        return request.state.factory_id == FACTORY and spec == ("UPLOAD" if upload_allowed else "SALES_OR_FINANCE")
+
+    read = AsyncMock(return_value=None)
+    write = AsyncMock()
+    pending = []
+
+    def spawn(coro):
+        task = asyncio.create_task(coro)
+        pending.append(task)
+        return task
+
+    @asynccontextmanager
+    async def acquire():
+        yield SimpleNamespace(fetchrow=AsyncMock(return_value=None), fetch=AsyncMock(return_value=[]),
+                              fetchval=AsyncMock(return_value=None))
+
+    async def model(self, prompt, *args, completion, **kwargs):
+        yield "经营数据不足，请补充统计范围。"
+        completion.completed = True
+
+    monkeypatch.setattr(chat, "_general_analysis_source", source)
+    monkeypatch.setattr(insight_price_visibility, "insight_price_grant_for_spec", grant)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm_stream_text", model)
+    monkeypatch.setattr(chat, "_capture_qa_distillation", AsyncMock())
+    monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=SimpleNamespace(acquire=acquire)))
+    monkeypatch.setattr("smartbi.agent.synthesis_router.match_factory_synthesis", lambda _: False)
+    monkeypatch.setattr("smartbi.api.materialized_analytics._spawn_bg", spawn)
+    monkeypatch.setattr("smartbi.services.llm_fallback_logger.log_fallback", AsyncMock(return_value=None))
+    monkeypatch.setattr("smartbi.services.row_level_qa.answer_row_level", AsyncMock(return_value=None))
+    monkeypatch.setattr(LlmAnswerCache, "get", read)
+    monkeypatch.setattr(LlmAnswerCache, "set", write)
+    response = await chat.general_analysis_stream(
+        chat.GeneralAnalysisRequest(query=query, allow_tenant_data_fallback=True), http)
+    body = "".join([chunk.decode() if isinstance(chunk, bytes) else chunk async for chunk in response.body_iterator])
+    for task in pending:
+        await task
+    source.assert_awaited_once()
+    assert specs == ["UPLOAD" if upload_allowed else "SALES_OR_FINANCE"]
+    done = dict(_events(httpx.Response(200, text=body)))["done"]
+    assert done["success"] and "经营数据不足" in done["answer"]
+    if upload_allowed:
+        read.assert_awaited_once()
+        assert read.await_args.args == (FACTORY, normalize_for_match(query), None)
+        write.assert_awaited_once()
+        assert write.await_args.kwargs["upload_id"] is None
+        assert write.await_args.kwargs["answer_text"] == done["answer"]
+    else:
+        read.assert_not_awaited()
+        write.assert_not_awaited()

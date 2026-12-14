@@ -57,7 +57,7 @@ from smartbi.services.question_chart import (
     PRODUCT_SHARE_CACHE_VERSION, explicitly_requested_metrics, is_product_revenue_share, product_revenue_share_month,
 )
 from smartbi.services.insight_price_visibility import (
-    OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, redact_amounts,
+    CN_NUMERALS as _CN_NUMERALS, OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, redact_amounts,
     parse_operating_quantity, restricted_chat_scope,
 )
 from smartbi.services.insights.answer_language import (
@@ -1439,19 +1439,20 @@ _CELL_CODE = re.compile(r"([A-Za-z]{1,4})[-_]?\d+")
 _PRICE_CODE_PREFIXES = frozenset({"P", "RMB", "CNY", "USD", "EUR", "HKD", "JPY", "GBP", "PHP", "RS", "INR", "KRW"})
 
 
-_CN_NUMERALS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟"
 _CN_NUMBER_CELL = re.compile(rf"[{_CN_NUMERALS}]+")
 _CN_MONEY_UNIT = re.compile(rf"[{_CN_NUMERALS}]\s*[块元圆点]|\d\s*圆")
 # Consume the whole run before checking its suffix, so 十一楼 cannot match just 十.
 _CN_RUN = re.compile(rf"([{_CN_NUMERALS}]+)\s*([号楼店层期区线路栋室班组]|车间)?")
-_CN_SCALE = re.compile(r"[十百千万亿拾佰仟]")
+_CN_SCALE = re.compile(r"[十百千万亿拾佰仟廿卅卌]")
 
 
 def _restricted_text_has_amount(text) -> bool:
     """One amount judgement for projected cells and the exit check."""
     return bool(contains_amount_label(text) or contains_amount(text)
                 or _CN_MONEY_UNIT.search(text) or _CN_NUMBER_CELL.fullmatch(text.strip())
-                or any(not run[2] and _CN_SCALE.search(run[1]) for run in _CN_RUN.finditer(text)))
+                or any(_CN_SCALE.search(number)
+                       and not (suffix and len(number) <= 2 and not re.search("[千仟万亿]", number))
+                       for number, suffix in _CN_RUN.findall(text)))
 
 
 def _is_number_with_physical_unit(text) -> bool:
