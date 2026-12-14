@@ -78,7 +78,7 @@ def post(monkeypatch):
                 return await client.get("/api/excel/uploads", headers=headers, params=data)
             res = await client.post("/api/excel/" + path, headers=headers,
                                     files={"file": ("test.xlsx", payload or stream.getvalue())}, data=data)
-        if specs:
+        if specs or (path == "analyze-workbook-stream" and grant is False):
             assert specs == ["UPLOAD"]
         if raw:
             return res
@@ -434,6 +434,62 @@ async def test_anonymous_stream_before_body():
                       "headers": [], "query_string": b""}, receive, send)
     assert send.await_args_list[0].args[0]["status"] == 401
     receive.assert_not_awaited()
+
+
+@pytest.mark.parametrize("note", [
+    "单价 1200/30 件", "成本 3500-12", "2025年13月", "1200/30", "2025-12-32",
+    "收入 2025年12月", "价 2025/12", "金额：2025-12", "单价 2025/12 件",
+    "2025年2月29日", "2025-00", "成本（含税） 2025-12", "2025-12 单价",
+    "1899年12月", "2100/12", "2025年12月32日",
+])
+def test_structure_sensitive_period(note):
+    view = excel._structure_text(note)
+    assert "隐藏" in view and not any(c.isdecimal() for c in view), view
+
+
+@pytest.mark.parametrize("note", ["2025-12 销售汇总", "2025年12月", "2024/02/29", "2024年2月29日"])
+def test_structure_reporting_period(note):
+    assert excel._structure_text(note) == note
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enrolled", [True, False])
+async def test_bearer_workbook_stream(post, monkeypatch, enrolled):
+    from common.llm_client import _egress_factory
+    from services.unified_analyzer import UnifiedAnalyzer
+    from smartbi.services.ai_levels import enrollments
+    from smartbi.tenant_ctx import get_factory_id
+
+    monkeypatch.setattr(enrollments, "factories", frozenset({"EXPORT"} if enrolled else ()))
+    seen = []
+    original = excel._preview_amounts_visible
+
+    async def observe(request):
+        assert "x-internal-secret" not in request.headers
+        assert request.headers["authorization"].startswith("Bearer ")
+        assert request.headers["content-type"].startswith("multipart/form-data")
+        state = request.state
+        assert (state.auth_method, state.factory_id, state.role, state.user_id) == ("jwt", "EXPORT", "viewer", 42)
+        assert getattr(state, "ai_verified_factory", None) == ("EXPORT" if enrolled else None)
+        assert not getattr(state, "upload_price_scope", False)
+        seen.append(await original(request))
+        return seen[-1]
+
+    async def events(self, file_bytes, cache_scope, **kwargs):
+        assert get_factory_id() == _egress_factory() == cache_scope.factory == "EXPORT"
+        assert cache_scope.permission == "viewer"
+        assert load_workbook(BytesIO(file_bytes)).active["D2"].value == 98765
+        yield {"event": "start", "data": {"total_sheets": 1, "sheet_names": ["金额 98765"]}}
+
+    monkeypatch.setattr(excel, "_preview_amounts_visible", observe)
+    monkeypatch.setattr(UnifiedAnalyzer, "analyze_all_sheets_stream", events)
+    before = get_factory_id(), _egress_factory()
+    res = await post("analyze-workbook-stream", False, raw=True)
+    assert res.status_code == 200 and seen == [False]
+    assert res.headers["content-type"].startswith("text/event-stream")
+    assert res.text.startswith("event: start\ndata: ") and "98765" not in res.text
+    assert json.loads(res.text.splitlines()[1][6:]) == {"total_sheets": 1, "sheet_names": [""]}
+    assert (get_factory_id(), _egress_factory()) == before
 
 
 @pytest.mark.asyncio

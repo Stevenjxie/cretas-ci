@@ -3471,15 +3471,35 @@ class ColumnInfoModel(BaseModel):
 def _structure_text(text):
     """Keep ordinary headings and counts, including price labels without figures."""
     import re
+    from datetime import date
+    from smartbi.api.chat import _CELL_DATE
+    from smartbi.services.insight_price_visibility import is_price_label
 
-    # A reporting period in a heading is not an unqualified figure.
-    parts = re.split(r"((?<!\d)\d{4}年(?:\d{1,2}月(?:\d{1,2}日)?)?|\b\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?\b)", text)
-    for i in range(0, len(parts), 2):
-        part = parts[i]
+    # Capture the entire candidate before validation, never a valid prefix of a bad month/day.
+    parts = re.split(r"((?<!\d)\d{4}(?:年(?:\d+月(?:\d+[日号])?)?|[-/]\d+(?:[-/]\d+)?))", text)
+    result = []
+    for i, part in enumerate(parts):
+        if i % 2:
+            prefix = re.split(r"[，,。；;\n]", parts[i - 1])[-1]
+            # Preserve year headings such as "2026年销售金额（元）".
+            suffix = "" if part.endswith("年") else re.split(r"[，,。；;\n]", parts[i + 1], 1)[0]
+            context = prefix + part + suffix
+            labelled = (contains_amount_label(context) or is_price_label(context)
+                        or "价" in context or "收入" in context)
+            if not labelled and _CELL_DATE.fullmatch(part) and part.startswith(("19", "20")):
+                try:
+                    fields = list(map(int, re.findall(r"\d+", part)))
+                    date(*(fields + [1, 1])[:3])
+                    result.append(part)
+                    continue
+                except ValueError:
+                    pass
+            result.append("（金额已隐藏）")
+            continue
         if contains_amount(part, include_unqualified=True):
             part = redact_amounts(part, include_unqualified=True)
-        parts[i] = "（金额已隐藏）" if contains_amount_label(part) else part
-    return "".join(parts)
+        result.append("（金额已隐藏）" if contains_amount_label(part) else part)
+    return "".join(result)
 
 
 class StructureAnalysisModel(BaseModel):
