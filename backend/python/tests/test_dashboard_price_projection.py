@@ -978,11 +978,10 @@ async def test_shared_text_with_amounts_leaves_a_restricted_caller_unfinished(en
     assert view["aiAnalysis"] is None and view["_partial"] is True
 
 
-async def test_precomputed_row_is_partial_for_everyone_and_survives_a_restricted_save(entry, stored, monkeypatch):
+async def _precompute(monkeypatch):
     """The row Java's upload hook writes: figures only, charts and text still to come."""
     from smartbi import config
     from smartbi.api import insight
-    client, policy, _ = entry
     with analysis_cache.get_db_context() as db:
         db.query(SmartBiPgAnalysisResult).delete()
 
@@ -1001,6 +1000,115 @@ async def test_precomputed_row_is_partial_for_everyone_and_survives_a_restricted
     monkeypatch.setattr(insight, "_load_agg_strategy_map", strategies)
     monkeypatch.setattr(config, "get_pg_pool", no_pool)
     assert (await analysis_cache.precompute_enrichment_cache_for_upload(11, FACTORY))["partial"] is True
+
+
+async def test_visible_charts_preserve_precomputed_kpi(entry, stored, monkeypatch):
+    client, policy, _ = entry
+    await _precompute(monkeypatch)
+    before = stored()
+    assert before["_partial"] and before["kpiSummary"]["rowCount"] == 2
+    policy.allowed = True
+    charts = document()["charts"]
+    await call(client, ("POST", "/api/smartbi/analysis-cache/11", {"charts": charts}))
+    after = stored()
+    assert after["kpiSummary"] == before["kpiSummary"]
+    assert after["_source"] == "precompute"
+    assert after["charts"] == charts and after["chartConfig"] == charts[0]["config"]
+    assert not after.get("_partial")
+
+
+@pytest.mark.parametrize("kpi,charts", [
+    pytest.param(None, document()["charts"], id="null-kpi"),
+    pytest.param({}, document()["charts"], id="empty-kpi"),
+    pytest.param({"rowCount": 42}, [], id="empty-charts"),
+])
+async def test_frontend_save_preserves_empty_fields(entry, stored, monkeypatch, kpi, charts):
+    client, policy, _ = entry
+    policy.allowed = True
+    if charts:
+        await _precompute(monkeypatch)
+    before = stored()
+    body = {
+        "factory_id": FACTORY, "charts": charts, "kpiSummary": kpi,
+        "aiAnalysis": None, "aiCacheToken": None, "structuredAI": None,
+        "financialMetrics": None,
+    }
+    assert (await call(client, ("POST", "/api/smartbi/analysis-cache/11", body))).json()["success"]
+    after = stored()
+    if charts:
+        assert after["kpiSummary"] == before["kpiSummary"]
+        assert after == {"kpiSummary": before["kpiSummary"], "_source": "precompute",
+                         "charts": charts, "chartConfig": charts[0]["config"]}
+    else:
+        assert after == {**before, "kpiSummary": kpi}
+
+
+async def test_visible_kpi_replaces_only_supplied_fields(entry, stored):
+    client, policy, _ = entry
+    policy.allowed = True
+    path = "/api/smartbi/analysis-cache/11"
+    new = {"rowCount": 42}
+    await call(client, ("POST", path, {"kpiSummary": new}))
+    assert stored() == {**document(), "kpiSummary": new}
+    await call(client, ("POST", path, {"financialMetrics": None, "kpiSummary": {}}))
+    assert stored() == {**document(), "kpiSummary": new}
+
+
+@pytest.mark.parametrize("action", ["delete", "charts", "kpi"])
+async def test_shared_update_or_delete_invalidates_restricted_fallback(entry, stored, action):
+    client, policy, _ = entry
+    path = "/api/smartbi/analysis-cache/11"
+    with analysis_cache.get_db_context() as db:
+        db.query(SmartBiPgAnalysisResult).one().analysis_result = {"_partial": True, "extra": 7}
+    orders = [document()["charts"][2]]
+    await call(client, ("POST", path, {"charts": orders}))
+    await call(client, ("POST", path, {"kpiSummary": {"rowCount": 1}}))
+    view = {"charts": orders, "kpiSummary": {"rowCount": 1}}
+    assert stored() == {"_partial": True, "extra": 7, "restrictedView": {AnalysisScope(FACTORY, ROLE).prefix: view}}
+    assert (await call(client, ("GET", path, {}))).json()["charts"] == orders
+    policy.allowed = True
+    before = stored()
+    await call(client, ("POST", path, {"charts": [], "kpiSummary": {}, "financialMetrics": {}}))
+    assert stored() == before
+    if action == "delete":
+        assert (await call(client, ("DELETE", path, {}))).json() == {"success": True, "deleted": 1}
+        with analysis_cache.get_db_context() as db:
+            assert db.query(SmartBiPgAnalysisResult).count() == 0
+        policy.allowed = False
+        assert (await call(client, ("GET", path, {}))).json() == {"success": False, "cached": False}
+        return
+    if action == "kpi":
+        await call(client, ("POST", path, {"kpiSummary": {"rowCount": 42}}))
+        assert stored() == {"_partial": True, "extra": 7, "kpiSummary": {"rowCount": 42}}
+        policy.allowed = False
+        assert not (await call(client, ("GET", path, {}))).json()["charts"]
+        return
+    charts = [document()["charts"][0]]
+    await call(client, ("POST", path, {"charts": charts}))
+    assert stored() == {"_partial": True, "extra": 7, "charts": charts,
+                        "chartConfig": charts[0]["config"]}
+    policy.allowed = False
+    hidden = (await call(client, ("GET", path, {}))).json()
+    assert hidden["amountsHidden"] and not hidden["charts"] and not hidden["kpiSummary"]
+
+
+async def test_cache_merge_keeps_both_ai_tiers_and_rollback_flag(entry, stored):
+    client, policy, _ = entry
+    path = "/api/smartbi/analysis-cache/11"
+    prefix = AnalysisScope(FACTORY, ROLE).prefix
+    await call(client, ("POST", path, {"aiAnalysis": "orders", "charts": [], "kpiSummary": {"rowCount": 1}}))
+    hidden = {prefix + ":price-hidden": {"aiAnalysis": "orders"}}
+    assert stored() == {**document(), "aiByScope": hidden, "_partial": True}
+    policy.allowed = True
+    await call(client, ("POST", path, {"aiAnalysis": "sales"}))
+    await call(client, ("POST", path, {"kpiSummary": {"rowCount": 42}}))
+    assert stored() == {**document(), "kpiSummary": {"rowCount": 42}, "_partial": True,
+                        "aiByScope": {**hidden, prefix: {"aiAnalysis": "sales"}}}
+
+
+async def test_precomputed_row_is_partial_for_everyone_and_survives_a_restricted_save(entry, stored, monkeypatch):
+    client, policy, _ = entry
+    await _precompute(monkeypatch)
     route = ("GET", "/api/smartbi/analysis-cache/11", {})
     hidden = await call(client, route)
     assert_clean(hidden.text)
@@ -1010,8 +1118,10 @@ async def test_precomputed_row_is_partial_for_everyone_and_survives_a_restricted
 
     policy.allowed = False
     orders = document()["charts"][2]
+    shared = stored()
     await call(client, ("POST", "/api/smartbi/analysis-cache/11", {
         "charts": [orders, document()["charts"][0]], "kpiSummary": {"rowCount": 1}, "financialMetrics": {"grossProfit": 98765}}))
+    assert {k: v for k, v in stored().items() if k != "restrictedView"} == shared
     for allowed in (False, True):
         policy.allowed = allowed
         assert (await call(client, route)).json()["_partial"] is True, "charts alone are not a finished analysis"
