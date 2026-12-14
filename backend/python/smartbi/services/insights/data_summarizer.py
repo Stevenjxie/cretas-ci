@@ -72,6 +72,87 @@ def is_placeholder_col(name: str) -> bool:
 # Data summaries for LLM prompts
 # ---------------------------------------------------------------------------
 
+_DATE_VALUE = re.compile(
+    r"(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?|(\d{4})年(\d{1,2})月(?:(\d{1,2})[日号]?)?")
+
+
+def _cell_date(value):
+    """单元格的值 → 日期; 认不出回 NaT。不依赖 pandas 的格式推断 (线上与 CI 的 pandas 版本不同)。"""
+    if value is None or value != value:
+        return pd.NaT
+    if hasattr(value, "year") and hasattr(value, "month"):
+        try:
+            return pd.Timestamp(value)
+        except (ValueError, TypeError):
+            return pd.NaT
+    found = _DATE_VALUE.fullmatch(str(value).strip())
+    if not found:
+        return pd.NaT
+    year, month, day = (found.group(1), found.group(2), found.group(3)) if found.group(1) else (
+        found.group(4), found.group(5), found.group(6))
+    try:
+        return pd.Timestamp(year=int(year), month=int(month), day=int(day or 1))
+    except ValueError:
+        return pd.NaT
+
+
+def period_column(df: pd.DataFrame):
+    """数据自己的期间列: (列名, 每行的日期 Series)。认的是单元格的值 (2026-10-01 / 2026/10/1 / 2026年10月1日 /
+    2026-10), 不看列名; 八成以上的非空值是日期才算。没有 → (None, None)。"""
+    for col in df.columns:
+        column = df[col]
+        if pd.api.types.is_datetime64_any_dtype(column):
+            dates = column
+        elif column.dtype == object:
+            dates = pd.to_datetime(column.map(_cell_date), errors="coerce")
+            filled = int(column.notna().sum())
+            if filled < 2 or dates.notna().sum() / filled < 0.8:
+                continue
+        else:
+            continue
+        if dates.notna().sum() >= 2:
+            return col, dates
+    return None, None
+
+
+def _period_lines(df: pd.DataFrame, id_cols) -> List[str]:
+    """把「这份数据盖哪段时间」写明白, 多个月时给出各月小计。
+
+    没有这几行时, 模型只看得到前 20 个日期 (长表里全是第一个月) 和整张表的总计, 会把全期合计说成第一个月的
+    (2026-12-13 实测: 10-01 至 11-29 的 148,500 被写成「10月总销售额」, 11-29 的 3,950 被写成 10 月)。
+    """
+    col, dates = period_column(df)
+    if col is None:
+        return []
+    valid = dates.dropna()
+    months = valid.dt.strftime("%Y-%m")
+    month_list = sorted(months.unique())
+    lines = [
+        f"- 数据期间({col}): {valid.min():%Y-%m-%d} 至 {valid.max():%Y-%m-%d}, 共 {valid.dt.normalize().nunique()} 个日期, "
+        f"跨 {len(month_list)} 个月 ({'、'.join(month_list[:12])}{' 等' if len(month_list) > 12 else ''})。"
+        "下面各列的总计/均值/最大/最小都是这整段期间的, 不是其中某一个月的"
+    ]
+    numeric_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c not in id_cols][:8]
+    for num in numeric_cols:
+        values = df[num]
+        if values.dropna().empty:
+            continue
+        top, bottom = values.idxmax(), values.idxmin()
+        where = []
+        if pd.notna(dates.get(top)):
+            where.append(f"最大值 {values[top]:,.2f} 在 {dates[top]:%Y-%m-%d}")
+        if pd.notna(dates.get(bottom)):
+            where.append(f"最小值 {values[bottom]:,.2f} 在 {dates[bottom]:%Y-%m-%d}")
+        if 2 <= len(month_list) <= 12:
+            grouped = values.groupby(months).agg(["sum", "count"])
+            per_month = ", ".join(f"{m}={grouped.loc[m, 'sum']:,.2f}({int(grouped.loc[m, 'count'])}行)"
+                                  for m in month_list if m in grouped.index)
+            lines.append(f"- {num}按月合计: {per_month}" + (f"; {'; '.join(where)}" if where else ""))
+        elif where:
+            lines.append(f"- {num}: {'; '.join(where)}")
+    return lines
+
+
 def prepare_data_summary(df: pd.DataFrame, field_meta=None, *, include_examples=True) -> str:
     """Prepare enriched data summary for LLM.
 
@@ -97,9 +178,12 @@ def prepare_data_summary(df: pd.DataFrame, field_meta=None, *, include_examples=
         label_col = text_cols[0]
         labels = df[label_col].dropna().unique().tolist()
         if labels:
+            # 只列得下前 20 个时要说明, 否则模型会把「列出来的」当成「全部」
+            shown = f", 共{len(labels)}个, 这里只列前20个" if len(labels) > 20 else ""
             summary_parts.append(
-                f"- 数据项目({label_col}): {', '.join(str(l) for l in labels[:20])}"
+                f"- 数据项目({label_col}{shown}): {', '.join(str(l) for l in labels[:20])}"
             )
+    summary_parts.extend(_period_lines(df, id_cols))
 
     numeric_cols = df.select_dtypes(include=[np.number]).columns
     for col in [c for c in numeric_cols if c not in id_cols][:8]:
