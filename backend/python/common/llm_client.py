@@ -78,13 +78,18 @@ _decision_target: ContextVar[Optional[httpx.URL]] = ContextVar("decision_target"
 
 
 @contextmanager
-def routed_send(account: str, url: str, *, decision: bool):
+def routed_send(account: str, url: str, *, decision: bool, glm_choice: bool = False):
     target = httpx.URL(url) if decision and account.startswith("aliyun") else None
+    grant = _glm_choice_send.set(glm_choice)
     token = _decision_target.set(target)
     try:
         yield
     finally:
         _decision_target.reset(token)
+        _glm_choice_send.reset(grant)
+
+
+_glm_choice_send: ContextVar[bool] = ContextVar("glm_choice_send", default=False)
 
 
 def _check_destination(url: Any) -> None:
@@ -94,8 +99,9 @@ def _check_destination(url: Any) -> None:
             or "dashscope" in host or "bailian" in host):
         from common.llm_router import require_aliyun
         if _decision_target.get() == httpx.URL(url):
-            from aliyun_switch import decision_cloud_enabled
-            if decision_cloud_enabled():
+            from aliyun_switch import decision_cloud_enabled, glm_choice_enabled
+            enabled = glm_choice_enabled if _glm_choice_send.get() else decision_cloud_enabled
+            if enabled():
                 return
             from common.llm_router import AliyunDisabledError
             raise AliyunDisabledError(failure_text("decision"))

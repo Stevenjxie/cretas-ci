@@ -520,6 +520,18 @@ def test_free_quota_models_are_hard_refused_from_their_expiry_day():
     assert pairs and pairs == llm_router._ALIYUN_FREE_QUOTA and all(pairs.values())
     with mock.patch.object(llm_router, "_registry_stale", lambda *a, **k: False):
         for pair, day in pairs.items():
+            if pair[1] == "glm-5.4":
+                assert day == datetime.date(2027, 1, 13)
+                assert llm_router._refuse_reason(*pair, day) == "choice_only"
+                with mock.patch.object(llm_router, "glm_choice_enabled", return_value=True):
+                    token = llm_router._CHOICE_PAIR.set(pair)
+                    try:
+                        assert llm_router._slot_refuse_reason(llm_router.SLOT.CHAT, *pair, day) == "choice_only"
+                        assert llm_router._slot_refuse_reason(llm_router.SLOT.DECISION, *pair, day - datetime.timedelta(days=1)) is None
+                        assert llm_router._slot_refuse_reason(llm_router.SLOT.DECISION, *pair, day) == "expired"
+                    finally:
+                        llm_router._CHOICE_PAIR.reset(token)
+                continue
             assert llm_router._refuse_reason(*pair, day - datetime.timedelta(days=1)) is None, pair
             assert llm_router._refuse_reason(*pair, day) == "expired", pair
 

@@ -104,7 +104,8 @@ def test_b_order_table_equals_the_single_allowlist():
     走原生通道, 进不了 chat 链)。两份漂开就红。"""
     allow = {(B, m) for m, (cat, _) in llm_router.DECISION_ALIYUN_ALLOWLIST[B].items() if cat == "compatible"}
     assert allow, "白名单里 B 一个 compatible 型号都没有 —— 上面的集合比较是空转"
-    assert set(llm_router._Q1_B_FALLBACK_ORDER) == allow
+    assert set(llm_router._Q1_B_FALLBACK_ORDER) | {(B, "glm-5.4")} == allow
+    assert (B, "glm-5.4") not in llm_router._Q1_B_FALLBACK_ORDER
     assert llm_router._Q1_B_FALLBACK_ORDER == B_ORDER
 
 
