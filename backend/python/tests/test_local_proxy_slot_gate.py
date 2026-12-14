@@ -7,6 +7,7 @@ CHAT-BUSY-1213 实测: 47 这边 15s 超时走了, mini 上那次生成照样排
 import http.client
 import importlib.util
 import json
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +38,17 @@ class FakeOllama:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 tag, seconds = body["messages"][0]["content"].split(":")
+                if body.get("stream"):          # 流: 发出状态行和第一块, 然后卡住 (stall) 或直接断开 (break)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"5\r\nhello\r\n")
+                    self.wfile.flush()
+                    if tag == "stall":
+                        time.sleep(float(seconds))
+                    self.close_connection = True
+                    return
                 with fake.lock:
                     fake.started.append(tag)
                     fake.running += 1
@@ -71,10 +83,11 @@ class FakeOllama:
 
 @pytest.fixture
 def rig(monkeypatch):
-    def build(gate="1", min_useful_ms="0"):
+    def build(gate="1", min_useful_ms="0", min_useful_main_ms=None):
         monkeypatch.setenv("CRETAS_LLM_EXTRA_MODELS", M27)
         monkeypatch.setenv("CRETAS_LLM_SLOT_GATE", gate)
         monkeypatch.setenv("CRETAS_LLM_MIN_USEFUL_MS", min_useful_ms)
+        monkeypatch.setenv("CRETAS_LLM_MIN_USEFUL_MS_MAIN", min_useful_ms if min_useful_main_ms is None else min_useful_main_ms)
         path = Path(__file__).resolve().parents[3] / "docs/ops/local-llm-canada-mini/proxy.py"
         spec = importlib.util.spec_from_file_location("local_proxy_slot_gate", path)
         mod = importlib.util.module_from_spec(spec)
@@ -105,6 +118,23 @@ def rig(monkeypatch):
                 results[tag] = out
             return out
 
+        def raw_stream(tag, seconds, model):
+            """发一个流式请求, 把代理写回来的全部字节原样读完 (不经过 http.client 的解析)。"""
+            body = json.dumps({"model": model, "stream": True,
+                               "messages": [{"role": "user", "content": f"{tag}:{seconds}"}]}).encode()
+            sock = socket.create_connection(proxy.server_address, timeout=15)
+            sock.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nAuthorization: Bearer test-token\r\n"
+                         b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            got = b""
+            while True:
+                part = sock.recv(4096)
+                if not part:
+                    break
+                got += part
+            sock.close()
+            return got
+
+        call.raw_stream = raw_stream
         return mod, fake, call
 
     servers = []
@@ -217,3 +247,36 @@ def test_router_and_proxy_agree_on_the_header_name(rig):
     from common import llm_router
     mod, _, _ = rig()
     assert llm_router._LOCAL_DEADLINE_HEADER == mod.DEADLINE_HEADER
+
+
+def test_the_8b_gets_its_own_larger_floor_than_the_27b(rig):
+    """复审 r3 P2①: 8B 一次决策调用约 2 秒, 只剩 1.5 秒时拿到槽只会 504 (路由器记故障)。8B 用自己的下限。
+    同一种排队 (前面 0.6 秒的活, 自己 1500ms 截止): 下限 300ms 的 27B 轮得到, 下限 1200ms→封顶一半 750ms 的 8B 轮不到。"""
+    mod, fake, call = rig(min_useful_ms="300", min_useful_main_ms="1200")
+    assert mod.MIN_USEFUL_S == 0.3 and mod.MIN_USEFUL_MAIN_S == 1.2
+    results, threads = {}, []
+    for tag, seconds, deadline, model in [("a27", 0.9, None, M27), ("b27", 0.05, 1500, M27),
+                                          ("a8", 0.9, None, M8), ("b8", 0.05, 1500, M8)]:
+        thread = threading.Thread(target=call, args=(tag, seconds),
+                                  kwargs={"deadline_ms": deadline, "model": model, "results": results})
+        thread.start()
+        threads.append(thread)
+        time.sleep(0.05)
+    for thread in threads:
+        thread.join(20)
+    assert results["b27"][0] == 200                       # 27B: 等到 1.2s 才放弃, 0.9s 时轮到
+    assert results["b8"][0] == 503 and results["b8"][3] == "busy" and "b8" not in fake.started   # 8B: 0.75s 就放弃
+    assert mod._ms_env("CRETAS_LLM_NOT_SET", 2500) == 2.5
+
+
+@pytest.mark.parametrize("how,model", [("stall", M27), ("break", M8)])
+def test_a_stream_that_dies_after_its_first_chunk_gets_no_second_status_line(rig, how, model):
+    """复审 P2 / r3 P2③: 流的状态行和第一块已经发出去之后上游卡住 (超时) 或断开, 代理不能再往正文里写一个
+    504/502 状态行。调用方只看到一个状态行, 正文在第一块之后结束。"""
+    mod, fake, call = rig()
+    mod.UPSTREAM_TIMEOUT_S = 0.4
+    got = call.raw_stream(how, 1.5, model)
+    assert got.count(b"HTTP/1.") == 1 and got.split(b" ", 2)[1] == b"200"
+    assert model == M8 or b"hello" in got                # 8B 这条路按 1024 字节攒着转发, 第一块可能还没发出去
+    assert b"deadline_exceeded" not in got and b"upstream_unavailable" not in got
+    assert call("after", 0.05, deadline_ms=3000, model=model)[0] == 200   # 槽放掉了

@@ -2781,7 +2781,7 @@ def _local_deadline_ms(request_timeout: float) -> int:
 
 
 _LOCAL_BUSY_HEADER = "X-Cretas-Slot"  # 与代理的 BUSY_HEADER 同名
-_local_busy_streak: Dict[str, Tuple[int, float]] = {}
+_local_busy_streak: Dict[str, Tuple[int, float, float]] = {}  # 段内个数, 段内第一个的时间, 最近一个的时间
 
 
 def _proxy_says_busy(status_code: int, body_text: str, headers: Any = None) -> bool:
@@ -2795,20 +2795,25 @@ def _proxy_says_busy(status_code: int, body_text: str, headers: Any = None) -> b
 
 
 def _local_busy_is_stuck(cb_key: str) -> bool:
-    """同一个 (账号, 模型) 连着「没轮到」到第 N 次 (默认 3 次, 30 秒窗口, 中间没有一次成功) 起算故障。
+    """「没轮到」什么时候算故障: 按时间判, 不按次数判 (复审 r3 P1)。
 
-    一两次是正常争用, 不记熔断。一直轮不到说明槽被占死 (不带截止时间的流可以占几分钟): 这时要让熔断打开,
-    后面的请求立刻走下一跳, 而不是每个都先白等一个完整的排队时间。
+    一阵正常排队 (同一秒进来十个, 8B 6 秒只做得完三个) 会在最后一次成功之后一口气回七八个「没轮到」,
+    按次数数的话第 3 个起就记熔断, 60 秒全员走按钮。所以要两样都满足才记: 从上一次成功之后的第一个
+    「没轮到」算起已经过了 LLM_LOCAL_BUSY_STUCK_AFTER_S (默认 15 秒, 约等于两个排队时间), 并且这段里
+    已经有 LLM_LOCAL_BUSY_STREAK 个 (默认 3)。槽被占死 (挂住的流) 时这段时间里没有任何成功; 一阵排队则
+    刚刚才成功过 (成功会清掉这一段)。两个「没轮到」之间隔了 LLM_LOCAL_BUSY_STREAK_WINDOW_S (默认 120 秒)
+    以上就当新的一段重新算。
     """
     limit = max(1, int(_positive_seconds("LLM_LOCAL_BUSY_STREAK", 3)))
-    window = _positive_seconds("LLM_LOCAL_BUSY_STREAK_WINDOW_S", 30.0)
+    stuck_after = _positive_seconds("LLM_LOCAL_BUSY_STUCK_AFTER_S", 15.0)
+    window = _positive_seconds("LLM_LOCAL_BUSY_STREAK_WINDOW_S", 120.0)
     now = time.monotonic()
     with _local_lock:
-        count, first = _local_busy_streak.get(cb_key, (0, now))
-        if now - first > window:
+        count, first, last = _local_busy_streak.get(cb_key, (0, now, now))
+        if now - last > window:
             count, first = 0, now
-        _local_busy_streak[cb_key] = (count + 1, first)
-        return count + 1 >= limit
+        _local_busy_streak[cb_key] = (count + 1, first, now)
+        return count + 1 >= limit and now - first >= stuck_after
 
 
 def _local_busy_clear(cb_key: str) -> None:
@@ -4810,6 +4815,7 @@ async def _call_chain_stream_attempts(
                     continue
                 # Successful stream — record CB success and return
                 _cb_record_success(cb_key)
+                _local_busy_clear(cb_key)
                 _quota_record_success(quota_key)
                 normal = (is_complete_finish_reason(finish_reason)
                           and (not is_anthropic or protocol_done)
