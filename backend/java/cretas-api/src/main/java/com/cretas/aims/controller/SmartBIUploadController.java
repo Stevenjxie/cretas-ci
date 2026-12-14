@@ -868,8 +868,9 @@ public class SmartBIUploadController {
     private static final String SPELLED_NUMBER = "\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
             + "sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|un|una|uno|"
             + "due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|"
-            + "diciassette|diciotto|diciannove|venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|"
-            + "novanta)\\s+";
+            + "diciassette|diciotto|diciannove|(?:vent|trent|quarant|cinquant|sessant|settant|ottant|novant)(?:uno|otto)|"
+            + "(?:venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta)"
+            + "(?:due|tr[eé]|quattro|cinque|sei|sette|nove)?)\\b";
     private static final String SPELLED_SCALE = "\\b(?:hundreds?|thousands?|millions?|billions?|\\w*cento\\w*|mille\\w*|\\w+mila|milion[ei]|"
             + "miliard[oi])\\b";
     private static final String SPELLED_PRICE_LABEL = "售价|单价|价格|成本|金额|营业额|销售额|营收|总额|利润|毛利|实付|应收|应付|\\b(?:prices?|costs?|amounts?|revenues?|profits?|sales|"
@@ -878,7 +879,8 @@ public class SmartBIUploadController {
     private static final int WORD_FLAGS = java.util.regex.Pattern.CASE_INSENSITIVE
             | java.util.regex.Pattern.UNICODE_CHARACTER_CLASS;
     private static final java.util.regex.Pattern SPELLED_CURRENCY_AMOUNT = java.util.regex.Pattern.compile(
-            SPELLED_NUMBER + "(?:" + SPELLED_CURRENCY + ")", WORD_FLAGS);
+            SPELLED_NUMBER + "\\s+(?:" + SPELLED_CURRENCY + ")"
+            + "|(?<![a-z])(?:" + SPELLED_CURRENCY + ")\\s+" + SPELLED_NUMBER, WORD_FLAGS);
     private static final java.util.regex.Pattern SCALE_WORD = java.util.regex.Pattern.compile(SPELLED_SCALE, WORD_FLAGS);
     private static final java.util.regex.Pattern SCALE_CONTEXT = java.util.regex.Pattern.compile(
             SPELLED_PRICE_LABEL + "|" + SPELLED_CURRENCY, WORD_FLAGS);

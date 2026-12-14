@@ -381,8 +381,34 @@ async def test_notes_follow_dimension_rules(upload, name):
     ("COST ONE MILLION", "one million units"),
     ("VENTI EUR", "venti ordini"),
     ("twelve pounds", "one eurozone office"),
+    ("ventidue euro", "venti ordini"),
+    ("trentacinque euro", "trentacinque pezzi"),
+    ("quarantotto EUR", "euro area"),
+    ("novantanove dollari", "USD account"),
+    ("ventuno euro", "the euro zone"),
+    ("trentotto euro", "twenty-two boxes"),
+    ("cinquantatré euro", "cinquantatré ordini"),
+    ("sessantasei EUR", "euro ventilato"),
+    ("settantuno EUR", "settantuno pezzi"),
+    ("ottantotto euro", "ottantotto scatole"),
+    ("twenty-two dollars", "twenty-two boxes"),
+    ("forty five euros", "forty five boxes"),
+    ("euro venti", "euro area"),
+    ("USD twenty", "USD account"),
+    ("EUR cinquecento", "the euro zone"),
+    ("€ venti", "venti ordini"),
+    ("euro 20", "trentacinque pezzi"),
+    ("EUR ventotto", "EUR ventilazione"),
+    ("USD twenty-two", "USD toolbox"),
+    ("euro novantatré", "euro ventina"),
 ])
 async def test_spelled_amounts_in_notes(upload, amount, visible):
+    from smartbi.api import chat
+
+    assert insight_price_visibility.contains_amount_label(amount)
+    assert not insight_price_visibility.contains_amount_label(visible)
+    assert chat._restricted_operating_rows([{"product": amount, "region": visible}]) == [{"region": visible}]
+
     result = await upload("preview", False, [
         ["单号", "nota"], ["QA-A", amount], ["QA-B", visible],
     ])
@@ -407,7 +433,13 @@ def test_finance_vocabulary_matches_java():
     assert currency == insight_price_visibility._CURRENCY
     assert java_pattern("SCALE") == insight_price_visibility._SPELLED_SCALE.pattern
     assert java_pattern("PRICE_LABEL") == insight_price_visibility._PRICE_LABEL_RE.pattern
-    assert java_pattern("NUMBER") + f"(?:{currency})" == insight_price_visibility._SPELLED_CURRENCY_AMOUNT.pattern
+    number = java_pattern("NUMBER")
+    assert number == insight_price_visibility._SPELLED_NUMBER
+    expr = controller.split("Pattern SPELLED_CURRENCY_AMOUNT = java.util.regex.Pattern.compile(", 1)[1].split(", WORD_FLAGS)", 1)[0]
+    parts = {"SPELLED_NUMBER": number, "SPELLED_CURRENCY": currency}
+    pattern = "".join(parts[token] if token in parts else json.loads(token)
+                      for token in re.split(r"\s+\+\s+", expr.strip()))
+    assert pattern == insight_price_visibility._SPELLED_CURRENCY_AMOUNT.pattern
     for name in ("UPLOAD_CN", "UPLOAD_KEYS", "UPLOAD_WORDS"):
         java = re.search(rf'{name} = "([^"]+)";', controller)[1]
         assert set(java.split("|")) == set(getattr(chat, "_" + name).split("|"))

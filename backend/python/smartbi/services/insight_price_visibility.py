@@ -41,13 +41,18 @@ _SPELLED_SCALE = re.compile(
     r"\b(?:hundreds?|thousands?|millions?|billions?|\w*cento\w*|mille\w*|\w+mila|milion[ei]|miliard[oi])\b",
     re.IGNORECASE,
 )
+_SPELLED_NUMBER = (
+    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+    r"un|una|uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|"
+    r"tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|"
+    r"(?:vent|trent|quarant|cinquant|sessant|settant|ottant|novant)(?:uno|otto)|"
+    r"(?:venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta)"
+    r"(?:due|tr[eé]|quattro|cinque|sei|sette|nove)?)\b"
+)
 _SPELLED_CURRENCY_AMOUNT = re.compile(
-    rf"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    rf"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
-    rf"un|una|uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|"
-    rf"tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|venti|trenta|quaranta|cinquanta|"
-    rf"sessanta|settanta|ottanta|novanta)"
-    rf"\s+(?:{_CURRENCY})",
+    rf"{_SPELLED_NUMBER}\s+(?:{_CURRENCY})"
+    rf"|(?<![a-z])(?:{_CURRENCY})\s+{_SPELLED_NUMBER}",
     re.IGNORECASE,
 )
 # Uploaded columns may have arbitrary names. Only explicit operational measures
