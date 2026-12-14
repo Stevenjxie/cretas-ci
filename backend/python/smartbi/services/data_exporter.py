@@ -931,7 +931,8 @@ class BatchExporter:
         self,
         file_bytes: bytes,
         source_filename: str = "workbook",
-        max_rows_per_md: int = 500
+        max_rows_per_md: int = 500,
+        *, project_sheet=None,
     ) -> BatchExportResult:
         """
         Export all sheets from Excel file.
@@ -957,6 +958,12 @@ class BatchExporter:
 
             # Parse sheet
             data = await self._exporter.from_excel(file_bytes, sheet_index=idx)
+
+            # Apply the HTTP view before generating any of the three formats.
+            if project_sheet is not None:
+                project_sheet(data)
+                if any(c.isdecimal() for c in sheet_name):
+                    sheet_name = f"Sheet{idx + 1}"
 
             # Generate safe filename
             safe_name = self._make_safe_filename(idx, sheet_name)
@@ -1025,7 +1032,8 @@ class BatchExporter:
         self,
         file_bytes: bytes,
         output_dir: str,
-        source_filename: str = "workbook"
+        source_filename: str = "workbook",
+        *, project_sheet=None, max_rows_per_md: int = 500,
     ) -> Dict[str, str]:
         """
         Export all sheets and save to directory.
@@ -1040,7 +1048,9 @@ class BatchExporter:
         """
         import os
 
-        result = await self.export_all_sheets(file_bytes, source_filename)
+        result = await self.export_all_sheets(
+            file_bytes, source_filename, max_rows_per_md, project_sheet=project_sheet
+        )
 
         # Create directories
         os.makedirs(output_dir, exist_ok=True)

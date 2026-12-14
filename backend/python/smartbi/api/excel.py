@@ -11,7 +11,7 @@ import logging
 import time
 from typing import Optional, List, Dict, Any
 
-from fastapi import APIRouter, File, UploadFile, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, UploadFile, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -34,6 +34,9 @@ from services.semantic_mapper import SemanticMapper
 from services.fixed_executor import FixedExecutor
 from services.schema_cache import get_schema_cache
 from services.table_classifier import TableClassifier
+
+from smartbi.services.dashboard_price_projection import safe_text
+from smartbi.api.excel_async import _masked_preview, _preview_amounts_visible
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -186,6 +189,7 @@ class MultiHeaderDetectionResponse(BaseModel):
     isMultiHeader: bool = False
     recommendedHeaderRows: int = 1
     previewRows: Optional[List[list]] = None
+    maskedColumns: List[str] = []
     error: Optional[str] = None
 
 
@@ -197,7 +201,8 @@ class TableRegionDTO(BaseModel):
     headerRow: int
     previewCols: List[str] = []
     sampleRows: int = 0
-    previewData: List[List[str]] = []
+    previewData: List[List[Optional[str]]] = []
+    maskedColumns: List[str] = []
 
 
 class DetectRegionsResponse(BaseModel):
@@ -254,7 +259,7 @@ def _perform_analysis(
 
 
 @router.post("/list-sheets", response_model=ListSheetsResponse)
-async def list_sheets_detailed(file: UploadFile = File(...)):
+async def list_sheets_detailed(request: Request, file: UploadFile = File(...)):
     """
     Get detailed information about all sheets in an Excel file.
 
@@ -265,12 +270,15 @@ async def list_sheets_detailed(file: UploadFile = File(...)):
     try:
         content = await _validate_upload(file)
         sheet_names = excel_parser.get_sheet_names(content)
+        visible = await _preview_amounts_visible(request)
 
         sheets: List[SheetInfo] = []
         for i, name in enumerate(sheet_names):
             try:
                 # Parse each sheet to get dimensions
                 result = excel_parser.parse(content, sheet_name=i, header_rows=1)
+                if not visible:
+                    result["headers"] = _headers(result.get("headers", []))
 
                 sheet_info = SheetInfo(
                     name=name,
@@ -335,8 +343,99 @@ async def get_sheet_names(file: UploadFile = File(...)):
         return SheetNamesResponse(success=False, error="Excel处理失败，请检查文件格式后重试")
 
 
+def _masked_matrix(headers, rows):
+    """Adapt positional cells without collapsing duplicate or missing headers."""
+    names = [str(name or "").strip() for name in headers]
+    names.extend([""] * (max(map(len, rows), default=0) - len(names)))
+    # One entry per physical column keeps both occurrences of a repeated name
+    # in the check. A rejected cell masks every occurrence across all rows.
+    cells = [{names[i]: value} for row in rows for i, value in enumerate(row)]
+    _, masked = _masked_preview(cells)
+    hidden = set(masked)
+    return [[None if names[i] in hidden else v for i, v in enumerate(row)] for row in rows], _headers(masked)
+
+
+def _header(value):
+    # Keep descriptive labels (including price labels), never figures from a summary row.
+    return "" if any(c.isdecimal() for c in str(value)) else value
+
+
+def _headers(values):
+    return [_header(value) for value in values]
+
+
+def _structural_metadata(metadata):
+    fields = ("sheet", "header_rows", "data_start_row", "row_count", "column_count")
+    return {k: v for k, v in (metadata or {}).items() if k in fields}
+
+
+def _project_sheet(data):
+    data.rows, _ = _masked_preview(data.rows)
+    data.metadata = _structural_metadata(data.metadata)
+    data.context = None
+    for col in data.columns:
+        if not _header(col.name):
+            name = f"列{col.index + 1}"
+            for row in data.rows:
+                row[name] = row.pop(col.name, None)
+            col.name = name
+        col.original_name = _header(col.original_name)
+
+
+def _project_raw(data):
+    # Raw rows have no schema. Only the first physical row can provide labels.
+    if data.rows:
+        first, *rest = data.rows
+        # A raw export can be much larger than a preview. Bound temporary
+        # allocations and carry a rejected column across all row chunks.
+        names = [str(cell.value or "").strip() for cell in first.cells]
+        hidden = set()
+        for start in range(0, len(rest), 256):
+            cells = [{names[cell.col_index]: cell.value}
+                     for row in rest[start:start + 256] for cell in row.cells]
+            _, masked = _masked_preview(cells)
+            hidden.update(masked)
+        for cell in first.cells:
+            cell.value = _header(cell.value)
+        for row in rest:
+            for cell in row.cells:
+                if names[cell.col_index] in hidden:
+                    cell.value = None
+    for merged in data.merged_cells:
+        merged.value = None
+
+
+def _filter_validation(validation):
+    validation.issues = [i for i in validation.issues if safe_text(i.message) and not i.details]
+    validation.summary = {}
+    if validation.llm_review and not safe_text(validation.llm_review):
+        validation.llm_review = None
+
+
+async def _project_export_preview(request, response):
+    if await _preview_amounts_visible(request):
+        return response
+    response.preview_rows, response.maskedColumns = _masked_preview(response.preview_rows or [])
+    # The exporter can infer period/title from an entire data row. Validation
+    # messages and fix logs may also quote cells, even at preview_rows_count=0.
+    response.metadata = _structural_metadata(response.metadata)
+    for column in response.columns or []:
+        for key in ("name", "original_name"):
+            if key in column:
+                column[key] = _header(column[key])
+    response.preview_rows = [{_header(k): v for k, v in row.items()} for row in response.preview_rows]
+    response.maskedColumns = _headers(response.maskedColumns)
+    if isinstance(response, ExportWithValidationResponse):
+        if response.fix_log:
+            response.fix_log = [entry for entry in response.fix_log if safe_text(entry)]
+        if response.validation:
+            _filter_validation(response.validation)
+    return response
+
+
 @router.post("/detect-header", response_model=MultiHeaderDetectionResponse)
 async def detect_multi_header(
+    request: Request,
     file: UploadFile = File(...),
     sheet_name: Optional[str] = Form(None),
     sheet_index: Optional[int] = Form(None),
@@ -363,6 +462,12 @@ async def detect_multi_header(
             sheet = 0
 
         result = excel_parser.detect_multi_header(content, sheet)
+        preview = result.get("previewRows")
+        if preview and not await _preview_amounts_visible(request):
+            # Only the first row is originalHeaders. A guessed second header
+            # can be a data row, so check it like every other sample.
+            rows, masked = _masked_matrix(preview[0], preview[1:])
+            result.update(previewRows=[_headers(preview[0]), *rows], maskedColumns=masked)
 
         return MultiHeaderDetectionResponse(**result)
 
@@ -378,6 +483,7 @@ async def detect_table_regions(
     sheetIndex: Optional[int] = Form(None),
     sheet_name: Optional[str] = Form(None),
     min_blank_separator: int = Form(2),
+    request: Request = None,
 ):
     """
     Bug #25b (2026-04-18): Detect multiple independent table regions in one sheet.
@@ -430,18 +536,20 @@ async def detect_table_regions(
                 min_blank_separator=min_blank_separator,
             )
 
-        region_dtos = [
-            TableRegionDTO(
+        visible = request is not None and await _preview_amounts_visible(request)
+        region_dtos = []
+        for r in regions:
+            rows, masked = (r.preview_data, []) if visible else _masked_matrix(r.preview_cols, r.preview_data)
+            region_dtos.append(TableRegionDTO(
                 index=r.index,
                 startRow=r.start_row,
                 endRow=r.end_row,
                 headerRow=r.header_row,
-                previewCols=r.preview_cols,
+                previewCols=r.preview_cols if visible else _headers(r.preview_cols),
                 sampleRows=r.sample_rows,
-                previewData=r.preview_data,
-            )
-            for r in regions
-        ]
+                previewData=rows,
+                maskedColumns=masked,
+            ))
 
         return DetectRegionsResponse(
             success=True,
@@ -462,6 +570,7 @@ async def detect_table_regions(
 
 @router.post("/preview")
 async def preview_excel(
+    request: Request,
     file: UploadFile = File(...),
     sheet_name: Optional[str] = Form(None),
     sheet_index: Optional[int] = Form(None),
@@ -493,7 +602,12 @@ async def preview_excel(
 
         if result.get("success"):
             preview_rows = result["rows"][:rows]
+            masked = []
+            if not await _preview_amounts_visible(request):
+                preview_rows, masked = _masked_matrix(result["headers"], preview_rows)
+                result["headers"] = _headers(result["headers"])
             return {
+                "maskedColumns": masked,
                 "success": True,
                 "headers": result["headers"],
                 "rows": preview_rows,
@@ -519,7 +633,7 @@ class SheetAnalysisResponse(BaseModel):
 
 
 @router.post("/analyze-sheets", response_model=SheetAnalysisResponse)
-async def analyze_sheets(file: UploadFile = File(...)):
+async def analyze_sheets(request: Request, file: UploadFile = File(...)):
     """
     Analyze Excel sheets using LLM to identify which contain valid analyzable data.
 
@@ -548,10 +662,13 @@ async def analyze_sheets(file: UploadFile = File(...)):
         # Get sheet information
         sheet_names = excel_parser.get_sheet_names(content)
         sheets_info = []
+        visible = await _preview_amounts_visible(request)
 
         for i, name in enumerate(sheet_names):
             try:
                 result = excel_parser.parse(content, sheet_name=i, header_rows=1)
+                if not visible:
+                    result["headers"] = _headers(result.get("headers", []))
                 sheet_info = {
                     "index": i,
                     "name": name,
@@ -613,6 +730,7 @@ class AutoParseResponse(BaseModel):
     fieldMappings: Optional[List[Dict[str, Any]]] = None  # camelCase for Java
     dataFeatures: Optional[List[Dict[str, Any]]] = None  # Java expects this
     previewData: Optional[List[Dict[str, Any]]] = None  # camelCase for Java
+    maskedColumns: List[str] = []
     missingRequiredFields: Optional[List[str]] = None  # Java expects this
     status: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None  # ParseMetadata
@@ -645,7 +763,6 @@ class AutoParseResponse(BaseModel):
         populate_by_name = True
 
 
-@router.post("/auto-parse", response_model=AutoParseResponse)
 async def auto_parse_excel(
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
@@ -1718,6 +1835,29 @@ async def auto_parse_excel(
         )
 
 
+@router.post("/auto-parse", response_model=AutoParseResponse)
+async def auto_parse_preview(request: Request, parsed: AutoParseResponse = Depends(auto_parse_excel)):
+    """Project the HTTP result only. In-process importers need the original cells."""
+    if not await _preview_amounts_visible(request):
+        if not parsed.success:
+            return AutoParseResponse(success=False, errorMessage="Excel处理失败，请检查文件格式后重试")
+        if _headers(parsed.headers) != parsed.headers or _headers(parsed.originalHeaders) != parsed.originalHeaders:
+            # Guessed headers are also copied to map keys, mappings and chart recommendations.
+            parsed.headers = _headers(parsed.headers)
+            parsed.originalHeaders = _headers(parsed.originalHeaders)
+            parsed.fieldMappings = parsed.dataTypes = None
+            parsed.unmappedFields = parsed.missingRequiredFields = None
+            parsed.metadata = None
+            parsed.recommendedCharts = None
+        parsed.previewData, parsed.maskedColumns = _masked_preview(parsed.previewData or [])
+        parsed.previewData = [{_header(k): v for k, v in row.items()} for row in parsed.previewData]
+        parsed.maskedColumns = _headers(parsed.maskedColumns)
+        parsed.statistics = None
+        parsed.context = None
+        parsed.notes = []
+    return parsed
+
+
 def _sanitize_preview_value(val):
     """Ensure a preview data value is a JSON-serializable scalar.
 
@@ -1931,6 +2071,7 @@ class ExtractContextResponse(BaseModel):
 
 @router.post("/extract-context", response_model=ExtractContextResponse)
 async def extract_context(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
     sheetIndex: Optional[int] = Form(None),
@@ -1991,7 +2132,7 @@ async def extract_context(
                 definitions=context_info.definitions,
                 source_rows=context_info.source_rows,
                 metadata=context_info.to_dict().get("metadata")
-            ) if context_info.has_content() else None,
+            ) if context_info.has_content() and await _preview_amounts_visible(request) else None,
             has_content=context_info.has_content()
         )
 
@@ -2033,6 +2174,7 @@ class ExportMetadataResponse(BaseModel):
 
 @router.post("/export", response_model=ExportResponse)
 async def export_excel(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
     sheetIndex: Optional[int] = Form(None),
@@ -2093,6 +2235,9 @@ async def export_excel(
             max_rows=max_rows
         )
 
+        if not await _preview_amounts_visible(request):
+            _project_sheet(data)
+
         # Export to requested format
         if format_lower == "json":
             output = exporter.to_json(data, include_metadata=include_metadata)
@@ -2129,6 +2274,7 @@ async def export_excel(
 
 @router.post("/export/json", response_model=ExportResponse)
 async def export_to_json(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
     sheetIndex: Optional[int] = Form(None),
@@ -2147,6 +2293,7 @@ async def export_to_json(
     - **max_rows**: Maximum rows to export (default: all)
     """
     return await export_excel(
+        request=request,
         file=file,
         sheet_index=sheet_index,
         sheetIndex=sheetIndex,
@@ -2158,6 +2305,7 @@ async def export_to_json(
 
 @router.post("/export/markdown", response_model=ExportResponse)
 async def export_to_markdown(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
     sheetIndex: Optional[int] = Form(None),
@@ -2176,6 +2324,7 @@ async def export_to_markdown(
     - **max_rows**: Maximum rows to include (default: 50 for LLM context limits)
     """
     return await export_excel(
+        request=request,
         file=file,
         sheet_index=sheet_index,
         sheetIndex=sheetIndex,
@@ -2187,6 +2336,7 @@ async def export_to_markdown(
 
 @router.post("/export/csv", response_model=ExportResponse)
 async def export_to_csv(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
     sheetIndex: Optional[int] = Form(None),
@@ -2205,6 +2355,7 @@ async def export_to_csv(
     - **max_rows**: Maximum rows to export (default: all)
     """
     return await export_excel(
+        request=request,
         file=file,
         sheet_index=sheet_index,
         sheetIndex=sheetIndex,
@@ -2216,6 +2367,7 @@ async def export_to_csv(
 
 @router.post("/export/metadata", response_model=ExportMetadataResponse)
 async def get_export_metadata(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(None),
     sheetIndex: Optional[int] = Form(None)
@@ -2257,6 +2409,8 @@ async def get_export_metadata(
             max_rows=10  # Only need a few rows for metadata
         )
 
+        if not await _preview_amounts_visible(request):
+            _project_sheet(data)
         return ExportMetadataResponse(
             success=True,
             metadata=data.metadata,
@@ -2310,6 +2464,7 @@ class BatchExportResponse(BaseModel):
 
 @router.post("/export/batch", response_model=BatchExportResponse)
 async def batch_export_all_sheets(
+    request: Request,
     file: UploadFile = File(...),
     max_rows_per_md: int = Form(500),
     return_content: bool = Form(False)
@@ -2345,7 +2500,8 @@ async def batch_export_all_sheets(
         result = await exporter.export_all_sheets(
             content,
             source_filename=filename,
-            max_rows_per_md=max_rows_per_md
+            max_rows_per_md=max_rows_per_md,
+            project_sheet=None if await _preview_amounts_visible(request) else _project_sheet,
         )
 
         # 构建响应
@@ -2386,8 +2542,33 @@ async def batch_export_all_sheets(
         )
 
 
+def _new_export_directory(name: str):
+    """Reserve a fresh directory below a private, server-owned root."""
+    import os
+    from pathlib import Path, PureWindowsPath
+
+    configured = os.getenv("SMARTBI_EXCEL_EXPORT_ROOT")
+    if not configured or not Path(configured).is_absolute():
+        raise HTTPException(503, "Export directory not configured")
+    relative = Path(name)
+    if (not relative.parts or relative.anchor or PureWindowsPath(name).anchor
+            or "\\" in name or ":" in name or ".." in relative.parts):
+        raise HTTPException(400, "Invalid export directory")
+    try:
+        root = Path(configured).resolve()
+        target = root / relative
+        if target.resolve() != target or not target.is_relative_to(root):
+            raise HTTPException(400, "Invalid export directory")
+        # Never reuse old files or follow links in an existing md/csv tree.
+        target.mkdir(mode=0o700, parents=True, exist_ok=False)
+        return target
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(400, "Invalid or existing export directory") from exc
+
+
 @router.post("/export/batch/save")
 async def batch_export_and_save(
+    request: Request,
     file: UploadFile = File(...),
     output_dir: str = Form(...),
     max_rows_per_md: int = Form(500)
@@ -2397,11 +2578,15 @@ async def batch_export_and_save(
 
     参数:
     - **file**: Excel文件
-    - **output_dir**: 输出目录路径
+    - **output_dir**: 服务端导出根目录下的新相对目录
     - **max_rows_per_md**: Markdown文件最大行数
     """
     from services.data_exporter import BatchExporter
 
+    if getattr(request.state, "auth_method", None) != "internal":
+        raise HTTPException(401, "Internal authentication required")
+    visible = await _preview_amounts_visible(request)
+    target = _new_export_directory(output_dir)
     try:
         filename = file.filename or "workbook.xlsx"
         content = await file.read()
@@ -2409,8 +2594,10 @@ async def batch_export_and_save(
         exporter = BatchExporter()
         saved_files = await exporter.save_to_directory(
             content,
-            output_dir=output_dir,
-            source_filename=filename
+            output_dir=str(target),
+            source_filename=filename if visible else "workbook.xlsx",
+            max_rows_per_md=max_rows_per_md,
+            project_sheet=None if visible else _project_sheet,
         )
 
         return {
@@ -2445,6 +2632,7 @@ class SmartParseResponse(BaseModel):
     row_count: Optional[int] = None
     column_count: Optional[int] = None
     preview_rows: Optional[List[Dict[str, Any]]] = None
+    maskedColumns: List[str] = []
     error: Optional[str] = None
 
 
@@ -2531,6 +2719,7 @@ async def match_parse_rule(
 
 @router.post("/smart-parse", response_model=SmartParseResponse)
 async def smart_parse_excel(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(0),
     force_llm: bool = Form(False),
@@ -2586,8 +2775,7 @@ async def smart_parse_excel(
 
         # 3. 构建响应
         preview = data.rows[:preview_rows_count] if data.rows else []
-
-        return SmartParseResponse(
+        return await _project_export_preview(request, SmartParseResponse(
             success=True,
             rule_used=rule.name,
             rule_type="builtin" if rule.name in ["profit_statement", "sales_data", "generic_table"] else "custom",
@@ -2597,7 +2785,7 @@ async def smart_parse_excel(
             row_count=data.row_count,
             column_count=data.column_count,
             preview_rows=preview
-        )
+        ))
 
     except AliyunDisabledError:
         raise
@@ -2641,6 +2829,7 @@ class ExportWithValidationResponse(BaseModel):
     row_count: Optional[int] = None
     column_count: Optional[int] = None
     preview_rows: Optional[List[Dict[str, Any]]] = None
+    maskedColumns: List[str] = []
     # 验证结果
     validation: Optional[ValidationResultModel] = None
     # 修复记录（如果启用）
@@ -2755,8 +2944,7 @@ async def export_with_validation(
         )
 
         preview = data.rows[:preview_rows_count] if data.rows else []
-
-        return ExportWithValidationResponse(
+        return await _project_export_preview(request, ExportWithValidationResponse(
             success=True,
             metadata=data.metadata,
             columns=[c.to_dict() for c in data.columns],
@@ -2766,7 +2954,7 @@ async def export_with_validation(
             validation=validation_model,
             processing_time_ms=processing_time,
             **(llm_client.cache_fields if llm_client else {}),
-        )
+        ))
 
     except AliyunDisabledError:
         raise
@@ -2907,8 +3095,7 @@ async def export_with_validation_and_fix(
         # 获取预览行
         rows = exported.get("rows", [])
         preview = rows[:preview_rows_count] if rows else []
-
-        return ExportWithValidationResponse(
+        return await _project_export_preview(request, ExportWithValidationResponse(
             success=True,
             metadata=exported.get("metadata"),
             columns=exported.get("columns"),
@@ -2919,7 +3106,7 @@ async def export_with_validation_and_fix(
             fix_log=fix_log if fix_log else None,
             processing_time_ms=processing_time,
             **(llm_client.cache_fields if llm_client else {}),
-        )
+        ))
 
     except AliyunDisabledError:
         raise
@@ -2995,6 +3182,7 @@ async def batch_export_with_validation(
         sheets_with_errors = 0
         sheets_with_warnings = 0
 
+        visible = await _preview_amounts_visible(request)
         for idx, sheet_result in enumerate(export_result.sheets):
             sheet_data = {
                 "metadata": sheet_result.data.metadata,
@@ -3011,12 +3199,21 @@ async def batch_export_with_validation(
                 use_llm=llm_client is not None
             )
 
+            issue_count = len(validation.issues)
+            has_errors = validation.has_errors()
+            if has_errors:
+                sheets_with_errors += 1
+            elif any(i.level == "warning" for i in validation.issues):
+                sheets_with_warnings += 1
+
+            if not visible:
+                _filter_validation(validation)
             validation_results.append({
                 "sheet_index": idx,
                 "sheet_name": sheet_result.name,
                 "success": validation.success,
-                "has_errors": validation.has_errors(),
-                "issue_count": len(validation.issues),
+                "has_errors": has_errors,
+                "issue_count": issue_count,
                 "issues": [
                     {
                         "level": i.level,
@@ -3027,11 +3224,6 @@ async def batch_export_with_validation(
                 ],
                 "llm_review": validation.llm_review
             })
-
-            if validation.has_errors():
-                sheets_with_errors += 1
-            elif any(i.level == "warning" for i in validation.issues):
-                sheets_with_warnings += 1
 
         processing_time = int((time.time() - start_time) * 1000)
 
@@ -3078,6 +3270,7 @@ class RawExportResponse(BaseModel):
 
 @router.post("/raw-export", response_model=RawExportResponse)
 async def raw_export_excel(
+    request: Request,
     file: UploadFile = File(...),
     sheet_index: Optional[int] = Form(0),
     sheetIndex: Optional[int] = Form(None),
@@ -3139,6 +3332,9 @@ async def raw_export_excel(
             max_rows=max_rows
         )
 
+        if not await _preview_amounts_visible(request):
+            _project_raw(raw_data)
+
         # 转换为指定格式
         format_lower = format.lower()
         if format_lower == "json":
@@ -3192,6 +3388,7 @@ async def raw_export_excel(
 
 @router.post("/raw-export/all-sheets")
 async def raw_export_all_sheets(
+    request: Request,
     file: UploadFile = File(...),
     format: str = Form("json"),
     max_rows_per_sheet: Optional[int] = Form(None)
@@ -3215,7 +3412,10 @@ async def raw_export_all_sheets(
         all_data = exporter.export_all_sheets(content, max_rows_per_sheet)
 
         sheets_output = []
+        visible = await _preview_amounts_visible(request)
         for raw_data in all_data:
+            if not visible:
+                _project_raw(raw_data)
             if format.lower() == "json_simple":
                 sheet_json = raw_data.to_simple_dict()
             else:
@@ -3315,11 +3515,37 @@ async def analyze_excel_structure(
         result = await _analyze_excel_structure(content, filename, effective_index, include_recommendations)
         return result.model_dump()
 
-    return await cached_response(
+    result = await cached_response(
         key, generate,
         cacheable=lambda result: result["success"] and bool(result["structure"])
         and result["structure"]["success"] and result["structure"]["method"] == "llm",
     )
+    if await _preview_amounts_visible(http_request):
+        return result
+
+    # Project after cache lookup. Never mutate shared entries on a grant change.
+    from copy import deepcopy
+    view = deepcopy(result)
+    for key in ("insights", "warnings"):
+        view[key] = [text for text in view[key] if safe_text(text)]
+    structure = view.get("structure")
+    if structure:
+        structure["title_rows"] = []
+        structure["notes"] = [text for text in structure["notes"] if safe_text(text)]
+        structure["sheet_name"] = _header(structure["sheet_name"])
+        structure["merged_cells_meaning"] = {}
+        structure["error"] = None
+        for column in structure["columns"]:
+            column["name"] = _header(column["name"])
+            if not safe_text(column["meaning"]):
+                column["meaning"] = ""
+    for item in view["recommendations"]:
+        item["required_columns"] = _headers(item["required_columns"])
+        if not safe_text(item["description"]):
+            item["description"] = ""
+    if view.get("error"):
+        view["error"] = "结构分析失败"
+    return view
 
 
 async def _analyze_excel_structure(content, filename, effective_index, include_recommendations):
@@ -3444,10 +3670,44 @@ async def smart_analyze_excel(
     key = result_key(request_scope(http_request), "excel-smart-analysis",
                      (sha256(content).hexdigest(), effective_index, max_analyses),
                      prompt_version="excel-smart-analysis-v1", model_version="workbook-routing-v1")
-    return await cached_response(
+    result = await cached_response(
         key, lambda: _smart_analyze_excel(content, effective_index, max_analyses),
         cacheable=lambda result: result.get("success") and result.get("structure", {}).get("method") == "llm",
     )
+
+    if not result.get("success") or await _preview_amounts_visible(http_request):
+        return result
+
+    # Cache entries are shared across permission changes. Build a response copy.
+    from copy import deepcopy
+    view = deepcopy(result)
+    for column in view["structure"]["columns"]:
+        column["name"] = _header(column["name"])
+    for item in view["analyses"]:
+        item["data"] = _analysis_values(item["data"])
+        item["insights"] = [v for v in item["insights"] if safe_text(v)]
+        item["warnings"] = [v for v in item["warnings"] if safe_text(v)]
+        item["title"] = _header(item["title"])
+    view["scenario"]["evidence"] = []
+    for field in ("llm_insights", "llm_warnings", "processing_notes"):
+        view[field] = [v for v in view[field] or [] if isinstance(v, str) and safe_text(v)]
+    view["summary"] = view["summary"] if view["summary"] and safe_text(view["summary"]) else ""
+    for recommendation in view["recommendations"]:
+        recommendation["description"] = _header(recommendation["description"])
+    return view
+
+
+def _analysis_values(value, field=""):
+    """Keep nested series shape. Translate SmartAnalyzer KPI names to preview measures."""
+    if isinstance(value, dict):
+        return {_header(k): _analysis_values(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_analysis_values(v, field) for v in value]
+    if isinstance(value, str):
+        return value if safe_text(value) else None
+    name = {"totalQuantity": "销售数量", "orderCount": "订单数", "rank": "count"}.get(field, field)
+    projected, _ = _masked_preview([{name: value}])
+    return projected[0][name]
 
 
 async def _smart_analyze_excel(content, effective_index, max_analyses):
@@ -3646,6 +3906,29 @@ class MultiSheetAnalysisResponse(BaseModel):
     _complete_structure: bool = PrivateAttr(default=False)
 
 
+def _restricted_sheet_summary(sheet, generate_charts):
+    sums = {k: v["sum"] for k, v in (sheet.statistics or {}).items() if isinstance(v, dict) and "sum" in v}
+    projected, _ = _masked_preview([sums])
+    values = projected[0]
+    metrics = [
+        {"id": f"metric_{_header(k)}", "label": _header(k), "value": values[k], "format": "number"}
+        for k in list(sheet.statistics or {})[:4] if k in sums
+    ]
+    charts = []
+    if generate_charts and sums:
+        keys = list(sums)[:5]
+        charts.append({
+            "id": f"chart_{sheet.index}_auto", "chartType": "bar", "title": f"{sheet.name} - 数据汇总",
+            "dimensions": ["name"], "measures": ["value"],
+            "config": {
+                "xAxis": {"type": "category", "data": _headers(keys)},
+                "yAxis": {"type": "value"},
+                "series": [{"name": "value", "type": "bar", "data": [values[k] for k in keys]}],
+            },
+        })
+    return metrics, charts
+
+
 @router.post("/analyze-workbook", response_model=MultiSheetAnalysisResponse)
 async def analyze_workbook(
     http_request: Request,
@@ -3663,8 +3946,11 @@ async def analyze_workbook(
     scope = request_scope(http_request)
     if scope is not None:
         factory_id = require_same_factory(http_request, factory_id)
+    # Keep restricted charts separate: scaling a mixed series before masking
+    # would expose the order of magnitude and round visible quantities to zero.
+    visible = await _preview_amounts_visible(http_request)
     options = (skip_empty, skip_index_sheets, extract_index_metadata, max_rows_per_sheet,
-               generate_charts, generate_insights)
+               generate_charts, generate_insights, visible)
     key = result_key(scope, "excel-workbook-analysis",
                      (sha256(content).hexdigest(), filename, options, field_mapping_service.config_version()),
                      prompt_version="excel-workbook-analysis-v1", model_version="workbook-routing-v1")
@@ -3680,7 +3966,7 @@ async def analyze_workbook(
 
 
 async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_index_sheets, extract_index_metadata,
-                            max_rows_per_sheet, generate_charts, generate_insights):
+                            max_rows_per_sheet, generate_charts, generate_insights, visible):
     """
     Analyze all sheets in an Excel workbook with index metadata extraction.
 
@@ -3758,11 +4044,13 @@ async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_inde
 
                 # Get description from index metadata for this sheet (编制说明)
                 sheet_description = ""
-                if idx_meta and idx_meta.has_index:
+                if visible and idx_meta and idx_meta.has_index:
                     sheet_description = idx_meta.get_description(sheet.index)
 
                 # Use SmartAnalyzer for full chart and insight generation
-                if sheet.success and (generate_charts or generate_insights) and sheet.preview_data:
+                if sheet.success and (generate_charts or generate_insights) and sheet.preview_data and not visible:
+                    metrics, charts = _restricted_sheet_summary(sheet, generate_charts)
+                elif sheet.success and (generate_charts or generate_insights) and sheet.preview_data:
                     try:
                         # Prepare data for SmartAnalyzer
                         exported_data = {
@@ -3903,13 +4191,13 @@ async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_inde
                     fromCache=False,  # TODO: track cache hits
                     scenario=scenario_info,
                     processingTimeMs=sheet.processing_time_ms,
-                    error=sheet.error
+                    error=sheet.error if visible or not sheet.error else "工作表处理失败"
                 )
                 sheet_results.append(sheet_analysis)
 
             # Convert index metadata and add index sheet to results if it was skipped
             index_metadata = None
-            if workbook_result.index_metadata and workbook_result.index_metadata.has_index:
+            if visible and workbook_result.index_metadata and workbook_result.index_metadata.has_index:
                 index_metadata = IndexMetadataModel(
                     hasIndex=True,
                     indexSheetIndex=workbook_result.index_metadata.index_sheet_index,
@@ -3965,7 +4253,7 @@ async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_inde
                 sheetResults=sheet_results,
                 indexMetadata=index_metadata,
                 processingTimeMs=processing_time,
-                error=workbook_result.error
+                error=workbook_result.error if visible or not workbook_result.error else "工作簿处理失败"
             )
             result._complete_structure = all(
                 sheet.detection_method and sheet.detection_method != "fallback"
@@ -3989,6 +4277,36 @@ async def _analyze_workbook(content, filename, factory_id, skip_empty, skip_inde
         )
 
 
+def _excel_factory(request: Request) -> str:
+    factory = getattr(request.state, "factory_id", None)
+    if (getattr(request.state, "auth_method", None) not in ("jwt", "internal")
+            or not isinstance(factory, str) or not factory.strip() or factory.strip().upper() == "PLATFORM"):
+        raise HTTPException(401, "Factory authentication required")
+    return factory
+
+
+def _restricted_event(kind, data):
+    # UnifiedAnalyzer carries raw samples, derived charts and model prose.
+    # Keep protocol fields separate from the recursive cell/text projection.
+    if kind == "start":
+        return {"total_sheets": data["total_sheets"], "sheet_names": _headers(data["sheet_names"])}
+    if kind == "sheet":
+        result = data["result"]
+        view = {k: result[k] for k in ("success", "totalRows", "totalCols", "processingTimeMs",
+                                      "cacheHit", "fromCache") if k in result}
+        view.update(sheetName=_header(data["sheet_name"]), charts=[], predictions=None, context=None,
+                    fields=_analysis_values(result.get("fields", [])),
+                    metrics=_analysis_values(result.get("metrics", [])),
+                    insights=_analysis_values(result.get("insights", [])),
+                    notes=_analysis_values(result.get("notes", [])))
+        return {"sheet_index": data["sheet_index"], "sheet_name": view["sheetName"],
+                "progress": data["progress"], "result": view}
+    if kind == "done":
+        return {k: data[k] for k in ("total_sheets", "success_count", "error_count", "processing_time_ms",
+                                     "cacheHit", "cacheToken") if k in data}
+    return {"error": "Sheet analysis failed"}
+
+
 @router.post("/analyze-workbook-stream")
 async def analyze_workbook_stream(
     http_request: Request,
@@ -4010,6 +4328,8 @@ async def analyze_workbook_stream(
     """
     import json
 
+    if getattr(http_request.state, "auth_method", None) != "internal":
+        _excel_factory(http_request)
     filename = _fix_filename(file.filename or "")
     ext = "." + filename.split(".")[-1].lower() if "." in filename else ""
     if ext not in [".xlsx", ".xls"]:
@@ -4020,6 +4340,7 @@ async def analyze_workbook_stream(
 
     from services.unified_analyzer import UnifiedAnalyzer, AnalysisOptions
 
+    visible = await _preview_amounts_visible(http_request)
     cache_scope = request_scope(http_request)
 
     async def event_generator():
@@ -4031,7 +4352,8 @@ async def analyze_workbook_stream(
                 cache_scope=cache_scope,
             ):
                 kind = event["event"]
-                data = json.dumps(event["data"], ensure_ascii=False, default=str)
+                payload = event["data"] if visible else _restricted_event(kind, event["data"])
+                data = json.dumps(payload, ensure_ascii=False, default=str)
                 yield f"event: {kind}\ndata: {data}\n\n"
         except Exception as e:
             logger.error(f"Workbook stream error: {e}", exc_info=True)
@@ -4053,8 +4375,9 @@ async def analyze_workbook_stream(
 # ==================== Upload History ====================
 
 @router.get("/uploads")
-async def list_uploads(status: Optional[str] = Query(None)):
+async def list_uploads(request: Request, status: Optional[str] = Query(None)):
     """List uploaded Excel files from the SmartBI database."""
+    factory_id = _excel_factory(request)
     try:
         from smartbi.config import get_pg_pool
         pool = await get_pg_pool()
@@ -4064,10 +4387,11 @@ async def list_uploads(status: Optional[str] = Query(None)):
             query = """
                 SELECT id, file_name, sheet_name, row_count, column_count, upload_status, created_at
                 FROM smart_bi_pg_excel_uploads
+                WHERE factory_id = $1
             """
-            params = []
+            params = [factory_id]
             if status:
-                query += " WHERE upload_status = $1"
+                query += " AND upload_status = $2"
                 params.append(status)
             query += " ORDER BY created_at DESC LIMIT 50"
             rows = await conn.fetch(query, *params)

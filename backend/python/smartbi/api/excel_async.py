@@ -301,6 +301,7 @@ def _masked_preview(rows: list) -> tuple[list, list]:
     Any other column is listed in maskedColumns and every one of its cells is null (shown 按权限不显示, never 0).
     """
     from smartbi.api.insight import _restricted_summary_rows
+    from smartbi.services.insight_price_visibility import parse_operating_quantity
 
     dict_rows = [row for row in rows if isinstance(row, dict)]
     projected, _ = _restricted_summary_rows(dict_rows)
@@ -308,6 +309,10 @@ def _masked_preview(rows: list) -> tuple[list, list]:
     for row, safe in zip(dict_rows, projected):
         for key, value in row.items():
             name = str(key).strip()
+            # Region previews stringify quantities. Compare with the numeric value
+            # already approved by the summary projection, preserving wire types.
+            if isinstance(value, str) and name in safe and safe[name] == parse_operating_quantity(value):
+                continue
             if value is not None and safe.get(name) != value and not _preview_dimension(name, value):
                 masked.setdefault(str(key), None)
     view = [{key: (None if str(key) in masked else value) for key, value in row.items()} for row in dict_rows]
