@@ -2138,8 +2138,15 @@ public class SseStreamingService {
         // SUSPEND-RESUME-1212: 「排在最前」跳过模型排在它前面的「继续上一件事」类选项 (见 leadingTaskCandidate)。
         boolean topSuspendedCandidate = code.equals(leadingTaskCandidate(match))
                 && code.equals(topSuspendedIntent(taskState));
+        // RESUME-NEAR-TIE-1215: 「几个候选分数接近」(B540) 不再拦「回到栈顶挂起任务」, 条件是模型候选里有继续类选项、
+        // 且排在最前的那件事就是栈顶挂起任务。12-15 02:11 线上: 完成工序 0.26 / 用户没权限的周转筐报损 0.22 / 继续 0.08,
+        // 首选低于间隔 0.3 时任何对手都算「接近」, 这条规则在 Luna 主路上几乎不可能生效 (退路没有这个否决)。
+        // 恢复只是把缺的那一项再问一遍; 权限 / 写准入 / 只读页拦写 / 写确认照旧。候选里没有继续类选项, 或排在最前的
+        // 不是栈顶挂起任务 ⇒ 照旧不恢复、出选项。
+        boolean nearTieBlocks = Long.valueOf(1L).equals(timing.get("lunaWriteNearTie"))
+                && !(topSuspendedCandidate && continuationOffered(match));
         if (match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM || Boolean.TRUE.equals(match.getIsMultiIntent())
-                || Long.valueOf(1L).equals(timing.get("lunaWriteNearTie"))
+                || nearTieBlocks
                 || Long.valueOf(1L).equals(timing.get(RoleAwareIntentRepicker.REPICK_MARKER))
                 || (Boolean.TRUE.equals(match.getRequiresConfirmation()) && !selectedWriteHeld && !topSuspendedCandidate)) {
             return false;
@@ -2160,6 +2167,12 @@ public class SseStreamingService {
      * 模型候选 (按模型给的顺序) 里排在最前的那件事: 跳过排在它前面的 {@link #CONTINUATION_OPTIONS},
      * 取第一个其它意图码。候选为空 / 只有「继续」类选项 / 遇到空项 = null。
      */
+    /** 模型候选里有没有「继续上一件事」类选项 (只看意图码)。 */
+    static boolean continuationOffered(IntentMatchResult match) {
+        return match != null && match.getTopCandidates() != null && match.getTopCandidates().stream()
+                .anyMatch(c -> c != null && CONTINUATION_OPTIONS.contains(c.getIntentCode()));
+    }
+
     static String leadingTaskCandidate(IntentMatchResult match) {
         if (match == null || match.getTopCandidates() == null) return null;
         for (IntentMatchResult.CandidateIntent candidate : match.getTopCandidates()) {
