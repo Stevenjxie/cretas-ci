@@ -1010,10 +1010,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 )
                 SELECT 1 FROM postings p WHERE NOT EXISTS (
                     SELECT 1 FROM material_batches b WHERE b.factory_id = :fid AND b.material_type_id = :mid
-                      AND b.id = p.batch_id AND (b.deleted_at IS NULL OR (p.transfer AND NOT %s)))
+                      AND b.id = p.batch_id AND (b.deleted_at IS NULL OR (p.transfer
+                        AND (b.ownership = 'COMPANY_OWNED' OR b.source_doc_type IN ('OPENING','PURCHASE_RECEIVE','FREE_GIFT'))
+                        AND NOT %s)))
                 UNION ALL
                 SELECT 1 FROM material_batches b
-                WHERE b.factory_id = :fid AND b.material_type_id = :mid AND b.deleted_at IS NULL
+                WHERE b.factory_id = :fid AND b.material_type_id = :mid
                   AND b.inbound_date < :untilTime
                   AND ((b.ownership IS NULL AND COALESCE(b.source_doc_type, '') NOT IN
                           ('OPENING','PURCHASE_RECEIVE','FREE_GIFT','CUSTOMER_MATERIAL_ARRIVAL','SALES_ORDER_CUSTOMER_SUPPLIED'))

@@ -524,6 +524,26 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(line.getClosingAmount()).isNull();
     }
 
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void archivedUnclassifiedBatchCannotProveLegacyOpeningOrTypedDispatch(boolean legacy) {
+        LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
+        var batch = batch("ARCHIVE-UNKNOWN", SOURCE, first.minusDays(1), "10", "1", material.getCreatedBy());
+        batch.setOwnership(null);
+        batch.setSourceDocType(null);
+        if (!legacy) {
+            consumption(batch, "1", "TRANSFER_OUT", first.atTime(9, 0), null, material.getCreatedBy());
+        }
+        batch.setDeletedAt(first.atTime(10, 0));
+        persistClosingSnapshot(first.minusDays(1), BigDecimal.TEN, legacy ? null : BigDecimal.ZERO, new BigDecimal("25"));
+
+        var line = ledger.getLedger(FACTORY, first, first, MATERIAL).getFirst();
+        assertThat(line.getUnknownReason()).isEqualTo("OWNERSHIP_UNRESOLVED");
+        assertThat(line.isQuantityUnknown()).isTrue();
+        assertThat(line.isAmountUnknown()).isTrue();
+        assertThat(line.getClosingAmount()).isNull();
+    }
+
     @Test
     void legacySnapshotWithoutCustomerHistoryCarriesEntireStockAsOwn() {
         LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
