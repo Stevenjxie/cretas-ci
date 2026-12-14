@@ -10,10 +10,14 @@ if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ ! -x /usr/lib/postgresql/1
     # packages.microsoft.com 源返回 403 "no longer signed" ⇒ exit 100, 分片在装库这步就红 (同日 r358 也因此重跑)。
     # 本脚本只需要 PGDG 和 Ubuntu 官方源; 一次性托管机上先摘掉微软源, 再给 PGDG 脚本一次重试。摘了几个打读数。
     ms_lists=$(grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d 2>/dev/null || true)
+    ms_removed=0
     if [ -n "$ms_lists" ]; then
-        printf '%s\n' "$ms_lists" | xargs -r sudo rm -f --
+        while IFS= read -r ms_list; do
+            sudo rm -f -- "$ms_list"
+            ms_removed=$((ms_removed + 1))
+        done <<< "$ms_lists"
     fi
-    echo "READING: APT_MS_SOURCES_REMOVED=$(printf '%s' "$ms_lists" | grep -c . || true)"
+    echo "READING: APT_MS_SOURCES_REMOVED=$ms_removed"
     if ! sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null; then
         echo "::warning::PGDG 源配置失败一次 (apt 源抖动), 20 秒后重试一次"
         sleep 20
