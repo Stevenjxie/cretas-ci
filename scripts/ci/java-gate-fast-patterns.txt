@@ -96,3 +96,5 @@ ToolDispatchDailyWritePreviewTest
 LeaveRequestSubmitPreviewEntryTest
 LeaveRequestSubmitToolTest
 FrontlineAiWriteGrantServiceTest
+# B701: 抽参落地与报工任务候选校验。
+ToolDispatchServiceParameterGroundingTest

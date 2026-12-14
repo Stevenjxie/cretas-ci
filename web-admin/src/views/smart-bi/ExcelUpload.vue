@@ -95,6 +95,12 @@ const fileList = ref<UploadUserFile[]>([]);
 // Bug #25b (2026-04-18): 多表堆叠 — 区域选择 dialog
 const regionDialogVisible = ref(false);
 const detectedRegions = ref<TableRegion[]>([]);
+const previewRegions = computed(() => detectedRegions.value.map(region => ({
+  ...region,
+  namedCount: region.previewCols.filter(col => col.trim()).length,
+  labels: region.previewCols.map((col, index) =>
+    col.trim() || t('smartbi.upload.columnNumber', { number: index + 1 })),
+})));
 const pendingFile = ref<File | null>(null);
 const selectedRegionIndex = ref<number | null>(null);
 const regionDetecting = ref(false);
@@ -1232,21 +1238,23 @@ function isPriceHeader(header: string): boolean {
           检测到 <strong>{{ detectedRegions.length }}</strong> 个独立数据区域，请选择要解析的表：
         </div>
         <el-radio-group v-model="selectedRegionIndex" style="width: 100%">
-          <div v-for="region in detectedRegions" :key="region.index" class="region-card">
+          <div v-for="region in previewRegions" :key="region.index" class="region-card">
             <el-radio :value="region.index" :label="region.index" size="large">
               <strong>区域 {{ region.index + 1 }}</strong>
               <span class="region-meta">
-                (第 {{ region.startRow + 1 }}–{{ region.endRow + 1 }} 行,
-                {{ region.previewCols.length }} 列, 约 {{ region.sampleRows }} 行数据)
+                {{ t('smartbi.upload.regionMeta', {
+                  start: region.startRow + 1, end: region.endRow + 1,
+                  count: region.namedCount, rows: region.sampleRows,
+                }) }}
               </span>
             </el-radio>
             <div class="region-preview">
               <div class="region-cols">
-                <el-tag v-for="col in region.previewCols.slice(0, 8)" :key="col" size="small" type="info">
+                <el-tag v-for="(col, idx) in region.labels.slice(0, 8)" :key="idx" size="small" type="info">
                   {{ col }}
                 </el-tag>
                 <span v-if="region.previewCols.length > 8" class="region-cols-more">
-                  … 共 {{ region.previewCols.length }} 列
+                  {{ t('smartbi.upload.totalColumns', { count: region.namedCount }) }}
                 </span>
               </div>
               <el-table
@@ -1259,10 +1267,14 @@ function isPriceHeader(header: string): boolean {
                 <el-table-column
                   v-for="(col, idx) in region.previewCols.slice(0, 6)"
                   :key="idx"
-                  :label="col"
+                  :label="region.labels[idx]"
                   :prop="String(idx)"
                   min-width="90"
-                />
+                >
+                  <template #default="{ row }">
+                    {{ region.maskedColumns?.includes(col) ? t('common.dashboard.procurement.amountsHidden') : row[idx] }}
+                  </template>
+                </el-table-column>
               </el-table>
             </div>
           </div>
