@@ -37,6 +37,8 @@
     {
       "id": "report_work_suspend_resume",
       "account": "operator",
+      "entry_accounts": {"stream": "operator2"},
+      "clean_start": true,
       "title": "报工挂起后「继续报工」恢复",
       "entries": ["execute", "stream"],
       "_note": "账号 = F006 一线写入号 (见 report_work_lists_processes_first)。插话选「本周生产报表」(一线号能查生产报表; 查库存 operator 无权限, 会 PERMISSION_DENIED)。#1715 上线 (prod Java cb93478e) 后两入口都能挂起恢复; 普通入口恢复轮回 CONVERSATION_CONTINUE, 流式回 NEED_MORE_INFO",
@@ -54,6 +56,7 @@
     {
       "id": "report_work_lists_processes_first",
       "account": "operator",
+      "entry_accounts": {"stream": "operator2"},
       "title": "报工第 1 轮先列可报工序 (不再要「工序任务编号」), 回「1」后出写确认卡",
       "entries": ["execute", "stream"],
       "_note": "#1715 上线后生效。账号 = F006 一线写入号 (operator, AI_PROBE_OPERATOR_*): #1816 起报工写意图要 production:read_write, 只读评测号 viewer 会被拒; 只停在写确认卡, 不确认、不落库",

@@ -32,6 +32,11 @@
     必须是 F006 的一线写入角色 (OPERATOR_ROLES), 否则 rc=2。只读号 (viewer) 说写意图会被 production:read_write 拦下 (#1816),
     所以报工的正向用例不能用它; 反向 (viewer 被拒) 另有 report_work_viewer_denied。
     用到一线号的用例而凭证缺失 ⇒ rc=2 没量到, ⛔ 不静默跳过。
+  第二个一线号 (用例里 "entry_accounts": {"stream": "operator2"}): AI_PROBE_OPERATOR2_USERNAME/PASSWORD → --env-file;
+    要求同上, 且必须是另一个账号。被打断挂起的任务按「工厂 + 用户」存 30 分钟, 不按会话存 —— 两个入口共用一个账号时,
+    上一个入口留下的挂起任务会被下一个入口看到 (12-14 report_work_suspend_resume 只在带着这种残留时才 PASS)。
+    没配 / 登录不上 / 角色不对 / 和第一个是同一个号 ⇒ 这些入口记 NOT_MEASURED (rc=2), ⛔ 不退回共用一个号, 也不算失败。
+    标了 "clean_start" 的用例: 同一账号 30 分钟内上一次跑这条没过 (挂起任务可能还在) ⇒ 同样记 NOT_MEASURED。
 
 用法
   python3 scripts/ai-live-probe/ai_live_probe.py                       # 全套 (读 + 写), 结果写 ~/.cretas/ai-live-probe-results/
@@ -208,13 +213,75 @@ def resolve_read_creds(server: str) -> Tuple[Optional[str], Optional[str], str]:
 OPERATOR_ROLES = {"operator", "yield_operator", "group_leader", "team_leader", "workshop_supervisor"}
 
 
-def resolve_operator_creds(env_file: str) -> Tuple[Optional[str], Optional[str], str]:
-    if os.environ.get("AI_PROBE_OPERATOR_USERNAME") and os.environ.get("AI_PROBE_OPERATOR_PASSWORD"):
-        return os.environ["AI_PROBE_OPERATOR_USERNAME"], os.environ["AI_PROBE_OPERATOR_PASSWORD"], "env"
+def resolve_operator_creds(env_file: str, prefix: str = "AI_PROBE_OPERATOR") -> Tuple[Optional[str], Optional[str], str]:
+    ukey, pkey = prefix + "_USERNAME", prefix + "_PASSWORD"
+    if os.environ.get(ukey) and os.environ.get(pkey):
+        return os.environ[ukey], os.environ[pkey], "env"
     kv = read_env_file(env_file)
-    if kv.get("AI_PROBE_OPERATOR_USERNAME") and kv.get("AI_PROBE_OPERATOR_PASSWORD"):
-        return kv["AI_PROBE_OPERATOR_USERNAME"], kv["AI_PROBE_OPERATOR_PASSWORD"], "file"
+    if kv.get(ukey) and kv.get(pkey):
+        return kv[ukey], kv[pkey], "file"
     return None, None, "missing"
+
+
+SUSPENDED_MAX_AGE_SECONDS = 30 * 60  # 与 Java ConversationTaskStateService.SUSPENDED_MAX_AGE 一致
+
+
+def case_account(case: Dict[str, Any], entry: str) -> str:
+    return (case.get("entry_accounts") or {}).get(entry) or case.get("account", "reader")
+
+
+def second_operator(http: "Http", env_file: str, first: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str, str]:
+    """第二个一线号。拿不到就返回 (None, 原因, 来源): 调用方把用到它的入口记成没量到, 不退回共用第一个号。"""
+    user, pwd, src = resolve_operator_creds(env_file, "AI_PROBE_OPERATOR2")
+    if not user:
+        return None, f"缺第二个一线号凭证 (AI_PROBE_OPERATOR2_USERNAME/PASSWORD 或 {env_file})", src
+    try:
+        acct = login(http, user, pwd, "第二个一线号")
+    except NotMeasured as exc:
+        return None, str(exc), src
+    if acct["role"] not in OPERATOR_ROLES:
+        return None, f"第二个一线号角色 {acct['role']} 不在 {sorted(OPERATOR_ROLES)}", src
+    same_user = acct.get("userId") is not None and acct.get("userId") == first.get("userId")
+    if same_user or acct.get("username") == first.get("username"):
+        return None, "第二个一线号和第一个是同一个账号 —— 两个入口还是会互相留下挂起任务", src
+    return acct, "", src
+
+
+def stale_suspended_reason(out_dir: str, skip: str, case_id: str, username: str,
+                           now: Optional[float] = None) -> Optional[str]:
+    """同一账号 30 分钟内上一次跑这条用例没过 ⇒ 它挂起的任务可能还在, 这次不是干净起点。
+
+    只看最近一次: 用例过了说明挂起的任务已被恢复 (回到进行中, 不再是挂起)。探针清不掉别人的挂起任务
+    (取消对话接口一线号 403), 所以只能如实说没量到。
+    """
+    now = time.time() if now is None else now
+    latest: Optional[Tuple[float, List[str], str]] = None
+    try:
+        names = os.listdir(out_dir)
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(out_dir, name)
+        if not name.endswith(".jsonl") or os.path.abspath(path) == os.path.abspath(skip):
+            continue
+        try:
+            mtime = os.path.getmtime(path)
+            if now - mtime > SUSPENDED_MAX_AGE_SECONDS:
+                continue
+            with open(path, "r", encoding="utf-8") as fh:
+                rows = [json.loads(line) for line in fh if line.strip()]
+        except (OSError, ValueError):
+            continue
+        results = [str(row.get("result")) for row in rows
+                   if isinstance(row, dict) and row.get("case") == case_id and row.get("account") == username
+                   and row.get("result") != NOT_MEASURED]
+        if results and (latest is None or mtime > latest[0]):
+            latest = (mtime, results, name)
+    bad = [r for r in (latest[1] if latest else []) if r not in (PASS, LIFTED)]
+    if latest and bad:
+        return (f"账号 {username} {int((now - latest[0]) // 60)} 分钟前跑这条是 {bad[0]} ({latest[2]}), 挂起的任务 30 分钟内还在 "
+                f"—— 不是干净起点, 过 {int((SUSPENDED_MAX_AGE_SECONDS - (now - latest[0])) // 60) + 1} 分钟再跑")
+    return None
 
 
 def resolve_write_creds(env_file: str) -> Tuple[Optional[str], Optional[str], str]:
@@ -751,7 +818,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         reader = login(http, user, pwd, "只读评测号")
         header["read_account"] = {"username": reader["username"], "role": reader["role"], "factoryId": reader["factoryId"], "creds_source": src}
         accounts = {"reader": reader}
-        if any(c.get("account") == "operator" for c in cases):
+        used = {case_account(c, e) for c in cases for e in c["entries"]}
+        unavailable: Dict[str, str] = {}
+        if used & {"operator", "operator2"}:
             ouser, opwd, osrc = resolve_operator_creds(args.env_file)
             if not ouser:
                 raise NotMeasured(f"缺一线号凭证 (AI_PROBE_OPERATOR_* 或 {args.env_file}) —— 报工用例没量到, 不是断言失败")
@@ -760,6 +829,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                 raise NotMeasured(f"一线号角色 {accounts['operator']['role']} 不在 {sorted(OPERATOR_ROLES)} —— 没量到")
             header["operator_account"] = {"username": accounts["operator"]["username"], "role": accounts["operator"]["role"],
                                           "factoryId": accounts["operator"]["factoryId"], "creds_source": osrc}
+        if "operator2" in used:
+            second, why, src2 = second_operator(http, args.env_file, accounts["operator"])
+            if second:
+                accounts["operator2"] = second
+                header["operator2_account"] = {"username": second["username"], "role": second["role"],
+                                               "factoryId": second["factoryId"], "creds_source": src2}
+            else:
+                unavailable["operator2"] = why
+                header["operator2_account"] = {"not_measured": why}
         emit(header)
 
         if args.expect_python_commit:
@@ -772,7 +850,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             per_entry = {}
             for entry in case["entries"]:
                 check_deadline(f"case {case['id']} ({entry})")
-                acct = case.get("account", "reader")
+                acct = case_account(case, entry)
+                skip_reason = unavailable.get(acct)
+                if not skip_reason and case.get("clean_start"):
+                    skip_reason = stale_suspended_reason(args.out_dir, out_path, case["id"], accounts[acct]["username"])
+                if skip_reason:
+                    # 没量到 ≠ 失败, 也 ⛔ 不换别的账号顶上: 一次 AI 请求都不发
+                    emit({"type": "case", "case": case["id"], "title": case.get("title"), "entry": entry,
+                          "result": NOT_MEASURED, "not_measured": skip_reason,
+                          "account": (accounts.get(acct) or {}).get("username")})
+                    continue
                 rec = run_case(http, accounts[acct]["token"], case, entry)
                 gate = case.get("required_intent_gate")
                 if gate:
@@ -827,7 +914,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         rc = 1
     elif rc_reason or not executed or counts.get(NOT_MEASURED):
         rc = 2
-        rc_reason = rc_reason or ("0 条执行" if not executed else "有步骤没量到 (见 write.not_measured)")
+        rc_reason = rc_reason or ("0 条执行" if not executed else "有步骤没量到 (见各条记录的 not_measured)")
     else:
         rc = 0
     summary = {"type": "summary", "rc": rc, "rc_meaning": {0: "全过", 1: "有失败", 2: "没量到"}[rc],

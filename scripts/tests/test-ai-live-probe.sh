@@ -36,7 +36,7 @@ done
 cat >"$TMP/cases.json" <<'EOF'
 {"cases": [{"id": "inventory_both_entries", "entries": ["execute", "stream"], "same_intent_across_entries": true,
   "turns": [{"say": "查库存", "expect": {"status_in": ["SUCCESS"], "intent": "REPORT_INVENTORY", "message_contains": ["库存"]}}]},
- {"id": "report_work_operator", "account": "operator", "entries": ["execute", "stream"],
+ {"id": "report_work_operator", "account": "operator", "entry_accounts": {"stream": "operator2"}, "clean_start": true, "entries": ["execute", "stream"],
   "turns": [{"say": "我要报工，产量100", "expect": {"intent": "WORK_PROCESS_TASK_COMPLETE", "status_in": ["NEED_MORE_INFO"], "message_contains": ["哪一道工序"]}}]},
  {"id": "report_work_viewer_denied", "entries": ["execute", "stream"],
   "required_intent_gate": {"intent": "WORK_PROCESS_TASK_COMPLETE", "permission": "production:read_write"},
@@ -60,6 +60,7 @@ run_probe() {  # 其余参数透传; 设 RC / OUT / RESULT
     AI_PROBE_READ_USERNAME=stub_reader AI_PROBE_READ_PASSWORD=stub-pass \
     AI_PROBE_WRITE_USERNAME=stub_writer AI_PROBE_WRITE_PASSWORD=stub-pass \
     AI_PROBE_OPERATOR_USERNAME="${OPERATOR_USER-stub_operator}" AI_PROBE_OPERATOR_PASSWORD="${OPERATOR_PASS-stub-pass}" \
+    AI_PROBE_OPERATOR2_USERNAME="${OPERATOR2_USER-stub_operator_b}" AI_PROBE_OPERATOR2_PASSWORD="${OPERATOR2_PASS-stub-pass}" \
         "$PY" -X utf8 "$PROBE" --base "$BASE" --server "" --cases "$TMP/cases.json" \
         --out-dir "$TMP/results" --env-file "$TMP/none.env" --lock-file "$TMP/probe.lock" "$@" >"$OUT" 2>&1
     RC=$?
@@ -107,10 +108,43 @@ run_probe --no-write
 expect_rc 0 "报工 (一线号) + viewer 被拒 (只读号)"
 grep -q 'PASS.*report_work_operator (execute)' "$OUT" && grep -q 'PASS.*report_work_viewer_denied (stream)' "$OUT" || { cat "$OUT"; fail "两条报工相关用例都要真的判过"; }
 op_calls=$(grep -c ' stub-token-stub_operator$' "$TMP/calls.log.auth")
-[ "$op_calls" = 2 ] || { cat "$TMP/calls.log.auth"; fail "一线号应恰好发 2 次 AI 请求 (报工 execute + stream), 实为 $op_calls"; }
+op2_calls=$(grep -c ' stub-token-stub_operator_b$' "$TMP/calls.log.auth")
+[ "$op_calls" = 1 ] && [ "$op2_calls" = 1 ] || { cat "$TMP/calls.log.auth"; fail "两个入口应各用一个一线号各发 1 次 AI 请求, 实为 $op_calls / $op2_calls"; }
+grep -q '^/api/mobile/F006/ai-intents/execute stub-token-stub_operator$' "$TMP/calls.log.auth" || fail "普通入口应走第一个一线号"
+grep -q '^/api/mobile/F006/ai-intents/execute/stream stub-token-stub_operator_b$' "$TMP/calls.log.auth" || fail "流式入口应走第二个一线号"
 viewer_report=$(grep -c '^/api/mobile/F006/ai-intents/execute.* stub-token-stub_reader$' "$TMP/calls.log.auth")
 [ "$viewer_report" -ge 3 ] || fail "只读号应发了 查库存/阴性对照/成本 的请求"
-ok "报工用例走 stub_operator 令牌 (2 次), viewer 阴性对照走 stub_reader 令牌"
+ok "报工两个入口各走一个一线号, viewer 阴性对照走 stub_reader 令牌"
+
+echo "A3. 第二个一线号拿不到 = 那个入口没量到 (rc=2), 不退回共用第一个号, 也不算失败"
+second_not_measured() {  # $1 = 说明里应出现的字
+    expect_rc 2 "$1"
+    grep -q 'NOT_MEASURED.*report_work_operator (stream)' "$OUT" || { cat "$OUT"; fail "流式入口应记 NOT_MEASURED ($1)"; }
+    grep -q 'PASS.*report_work_operator (execute)' "$OUT" || { cat "$OUT"; fail "第一个一线号的入口照常量 ($1)"; }
+    ! grep -q 'FAIL' "$OUT" || { cat "$OUT"; fail "没量到不许记成失败 ($1)"; }
+    grep -q "$1" "$RESULT" || { cat "$RESULT"; fail "结果里要写明原因: $1"; }
+    [ "$(grep -c ' stub-token-stub_operator$' "$TMP/calls.log.auth")" = 1 ] || fail "第一个一线号只许发它自己入口的 1 次请求, 不许顶替 ($1)"
+    ! grep -q '^/api/mobile/F006/ai-intents/execute/stream stub-token-stub_operator' "$TMP/calls.log.auth" || fail "报工流式入口一次请求都不许发 ($1)"
+}
+rm -rf "$TMP/results"; start_stub pass
+OPERATOR2_USER="" OPERATOR2_PASS="" run_probe --no-write
+second_not_measured "缺第二个一线号凭证"
+rm -rf "$TMP/results"; start_stub pass
+OPERATOR2_USER="stub_operator" run_probe --no-write
+second_not_measured "同一个账号"
+rm -rf "$TMP/results"; start_stub pass
+OPERATOR2_USER="stub_plain_b" run_probe --no-write
+second_not_measured "第二个一线号角色"
+
+echo "A4. 上一次跑这条没过 (挂起任务 30 分钟内还在) = 这次不是干净起点, 没量到"
+rm -rf "$TMP/results"; mkdir -p "$TMP/results"
+printf '%s\n' '{"type": "case", "case": "report_work_operator", "entry": "execute", "result": "FAIL", "account": "stub_operator"}' >"$TMP/results/ai-live-probe-earlier.jsonl"
+start_stub pass
+run_probe --no-write
+expect_rc 2 "上一次没过的账号不是干净起点"
+grep -q 'NOT_MEASURED.*report_work_operator (execute)' "$OUT" && grep -q 'PASS.*report_work_operator (stream)' "$OUT" || { cat "$OUT"; fail "只有上一次没过的那个账号记没量到"; }
+! grep -q ' stub-token-stub_operator$' "$TMP/calls.log.auth" || fail "不是干净起点时一次 AI 请求都不许发"
+rm -rf "$TMP/results"
 
 start_stub viewer_can_report
 run_probe --no-write
@@ -289,6 +323,8 @@ for c in cases:
 by_id = {c["id"]: c for c in cases}
 for cid in ("report_work_suspend_resume", "report_work_lists_processes_first"):
     assert by_id[cid].get("account") == "operator", cid + " 必须用一线号 (viewer 被 production:read_write 拒, #1816)"
+    assert by_id[cid].get("entry_accounts") == {"stream": "operator2"}, cid + " 两个入口必须各用一个一线号 (挂起任务按用户存, 共用会互相留下)"
+assert by_id["report_work_suspend_resume"].get("clean_start") is True, "挂起恢复用例必须要求干净起点"
 neg = by_id["report_work_viewer_denied"]
 assert neg.get("account", "reader") == "reader" and neg["entries"] == ["execute", "stream"], "阴性对照必须用只读号、两入口"
 exp = neg["turns"][0]["expect"]
