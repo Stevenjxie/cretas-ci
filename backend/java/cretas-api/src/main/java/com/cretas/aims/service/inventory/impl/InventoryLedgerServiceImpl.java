@@ -1280,9 +1280,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     }
 
     /** Old transfers predate consumption tracing; do not count a traced or staged transfer twice. */
-    private BigDecimal legacyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId, boolean missingSourceOnly) {
-        List<?> result = scopedQuery("""
-                SELECT COALESCE(SUM(i.quantity), 0) FROM InternalTransferItem i JOIN i.transfer t
+    @SuppressWarnings("unchecked")
+    private BigDecimal legacyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId) {
+        List<Object[]> result = scopedQuery("""
+                SELECT COALESCE(SUM(i.quantity), 0), i.sourceBatchId FROM InternalTransferItem i JOIN i.transfer t
                 WHERE t.sourceFactoryId = :fid AND i.materialTypeId = :mid
                   AND i.itemType IN ('RAW_MATERIAL', 'PACKAGING_MATERIAL') AND t.status = 'CONFIRMED'
                   AND ((t.shippedAt IS NOT NULL AND t.shippedAt >= :startTime AND t.shippedAt < :endTime)
@@ -1298,15 +1299,27 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                   AND NOT EXISTS (SELECT m.id FROM WarehouseTransferMovement m
                     WHERE m.factoryId = t.sourceFactoryId AND m.transferItemId = i.id
                       AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL)
-                """ + (missingSourceOnly ? """
-                  AND NOT EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = i.sourceBatchId
-                    AND b.factoryId = t.sourceFactoryId AND b.materialTypeId = i.materialTypeId)
-                """ : ""), warehouseId,
-                        "(t.sourceWarehouseId = :warehouseId OR (t.sourceWarehouseId IS NULL AND EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = i.sourceBatchId AND wb.factoryId = t.sourceFactoryId AND wb.warehouseId = :warehouseId)))").setParameter("fid", factoryId).setParameter("mid", materialTypeId)
+                """, warehouseId,
+                        "(t.sourceWarehouseId = :warehouseId OR (t.sourceWarehouseId IS NULL AND EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = i.sourceBatchId AND wb.factoryId = t.sourceFactoryId AND wb.warehouseId = :warehouseId)))", " GROUP BY i.sourceBatchId")
+                .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("start", start).setParameter("end", end)
                 .setParameter("startTime", start.atStartOfDay()).setParameter("endTime", end.plusDays(1).atStartOfDay())
                 .getResultList();
-        return result.isEmpty() ? ZERO : toBD(result.get(0));
+        if (result.isEmpty()) return ZERO;
+        // Legacy items only point at the first batch. The whole material must be
+        // provably company-owned. Preserve evidence even after a source is archived.
+        if (hasCustomerOwnedHistory(factoryId, materialTypeId, end)
+                || result.stream().anyMatch(row -> row[1] == null)) {
+            throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
+        }
+        var sources = result.stream().map(row -> (String) row[1]).collect(Collectors.toSet());
+        var verified = em.createNativeQuery("""
+                SELECT id FROM material_batches WHERE factory_id = :fid AND material_type_id = :mid
+                  AND id IN (:sources) AND inbound_date <= :end
+                """).setParameter("fid", factoryId).setParameter("mid", materialTypeId)
+                .setParameter("sources", sources).setParameter("end", end).getResultList();
+        if (verified.size() != sources.size()) throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
+        return result.stream().map(row -> toBD(row[0])).reduce(ZERO, BigDecimal::add);
     }
 
     /** A transfer without allocation-level evidence cannot be reversed from its first-batch hint. */
@@ -1473,14 +1486,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             BigDecimal quantity = result.isEmpty() ? ZERO : toBD(result.get(0));
             if (isIn) return quantity;
             BigDecimal movementOnly = movementOnlyTransferOut(factoryId, materialTypeId, start, end, warehouseId, customerOnly);
-            // A first-batch hint cannot allocate a mixed transfer. Preserve an evidenced
-            // all-company transfer only if the source exists and no customer stock ever entered.
             BigDecimal legacy = includeLegacy && !customerOnly
-                    ? legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId, false) : ZERO;
-            if (legacy.signum() != 0 && (hasCustomerOwnedHistory(factoryId, materialTypeId, end)
-                    || legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId, true).signum() != 0)) {
-                throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
-            }
+                    ? legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId) : ZERO;
             return quantity.add(movementOnly).add(legacy);
         } catch (UnknownBalance e) {
             throw e;

@@ -528,6 +528,36 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
+    void customerLossAndSamplingDoNotChangeOwnAmountOrIssuePrice() {
+        LocalDate day = transferDay.minusDays(15);
+        Long owner = material.getCreatedBy();
+        var own = batch("OWN-PRICED", SOURCE, day, "30", "0", owner);
+        own.setSourceDocType("OPENING");
+        own.setUnitPrice(new BigDecimal("2.5"));
+        var customer = batch("CUST-ADJ", SOURCE, day, "18", "1", owner);
+        customer.setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+        customer.setOriginalReceiptQuantity(new BigDecimal("20"));
+        customer.setUnitPrice(new BigDecimal("100"));
+        adjustment(customer, day, owner, "20", "-2", "18", "decrease");
+        sample(customer, day.atTime(11, 0), "-1", null, owner);
+        em.flush();
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).getFirst();
+        assertThat(line.isAmountUnknown()).isFalse();
+        assertThat(line.getStocktakeLossQty()).isEqualByComparingTo("2");
+        assertThat(line.getCustomerStocktakeLossQty()).isEqualByComparingTo("2");
+        assertThat(line.getStocktakeLossAmount()).isNull();
+        assertThat(line.getCustomerSampleConsumptionQty()).isEqualByComparingTo("1");
+        assertThat(line.getCustomerClosingQty()).isEqualByComparingTo("17");
+        assertThat(line.getOwnClosingQty()).isEqualByComparingTo("30");
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("75");
+        assertThat(line.getMovingAvgUnitPrice()).isEqualByComparingTo("2.5");
+        var next = ledger.getLedger(FACTORY, day.plusDays(1), day.plusDays(1), MATERIAL).getFirst();
+        assertThat(next.getCustomerOpeningQty()).isEqualByComparingTo("17");
+        assertThat(next.getOwnOpeningQty()).isEqualByComparingTo("30");
+    }
+
+    @Test
     void gapRollsForwardEachOwnerAndRejectsOverdrawEvenWhenPhysicalTotalIsPositive() {
         LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
         Long owner = material.getCreatedBy();

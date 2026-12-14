@@ -350,13 +350,17 @@ class QcSampleConsumptionPostgresContractTest {
                 "tax_treatment", "TAXABLE"));
         insert("users", cols("id", OPERATOR, "factory_id", FACTORY, "username", "precision-operator"));
         material("RAW-1", FACTORY, "RAW", "1.628", "kg", "AVAILABLE");
-        outside.update("UPDATE material_batches SET created_by=? WHERE id='RAW-1'", OPERATOR);
+        // Establish real opening stock before posting the loss. RAW is not a period receipt.
+        outside.update("UPDATE material_batches SET created_by=?, inbound_date=? WHERE id='RAW-1'",
+                OPERATOR, LocalDate.now().minusDays(1));
         batchService.adjustBatchQuantity(FACTORY, "RAW-1", new BigDecimal("0.814"), "test adjustment", OPERATOR);
         assertThat(decimal("SELECT receipt_quantity FROM material_batches WHERE id='RAW-1'"))
                 .isEqualTo(new BigDecimal("0.814000"));
         assertAuditQuantities("0.814000", "1.628000", "0.814000");
         LocalDate today = LocalDate.now();
         var line = ledger.getLedger(FACTORY, today, today, "M1").get(0);
+        assertThat(line.getOpeningQty()).isEqualByComparingTo("1.628");
+        assertThat(line.getClosingQty()).isEqualByComparingTo("0.814");
         assertThat(line.getStocktakeLossQty()).isEqualByComparingTo("0.814");
         assertThat(line.getStocktakeProfitQty()).isEqualByComparingTo("0");
     }
@@ -2172,7 +2176,9 @@ class QcSampleConsumptionPostgresContractTest {
         material("RAW-1", FACTORY, "RAW", "10", "kg", "AVAILABLE");
         consumption(FACTORY, BATCH, "RAW-1", "1");
         java.time.LocalDate today = java.time.LocalDate.now();
+        outside.update("UPDATE material_batches SET inbound_date=? WHERE id='RAW-1'", today.minusDays(2));
         var before = ledger.getLedger(FACTORY, today.minusDays(1), today, "M1").get(0);
+        assertThat(before.getOpeningQty()).isEqualByComparingTo("10");
         assertThat(before.getSampleConsumptionQty()).isNull();
 
         View c = register("l-1", StockType.MATERIAL_BATCH, "RAW-1", "2", "kg");
