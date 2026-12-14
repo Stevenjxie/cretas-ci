@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.dto.bom.BomCostSummaryDTO;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -30,6 +32,9 @@ public class ReportBomCostRankTool extends AbstractBusinessTool {
 
     @Autowired
     private BomService bomService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Autowired
     private ProductTypeRepository productTypeRepository;
@@ -83,7 +88,7 @@ public class ReportBomCostRankTool extends AbstractBusinessTool {
         if (limitRaw instanceof Number n && n.intValue() > 0) {
             limit = Math.min(n.intValue(), MAX_LIMIT);
         }
-        boolean showAmounts = replyShowsAmounts(context, "totalCost", "unitCost");
+        boolean showAmounts = !OperationalCostVisibility.masked(priceMaskResolver);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("productFilter", keyword);
