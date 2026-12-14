@@ -339,6 +339,31 @@ def test_disconnect_and_429_open_then_only_one_probe_restores_primary(monkeypatc
 
 
 @pytest.mark.usefixtures("local_only")
+@pytest.mark.parametrize("ask_p, final, why", [(0.05, "EXECUTE", "lunaReadWithDefaults"),
+                                               (0.95, "CLARIFY_CANDIDATES", "lunaAsk")])
+def test_decision_log_says_what_luna_answered_and_why_it_asked(monkeypatch, caplog, ask_p, final, why):
+    """LUNA-DECISION-LOG-1214: Luna 作决定时 intent_decision_result 原来只有 top=[] none=- clarify_b=-,
+    线上查不出它为什么先问 (12-14「继续报工」有时恢复、有时出三个选项)。行尾补主路的概率和压成先问的那条规则。"""
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.predicate_probability = ask_p
+            with caplog.at_level("INFO", logger="ai.api"):
+                return await match_data(client)
+    data = asyncio.run(run())
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("intent_decision_result ")]
+    assert len(lines) == 1
+    line = lines[0]
+    assert f"final={final}" in line and bool(data["requiresConfirmation"]) == (final != "EXECUTE")
+    assert "top=[] none=- clarify_b=-" in line                       # B 的字段照旧: 这一轮不是 B 答的
+    assert "main_top=[ORDER_LIST:0.9500,ORDER_STATUS:0.0000]" in line
+    assert f"main_ask={ask_p:.4f}" in line
+    marks = line.rsplit(" why=", 1)[1].split(",")
+    assert why in marks and ("decisionClarify" in marks) == (final != "EXECUTE")
+    assert line.index(" task_state_fp=") < line.index(" main_top=")   # 新字段只加在行尾
+    assert BODY["query"] not in line
+
+
+@pytest.mark.usefixtures("local_only")
 @pytest.mark.parametrize("raw, answered_by_luna", [(None, False), ("abc", False), ("3", True)])
 def test_a_larger_luna_cap_lets_a_slow_luna_answer(monkeypatch, raw, answered_by_luna):
     """LUNA-TIMEOUT-ENV-1214: 真入口 /api/ai/intent/match + 真 llm_router; 假供应商 1.8 秒才回。
