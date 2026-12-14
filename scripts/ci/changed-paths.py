@@ -25,6 +25,11 @@ glob 语义对齐 GitHub Actions 的 paths 过滤:
     Java Gate 实际没跑完 —— 改 grouping_strategy 前必须先把本脚本改回 merge_group 全量。
     已接受的风险: 触发清单漏一条路径时, 队列不再全量兜底, 要到下一个碰到它的 PR 才发现。
     此前 merge_group 一律全量: 一组 22 个作业 vs PR 一次 10 个, 队列每重排一次就再跑一整套。
+  workflow_dispatch 且步骤 env 给了 DISPATCH_BASE_SHA (2026-12-15, 手动派发的集成车):
+    按 DISPATCH_BASE_SHA...HEAD 的 diff 判, 与 pull_request 同一套规则。三点 diff 取的是共同祖先之后本车自己的改动,
+    所以传旧一点的 main 也只多不少。没给 DISPATCH_BASE_SHA ⇒ 仍 run=true (红线车不传即全量)。
+    背景: 12-14 合入的 42 辆车里 16 辆没改 Java, Java Gate 每辆仍全量 10 个分片 (约 134 job 分钟)。
+    只有 workflow 的 filter 步骤显式接了 DISPATCH_BASE_SHA 才生效; 没接的 workflow 行为不变。
   base/head sha 缺失、git 出错、diff 为空 ⇒ run=true 并打 ::warning::
   有任一变更文件命中                ⇒ run=true
   全部不命中                        ⇒ run=false
@@ -115,9 +120,12 @@ def changed_files(base, head, cwd=None):
 DIFF_EVENTS = ("pull_request", "merge_group")
 
 
-def decide(event, base, head, pats, cwd=None):
+def decide(event, base, head, pats, cwd=None, dispatch_base=""):
     """返回 (run, changed_n, matched_list, warning)。"""
-    if event not in DIFF_EVENTS:
+    if event == "workflow_dispatch" and dispatch_base:
+        # 手动派发: 派发方给了对比基线才按 diff 判; head 取签出的提交。
+        base, head = dispatch_base, head or "HEAD"
+    elif event not in DIFF_EVENTS:
         return True, None, [], None
     if not base or not head:
         return True, None, [], "base/head sha 缺失 (base=%r head=%r), 按 run=true 处理" % (base, head)
@@ -137,6 +145,8 @@ def main(argv=None):
     ap.add_argument("--event", default=os.environ.get("EVENT_NAME") or os.environ.get("GITHUB_EVENT_NAME", ""))
     ap.add_argument("--base", default=os.environ.get("BASE_SHA", ""))
     ap.add_argument("--head", default=os.environ.get("HEAD_SHA", ""))
+    ap.add_argument("--dispatch-base", default=os.environ.get("DISPATCH_BASE_SHA", "").strip(),
+                    help="workflow_dispatch 的对比基线 (默认 $DISPATCH_BASE_SHA; 为空则派发一律 run=true)")
     ap.add_argument("--output", default=os.environ.get("GITHUB_OUTPUT", ""),
                     help="写 run=... 的文件 (默认 $GITHUB_OUTPUT; 为空则只打印)")
     a = ap.parse_args(argv)
@@ -150,12 +160,14 @@ def main(argv=None):
         print("::error::触发路径清单 %s 没有任何正向模式 —— 仪器坏了, ⛔ 不当成「不用跑」" % a.patterns)
         return 2
 
-    run, n, hit, warn = decide(a.event, a.base, a.head, pats)
+    run, n, hit, warn = decide(a.event, a.base, a.head, pats, dispatch_base=a.dispatch_base)
     if warn:
         print("::warning::changed-paths: " + warn)
     value = "true" if run else "false"
+    by_dispatch = a.event == "workflow_dispatch" and bool(a.dispatch_base)
     print("READING: event=%s base=%s head=%s changed_files=%s matched=%d run=%s patterns=%s(%d)"
-          % (a.event or "<empty>", a.base or "<empty>", a.head or "<empty>",
+          % (a.event or "<empty>", (a.dispatch_base if by_dispatch else a.base) or "<empty>",
+             ("HEAD" if by_dispatch and not a.head else a.head) or "<empty>",
              "n/a" if n is None else n, len(hit), value, a.patterns, len(pats)))
     for f in hit[:20]:
         print("  matched: " + f)

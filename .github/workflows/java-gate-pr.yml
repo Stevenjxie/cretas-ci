@@ -20,8 +20,15 @@ on:
     types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
-  # 2026-11-29 organizer39: 原仓库被封期间公开仓库 cretas-ci 的 PR 事件不派发作业, 改用手动派发 (派发时 changes 一律 run=true)
+  # 2026-11-29 organizer39: 原仓库被封期间公开仓库 cretas-ci 的 PR 事件不派发作业, 改用手动派发。
+  # 2026-12-15: 派发时带 base_sha ⇒ changes 按 base_sha...HEAD 的 diff 判 (没改 Java 触发路径的车跳过分片);
+  #   不带 ⇒ 仍一律 run=true (红线车不带即全量)。判定规则在 scripts/ci/changed-paths.py 文件头。
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: '对比基线 SHA（建车时的 main）。留空 = 全量跑；填了 = 没改 Java 触发路径就跳过分片'
+        required: false
+        default: ''
 
 concurrency:
   # merge_group 下没有 pull_request.number: 若只用它, 所有队列运行同组互相取消 ⇒ 回落到 github.ref
@@ -98,6 +105,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          DISPATCH_BASE_SHA: ${{ inputs.base_sha }}
         run: python3 scripts/ci/changed-paths.py --patterns scripts/ci/trigger-paths/java-gate-pr.txt
       - id: restore-paths
         continue-on-error: true # missing output fails only factory-restore-cli
@@ -105,6 +113,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          DISPATCH_BASE_SHA: ${{ inputs.base_sha }}
         run: python3 scripts/ci/changed-paths.py --patterns scripts/ci/trigger-paths/java-factory-restore-cli.txt
 
   fast-contracts-shard:
