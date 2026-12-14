@@ -101,7 +101,7 @@ class StageModelGuardTest(unittest.TestCase):
         self.assertNotEqual(router._refuse_reason(*pair), "stage_model_not_approved")
         self.assertEqual(router._refuse_reason(*pair), expected)
         # The router calls with keyword flags; the wrapper must pass them through.
-        decision = ("aliyun_c_vl", "decision-model-preview")
+        decision = ("aliyun_c_vl", "decision-model")
         self.assertEqual(router._refuse_reason(*decision, workspace=True),
                          self.original_refusal(*decision, workspace=True))
 
@@ -180,7 +180,7 @@ class StageModelGuardTest(unittest.TestCase):
         os.environ.pop("LLM_ALIYUN_ENABLED")
         self.configure()
         for account in SETTINGS["accounts"]:
-            self.assertEqual(router._refuse_reason(account, "decision-model-preview", workspace=True),
+            self.assertEqual(router._refuse_reason(account, "decision-model", workspace=True),
                              "stage_model_not_approved")
         self.assertIsNone(router._refuse_reason("local_canada", "qwen3:8b"))
 
@@ -228,10 +228,10 @@ class ModelEventTest(unittest.TestCase):
             "[llm_router] slot=chat OK via aliyun_a_vl/qwen4-max elapsed_ms=812 chain_ms=900": ("aliyun_a_vl", "qwen4-max"),
             "[llm_router] slot=insights OK via aliyun_c_vl/kimi-k3.1-pro elapsed_ms=5 chain_ms=9 waited_ms=3":
                 ("aliyun_c_vl", "kimi-k3.1-pro"),
-            "[llm_router] aliyun decision OK via aliyun_c_vl/decision-model-preview (123ms model)":
-                ("aliyun_c_vl", "decision-model-preview"),
-            "[llm_router] aliyun decision OK via aliyun_c_vl/decision-model-preview (Nonems model)":
-                ("aliyun_c_vl", "decision-model-preview"),
+            "[llm_router] aliyun decision OK via aliyun_c_vl/decision-model (123ms model)":
+                ("aliyun_c_vl", "decision-model"),
+            "[llm_router] aliyun decision OK via aliyun_c_vl/decision-model (Nonems model)":
+                ("aliyun_c_vl", "decision-model"),
             "[llm_router] decision OK via openai/gpt-6-luna": ("openai", "gpt-6-luna"),
             "[llm_router_stream] slot=chat streaming via aliyun_a_vl/qwen4-max": ("aliyun_a_vl", "qwen4-max"),
             "[llm_router] slot=chat aliyun_a_vl/qwen4-max busy - trying next candidate": None,

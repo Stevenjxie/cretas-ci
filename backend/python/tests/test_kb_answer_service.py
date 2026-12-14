@@ -113,7 +113,7 @@ def test_qwen38_flash_and_suffixed_variants_are_refused_by_the_shared_denylist(p
 
 
 def test_workspace_decision_model_is_not_a_chat_model():
-    """decision-model-preview 在 B/C 白名单里, 但只走工作空间原生决策接口, 知识库问答的聊天调用不得选它。"""
+    """decision-model 在 B/C 白名单里, 但只走工作空间原生决策接口, 知识库问答的聊天调用不得选它。"""
     from common.llm_router import ALIYUN_DECISION_PAIRS
     assert ALIYUN_DECISION_PAIRS
     for provider, model in ALIYUN_DECISION_PAIRS:
@@ -570,7 +570,7 @@ def test_cloud_falls_back_to_allowed_b_after_a_and_c(monkeypatch, egress_as_fact
     assert (reply.provider, reply.model) == ("aliyun_b_vl", "deepseek-v4.1-flash")
 
 
-@pytest.mark.parametrize("model", ["qwen3.8-flash", "decision-model-preview"])
+@pytest.mark.parametrize("model", ["qwen3.8-flash", "decision-model"])
 def test_cloud_rejects_forbidden_model_even_if_b_reports_it(monkeypatch, model):
     from common import llm_router
     holder = {}

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from common import ai_level_context, llm_router as r
 from llm.api.endpoints import router
+from tests.java_price_policy_stub import install_price_policy
 
 CANADA = ("local_canada", "qwen3.8:27b-cretas16k")
 AURORA = ("local_aurora_27b", "qwen3.8:27b")
@@ -169,12 +170,13 @@ async def test_cross_sheet_insights_budget(nodes, monkeypatch, prices):
     from services import cross_sheet_aggregator as sheets
 
     api, hits, outcomes = nodes
-    monkeypatch.setattr(cross_sheet, "can_view_insight_prices", AsyncMock(return_value=prices))
+    policy = install_price_policy(monkeypatch, {"UPLOAD": prices})  # 路由问错 spec 当场红 (B715)
     monkeypatch.setattr(cross_sheet, "insight_tier_scope", lambda *args: None)
     monkeypatch.setattr(sheets, "get_settings", lambda: SimpleNamespace(llm_api_key="offline"))
     monkeypatch.setattr(sheets.CrossSheetAggregator, "_fetch_sheet_data",
                         AsyncMock(return_value=[{"销量": 12}, {"销量": 18}]))
-    http = SimpleNamespace(state=SimpleNamespace(factory_id="F006"))
+    http = SimpleNamespace(state=SimpleNamespace(
+        factory_id="F006", role="factory_super_admin", user_id=9, auth_method="internal"))
     request = cross_sheet.CrossSheetRequest(upload_ids=[1, 2], sheet_names=["甲", "乙"])
 
     # Advance only the router clock on the first HTTP failure. The second
@@ -186,6 +188,7 @@ async def test_cross_sheet_insights_budget(nodes, monkeypatch, prices):
     response = await cross_sheet.cross_sheet_analysis(request, http)
     assert outcomes["timeouts"] == [110, 5]
     assert response.success and response.aiSummary == "local answer"
+    assert policy.asked == ["UPLOAD"]
     assert "local answer" in ask(api, "insights").text
     assert outcomes["timeouts"] == [110, 5, 12]
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 25) == 1
@@ -199,7 +202,7 @@ async def test_cost_nonstream_budget_and_breaker(nodes, monkeypatch):
     api, hits, outcomes = nodes
     monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
     monkeypatch.setattr(chat, "request_scope", lambda *args, **kwargs: None)
-    monkeypatch.setattr(chat, "can_view_insight_prices", AsyncMock(return_value=True))
+    policy = install_price_policy(monkeypatch, {"SALES_OR_FINANCE": True})
     http = SimpleNamespace(state=SimpleNamespace(
         factory_id="F006", role="factory_super_admin", user_id=9, auth_method="internal",
     ), headers={})
@@ -209,6 +212,7 @@ async def test_cost_nonstream_budget_and_breaker(nodes, monkeypatch):
         with pytest.raises(r.LocalModelBusy):
             await chat.general_analysis(request, http)
     assert outcomes["timeouts"] == [110, 110]
+    assert policy.asked and set(policy.asked) == {"SALES_OR_FINANCE"}
     assert r._CB_FAILURES == {"/".join(CANADA) + "/insights-nonstream": 2}
     assert "local answer" in ask(api).text
     assert BUSY in ask(api, "insights", "chat-stream").text

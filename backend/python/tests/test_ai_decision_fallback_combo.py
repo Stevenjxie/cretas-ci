@@ -135,7 +135,7 @@ def _aliyun(monkeypatch, state, *, raises=None, dist=None, enabled=True):
         if name != "intent":
             # AI-DECISION-HOTFIX-1130: 动作 / 目的也先问工作空间决策模型; 这些旧用例只脚本化「选意图」那一半,
             # 其余按工作空间不可用处理, 照旧落到脚本化的 qwen 动作。新链见 test_ai_decision_workspace_hotfix.py。
-            raise llm_router.LLMChainExhausted("aliyun_decision", ["aliyun_b_vl/decision-model-preview: not_configured"])
+            raise llm_router.LLMChainExhausted("aliyun_decision", ["aliyun_b_vl/decision-model: not_configured"])
         state["aliyun_calls"] += 1
         state["aliyun_state"] = st
         if raises is not None:
@@ -924,7 +924,7 @@ def aliyun_env(monkeypatch):
     monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", B_KEY)
     monkeypatch.delenv("LLM_ALIYUN_DECISION_URL", raising=False)
     monkeypatch.setattr(llm_router, "_quota_should_skip", lambda k: False)
-    key = "aliyun_c_vl/decision-model-preview"
+    key = "aliyun_c_vl/decision-model"
     with llm_router._CB_LOCK:
         llm_router._CB_FAILURES.pop(key, None)
     yield
@@ -945,7 +945,7 @@ def test_aliyun_call_sends_systemone_shape_and_returns_probabilities(monkeypatch
     assert dist == {"ORDER_LIST": 0.8, NONE_KEY: 0.2}
     url, headers, body = client.sent[0]
     assert url == URL and headers["Authorization"] == f"Bearer {C_KEY}"  # C 账号 key, 不是 B 的
-    assert body["model"] == "decision-model-preview" and body["state"] == "用户说：查订单"
+    assert body["model"] == "decision-model" and body["state"] == "用户说：查订单"
     assert body["questions"] == {"intent": {"type": "choice", "criteria": dict(CHOICES)}}
 
 
@@ -1004,15 +1004,15 @@ def test_aliyun_decision_b_workspace_uses_only_the_b_key(monkeypatch, aliyun_env
 
 
 def test_production_workspace_configuration_passes_its_own_allowlist_category(monkeypatch, aliyun_env):
-    assert llm_router.ALIYUN_DECISION_PAIR == ("aliyun_c_vl", "decision-model-preview")
+    assert llm_router.ALIYUN_DECISION_PAIR == ("aliyun_c_vl", "decision-model")
     assert llm_router.ALIYUN_DECISION_URL_ENV == C_URL_ENV
-    assert llm_router.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model-preview"), llm_router.ALIYUN_DECISION_PAIR)
+    assert llm_router.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model"), llm_router.ALIYUN_DECISION_PAIR)
     for pair in llm_router.ALIYUN_DECISION_PAIRS:
         assert llm_router._refuse_reason(*pair, workspace=True) is None
         assert llm_router._refuse_reason(*pair) == "native_only"
     assert llm_router.aliyun_decision_enabled() is True
     # 单独放行只限这两对, 别的型号 / A 账号的同名型号不被带出来
-    assert llm_router._refuse_reason("aliyun_a_vl", "decision-model-preview") == "not_allowlisted"
+    assert llm_router._refuse_reason("aliyun_a_vl", "decision-model") == "not_allowlisted"
     assert llm_router._refuse_reason("aliyun_c_vl", "qwen3.8-flash") is not None
 
 
