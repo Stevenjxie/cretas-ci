@@ -136,6 +136,27 @@ describe('scheduling create: daily-capacity auto-schedule when the server says A
     return wrapper;
   }
 
+  it('previews standard load without generating a schedule and clears stale numbers on selection changes', async () => {
+    serve([{ id: 'LINE-1', name: 'L1' }]);
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="mode-daily-schedule"]').trigger('click');
+    await wrapper.get('[data-testid="aps-plan-PP-A"]').trigger('click');
+    boundary.post.mockResolvedValueOnce({ success: true, data: {
+      lineName: 'L1', firstDay: '2026-10-19', days: 1, occupiedDays: 0.25, loadRate: 1.125,
+      items: [{ planId: 'PP-A', planNumber: 'PLAN-A', unit: 'kg', suggested: 600, status: 'SCHEDULED' }],
+    } });
+    await wrapper.get('[data-testid="capacity-preview"]').trigger('click');
+    await flushPromises();
+    expect(boundary.post).toHaveBeenCalledExactlyOnceWith('/F-P05/scheduling/standard-capacity/preview', {
+      firstDay: '2026-10-19', days: 1, productionLineId: 'LINE-1', planIds: ['PP-A'],
+    });
+    const panel = wrapper.get('[data-testid="standard-capacity"]');
+    expect(panel.text()).toContain('112.5%');
+    expect(panel.text()).toContain('600 kg');
+    await wrapper.get('[data-testid="aps-plan-PP-B"]').trigger('click');
+    expect(panel.text()).not.toContain('600 kg');
+  });
+
   it('lets the user pick plans in order and sends planIds (never batchIds or a start time) then opens the detail with warnings', async () => {
     serve([{ id: 'LINE-1', name: '一号线' }]);
     const wrapper = await mountPage();
