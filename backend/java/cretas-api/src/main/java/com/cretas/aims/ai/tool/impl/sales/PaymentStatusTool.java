@@ -1,5 +1,7 @@
 package com.cretas.aims.ai.tool.impl.sales;
 
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
@@ -25,6 +27,9 @@ public class PaymentStatusTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Override
     public String getToolName() {
@@ -59,7 +64,8 @@ public class PaymentStatusTool extends AbstractBusinessTool {
                 LocalDate.now().minusDays(30), LocalDate.now());
 
         Map<String, Object> result = new HashMap<>();
-        result.put("financeData", finance);
+        result.put("financeData", OperationalCostVisibility.masked(priceMaskResolver)
+                ? OperationalCostVisibility.publicFinance(finance) : finance);
         result.put("queryType", "payment_status");
         result.put("message", finance.getOrDefault(com.cretas.aims.service.report.ArApReportProjection.NOTICE,
                 "收付款状态查询完成，包含应收账款、应付账款及账龄分析数据。"));

@@ -1275,6 +1275,11 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
     @SuppressWarnings("unchecked")
     private String formatTrendsReport(Map<String, Object> data) {
+        String report = formatTrendMetrics(data);
+        return data.get("message") instanceof String notice ? report + "\n" + notice : report;
+    }
+
+    private String formatTrendMetrics(Map<String, Object> data) {
         Map<String, Object> comparison = asMap(data.get("comparison"));
         if (comparison != null) {
             Map<String, Object> base = asMap(comparison.get("period1"));
@@ -1286,7 +1291,9 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
                 text.append("本期：").append(comparison.get("currentPeriodStart")).append(" 至 ").append(comparison.get("currentPeriodEnd")).append("\n");
                 text.append("上期：").append(comparison.get("basePeriodStart")).append(" 至 ").append(comparison.get("basePeriodEnd")).append("\n");
                 appendTrendComparison(text, "产量", "output", base, current, changes, label);
-                appendTrendComparison(text, "成本", "cost", base, current, changes, label);
+                if (base.containsKey("cost") || current.containsKey("cost")) {
+                    appendTrendComparison(text, "成本", "cost", base, current, changes, label);
+                }
                 String basis = getString(comparison, "dataBasis");
                 if (basis != null) text.append("数据出处：").append(basis);
                 return text.toString();
