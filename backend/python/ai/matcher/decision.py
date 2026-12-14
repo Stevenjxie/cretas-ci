@@ -317,6 +317,11 @@ def build_shortlist_messages(query: str, role: Optional[str], visible: List[Dict
             {"role": "user", "content": f"{role_line(role)}\n{history_block(history)}用户说：{query}"}]
 
 
+# SHORTLIST-LUNA-1215: 一道选项题最多放多少个意图 (Decisions API 实测上限在 247–265 之间, 留余量)
+SHORTLIST_CHOICE_CHUNK = 200
+SHORTLIST_CHOICE_INSTRUCTIONS = "你是食品加工厂业务系统的意图粗筛器。从选项里选出用户这句话最可能要办的功能。"
+
+
 def parse_shortlist(raw: str, visible_codes: set, size: int = 8) -> Optional[List[str]]:
     txt = (raw or "").strip().strip("`")
     if txt[:4].lower() == "json":
@@ -861,8 +866,47 @@ class DecisionMatcher:
         content = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
         return parse_understanding(content, codes, self.shortlist_size, write_options)
 
+    async def _shortlist_native(self, query: str, role: Optional[str], visible: List[Dict[str, Any]],
+                                history: Optional[List[Dict[str, Any]]] = None) -> Optional[List[str]]:
+        """SHORTLIST-LUNA-1215: 粗选先问 Luna 的选项题。调用者看得到的目录分成每题不超过
+        ``SHORTLIST_CHOICE_CHUNK`` 个选项的几道题 (12-15 实测一题 247 个可以、265 个 HTTP 400), 一次请求发出,
+        每题的头两名必进、其余按概率补足到 ``shortlist_size``。外发内容与原粗选提示词相同 (意图码、名称、说明 + 原话)。
+        任何失败 -> None (调用方回落原来的 decision 槽), ⛔ 不编候选。"""
+        from common.llm_metrics import llm_caller_context  # type: ignore
+        from common.llm_redactor import utterance_egress  # type: ignore
+        from common.llm_router import call_decision_choice_batch, decision_choice_available  # type: ignore
+
+        rows = sorted((r for r in visible if r.get("intent_code")), key=lambda r: str(r["intent_code"]))
+        if not rows or not decision_choice_available():
+            return None
+        n = -(-len(rows) // SHORTLIST_CHOICE_CHUNK)
+        questions = {f"shortlist{i + 1}": [(str(r["intent_code"]), _catalog_line(r).split("｜", 1)[1]) for r in rows[i::n]]
+                     for i in range(n)}
+        messages = [{"role": "system", "content": SHORTLIST_CHOICE_INSTRUCTIONS},
+                    {"role": "user", "content": f"{role_line(role)}\n{history_block(history)}用户说：{query}"}]
+        left = CALL_BUDGET.get()
+        timeout = self.luna_timeout_s() if left is None else min(self.luna_timeout_s(), left)
+        try:
+            with llm_caller_context("ai_decision"), utterance_egress():
+                dists = await call_decision_choice_batch(messages, questions, timeout=timeout)
+        except Exception as ex:  # noqa: BLE001
+            logger.warning("decision shortlist via native choice unavailable, falling back: %s", str(ex)[:300])
+            return None
+        if not isinstance(dists, dict) or any(not isinstance(dists.get(name), dict) for name in questions):
+            return None
+        per_question = [sorted(((c, float(p)) for c, p in dists[name].items() if isinstance(p, (int, float)) and p > 0),
+                               key=lambda kv: -kv[1]) for name in questions]
+        keep = max(1, self.shortlist_size // (2 * n))
+        picked = [kv for ranked in per_question for kv in ranked[:keep]]
+        rest = sorted((kv for ranked in per_question for kv in ranked[keep:]), key=lambda kv: -kv[1])
+        picked = sorted(picked + rest[: max(0, self.shortlist_size - len(picked))], key=lambda kv: -kv[1])
+        return [c for c, _p in picked[: self.shortlist_size]]
+
     async def shortlist(self, query: str, role: Optional[str], visible: List[Dict[str, Any]],
                         history: Optional[List[Dict[str, Any]]] = None) -> Optional[List[str]]:
+        native = await self._shortlist_native(query, role, visible, history)
+        if native is not None:
+            return native
         codes = {str(r.get("intent_code")) for r in visible}
 
         def valid(content: str) -> Optional[str]:

@@ -105,6 +105,7 @@
   },
   "decisionReplies": {
     "none": "I couldn't match this to a function in the system, so nothing was done. Try rephrasing, or say “help” to see what I can do.",
+    "shortlistUnavailable": "I can't work out right now which function in the system this sentence refers to, so nothing was done. Please try again shortly, or rephrase it.",
     "cancel": "OK, I won't do that for now. Just tell me when you need it.",
     "askWhat": "Please tell me what you want to look up or do.",
     "lookupOptions": "The system can look up: {names}. Nothing has been looked up yet, so no figures can be given. Please say which one you need.",

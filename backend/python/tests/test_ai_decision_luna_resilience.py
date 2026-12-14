@@ -357,7 +357,8 @@ def test_decision_log_says_what_luna_answered_and_why_it_asked(monkeypatch, capl
     assert "top=[] none=- clarify_b=-" in line                       # B 的字段照旧: 这一轮不是 B 答的
     assert "main_top=[ORDER_LIST:0.9500,ORDER_STATUS:0.0000]" in line
     assert f"main_ask={ask_p:.4f}" in line
-    marks = line.rsplit(" why=", 1)[1].split(",")
+    marks = line.rsplit(" why=", 1)[1].split(" shortlist=", 1)[0].split(",")
+    assert line.endswith(" shortlist=ok")                             # SHORTLIST-LUNA-1215: 粗选结果也进行尾
     assert why in marks and ("decisionClarify" in marks) == (final != "EXECUTE")
     assert line.index(" task_state_fp=") < line.index(" main_top=")   # 新字段只加在行尾
     assert BODY["query"] not in line

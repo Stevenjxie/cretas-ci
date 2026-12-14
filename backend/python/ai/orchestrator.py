@@ -402,6 +402,14 @@ class Orchestrator:
             if isinstance(short, BaseException):
                 short = None
             timing["shortlistOk"] = 0 if short is None else 1
+            if short is None and not self.config.recall_covers(locale):
+                # SHORTLIST-LUNA-1215: 粗选没成 + 这门语言向量不覆盖 ⇒ 剩下的候选只是中文向量按字面凑的, 对的功能多半不在里面
+                # (12-15 线上意大利语 5 条全中)。不拿它们去选, 如实说这句没认出来。中文仍用向量候选 (向量懂中文)。
+                timing["shortlistFailedNoRecall"] = 1
+                if purpose_task is not None:
+                    purpose_task.cancel()
+                exit_metrics.set_decision_none_reason("shortlist_unavailable")
+                return self._none_result(query, timing, t0, message=reply_text("shortlistUnavailable"))
             codes = []
             for c in list(short or []) + [s.intentCode for s in sem]:
                 if c in by_code and c not in codes:
