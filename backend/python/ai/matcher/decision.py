@@ -685,15 +685,23 @@ class DecisionMatcher:
         PURPOSE_SOURCE.set("none")
         def valid(content):
             return None if parse_request_purpose(content, write_options) is not None else "bad_request_purpose_json"
-        if write_options is None:
-            # AI-DECISION-HOTFIX3-1130: Luna 不可用时先问工作空间决策模型 ①B → ②C (选择题形状, 取最大概率的目的);
-            # 生产上 DECISION 链生成目的 JSON 全报 bad_request_purpose_json。带写操作目录的轮次要回写意图码,
-            # 带写操作目录的轮次先走 DECISION 链；失败后用两道工作空间选择题。
-            purpose = await self._request_purpose_workspace(query, role, history)
+        from common.llm_router import decision_choice_available  # type: ignore
+        # AI-DECISION-HOTFIX3-1130: 目的先当选择题问 (取最大概率的目的); 生产上 DECISION 链生成目的 JSON 全报
+        # bad_request_purpose_json。顺序: Luna (此刻能用时) → 工作空间决策模型 ①B → ②C → 下面的生成链。
+        # PURPOSE-CHOICE-1214: 以前 Luna 能用时这一步直接跳过 (只问工作空间, 而工作空间又以 Luna 不能用为前提),
+        # 目的只能靠生成链; 生成链上的免费模型额度用完时目的就是 UNAVAILABLE, Luna 自己从没被问过这道题。
+        # 带写操作目录的轮次: Luna 能用就同样先问选择题 (两道: 目的, 再选写操作); 否则维持原顺序, 先生成链后选择题。
+        choice_first = write_options is None or decision_choice_available()
+        write_choice_failed = False
+        if choice_first:
+            purpose = await self._request_purpose_workspace(query, role, history, write_options)
             if purpose is not None:
                 PURPOSE_PARSE.set("strict")
-                PURPOSE_SOURCE.set("workspace")
+                if PURPOSE_SOURCE.get() == "none":
+                    PURPOSE_SOURCE.set("workspace")
                 return purpose
+            write_choice_failed = PURPOSE_PARSE.get() == "write_choice_fail"
+            PURPOSE_PARSE.set("fail")
         payload = {"messages": build_purpose_messages(query, role, history, write_options),
                    "max_tokens": 64 if write_options is not None else 32}
         failure = None
@@ -707,15 +715,17 @@ class DecisionMatcher:
         except Exception as ex:  # noqa: BLE001
             PURPOSE_PARSE.set("fail")
             failure = ex
-        if write_options is not None:
+        if write_options is not None and not choice_first:
             purpose = await self._request_purpose_workspace(query, role, history, write_options)
             if isinstance(purpose, (RequestPurpose, WriteRequest)):
                 PURPOSE_PARSE.set("workspace_fallback")
-                PURPOSE_SOURCE.set("workspace_decision_fallback")
+                PURPOSE_SOURCE.set("workspace_decision_fallback")  # 这条路只在 Luna 不能用时走到, 标记保持原样
                 logger.warning("request purpose generative unavailable; used workspace purpose purpose_source=workspace_decision_fallback")
                 return purpose
         if failure is not None:
             logger.warning("request purpose unavailable: %s", str(failure)[:200])
+        if write_choice_failed:
+            PURPOSE_PARSE.set("write_choice_fail")
         if PURPOSE_PARSE.get() != "write_choice_fail":
             PURPOSE_PARSE.set("fail")
         return None
@@ -724,11 +734,33 @@ class DecisionMatcher:
         from common.llm_metrics import llm_caller_context  # type: ignore
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import (aliyun_decision_enabled, call_aliyun_decision_choice,  # type: ignore
-                                       decision_choice_available)
+                                       call_decision_choice, decision_choice_available)
 
         from common.llm_router import decision_cloud_enabled
-        if not decision_cloud_enabled() or decision_choice_available() or not aliyun_decision_enabled():
+        # 目的这道选择题谁来答: Luna 此刻能用就先问它, 拿不到再问工作空间决策模型 (与 read_set 同一顺序)。
+        # 两个都没有 ⇒ None, 调用方走生成链 (本地模式下生成链落本地)。
+        native = decision_choice_available()
+        workspace = aliyun_decision_enabled()
+        if not decision_cloud_enabled() or not (native or workspace):
             return None
+        timeout = min(2.0, self.timeout_s / 2)
+
+        async def ask(text, options, name):
+            if native:
+                try:
+                    dist = await call_decision_choice([{"role": "user", "content": text}], options,
+                                                      name=name, timeout=timeout)
+                    if isinstance(dist, Mapping) and set(dist) == {value for value, _ in options}:
+                        PURPOSE_SOURCE.set("decision_choice")
+                        return dist
+                    logger.warning("request purpose native choice returned no usable distribution name=%s", name)
+                except Exception as ex:  # noqa: BLE001
+                    logger.warning("request purpose native choice unavailable name=%s: %s", name, str(ex)[:200])
+                if not workspace:
+                    raise RuntimeError("no purpose choice model available")
+            dist = await call_aliyun_decision_choice(text, options, name=name, timeout=timeout)
+            PURPOSE_SOURCE.set("workspace")
+            return dist
         # 选项说明 = 我们自己的目的清单 PURPOSE_OPTIONS (按「；」分条), 不是对用户原话的规则
         described = dict(item.split("=", 1) for item in PURPOSE_OPTIONS.rstrip("。").split("；"))
         choices = [(p.value, described[p.value]) for p in RequestPurpose]
@@ -740,22 +772,22 @@ class DecisionMatcher:
             state += "\n涉及实际业务数据变更时选择 WRITE_REQUEST；CURRENT 用于查询现有业务数据。"
         try:
             with llm_caller_context("ai_decision"), utterance_egress():
-                dist = await call_aliyun_decision_choice(state, choices, name="purpose",
-                                                         timeout=min(2.0, self.timeout_s / 2))
+                dist = await ask(state, choices, "purpose")
                 selected = max(choices, key=lambda c: dist[c[0]])[0]
                 if selected == "WRITE_REQUEST":
                     write_choices = list(write_options.items())
                     try:
-                        write_dist = await call_aliyun_decision_choice(
+                        write_dist = await ask(
                             f"选择与用户请求对应的业务数据写操作，不判定权限。\n{messages[1]['content']}",
-                            write_choices, name="purpose_write_intent",
-                            timeout=min(2.0, self.timeout_s / 2))
+                            write_choices, "purpose_write_intent")
                         return WriteRequest(max(write_choices, key=lambda c: write_dist[c[0]])[0])
                     except Exception:  # noqa: BLE001
                         PURPOSE_PARSE.set("write_choice_fail")
+                        PURPOSE_SOURCE.set("none")
                         return None
         except Exception as ex:  # noqa: BLE001
-            logger.warning("request purpose workspace fallback unavailable: %s", str(ex)[:200])
+            logger.warning("request purpose choice unavailable: %s", str(ex)[:200])
+            PURPOSE_SOURCE.set("none")
             return None
         return RequestPurpose(selected)
 
