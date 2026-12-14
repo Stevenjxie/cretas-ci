@@ -846,19 +846,22 @@ public class SmartBIUploadController {
 
     private static final java.util.regex.Pattern CODE_FIELD = java.util.regex.Pattern.compile(
             ".*(?:编码|编号|号|_id|_code|_no)|sku|id|code");
-    private static final String CN_DIGITS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟";
+    private static final String CN_DIGITS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟廿卅卌";
     private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile(
             "[\\p{Nd}\\p{Sc}元]|^[" + CN_DIGITS + "]+$|[" + CN_DIGITS + "]\\s*[块圆点]");
     private static final java.util.regex.Pattern NUMBER_HINT = java.util.regex.Pattern.compile(
             "[\\p{Nd}" + CN_DIGITS + "]");
     private static final java.util.regex.Pattern CN_RUN = java.util.regex.Pattern.compile(
             "([" + CN_DIGITS + "]+)\\s*([号楼店层期区线路栋室班组]|车间)?");
-    private static final java.util.regex.Pattern CN_SCALE = java.util.regex.Pattern.compile("[十百千万亿拾佰仟]");
+    private static final java.util.regex.Pattern CN_SCALE = java.util.regex.Pattern.compile("[十百千万亿拾佰仟廿卅卌]");
 
     private static boolean scaledChineseAmount(String text) {
         var run = CN_RUN.matcher(text);
         while (run.find()) {
-            if (run.group(2) == null && CN_SCALE.matcher(run.group(1)).find()) return true;
+            String number = run.group(1);
+            // Only short identifiers like 十三楼 qualify. A suffix cannot excuse 三万号.
+            if (run.group(2) != null && number.length() <= 2 && !number.matches(".*[千仟万亿].*")) continue;
+            if (CN_SCALE.matcher(number).find()) return true;
         }
         return false;
     }

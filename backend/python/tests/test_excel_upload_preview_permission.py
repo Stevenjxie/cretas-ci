@@ -269,6 +269,24 @@ _DIMENSION_CASES = [
     ("13月", "2月29日"),
     ("4月31日", "12月"),
     ("合计三万左右", "三楼"),
+    ("廿五", "廿五号"),
+    ("卅八", "卅八楼"),
+    ("卌", "卌期"),
+    ("廿一世纪", "一号店"),
+    ("三万号", "五十期"),
+    ("一千二百组", "十三楼"),
+    ("二亿区", "二期"),
+    ("五千店", "一百店"),
+    ("壹仟线", "十线"),
+    ("一百二层", "三成"),
+    ("应收八", "应收部门"),
+    ("工资五", "工资组"),
+    ("销售额三", "销售部"),
+    ("总额六", "合计"),
+    ("实付七", "已支付"),
+    ("应付九", "财务组"),
+    ("费用二", "费用组"),
+    ("成本三成", "三成"),
  ]
 
 
@@ -301,3 +319,19 @@ def test_r2_upload_java_samples_and_units():
     java = (src / "main" / controller / "SmartBIUploadController.java").read_text(encoding="utf8")
     units = java.split("SPEC_UNIT = ", 1)[1].split(";", 1)[0].rsplit("(?:", 1)[1].split(")", 1)[0]
     assert set(units.split("|")) == _PHYSICAL_UNITS
+
+
+def test_finance_vocabulary_matches_java():
+    import re
+    from pathlib import Path
+    from smartbi.services import insight_price_visibility as visibility
+    from smartbi.services.dashboard_price_projection import names_money
+
+    src = Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/security"
+    advice = (src / "PriceFieldResponseAdvice.java").read_text(encoding="utf8")
+    for name in ("FINANCE_CN", "FINANCE_KEYS", "FINANCE_WORDS"):
+        java = re.search(rf'{name} = "([^"]+)";', advice)[1]
+        assert set(java.split("|")) == set(getattr(visibility, "_" + name).split("|"))
+    for word in visibility._FINANCE_CN.split("|"):
+        assert visibility.contains_amount_label(word + "八") and names_money(word), word
+    assert not visibility.contains_amount_label("三成") and not names_money("生产数量")
