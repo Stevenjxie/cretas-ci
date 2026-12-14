@@ -58,6 +58,23 @@ class FinanceRatioAmountVisibilityContractTest {
     /** 财务读写, 没有价格查看: 看不到 (以前 Rule 2b 判定下看得到, 与指标侧不一致)。 */
     private static final Set<String> RW_NO_PRICE_VIEW = Set.of("finance:read_write", "finance:read", "analytics:read");
 
+    private static Set<String> withSales(Set<String> grants) {
+        var result = new java.util.HashSet<>(grants);
+        result.add("sales:read");
+        return result;
+    }
+
+    @Test
+    void dupontNeedsSalesEvenWithPriceAndFinance() throws Exception {
+        for (var grants : List.of(FINANCE_MANAGER, PRICE_VIEW_NO_RW)) {
+            Run hidden = run(Ratio.DUPONT, grants, completeReport());
+            assertFalse(hidden.raw().containsKey("assetTurnover"));
+            assertFalse(hidden.raw().containsKey("dupontROE"));
+            assertTrue(hidden.message().contains("销售金额"));
+            assertNull(((Map<?, ?>) hidden.exit().get("financeData")).get("totalRevenue"));
+        }
+    }
+
     enum Ratio {
         ROE(FinanceRoeTool::new, "{}", "roe", "净资产收益率(ROE)", "20.00%", "350元"),
         ROA(FinanceRoaTool::new, "{}", "roa", "资产收益率(ROA)", "7.00%", "350元"),
@@ -231,14 +248,14 @@ class FinanceRatioAmountVisibilityContractTest {
     @EnumSource(Ratio.class)
     @DisplayName("价格查看 + 财务读写: 数据齐 ⇒ 比率与金额都给 (阳性对照)")
     void financeManagerSeesRatioAndAmounts(Ratio ratio) throws Exception {
-        assertSees(ratio, run(ratio, FINANCE_MANAGER, completeReport()));
+        assertSees(ratio, run(ratio, ratio == Ratio.DUPONT ? withSales(FINANCE_MANAGER) : FINANCE_MANAGER, completeReport()));
     }
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Ratio.class)
     @DisplayName("有价格查看、没有财务读写: 看得到 (口径只看价格查看), 出口也不剥")
     void priceViewWithoutReadWriteSees(Ratio ratio) throws Exception {
-        assertSees(ratio, run(ratio, PRICE_VIEW_NO_RW, completeReport()));
+        assertSees(ratio, run(ratio, ratio == Ratio.DUPONT ? withSales(PRICE_VIEW_NO_RW) : PRICE_VIEW_NO_RW, completeReport()));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -365,7 +382,7 @@ class FinanceRatioAmountVisibilityContractTest {
     void dupontGivesFactorsWhoseInputsExist() throws Exception {
         Map<String, Object> report = completeReport();
         report.remove("totalEquity");
-        Run run = run(Ratio.DUPONT, FINANCE_MANAGER, report);
+        Run run = run(Ratio.DUPONT, withSales(FINANCE_MANAGER), report);
         assertEquals(35.0, ((Number) run.raw().get("profitMargin")).doubleValue(), 1e-6);
         assertEquals(0.2, ((Number) run.raw().get("assetTurnover")).doubleValue(), 1e-6);
         assertFalse(run.raw().containsKey("equityMultiplier"), run.raw().toString());

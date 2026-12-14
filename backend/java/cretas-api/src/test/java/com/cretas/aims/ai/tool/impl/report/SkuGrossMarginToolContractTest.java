@@ -81,8 +81,11 @@ class SkuGrossMarginToolContractTest {
         ReflectionTestUtils.setField(t, "catalogService", catalog);
         ReflectionTestUtils.setField(t, "productTypeRepository", productTypeRepository);
         ReflectionTestUtils.setField(t, "objectMapper", mapper);
-        // 本类的数字用例: 毛利率看得到 (价格查看), 金额看不到 —— 与 #1788 前这些用例的口径一致
-        ReflectionTestUtils.setField(t, "priceView", AiBiToolTestSupport.priceView(false, true));
+        // Sales inputs are visible. Keep cost and profit amounts out of the reply.
+        var view = AiBiToolTestSupport.priceView(false, true);
+        org.mockito.Mockito.when(view.showsSpec(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(com.cretas.aims.security.PriceSensitive.SALES))).thenReturn(true);
+        ReflectionTestUtils.setField(t, "priceView", view);
         return t;
     }
 

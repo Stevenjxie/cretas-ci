@@ -53,6 +53,9 @@ class CustomerRevenueTrendToolTest {
         org.mockito.Mockito.lenient().when(businessRowScope.recordAccessForExecution(any(), any(), any()))
                 .thenReturn(new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, "sales", true));
         injectField(tool, "objectMapper", objectMapper);
+        var prices = org.mockito.Mockito.mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
+        org.mockito.Mockito.lenient().when(prices.showsSpec(1L, com.cretas.aims.security.PriceSensitive.SALES)).thenReturn(true);
+        injectField(tool, "priceView", prices);
     }
 
     @Test

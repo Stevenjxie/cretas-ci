@@ -217,7 +217,7 @@ class ReportsFinanceAnalyticsGateContractTest {
     private static RequirePermission financeGate() {
         try {
             return ReportController.class.getMethod("getFinanceReport", String.class,
-                    java.time.LocalDate.class, java.time.LocalDate.class).getAnnotation(RequirePermission.class);
+                    java.time.LocalDate.class, java.time.LocalDate.class, String.class).getAnnotation(RequirePermission.class);
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException(e);
         }

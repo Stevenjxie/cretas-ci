@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.workdesk;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.inventory.SalesOrder;
@@ -144,13 +147,21 @@ public class CustomerRevenueTrendTool extends AbstractBusinessTool {
             monthlyCount.merge(k, 1, Integer::sum);
         }
 
+        boolean showSales = replyShowsPriceSpec(context, PriceSensitive.SALES);
+        if (showSales) {
+            com.cretas.aims.security.PriceSensitiveContext.recordVisibleKeys(List.of("totalAmount"));
+        }
         List<Map<String, Object>> series = new ArrayList<>(monthlyTotal.size());
         BigDecimal prevTotal = null;
         for (Map.Entry<YearMonth, BigDecimal> e : monthlyTotal.entrySet()) {
             Map<String, Object> p = new LinkedHashMap<>();
             p.put("month", e.getKey().toString());  // e.g. "2026-05"
-            p.put("totalAmount", e.getValue());
             p.put("orderCount", monthlyCount.get(e.getKey()));
+            if (!showSales) {
+                series.add(p);
+                continue;
+            }
+            p.put("totalAmount", e.getValue());
             if (prevTotal != null && prevTotal.compareTo(BigDecimal.ZERO) > 0) {
                 BigDecimal change = e.getValue().subtract(prevTotal);
                 BigDecimal pctChange = change
@@ -181,6 +192,10 @@ public class CustomerRevenueTrendTool extends AbstractBusinessTool {
         // 以前「近 2 个月 (共 3 个月数据点)」前后对不上 (2026-10-25 F006 线上复验)
         String message = String.format("%s %s 至 %s 销售趋势（含本月，共 %d 个月）",
                 scope, series.get(0).get("month"), series.get(series.size() - 1).get("month"), series.size());
+        if (!showSales) {
+            data.put(SalesAmountProjection.NOTICE, SalesAmountProjection.notice());
+            message += "\n" + SalesAmountProjection.notice();
+        }
         return buildSimpleResult(message, data);
     }
 

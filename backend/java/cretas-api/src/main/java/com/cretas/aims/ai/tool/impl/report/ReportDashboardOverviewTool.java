@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
@@ -94,6 +97,7 @@ public class ReportDashboardOverviewTool extends AbstractBusinessTool {
 
         // 调用服务获取Dashboard概览数据
         Map<String, Object> dashboardData = reportService.getDashboardOverview(factoryId, period);
+        dashboardData = SalesAmountProjection.project(dashboardData, replyShowsPriceSpec(context, PriceSensitive.SALES));
 
         // 构建返回结果
         Map<String, Object> result = new HashMap<>();
@@ -111,6 +115,7 @@ public class ReportDashboardOverviewTool extends AbstractBusinessTool {
 
         log.info("Dashboard概览报表查询完成 - 工厂ID: {}", factoryId);
 
+        SalesAmountProjection.appendNotice(result, dashboardData);
         return result;
     }
 
