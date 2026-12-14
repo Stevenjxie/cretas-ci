@@ -3,6 +3,9 @@ package com.cretas.aims.ai.tool;
 import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.PriceMaskResolver;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -12,12 +15,26 @@ public final class OperationalCostVisibility {
 
     public static boolean masked(PriceMaskResolver resolver) {
         try {
+            if (RequestContextHolder.getRequestAttributes() == null) {
+                return resolver == null || resolver.shouldMaskOperationalCost();
+            }
             String authorization = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs
                     ? attrs.getRequest().getHeader("Authorization") : null;
             return resolver == null || resolver.shouldMaskOperationalCost(authorization);
         } catch (RuntimeException unavailable) {
             return true;
         }
+    }
+
+    /** Keep the upstream ledger projection intact, without forwarding plan costs or derived profits. */
+    public static Map<String, Object> publicFinance(Map<String, Object> report) {
+        var result = new LinkedHashMap<String, Object>();
+        for (String key : List.of("totalRevenue", "planCount", "processSecretNote",
+                "excludedProtectedProductCount", "arApAmountNotice", "accountsReceivable", "accountsPayable",
+                "customerPrepayments", "arApLedgerEntryCount", "hasArApLedgerEntries", "arApScopeApplied", "arApNote")) {
+            if (report.containsKey(key)) result.put(key, report.get(key));
+        }
+        return result;
     }
 
     public static String notice() {

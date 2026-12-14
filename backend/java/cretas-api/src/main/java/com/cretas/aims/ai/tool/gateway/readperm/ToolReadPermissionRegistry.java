@@ -75,6 +75,7 @@ public final class ToolReadPermissionRegistry {
             Map.entry("report_shipped_gross_profit", EnumSet.of(SensitiveField.AMOUNT, SensitiveField.COST)),
             Map.entry("report_cost_query", EnumSet.of(SensitiveField.COST)),
             Map.entry("report_cost_variance", EnumSet.of(SensitiveField.COST)),
+            Map.entry("report_trends", EnumSet.of(SensitiveField.COST)),
             Map.entry("report_cost_trend_analysis", EnumSet.of(SensitiveField.COST)),
             Map.entry("report_bom_cost", EnumSet.of(SensitiveField.COST, SensitiveField.UNIT_PRICE)),
             Map.entry("report_bom_cost_rank", EnumSet.of(SensitiveField.COST)),

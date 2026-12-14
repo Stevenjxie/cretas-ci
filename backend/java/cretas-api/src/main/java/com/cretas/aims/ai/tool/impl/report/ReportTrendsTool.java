@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +28,9 @@ public class ReportTrendsTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Override
     public String getToolName() {
@@ -138,7 +143,9 @@ public class ReportTrendsTool extends AbstractBusinessTool {
         result.put("days", days);
         result.put("metric", metric);
         result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
-        result.put("data", trendsData);
+        boolean masked = OperationalCostVisibility.masked(priceMaskResolver);
+        result.put("data", masked ? publicTrends(trendsData, metric) : trendsData);
+        if (masked) result.put("message", OperationalCostVisibility.notice());
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();
@@ -157,21 +164,63 @@ public class ReportTrendsTool extends AbstractBusinessTool {
             LocalDate[] previous = "YOY".equals(type)
                     ? new LocalDate[]{current[0].minusYears(1), current[1].minusYears(1)}
                     : previousPeriod(current, period, customRange);
-            Map<String, Object> comparison = reportService.getPeriodComparisonReport(
+            Map<String, Object> report = reportService.getPeriodComparisonReport(
                     factoryId, previous[0], previous[1], current[0], current[1]);
+            Map<String, Object> comparison = masked ? publicComparison(report) : new HashMap<>(report);
+            if (!masked && report.get("comparison") instanceof Map<?, ?> changes) {
+                comparison.put("comparison", new HashMap<>(changes));
+            }
             comparison.put("comparisonType", type);
             comparison.put("comparisonLabel", "YOY".equals(type) ? "同比" : "环比");
             comparison.put("basePeriodStart", previous[0].toString());
             comparison.put("basePeriodEnd", previous[1].toString());
             comparison.put("currentPeriodStart", current[0].toString());
             comparison.put("currentPeriodEnd", current[1].toString());
-            comparison.put("dataBasis", "按工厂和生产结束时间汇总：实际产量、物料成本、人工成本、设备成本及其他成本；工厂=" + factoryId);
-            addUnavailableMessages(comparison, type);
+            comparison.put("dataBasis", "按工厂和生产结束时间汇总：实际产量"
+                    + (masked ? "" : "、物料成本、人工成本、设备成本及其他成本") + "；工厂=" + factoryId);
+            addUnavailableMessages(comparison, type, masked);
             result.put("comparison", comparison);
         }
 
         log.info("趋势分析报表查询完成 - 工厂ID: {}, 指标: {}, 天数: {}", factoryId, metric, days);
 
+        return result;
+    }
+
+    // Only project known non-financial fields. A daily cost point also carries its amount in "value".
+    private static Map<String, Object> publicTrends(Map<String, Object> source, String metric) {
+        var result = select(source, "metric", "period", "processSecretNote", "orderCount", "passRate", "yieldRate");
+        for (String key : List.of("productionTrend", "qualityTrend", "materialTrend", "equipmentTrend", "orderTrend", "trendData")) {
+            if ("trendData".equals(key) && !"PRODUCTION".equalsIgnoreCase(metric)) continue;
+            if (source.get(key) instanceof List<?> rows) {
+                boolean keepValue = "productionTrend".equals(key) || "qualityTrend".equals(key)
+                        || "trendData".equals(key); // Only PRODUCTION reaches here for trendData.
+                result.put(key, rows.stream().filter(Map.class::isInstance)
+                        .map(row -> {
+                            var point = select(row, "date", "value", "output", "passRate", "yieldRate", "orderCount", "quantity");
+                            if (!keepValue) point.remove("value");
+                            return point;
+                        })
+                        .toList());
+            }
+        }
+        return result;
+    }
+
+    private static Map<String, Object> publicComparison(Map<String, Object> source) {
+        var result = select(source, "processSecretNote", "excludedProtectedProductCount");
+        for (String key : List.of("period1", "period2", "comparison")) {
+            result.put(key, select(source.get(key), "output", "orderCount", "passRate", "yieldRate",
+                    "outputChangeRate", "orderCountChangeRate", "passRateChangeRate", "yieldRateChangeRate"));
+        }
+        return result;
+    }
+
+    private static Map<String, Object> select(Object source, String... keys) {
+        Map<String, Object> result = new HashMap<>();
+        if (source instanceof Map<?, ?> map) {
+            for (String key : keys) if (map.containsKey(key)) result.put(key, map.get(key));
+        }
         return result;
     }
 
@@ -216,14 +265,14 @@ public class ReportTrendsTool extends AbstractBusinessTool {
     }
 
     @SuppressWarnings("unchecked")
-    private void addUnavailableMessages(Map<String, Object> comparison, String type) {
+    private void addUnavailableMessages(Map<String, Object> comparison, String type, boolean masked) {
         Map<String, Object> values = (Map<String, Object>) comparison.get("comparison");
         if (values == null) return;
         String label = "YOY".equals(type) ? "同比" : "环比";
         Map<String, Object> base = (Map<String, Object>) comparison.get("period1");
         Map<String, Object> current = (Map<String, Object>) comparison.get("period2");
         if (values.get("outputChangeRate") == null) values.put("outputChangeMessage", missingMessage(base, current, "output", label));
-        if (values.get("costChangeRate") == null) values.put("costChangeMessage", missingMessage(base, current, "cost", label));
+        if (!masked && values.get("costChangeRate") == null) values.put("costChangeMessage", missingMessage(base, current, "cost", label));
     }
 
     private String missingMessage(Map<String, Object> base, Map<String, Object> current, String key, String label) {

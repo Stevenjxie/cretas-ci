@@ -8,6 +8,7 @@ import com.cretas.aims.entity.enums.DataScope;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.ReportService;
 import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.finance.ArApService;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 class PlatformFinanceReportRealEntryContractTest {
     @ParameterizedTest
@@ -74,6 +76,12 @@ class PlatformFinanceReportRealEntryContractTest {
             Map<String, Object> report = new LinkedHashMap<>();
             report.put("reportMarker", "served"); projection.appendTo(report, factory); return report;
         });
+        when(reports.getCustomReport(factory, Map.of("reportType", "finance"))).thenAnswer(call -> {
+            Map<String, Object> report = new LinkedHashMap<>();
+            report.put("planCount", 3);
+            projection.appendTo(report, factory);
+            return Map.of("data", report);
+        });
         var jwt = new JwtUtil();
         ReflectionTestUtils.setField(jwt, "secret", "test-only-signing-key-for-finance-report-contract");
         ReflectionTestUtils.setField(jwt, "expiration", 3600000L);
@@ -83,7 +91,8 @@ class PlatformFinanceReportRealEntryContractTest {
         ReflectionTestUtils.setField(auth, "factoryRepository", mock(FactoryRepository.class));
         ReflectionTestUtils.setField(auth, "userRepository", users);
         var json = new ObjectMapper();
-        var mvc = MockMvcBuilders.standaloneSetup(new ReportController(reports, null, null, null, null))
+        var priceMask = new PriceMaskResolver(mock(MobileService.class), users, permissions);
+        var mvc = MockMvcBuilders.standaloneSetup(new ReportController(reports, priceMask, null, null, null))
                 .addInterceptors(auth, new PermissionInterceptor(permissions, users, json)).build();
         for (boolean platform : new boolean[]{false, true}) {
             clearInvocations(ledger);
@@ -94,6 +103,18 @@ class PlatformFinanceReportRealEntryContractTest {
             assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(200);
             var data = json.readTree(response.getContentAsByteArray()).path("data");
             assertThat(data.path("reportMarker").asText()).isEqualTo("served");
+            var customResponse = mvc.perform(post("/api/mobile/F006/reports/custom")
+                    .header("Authorization", "Bearer " + token)
+                    .contentType("application/json").content("{\"reportType\":\"finance\"}"))
+                    .andReturn().getResponse();
+            assertThat(customResponse.getStatus()).as(customResponse.getContentAsString()).isEqualTo(200);
+            var custom = json.readTree(customResponse.getContentAsByteArray()).required("data").required("data");
+            assertThat(custom.required("planCount").intValue()).isEqualTo(3);
+            assertThat(custom.path(ArApReportProjection.NOTICE)).isEqualTo(data.path(ArApReportProjection.NOTICE));
+            for (String key : java.util.List.of("accountsReceivable", "accountsPayable", "customerPrepayments")) {
+                if (platform || !visible) assertThat(custom.has(key)).as(key).isFalse();
+                else assertThat(custom.required(key)).as(key).isEqualTo(data.required(key));
+            }
             if (platform || !visible) {
                 for (String key : java.util.List.of("accountsReceivable", "accountsPayable", "customerPrepayments")) {
                     assertThat(data.path(key).isNull()).as("%s %s", key, data).isTrue();
