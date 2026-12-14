@@ -262,7 +262,7 @@ def _log_decision(request, body, result, detail):
     tasks = sanitize_task_state(body.taskState)
     state = [(t['intentCode'], sorted(t['params'])) for t in tasks]
     fp = hashlib.sha256(json.dumps(state, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()[:16] if state else '-'
-    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s main_top=[%s] main_none=%s main_clarify=%s main_ask=%s why=%s',
+    logger.info('intent_decision_result corr=%s factory=%s purpose=%s purpose_parse=%s cands=%s top=[%s] none=%s clarify_b=%s clarify_a=%s fallback=%s/%s gate=%s f2_prime=%s model_abstained=%s final=%s returned_cands=[%s] history_turns=%s purpose_source=%s query_len=%s task_state_fp=%s main_top=[%s] main_none=%s main_clarify=%s main_ask=%s why=%s shortlist=%s',
                 token(request.headers.get('X-Correlation-ID')), token(body.factoryId), token(detail.get('purpose')),
                 detail.get('purpose_parse') if detail.get('purpose_parse') in ('strict', 'alias', 'fail', 'workspace_fallback', 'write_choice_fail') else 'fail',
                 len(detail.get('codes') or []), ','.join(f'{c}:{number(p)}' for c, p in ranked),
@@ -272,7 +272,8 @@ def _log_decision(request, body, result, detail):
                 int((getattr(result, 'timingMs', None) or {}).get('decisionModelAbstained') == 1), final, ','.join(returned), len(body.history or []),
                 detail.get('purposeSource') if detail.get('purposeSource') in ('generative', 'workspace', 'workspace_decision_fallback', 'none') else 'none', len(body.query), fp,
                 ','.join(f'{c}:{number(p)}' for c, p in main_ranked), number(main_probs.get('__NONE__')),
-                number(main_probs.get('__CLARIFY__')), number(main_probs.get('__ASK__')), ','.join(why) or '-')
+                number(main_probs.get('__CLARIFY__')), number(main_probs.get('__ASK__')), ','.join(why) or '-',
+                'skipped' if 'shortlistOk' not in marks else 'ok' if marks.get('shortlistOk') else 'failed')
 
 
 # ======================================================================
