@@ -301,6 +301,56 @@ async def test_stream_first_content_deadline(nodes, monkeypatch, slot, delay):
     assert not r._local_inflight
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sheet", "ordinary", "override", "chain", "total", "late"])
+async def test_sheet_first_content(nodes, monkeypatch, caplog, mode):
+    from services.insights import llm_client
+
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    limits = {"override": "TIMEOUT", "chain": "CHAIN_TIMEOUT", "total": "TOTAL"}
+    if mode in limits:
+        monkeypatch.setenv(f"LLM_LOCAL_27B_INSIGHTS_STREAM_{limits[mode]}_S", "65")
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+    caplog.set_level("INFO", logger=r.__name__)
+
+    class Frames(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal now
+            now += 30
+            yield b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+            now += 1
+            for field in ("reasoning", "thinking", "reasoning_content"):
+                delta = {field: "private_trace"}
+                yield ("data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\n").encode()
+            now += 50 if mode == "late" else 39
+            yield b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
+            yield b'data: {"choices":[{"delta":{"content":"!"}}]}\n\ndata: [DONE]\n\n'
+
+    def send(req):
+        assert json.loads(req.content)["reasoning_effort"] == "none"
+        return httpx.Response(200, stream=Frames())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        stream = llm_client.call_llm_stream("private_prompt")
+        if mode == "ordinary":
+            stream = r.call_chain_stream(r.SLOT.INSIGHTS, {"messages": []})
+        if mode == "sheet":
+            assert "".join([s async for s in stream]) == "answer!"
+        else:
+            with pytest.raises(r.LocalModelBusy):
+                _ = [s async for s in stream]
+    timing = [m for m in caplog.messages if m.startswith("[llm_router_stream] first_")]
+    assert timing == [
+        "[llm_router_stream] first_frame slot=insights elapsed_ms=30000",
+        "[llm_router_stream] first_reasoning slot=insights elapsed_ms=31000",
+    ] + (["[llm_router_stream] first_content slot=insights elapsed_ms=70000"] if mode == "sheet" else [])
+    assert "private_trace" not in caplog.text and "private_prompt" not in caplog.text
+    assert not r._local_inflight
+
+
 def test_aliyun_on_stream_plain_key(nodes, monkeypatch):
     api, hits, _ = nodes
     monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")

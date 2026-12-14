@@ -249,6 +249,9 @@ async def call_llm_stream(
     try:
         async for event in call_chain_stream(
             SLOT.INSIGHTS, payload, timeout=timeout,
+            # Whole-sheet prefill and first body share a clock. Leave 10s
+            # in the default local chain and keep the per-read idle limit.
+            first_content_timeout=80.0,
             **({"include_completion": True} if completion is not None else {}),
         ):
             if event.get("type") == "delta":
