@@ -308,7 +308,10 @@ async def metrics_response_hook(response: httpx.Response) -> None:
         input_tok = output_tok = total_tok = 0
         input_known = output_known = False
         attempt = _level_attempt.get()
-        if attempt is None or not payload.get("stream"):
+        # httpx runs this hook before stream.__aenter__ returns. Reading SSE
+        # here blocks first content until EOF, including outside level turns.
+        # The router records stream usage from the final usage event.
+        if not payload.get("stream"):
             try:
                 if not hasattr(response, "_content") or response._content is None:
                     await response.aread()

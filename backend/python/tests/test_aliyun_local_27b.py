@@ -554,3 +554,50 @@ def test_circuits_open(nodes, monkeypatch):
     monkeypatch.setattr(r, "_cb_should_skip", lambda key: True)
     assert ask(api).json()["message"] == BUSY
     assert not hits
+
+
+@pytest.mark.asyncio
+async def test_sheet_metrics_hook_delivers_before_eof(nodes, monkeypatch, caplog):
+    from common import llm_client, llm_egress_audit, llm_metrics
+    from services.insights import llm_client as sheet
+
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    monkeypatch.setattr(llm_metrics, "_enabled", True)
+    assert ai_level_context.current_level_turn.get() is None
+    records, audits = [], []
+    monkeypatch.setattr(llm_metrics, "_enqueue", records.append)
+    monkeypatch.setattr(llm_egress_audit, "record_egress", audits.append)
+    caplog.set_level("INFO", logger=r.__name__)
+    tail_requested = False
+
+    class Frames(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal tail_requested
+            yield b'data: {"choices":[{"delta":{"reasoning":"private_trace"}}]}\n\n'
+            yield b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
+            tail_requested = True
+            yield b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}\n\n'
+            yield b'data: [DONE]\n\n'
+
+    async def send(self, request):
+        assert request.url.port == 11437 and json.loads(request.content)["stream"]
+        return httpx.Response(200, stream=Frames())
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(llm_client, "_client", None)
+    monkeypatch.setattr(llm_client, "_wrapper", None)
+    monkeypatch.setattr(r, "get_llm_http_client", llm_client.get_llm_http_client)
+    await llm_client.init_llm_client("http://127.0.0.1:11437/v1", "offline")
+    try:
+        stream = sheet.call_llm_stream("private_prompt")
+        assert await anext(stream) == "answer"
+        before_tail = not tail_requested
+        assert not records and len(audits) == 1
+        assert [chunk async for chunk in stream] == []
+        assert before_tail, "metrics hook drained SSE before dispatching first content"
+        assert [record["total_tokens"] for record in records] == [5]
+        for kind in ("frame", "reasoning", "content"):
+            assert caplog.text.count(f"first_{kind} slot=insights elapsed_ms=") == 1
+        assert "private_trace" not in caplog.text
+    finally:
+        await llm_client.close_llm_client()
