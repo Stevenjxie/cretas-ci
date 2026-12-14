@@ -38,6 +38,10 @@ class ReportTrendsToolContractTest {
         processing.setAccessible(true); processing.set(productionReportService, processingService);
         var reportService = new ReportServiceImpl(null, null, productionReportService, null, null);
         tool = new ReportTrendsTool();
+        // Existing cost and zero-baseline assertions exercise the authorized view.
+        var resolver = mock(com.cretas.aims.security.PriceMaskResolver.class);
+        lenient().when(resolver.shouldMaskOperationalCost(any())).thenReturn(false);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
         var service = ReportTrendsTool.class.getDeclaredField("reportService");
         service.setAccessible(true); service.set(tool, reportService);
         var mapper = com.cretas.aims.ai.tool.AbstractTool.class.getDeclaredField("objectMapper");

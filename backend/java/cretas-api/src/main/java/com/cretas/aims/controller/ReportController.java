@@ -8,6 +8,7 @@ import com.cretas.aims.dto.report.OeeReportDTO;
 import com.cretas.aims.dto.report.ProductionByProductDTO;
 import com.cretas.aims.dto.report.SalesProductProfitRowDTO;
 import com.cretas.aims.security.PriceMaskResolver;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.report.ArApReportProjection;
 import com.cretas.aims.service.ReportService;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -241,10 +243,14 @@ public class ReportController {
     public ApiResponse<Map<String, Object>> getInventoryReport(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            @Parameter(description = "报表日期") LocalDate date) {
+            @Parameter(description = "报表日期") LocalDate date,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         log.info("获取库存报表: factoryId={}, date={}", factoryId, date);
         LocalDate reportDate = date != null ? date : LocalDate.now();
         Map<String, Object> report = reportService.getInventoryReport(factoryId, reportDate);
+        if (priceMaskResolver.shouldMaskPrice(authorization)) {
+            report = withoutField(report, "totalValue");
+        }
         return ApiResponse.success(report);
     }
 
@@ -307,13 +313,17 @@ public class ReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             @Parameter(description = "开始日期，默认30天前") LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            @Parameter(description = "结束日期，默认今天") LocalDate endDate) {
+            @Parameter(description = "结束日期，默认今天") LocalDate endDate,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         // 默认值: 近30天
         LocalDate effectiveEndDate = endDate != null ? endDate : LocalDate.now();
         LocalDate effectiveStartDate = startDate != null ? startDate : effectiveEndDate.minusDays(30);
         log.info("获取销售报表: factoryId={}, startDate={}, endDate={}",
                 factoryId, effectiveStartDate, effectiveEndDate);
         Map<String, Object> report = reportService.getSalesReport(factoryId, effectiveStartDate, effectiveEndDate);
+        if (priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)) {
+            report = withoutField(report, "averageOrderValue");
+        }
         return ApiResponse.success(report);
     }
 
@@ -383,9 +393,13 @@ public class ReportController {
     public ApiResponse<Map<String, Object>> getForecastReport(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @RequestParam @Parameter(description = "预测类型") String type,
-            @RequestParam @Parameter(description = "预测天数") Integer days) {
+            @RequestParam @Parameter(description = "预测天数") Integer days,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         log.info("获取预测报表: factoryId={}, type={}, days={}", factoryId, type, days);
         Map<String, Object> report = reportService.getForecastReport(factoryId, type, days);
+        if ("cost".equalsIgnoreCase(type) && maskReportCosts(authorization)) {
+            report = withoutForecastAmounts(report);
+        }
         return ApiResponse.success(report);
     }
 
@@ -472,9 +486,13 @@ public class ReportController {
     @Operation(summary = "获取自定义报表", description = "根据自定义参数生成报表")
     public ApiResponse<Map<String, Object>> getCustomReport(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
-            @RequestBody @Parameter(description = "自定义报表参数") Map<String, Object> parameters) {
+            @RequestBody @Parameter(description = "自定义报表参数") Map<String, Object> parameters,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         log.info("获取自定义报表: factoryId={}, parameters={}", factoryId, parameters);
         Map<String, Object> report = reportService.getCustomReport(factoryId, parameters);
+        report = new CustomReportVisibility(maskReportCosts(authorization),
+                priceMaskResolver.shouldMaskPrice(authorization),
+                priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES)).project(report, String.valueOf(parameters.get("reportType")));
         return ApiResponse.success(report);
     }
 
@@ -577,7 +595,11 @@ public class ReportController {
                     .withCode("PROCESS_SECRET_COST_HIDDEN");
         }
         boolean maskPrice = priceMaskResolver.shouldMaskPrice(authorization);
-        return ApiResponse.success(planCostVarianceService.computeForPlan(factoryId, planId, maskPrice));
+        var report = planCostVarianceService.computeForPlan(factoryId, planId, maskPrice);
+        if (report != null && (report.isAmountsHidden() || maskReportCosts(authorization))) {
+            return ApiResponse.success(report.withoutOperationalCosts());
+        }
+        return ApiResponse.success(report);
     }
 
     /**
@@ -598,7 +620,7 @@ public class ReportController {
         }
 
         KpiMetricsDTO metrics = reportService.getKpiMetricsDTO(factoryId, date);
-        if (metrics != null && (metrics.isAmountsHidden() || maskKpiCosts(authorization))) {
+        if (metrics != null && (metrics.isAmountsHidden() || maskReportCosts(authorization))) {
             // 服务按工厂、日期和工艺保密范围缓存，不能在共享实例上清除字段。
             var masked = metrics.toBuilder().amountsHidden(true)
                     .unitCost(null).materialCostRatio(null).laborCostRatio(null)
@@ -612,11 +634,52 @@ public class ReportController {
         return ApiResponse.success(metrics);
     }
 
-    private boolean maskKpiCosts(String authorization) {
+    private static Map<String, Object> withoutField(Map<String, Object> report, String key) {
+        var copy = new LinkedHashMap<>(report);
+        copy.remove(key);
+        return copy;
+    }
+
+    // AI 说明和推理也会复述预测值或历史金额。
+    private static Map<String, Object> withoutForecastAmounts(Map<?, ?> report) {
+        var copy = new LinkedHashMap<String, Object>();
+        for (String key : List.of("type", "forecastDays", "method", "processSecretNote", "excludedProtectedProductCount")) {
+            if (report.containsKey(key)) copy.put(key, report.get(key));
+        }
+        copy.put("amountsHidden", true);
+        return copy;
+    }
+
+    private record CustomReportVisibility(boolean maskCost, boolean maskPrice, boolean maskSales) {
+        Map<String, Object> project(Map<String, Object> report, String section) {
+            var copy = new LinkedHashMap<>(report);
+            if (report.containsKey("data")) copy.put("data", projectData(report.get("data"), section));
+            return copy;
+        }
+
+        private Object projectData(Object node, String section) {
+            if (node instanceof List<?> list) return list.stream().map(item -> projectData(item, section)).toList();
+            if (!(node instanceof Map<?, ?> map)) return node;
+            var copy = new LinkedHashMap<Object, Object>();
+            map.forEach((key, value) -> copy.put(key, projectData(value, String.valueOf(key))));
+            if (maskCost && "cost".equalsIgnoreCase(String.valueOf(copy.get("type")))
+                    && (copy.containsKey("forecastData") || copy.containsKey("historicalSummary"))) {
+                return withoutForecastAmounts(copy);
+            }
+            // 设备原值也叫 totalValue，不按库存金额处理。
+            if (maskPrice && ("inventory".equalsIgnoreCase(section) || copy.containsKey("totalBatches"))) {
+                copy.remove("totalValue");
+            }
+            if (maskSales) copy.remove("averageOrderValue");
+            return copy;
+        }
+    }
+
+    private boolean maskReportCosts(String authorization) {
         try {
             return priceMaskResolver.shouldMaskOperationalCost(authorization);
         } catch (RuntimeException unavailable) {
-            log.warn("KPI cost permission unavailable, masking costs");
+            log.warn("Report cost permission unavailable, masking costs");
             return true;
         }
     }

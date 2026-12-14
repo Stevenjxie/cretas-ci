@@ -1,6 +1,10 @@
 package com.cretas.aims.ai.tool.impl.supplyimpact;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.dto.supplyimpact.SupplyImpactDTO;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.supplyimpact.SupplyImpactService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -21,6 +25,9 @@ public class SupplyImpactQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private SupplyImpactService supplyImpactService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Override
     public String getToolName() {
@@ -63,18 +70,61 @@ public class SupplyImpactQueryTool extends AbstractBusinessTool {
         String supplierId = getString(params, "supplierId");
         String materialTypeId = getString(params, "materialTypeId");
         Map<String, Object> result = new HashMap<>();
+        String message = "影响分析完成 (只读); 请如实转述 gaps 里列出的缺数据项";
         switch (event == null ? "" : event) {
             case "disruption" -> result.put("analysis", supplyImpactService.disruption(
                     factoryId, supplierId, materialTypeId, getInteger(params, "horizonDays")));
             case "quality" -> result.put("analysis", supplyImpactService.quality(factoryId, supplierId, materialTypeId,
                     parseDate(getString(params, "from")), parseDate(getString(params, "to"))));
-            case "price" -> result.put("analysis", supplyImpactService.price(
-                    factoryId, materialTypeId, getBigDecimal(params, "percent")));
+            case "price" -> {
+                var source = supplyImpactService.price(factoryId, materialTypeId, getBigDecimal(params, "percent"));
+                boolean price = replyShowsPriceSpec(context, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION);
+                boolean cost = !OperationalCostVisibility.masked(priceMaskResolver);
+                result.put("analysis", price && cost ? source : visiblePrice(source, price, cost));
+                if (!price) message += "。原料采购单价按权限不显示";
+                if (!cost) message += "。产品成本按权限不显示";
+            }
             default -> throw new IllegalArgumentException("event 必须是 disruption / quality / price");
         }
         result.put("event", event);
-        result.put("message", "影响分析完成 (只读); 请如实转述 gaps 里列出的缺数据项");
+        result.put("message", message);
         return result;
+    }
+
+    private static Map<String, Object> visiblePrice(SupplyImpactDTO.PriceView source, boolean price, boolean cost) {
+        // 自由文本可能同时含单价和成本。保留缺数代码，不把原说明交给对话层。
+        var gaps = source.getGaps().stream().map(gap -> SupplyImpactDTO.Gap.builder()
+                .code(gap.getCode()).message(switch (gap.getCode()) {
+                    case "MATERIAL_NO_UNIT_PRICE" -> "物料档案缺少单价，计算可能使用计划快照";
+                    case "RECIPE_WITHOUT_OPEN_PLAN" -> "部分配方没有未完成计划，仅列依赖";
+                    case "PLAN_NO_SOURCE_ORDER" -> "部分计划没有来源订单，仅列同产品未发订单";
+                    default -> "数据不完整，部分分析不可用";
+                }).build()).toList();
+        var products = source.getProducts().stream().map(row -> {
+            var item = new LinkedHashMap<String, Object>();
+            item.put("productTypeId", row.getProductTypeId());
+            item.put("productName", row.getProductName());
+            item.put("planNumber", row.getPlanNumber());
+            item.put("plannedUnit", row.getPlannedUnit());
+            item.put("quantityUnit", row.getQuantityUnit());
+            // 单位用料量能让单价与单位成本相互推算，仅双授权时返回。
+            if (cost) {
+                item.put("unitCostBefore", row.getUnitCostBefore());
+                item.put("unitCostDelta", row.getUnitCostDelta());
+                item.put("planCostDelta", row.getPlanCostDelta());
+            }
+            if (row.getReason() != null) item.put("reason", "数据不足，无法量化该计划的成本变化");
+            return item;
+        }).toList();
+        var analysis = new LinkedHashMap<String, Object>();
+        analysis.put("subject", source.getSubject());
+        analysis.put("percent", source.getPercent());
+        if (price) analysis.put("currentUnitPrice", source.getCurrentUnitPrice());
+        analysis.put("recipes", source.getRecipes());
+        analysis.put("orders", source.getOrders());
+        analysis.put("products", products);
+        analysis.put("gaps", gaps);
+        return analysis;
     }
 
     private static LocalDate parseDate(String s) {

@@ -1,5 +1,7 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +28,9 @@ public class ReportFinanceTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Override
     public String getToolName() {
@@ -117,7 +122,8 @@ public class ReportFinanceTool extends AbstractBusinessTool {
         result.put("startDate", startDate.format(DateTimeFormatter.ISO_DATE));
         result.put("endDate", endDate.format(DateTimeFormatter.ISO_DATE));
         result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
-        result.put("data", financeData);
+        result.put("data", OperationalCostVisibility.masked(priceMaskResolver)
+                ? OperationalCostVisibility.publicFinance(financeData) : financeData);
         if (financeData.containsKey(com.cretas.aims.service.report.ArApReportProjection.NOTICE)) {
             result.put("message", financeData.get(com.cretas.aims.service.report.ArApReportProjection.NOTICE));
         }
