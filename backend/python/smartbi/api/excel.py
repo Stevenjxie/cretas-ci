@@ -3491,20 +3491,28 @@ def _structure_text(text):
     if re.fullmatch(r"\s*工资表\s*共\s*\d+\s*人\s*", text):
         return text
 
-    financial = names_money(text.replace("税号", " "))
-    # Check before generic redaction can consume just the first numeral of a ratio.
-    if financial and re.search(rf"[{_CN_NUMERALS}]\s*(?:成|半|分之\s*[{_CN_NUMERALS}])", text):
+    # Only a complete style code and optional item count are safe as a unit.
+    if re.fullmatch(r"\s*款[式号]\s*[A-Za-z]+\d+(?:\s*共\s*\d+\s*件)?\s*", text):
+        return text
+
+    # Match fee/payment suffixes regardless of prefix. Exclude non-money uses
+    # locally so a second label in the same note still triggers redaction.
+    labelled = (names_money(text.replace("税号", " ")) or is_price_label(text)
+                or contains_amount_label(text)
+                or re.search(r"[㐀-鿿](?<!免)费(?!者)|[㐀-鿿](?<!新)款(?!式|号)"
+                             r"|款项|返利|佣金|押金"
+                             rf"|(?<![㐀-鿿])(?:费|款|合计)(?=[{_CN_NUMERALS}]|[^㐀-鿿]|$)", text))
+    # Check ratios before generic redaction can consume just the first numeral.
+    # A bare Chinese figure can also end a value without 元. Keep heading
+    # prefixes like 一季度 and 第一车间 which continue into another word.
+    if labelled and re.search(
+        rf"过半|[{_CN_NUMERALS}]\s*(?:成|半|分之\s*[{_CN_NUMERALS}])"
+        rf"|[{_CN_NUMERALS}](?![㐀-鿿])|[{_CN_NUMERALS}][十百千万亿拾佰仟]", text
+    ):
         return "（金额已隐藏）"
 
     # Capture the entire candidate before validation, never a valid prefix of a bad month/day.
     parts = re.split(r"((?<!\d)\d{4}(?:年(?:\d+月(?:\d+[日号])?)?|[-/]\d+(?:[-/]\d+)?))", text)
-    # A label may follow a comma or another date in the same note.
-    # Supplement shared money names with fee/payment terms and standalone labels.
-    # A bare substring would also match 款式, 免费 and 综合计划.
-    labelled = (financial or contains_amount_label(text) or is_price_label(text)
-                or re.search(r"(?:运|运输|服务|手续|管理|材料|人工|加工|水|电|租赁)费"
-                             r"|[尾付收借贷余订定押退]款"
-                             r"|(?<![\u3400-\u9fff])(?:费|款|合计)(?![\u3400-\u9fff])", text))
     result = []
     for i, part in enumerate(parts):
         if i % 2:
@@ -3524,7 +3532,7 @@ def _structure_text(text):
             part = redact_amounts(part, include_unqualified=True)
         # Generic amount redaction leaves percentages intact. Hide the whole
         # financial entry if digits remain outside a validated date.
-        if financial and any(char.isdecimal() for char in part):
+        if labelled and any(char.isdecimal() for char in part):
             return "（金额已隐藏）"
         result.append("（金额已隐藏）" if contains_amount_label(part) else part)
     return "".join(result)
