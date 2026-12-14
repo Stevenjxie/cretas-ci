@@ -440,6 +440,10 @@ class StatementAmountAccessContractTest {
 
     @Test
     void shipmentMarginOnlyAddsTheStatementGateAndKeepsLegacyPriceMasking() throws Exception {
+        var configured = (PlatformRolePermissionRepository) ReflectionTestUtils.getField(permissions, "platformRepo");
+        var sales = new PlatformRolePermission();
+        sales.setPermissionLevel("r");
+        when(configured.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(MANAGER, "sales")).thenReturn(Optional.of(sales));
         JsonNode original = original(shipmentMargin);
         assertThat(original.at("/financialStatement/netProfit").decimalValue()).isEqualByComparingTo("706.85");
         assertThat(shipmentMarginResponse(MANAGER)).isEqualTo(original);
@@ -472,6 +476,16 @@ class StatementAmountAccessContractTest {
         assertThat(shipmentMarginResponse(CASHIER)).isEqualTo(cashierExpected);
         assertThat(shipmentMarginResponse(DIRECTOR)).isEqualTo(original);
         assertOrderPriceAccess();
+    }
+
+    @Test
+    void shipmentRevenueNeedsSalesEvenIfCostsAreVisible() throws Exception {
+        var result = shipmentMarginResponse(MANAGER);
+        assertThat(result.path("totalCost").decimalValue()).isEqualByComparingTo("7.53");
+        for (String path : List.of("/totalRevenue", "/rows/0/revenue", "/rows/0/sources/0/revenue",
+                "/reconciliationReturnedRevenue", "/reconciliationNetRevenue")) {
+            assertThat(result.at(path).isNull()).as(path).isTrue();
+        }
     }
 
     private JsonNode shipmentMarginResponse(String actor) throws Exception {

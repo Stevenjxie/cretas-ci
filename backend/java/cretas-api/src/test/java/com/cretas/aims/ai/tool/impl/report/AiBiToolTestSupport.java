@@ -40,7 +40,8 @@ final class AiBiToolTestSupport {
     static PriceFieldResponseAdvice priceView(boolean amounts, boolean marginRate) {
         PriceFieldResponseAdvice v = mock(PriceFieldResponseAdvice.class);
         when(v.showsKey(any(), any())).thenAnswer(call -> "marginRate".equals(call.getArgument(1)) ? marginRate : amounts);
-        when(v.showsSpec(any(), any())).thenReturn(marginRate);
+        when(v.showsSpec(any(), any())).thenAnswer(call ->
+                com.cretas.aims.security.PriceSensitive.SALES.equals(call.getArgument(1)) ? amounts : marginRate);
         return v;
     }
 
