@@ -44,6 +44,17 @@ public class SchedulingController {
     /** Explicit tenant check for the preview write boundary; legacy routes keep their constructor. */
     @Autowired
     private FactoryAccessValidator factoryAccessValidator;
+    @Autowired
+    private com.cretas.aims.service.scheduling.daily.DailyCapacityScheduleGenerator dailyGenerator;
+
+    @RequirePermission({"scheduling:read", "production:read"})
+    @RequireModule("scheduling")
+    @PostMapping("/standard-capacity/preview")
+    public ApiResponse<StandardCapacityPreview> previewStandardCapacity(
+            @PathVariable String factoryId, @RequestBody StandardCapacityPreview.Request request) {
+        factoryAccessValidator.validateAccess(factoryId);
+        return ApiResponse.success(dailyGenerator.previewStandardCapacity(factoryId, request));
+    }
 
     // ==================== 调度计划 CRUD ====================
 

@@ -7,6 +7,7 @@ import com.cretas.aims.dto.scheduling.DailyCapacityOverride;
 import com.cretas.aims.dto.scheduling.DailyCapacityRequiredDTO;
 import com.cretas.aims.dto.scheduling.GenerateScheduleRequest;
 import com.cretas.aims.dto.scheduling.SchedulingPlanDTO;
+import com.cretas.aims.dto.scheduling.StandardCapacityPreview;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionLine;
@@ -244,6 +245,84 @@ public class DailyCapacityScheduleGenerator {
                                Map<String, DailyCapacityRequiredDTO> required) {
     }
 
+    /** Read-only B preview. Never accept overrides or promote historical output to a standard. */
+    @Transactional(readOnly = true)
+    public StandardCapacityPreview previewStandardCapacity(String factoryId, StandardCapacityPreview.Request request) {
+        if (request == null || request.firstDay() == null || request.days() < 1
+                || request.days() > DailyCapacityEngine.MAX_DAYS) {
+            throw new BusinessException(400, "请选择开始日期和有效的排程天数");
+        }
+        LocalDate start = request.firstDay();
+        LocalDate end = start.plusDays(request.days());
+        BigDecimal period = BigDecimal.valueOf(request.days());
+        ProductionLine line = resolveLine(factoryId, request.productionLineId());
+        List<ProductionPlan> plans = resolvePlans(factoryId, request.planIds(), null);
+        if (activePlans(plans, new ArrayList<>()).size() != plans.size()) {
+            throw new BusinessException(400, "计划已关闭，请刷新后重新选择");
+        }
+        Map<String, ProductType> products = new HashMap<>();
+        Map<String, String> issues = new HashMap<>();
+        List<PlanWork> works = new ArrayList<>();
+        LocalDate today = LocalDate.now();
+        for (ProductionPlan plan : plans) {
+            ProductType product = products.computeIfAbsent(plan.getProductTypeId(),
+                    id -> productDailyCapacityService.requireOwnProduct(factoryId, id));
+            String unit = planUnit(plan);
+            boolean joint = PlanBomItems.isMultiOutput(plan);
+            BigDecimal stored = product.getDailyCapacity();
+            BigDecimal daily = null;
+            if (stored == null || stored.signum() <= 0) {
+                issues.put(plan.getId(), "MISSING_STANDARD");
+            } else {
+                daily = CapacityUnits.convert(stored, product.getDailyCapacityUnit(), unit).orElse(null);
+                if (daily == null) issues.put(plan.getId(), "UNIT_MISMATCH");
+            }
+            ExperienceCapacity history = joint
+                    ? jointInputExperience(factoryId, product, displayName(factoryId, product), unit, today)
+                    : experienceCapacityService.experience(factoryId, product.getId(), unit, today);
+            Reported reported = reportedOutput(factoryId, plan, unit);
+            if (reported.note() != null) issues.put(plan.getId(), "UNIT_MISMATCH");
+            if (plan.getPlannedQuantity() == null) throw new BusinessException(400, "计划数量缺失");
+            BigDecimal remaining = plan.getPlannedQuantity().subtract(reported.quantity()).max(BigDecimal.ZERO);
+            Capacity capacity = new Capacity(daily, SOURCE_MANUAL, daily, history, null);
+            works.add(new PlanWork(plan, planLabel(plan), unit, joint, reported.quantity(), remaining,
+                    capacity, null, new ArrayList<>()));
+        }
+        List<PlanWork> ordered = priorityOrder(works, List.of());
+        var inputs = ordered.stream().map(w -> new ScheduleConstraintReader.PlanInput(
+                w.plan(), w.label(), w.unit(), w.remaining(), w.joint())).toList();
+        var constraints = constraintReader.read(factoryId, start, line.getId(), inputs, Set.of(), null);
+        // An existing slot cannot be turned into outstanding demand a second time.
+        constraints.alreadyScheduled().forEach(id -> issues.putIfAbsent(id, "ALREADY_SCHEDULED"));
+        BigDecimal occupied = constraints.fixed().stream()
+                .filter(f -> f.sameLine() && !f.date().isBefore(start) && f.date().isBefore(end))
+                .map(DailyCapacityEngine.FixedOccupancy::shareOfDay).reduce(BigDecimal.ZERO, BigDecimal::add);
+        // Keep unresolved predecessors in the dependency graph, with no usable capacity.
+        Map<String, JobOut> outputs = allocate(start, ordered, constraints, true, issues.keySet());
+        BigDecimal demandDays = occupied;
+        List<StandardCapacityPreview.Item> items = new ArrayList<>();
+        for (PlanWork w : ordered) {
+            String id = w.plan().getId();
+            ProductType product = products.get(w.plan().getProductTypeId());
+            JobOut out = outputs.get(id);
+            BigDecimal daily = w.capacity().perDay();
+            if (!issues.containsKey(id)) {
+                demandDays = demandDays.add(w.remaining().divide(daily, 12, RoundingMode.HALF_UP));
+            }
+            String status = issues.getOrDefault(id, out.status().name());
+            BigDecimal suggested = issues.containsKey(id) || out.status() == Status.EXCEEDS_HORIZON ? null
+                    : out.days().stream().filter(day -> day.date().isBefore(end))
+                    .map(DayOut::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+            items.add(new StandardCapacityPreview.Item(id, w.label(), product.getId(), displayName(factoryId, product),
+                    w.unit(), product.getDailyCapacityUnit(), daily, daily == null ? null : daily.multiply(period),
+                    w.capacity().experience().perDay(), w.joint(),
+                    "UNIT_MISMATCH".equals(status) || "ALREADY_SCHEDULED".equals(status) ? null : w.remaining(),
+                    suggested, status));
+        }
+        BigDecimal load = issues.isEmpty() ? demandDays.divide(period, 6, RoundingMode.HALF_UP) : null;
+        return new StandardCapacityPreview(line.getId(), line.getName(), start, request.days(), occupied, load, items);
+    }
+
     private List<ProductionPlan> activePlans(List<ProductionPlan> plans, List<String> warnings) {
         List<ProductionPlan> active = new ArrayList<>();
         for (ProductionPlan plan : plans) {
@@ -305,12 +384,19 @@ public class DailyCapacityScheduleGenerator {
                 inputs, movable, reopeningPlanId);
         warnings.addAll(constraints.warnings());
 
+        return new Computation(ordered, allocate(firstDay, ordered, constraints, false, Set.of()), required);
+    }
+
+    private Map<String, JobOut> allocate(LocalDate firstDay, List<PlanWork> ordered,
+                                         ScheduleConstraintReader.Constraints constraints, boolean standardOnly,
+                                         Set<String> excluded) {
         List<Job> jobs = new ArrayList<>();
         for (PlanWork w : ordered) {
             ScheduleConstraintReader.PlanConstraint pc = constraints.byPlan().get(w.plan().getId());
             w.notes().addAll(pc.notes());
             jobs.add(new Job(w.plan().getId(), w.label(), w.plan().getProductTypeId(), w.remaining(),
-                    w.capacity().perDay(), null, null, null, pc.equipmentIds(), pc.predecessorPlanIds(),
+                    excluded.contains(w.plan().getId()) ? null : w.capacity().perDay(),
+                    null, null, null, pc.equipmentIds(), pc.predecessorPlanIds(),
                     pc.unavailableReason()));
         }
         // 原料按执行顺序 (依赖先排) 先到先得。已知排不了的 (设备报废) 不分料; 跑完发现排不出的
@@ -319,7 +405,7 @@ public class DailyCapacityScheduleGenerator {
         jobs.forEach(j -> byKey.put(j.key(), j));
         List<String> execution = DailyCapacityEngine.executionOrder(jobs, byKey, new HashMap<>()).stream()
                 .map(Job::key).toList();
-        Set<String> noMaterial = new HashSet<>();
+        Set<String> noMaterial = new HashSet<>(excluded);
         jobs.stream().filter(j -> j.unavailableReason() != null).forEach(j -> noMaterial.add(j.key()));
         List<JobOut> outs = null;
         Map<String, MaterialReadiness.Ready> ready = Map.of();
@@ -336,7 +422,7 @@ public class DailyCapacityScheduleGenerator {
                         j.predecessorKeys(), j.unavailableReason()));
             }
             outs = DailyCapacityEngine.schedule(new DailyCapacityEngine.Input(firstDay, constrained,
-                    constraints.fixed(), constraints.blocks(), constraints.equipmentLabels()));
+                    constraints.fixed(), constraints.blocks(), constraints.equipmentLabels()), standardOnly);
             Set<String> failed = new HashSet<>();
             for (JobOut out : outs) {
                 if (out.status() == Status.EXCEEDS_HORIZON || out.status() == Status.PREDECESSOR_NOT_SCHEDULED) {
@@ -357,7 +443,7 @@ public class DailyCapacityScheduleGenerator {
         for (JobOut out : outs) {
             byPlan.put(out.key(), out);
         }
-        return new Computation(ordered, byPlan, required);
+        return byPlan;
     }
 
     /** Steve 2026-11-09: 交期 (计划预计完成日) 早的先; 没有交期的排在后面, 保持传入顺序。钉住的永远最前。 */
