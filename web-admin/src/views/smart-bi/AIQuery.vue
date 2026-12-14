@@ -92,7 +92,7 @@ import { chartSignalsFromOption, inferAiChartMeta } from './components/chat/aiCh
 import { historyForSource } from './components/chat/aiChatContext';
 import { sanitizeCustomerAiText } from './components/chat/customerAiText';
 import { buildJavaIntentChartOption } from './components/chat/javaIntentChartAdapter';
-import { chooseAiQueryRoute } from './components/chat/aiQueryRoute';
+import { canContinueAfterPreflight, chooseAiQueryRoute } from './components/chat/aiQueryRoute';
 import { getUploadEntryEnabled, streamUploadEntry, uploadEntryBlockedForViewer, type UploadEntryCallbacks } from '@/api/smartbi/uploadEntry';
 import { sanitizeFactoryAiText } from './components/chat/factoryAiText';
 import { attachClosingParenthesis, fitCompactCategoryLabels, isGroupedDailyAverageTitle, localizeAskChartTitle } from './components/chat/askChartLabels';
@@ -1458,6 +1458,7 @@ async function tryJavaIntentChat(
   query: string,
   assistantId: string,
   sourceBound: boolean,
+  automaticSource: boolean,
   pageRequest?: { action: PageAction; token: string; sessionId: string },
   chartContext?: import('@/api/smartbi/analysis').AskChartContext,
 ): Promise<'handled' | 'fall-through'> {
@@ -1532,6 +1533,11 @@ async function tryJavaIntentChat(
       void requestOperationPreview(query, assistantId, operateSessionId.value);
       return 'handled';
     }
+    // A denied alternative must not consume an unbound automatic upload question.
+    if (!isOperateTab && canContinueAfterPreflight(res, { tab: activeAiTab.value, sourceBound, automaticSource })) {
+      return 'fall-through';
+    }
+
     // 其余操作状态 → AiOperationCard (预览确认/权限不足/演示拦截/审批中)。
     // 注: 非操作 tab 的 WRITE_CONFIRM_REQUIRED (理论不出现) 保持旧的纯文本渲染。
     if (OPERATION_CARD_STATUSES.has(responseStatus) && responseStatus !== 'WRITE_CONFIRM_REQUIRED') {
@@ -2181,7 +2187,7 @@ async function sendMessage(
     || (selectedUploadId.value === null && currentData.value.length > 0);
   const sourceRoute = chooseAiQueryRoute({ tab: activeAiTab.value, hasAnyWrite: hasAnyWrite.value, sourceBound });
   const intentResult = !pageRequest && (templateCode || explicitlySelected || sourceRoute === 'upload-analysis')
-    ? undefined : await tryJavaIntentChat(query, assistantId, sourceBound, pageRequest, chartContext);
+    ? undefined : await tryJavaIntentChat(query, assistantId, sourceBound, automaticSource, pageRequest, chartContext);
   if (intentResult === 'handled') {
     pendingOwnerActionScenario.value = '';
     isTyping.value = false;
