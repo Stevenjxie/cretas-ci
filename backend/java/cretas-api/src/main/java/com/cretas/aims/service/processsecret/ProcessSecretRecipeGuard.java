@@ -125,6 +125,15 @@ public class ProcessSecretRecipeGuard {
         return decision.permitted() && recorded;
     }
 
+    public java.util.Set<String> visibleNoteIds(String factoryId, java.util.Set<String> ids) {
+        try {
+            return accessService.visibleNoteIds(currentActor(), factoryId, ids);
+        } catch (RuntimeException unavailable) {
+            log.warn("Product list notes hidden: policy unavailable for factory={}", factoryId);
+            return java.util.Set.of();
+        }
+    }
+
     /** A hidden optional field is ignored during an ordinary product edit. No disclosure is requested here. */
     public boolean permitsNotesUpdate(String factoryId, String productTypeId) {
         if (factoryId == null || factoryId.isBlank() || productTypeId == null || productTypeId.isBlank()) return false;
@@ -132,11 +141,25 @@ public class ProcessSecretRecipeGuard {
             AuthenticatedActor actor = currentActor();
             if (actor == null || !accessService.decide(actor, factoryId, productTypeId,
                     ProcessSecretAction.VIEW_FULL).permitted()) return false;
-            return permitsProduct(factoryId, productTypeId, ProcessSecretAction.EDIT, "product-type:notes");
+            return permitsOptionalNotes(actor, factoryId, productTypeId, ProcessSecretAction.EDIT);
         } catch (RuntimeException unavailable) {
             log.warn("Product notes unchanged: policy unavailable for factory={}, product={}", factoryId, productTypeId);
             return false;
         }
+    }
+
+    public boolean permitsNotesInWriteResponse(String factoryId, String productTypeId) {
+        return permitsOptionalNotes(currentActor(), factoryId, productTypeId, ProcessSecretAction.VIEW_FULL);
+    }
+
+    // 写接口静默忽略或遮挡备注不算拒绝访问。实际修改或返回受保护备注前仍须成功记录 ALLOW。
+    private boolean permitsOptionalNotes(AuthenticatedActor actor, String factoryId, String productTypeId,
+                                         ProcessSecretAction action) {
+        if (actor == null) return false;
+        var decision = accessService.decide(actor, factoryId, productTypeId, action);
+        if (!decision.permitted()) return false;
+        return !decision.isProtected() || accessService.audit(factoryId, productTypeId, actor, action,
+                "ALLOW", decision.reason(), "product-type:notes");
     }
 
     /**

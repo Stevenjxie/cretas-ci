@@ -50,10 +50,7 @@ const securitySettings = ref({
 const laborHourlyRate = ref<number | null>(null);
 
 // 生产设置 (FactorySettingsDTO.ProductionSettings)
-// ⚠️ 后端 PUT /settings/production 是【整块覆盖】(settings.setProductionSettings(toJsonString(dto))),
-//    不是字段级合并。所以必须先 GET 回整个对象、只改要改的那一项、再整个发回去 ——
-//    只发 { yieldOverReceiptTolerance } 会把 defaultBatchSize / qualityCheckFrequency /
-//    autoApprovalThreshold / auxVarianceThreshold 一起清空。
+// PUT /settings/production merges supplied fields and retains omitted settings.
 const productionSettings = ref<Record<string, unknown>>({});
 // 超收容差: 后端存【小数】(0.30), 这里给用户录【百分比】(30) —— 与毛利红线页同一约定。
 const yieldOverReceiptTolerancePct = ref<number | null>(null);
@@ -216,7 +213,7 @@ async function saveProductionSettings() {
   saving.value = true;
   try {
     const response = await put(`/${factoryId.value}/settings/production`, {
-      // 整块回写: 先铺开已加载的其它字段, 再覆盖本页改的那一项 (见上面的覆盖语义注释)
+      // This form also resends the settings loaded above.
       ...productionSettings.value,
       yieldOverReceiptTolerance: pct == null ? null : Number((pct / 100).toFixed(6)),
     });
