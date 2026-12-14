@@ -19,8 +19,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDate;
@@ -258,10 +256,18 @@ public class ReportController {
         return ApiResponse.success(report);
     }
 
-    /**
-     * 获取财务报表
-     */
-    @GetMapping("/finance")
+    // Keep the original request contract for calls without a bearer header.
+    @GetMapping(value = "/finance", headers = "!Authorization")
+    @RequirePermission(value = {"finance:read", "finance:read_write", "procurement:price:view"},
+            alsoAny = {"analytics:read", "analytics:read_write"})
+    public ApiResponse<Map<String, Object>> getFinanceReport(
+            @PathVariable String factoryId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+        return getFinanceReport(factoryId, startDate, endDate, null);
+    }
+
+    @GetMapping(value = "/finance", headers = "Authorization")
     @Operation(summary = "获取财务报表", description = "获取指定日期范围的财务报表，默认近30天")
     // 应收 / 应付 / 客户预收 / 收入 / 成本: App 里只在「经营分析」页 (web 路由 module=analytics, 卡片「往来余额」;
     // RN 只在老板 / 厂长报表与处理看板的时段成本分析) 出现。没有经营分析模块的角色在 App 里看不到它, 接口也不给
@@ -273,7 +279,8 @@ public class ReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             @Parameter(description = "开始日期，默认30天前") LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            @Parameter(description = "结束日期，默认今天") LocalDate endDate) {
+            @Parameter(description = "结束日期，默认今天") LocalDate endDate,
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
         // 默认值: 近30天
         LocalDate effectiveEndDate = endDate != null ? endDate : LocalDate.now();
         LocalDate effectiveStartDate = startDate != null ? startDate : effectiveEndDate.minusDays(30);
@@ -289,8 +296,7 @@ public class ReportController {
         }
         // Without a sales permission decision, keep the report but withhold its sales amounts.
         boolean salesVisible = priceMaskResolver != null
-                && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
-                && !priceMaskResolver.shouldMaskPrice(attributes.getRequest().getHeader("Authorization"), PriceSensitive.SALES);
+                && !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES);
         return ApiResponse.success(SalesAmountProjection.project(report, salesVisible));
     }
 
