@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.impl.finance.FinanceFigures;
 import com.cretas.aims.service.ReportService;
@@ -106,6 +109,7 @@ public class ReportFinanceRatioTool extends AbstractBusinessTool {
         }
 
         Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
+        finance = SalesAmountProjection.project(finance, replyShowsPriceSpec(context, PriceSensitive.SALES));
         result.put("financeData", finance);
 
         Double totalRevenue = FinanceFigures.figure(finance, "totalRevenue");
@@ -223,6 +227,7 @@ public class ReportFinanceRatioTool extends AbstractBusinessTool {
             result.put("message", ratioName + "分析完成，分析周期: " + startDate + " ~ " + endDate);
         }
 
+        SalesAmountProjection.appendNotice(result, finance);
         return result;
     }
 

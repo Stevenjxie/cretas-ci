@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.finance;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
@@ -89,10 +92,15 @@ public class FinanceStatsTool extends AbstractBusinessTool {
         result.put("reportType", "finance_stats");
         result.put("startDate", startDate.toString());
         result.put("endDate", endDate.toString());
+        if (!replyShowsPriceSpec(context, com.cretas.aims.security.PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)) {
+            finance = com.cretas.aims.ai.tool.OperationalCostVisibility.publicFinance(finance);
+        }
+        finance = SalesAmountProjection.project(finance, replyShowsPriceSpec(context, PriceSensitive.SALES));
         result.put("data", finance);
         result.put("message", finance.getOrDefault(com.cretas.aims.service.report.ArApReportProjection.NOTICE,
                 "财务报表获取成功，周期: " + startDate + " 至 " + endDate));
 
+        SalesAmountProjection.appendNotice(result, finance);
         return result;
     }
 

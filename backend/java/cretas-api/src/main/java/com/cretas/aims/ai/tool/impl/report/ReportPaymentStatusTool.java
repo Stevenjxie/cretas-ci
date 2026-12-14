@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.OperationalCostVisibility;
 import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -91,13 +94,17 @@ public class ReportPaymentStatusTool extends AbstractBusinessTool {
         Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
 
         Map<String, Object> result = new HashMap<>();
-        result.put("financeData", OperationalCostVisibility.masked(priceMaskResolver)
-                ? OperationalCostVisibility.publicFinance(finance) : finance);
+        if (OperationalCostVisibility.masked(priceMaskResolver)) {
+            finance = OperationalCostVisibility.publicFinance(finance);
+        }
+        finance = SalesAmountProjection.project(finance, replyShowsPriceSpec(context, PriceSensitive.SALES));
+        result.put("financeData", finance);
         result.put("queryType", "payment_status");
         result.put("period", startDate + " 至 " + endDate);
         result.put("message", finance.getOrDefault(com.cretas.aims.service.report.ArApReportProjection.NOTICE,
                 "收付款状态查询完成，包含应收账款、应付账款及账龄分析数据。"));
 
+        SalesAmountProjection.appendNotice(result, finance);
         return result;
     }
 

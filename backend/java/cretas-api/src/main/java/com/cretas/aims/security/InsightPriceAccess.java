@@ -53,6 +53,10 @@ public class InsightPriceAccess {
                 : access != null && access.currentPriceAndFinanceColumns(factoryId);
     }
 
+    public boolean currentSales(String factoryId) {
+        return current(factoryId, PriceSensitive.SALES);
+    }
+
     public boolean currentPurchase(String factoryId) {
         return current(factoryId, PriceSensitive.PURCHASE);
     }

@@ -881,6 +881,7 @@ class ShippedGrossProfitPostgresContractTest {
     private ResultActions report(User actor, boolean allowed) throws Exception {
         var permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(eq(actor), eq("finance:read"), anySet())).thenReturn(allowed);
+        when(permissions.hasConfiguredPermission(eq(actor), eq("sales:read"), anySet())).thenReturn(allowed);
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(true);
         return report(actor, permissions);
     }

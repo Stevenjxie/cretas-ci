@@ -13,14 +13,14 @@ public class ShipmentSkuMarginDTO {
     private List<Row> rows;
     private int pendingProductionCostCount;
     private String pendingProductionCostMessage;
-    @PriceSensitive private BigDecimal totalRevenue;
+    @PriceSensitive(permission = PriceSensitive.SALES) private BigDecimal totalRevenue;
     @PriceSensitive private BigDecimal totalCost;
     @PriceSensitive private BigDecimal grossProfit;
     @PriceSensitive private BigDecimal marginRate;
     @PriceSensitive private BigDecimal roundingAdjustment;
-    @PriceSensitive private BigDecimal reconciliationReturnedRevenue;
+    @PriceSensitive(permission = PriceSensitive.SALES) private BigDecimal reconciliationReturnedRevenue;
     @PriceSensitive private BigDecimal reconciliationReturnedCost;
-    @PriceSensitive private BigDecimal reconciliationNetRevenue;
+    @PriceSensitive(permission = PriceSensitive.SALES) private BigDecimal reconciliationNetRevenue;
     @PriceSensitive private BigDecimal reconciliationNetCost;
     @PriceSensitive private BigDecimal reconciliationNetGrossProfit;
     private String reconciliationStatus;
@@ -36,7 +36,7 @@ public class ShipmentSkuMarginDTO {
         private int shipmentLineCount;
         private int batchCount;
         @PriceSensitive private List<SourceLine> sources;
-        @PriceSensitive private BigDecimal revenue;
+        @PriceSensitive(permission = PriceSensitive.SALES) private BigDecimal revenue;
         @PriceSensitive private BigDecimal rawCost;
         @PriceSensitive private BigDecimal cost;
         @PriceSensitive private BigDecimal grossProfit;
@@ -50,7 +50,7 @@ public class ShipmentSkuMarginDTO {
         private String deliveryDate;
         private BigDecimal quantity;
         private String unit;
-        @PriceSensitive private BigDecimal revenue;
+        @PriceSensitive(permission = PriceSensitive.SALES) private BigDecimal revenue;
         @PriceSensitive private BigDecimal rawCost;
         @PriceSensitive private BigDecimal cost;
         private List<BatchSource> batches;
