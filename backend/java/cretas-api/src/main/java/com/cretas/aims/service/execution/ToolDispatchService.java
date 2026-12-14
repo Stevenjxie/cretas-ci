@@ -1137,6 +1137,7 @@ public class ToolDispatchService {
                     // Cached text cannot recheck the request token against operational cost access.
                     && !"processing_batch_detail".equals(tool.getToolName())
                     && !"report_bom_cost".equals(tool.getToolName())
+                    && !"report_bom_cost_rank".equals(tool.getToolName())
                     && !"report_trends".equals(tool.getToolName())
                     && !"report_production".equals(tool.getToolName())
                     && !"report_production_weekly_comparison".equals(tool.getToolName())

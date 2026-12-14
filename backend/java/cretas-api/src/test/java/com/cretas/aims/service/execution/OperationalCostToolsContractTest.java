@@ -1,6 +1,21 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.tool.impl.report.ReportProductionTool;
+import com.cretas.aims.ai.tool.impl.report.ReportBomCostRankTool;
+import com.cretas.aims.controller.ReportController;
+import com.cretas.aims.dto.bom.BomCostSummaryDTO;
+import com.cretas.aims.dto.report.PlanCostVarianceDTO;
+import com.cretas.aims.entity.ProductType;
+import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.service.BomService;
+import com.cretas.aims.service.production.PlanCostVarianceService;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import com.cretas.aims.ai.tool.impl.report.ReportProductionWeeklyComparisonTool;
 import com.cretas.aims.ai.tool.impl.report.ReportFinanceTool;
 import com.cretas.aims.ai.tool.impl.sales.PaymentStatusTool;
@@ -268,6 +283,141 @@ class OperationalCostToolsContractTest {
         assertThat(data.path("metric").asText()).isEqualTo("COST");
         assertThat(mapper.writeValueAsString(response)).doesNotContain("83.17", "31.41", "costTrend", "unitCost");
         assertThat(new ResultFormatterServiceImpl().format(response)).contains("当前权限下不显示成本金额");
+    }
+
+    private void reportGrants(boolean both) {
+        levels.put("procurement_manager", Map.of("analytics", "rw", "finance", "r"));
+        var thresholds = mock(ThresholdResolverService.class);
+        when(thresholds.getString(F, ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW, null))
+                .thenReturn(both ? "procurement_manager,finance_manager" : "procurement_manager");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"viewer,false,false", "procurement_manager,true,false",
+            "finance_manager,false,true", "finance_manager,true,true"})
+    void rankUsesCurrentCostGrant(String role, boolean price, boolean cost) throws Exception {
+        reportGrants(price && cost);
+        bind(role);
+        var tool = new ReportBomCostRankTool();
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
+        var types = mock(ProductTypeRepository.class);
+        var service = mock(BomService.class);
+        var product = new ProductType();
+        product.setId("PX");
+        product.setName("Widget");
+        var amount = new BigDecimal("845.73");
+        when(types.findByFactoryIdAndIsActiveTrue(F)).thenReturn(List.of(product));
+        when(service.getProductTypesWithBom(F)).thenReturn(List.of("PX"));
+        when(service.calculateProductCost(F, "PX")).thenReturn(BomCostSummaryDTO.builder()
+                .totalCost(amount).costUnit("元/盒").materialCosts(List.of(
+                        BomCostSummaryDTO.MaterialCostItem.builder().subtotal(amount).build())).build());
+        ReflectionTestUtils.setField(tool, "productTypeRepository", types);
+        ReflectionTestUtils.setField(tool, "bomService", service);
+        var result = call(tool, role, Map.of());
+        assertThat(result.getStatus()).isEqualTo("SUCCESS");
+        var data = mapper.valueToTree(result.getResultData()).path("data");
+        if (cost) {
+            assertThat(result.getMessage()).contains("845.73");
+            assertThat(data.at("/rows/0/totalCost").decimalValue()).isEqualByComparingTo(amount);
+            assertThat(data.at("/charts/0/option/series/0/data/0").decimalValue()).isEqualByComparingTo(amount);
+            // A dispatch actor alone cannot replace the missing HTTP authorization header.
+            bind(role, false);
+            var missingHeader = call(tool, role, Map.of());
+            assertThat(missingHeader.getMessage()).contains("按当前账号权限不显示");
+            assertThat(mapper.writeValueAsString(missingHeader)).doesNotContain("845.73", "Widget");
+        } else {
+            assertThat(mapper.writeValueAsString(result)).doesNotContain("845.73", "Widget");
+            assertThat(result.getMessage()).contains("按当前账号权限不显示");
+            verify(service, never()).getProductTypesWithBom(anyString());
+        }
+        verify(redundancy, never()).isRedundant(anyString(), eq(tool.getToolName()), any());
+        verify(redundancy, never()).cacheResult(anyString(), eq(tool.getToolName()), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"viewer,false,false,false", "procurement_manager,true,false,false",
+            "finance_manager,false,true,false", "finance_manager,true,true,false", "viewer,false,false,true"})
+    void reportWire(String role, boolean price, boolean cost, boolean sales) throws Exception {
+        reportGrants(price && cost);
+        if (sales) levels.put(role, Map.of("finance", "r", "sales", "r"));
+        var plans = mock(ProductionPlanRepository.class);
+        var variance = mock(PlanCostVarianceService.class);
+        when(plans.findByIdAndFactoryId("P1", F)).thenReturn(Optional.of(new ProductionPlan()));
+        var controller = new ReportController(reports, resolver, variance, plans, mock(ProcessSecretLlmCostScope.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice)
+                .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
+        var money = new BigDecimal("636.42");
+        var unit = new BigDecimal("319.83");
+        when(variance.computeForPlan(eq(F), eq("P1"), org.mockito.ArgumentMatchers.anyBoolean())).thenAnswer(inv -> {
+            boolean masked = inv.getArgument(2);
+            return PlanCostVarianceDTO.builder().planId("P1").priceMasked(masked).comparable(true)
+                    .actualCost(money).standardCost(money).totalVariance(money).priceVariance(money)
+                    .usageVariance(money).laborVariance(money).substituteVariance(money).varianceRate(money)
+                    .recoveredMaterialNote(masked ? null : "636.42元")
+                    .allocationMethods(List.of(PlanCostVarianceDTO.AllocationMethod.builder().outputs(List.of(
+                            PlanCostVarianceDTO.AllocationOutput.builder().allocatedCost(money).build())).build()))
+                    .lines(List.of(PlanCostVarianceDTO.Line.builder().lineType("MATERIAL").materialName("Flour").actualQuantity(BigDecimal.TEN)
+                            .actualUnitPrice(masked ? null : unit).snapshotUnitPrice(masked ? null : unit)
+                            .actualAmount(masked ? null : money).usageVariance(money).build(),
+                            PlanCostVarianceDTO.Line.builder().lineType("LABOR")
+                                    .snapshotUnitPrice(masked ? null : money).build())).build();
+        });
+        var inventory = Map.<String, Object>of("totalValue", 781.24, "totalBatches", 7);
+        var orders = Map.<String, Object>of("averageOrderValue", 982.56, "totalOrders", 8);
+        var forecast = Map.<String, Object>of("type", "cost", "forecastData", List.of(Map.of("value", 631.41)),
+                "historicalSummary", Map.of("total", 632.42, "average", 633.43), "aiAnalysis", "634.44元",
+                "reasoningContent", "635.45元");
+        when(reports.getInventoryReport(eq(F), any())).thenReturn(inventory);
+        when(reports.getSalesReport(eq(F), any(), any())).thenReturn(orders);
+        when(reports.getForecastReport(F, "cost", 1)).thenReturn(forecast);
+        when(reports.getForecastReport(F, "production", 1)).thenReturn(Map.of("type", "production",
+                "forecastData", List.of(Map.of("value", 731.41))));
+        when(reports.getCustomReport(F, Map.of("reportType", "sales"))).thenReturn(Map.of("data", orders));
+        when(reports.getCustomReport(F, Map.of())).thenReturn(Map.of("data", Map.of(
+                "sales", orders, "inventory", inventory, "forecast", forecast,
+                "equipment", Map.of("totalValue", 137.89))));
+        String root = "/api/mobile/" + F + "/reports/";
+        var responses = new java.util.ArrayList<String>();
+        for (var request : List.of(get(root + "cost-variance/plans/P1"), get(root + "inventory"),
+                get(root + "sales"), get(root + "forecast?type=cost&days=1"),
+                get(root + "forecast?type=production&days=1"),
+                post(root + "custom").contentType("application/json").content("{}"),
+                post(root + "custom").contentType("application/json").content(mapper.writeValueAsString(
+                        Map.of("reportType", "sales"))))) {
+            PriceSensitiveContext.clear();
+            var response = mvc.perform(request.header("Authorization", "Bearer " + role)
+                    .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role)))
+                    .andExpect(status().isOk()).andReturn().getResponse();
+            responses.add(mapper.readTree(response.getContentAsByteArray()).required("data").toString());
+        }
+        var plan = responses.get(0);
+        assertThat(plan).contains("Flour", "actualQuantity", "P1");
+        assertThat(plan.contains("319.83")).isEqualTo(price);
+        assertThat(plan.contains("636.42")).isEqualTo(cost);
+        var details = mapper.readTree(plan);
+        assertThat(details.required("amountsHidden").asBoolean()).isEqualTo(!cost);
+        assertThat(details.required("priceMasked").asBoolean()).isEqualTo(!price);
+        for (String key : List.of("actualCost", "standardCost", "totalVariance", "priceVariance",
+                "usageVariance", "laborVariance", "substituteVariance", "varianceRate")) {
+            assertThat(details.path(key).isNumber()).as(key).isEqualTo(cost);
+        }
+        for (String key : List.of("snapshotUnitPrice", "actualUnitPrice")) {
+            assertThat(details.at("/lines/0/" + key).isNumber()).as(key).isEqualTo(price);
+        }
+        verify(variance).computeForPlan(F, "P1", !price);
+        assertThat(responses.get(1)).contains("totalBatches");
+        assertThat(responses.get(2)).contains("totalOrders");
+        assertThat(responses.get(4)).contains("731.41");
+        assertThat(responses.get(5)).contains("137.89", "totalBatches", "totalOrders");
+        for (int i : List.of(1, 5)) assertThat(responses.get(i).contains("781.24")).isEqualTo(price);
+        for (int i : List.of(2, 5, 6)) assertThat(responses.get(i).contains("982.56")).isEqualTo(sales);
+        for (int i : List.of(3, 5)) {
+            for (String value : List.of("631.41", "632.42", "633.43", "634.44", "635.45")) {
+                assertThat(responses.get(i).contains(value)).as(value).isEqualTo(cost);
+            }
+        }
     }
 
     @AfterEach
