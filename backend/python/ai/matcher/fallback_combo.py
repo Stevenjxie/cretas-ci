@@ -133,6 +133,10 @@ class FallbackThresholds:
     write: float = 0.4     # 写目标首选 >= 此值 ⇒ 交写确认, 否则先问 (decide_v3 缺省, 未单独校准)
     decisive_write: Optional[float] = 0.9
     decisive_write_margin: float = 0.3
+    # 35B 判先问不可用、退到 B decision model 时用的门槛: 量的是 B 选意图里「需要先问清楚」的概率, 不是 B 判动作的
+    # NEED_CLARIFY (后者按 0.2 用会几乎句句追问: 12-05 实测 28/40, 12-12 13:22 起线上 71%)。0.15 = DM-PROD-1206 里
+    # B 这一路读数最好的一档 (F1 0.483, 0.3 时 0.110), 金标非 Claude。
+    degraded_clarify: float = 0.15
     unavailable_action_read: float = 0.5  # 标注集 choice 精度校准，见 B429 r5 回执
     aliyun_timeout_s: float = 2.0
     qwen_timeout_s: float = 3.0
@@ -166,6 +170,7 @@ class FallbackThresholds:
                                    if os.environ.get("AI_DECISION_DECISIVE_WRITE_SKIPS_ASK", "1").strip().lower()
                                    in ("1", "true", "on") else None),
                    decisive_write_margin=f("AI_DECISION_DECISIVE_WRITE_MARGIN", 0.3),
+                   degraded_clarify=f("AI_DECISION_DEGRADED_ASK_THRESHOLD", 0.15),
                    unavailable_action_read=threshold,
                    aliyun_timeout_s=f("AI_DECISION_FALLBACK_ALIYUN_TIMEOUT_S", 2.0),
                    qwen_timeout_s=f("AI_DECISION_FALLBACK_QWEN_TIMEOUT_S", 3.0))
@@ -405,12 +410,22 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         return done(FallbackDecision(hop='intent_ask', outcome='CLARIFY', intent=clarify_intent,
                                      top=clarify_options, reason='no_act_signal_' + source, intent_probs=real))
     clarify_t = thresholds.clarify
-    if b_primary and source == 'aliyun':
+    # 判先问的读数和门槛必须出自同一个仪器: thresholds.clarify (0.2) 是在 35B logprobs 上校的。35B 不可用
+    # (免费额度用完 / 超时) 退到 B 判动作时, 不把 B 的 NEED_CLARIFY 套进 0.2, 改用 B 选意图自带的「需要先问清楚」。
+    degraded_ask = (not b_primary and act_source == 'aliyun_act' and source == 'aliyun'
+                    and isinstance(intent, dict) and CLARIFY_KEY in intent)
+    if (b_primary and source == 'aliyun') or degraded_ask:
         from ai.ask_policy import normalize
         tier = normalize(ask_policy)
         if ask_policy and tier is None:
             logger.warning('Invalid decision ask tier; defaulting to aggressive')
         clarify_t = 0.15 if tier == 'conservative' else 0.3
+        if degraded_ask:
+            clarify_t = thresholds.degraded_clarify
+            timing['askDegradedToBIntent'] = 1
+            timing['askThresholdMilli'] = round(clarify_t * 1000)
+            logger.info('decision fallback ask degraded: qwen_act=%s askSource=b_intent askThreshold=%s',
+                        failures.get('qwen_act', 'unavailable'), clarify_t)
         clarify_p = float(intent[CLARIFY_KEY])
         account = getattr(intent, 'account', 'unknown')
         ask_source = account + '_intent'
