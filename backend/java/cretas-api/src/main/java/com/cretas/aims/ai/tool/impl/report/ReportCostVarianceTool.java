@@ -1,8 +1,13 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
 import com.cretas.aims.dto.report.CostVarianceReportDTO;
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.ReportService;
+import org.springframework.beans.BeanUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -33,6 +38,9 @@ public class ReportCostVarianceTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private PriceMaskResolver priceMaskResolver;
 
     @Autowired(required = false)
     private com.cretas.aims.repository.ProductTypeRepository productTypeRepository;
@@ -177,13 +185,23 @@ public class ReportCostVarianceTool extends AbstractBusinessTool {
                 ? reportService.getCostVarianceReport(factoryId, startDate, endDate, productTypeId)
                 : reportService.getCostVarianceReport(factoryId, startDate, endDate);
 
+        // 无权时先投影，也不按隐藏的差异率筛选，避免通过调整阈值推算比率。
+        boolean hidden = costVarianceData.isAmountsHidden() || OperationalCostVisibility.masked(priceMaskResolver);
+        if (hidden) {
+            costVarianceData = costVarianceData.withoutAmounts();
+            varianceThreshold = null;
+        }
         // 如果指定了差异阈值，过滤异常产品
         if (varianceThreshold != null && costVarianceData.getProductVariances() != null) {
+            double threshold = varianceThreshold;
             List<CostVarianceReportDTO.ProductCostVariance> filteredProducts = costVarianceData.getProductVariances().stream()
                     .filter(p -> p.getVarianceRate() != null &&
-                                 Math.abs(p.getVarianceRate().doubleValue()) >= varianceThreshold)
+                                 Math.abs(p.getVarianceRate().doubleValue()) >= threshold)
                     .toList();
-            costVarianceData.setProductVariances(filteredProducts);
+            CostVarianceReportDTO filtered = new CostVarianceReportDTO();
+            BeanUtils.copyProperties(costVarianceData, filtered);
+            filtered.setProductVariances(filteredProducts);
+            costVarianceData = filtered;
         }
 
         // 构建返回结果
@@ -199,15 +217,25 @@ public class ReportCostVarianceTool extends AbstractBusinessTool {
 
         result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
         result.put("data", costVarianceData);
-        // 与 GET /reports/cost-variance 同一份 DTO、同一个门槛 (finance:read / finance:read_write / procurement:price:view):
-        // REST 上过了门槛就看得到成本, 对话里字段与文字也一样 (ERP-S6-MSG-TEXT-PRICE-LEAK-001)
-        sameVisibilityAsRest(costVarianceData);
-
-        // 不可比较时明说「无法比较」, ⛔ 不让模型从 null 字段里自己编一个差异率。
-        boolean comparable = !Boolean.FALSE.equals(costVarianceData.getComparable())
-                && costVarianceData.getTotalVarianceRate() != null;
+        // 投影后比率为空不代表没有可比计划。
+        boolean comparable = hidden ? Boolean.TRUE.equals(costVarianceData.getComparable())
+                : !Boolean.FALSE.equals(costVarianceData.getComparable()) && costVarianceData.getTotalVarianceRate() != null;
         result.put("comparable", comparable);
-        if (!comparable) {
+        if (hidden) {
+            String language = RequestLocaleContext.currentLanguage();
+            String note = "zh-CN".equals(language) ? "当前权限下不显示成本金额。"
+                    : OutputMessages.render("ai-output", language, "statement.hidden", "",
+                            OutputMessages.render("ai-output", language, "variance.title"));
+            if (costVarianceData.getBatchCount() != null) {
+                note += " " + OutputMessages.render("ai-output", language, "variance.batches",
+                        startDate, endDate, costVarianceData.getBatchCount());
+            }
+            if (costVarianceData.getComparabilityReason() != null) {
+                note += costVarianceData.getComparabilityReason();
+            }
+            if (costVarianceData.getProcessSecretNote() != null) note += costVarianceData.getProcessSecretNote();
+            result.put("message", note);
+        } else if (!comparable) {
             String why = costVarianceData.getComparabilityReason() == null
                     ? CostVarianceReportDTO.NO_INDEPENDENT_STANDARD_REASON : costVarianceData.getComparabilityReason();
             StringBuilder msg = new StringBuilder("成本差异无法比较：").append(why)
