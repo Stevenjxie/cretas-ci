@@ -522,7 +522,11 @@ class ClarificationToolRbacParityContractTest {
         assertThat(count(candidates, "isToolEnabledForFactory(")).as("候选不许自抄一份开关判定").isZero();
         String admission = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "src/main/java/com/cretas/aims/service/execution/ToolExecutionAdmission.java"));
-        assertThat(count(admission, "isToolEnabledForFactory(")).isEqualTo(1);
+        // 2026-12-14 B728: withdrawal also respects the factory switch for self-service submission.
+        assertThat(count(admission, "isToolEnabledForFactory(")).isEqualTo(2);
+        assertThat(count(admission, "isToolEnabledForFactory(factoryId, toolName)")).isEqualTo(1);
+        assertThat(count(admission, "isToolEnabledForFactory(factoryId, \"hr_leave_submit\")")).isEqualTo(1);
+        assertThat(count(admission, "\"hr_leave_withdraw\".equals(toolName)")).isEqualTo(1);
         assertThat(count(admission, "AuthenticatedActor.fromCurrentExecution()")).isEqualTo(1);
 
         // 每一种拒绝在执行期都有自己的分支, 不靠 == 逐个比 (新增一种而没处理 = 落空放行) —— 按枚举穷举
