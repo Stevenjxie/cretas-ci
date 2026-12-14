@@ -104,7 +104,7 @@ async def test_dashboard_rejects_old_narrative_and_reuses_refreshed_row(monkeypa
     app_fetch = AsyncMock(return_value={"type": "FACTORY"})
     app_pool = SimpleNamespace(acquire=lambda: _context(SimpleNamespace(fetchrow=app_fetch)))
     monkeypatch.setattr(tenant_profile, "get_cretas_pool", AsyncMock(return_value=app_pool))
-    monkeypatch.setattr(gold_reads, "can_view_insight_prices", AsyncMock(return_value=True))
+    monkeypatch.setattr(gold_reads, "can_view_upload_prices", AsyncMock(return_value=True))
     schedule = Mock()
     monkeypatch.setattr(persistence, "schedule_stale_template_refresh", schedule)
     request = Request({"type": "http", "headers": [], "state": {"role": "factory_super_admin"}})
@@ -132,7 +132,7 @@ async def test_dashboard_rejects_old_narrative_and_reuses_refreshed_row(monkeypa
     # Even a current cache cannot establish its tenant type during an outage.
     rows.pop()  # The outage contract retains non-narrative fields for every returned row.
     app_fetch.side_effect = ConnectionRefusedError
-    projection = gold_reads.can_view_insight_prices
+    projection = gold_reads.can_view_upload_prices
     projection.reset_mock()
     result = await gold_reads.get_analysis_results(request, **params)
     item, = result["items"]
@@ -166,7 +166,7 @@ async def test_panel_and_chat_share_read_policy_and_never_requeue_retired_templa
     )
     pool = SimpleNamespace(acquire=lambda: _context(conn))
     monkeypatch.setattr(materialized_analytics, "get_pg_pool", AsyncMock(return_value=pool))
-    monkeypatch.setattr(materialized_analytics, "can_view_insight_prices", AsyncMock(return_value=True))
+    monkeypatch.setattr(materialized_analytics, "can_view_upload_prices", AsyncMock(return_value=True))
     tenant = AsyncMock(return_value=TenantType.FACTORY)
     monkeypatch.setattr(persistence, "materialization_tenant_type", tenant)
 

@@ -42,14 +42,17 @@ async def test_java_shaped_upload_request_hides_amounts_without_price_permission
     path = "/api/chat/general-analysis-stream"
     auth = headers(role="viewer", stream=True)
 
+    policy.sales_allowed = True
     policy.allowed = False
     hidden = await client.post(path, json=body, headers=auth)
     restricted = dict(_events(hidden))["done"]
     assert restricted["success"] and "仅分析非金额经营数据" in restricted["answer"]
     assert all(value not in hidden.text for value in AMOUNTS)
 
+    assert policy.specs == ["UPLOAD"]
     policy.allowed = True
     visible = dict(_events(await client.post(path, json=body, headers=auth)))["done"]
+    assert policy.specs == ["UPLOAD", "UPLOAD"]
     values = [row[1]["value"] for row in visible["blocks"]["items"][0]["rows"]]
     assert 96170 in values and 70185 in values          # 阳性对照: 授权后同一张表金额才出现
     assert json.dumps(visible, ensure_ascii=False).count("仅分析非金额经营数据") == 0

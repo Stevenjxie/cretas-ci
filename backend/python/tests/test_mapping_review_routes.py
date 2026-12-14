@@ -21,8 +21,12 @@ async def test_chart_authority_is_set_by_the_current_price_policy(monkeypatch, p
     )
     pool = SimpleNamespace(acquire=lambda: context(connection))
     policy = AsyncMock(return_value=price_visible)
+
+    async def grant(request, spec):
+        return await policy(request) if spec == "UPLOAD" else True
+
     monkeypatch.setattr(mapping_review, "get_pg_pool", AsyncMock(return_value=pool))
-    monkeypatch.setattr(mapping_review, "can_view_insight_prices", policy)
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", grant)
     body = mapping_review.ConfirmRequest(items=[{
         "column_name": "output", "confirmed_standard": "output_quantity", "should_pin": False,
         "chart_source_attested": not price_visible,

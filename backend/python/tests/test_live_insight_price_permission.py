@@ -21,7 +21,7 @@ from tests.test_chart_insight_answer_cache import FACTORY, PATH, SECRET, headers
 
 @pytest.fixture
 async def entry(monkeypatch, analysis_cache):
-    policy = SimpleNamespace(allowed=False, available=True, calls=[])
+    policy = SimpleNamespace(allowed=False, available=True, calls=[], specs=[], sales_allowed=None)
     monkeypatch.setenv("JAVA_API_BASE_URL", "http://127.0.0.1:10010")
     monkeypatch.setenv("INTERNAL_API_SECRET", "synthetic-insight-test-internal-key")
 
@@ -33,8 +33,12 @@ async def entry(monkeypatch, analysis_cache):
         assert spec in {"UPLOAD", "SALES_OR_FINANCE"}
         assert params == {"factoryId": FACTORY, "userId": "42", "role": "viewer"}
         policy.calls.append(params)
+        policy.specs.append(spec)
+        if getattr(policy, "expect_upload", False):
+            assert spec == "UPLOAD"
+        allowed = policy.allowed if spec == "UPLOAD" or policy.sales_allowed is None else policy.sales_allowed
         return httpx.Response(200 if policy.available else 503, headers={"X-Insight-Price-Spec": spec},
-                              json={"success": True, "data": {"allowed": policy.allowed}})
+                              json={"success": True, "data": {"allowed": allowed}})
 
     transport = httpx.MockTransport(check)
     monkeypatch.setattr(insight_price_visibility.httpx, "AsyncClient",
@@ -68,6 +72,7 @@ def _events(response):
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
 async def test_live_chart_grant_and_revoke_split_cached_prompt_and_output(entry, monkeypatch, stream):
     client, policy = entry
+    policy.sales_allowed = True
     body = payload(chart_type="LINE", x_dim="time", y_metric="revenue", series_values=[10000, 78123],
                    series_labels=["2026-01", "2026-02"], series_unit="元", permission_tier="finance_visible", dataset_id=73)
     request_headers = {**headers(role="viewer", stream=stream), "X-User-Role": "finance_manager",
@@ -100,6 +105,7 @@ async def test_live_chart_grant_and_revoke_split_cached_prompt_and_output(entry,
     assert await analyse() == hidden
     policy.available = False
     assert await analyse() == hidden
+    assert set(policy.specs) == {"UPLOAD"}
     assert len(prompts) == 1 and len(policy.calls) == (12 if stream else 10)
 
 
@@ -230,6 +236,7 @@ async def test_live_chart_deterministic_mode_never_persists_or_serves_absolute_a
 @pytest.mark.parametrize("source", ["body", "upload"])
 async def test_live_general_chat_grant_revoke_and_project_input(entry, monkeypatch, source):
     client, policy = entry
+    policy.sales_allowed = True
     rows = [{"产品": "甲", "产品名称": "售价会员专享限时优惠活动特选高蛋白新品双人套餐99.9",
              "渠道": "98.8 special campaign member price", "产量": 73,
              "销售额": 78123, "材料成本": 54321, "未识别数值": 72489}]
@@ -427,3 +434,27 @@ async def test_upload_answer_blocks_cannot_replay_financial_results_after_revoca
     assert restricted["success"] and "仅分析非金额经营数据" in restricted["answer"]
     assert "blocks" not in restricted and not restricted["charts"]
     assert all(value not in response.text for value in ("96170", "96,170", "70185", "70,185", "75200", "75,200", "毛利"))
+
+
+@pytest.mark.parametrize("stream, allowed", [(False, False), (False, True), (True, False)])
+async def test_implicit_upload_uses_upload_policy(entry, monkeypatch, stream, allowed):
+    client, policy = entry
+    policy.sales_allowed = True
+    policy.allowed = allowed
+    policy.expect_upload = True
+    body = {"query": "分析经营情况", "allow_tenant_data_fallback": True}
+    path = "/api/chat/general-analysis" + ("-stream" if stream else "")
+
+    async def source(*args):
+        return [{"销售额": 98765, "数量": 7}], 77
+
+    async def bound(*args, restricted=False, **kwargs):
+        return chat.GeneralAnalysisResponse(success=True, answer="7" if restricted else "98765")
+
+    monkeypatch.setattr(chat, "_general_analysis_source", source)
+    monkeypatch.setattr(chat, "_bound_upload_json", bound)
+    monkeypatch.setattr("smartbi.agent.synthesis_router.match_factory_synthesis", lambda _: False)
+    response = await client.post(path, json=body, headers=headers(role="viewer", stream=stream))
+    assert policy.specs == ["UPLOAD"]
+    reply = dict(_events(response))["done"] if stream else response.json()
+    assert reply["success"] and reply["answer"] == ("98765" if allowed else "7")

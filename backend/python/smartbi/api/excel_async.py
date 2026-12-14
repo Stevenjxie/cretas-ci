@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import time
 import uuid
 from typing import Optional
@@ -263,36 +262,17 @@ async def _preview_amounts_visible(request: Request) -> bool:
     user and persists the rows it gets back, so it reads them whole. A platform account is masked, the same
     as the upload row data and analysis cache.
     """
-    from smartbi.services import dashboard_price_projection as price_projection
+    from smartbi.services import dashboard_price_projection as price_projection, insight_price_visibility
 
     if price_projection.service_principal(request):
         return True
     if price_projection.platform_reader(request):
         return False
-    return await price_projection.amounts_visible(request) is True
-
-
-def _preview_dimension(name: str, value) -> bool:
-    """Summary prose rejects bare digits. Allow whole dates and product codes only in their columns."""
-    if not isinstance(value, str):
+    try:
+        return await insight_price_visibility.can_view_upload_prices(request) is True
+    except Exception as exc:
+        logger.warning("Upload price check failed (%s); using restricted data", type(exc).__name__)
         return False
-    from smartbi.api.chat import _CELL_DATE, _PRICE_CODE_PREFIXES
-    from smartbi.services.insight_price_visibility import contains_amount_label, is_price_label
-
-    field = name.casefold()
-    text = value.strip()
-    if field in {"日期", "date", "月份", "month"}:
-        return bool(_CELL_DATE.fullmatch(text))
-    if field not in {"产品名称", "产品名", "产品", "product", "product_name"}:
-        return False
-    # Multi-part identifiers such as QA-STAGE-1213-1. Never accept free text,
-    # decimal amounts, currency prefixes or a price label followed by digits.
-    if not re.fullmatch(r"[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\d+(?:[-_]\d+)*", text):
-        return False
-    # Underscores are word characters and would hide a price label from word boundaries.
-    words = text.replace("_", " ").replace("-", " ")
-    return not (contains_amount_label(words) or is_price_label(words)
-                or _PRICE_CODE_PREFIXES.intersection(words.upper().split()))
 
 
 def _masked_preview(rows: list) -> tuple[list, list]:
@@ -313,7 +293,7 @@ def _masked_preview(rows: list) -> tuple[list, list]:
             # already approved by the summary projection, preserving wire types.
             if isinstance(value, str) and name in safe and safe[name] == parse_operating_quantity(value):
                 continue
-            if value is not None and safe.get(name) != value and not _preview_dimension(name, value):
+            if value is not None and not (isinstance(value, str) and not value.strip()) and safe.get(name) != value:
                 masked.setdefault(str(key), None)
     view = [{key: (None if str(key) in masked else value) for key, value in row.items()} for row in dict_rows]
     return view, list(masked)

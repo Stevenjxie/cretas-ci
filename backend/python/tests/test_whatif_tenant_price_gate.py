@@ -111,7 +111,7 @@ async def client(monkeypatch, db_file):
 
     async def prices(request, spec):
         price_calls.append((request.state.factory_id, spec))
-        return request.state.role == "finance_manager"
+        return spec == "SALES_OR_FINANCE" or request.state.role == "finance_manager"
 
     monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", prices)
     app = FastAPI()
