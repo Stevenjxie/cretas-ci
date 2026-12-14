@@ -184,3 +184,100 @@ async def test_upload_spec_on_java_request(monkeypatch, path, allowed):
     assert specs == ["UPLOAD"]
     for amount in ("98765", "54321"):
         assert (amount in response.text) is allowed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["detect-regions", "preview"])
+async def test_viewer_preserves_operating_cells_by_position(upload, path):
+    labels = ["单号", "ID", "output_quantity", "规格", "spec", None, None, "金额ID", "cost_code", "销售收入"]
+    row = ["QA-D01", 123, 12, "500g", "10kg", "华东", 98765, 54321, 43210, 87654]
+    result = await upload(path, False, [labels, row, row])
+    rows = result["regions"][0]["previewData"] if path == "detect-regions" else result["rows"]
+    assert [list(map(str, r[:6])) for r in rows] == [list(map(str, row[:6]))] * 2
+    assert [r[6:] for r in rows] == [[None] * 4] * 2
+
+
+@pytest.mark.asyncio
+async def test_viewer_vetoes_suspicious_dimensions(upload):
+    result = await upload("detect-regions", False, [
+        ["日期", "客户", "区域", "规格", "批次号", "币种", "订单号"],
+        ["2026/12/14", "甲", "华北", "500g", "B-01", "XCG", "QA-D01"],
+        ["1200/30", "三万", "一千二百", "￥123", "DEM-01", "人民币", "QA-D02"],
+    ])
+    assert result["regions"][0]["previewData"] == [
+        [None] * 5 + ["XCG", "QA-D01"], [None] * 5 + ["人民币", "QA-D02"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", [False, True])
+async def test_export_json_declares_masked_columns(upload, grant, monkeypatch):
+    import json
+    from unittest.mock import AsyncMock
+    from services.structure_detector import StructureDetector
+
+    monkeypatch.setattr(StructureDetector, "_call_llm", AsyncMock(return_value=None))
+    monkeypatch.setattr(StructureDetector, "_call_llm_vl", AsyncMock(return_value=None))
+    result = await upload("export/json", grant, [["单号", *HEADERS], *[["QA-D01", *r] for r in ROWS]])
+    assert result["maskedColumns"] == ([] if grant else HEADERS[3:])
+    row = json.loads(result["content"])["rows"][0]
+    assert row["单号"] == "QA-D01"
+    assert row["销售收入"] == (98765 if grant else None)
+
+
+@pytest.mark.asyncio
+async def test_amount_hint_vetoes_even_a_registered_code(upload, monkeypatch):
+    from smartbi.api import chat
+
+    # Exercise the override independently of today's exact whitelist.
+    aliases = {"费用编号", "收入编号", "revenue_id", "cost_code", "利润号"}
+    monkeypatch.setattr(chat, "_OPERATING_DIMENSIONS", chat._OPERATING_DIMENSIONS | aliases)
+    row = [123, *([98765] * len(aliases))]
+    result = await upload("preview", False, [["ID", *sorted(aliases)], row, row])
+    assert result["rows"] == [[123, *([None] * len(aliases))]] * 2
+    assert result["maskedColumns"] == sorted(aliases)
+
+
+_DIMENSION_CASES = [
+    ("1200/12", "2025-12"),
+    ("8000-5", "2026年"),
+    ("3000年", "2025/12/31"),
+    ("2025/02/29", "2024/02/29"),
+    ("2026年4月31日", "2026年4月30日"),
+    ("2025-02-29 12:30", "2024-02-29 12:30"),
+    ("三万块", "一号店"),
+    ("约三万", "三楼"),
+    ("三万元整", "一号店"),
+    ("共一千二百", "三楼"),
+    ("合计三万左右", "三楼"),
+ ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount,visible", _DIMENSION_CASES)
+async def test_r2_upload_dimensions(upload, amount, visible):
+    row = [amount, visible, "QA-D01", 98765]
+    result = await upload("preview", False, [["客户", "区域", "单号", "金额"], row, row])
+    assert result["rows"] == [[None, visible, "QA-D01", None]] * 2
+
+
+@pytest.mark.asyncio
+async def test_r2_upload_mixed_blank_header(upload):
+    result = await upload("preview", False, [
+        ["单号", None, None, "金额"], ["QA-D01", "甲", "华东", 98765], ["QA-D02", 12345, "华南", 54321],
+    ])
+    assert result["rows"] == [["QA-D01", None, "华东", None], ["QA-D02", None, "华南", None]]
+
+
+def test_r2_upload_java_samples_and_units():
+    from pathlib import Path
+    import re
+    from smartbi.api.chat import _PHYSICAL_UNITS
+
+    src = Path(__file__).resolve().parents[2] / "java/cretas-api/src"
+    controller = "java/com/cretas/aims/controller"
+    tests = (src / "test" / controller / "SmartBIUploadDataPriceMaskContractTest.java").read_text(encoding="utf8")
+    cases = tests.split("void viewerChecksDimensionCells")[0].rsplit("@org.junit.jupiter.params.provider.CsvSource({", 1)[1]
+    assert re.findall(r'"([^",]+),([^",]+)"', cases) == _DIMENSION_CASES
+    java = (src / "main" / controller / "SmartBIUploadController.java").read_text(encoding="utf8")
+    units = java.split("SPEC_UNIT = ", 1)[1].split(";", 1)[0].rsplit("(?:", 1)[1].split(")", 1)[0]
+    assert set(units.split("|")) == _PHYSICAL_UNITS

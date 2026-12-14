@@ -50,7 +50,7 @@ _SPELLED_CURRENCY_AMOUNT = re.compile(
 # Uploaded columns may have arbitrary names. Only explicit operational measures
 # are eligible when the configured price check denies access.
 OPERATING_MEASURE = re.compile(
-    r"^(?:quantity|qty|count|order_count|bill_count|store_count|production_quantity|sales_quantity"
+    r"^(?:quantity|qty|count|order_count|bill_count|store_count|production_quantity|sales_quantity|output_quantity"
     r"|数量|产量|销量|销售数量|生产数量|完成数量|合格数量|订单数|账单数|门店数|件数|重量)$",
     re.IGNORECASE,
 )

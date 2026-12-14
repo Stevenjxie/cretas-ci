@@ -458,3 +458,58 @@ async def test_implicit_upload_uses_upload_policy(entry, monkeypatch, stream, al
     assert policy.specs == ["UPLOAD"]
     reply = dict(_events(response))["done"] if stream else response.json()
     assert reply["success"] and reply["answer"] == ("98765" if allowed else "7")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_business_fallback_uses_regular_policy(entry, monkeypatch, stream):
+    client, policy = entry
+    policy.sales_allowed = False
+    policy.allowed = True
+    source = AsyncMock(return_value=(None, None))
+    monkeypatch.setattr(chat, "_general_analysis_source", source)
+    monkeypatch.setattr("smartbi.agent.synthesis_router.match_factory_synthesis", lambda _: False)
+    monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=None))
+    path = "/api/chat/general-analysis" + ("-stream" if stream else "")
+    response = await client.post(path, json={"query": "分析经营情况", "allow_tenant_data_fallback": True},
+                                 headers=headers(role="viewer", stream=stream))
+    assert response.status_code == 200
+    assert policy.specs == ["SALES_OR_FINANCE"]
+    source.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_r2_upload_fallback_restricts_sales_viewer(entry, monkeypatch, stream):
+    client, policy = entry
+    policy.sales_allowed = True
+    policy.allowed = False
+    policy.expect_upload = True
+    lookup = AsyncMock(return_value={"id": 77})
+    rows = AsyncMock(return_value=[{"row_data": {"产品": "甲", "产量": 73, "销售额": 98765}}])
+
+    @asynccontextmanager
+    async def acquire():
+        yield SimpleNamespace(fetchrow=lookup, fetch=rows, fetchval=AsyncMock(return_value=1))
+
+    async def planner(_self, prompt, *_args, **_kwargs):
+        assert "98765" not in prompt
+        if '"candidates"' in prompt:
+            return json.dumps({"decision": "match", "selections": []})
+        return json.dumps({"intent": "compute", "publish": "exact",
+                           "metrics": [{"name": "产量", "func": "sum", "col": "产量"}]})
+
+    monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=SimpleNamespace(acquire=acquire)))
+    async def completed(coro):
+        return await coro, "stop"
+
+    monkeypatch.setattr(chat, "text_with_finish_reason", completed)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", planner)
+    monkeypatch.setattr("smartbi.agent.synthesis_router.match_factory_synthesis", lambda _: False)
+    path = "/api/chat/general-analysis" + ("-stream" if stream else "")
+    response = await client.post(path, json={"query": "分析经营情况", "allow_tenant_data_fallback": True},
+                                 headers=headers(role="viewer", stream=stream))
+    assert response.status_code == 200
+    assert lookup.await_args_list[0].args[1:] == (FACTORY,)
+    assert rows.await_args_list[0].args[1:] == (77, FACTORY)
+    assert policy.specs == ["UPLOAD"]
+    reply = dict(_events(response))["done"] if stream else response.json()
+    assert reply["success"] and "73" in reply["answer"] and "98765" not in response.text
