@@ -114,6 +114,7 @@
   },
   "decisionReplies": {
     "none": "Non ho trovato una funzione del sistema che corrisponda a questa frase, quindi non ho eseguito nessuna operazione. Prova a riformulare, oppure scrivi «aiuto» per vedere cosa posso fare.",
+    "shortlistUnavailable": "In questo momento non riesco a capire a quale funzione del sistema corrisponde questa frase, quindi non ho eseguito nessuna operazione. Riprova tra poco oppure riformula la richiesta.",
     "cancel": "Va bene, per ora non procedo. Dimmelo quando ti serve.",
     "askWhat": "Indica che cosa vuoi consultare o fare.",
     "lookupOptions": "Il sistema può consultare: {names}. Non ho ancora eseguito nessuna ricerca, quindi non posso indicare valori. Dimmi quale dato ti serve.",
