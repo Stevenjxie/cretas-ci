@@ -93,4 +93,73 @@ class SelectedTaskClarifyResumeContractTest {
         }
         verify(h.toolDispatch, never()).executeWithTool(any(), anyString(), any(), any(), any(), any(), any());
     }
+
+    /**
+     * CONTINUE-RESUME-1215: 模型直接选中「继续上一件事」(不是「请选择」)。12-15 线上: Luna 超时后退路给
+     * [CONTEXT_CONTINUE 0.74, WORK_PROCESS_TASK_COMPLETE 0.26] 并执行, 「继续报工」得到「上次您查询的是」。
+     * next = 紧跟着的就是栈顶挂起任务 ⇒ 回到那个任务; other = 中间隔着别的事; alone = 只有继续; none = 没有挂起任务;
+     * value = 带了新值; denied = 没有写权限。后五种都不恢复。
+     */
+    @ParameterizedTest
+    @CsvSource({"EXECUTE,next", "STREAM,next", "EXECUTE,other", "STREAM,other", "EXECUTE,alone", "STREAM,alone",
+        "EXECUTE,none", "STREAM,none", "EXECUTE,value", "STREAM,value", "EXECUTE,denied", "STREAM,denied"})
+    void continuationSelectedWithSuspendedTask(StreamTurnCollectorEntryParityContractTest.Entry entry, String scenario)
+            throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(entry);
+        h.role = "denied".equals(scenario) ? "viewer" : "operator";
+        h.configService.getIntentByCode("F006", "WORK_PROCESS_TASK_COMPLETE").orElseThrow();
+        var keepGoing = h.intent("CONTEXT_CONTINUE", "继续上一件事", "context_continue",
+                com.cretas.aims.ai.tool.ToolExecutor.AccessMode.READ);
+        when(h.permissionGate.check(any(), eq(1707L), eq(h.role)))
+                .thenAnswer(inv -> "denied".equals(scenario)
+                        && "WORK_PROCESS_TASK_COMPLETE".equals(
+                            ((com.cretas.aims.entity.config.AIIntentConfig) inv.getArgument(0)).getIntentCode())
+                        ? IntentPermissionGate.PermissionCheck.denied("production:read_write")
+                        : IntentPermissionGate.PermissionCheck.allowed());
+        var session = ConversationSession.createForParameterCollection("F006", 1707L,
+                "WORK_PROCESS_TASK_COMPLETE", List.of(), "请提供任务");
+        session.setSessionId("slot-1");
+        session.setCollectedParameters(Map.of("actualQuantity", "100"));
+        session.suspend(LocalDateTime.now());
+        when(h.sessionRepository.findSuspendedByFactoryAndUser("F006", 1707L))
+                .thenAnswer(inv -> !"none".equals(scenario)
+                        && session.getStatus() == ConversationSession.SessionStatus.SUSPENDED
+                        ? List.of(session) : List.of());
+        when(h.sessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        var state = new ConversationTaskStateService(h.sessionRepository);
+        state.setEnabled(true);
+        ReflectionTestUtils.setField(state, "writeConversationAdmission", mock(WriteConversationAdmission.class));
+        var go = IntentMatchResult.CandidateIntent.builder().intentCode("CONTEXT_CONTINUE").confidence(0.74).build();
+        var task = IntentMatchResult.CandidateIntent.builder().intentCode("WORK_PROCESS_TASK_COMPLETE").confidence(0.26).build();
+        var report = IntentMatchResult.CandidateIntent.builder().intentCode("REPORT_INVENTORY").confidence(0.3).build();
+        var match = IntentMatchResult.builder().bestMatch(keepGoing).confidence(0.74)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(false)
+                .questionType(QuestionType.OPERATIONAL_COMMAND)
+                .topCandidates("other".equals(scenario) ? List.of(go, report, task)
+                        : "alone".equals(scenario) ? List.of(go) : List.of(go, task))
+                .build();
+        h.recognizerAnswers(match);
+        h.build();
+        ReflectionTestUtils.setField(h.sse, "taskStateService", state);
+        String input = "value".equals(scenario) ? "继续报工 产量200" : "继续报工";
+        var response = h.send(IntentExecuteRequest.builder().userInput(input).mode("OPERATE")
+                .context("value".equals(scenario) ? Map.of("actualQuantity", 200) : Map.of()).build());
+        if ("next".equals(scenario)) {
+            assertThat(response.getIntentCode()).isEqualTo("WORK_PROCESS_TASK_COMPLETE");
+            assertThat(response.getStatus()).isEqualTo("NEED_MORE_INFO");
+            assertThat(response.getMessage()).contains("回到刚才").doesNotContain("上次您查询的是", "actualQuantity", "taskId");
+            assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.ACTIVE);
+            assertThat(session.getCollectedParameters()).containsEntry("actualQuantity", "100");
+            verify(h.toolDispatch, never()).executeWithTool(any(), anyString(), any(), any(), any(), any(), any());
+        } else {
+            assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
+            assertThat(String.valueOf(response.getMessage())).doesNotContain("回到刚才");
+            if ("denied".equals(scenario)) assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
+            if ("value".equals(scenario)) assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+            if (List.of("other", "alone", "none").contains(scenario)) {
+                // 没有「紧跟着就是挂起任务」的依据 ⇒ 与改动前一样, 照模型选的「继续上一件事」办
+                assertThat(response.getIntentCode()).isEqualTo("CONTEXT_CONTINUE");
+            }
+        }
+    }
 }

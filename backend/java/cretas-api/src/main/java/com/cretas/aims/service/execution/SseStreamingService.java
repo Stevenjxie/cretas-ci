@@ -926,7 +926,9 @@ public class SseStreamingService {
             IntentMatchResult modelClarification = null;
             // WEIMEI-ASK-1212 × SUSPEND-RESUME: 多项只读没合并而回到按钮时不走挂起任务恢复 (模型选的是一组只读, 不是「请选择」),
             // 多项只读请求永远接不到挂起的写任务。
-            if (!multiReadDeclined && !matchResult.hasMatch() && trustedFactoryActor && !factoryPackConstrained && !openTaskAtStart
+            // CONTINUE-RESUME-1215: 模型直接选中了「继续上一件事」类选项 (不是「请选择」) 时同样处理 —— 见 continuationSelected。
+            if (!multiReadDeclined && (!matchResult.hasMatch() || continuationSelected(matchResult))
+                    && trustedFactoryActor && !factoryPackConstrained && !openTaskAtStart
                     && !negationVetoWrite && verifiedUpload == null && !Boolean.TRUE.equals(request.getPreviewOnly())
                     && !Boolean.TRUE.equals(request.getSkipSlotFilling())) {
                 IntentMatchResult chosen = clarificationChoosingSuspendedTask(factoryId, matchResult, taskState);
@@ -2188,9 +2190,10 @@ public class SseStreamingService {
      */
     private IntentMatchResult clarificationChoosingSuspendedTask(String factoryId, IntentMatchResult match,
                                                                  Map<String, Object> taskState) {
-        if (match == null || match.getBestMatch() != null
+        boolean continuation = continuationSelected(match);
+        if (match == null || (match.getBestMatch() != null && !continuation)
                 || match.getMatchMethod() != IntentMatchResult.MatchMethod.LLM
-                || !Boolean.TRUE.equals(match.getRequiresConfirmation())) {
+                || (!continuation && !Boolean.TRUE.equals(match.getRequiresConfirmation()))) {
             return null;
         }
         // 有意覆盖模型的「以上都不是」(none 分最高): 要求模型候选里有「继续上一件事」类选项 (继续的依据);
@@ -2216,8 +2219,22 @@ public class SseStreamingService {
         Optional<AIIntentConfig> config = aiIntentService.getIntentByCode(factoryId, code)
                 .filter(c -> Boolean.TRUE.equals(c.getIsActive()));
         if (config.isEmpty()) return null;
-        IntentMatchResult chosen = match.toBuilder().bestMatch(config.get()).confidence(confidence).build();
+        // requiresConfirmation(true): 恢复没发生 (带了新值等) 时走澄清, 不拿模型没选中的写任务直接开办。
+        IntentMatchResult chosen = match.toBuilder().bestMatch(config.get()).confidence(confidence)
+                .requiresConfirmation(true).build();
         return mayResumeSelectedTask(chosen, code, taskState) ? chosen : null;
+    }
+
+    /**
+     * CONTINUE-RESUME-1215: 模型选中的就是「继续上一件事」类选项 ({@link #CONTINUATION_OPTIONS})。有挂起任务时它与
+     * 「回到那个挂起任务」是同一个意思 (B687: 模型对两者的先后是随机的); 12-15 线上: Luna 超时后退路把
+     * CONTEXT_CONTINUE 排第一 (0.74)、挂起的完成工序排第二 (0.26) 并直接执行, 用户说「继续报工」得到的是重查上一张报表。
+     * 是否改去恢复仍由 {@link #clarificationChoosingSuspendedTask} 按候选顺序与任务状态决定, 只看意图码, 不看原话。
+     */
+    static boolean continuationSelected(IntentMatchResult match) {
+        return match != null && match.getBestMatch() != null
+                && match.getMatchMethod() == IntentMatchResult.MatchMethod.LLM
+                && CONTINUATION_OPTIONS.contains(match.getBestMatch().getIntentCode());
     }
 
     private boolean hasToolParameters(IntentExecuteRequest request, AIIntentConfig intent) {
