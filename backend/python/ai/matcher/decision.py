@@ -386,6 +386,8 @@ class RequestPurpose(str, Enum):
 PURPOSE_LABEL_ALIASES = {"CLARIFY": "UNRESOLVED", "NEED_CLARIFY": "UNRESOLVED"}
 PURPOSE_PARSE = ContextVar("purpose_parse", default="fail")
 PURPOSE_SOURCE = ContextVar("purpose_source", default="none")
+LUNA_TIMEOUT_DEFAULT_S = 3.0
+LUNA_TIMEOUT_MAX_S = 10.0   # 配错 (比如多打一个 0) 也不会让一次 Luna 调用吃掉 Java 侧 35s 的大半
 CALL_BUDGET: ContextVar[Optional[float]] = ContextVar("decision_call_budget", default=None)
 PURPOSE_MIN_GENERATIVE_S = 0.3  # 选择题把整步预算用得只剩这么点时, 不再开生成链 (它来不及答)
 
@@ -605,6 +607,26 @@ class DecisionMatcher:
         self.k = min(k, len(LETTERS))
         self.shortlist_size = shortlist_size
 
+    def luna_timeout_s(self) -> float:
+        """Luna 选意图 / 判先问 单次最多等多久。
+
+        没配 AI_DECISION_LUNA_TIMEOUT_S (或配了坏值: 非数字 / ≤0 / nan / inf) ⇒ 原样 min(3.0, timeout_s/2)。
+        配了 ⇒ 就用配的值 (封顶 LUNA_TIMEOUT_MAX_S), 不再受 timeout_s/2 限制: 那个「留一半给回落链」的上限
+        并不真的约束回落链 (回落链用自己的 AI_DECISION_FALLBACK_*_TIMEOUT_S), 留着它就得连带把
+        AI_DECISION_TIMEOUT_S 调大, 生成链和目的一步的预算也跟着变长。每次调用现读, 改环境变量后重启生效。
+        """
+        default = min(LUNA_TIMEOUT_DEFAULT_S, self.timeout_s / 2)
+        raw = os.environ.get("AI_DECISION_LUNA_TIMEOUT_S", "").strip()
+        if not raw:
+            return default
+        try:
+            value = float(raw)
+        except ValueError:
+            return default
+        if not math.isfinite(value) or value <= 0:
+            return default
+        return min(value, LUNA_TIMEOUT_MAX_S)
+
     async def _call(self, payload: Dict[str, Any], body_validator=None, content_validator=None,
                     *, free_logprobs_only: bool = False) -> Dict[str, Any]:
         from common.llm_metrics import llm_caller_context  # type: ignore
@@ -642,7 +664,7 @@ class DecisionMatcher:
         try:
             with llm_caller_context("ai_decision"), utterance_egress():
                 dist = await call_decision_choice(messages, choices, name="intent",
-                                                  timeout=min(3.0, self.timeout_s / 2))
+                                                  timeout=self.luna_timeout_s())
         except Exception as ex:  # noqa: BLE001
             reason = exit_metrics.classify_exception(ex)
             if reason not in ("busy", "cb_open"):
@@ -670,7 +692,7 @@ class DecisionMatcher:
             with llm_caller_context("ai_decision"), utterance_egress():
                 return await call_decision_predicate(rules or ASK_PREDICATE_RULES,
                                                      ask_predicate_text(query, role, history),
-                                                     name=ASK_PREDICATE_NAME, timeout=min(3.0, self.timeout_s / 2))
+                                                     name=ASK_PREDICATE_NAME, timeout=self.luna_timeout_s())
         except Exception as ex:  # noqa: BLE001
             reason = exit_metrics.classify_exception(ex)
             if reason not in ("busy", "cb_open"):

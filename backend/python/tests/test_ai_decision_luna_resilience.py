@@ -339,6 +339,26 @@ def test_disconnect_and_429_open_then_only_one_probe_restores_primary(monkeypatc
 
 
 @pytest.mark.usefixtures("local_only")
+@pytest.mark.parametrize("raw, answered_by_luna", [(None, False), ("abc", False), ("3", True)])
+def test_a_larger_luna_cap_lets_a_slow_luna_answer(monkeypatch, raw, answered_by_luna):
+    """LUNA-TIMEOUT-ENV-1214: 真入口 /api/ai/intent/match + 真 llm_router; 假供应商 1.8 秒才回。
+    matcher 预算 1.2 秒 ⇒ 默认上限 0.6 秒: Luna 超时, 退路答 ORDER_STATUS。
+    AI_DECISION_LUNA_TIMEOUT_S=3: 等到了, Luna 答 ORDER_LIST。坏值等于没配。"""
+    if raw is None:
+        monkeypatch.delenv("AI_DECISION_LUNA_TIMEOUT_S", raising=False)
+    else:
+        monkeypatch.setenv("AI_DECISION_LUNA_TIMEOUT_S", raw)
+
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.mode.update(choice="slow", predicate="slow")
+            code = (await match(client))[0]
+            assert supplier.calls["choice"] == 1
+            return code
+    assert asyncio.run(run()) == ("ORDER_LIST" if answered_by_luna else "ORDER_STATUS")
+
+
+@pytest.mark.usefixtures("local_only")
 def test_one_slow_turn_does_not_take_luna_away_from_the_next_question(monkeypatch):
     """LUNA-TIMEOUTS-1214: 一轮里「选意图」「判先问」同时超时 (Luna 慢了一下) 只算一次慢。
     生产 12-14 这样的一轮自己就把熔断打开, 紧跟着的问题全部跳过 Luna 走退路 (3 次超时带出 8 次 cb_open)。
