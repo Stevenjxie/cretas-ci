@@ -508,8 +508,22 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                 YearMonth.of(period.getYear(), period.getMonth()).atDay(1),
                 YearMonth.of(period.getYear(), period.getMonth()).atEndOfMonth(),
                 null);
-        return createSnapshotsForPeriod(
+        Map<String, String> skipped = new LinkedHashMap<>();
+        for (var line : lines) {
+            if (line.isQuantityUnknown()) skipped.put(line.getMaterialTypeId(), line.getUnknownReason());
+        }
+        CreationResult result = createSnapshotsForPeriod(
                 factoryId, accountingPeriodId, period, lines, requireNonEmptyLedger);
+        if (!skipped.isEmpty()) {
+            operationLogRepository.save(OperationLog.builder()
+                    .factoryId(factoryId).userId(period.getClosedBy())
+                    .module(REGENERATE_AUDIT_MODULE).action("CREATE_INVENTORY_SNAPSHOTS")
+                    .entityType("AccountingPeriod").entityId(InventoryAuditIdentity.indexId(accountingPeriodId))
+                    .newValue(Map.of("skippedMaterials", skipped, "accountingPeriodId", accountingPeriodId))
+                    .summary("库存期末快照跳过 " + skipped.size() + " 个物料")
+                    .success(Boolean.TRUE).build());
+        }
+        return result;
     }
 
     private CreationResult createSnapshotsForPeriod(
@@ -573,7 +587,10 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                                                            List<InventoryLedgerLineDTO> lines) {
         for (var line : lines) {
             if (line.isQuantityUnknown()) {
-                if (!INVALID_SETTLEMENT_REVERSAL.equals(line.getUnknownReason())) {
+                boolean unresolved = "OWNERSHIP_UNRESOLVED".equals(line.getUnknownReason())
+                        || "LEGACY_OWNERSHIP_UNKNOWN".equals(line.getUnknownReason());
+                // Strict repair/regeneration validate ownership before reaching this filter.
+                if (!unresolved && !INVALID_SETTLEMENT_REVERSAL.equals(line.getUnknownReason())) {
                     throw new IllegalStateException("Cannot carry inventory balance for material "
                             + line.getMaterialTypeId() + ": " + line.getUnknownReason());
                 }

@@ -802,18 +802,23 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal outboundAmount = null;
         if (!opening.unknown() && !inbound.unknown() && !adjustmentUnknown && ownAvailable.signum() > 0
                 && (inbound.amount() != null || opening.amount() != null)) {
-            // Round once per posted amount, never multiply the rounded display price.
-            BigDecimal transferAmount = availableAmount.multiply(ownTransferIn)
-                    .divide(ownAvailable, AMOUNT_SCALE, RoundingMode.HALF_UP);
-            outboundAmount = availableAmount.multiply(ownOutbound)
-                    .divide(ownAvailable, AMOUNT_SCALE, RoundingMode.HALF_UP);
-            closingAmount = availableAmount.add(transferAmount).subtract(outboundAmount).add(nvl(adjustAmount))
+            // Preserve the ledger's rounding order: price first, then each movement category.
+            BigDecimal issuePrice = availableAmount.divide(ownAvailable, PRICE_SCALE, RoundingMode.HALF_UP);
+            BigDecimal ownTransferOut = total.transferOut().subtract(customer.transferOut());
+            closingAmount = availableAmount
+                    .subtract(ownOutbound.subtract(ownTransferOut).multiply(issuePrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP))
+                    .add(ownTransferIn.multiply(issuePrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP))
+                    .subtract(ownTransferOut.multiply(issuePrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP))
+                    .add(nvl(adjustAmount))
                     .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
             if (closingAmount.signum() < 0) throw new UnknownBalance("NEGATIVE_OWN_STOCK");
             // Sampling changes physical quantity only. Depleted stock has no closing unit price.
-            if (ownClosing.add(total.sample()).subtract(customer.sample()).signum() > 0) {
-                movingAvgUnitPrice = availableAmount.divide(ownAvailable, PRICE_SCALE, RoundingMode.HALF_UP);
+            BigDecimal beforeSample = ownClosing.add(total.sample()).subtract(customer.sample());
+            if (beforeSample.signum() > 0) {
+                movingAvgUnitPrice = closingAmount.divide(beforeSample, PRICE_SCALE, RoundingMode.HALF_UP);
             }
+            outboundAmount = ownOutbound.multiply(movingAvgUnitPrice != null ? movingAvgUnitPrice : issuePrice)
+                    .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         }
 
         return InventoryLedgerLineDTO.builder()
@@ -963,18 +968,48 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         return customerOnly ? " AND " + customerBatch(path) : "";
     }
 
+    // A cancelled receipt is absent only if both records were deleted and no posting
+    // in the interval still relies on that batch. A missing notice is not proof of cancellation.
+    private static final String CANCELLED_RECEIPT = """
+            (b.deleted_at IS NOT NULL AND b.source_doc_type IS NOT DISTINCT FROM 'CUSTOMER_MATERIAL_ARRIVAL'
+             AND EXISTS (SELECT 1 FROM customer_material_arrival_notices n
+                         WHERE n.factory_id = b.factory_id AND n.id = b.source_doc_id AND n.deleted_at IS NOT NULL)
+             AND NOT EXISTS (SELECT 1 FROM postings p WHERE p.batch_id = b.id)
+             AND NOT EXISTS (SELECT 1 FROM material_batch_adjustments a
+                         WHERE a.material_batch_id = b.id AND a.deleted_at IS NULL
+                           AND a.adjustment_time >= :fromTime AND a.adjustment_time < :untilTime)
+             AND NOT EXISTS (SELECT 1 FROM material_consumptions c
+                         WHERE c.factory_id = b.factory_id AND c.batch_id = b.id AND c.deleted_at IS NULL
+                           AND (c.material_type_id IS NULL OR c.source_type = 'TRANSFER_IN')
+                           AND COALESCE(c.interim_settled_at,c.consumed_at,c.consumption_time) >= :fromTime
+                           AND COALESCE(c.interim_settled_at,c.consumed_at,c.consumption_time) < :untilTime)
+             AND NOT EXISTS (SELECT 1 FROM warehouse_transfer_movements w
+                         WHERE w.factory_id = b.factory_id AND b.id IN (w.source_batch_id,w.target_batch_id)
+                           AND w.deleted_at IS NULL AND w.created_at >= :fromTime AND w.created_at < :untilTime)
+             AND NOT EXISTS (SELECT 1 FROM internal_transfer_items i JOIN internal_transfers t ON t.id = i.transfer_id
+                         WHERE i.deleted_at IS NULL AND t.deleted_at IS NULL
+                           AND t.status IN ('SHIPPED','RECEIVED','CONFIRMED')
+                           AND ((t.source_factory_id = b.factory_id AND i.source_batch_id = b.id
+                                 AND COALESCE(t.shipped_at,t.confirmed_at,t.transfer_date) >= :fromTime
+                                 AND COALESCE(t.shipped_at,t.confirmed_at,t.transfer_date) < :untilTime)
+                             OR (t.target_factory_id = b.factory_id AND i.target_batch_id = b.id
+                                 AND COALESCE(t.received_at,t.confirmed_at,t.transfer_date) >= :fromTime
+                                 AND COALESCE(t.received_at,t.confirmed_at,t.transfer_date) < :untilTime))))
+            """;
+
     @Override
     public boolean hasCustomerOwnedHistory(String factoryId, String materialId, LocalDate endInclusive) {
-        return !em.createNativeQuery("""
+        return !em.createNativeQuery(POSTINGS + """
                 SELECT b.id FROM material_batches b WHERE b.factory_id = :fid AND b.material_type_id = :mid
-                  AND b.inbound_date <= :until AND
-                """ + customerSql("b")).setParameter("fid", factoryId).setParameter("mid", materialId)
-                .setParameter("until", endInclusive).setMaxResults(1).getResultList().isEmpty();
+                  AND b.inbound_date < :untilTime AND
+                """ + customerSql("b") + " AND NOT " + CANCELLED_RECEIPT)
+                .setParameter("fid", factoryId).setParameter("mid", materialId)
+                .setParameter("fromTime", LocalDate.of(1, 1, 1).atStartOfDay())
+                .setParameter("untilTime", endInclusive.plusDays(1).atStartOfDay())
+                .setMaxResults(1).getResultList().isEmpty();
     }
 
-    /** Check the source side before any ownership join can silently drop an orphan. */
-    private void verifyAttribution(String factoryId, String mid, LocalDate start, LocalDate end) {
-        var missing = em.createNativeQuery("""
+    private static final String POSTINGS = """
                 WITH postings AS (
                     SELECT c.batch_id AS batch_id, c.source_type = 'TRANSFER_OUT' AS transfer FROM material_consumptions c
                     WHERE c.factory_id = :fid AND c.material_type_id = :mid AND c.deleted_at IS NULL
@@ -1008,6 +1043,11 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     WHERE w.factory_id = :fid AND i.material_type_id = :mid AND w.kind = 'DISPATCH'
                       AND w.deleted_at IS NULL AND w.created_at >= :fromTime AND w.created_at < :untilTime
                 )
+                """.formatted(REPORT_SOURCES, REPORT_SOURCES);
+
+    /** Check the source side before any ownership join can silently drop an orphan. */
+    private void verifyAttribution(String factoryId, String mid, LocalDate start, LocalDate end) {
+        var missing = em.createNativeQuery(POSTINGS + """
                 SELECT 1 FROM postings p WHERE NOT EXISTS (
                     SELECT 1 FROM material_batches b WHERE b.factory_id = :fid AND b.material_type_id = :mid
                       AND b.id = p.batch_id AND (b.deleted_at IS NULL OR (p.transfer
@@ -1024,7 +1064,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                           WHERE n.id = b.source_doc_id AND n.factory_id = b.factory_id AND n.deleted_at IS NULL
                             AND ((n.inbound_reason IN ('GIFT','OTHER') AND b.ownership = 'COMPANY_OWNED')
                               OR (n.inbound_reason = 'CUSTOMER_MATERIAL' AND b.ownership IS DISTINCT FROM 'COMPANY_OWNED')))))
-                """.formatted(REPORT_SOURCES, REPORT_SOURCES, customerSql("b")))
+                  AND NOT %s
+                """.formatted(customerSql("b"), CANCELLED_RECEIPT))
                 .setParameter("fid", factoryId).setParameter("mid", mid)
                 .setParameter("fromTime", start.atStartOfDay()).setParameter("untilTime", end.plusDays(1).atStartOfDay())
                 .setMaxResults(1).getResultList();

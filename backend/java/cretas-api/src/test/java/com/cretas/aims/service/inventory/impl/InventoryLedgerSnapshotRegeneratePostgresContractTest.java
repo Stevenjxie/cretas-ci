@@ -11,6 +11,15 @@ import com.cretas.aims.entity.finance.Voucher;
 import com.cretas.aims.entity.inventory.InventoryLedgerSnapshot;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.service.inventory.InventoryLedgerSnapshotService;
+import com.cretas.aims.service.finance.AccountingPeriodService;
+import com.cretas.aims.service.finance.ArApService;
+import com.cretas.aims.service.finance.IncomeStatementService;
+import com.cretas.aims.service.finance.ClosingReadinessService;
+import com.cretas.aims.service.finance.MonthCloseService;
+import com.cretas.aims.service.finance.impl.MonthCloseServiceImpl;
+import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import static org.mockito.Mockito.when;
 import com.cretas.aims.testutil.FactoryCatalogJpaFixtures;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,7 +65,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ActiveProfiles("test")
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
-@Import({WarehouseLedgerTestConfiguration.class, InventoryLedgerSnapshotServiceImpl.class})
+@Import({WarehouseLedgerTestConfiguration.class, InventoryLedgerSnapshotServiceImpl.class,
+        MonthCloseServiceImpl.class, com.fasterxml.jackson.databind.ObjectMapper.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     private static final String FACTORY = "F006";
@@ -81,6 +91,11 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired InventoryLedgerSnapshotService service;
     @Autowired InventoryLedgerServiceImpl ledger;
+    @Autowired MonthCloseService monthClose;
+    @MockBean AccountingPeriodService periods;
+    @MockBean IncomeStatementService income;
+    @MockBean ArApService arAp;
+    @MockBean ClosingReadinessService readiness;
 
     private Long operator;
 
@@ -357,7 +372,32 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
     }
 
     @Test
-    void snapshotFreezesAdjustedOwnBalancePriceWithoutChangingIssueRate() {
+    void monthCloseRecordsUnresolvedMaterialAndFreezesNormalStock() {
+        period(MAR, FACTORY, 3, AccountingPeriod.Status.PENDING_CLOSE);
+        batch("UNKNOWN-MAR", "M1", MAR_START, "5", null);
+        em.find(MaterialBatch.class, "UNKNOWN-MAR").setOwnership(null);
+        batch("NORMAL-MAR", "M2", MAR_START, "10", "OPENING", "2.50");
+        em.flush();
+        when(periods.findPeriod(FACTORY, 2026, 3)).thenReturn(java.util.Optional.of(em.find(AccountingPeriod.class, MAR)));
+        when(income.generate(FACTORY, 2026, 3, 2026, 3)).thenReturn(new IncomeStatementDTO());
+        when(arAp.getPendingAdjustments(FACTORY, 1, 1)).thenReturn(new com.cretas.aims.dto.common.PageResponse<>());
+
+        var result = monthClose.executeClose(FACTORY, 2026, 3, operator);
+        em.flush();
+        em.clear();
+        assertThat(result.getPeriod().getStatus()).isEqualTo(AccountingPeriod.Status.CLOSED);
+        assertThat(em.find(AccountingPeriod.class, MAR).getStatus()).isEqualTo(AccountingPeriod.Status.CLOSED);
+        assertThat(liveFigures(FACTORY, MAR)).noneMatch(row -> "M1".equals(row.get("material_type_id")))
+                .anySatisfy(row -> assertThat(row).containsEntry("material_type_id", "M2")
+                        .containsEntry("closing_qty", new BigDecimal("10.000000"))
+                        .containsEntry("closing_amount", new BigDecimal("25.00")));
+        assertThat(count("SELECT count(*) FROM operation_logs WHERE factory_id='F006' "
+                + "AND action='CREATE_INVENTORY_SNAPSHOTS' AND new_value->>'accountingPeriodId'='REGEN-P-MAR' "
+                + "AND new_value->'skippedMaterials'->>'M1'='OWNERSHIP_UNRESOLVED'")).isOne();
+    }
+
+    @Test
+    void snapshotFreezesAdjustedOwnBalancePriceAndLedgerDisplaysIt() {
         period("PRICE-JAN", FACTORY, 1, AccountingPeriod.Status.CLOSED);
         period(FEB, FACTORY, 2, AccountingPeriod.Status.CLOSED);
         var day = LocalDate.of(2026, 2, 1);
@@ -378,7 +418,7 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         em.persist(gain);
         em.flush();
         assertThat(ledger.getLedger(FACTORY, day, day, "M1").getFirst().getMovingAvgUnitPrice())
-                .isEqualByComparingTo("1");
+                .isEqualByComparingTo("2");
         regenerate(FACTORY, FEB);
         assertThat(liveFigures(FACTORY, FEB).getFirst())
                 .containsEntry("closing_qty", new BigDecimal("25.000000"))
@@ -406,8 +446,10 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         em.clear();
 
         var marchBefore = liveFigures(FACTORY, MAR);
-        assertThatThrownBy(() -> service.createForPeriod(FACTORY, MAR))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("LEGACY_OWNERSHIP_UNKNOWN");
+        service.createForPeriod(FACTORY, MAR);
+        em.flush();
+        assertThat(count("SELECT count(*) FROM operation_logs WHERE action='CREATE_INVENTORY_SNAPSHOTS' "
+                + "AND new_value->'skippedMaterials'->>'M1'='LEGACY_OWNERSHIP_UNKNOWN'")).isOne();
         assertThat(liveFigures(FACTORY, MAR)).isEqualTo(marchBefore);
         assertThatThrownBy(() -> regenerate(FACTORY, MAR))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("LEGACY_OWNERSHIP_UNKNOWN");

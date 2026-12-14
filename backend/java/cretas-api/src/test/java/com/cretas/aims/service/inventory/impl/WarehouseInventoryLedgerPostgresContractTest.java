@@ -545,6 +545,60 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
+    void companyOnlyRoundingMatchesPreOwnershipLedger() {
+        LocalDate day = transferDay.minusDays(15);
+        Long owner = material.getCreatedBy();
+        for (String price : List.of("1.37", "1.41", "2.03")) {
+            var stock = batch("OWN-" + price, SOURCE, day, "300", "250", owner);
+            stock.setSourceDocType("OPENING");
+            stock.setUnitPrice(new BigDecimal(price));
+            consumption(stock, "250", "RAW_MATERIAL", day.atTime(8, 0), day.atTime(9, 0), owner);
+        }
+        em.flush();
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).getFirst();
+        // Measured on aae965355f with this fixture on PostgreSQL. Displayed outbound uses closing price.
+        assertThat(line.getInboundQty()).isEqualByComparingTo("900");
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("1443.00");
+        assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("750");
+        assertThat(line.getOutboundAmount()).isEqualByComparingTo("1202.63");
+        assertThat(line.getClosingQty()).isEqualByComparingTo("150");
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("240.52");
+        assertThat(line.getMovingAvgUnitPrice()).isEqualByComparingTo("1.6035");
+    }
+
+    @Test
+    void deletedReceiptAndNoticeAreIgnoredOnlyWhileUnreferenced() {
+        LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
+        Long owner = material.getCreatedBy();
+        var notice = new CustomerMaterialArrivalNotice();
+        notice.setFactoryId(FACTORY);
+        notice.setNoticeNumber("DELETED-CUSTOMER");
+        notice.setReason(UnorderedInboundReason.CUSTOMER_MATERIAL);
+        notice.setCustomerId("CUSTOMER");
+        notice.setCreatedBy(owner);
+        notice.setStatus(CustomerMaterialArrivalStatus.OPEN);
+        notice.setDeletedAt(first.atStartOfDay());
+        notices.saveAndFlush(notice);
+        var stock = batch("DELETED-RECEIPT", SOURCE, first.minusDays(1), "5", "0", owner);
+        stock.setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+        stock.setSourceDocId(notice.getId());
+        stock.setOwnership(com.cretas.aims.entity.enums.InventoryOwnership.CUSTOMER_OWNED);
+        stock.setDeletedAt(first.atStartOfDay());
+        persistClosingSnapshot(first.minusDays(1), BigDecimal.TEN, null, new BigDecimal("25"));
+
+        assertThat(ledger.hasCustomerOwnedHistory(FACTORY, MATERIAL, first)).isFalse();
+        var line = ledger.getLedger(FACTORY, first, first, MATERIAL).getFirst();
+        assertThat(line.isQuantityUnknown()).isFalse();
+        assertThat(line.getOwnClosingQty()).isEqualByComparingTo("10");
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("25");
+        consumption(stock, "1", "PRODUCTION_ISSUE", first.atTime(9, 0), null, owner);
+        em.flush();
+        assertThat(ledger.hasCustomerOwnedHistory(FACTORY, MATERIAL, first)).isTrue();
+        assertThat(ledger.getLedger(FACTORY, first, first, MATERIAL).getFirst().getUnknownReason())
+                .isEqualTo("OWNERSHIP_UNRESOLVED");
+    }
+
+    @Test
     void legacySnapshotWithoutCustomerHistoryCarriesEntireStockAsOwn() {
         LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
         persistClosingSnapshot(first.minusDays(1), BigDecimal.TEN, null, new BigDecimal("25"));
