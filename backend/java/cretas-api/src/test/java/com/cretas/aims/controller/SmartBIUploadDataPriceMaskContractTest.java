@@ -164,7 +164,7 @@ class SmartBIUploadDataPriceMaskContractTest {
         when(analysis.getFieldDefinitions(9L)).thenReturn(fields);
         var first = Map.<String, Object>of("客户名称", "甲", "区域", "华东", "状态", "完成", "产品编码", "SKU-01",
                 "币种", "USD", "备注", "自由文本", "网点", "北站");
-        for (String amount : List.of("USD-120", "1,234", "QA_COST_120", "￥５６", "120.50")) {
+        for (String amount : List.of("USD-120", "UYW-120", "DEM-120", "1,234", "QA_COST_120", "￥５６", "120.50")) {
             var second = new LinkedHashMap<>(first);
             second.put("产品编码", amount);
             second.put("币种", "说明");
@@ -179,6 +179,48 @@ class SmartBIUploadDataPriceMaskContractTest {
                 result.andExpect(jsonPath("$.data.data[" + index + "]").value(expected));
             }
         }
+    }
+
+    @Test
+    void viewerKeepsOperatingColumnsButNeverMonetaryAliases() throws Exception {
+        MockMvc client = mvc(false, false);
+        var headers = List.of("ID", "单号", "output_quantity", "规格", "spec", "", "订单号", "金额ID",
+                "成本编号", "price_id", "销售收入", "客户编号", "批次号", "币种");
+        var values = List.of(123, "QA-D01", 12.5, "500g", "10kg", "华东", 789, 321,
+                654, 888, 98765, 222, "B-01", "XCG");
+        storedRow.clear();
+        for (int i = 0; i < headers.size(); i++) storedRow.put(headers.get(i), values.get(i));
+        when(analysis.getFieldDefinitions(9L)).thenReturn(headers.stream().map(name -> {
+            var dto = field(name);
+            if (name.equals("客户编号")) dto.setStandardName("revenue");
+            return dto;
+        }).toList());
+        var hidden = headers.subList(7, 12);
+        var expected = new LinkedHashMap<>(storedRow);
+        hidden.forEach(key -> expected.put(key, null));
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains(hidden.toArray())))
+                .andExpect(jsonPath("$.data.data[0]").value(expected));
+    }
+
+    @Test
+    void viewerRejectsAmountLikeDimensionsAcrossRows() throws Exception {
+        MockMvc client = mvc(false, false);
+        var headers = List.of("日期", "客户", "区域", "", "规格", "门店", "批次号");
+        when(analysis.getFieldDefinitions(9L)).thenReturn(headers.stream()
+                .map(SmartBIUploadDataPriceMaskContractTest::field).toList());
+        var first = Map.<String, Object>of("日期", "2026/12/14", "客户", "甲", "区域", "华北",
+                "", "文本", "规格", "500g", "门店", "一号店", "批次号", "B-01");
+        var second = Map.<String, Object>of("日期", "1200/30", "客户", "三万", "区域", "一千二百",
+                "", 98765, "规格", "￥123", "门店", "一号店", "批次号", "USD-01");
+        when(analysis.getDataPage("F006", 9L, 0, 50)).thenReturn(new PageImpl<>(List.of(
+                SmartBiDynamicData.builder().rowData(first).build(),
+                SmartBiDynamicData.builder().rowData(second).build())));
+        var hidden = List.of("日期", "客户", "区域", "", "规格", "批次号");
+        var expected = new LinkedHashMap<>(first);
+        hidden.forEach(key -> expected.put(key, null));
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains(hidden.toArray())))
+                .andExpect(jsonPath("$.data.data[0]").value(expected))
+                .andExpect(jsonPath("$.data.data[1]").value(expected));
     }
 
     private ResultActions fetch(MockMvc mvc) throws Exception {

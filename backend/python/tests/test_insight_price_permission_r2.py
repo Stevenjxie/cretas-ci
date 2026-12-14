@@ -595,3 +595,18 @@ def test_java_upload_keep_list_matches_python():
     assert OPERATING_MEASURE.pattern == "^(?:" + java_measure + ")$"
     assert set(_re.findall(r'"([^"]*)"', dims.group(1))) == set(_OPERATING_DIMENSIONS)
     assert "数量" in java_measure and "产品" in _OPERATING_DIMENSIONS  # positive control: parsed real content
+
+
+def test_java_upload_currencies_match_python():
+    from pathlib import Path
+    import re
+
+    from smartbi.api.chat import _CURRENCY_CODES, _CURRENCY_NAMES
+
+    java = (Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/controller"
+            / "SmartBIUploadController.java").read_text(encoding="utf-8")
+    for key, expected in (("CURRENCIES", _CURRENCY_CODES), ("CURRENCY_NAMES", _CURRENCY_NAMES)):
+        declaration = re.search(key + r" = java\.util\.Set\.of\(([^)]*)\);", java)
+        assert declaration, key
+        assert set(re.findall(r'"([^"]+)"', declaration[1])) == expected
+    assert "USD" in _CURRENCY_CODES and "人民币" in _CURRENCY_NAMES

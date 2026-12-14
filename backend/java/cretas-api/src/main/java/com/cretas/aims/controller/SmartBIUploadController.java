@@ -730,7 +730,7 @@ public class SmartBIUploadController {
 
     private static boolean monetaryHint(String hint) {
         return hint != null && (com.cretas.aims.security.PriceFieldResponseAdvice.looksLikeMoneyKey(hint)
-                || hint.matches("(?i).*(?:currency|monetary|[元￥¥$€£]|CNY|RMB|USD|EUR).*"));
+                || hint.matches("(?i).*(?:currency|monetary|毛利|[价元￥¥$€£]|CNY|RMB|USD|EUR).*"));
     }
 
     /** Same UPLOAD check as Python's analysis cache and quick summary. */
@@ -777,7 +777,7 @@ public class SmartBIUploadController {
      * 只留数量类数值列和不含金额的维度文本, 其余一律置空 —— 不再靠金额词表去猜 (销售额/毛利/总价/应收 都猜漏过)。
      */
     static final String OPERATING_MEASURE_ALTERNATIVES =
-            "quantity|qty|count|order_count|bill_count|store_count|production_quantity|sales_quantity"
+            "quantity|qty|count|order_count|bill_count|store_count|production_quantity|sales_quantity|output_quantity"
             + "|数量|产量|销量|销售数量|生产数量|完成数量|合格数量|订单数|账单数|门店数|件数|重量";
     private static final java.util.regex.Pattern OPERATING_MEASURE = java.util.regex.Pattern.compile(
             "^(?:" + OPERATING_MEASURE_ALTERNATIVES + ")$",
@@ -788,7 +788,7 @@ public class SmartBIUploadController {
             "订单日期", "订单时间", "时间", "年月", "下单时间", "生产日期", "销售日期", "发货日期",
             "order_date", "order_time", "time", "datetime", "timestamp", "time_period", "production_date", "sales_date",
             "编码", "编号", "产品编码", "产品编号", "商品编码", "商品编号", "客户编码", "客户编号", "门店编码", "门店编号",
-            "供应商编码", "供应商编号", "订单编号", "订单号", "批次号", "工单号", "sku", "code", "id", "product_code",
+            "供应商编码", "供应商编号", "订单编号", "单号", "规格", "spec", "", "订单号", "批次号", "工单号", "sku", "code", "id", "product_code",
             "product_id", "sku_code", "customer_code", "supplier_code", "store_code", "order_id", "order_no",
             "产品名", "商品名称", "客户", "客户名称", "供应商", "供应商名称", "门店名称", "商品分类", "产品分类", "状态", "订单状态",
             "customer", "customer_name", "supplier", "supplier_name", "store_name", "status", "order_status",
@@ -796,16 +796,40 @@ public class SmartBIUploadController {
             "币种", "币种代码", "货币代码", "currency", "currency_code");
     private static final java.util.Set<String> CURRENCY_FIELDS = java.util.Set.of(
             "币种", "币种代码", "货币代码", "currency", "currency_code");
-    private static final java.util.Set<String> CURRENCIES = java.util.Currency.getAvailableCurrencies().stream()
-            .map(java.util.Currency::getCurrencyCode).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    // Pinned with chat._CURRENCY_CODES, including historical currency prefixes.
+    private static final java.util.Set<String> CURRENCIES = java.util.Set.of(
+            "AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD",
+            "BDT", "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BRL", "BSD", "BTN", "BWP", "BYN",
+            "BZD", "CAD", "CDF", "CHF", "CLP", "CNY", "COP", "CRC", "CUC", "CUP", "CVE", "CZK",
+            "DJF", "DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP", "GBP", "GEL",
+            "GHS", "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL", "HRK", "HTG", "HUF", "IDR",
+            "ILS", "INR", "IQD", "IRR", "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF",
+            "KPW", "KRW", "KWD", "KYD", "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "LYD", "MAD",
+            "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRO", "MUR", "MVR", "MWK", "MXN", "MYR",
+            "MZN", "NAD", "NGN", "NIO", "NOK", "NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP",
+            "PKR", "PLN", "PYG", "QAR", "RON", "RSD", "RUB", "RWF", "SAR", "SBD", "SCR", "SDG",
+            "SEK", "SGD", "SHP", "SLL", "SOS", "SRD", "SSP", "STD", "SVC", "SYP", "SZL", "THB",
+            "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH", "UGX", "USD", "UYU",
+            "UZS", "VEF", "VND", "VUV", "WST", "XAF", "XAG", "XAU", "XBA", "XBB", "XBC", "XBD",
+            "XCD", "XDR", "XOF", "XPD", "XPF", "XPT", "XSU", "XTS", "XUA", "XXX", "YER", "ZAR",
+            "ZMW", "ZWL", "MRU", "STN", "SLE", "VES", "VED", "UYW", "ZWG", "XCG",
+            "ADP", "AFA", "ATS", "AYM", "AZM", "BEF", "BGL", "BOV", "BYB", "BYR", "CHE", "CHW",
+            "CLF", "COU", "CSD", "CYP", "DEM", "EEK", "ESP", "FIM", "FRF", "GHC", "GRD", "GWP",
+            "IEP", "ITL", "LTL", "LUF", "LVL", "MGF", "MTL", "MXV", "MZM", "NLG", "PTE", "ROL",
+            "RUR", "SDD", "SIT", "SKK", "SRG", "TMM", "TPE", "TRL", "USN", "USS", "UYI", "VEB",
+            "XAD", "XFO", "XFU", "YUM", "ZMK", "ZWD", "ZWN", "ZWR");
     private static final java.util.Set<String> CURRENCY_NAMES = java.util.Set.of(
             "人民币", "美元", "欧元", "英镑", "日元", "港币", "港元", "澳元", "加元", "新加坡元", "韩元", "新台币", "RMB");
     private static final java.util.regex.Pattern DIMENSION_DATE = java.util.regex.Pattern.compile(
-            "\\d{4}[-/]\\d{1,2}(?:[-/]\\d{1,2})?|\\d{4}年(?:\\d{1,2}月(?:\\d{1,2}[日号])?)?"
-            + "|(?:\\d{4}-\\d\\d?-\\d\\d?[ T])?\\d\\d?:\\d\\d(?::\\d\\d(?:\\.\\d+)?)?Z?");
+            "\\d{4}[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12][0-9]|3[01]))?|\\d{4}年(?:(?:0?[1-9]|1[0-2])月(?:(?:0?[1-9]|[12][0-9]|3[01])[日号])?)?"
+            + "|(?:\\d{4}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])[ T])?(?:[01]?\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?Z?");
     private static final java.util.regex.Pattern CODE_FIELD = java.util.regex.Pattern.compile(
             ".*(?:编码|编号|号|_id|_code|_no)|sku|id|code");
-    private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile("[\\p{Nd}\\p{Sc}元]");
+    private static final String CN_DIGITS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟";
+    private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile(
+            "[\\p{Nd}\\p{Sc}元]|^[" + CN_DIGITS + "]+$|[" + CN_DIGITS + "]\\s*圆");
+    private static final java.util.regex.Pattern SPEC_UNIT = java.util.regex.Pattern.compile(
+            "(?i)\\d+(?:\\.\\d+)?\\s*(?:g|kg|t|ml|l|m|cm|mm|pcs|升|毫升|米|厘米|毫米|公斤|千克|克|吨|个|箱|袋|件)");
 
     private static boolean currencyField(String name) {
         return name != null && CURRENCY_FIELDS.contains(name.strip().toLowerCase(java.util.Locale.ROOT));
@@ -816,7 +840,10 @@ public class SmartBIUploadController {
     }
 
     private static boolean operatingDimension(String column) {
-        return column != null && OPERATING_DIMENSIONS.contains(column.strip().toLowerCase(java.util.Locale.ROOT));
+        if (column == null) return false;
+        String field = column.strip().toLowerCase(java.util.Locale.ROOT);
+        return OPERATING_DIMENSIONS.contains(field) && (currencyField(field) || !CODE_FIELD.matcher(field).matches()
+                || !monetaryHint(field));
     }
 
     /** Any suspect dimension cell vetoes that column across the entire result page. */
@@ -867,12 +894,13 @@ public class SmartBIUploadController {
             String currency = trimmed.toUpperCase(java.util.Locale.ROOT);
             return CURRENCIES.contains(currency) || CURRENCY_NAMES.contains(currency);
         }
+        if ((field.equals("spec") || field.equals("规格")) && SPEC_UNIT.matcher(trimmed).matches()) return true;
         if (DIMENSION_DATE.matcher(trimmed).matches() || !AMOUNT_HINT.matcher(trimmed).find()) return true;
         boolean product = java.util.Set.of("产品名称", "产品名", "产品", "product", "product_name").contains(field);
         if (!(code && trimmed.matches("[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*"))
                 && !(product && trimmed.matches("[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\\d+(?:[-_]\\d+)*"))) return false;
         for (String word : trimmed.toUpperCase(java.util.Locale.ROOT).split("[^A-Z]+")) {
-            if (CURRENCIES.contains(word) || monetaryHint(word) || "RS".equals(word) || "YUAN".equals(word)
+            if (CURRENCIES.contains(word) || CURRENCY_NAMES.contains(word) || monetaryHint(word) || "RS".equals(word) || "YUAN".equals(word)
                     || (!code && "P".equals(word))) return false;
         }
         return true;

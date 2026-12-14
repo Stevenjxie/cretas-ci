@@ -347,12 +347,19 @@ def _masked_matrix(headers, rows):
     """Adapt positional cells without collapsing duplicate or missing headers."""
     names = [str(name or "").strip() for name in headers]
     names.extend([""] * (max(map(len, rows), default=0) - len(names)))
-    # One entry per physical column keeps both occurrences of a repeated name
-    # in the check. A rejected cell masks every occurrence across all rows.
-    cells = [{names[i]: value} for row in rows for i, value in enumerate(row)]
+    # Blank columns have no shared identity. Check each physical column independently.
+    import re
+    from smartbi.api.chat import _safe_upload_dimension
+
+    blank = {i for i, name in enumerate(names) if not name or re.fullmatch(r"Unnamed: \d+", name)}
+    cells = [{names[i]: value} for row in rows for i, value in enumerate(row) if i not in blank]
     _, masked = _masked_preview(cells)
     hidden = set(masked)
-    return [[None if names[i] in hidden else v for i, v in enumerate(row)] for row in rows], _headers(masked)
+    rejected = {i for i in blank if any(i < len(row) and row[i] is not None
+                and not _safe_upload_dimension("", row[i]) for row in rows)}
+    masked.extend(names[i] for i in sorted(rejected))
+    return [[None if i in rejected or names[i] in hidden else v for i, v in enumerate(row)]
+            for row in rows], _headers(masked)
 
 
 def _header(value):
@@ -370,16 +377,19 @@ def _structural_metadata(metadata):
 
 
 def _project_sheet(data):
-    data.rows, _ = _masked_preview(data.rows)
+    data.rows, masked = _masked_preview(data.rows)
     data.metadata = _structural_metadata(data.metadata)
     data.context = None
+    renamed = {}
     for col in data.columns:
         if not _header(col.name):
             name = f"列{col.index + 1}"
             for row in data.rows:
                 row[name] = row.pop(col.name, None)
+            renamed[col.name] = name
             col.name = name
         col.original_name = _header(col.original_name)
+    return [renamed.get(key, key) for key in masked]
 
 
 def _project_raw(data):
@@ -2156,6 +2166,7 @@ class ExportResponse(BaseModel):
     success: bool
     format: str
     content: str
+    maskedColumns: List[str] = []
     metadata: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     processing_time_ms: int = 0
@@ -2235,8 +2246,7 @@ async def export_excel(
             max_rows=max_rows
         )
 
-        if not await _preview_amounts_visible(request):
-            _project_sheet(data)
+        masked = [] if await _preview_amounts_visible(request) else _project_sheet(data)
 
         # Export to requested format
         if format_lower == "json":
@@ -2253,6 +2263,7 @@ async def export_excel(
             success=True,
             format=format_lower,
             content=output,
+            maskedColumns=masked,
             metadata=data.metadata if include_metadata else None,
             processing_time_ms=processing_time
         )
