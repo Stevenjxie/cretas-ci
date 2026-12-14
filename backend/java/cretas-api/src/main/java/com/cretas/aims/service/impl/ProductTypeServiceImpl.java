@@ -314,7 +314,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
             productPackagingSpecService.synchronizeLegacyDefault(productType);
         }
         specificationConversionSyncService.synchronize(productType);
-        return convertToDTO(productType);
+        return convertToDTO(productType, ResponseKind.WRITE);
     }
 
     /**
@@ -592,7 +592,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         }
 
         log.info("产品类型更新成功: id={}", productType.getId());
-        return convertToDTO(productType);
+        return convertToDTO(productType, ResponseKind.WRITE);
     }
 
     private boolean sameDecimal(BigDecimal left, BigDecimal right) {
@@ -745,7 +745,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
                     .withHint("当前产品类型不属于该工厂, 无法查看");
         }
 
-        return convertToDTO(productType);
+        return convertToDTO(productType, ResponseKind.DETAIL);
     }
 
     @Override
@@ -805,9 +805,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
             page = productTypeRepository.findVisibleByFactoryId(factoryId, pageable);
         }
 
-        List<ProductTypeDTO> dtos = page.getContent().stream()
-                .map(this::convertToDTO)
-                .collect(Collectors.toList());
+        List<ProductTypeDTO> dtos = convertList(factoryId, page.getContent());
 
         return PageResponse.of(
                 dtos,
@@ -831,9 +829,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         log.info("获取激活的产品类型: factoryId={}", factoryId);
 
         List<ProductType> productTypes = productTypeRepository.findVisibleByFactoryIdAndIsActiveTrue(factoryId);
-        return productTypes.stream()
-                .map(this::convertToDTO)
-                .collect(Collectors.toList());
+        return convertList(factoryId, productTypes);
     }
 
     /**
@@ -865,11 +861,10 @@ public class ProductTypeServiceImpl implements ProductTypeService {
                 .flatMap(Set::stream)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
-        return productTypeRepository.findByFactoryIdAndIsActiveTrue(factoryId).stream()
+        return convertList(factoryId, productTypeRepository.findByFactoryIdAndIsActiveTrue(factoryId).stream()
                 .filter(p -> ProductCategory.isSalesOrderSellable(p.getProductCategory()))
                 .filter(p -> !reworkProductTypeIds.contains(p.getId()))
-                .map(this::convertToDTO)
-                .collect(Collectors.toList());
+                .toList());
     }
 
     @Override
@@ -877,9 +872,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         log.info("根据类别获取产品类型: factoryId={}, category={}", factoryId, category);
 
         List<ProductType> productTypes = productTypeRepository.findVisibleByFactoryIdAndCategory(factoryId, category);
-        return productTypes.stream()
-                .map(this::convertToDTO)
-                .collect(Collectors.toList());
+        return convertList(factoryId, productTypes);
     }
 
     @Override
@@ -894,9 +887,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
 
         Page<ProductType> page = productTypeRepository.searchVisibleProductTypes(factoryId,
             com.cretas.aims.util.SqlLikeEscaper.escape(keyword), pageable);
-        List<ProductTypeDTO> dtos = page.getContent().stream()
-                .map(this::convertToDTO)
-                .collect(Collectors.toList());
+        List<ProductTypeDTO> dtos = convertList(factoryId, page.getContent());
 
         return PageResponse.of(
                 dtos,
@@ -1353,23 +1344,45 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         return productType;
     }
 
-    private String visibleNotes(ProductType product) {
-        if (product.getNotes() == null || processSecretGuard == null
-                || !org.springframework.util.StringUtils.hasText(product.getFactoryId())
-                || !org.springframework.util.StringUtils.hasText(product.getId())) return null;
+    private List<ProductTypeDTO> convertList(String factoryId, List<ProductType> products) {
+        Set<String> ids = products.stream()
+                .filter(p -> p.getNotes() != null && Objects.equals(factoryId, p.getFactoryId()))
+                .map(ProductType::getId).filter(org.springframework.util.StringUtils::hasText)
+                .collect(Collectors.toSet());
+        Set<String> visible = processSecretGuard == null || ids.isEmpty()
+                ? Set.of() : processSecretGuard.visibleNoteIds(factoryId, ids);
+        return products.stream().map(p -> project(p, p.getId() != null && visible.contains(p.getId())
+                && Objects.equals(factoryId, p.getFactoryId()) ? p.getNotes() : null))
+                .collect(Collectors.toList());
+    }
+
+    private enum ResponseKind { DETAIL, WRITE }
+
+    private boolean canViewNotes(ProductType product, ResponseKind kind) {
+        if (processSecretGuard == null || !org.springframework.util.StringUtils.hasText(product.getFactoryId())
+                || !org.springframework.util.StringUtils.hasText(product.getId())) return false;
         try {
-            if (com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().isEmpty()) return null;
+            if (com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().isEmpty()) return false;
+            if (kind == ResponseKind.WRITE) {
+                return processSecretGuard.permitsNotesInWriteResponse(product.getFactoryId(), product.getId());
+            }
             return processSecretGuard.permitsProduct(product.getFactoryId(), product.getId(),
-                    com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL, "product-type:notes")
-                    ? product.getNotes() : null;
+                    com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL, "product-type:notes");
         } catch (RuntimeException unavailable) {
             log.warn("Product notes hidden: policy unavailable for factory={}, product={}",
                     product.getFactoryId(), product.getId());
-            return null;
+            return false;
         }
     }
 
-    private ProductTypeDTO convertToDTO(ProductType productType) {
+    private ProductTypeDTO convertToDTO(ProductType productType, ResponseKind kind) {
+        boolean visible = canViewNotes(productType, kind);
+        ProductTypeDTO dto = project(productType, visible ? productType.getNotes() : null);
+        if (!visible) dto.setNotesMasked(true);
+        return dto;
+    }
+
+    private ProductTypeDTO project(ProductType productType, String notes) {
         return ProductTypeDTO.builder()
                 .id(productType.getId())
                 .factoryId(productType.getFactoryId())
@@ -1404,7 +1417,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
                 .level1Unit(productType.getLevel1Unit())
                 .boxConversionCoefficient(productType.getBoxConversionCoefficient())
                 .isActive(productType.getIsActive())
-                .notes(visibleNotes(productType))
+                .notes(notes)
                 .createdBy(productType.getCreatedBy())
                 .createdAt(productType.getCreatedAt())
                 .updatedAt(productType.getUpdatedAt())

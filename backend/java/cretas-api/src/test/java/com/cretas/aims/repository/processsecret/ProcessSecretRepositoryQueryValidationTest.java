@@ -92,6 +92,49 @@ class ProcessSecretRepositoryQueryValidationTest {
         assertThat(grants.findActive("F-B", "P17", ProcessSecretGranteeType.FACTORY_USER, 20L, now)).hasSize(1);
     }
 
+    @Autowired jakarta.persistence.EntityManager em;
+
+    @Test
+    void onePolicyQueryAndOneEventPerProtectedProduct() {
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 20L, "F-A", "staff");
+        var access = new com.cretas.aims.service.processsecret.ProcessSecretAccessService(policies, grants,
+                new com.cretas.aims.service.processsecret.ProcessSecretAuditRecorder(events));
+        var now = LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
+        grant("F-A", 20, now.plusDays(1), null);
+        grant("F-A", 20, now.plusDays(2), null);
+        var ids = new java.util.HashSet<String>();
+        for (int i = 0; i < 32; i++) {
+            ids.add("P" + i);
+            policies.save(ProcessSecretPolicy.builder().factoryId("F-A").productTypeId("P" + i)
+                    .storageMode(ProcessSecretStorageMode.CLOUD_RESTRICTED).ownerUserId(i == 0 ? 20L : 10L)
+                    .createdBy(11L).build());
+        }
+        em.flush();
+        em.clear();
+        var stats = em.getEntityManagerFactory().unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        boolean previous = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            for (var batch : java.util.List.of(java.util.Set.of("P17"), ids)) {
+                long queries = stats.getQueryExecutionCount();
+                var visible = access.visibleNoteIds(actor, "F-A", batch);
+                assertThat(stats.getQueryExecutionCount() - queries).isOne();
+                assertThat(visible).containsExactlyInAnyOrderElementsOf(batch.size() == 1
+                        ? java.util.Set.of("P17") : java.util.Set.of("P0", "P17"));
+                var audit = events.findAll();
+                assertThat(audit).extracting(ProcessSecretAccessEvent::getProductTypeId)
+                        .containsExactlyInAnyOrderElementsOf(batch);
+                assertThat(audit).allSatisfy(e -> assertThat(e.getDecision())
+                        .isEqualTo(visible.contains(e.getProductTypeId()) ? "ALLOW" : "DENY"));
+                events.deleteAllInBatch();
+                em.clear();
+            }
+        } finally {
+            stats.setStatisticsEnabled(previous);
+        }
+    }
+
     @Test
     void onePolicyPerProductAndLockQueryParses() {
         ProcessSecretPolicy saved = policies.saveAndFlush(ProcessSecretPolicy.builder().factoryId("F-A")

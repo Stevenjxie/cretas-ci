@@ -148,6 +148,9 @@ public class ProductTypeDTO {
 
     private Boolean isActive;
     private String notes;
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean notesMasked;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
