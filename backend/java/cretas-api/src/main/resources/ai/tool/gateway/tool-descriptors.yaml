@@ -2,7 +2,7 @@
 # LEGACY_INFERRED, or APPROVED metadata lacking both permissions and allowed roles, remains review debt.
 # This inventory is an independent source-audit truth and is never sufficient by itself to execute.
 schemaVersion: 1
-expectedToolCount: 513
+expectedToolCount: 514
 expectedLegacyCount: 461
 descriptors:
   - toolName: "production_batch_count"
@@ -9570,6 +9570,27 @@ descriptors:
       hasPermission: false
       requiredPermissions: true
       version: true
+      domainTags: false
+    governanceStatus: REVIEW_REQUIRED
+  - toolName: "hr_leave_withdraw"
+    implementationClass: "com.cretas.aims.ai.tool.impl.hr.LeaveRequestWithdrawTool"
+    provenance: EXPLICIT
+    actionType: WRITE
+    riskLevel: MEDIUM
+    supportsPreview: true
+    requiresPermission: false
+    requiredPermissions: ["hr:read", "hr:leave_submit_self", "hr:read_write"]
+    allowedRoles: []
+    version: "1.0.0"
+    domainTags: ["hr"]
+    overrideFlags:
+      actionType: true
+      riskLevel: false
+      supportsPreview: true
+      requiresPermission: false
+      hasPermission: false
+      requiredPermissions: true
+      version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED
   - toolName: "abaca_weight_summary"

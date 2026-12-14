@@ -77,10 +77,11 @@ class ToolDescriptorCatalogTest {
         ToolDescriptorStatistics statistics = catalog.statistics();
 
         assertThat(catalog.inventory().schemaVersion()).isEqualTo(1);
-        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(513);
+        // 2026-12-14 B728: hr_leave_withdraw adds one explicit WRITE/MEDIUM tool with preview.
+        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(514);
         assertThat(catalog.inventory().expectedLegacyCount()).isEqualTo(461);
         // Existing factory analysis adds one explicit, approved ANALYZE/LOW tool.
-        assertThat(statistics.total()).isEqualTo(513);
+        assertThat(statistics.total()).isEqualTo(514);
         // 2026-10-29 S6-04: alert_rule_toggle declares UPDATE/MEDIUM/v2/roles and gets the first SCHEDULER write policy.
         assertThat(statistics.legacy()).isEqualTo(461);
         // 2026-09-15: #815 新增 source_individual_query，EXPLICIT/READ/LOW/REVIEW_REQUIRED；
@@ -105,7 +106,7 @@ class ToolDescriptorCatalogTest {
         // (READ -1 / UPDATE +1 / LOW -1 / HIGH +1 / previewSupported +1), 同 ToolDescriptorInventoryDriftTest。
         assertThat(statistics.actionTypes()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 ToolExecutor.ActionType.READ, 373L,
-                ToolExecutor.ActionType.WRITE, 63L,
+                ToolExecutor.ActionType.WRITE, 64L,
                 ToolExecutor.ActionType.UPDATE, 35L,
                 ToolExecutor.ActionType.DELETE, 11L,
                 ToolExecutor.ActionType.ANALYZE, 11L,
@@ -113,7 +114,7 @@ class ToolDescriptorCatalogTest {
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(statistics.riskLevels()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 ToolExecutor.RiskLevel.LOW, 432L,
-                ToolExecutor.RiskLevel.MEDIUM, 72L,
+                ToolExecutor.RiskLevel.MEDIUM, 73L,
                 ToolExecutor.RiskLevel.HIGH, 9L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));
         // previewSupported 36 → 37 (+1): RestaurantDishDeleteTool 新增 doPreview() 实现 —— 安全改进
@@ -126,7 +127,7 @@ class ToolDescriptorCatalogTest {
         // Controlled purchase now requires a real preview and current procurement permission.
         // user_disable v3 adds a zero-write preview; its FACTORY chat intent stays retired.
         // 2026-11-27 RECON-TOL-1127: 59 → 60 (+1): factory_config_agent 改对账容差走「预览 → 确认」, 同 ToolDescriptorInventoryDriftTest。
-        assertThat(statistics.previewSupported()).isEqualTo(61);
+        assertThat(statistics.previewSupported()).isEqualTo(62);
         // 2026-10-06: 44 → 45 (+1): report_sku_gross_margin 现在声明 procurement:price:view
         // (它返回售价/收入/成本/毛利, 门与 App 里同一份数据的入口同口径; 见下方登记)。
         // Supplier comparison v2 declares the existing procurement/finance read permission policy.
@@ -138,7 +139,7 @@ class ToolDescriptorCatalogTest {
         // governanceStatus: REVIEW_REQUIRED 553 → 558 (+5), #815 再增 1 → 559;
         //   Factory analysis adds one APPROVED tool; REVIEW_REQUIRED_P0 remains unchanged.
         assertThat(statistics.governanceStatuses()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolGovernanceStatus.REVIEW_REQUIRED, 483L,
+                ToolGovernanceStatus.REVIEW_REQUIRED, 484L,
                 ToolGovernanceStatus.REVIEW_REQUIRED_P0, 12L,
                 ToolGovernanceStatus.APPROVED, 18L,
                 ToolGovernanceStatus.WAIVED, 0L));

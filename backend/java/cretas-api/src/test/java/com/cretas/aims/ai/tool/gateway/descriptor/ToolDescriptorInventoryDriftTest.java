@@ -54,8 +54,9 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-11-04: restaurant-only source classes were retired; 8 explicit
         // factory/common tools were added, and the existing supply-impact tool
         // was restored to the source-derived inventory. 483 + 8 + 1 = 493; 2026-11-15 +1 report_batch_yield_rank = 494; +3 (AI 问答 BI 第 2 段: report_bom_cost_rank / report_labor_cost_share / report_sales_margin_summary) = 497.
-        assertThat(sourceTools).hasSize(513);
-        assertThat(inventory.expectedToolCount()).isEqualTo(513);
+        // 2026-12-14 B728: hr_leave_withdraw adds one explicit WRITE/MEDIUM tool with preview.
+        assertThat(sourceTools).hasSize(514);
+        assertThat(inventory.expectedToolCount()).isEqualTo(514);
         assertThat(inventoryByClass.keySet()).isEqualTo(sourceTools.keySet());
         assertThat(sourceTools.values())
                 .extracting(SourceTool::toolName)
@@ -164,7 +165,7 @@ class ToolDescriptorInventoryDriftTest {
                 .filter(tool -> !tool.literalToolName())
                 .toList();
 
-        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(510);
+        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(511);
         assertThat(constantNames).hasSize(3);
         assertThat(constantNames).anySatisfy(tool -> {
             assertThat(tool.implementationClass()).isEqualTo(
@@ -201,7 +202,7 @@ class ToolDescriptorInventoryDriftTest {
         // READ 445 → 443 / UPDATE 26 → 28 是同一处改动。
         // 2026-10-29 S6-04: alert_rule_toggle declares UPDATE/MEDIUM/v2/roles and gets the first SCHEDULER write policy.
         // 2026-12-01 SEC-APPROVAL-NODE-1201 R2: approval_action_execute declares UPDATE/HIGH + preview (+1 each).
-        assertThat(countOverride(tools, flags -> flags.actionType())).isEqualTo(96);
+        assertThat(countOverride(tools, flags -> flags.actionType())).isEqualTo(97);
         assertThat(countOverride(tools, flags -> flags.riskLevel())).isEqualTo(62);
         // 2026-10-04: +2 work_process_task_start / work_process_task_complete 只读预览 (报工对话确认) → 44
         // 2026-10-06: 44 → 52 (+8): 一线默认开放的 8 个日常写工具补只读预览 (clock_in / clock_out / material_batch_create /
@@ -209,7 +210,7 @@ class ToolDescriptorInventoryDriftTest {
         // quality_defect_record)。此前它们 supportsPreview=false, 一线点了只会看到「预览模式暂不支持此意图类型」。
         // 2026-10-20: canonical purchase_order_create adds preview/permission/version (+1 each).
         // 2026-11-27: factory_config_agent adds the import-reconciliation tolerance preview.
-        assertThat(countOverride(tools, flags -> flags.supportsPreview())).isEqualTo(77);
+        assertThat(countOverride(tools, flags -> flags.supportsPreview())).isEqualTo(78);
         // 2026-10-06: 52 → 53 / 12 → 13 (+1): report_sku_gross_margin 声明 procurement:price:view (售价/收入/成本门)
         // 2026-10-20: supplier_price_comparison declares the existing supplier READ matrix and v2 (+1 each).
         // 2026-10-29 S6 gated-data rule: 107 tools declare the codes / role gate of the direct API serving their data; S5-12 adds purchase_statistics requiresPermission.
@@ -225,7 +226,7 @@ class ToolDescriptorInventoryDriftTest {
         // SEC-QUALITY-READS-REST-1206: eight quality-data tools declare the shared quality read pair → 206 → 214.
         // customer_search adds one override; dashboard retains its previous permission behavior.
         // PORT-R5A-TRADE-1204: report_shipped_gross_profit / report_sheet_gross_profit → 215 → 217.
-        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(217);
+        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(218);
         // 2026-11-05: canvas_product_process_workflow_config explicitly versions fixed-share preview (v1.1.0).
         // B452: hr_leave_submit versions the applicant-scoped confirmation command.
         assertThat(countOverride(tools, flags -> flags.version())).isEqualTo(28);
@@ -236,7 +237,7 @@ class ToolDescriptorInventoryDriftTest {
                 // 2026-12-01 R2: approval_action_execute READ → UPDATE
                 // 2026-12-02 B291: +1 READ (inventory_inbound_summary)
                 ToolExecutor.ActionType.READ, 373L,
-                ToolExecutor.ActionType.WRITE, 63L,
+                ToolExecutor.ActionType.WRITE, 64L,
                 ToolExecutor.ActionType.UPDATE, 35L,
                 ToolExecutor.ActionType.DELETE, 11L,
                 ToolExecutor.ActionType.ANALYZE, 11L,
@@ -244,7 +245,7 @@ class ToolDescriptorInventoryDriftTest {
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(countRisks(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
                 ToolExecutor.RiskLevel.LOW, 432L,
-                ToolExecutor.RiskLevel.MEDIUM, 72L,
+                ToolExecutor.RiskLevel.MEDIUM, 73L,
                 ToolExecutor.RiskLevel.HIGH, 9L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));
     }

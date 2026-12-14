@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -266,7 +267,8 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
     @Transactional
     public LeaveRequest withdrawOwn(String factoryId, Long userId, String id) {
         // Serialize with other state transitions, including approval. Never trust the preview.
-        LeaveRequest req = load(factoryId, id);
+        LeaveRequest req = repository.findLockedByIdAndFactoryId(id, factoryId)
+                .orElseThrow(() -> new BusinessException(403, "只能撤回本人的请假申请"));
         // A request-scoped persistence context may still hold the pre-lock preview.
         entityManager.refresh(req);
         checkWithdrawal(req, userId);
@@ -288,7 +290,13 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         }
         String zone = factorySettings.findByFactoryId(req.getFactoryId())
                 .map(settings -> settings.getTimezone()).filter(value -> !value.isBlank()).orElse("Asia/Shanghai");
-        if (!req.getStartDate().isAfter(LocalDate.now(ZoneId.of(zone.trim())))) {
+        LocalDate today;
+        try {
+            today = LocalDate.now(ZoneId.of(zone.trim()));
+        } catch (DateTimeException invalidZone) {
+            throw new BusinessException(409, "工厂时区配置无效，请联系管理员");
+        }
+        if (!req.getStartDate().isAfter(today)) {
             throw new BusinessException(409, "假期已开始，请联系主管处理");
         }
         if (req.getStatus() != HrRequestStatus.DRAFT && req.getStatus() != HrRequestStatus.SUBMITTED

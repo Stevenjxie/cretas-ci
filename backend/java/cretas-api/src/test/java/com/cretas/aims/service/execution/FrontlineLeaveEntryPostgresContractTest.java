@@ -10,6 +10,7 @@ import com.cretas.aims.ai.tool.impl.hr.LeaveRequestApproveTool;
 import com.cretas.aims.ai.tool.impl.hr.LeaveRequestQueryTool;
 import com.cretas.aims.ai.tool.impl.hr.LeaveRequestSubmitTool;
 import com.cretas.aims.ai.tool.impl.hr.LeaveRequestWithdrawTool;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.hr.LeaveRequestService;
 import com.cretas.aims.service.hr.CompTimeService;
 import com.cretas.aims.service.hr.impl.CompTimeServiceImpl;
@@ -85,6 +86,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -612,6 +614,47 @@ class FrontlineLeaveEntryPostgresContractTest {
     }
 
     @Test
+    void otherFactoryLeaveIsIndistinguishableFromMissing() throws Exception {
+        LeaveRequest req = approved(operator);
+        // Preserve the actor ID so the ownership check cannot mask a lost factory predicate.
+        req.setFactoryId(OTHER_FACTORY);
+        leaves.saveAndFlush(req);
+        assertThat(leaves.findByIdAndFactoryId(req.getId(), OTHER_FACTORY)).isPresent();
+        var response = previewWithdrawal(withdrawal(req, Map.of()), req, operator);
+        assertThat(response.path("message").asText()).contains("只能撤回本人的请假申请");
+        assertThat(tokens.count()).isZero();
+        for (String id : List.of(req.getId(), java.util.UUID.randomUUID().toString())) {
+            assertThatThrownBy(() -> leaveService.previewWithdrawal(FACTORY, operator.getId(), id))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403))
+                    .hasMessage("只能撤回本人的请假申请");
+            assertThatThrownBy(() -> leaveService.withdrawOwn(FACTORY, operator.getId(), id))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403))
+                    .hasMessage("只能撤回本人的请假申请");
+        }
+        unchanged(req, operator);
+    }
+
+    @Test
+    void invalidFactoryTimezoneBlocksPreviewAndWithdrawal() throws Exception {
+        LeaveRequest req = approved(operator);
+        var factory = new com.cretas.aims.entity.FactorySettings();
+        factory.setFactoryId(FACTORY);
+        factory.setTimezone("Invalid/Timezone");
+        factory = settings.saveAndFlush(factory);
+        try {
+            assertThat(previewWithdrawal(withdrawal(req, Map.of()), req, operator).path("message").asText())
+                    .contains("工厂时区配置无效，请联系管理员");
+            assertThat(tokens.count()).isZero();
+            assertThatThrownBy(() -> leaveService.withdrawOwn(FACTORY, operator.getId(), req.getId()))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409))
+                    .hasMessage("工厂时区配置无效，请联系管理员");
+            unchanged(req, operator);
+        } finally {
+            settings.deleteById(factory.getId());
+        }
+    }
+
+    @Test
     void anotherOwnersIdCannotMintProof() throws Exception {
         LeaveRequest req = approved(teammate);
         assertThat(previewWithdrawal(withdrawal(req, Map.of()), req, operator).path("message").asText())
@@ -642,7 +685,7 @@ class FrontlineLeaveEntryPostgresContractTest {
         MockMvc mvc = withdrawal(req, Map.of());
         JsonNode pending = previewWithdrawal(mvc, req, operator);
         leaveEnabled.set(false);
-        assertThat(previewWithdrawal(mvc, req, salesManager).path("status").asText()).isEqualTo("PERMISSION_DENIED");
+        assertThat(previewWithdrawal(mvc, req, salesManager).path("status").asText()).isEqualTo("NO_PERMISSION");
         assertThat(previewWithdrawal(mvc, req, operator).path("status").asText()).isEqualTo("TOOL_DISABLED");
         assertThat(confirm(mvc, operator, FACTORY, pending).path("status").asText()).isNotEqualTo("SUCCESS");
         unchanged(req, operator);

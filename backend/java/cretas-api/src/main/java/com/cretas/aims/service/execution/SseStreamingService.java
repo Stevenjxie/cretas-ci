@@ -1795,7 +1795,7 @@ public class SseStreamingService {
                 .intentRecognized(true)
                 .intentCode(intent.getIntentCode())
                 .intentName(intent.getIntentName())
-                .status("HR_LEAVE_WITHDRAW".equals(intent.getIntentCode()) ? "PERMISSION_DENIED" : "NO_PERMISSION")
+                .status("NO_PERMISSION")
                 .message(deniedMessage)
                 .formattedText(deniedMessage)
                 .executedAt(LocalDateTime.now())
