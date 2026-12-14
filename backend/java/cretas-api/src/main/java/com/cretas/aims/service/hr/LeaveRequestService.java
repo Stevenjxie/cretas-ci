@@ -39,6 +39,8 @@ public interface LeaveRequestService {
     LeaveRequest createAndSubmit(String factoryId, Long userId, LeaveType leaveType,
                                  LocalDate startDate, LocalDate endDate, BigDecimal durationHours, String reason);
 
+    LocalDate withdrawalToday(String factoryId);
+
     LeaveRequest previewWithdrawal(String factoryId, Long userId, String id);
 
     LeaveRequest withdrawOwn(String factoryId, Long userId, String id);

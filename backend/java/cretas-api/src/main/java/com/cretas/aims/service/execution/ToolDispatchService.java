@@ -647,8 +647,8 @@ public class ToolDispatchService {
             // backstop so HIGH/CRITICAL write intents (e.g. PROCESSING_WORKER_ASSIGN) are blocked even
             // if the tool-NAME heuristic misses the verb. Sites C/D/E/F lack the bound intent and rely
             // on the expanded WRITE_SUFFIXES list.
-            if (tool instanceof LeaveRequestWithdrawTool
-                    && LeaveRequestWithdrawTool.conflictingSubject(request.getContext(), userId)) {
+            if (tool instanceof LeaveRequestWithdrawTool withdrawal
+                    && withdrawal.conflictingSubject(factoryId, request.getContext(), userId)) {
                 return withdrawalSubjectRefused(intent);
             }
             Map<String, Object> wgCtx = TrustedExecutionContext.merge(
@@ -1792,8 +1792,8 @@ public class ToolDispatchService {
             params.put("userInput", request.getUserInput());
             params.put("intentCode", intent.getIntentCode());
 
-            if (tool instanceof LeaveRequestWithdrawTool
-                    && LeaveRequestWithdrawTool.conflictingSubject(request.getContext(), userId)) {
+            if (tool instanceof LeaveRequestWithdrawTool withdrawal
+                    && withdrawal.conflictingSubject(factoryId, request.getContext(), userId)) {
                 return withdrawalSubjectRefused(intent);
             }
             // F2 修复: preview 路径也要抽参. 否则纯自然语言走 preview 时, 必填参数 (如 productTypeId /
@@ -1802,8 +1802,8 @@ public class ToolDispatchService {
             try {
                 Map<String, Object> llmExtractedParams =
                         extractParametersWithLLM(factoryId, request.getUserInput(), tool, params);
-                if (tool instanceof LeaveRequestWithdrawTool
-                        && LeaveRequestWithdrawTool.conflictingSubject(llmExtractedParams, userId)) {
+                if (tool instanceof LeaveRequestWithdrawTool withdrawal
+                        && withdrawal.conflictingSubject(factoryId, llmExtractedParams, userId)) {
                     return withdrawalSubjectRefused(intent);
                 }
                 Object unsupportedValue = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
@@ -1993,6 +1993,9 @@ public class ToolDispatchService {
                 || request == null || intent == null || userId == null) {
             return null;
         }
+        // HR choices expose leave records. Resolve only inside the permission- and switch-checked preview,
+        // where conflicting subjects have been checked before trusted principal replacement.
+        if (tool instanceof LeaveRequestWithdrawTool) return null;
         var denied = writeConversationAdmission.check(tool, factoryId, userId, intent);
         if (denied.isPresent()) return IntentExecuteResponse.builder().status("NO_PERMISSION")
                 .message(denied.get()).formattedText(denied.get()).executedAt(LocalDateTime.now()).build();
@@ -3235,8 +3238,8 @@ public class ToolDispatchService {
                                 }
                             }
                             // Grounding may discard a conflicting numeric id. Keep the refusal, never the id.
-                            if (tool instanceof LeaveRequestWithdrawTool
-                                    && LeaveRequestWithdrawTool.conflictingSubject(raw, existingParams.get(TRUSTED_ACTOR_KEY))) {
+                            if (tool instanceof LeaveRequestWithdrawTool withdrawal
+                                    && withdrawal.conflictingSubject(factoryId, raw, existingParams.get(TRUSTED_ACTOR_KEY))) {
                                 extractedParams.put("applicantScope", "OTHER");
                                 return extractedParams;
                             }
@@ -3271,7 +3274,14 @@ public class ToolDispatchService {
                                     return extractedParams;
                                 }
                             }
-                            dropUnofferedChoice(tool, factoryId, raw, existingParams);
+                            if (tool instanceof LeaveRequestWithdrawTool withdrawal) {
+                                // The streaming extractor only carries the actor, not the utterance, in existingParams.
+                                if (!withdrawal.literalRequestId(userInput, raw.get(withdrawal.choiceParameter()))) {
+                                    raw.remove(withdrawal.choiceParameter());
+                                }
+                            } else {
+                                dropUnofferedChoice(tool, factoryId, raw, existingParams);
+                            }
                             LlmParameterGrounding.Result grounded = LlmParameterGrounding.ground(
                                     raw, existingParams, userInput, parametersSchema,
                                     entityScope(factoryId, tool));
