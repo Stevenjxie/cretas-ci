@@ -146,6 +146,19 @@ class ToolDispatchServiceParameterGroundingTest {
     }
 
     @Test
+    @DisplayName("B690: 模型把产量 100 也当作任务号 → 保留产量，预览只绑定本人唯一可选的 1827")
+    void unofferedTaskIdCannotClaimTheQuantity() throws Exception {
+        llmReturns("{\"taskId\":100,\"actualQuantity\":100}");
+
+        IntentExecuteResponse r = dispatch.executeToolPreview(completeTool, FACTORY, preview("我要报工，产量100"),
+                completeIntent, 42L, "operator");
+
+        assertThat(r.getStatus()).isEqualTo("PREVIEW");
+        assertThat(boundParams()).containsEntry("actualQuantity", 100).containsEntry("taskId", "1827");
+        verify(service, never()).complete(anyString(), anyLong(), any(), any());
+    }
+
+    @Test
     @DisplayName("对照: 用户说了产量 50 → 照收, 出确认卡, 绑定参数里是 50")
     void quantityInInputIsAccepted() throws Exception {
         llmReturns("{\"taskId\":1827,\"actualQuantity\":50}");

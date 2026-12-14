@@ -1,4 +1,7 @@
 {
+  "smartbi.upload.columnNumber": "Colonna {number}",
+  "smartbi.upload.regionMeta": "(Righe {start}–{end}, {count} colonne, circa {rows} righe di dati)",
+  "smartbi.upload.totalColumns": "… {count} colonne in totale",
   "smartbi.upload.analysisFailed": "Analisi non riuscita. Riprova.",
   "smartbi.upload.fileNotSaved": "Il file non è stato salvato, quindi non è possibile leggere tutti i dati per l’analisi. Carica di nuovo il file oppure salvalo e aprilo in «Analisi intelligente dei dati».",
   "smartbi.dashboard.title": "Cruscotto aziendale",

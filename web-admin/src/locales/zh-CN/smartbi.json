@@ -1,4 +1,7 @@
 {
+  "smartbi.upload.columnNumber": "列 {number}",
+  "smartbi.upload.regionMeta": "(第 {start}–{end} 行, {count} 列, 约 {rows} 行数据)",
+  "smartbi.upload.totalColumns": "… 共 {count} 列",
   "smartbi.upload.analysisFailed": "分析失败，请重试",
   "smartbi.upload.fileNotSaved": "文件尚未保存，无法读取完整数据进行分析。请重新上传或保存后从智能数据分析查看。",
   "smartbi.dashboard.title": "经营驾驶舱",
