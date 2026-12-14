@@ -43,7 +43,10 @@ _SPELLED_SCALE = re.compile(
 )
 _SPELLED_CURRENCY_AMOUNT = re.compile(
     rf"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
-    rf"un|una|uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici)"
+    rf"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+    rf"un|una|uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|"
+    rf"tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|venti|trenta|quaranta|cinquanta|"
+    rf"sessanta|settanta|ottanta|novanta)"
     rf"\s+(?:{_CURRENCY})",
     re.IGNORECASE,
 )

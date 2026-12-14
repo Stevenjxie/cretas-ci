@@ -169,6 +169,7 @@ class SmartBIUploadDataPriceMaskContractTest {
             var second = new LinkedHashMap<>(first);
             second.put("产品编码", amount);
             second.put("币种", "说明");
+            second.put("备注", "三点五万");
             when(analysis.getDataPage("F006", 9L, 0, 50)).thenReturn(new PageImpl<>(List.of(
                     SmartBiDynamicData.builder().rowData(first).build(),
                     SmartBiDynamicData.builder().rowData(second).build())));
@@ -180,6 +181,7 @@ class SmartBIUploadDataPriceMaskContractTest {
                 if (index == 0) {
                     expected.put("产品编码", "SKU-01");
                     expected.put("币种", "USD");
+                    expected.put("备注", "自由文本");
                 }
                 result.andExpect(jsonPath("$.data.data[" + index + "]").value(expected));
             }
@@ -275,7 +277,11 @@ class SmartBIUploadDataPriceMaskContractTest {
             "一百二十层,三成",
             "三万号,二十三楼",
             "一千二百组,二十一号",
-            "预算三万,一百二层",
+            "预算三万,一百店",
+            "一百二层,二百号",
+            "九百九号,二十一号",
+            "四百二楼,二十三楼",
+            "五佰一店,五佰店",
             "发票五,发票组",
             "应收八,应收部门",
             "工资五,工资组",
@@ -295,6 +301,46 @@ class SmartBIUploadDataPriceMaskContractTest {
         fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("客户")))
                 .andExpect(jsonPath("$.data.data[0].客户").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.data.data[0].区域").value(visible));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "pagato cinquecento euro,consegna lunedì",
+            "dieci euro,note for driver",
+            "five hundred dollars,nota: urgente",
+            "mille euro,one-way street",
+            "twenty USD,twenty boxes",
+            "prezzo duemila,duemila pezzi",
+            "COST ONE MILLION,one million units",
+            "VENTI EUR,venti ordini",
+            "twelve pounds,one eurozone office",
+    })
+    void viewerMasksSpelledAmountsInNota(String amount, String visible) throws Exception {
+        MockMvc client = mvc(false, false);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("nota"), field("remark")));
+        storedRow.clear();
+        storedRow.put("nota", amount);
+        storedRow.put("remark", visible);
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("nota")))
+                .andExpect(jsonPath("$.data.data[0].nota").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.data[0].remark").value(visible));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"备注", "Note", "Notes", "Remark", "Remarks", "Nota"})
+    void viewerChecksNotesAsDimensions(String name) throws Exception {
+        MockMvc client = mvc(false, false);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field(name), field("其他列")));
+        storedRow.clear();
+        storedRow.put("其他列", "2025-12");
+        for (String value : List.of("2025-12", "正常")) {
+            storedRow.put(name, value);
+            fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("其他列")))
+                    .andExpect(jsonPath("$.data.data[0].其他列").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.data.data[0]." + name).value(value));
+        }
+        storedRow.put(name, "三点五万");
+        fetch(client).andExpect(jsonPath("$.data.data[0]." + name).value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test

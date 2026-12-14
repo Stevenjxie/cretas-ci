@@ -281,7 +281,11 @@ _DIMENSION_CASES = [
     ("一百二十层", "三成"),
     ("三万号", "二十三楼"),
     ("一千二百组", "二十一号"),
-    ("预算三万", "一百二层"),
+    ("预算三万", "一百店"),
+    ("一百二层", "二百号"),
+    ("九百九号", "二十一号"),
+    ("四百二楼", "二十三楼"),
+    ("五佰一店", "五佰店"),
     ("发票五", "发票组"),
     ("应收八", "应收部门"),
     ("工资五", "工资组"),
@@ -355,13 +359,55 @@ async def test_partial_dimensions(upload, path):
         ["QA-B", None, "2斤", None, None], ["QA-C", "华东", None, None, None]]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["备注", "Note", "Notes", "Remark", "Remarks", "Nota"])
+async def test_notes_follow_dimension_rules(upload, name):
+    result = await upload("preview", False, [
+        ["单号", name, "其他列"], ["QA-A", "2025-12", "2025-12"],
+        ["QA-B", "正常", "正常"], ["QA-C", "三点五万", "三点五万"],
+    ])
+    assert set(result["maskedColumns"]) == {name, "其他列"}
+    assert result["rows"] == [["QA-A", "2025-12", None], ["QA-B", "正常", None], ["QA-C", None, None]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount,visible", [
+    ("pagato cinquecento euro", "consegna lunedì"),
+    ("dieci euro", "note for driver"),
+    ("five hundred dollars", "nota: urgente"),
+    ("mille euro", "one-way street"),
+    ("twenty USD", "twenty boxes"),
+    ("prezzo duemila", "duemila pezzi"),
+    ("COST ONE MILLION", "one million units"),
+    ("VENTI EUR", "venti ordini"),
+    ("twelve pounds", "one eurozone office"),
+])
+async def test_spelled_amounts_in_notes(upload, amount, visible):
+    result = await upload("preview", False, [
+        ["单号", "nota"], ["QA-A", amount], ["QA-B", visible],
+    ])
+    assert result["maskedColumns"] == ["nota"]
+    assert result["rows"] == [["QA-A", None], ["QA-B", visible]]
+
+
 def test_finance_vocabulary_matches_java():
+    import json
     import re
     from pathlib import Path
     from smartbi.api import chat
 
     src = Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/controller"
     controller = (src / "SmartBIUploadController.java").read_text(encoding="utf8")
+
+    def java_pattern(name):
+        expr = re.search(rf'String SPELLED_{name} = ([^;]+);', controller)[1]
+        return "".join(json.loads(part) for part in re.findall(r'"[^"]+"', expr))
+
+    currency = java_pattern("CURRENCY")
+    assert currency == insight_price_visibility._CURRENCY
+    assert java_pattern("SCALE") == insight_price_visibility._SPELLED_SCALE.pattern
+    assert java_pattern("PRICE_LABEL") == insight_price_visibility._PRICE_LABEL_RE.pattern
+    assert java_pattern("NUMBER") + f"(?:{currency})" == insight_price_visibility._SPELLED_CURRENCY_AMOUNT.pattern
     for name in ("UPLOAD_CN", "UPLOAD_KEYS", "UPLOAD_WORDS"):
         java = re.search(rf'{name} = "([^"]+)";', controller)[1]
         assert set(java.split("|")) == set(getattr(chat, "_" + name).split("|"))
