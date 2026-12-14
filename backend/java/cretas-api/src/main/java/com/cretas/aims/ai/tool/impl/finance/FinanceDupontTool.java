@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.finance;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
@@ -69,6 +72,7 @@ public class FinanceDupontTool extends AbstractBusinessTool {
         }
 
         Map<String, Object> finance = reportService.getFinanceReport(factoryId, startDate, endDate);
+        finance = SalesAmountProjection.project(finance, replyShowsPriceSpec(context, PriceSensitive.SALES));
         result.put("financeData", finance);
         FinanceFigures.sameVisibilityForAmounts(FinanceFigures.keys(FinanceFigures.profitInputKeys(finance),
                 List.of("totalRevenue", "totalAssets", "totalEquity",
@@ -120,6 +124,7 @@ public class FinanceDupontTool extends AbstractBusinessTool {
 
         result.put("message", sb.toString());
 
+        SalesAmountProjection.appendNotice(result, finance);
         return result;
     }
 

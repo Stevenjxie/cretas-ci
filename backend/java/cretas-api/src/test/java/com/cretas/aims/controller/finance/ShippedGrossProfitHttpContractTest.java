@@ -101,6 +101,10 @@ class ShippedGrossProfitHttpContractTest {
 
     /** financeReadConfigured = 工厂权限配置里该用户有财务读 (PriceVisibility 只看配置)。 */
     MockMvc mvc(boolean financeReadConfigured) {
+        return mvc(financeReadConfigured, financeReadConfigured);
+    }
+
+    MockMvc mvc(boolean financeReadConfigured, boolean sales) {
         PriceSensitiveContext.clear();
         PermissionService permissions = mock(PermissionService.class);
         UserRepository users = mock(UserRepository.class);
@@ -109,6 +113,7 @@ class ShippedGrossProfitHttpContractTest {
         org.mockito.Mockito.lenient().when(users.findById(9L)).thenReturn(Optional.of(actor));
         org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(9L, F)).thenReturn(Optional.of(actor));
         when(permissions.hasConfiguredPermission(eq(actor), eq("finance:read"), anySet())).thenReturn(financeReadConfigured);
+        when(permissions.hasConfiguredPermission(eq(actor), eq("sales:read"), anySet())).thenReturn(sales);
         // 固定名单的 procurement:price:view 给 true: 证明金额是否可见只取决于财务读配置, 不是固定角色名单。
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(true);
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
@@ -128,8 +133,23 @@ class ShippedGrossProfitHttpContractTest {
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
     }
 
+    @Test
+    void revenueUsesSalesAndCostUsesFinance() throws Exception {
+        record("s1", F, "SHIPMENT", "SHIPPED");
+        line(1, "s1", "A", "公斤", "9", "30");
+        movements(m(1, "A", "a", "9", "10"));
+        call(true, false).andExpect(jsonPath("$.data.revenue").value(nullValue()))
+                .andExpect(jsonPath("$.data.cost").value(90));
+        call(false, true).andExpect(jsonPath("$.data.revenue").value(270))
+                .andExpect(jsonPath("$.data.cost").value(nullValue()));
+    }
+
     ResultActions call(boolean financeReadConfigured) throws Exception {
-        return mvc(financeReadConfigured).perform(get(URL).requestAttr("userId", 9L)
+        return call(financeReadConfigured, financeReadConfigured);
+    }
+
+    ResultActions call(boolean financeReadConfigured, boolean sales) throws Exception {
+        return mvc(financeReadConfigured, sales).perform(get(URL).requestAttr("userId", 9L)
                 .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 9L, F, null))
                         .param("periodStart", START.toString()).param("periodEnd", END.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));

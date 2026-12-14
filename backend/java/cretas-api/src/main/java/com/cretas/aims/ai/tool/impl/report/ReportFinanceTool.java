@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.tool.impl.report;
 
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.report.SalesAmountProjection;
+
 import com.cretas.aims.ai.tool.OperationalCostVisibility;
 import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -122,8 +125,11 @@ public class ReportFinanceTool extends AbstractBusinessTool {
         result.put("startDate", startDate.format(DateTimeFormatter.ISO_DATE));
         result.put("endDate", endDate.format(DateTimeFormatter.ISO_DATE));
         result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
-        result.put("data", OperationalCostVisibility.masked(priceMaskResolver)
-                ? OperationalCostVisibility.publicFinance(financeData) : financeData);
+        if (OperationalCostVisibility.masked(priceMaskResolver)) {
+            financeData = OperationalCostVisibility.publicFinance(financeData);
+        }
+        financeData = SalesAmountProjection.project(financeData, replyShowsPriceSpec(context, PriceSensitive.SALES));
+        result.put("data", financeData);
         if (financeData.containsKey(com.cretas.aims.service.report.ArApReportProjection.NOTICE)) {
             result.put("message", financeData.get(com.cretas.aims.service.report.ArApReportProjection.NOTICE));
         }
@@ -139,6 +145,7 @@ public class ReportFinanceTool extends AbstractBusinessTool {
 
         log.info("财务报表查询完成 - 工厂ID: {}, 日期范围: {} ~ {}", factoryId, startDate, endDate);
 
+        SalesAmountProjection.appendNotice(result, financeData);
         return result;
     }
 
