@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
@@ -160,6 +162,45 @@ class ChatReplyPriceTextContractTest {
         IntentExecuteResponse response = financeReport();
         formatter.formatAndSet(response, userId < 0 ? null : userId);
         assertThat(response.getFormattedText()).isNotBlank().doesNotContain("¥");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"it-IT", "en-US", "zh-CN"})
+    void readNumbersSurviveUnavailableTranslation(String language) {
+        for (String role : List.of("production_manager", "finance_manager")) {
+            long id = USERS.get(role);
+            try (var locale = RequestLocaleContext.bind(language);
+                 var actor = AuthenticatedActor.trustedAsyncScope(
+                         new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, id, F, role))) {
+                var summarizer = new WorkdeskOutputSummarizer(mock(DashScopeClient.class), json);
+                ReflectionTestUtils.setField(summarizer, "enabled", true);
+                ReflectionTestUtils.setField(summarizer, "maxChars", 800);
+                var report = IntentExecuteResponse.builder().intentCode("REPORT_PRODUCTION")
+                        .intentCategory("REPORT").status("COMPLETED").message("生产报表已生成")
+                        .resultData(Map.of("reportType", "PRODUCTION", "data",
+                                Map.of("totalOutput", 847, "totalBatches", 37, "completedBatches", 29))).build();
+                for (var response : List.of(report, financeReport())) {
+                    boolean masked = IntentTurnSharedSteps.applyCallerPriceView(advice, response, id);
+                    assertThat(masked).isTrue();
+                    formatter.formatAndSet(response, id);
+                    String original = response.getFormattedText();
+                    IntentTurnSharedSteps.applyTextFallback(response, summarizer, F, masked);
+                    if (response == report) {
+                        assertThat(response.getFormattedText()).as("%s %s", language, role).isEqualTo(original);
+                        assertThat(original).contains("847", "kg", "37", "29");
+                    } else if (role.equals("finance_manager")) {
+                        assertThat(response.getFormattedText()).isEqualTo(original).contains("¥-3.00", "设备¥2.00");
+                    } else {
+                        assertThat(response.getFormattedText()).isNotBlank();
+                        assertThat(innerData(response).get("equipmentCost")).isNull();
+                        for (String amount : AMOUNTS) {
+                            assertThat(response.getFormattedText()).doesNotContain(amount);
+                            assertThat(response.getMessage()).doesNotContain(amount);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** 工具自己写文字 (AbstractTool.replyShowsAmount): 与同名字段同一个判定 —— 字段被遮, 文字也不写金额。 */
