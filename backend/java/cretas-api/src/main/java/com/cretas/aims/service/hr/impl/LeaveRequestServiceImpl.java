@@ -294,14 +294,17 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         try {
             today = LocalDate.now(ZoneId.of(zone.trim()));
         } catch (DateTimeException invalidZone) {
-            throw new BusinessException(409, "工厂时区配置无效，请联系管理员");
+            throw new BusinessException(409, "工厂时区配置无效，请联系管理员")
+                    .withHint("请管理员修正工厂时区后，重新预览撤回申请。");
         }
         if (!req.getStartDate().isAfter(today)) {
-            throw new BusinessException(409, "假期已开始，请联系主管处理");
+            throw new BusinessException(409, "假期已开始，请联系主管处理")
+                    .withHint("请向主管提供请假单号和实际休假日期，核对考勤记录。");
         }
         if (req.getStatus() != HrRequestStatus.DRAFT && req.getStatus() != HrRequestStatus.SUBMITTED
                 && req.getStatus() != HrRequestStatus.APPROVED) {
-            throw new BusinessException(409, "这条请假申请已不能撤回");
+            throw new BusinessException(409, "这条请假申请已不能撤回")
+                    .withHint("请刷新请假记录，查看这条申请的最新状态。");
         }
         return req;
     }
