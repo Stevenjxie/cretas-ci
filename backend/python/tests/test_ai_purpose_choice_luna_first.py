@@ -74,9 +74,9 @@ class World:
         self._spend("workspace", timeout)
         return self._answer(self.workspace, choices, name)
 
-    async def _generative(self, payload, total_timeout=None, **_):
+    async def _generative(self, payload, **_):
         self.calls.append(("generative", "purpose"))
-        self.generative_budget = total_timeout
+        self.generative_budget = d.CALL_BUDGET.get()
         if self.generative is None:
             raise llm_router.LLMChainExhausted(QUOTA)
         return {"choices": [{"message": {"content": self.generative}}]}
@@ -185,6 +185,7 @@ def test_choice_first_with_nothing_slow_gives_the_generative_chain_the_whole_bud
     world = World(monkeypatch, generative='{"purpose": "CURRENT"}')
     assert ask()[0] == RequestPurpose.CURRENT
     assert world.generative_budget == pytest.approx(6.0)
+    assert d.CALL_BUDGET.get() is None              # 用完复位, 不漏到后面的决策调用
 
 
 def test_a_spent_budget_does_not_start_the_generative_chain(monkeypatch):
@@ -231,3 +232,26 @@ def test_unanswered_write_question_then_generative_current_is_todays_behaviour(m
     got, parse, source = ask(WRITES)
     assert got == RequestPurpose.CURRENT and source == "generative" and parse != "write_choice_fail"
     assert world.calls[-1] == ("generative", "purpose")
+
+
+def test_the_real_generative_call_hands_the_remaining_budget_to_the_chain(monkeypatch):
+    """接线: 真的 DecisionMatcher._call 把剩下的预算交给 call_chain (timeout 和 total_timeout 都是它); 没设就是整份。"""
+    seen = []
+
+    async def chain(slot, payload, *, timeout, total_timeout, **_):
+        seen.append((timeout, total_timeout))
+        return {"choices": [{"message": {"content": "{}"}}]}
+    monkeypatch.setattr(llm_router, "call_chain", chain)
+
+    async def run():
+        matcher = DecisionMatcher(timeout_s=6.0)
+        await matcher._call({"messages": []})
+        token = d.CALL_BUDGET.set(1.5)
+        try:
+            await matcher._call({"messages": []})
+        finally:
+            d.CALL_BUDGET.reset(token)
+        d.CALL_BUDGET.set(60.0)
+        await matcher._call({"messages": []})
+    asyncio.run(run())
+    assert seen == [(6.0, 6.0), (1.5, 1.5), (6.0, 6.0)]

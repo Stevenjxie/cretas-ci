@@ -386,6 +386,7 @@ class RequestPurpose(str, Enum):
 PURPOSE_LABEL_ALIASES = {"CLARIFY": "UNRESOLVED", "NEED_CLARIFY": "UNRESOLVED"}
 PURPOSE_PARSE = ContextVar("purpose_parse", default="fail")
 PURPOSE_SOURCE = ContextVar("purpose_source", default="none")
+CALL_BUDGET: ContextVar[Optional[float]] = ContextVar("decision_call_budget", default=None)
 PURPOSE_MIN_GENERATIVE_S = 0.3  # 选择题把整步预算用得只剩这么点时, 不再开生成链 (它来不及答)
 
 PURPOSE_OPTIONS = (
@@ -605,13 +606,16 @@ class DecisionMatcher:
         self.shortlist_size = shortlist_size
 
     async def _call(self, payload: Dict[str, Any], body_validator=None, content_validator=None,
-                    *, free_logprobs_only: bool = False, total_timeout: Optional[float] = None) -> Dict[str, Any]:
+                    *, free_logprobs_only: bool = False) -> Dict[str, Any]:
         from common.llm_metrics import llm_caller_context  # type: ignore
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import SLOT, call_chain  # type: ignore
 
         # 按原话识别意图: 外发只抹号码, 不认公司名人名 (与 Java LlmEgressGuard.utterance 一致)
-        budget = self.timeout_s if total_timeout is None else min(self.timeout_s, total_timeout)
+        # CALL_BUDGET: 调用方这一步还剩多少时间 (目的这一步的截止时间); 没设 = 整份 timeout_s。
+        # 走上下文变量而不是新参数: 测试和别处替换 _call 的桩签名都不用动。
+        left = CALL_BUDGET.get()
+        budget = self.timeout_s if left is None else min(self.timeout_s, left)
         with llm_caller_context("ai_decision"), utterance_egress():
             return await call_chain(SLOT.DECISION, payload, timeout=budget,
                                     total_timeout=budget, body_validator=body_validator,
@@ -715,7 +719,11 @@ class DecisionMatcher:
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining < PURPOSE_MIN_GENERATIVE_S:
                 raise TimeoutError("purpose deadline spent before the generative chain")
-            body=await self._call(payload,content_validator=valid,total_timeout=remaining)
+            token = CALL_BUDGET.set(remaining)
+            try:
+                body=await self._call(payload,content_validator=valid)
+            finally:
+                CALL_BUDGET.reset(token)
             content=((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             parsed = parse_request_purpose(content, write_options)
             if parsed is not None:
