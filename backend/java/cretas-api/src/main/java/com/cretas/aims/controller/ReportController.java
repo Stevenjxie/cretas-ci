@@ -19,6 +19,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.LocalDate;
@@ -271,8 +273,7 @@ public class ReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             @Parameter(description = "开始日期，默认30天前") LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            @Parameter(description = "结束日期，默认今天") LocalDate endDate,
-            @RequestHeader(value = "Authorization", required = false) String authorization) {
+            @Parameter(description = "结束日期，默认今天") LocalDate endDate) {
         // 默认值: 近30天
         LocalDate effectiveEndDate = endDate != null ? endDate : LocalDate.now();
         LocalDate effectiveStartDate = startDate != null ? startDate : effectiveEndDate.minusDays(30);
@@ -288,7 +289,8 @@ public class ReportController {
         }
         // Without a sales permission decision, keep the report but withhold its sales amounts.
         boolean salesVisible = priceMaskResolver != null
-                && !priceMaskResolver.shouldMaskPrice(authorization, PriceSensitive.SALES);
+                && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                && !priceMaskResolver.shouldMaskPrice(attributes.getRequest().getHeader("Authorization"), PriceSensitive.SALES);
         return ApiResponse.success(SalesAmountProjection.project(report, salesVisible));
     }
 
