@@ -1,4 +1,5 @@
 """HTTP regression for the Excel response boundary. Only remote/model results are deterministic."""
+import errno
 import json
 import secrets
 from io import BytesIO
@@ -381,7 +382,77 @@ async def test_export_directory(post, tmp_path, monkeypatch, case):
     monkeypatch.setenv("SMARTBI_EXCEL_EXPORT_ROOT", str(root))
     other = tmp_path / "other"
     other.mkdir()
-    (root / "link").symlink_to(other, target_is_directory=True)
+    if case == "link":
+        try:
+            (root / "link").symlink_to(other, target_is_directory=True)
+        except NotImplementedError:
+            pytest.skip("Directory symlinks are unavailable")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314 or exc.errno in (errno.ENOSYS, errno.ENOTSUP):
+                pytest.skip(f"Directory symlink unavailable: {exc}")
+            raise
     name = {"absolute": str(other), "parent": "../other", "link": "link"}[case]
     res = await post("export/batch/save", "internal", raw=True, output_dir=name)
     assert res.status_code == 400 and not list(other.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", [False, True])
+async def test_export_sheet_identity(post, grant):
+    book = Workbook()
+    book.active.title = "汇总"
+    sheet = book.create_sheet("收入98765")
+    for page in book:
+        for row in [HEAD, *ROWS, *ROWS]:
+            page.append(row)
+    buf = BytesIO()
+    book.save(buf)
+    expected = sheet.title if grant else "Sheet2"
+    body = await post("export/batch", grant, payload=buf.getvalue(), return_content="true")
+    files = body["files"]
+    sheets = json.loads(files["all_sheets.json"])["sheets"]
+    assert sheets[0]["metadata"]["sheet"] == "汇总"
+    assert sheets[1]["name"] == sheets[1]["metadata"]["sheet"] == body["sheets"][1]["name"] == expected
+    assert any(f"# sheet: {expected}" in value.splitlines() for k, value in files.items() if k.endswith(".csv"))
+    single = await post("export/csv", grant, payload=buf.getvalue(), sheet_index="1")
+    assert single["metadata"]["sheet"] == expected
+    assert f"# sheet: {expected}" in single["content"].splitlines()
+    raw = await post("raw-export", grant, payload=buf.getvalue(), sheet_index="1")
+    assert raw["sheet_name"] == expected
+
+
+@pytest.mark.asyncio
+async def test_anonymous_stream_before_body():
+    from unittest.mock import AsyncMock
+
+    app = FastAPI()
+    app.include_router(excel.router, prefix="/api/excel")
+    middleware = JWTAuthMiddleware(app, jwt_secret=secrets.token_hex(32))
+    receive = AsyncMock(return_value={"type": "http.request", "body": b"", "more_body": False})
+    send = AsyncMock()
+    await middleware({"type": "http", "method": "POST", "path": "/api/excel/analyze-workbook-stream",
+                      "headers": [], "query_string": b""}, receive, send)
+    assert send.await_args_list[0].args[0]["status"] == 401
+    receive.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_structure_titles_and_notes(post, monkeypatch, analysis_cache):
+    async def analyze(*args):
+        return excel.LLMAnalysisResponse(
+            success=True, structure=dict(
+                success=True, sheet_name="汇总", total_rows=5, total_cols=1,
+                title_rows=[0, 1, -1, 5, 98765], header_rows=[2], data_start_row=3,
+                columns=[dict(col_letter="A", col_index=0, name="销售金额（元）",
+                              data_type="number", meaning="金额 54321 元", role="measure")],
+                table_type="sales", table_type_confidence=1,
+                notes=["2026年销售金额（元）", "共3件", "核对：98765元，已入账", "87654"]))
+
+    monkeypatch.setattr(excel, "_analyze_excel_structure", analyze)
+    view = (await post("analyze-structure", False))["structure"]
+    assert view["title_rows"] == [0, 1]
+    assert view["columns"][0]["name"] == "销售金额（元）"
+    assert view["notes"][:2] == ["2026年销售金额（元）", "共3件"]
+    assert "核对" in view["notes"][2] and "已入账" in view["notes"][2]
+    full = (await post("analyze-structure", True))["structure"]
+    assert full["notes"][2] == "核对：98765元，已入账"

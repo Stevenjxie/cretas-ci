@@ -961,9 +961,8 @@ class BatchExporter:
 
             # Apply the HTTP view before generating any of the three formats.
             if project_sheet is not None:
-                project_sheet(data)
-                if any(c.isdecimal() for c in sheet_name):
-                    sheet_name = f"Sheet{idx + 1}"
+                project_sheet(data, idx)
+                sheet_name = data.source_sheet
 
             # Generate safe filename
             safe_name = self._make_safe_filename(idx, sheet_name)

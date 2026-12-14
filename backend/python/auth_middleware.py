@@ -368,8 +368,10 @@ class JWTAuthMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Skip public prefixes (no JWT required, no internal-secret either)
-        if any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES):
+        # The workbook stream requires authentication before multipart parsing.
+        if path != "/api/excel/analyze-workbook-stream" and any(
+            path.startswith(prefix) for prefix in PUBLIC_PREFIXES
+        ):
             await self._run_public(scope, receive, send, headers, path)
             return
 
@@ -581,7 +583,6 @@ class JWTAuthMiddleware:
                         "/api/excel/analyze-structure",
                         "/api/excel/smart-analyze",
                         "/api/excel/analyze-workbook",
-                        "/api/excel/analyze-workbook-stream",
                         "/api/excel/uploads",
                         "/api/excel/list-sheets",
                         "/api/excel/analyze-sheets",
