@@ -2774,6 +2774,20 @@ _LOCAL_27B_ATTEMPT_TIMEOUT_S = 4.0
 _CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
 _LOCAL_DEADLINE_HEADER = "X-Cretas-Deadline-Ms"  # 与 docs/ops/local-llm-canada-mini/proxy.py 的 DEADLINE_HEADER 同名
+
+
+def _local_deadline_ms(request_timeout: float) -> int:
+    return max(1, int((request_timeout - min(0.5, request_timeout * 0.1)) * 1000))
+
+
+def _proxy_says_busy(status_code: int, body_text: str) -> bool:
+    """mini 代理的「到截止时间也没轮到槽」: 503 + {"error": "local_busy"}。别的 503 (model_warming) 不算。"""
+    if status_code != 503:
+        return False
+    try:
+        return json.loads(body_text).get("error") == "local_busy"
+    except (ValueError, AttributeError):
+        return False
 _INSIGHTS_STREAM_GATE = "insights-stream"
 
 
@@ -3606,7 +3620,8 @@ async def _call_chain_attempts(
                 if account == _LOCAL_ACCOUNT:
                     # 告诉 mini 上的代理我们最多等多久: 到点没轮到就不再发给模型, 到点没答完就停掉这次生成。
                     # 否则这边超时了, 那边照样排队跑完, 下一个请求排在没人读的工作后面 (CHAT-BUSY-1213)。
-                    headers = {**headers, _LOCAL_DEADLINE_HEADER: str(max(1, int(request_timeout * 1000)))}
+                    # 比自己的超时早一点 (最多 0.5s), 让代理的「没轮到」回得来, 而不是和这边的超时撞在一起。
+                    headers = {**headers, _LOCAL_DEADLINE_HEADER: str(_local_deadline_ms(request_timeout))}
                 is_aurora_chart = account == _AURORA_CHART_PAIR[0]
                 # Apr 28 2026 (post-review P1, then reviewer round 2 correction):
                 # API consistency only — bare `timeout=timeout` and
@@ -3720,6 +3735,12 @@ async def _call_chain_attempts(
                     return body_json
 
                 if account == _AURORA_CHART_PAIR[0] and resp.status_code == 429:
+                    errors.append(f"{account}/{model}: local_busy")
+                    continue
+                if account == _LOCAL_ACCOUNT and _proxy_says_busy(resp.status_code, body_text):
+                    # 排队排到截止时间也没轮到, 请求没进模型: 忙不是故障, 不记熔断 (与进程内并发闸同一口径)。
+                    # 否则探针那样的并发会两次排队超时就把 8B 熔断 60 秒, 之后的决策全部退成点按钮。
+                    logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy at proxy — not a failure")
                     errors.append(f"{account}/{model}: local_busy")
                     continue
                 if _is_quota_exhausted(resp.status_code, body_text):
