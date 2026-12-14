@@ -354,12 +354,13 @@ def _masked_matrix(headers, rows):
 
     blank = {i for i, name in enumerate(names) if not name or re.fullmatch(r"Unnamed: \d+", name)}
     cells = [{names[i]: value} for row in rows for i, value in enumerate(row) if i not in blank]
-    _, masked = _masked_preview(cells)
-    hidden = set(masked)
+    projected, masked = _masked_preview(cells)
+    visible = iter(projected)
     rejected = {i for i in blank if any(i < len(row) and row[i] is not None
                 and not _safe_upload_dimension("", row[i]) for row in rows)}
     masked.extend(names[i] for i in sorted(rejected))
-    return [[None if i in rejected or names[i] in hidden else v for i, v in enumerate(row)]
+    return [[(None if i in rejected else v) if i in blank else next(visible)[names[i]]
+             for i, v in enumerate(row)]
             for row in rows], _headers(masked)
 
 

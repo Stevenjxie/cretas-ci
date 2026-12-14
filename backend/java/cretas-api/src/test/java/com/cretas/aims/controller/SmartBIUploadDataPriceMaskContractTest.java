@@ -146,13 +146,14 @@ class SmartBIUploadDataPriceMaskContractTest {
             for (int index = 0; index < 2; index++) {
                 var expected = new LinkedHashMap<>(index == 0 ? storedRow : next);
                 hidden.forEach(key -> expected.put(key, null));
+                if (index == 0) expected.put("客户名称", "华东食品");
                 result.andExpect(jsonPath("$.data.data[" + index + "]").value(expected));
             }
         }
     }
 
     @Test
-    void dimensionVetoesAndCurrencyValidationAreColumnWide() throws Exception {
+    void metadataDenialsStayColumnWideButInvalidValuesAreLocal() throws Exception {
         MockMvc client = mvc(false, false);
         var customer = field("客户名称");
         customer.setStandardName("cost");
@@ -176,6 +177,10 @@ class SmartBIUploadDataPriceMaskContractTest {
             for (int index = 0; index < 2; index++) {
                 var expected = new LinkedHashMap<>(first);
                 hidden.forEach(key -> expected.put(key, null));
+                if (index == 0) {
+                    expected.put("产品编码", "SKU-01");
+                    expected.put("币种", "USD");
+                }
                 result.andExpect(jsonPath("$.data.data[" + index + "]").value(expected));
             }
         }
@@ -218,8 +223,10 @@ class SmartBIUploadDataPriceMaskContractTest {
         var hidden = List.of("日期", "客户", "区域", "", "规格", "批次号");
         var expected = new LinkedHashMap<>(first);
         hidden.forEach(key -> expected.put(key, null));
+        var visible = new LinkedHashMap<>(first);
+        visible.put("", null);
         fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains(hidden.toArray())))
-                .andExpect(jsonPath("$.data.data[0]").value(expected))
+                .andExpect(jsonPath("$.data.data[0]").value(visible))
                 .andExpect(jsonPath("$.data.data[1]").value(expected));
     }
 
@@ -256,6 +263,28 @@ class SmartBIUploadDataPriceMaskContractTest {
             "13月,2月29日",
             "4月31日,12月",
             "合计三万左右,三楼",
+            "廿五,廿五号",
+            "卅八,卅八楼",
+            "卌,卌期",
+            "廿一世纪,一号店",
+            "三万号,五十期",
+            "一千二百组,十三楼",
+            "二亿区,二期",
+            "五千店,一百店",
+            "壹仟线,十线",
+            "一百二十层,三成",
+            "三万号,二十三楼",
+            "一千二百组,二十一号",
+            "预算三万,一百二层",
+            "发票五,发票组",
+            "应收八,应收部门",
+            "工资五,工资组",
+            "销售额三,销售部",
+            "总额六,合计",
+            "实付七,已支付",
+            "应付九,财务组",
+            "费用二,费用组",
+            "成本三成,三成",
     })
     void viewerChecksDimensionCells(String amount, String visible) throws Exception {
         MockMvc client = mvc(false, false);
@@ -272,7 +301,7 @@ class SmartBIUploadDataPriceMaskContractTest {
     void viewerKeepsPhysicalSpecsOnly() throws Exception {
         MockMvc client = mvc(false, false);
         when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("spec"), field("规格")));
-        for (String spec : List.of("1,000g", "2小时", "3分钟", "4批", "5卷", "6托盘", "7秒", "8度", "9kWh")) {
+        for (String spec : List.of("1,000g", "2斤", "2两", "2市斤", "2公斤", "2克", "2千克", "2小时", "3分钟", "4批", "5卷", "6托盘", "7秒", "8度", "9kWh")) {
             storedRow.clear();
             storedRow.put("spec", spec);
             storedRow.put("规格", "1,000元");

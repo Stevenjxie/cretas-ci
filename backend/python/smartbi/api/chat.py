@@ -1321,10 +1321,17 @@ _UPLOAD_CURRENCY_CODE_FIELDS = {"币种", "币种代码", "货币代码", "curre
 _CURRENCY_NAMES = {"人民币", "美元", "欧元", "英镑", "日元", "港币", "港元", "澳元", "加元", "新加坡元", "韩元", "新台币", "RMB"}
 
 
+# Upload-only. Do not broaden AI prose or dashboard finance permissions.
+_UPLOAD_CN = "金额|价格|单价|售价|成本|利润|收入|营收|营业|营业额|销售额|总额|毛利|实付|应收|应付|费用|支出|租金|工资|薪酬|薪资|奖金|补贴|社保|税|增值税|税额|发票|报销|预算|实际额"
+_UPLOAD_KEYS = "price|cost|amount|revenue|profit|expense|salary|wage|bonus|rent|tax|labor|labour"
+_UPLOAD_WORDS = "prices|costs|amounts|revenues|profits|sales|turnover|margins?|prezz[oi]|cost[oi]|import[oi]|ricav[oi]|fatturat[oi]|util[ei]|profitt[oi]|margin[ei]|vendit[ae]"
+_UPLOAD_CELL_PRICE_WORDS = re.compile(
+    rf"{_UPLOAD_CN}|\b(?:{_UPLOAD_KEYS}|{_UPLOAD_WORDS})\b", re.IGNORECASE
+)
+
+
 def _safe_upload_dimension(field, value):
     """Structured upload cells only. Do not relax the checks on prose or AI responses."""
-    from smartbi.services.insight_price_visibility import is_price_label
-
     if field in _UPLOAD_CURRENCY_CODE_FIELDS:
         if not isinstance(value, str):
             return False
@@ -1333,29 +1340,32 @@ def _safe_upload_dimension(field, value):
     code = field.endswith(("编码", "编号", "号", "_id", "_code", "_no")) or field in {"sku", "id", "code"}
     if code:
         from smartbi.services.dashboard_price_projection import names_money
-        if names_money(field):
+        if names_money(field) or _UPLOAD_CELL_PRICE_WORDS.search(field):
             return False
     if type(value) is int:
         return code and value >= 0
     if not isinstance(value, str):
         return False
     text = unicodedata.normalize("NFKC", value).strip()
-    if "元" in text or any(unicodedata.category(c) == "Sc" for c in text) or _restricted_text_has_amount(text):
-        return False
+    # Match the whole specification before interpreting 千 in 千克 as a scale.
     if field in {"spec", "规格"} and _is_number_with_physical_unit(text):
         return True
+    if _UPLOAD_CELL_PRICE_WORDS.search(text) and re.search(rf"[\d{_CN_NUMERALS}]", text):
+        return False
+    if "元" in text or any(unicodedata.category(c) == "Sc" for c in text) or _restricted_text_has_amount(text):
+        return False
     if _valid_cell_date(text) or _valid_cell_time(text):
         return True
     if not re.search(r"\d", text):
         return True
     if code and re.fullmatch(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", text):
         words = re.findall(r"[A-Za-z]+", text.upper())
-        return not any(w in _CURRENCY_CODES or w in {"RMB", "RS", "YUAN"} or is_price_label(w) for w in words)
+        return not any(w in _CURRENCY_CODES or w in {"RMB", "RS", "YUAN"} or _UPLOAD_CELL_PRICE_WORDS.search(w) for w in words)
     # Preserve the structured product identifiers accepted by the async preview.
     if field in {"产品名称", "产品名", "产品", "product", "product_name"} and re.fullmatch(
             r"[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\d+(?:[-_]\d+)*", text):
         words = text.replace("_", " ").replace("-", " ")
-        return not (is_price_label(words) or (_PRICE_CODE_PREFIXES | _CURRENCY_CODES).intersection(words.upper().split()))
+        return not (_UPLOAD_CELL_PRICE_WORDS.search(words) or (_PRICE_CODE_PREFIXES | _CURRENCY_CODES).intersection(words.upper().split()))
     return False
 
 
@@ -1400,7 +1410,7 @@ def _bound_text_digest(text) -> str:
 _PHYSICAL_UNITS = frozenset(
     {unit.casefold() for unit in (
         "g", "kg", "t", "ml", "l", "m", "cm", "mm", "小时", "分钟", "个", "箱", "袋", "件", "批", "卷", "托盘",
-        "升", "毫升", "米", "厘米", "毫米", "公斤", "千克", "克", "吨", "秒", "度", "千瓦时", "kwh", "wh", "pcs",
+        "升", "毫升", "米", "厘米", "毫米", "斤", "两", "市斤", "公斤", "千克", "克", "吨", "秒", "度", "千瓦时", "kwh", "wh", "pcs",
     )}
 )
 _CELL_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
@@ -1439,19 +1449,21 @@ _CELL_CODE = re.compile(r"([A-Za-z]{1,4})[-_]?\d+")
 _PRICE_CODE_PREFIXES = frozenset({"P", "RMB", "CNY", "USD", "EUR", "HKD", "JPY", "GBP", "PHP", "RS", "INR", "KRW"})
 
 
-_CN_NUMERALS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟"
+_CN_NUMERALS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟廿卅卌"
 _CN_NUMBER_CELL = re.compile(rf"[{_CN_NUMERALS}]+")
 _CN_MONEY_UNIT = re.compile(rf"[{_CN_NUMERALS}]\s*[块元圆点]|\d\s*圆")
 # Consume the whole run before checking its suffix, so 十一楼 cannot match just 十.
 _CN_RUN = re.compile(rf"([{_CN_NUMERALS}]+)\s*([号楼店层期区线路栋室班组]|车间)?")
-_CN_SCALE = re.compile(r"[十百千万亿拾佰仟]")
+_CN_SCALE = re.compile(r"[十百千万亿拾佰仟廿卅卌]")
 
 
 def _restricted_text_has_amount(text) -> bool:
     """One amount judgement for projected cells and the exit check."""
     return bool(contains_amount_label(text) or contains_amount(text)
                 or _CN_MONEY_UNIT.search(text) or _CN_NUMBER_CELL.fullmatch(text.strip())
-                or any(not run[2] and _CN_SCALE.search(run[1]) for run in _CN_RUN.finditer(text)))
+                or any(_CN_SCALE.search(number)
+                       and not (suffix and len(number) <= 3 and not re.search("[千仟万亿]", number))
+                       for number, suffix in _CN_RUN.findall(text)))
 
 
 def _is_number_with_physical_unit(text) -> bool:
