@@ -1912,8 +1912,8 @@ async def _attach_ar(result, factory_id, end, show_ledger, *, legacy_metrics=Non
     result["kpiCards"] = [c for c in result["kpiCards"] if c.get("key") != "AR_BALANCE"]
     result["kpiCards"].extend(_convert_metrics_to_kpi_cards(metrics if rows else metrics[:1]))
     if rows:
-        result["charts"]["应收账款账龄分布"] = await _get_receivable_aging_chart(factory_id, end, rows)
-        result["rankings"]["overdue_customers"] = await _get_overdue_customer_ranking(factory_id, end, rows)
+        result.setdefault("charts", {})["应收账款账龄分布"] = await _get_receivable_aging_chart(factory_id, end, rows)
+        result.setdefault("rankings", {})["overdue_customers"] = await _get_overdue_customer_ranking(factory_id, end, rows)
     return result
 
 
@@ -1935,22 +1935,19 @@ async def _get_finance_overview(factory_id: str, range_: DateRange, *, show_ledg
     if gold_primary_enabled:
         try:
             gold_response = await _build_finance_overview_from_gold(factory_id, range_)
-            if gold_response is not None:
-                logger.info(
-                    "[gold-primary] finance factory=%s served from Gold", factory_id
-                )
-                return await _attach_ar(gold_response, factory_id, range_.end_date, show_ledger)
-            logger.info(
-                "[gold-primary] finance factory=%s Gold empty — skipping legacy",
-                factory_id,
-            )
-            return await _attach_ar(_build_empty_dashboard_response(), factory_id, range_.end_date, show_ledger)
         except Exception as e:
             # Mirror Java line 143-146: any Gold failure → fall through to legacy.
             logger.warning(
                 "[gold-primary] finance factory=%s failed, falling back to legacy: %s",
                 factory_id, str(e),
             )
+        else:
+            if gold_response is None:
+                logger.info("[gold-primary] finance factory=%s Gold empty — skipping legacy", factory_id)
+                gold_response = _build_empty_dashboard_response()
+            else:
+                logger.info("[gold-primary] finance factory=%s served from Gold", factory_id)
+            return await _attach_ar(gold_response, factory_id, range_.end_date, show_ledger)
 
     return await _build_finance_overview_legacy(factory_id, range_, show_ledger=show_ledger)
 

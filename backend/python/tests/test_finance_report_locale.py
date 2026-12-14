@@ -367,3 +367,33 @@ async def test_ar_gold_overview_even_when_gold_empty(monkeypatch, gold):
         assert mod._balance("OTHER", "OK", 999)[1:3] == ("UNAVAILABLE", None)
     finally:
         mod._current_ar.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_sparse_gold_keeps_its_cards_when_attaching_uploaded_ar(monkeypatch):
+    from datetime import date
+
+    async def summary(*args):
+        return {"kpiCards": [{"key": "GOLD_ONLY"}]}
+
+    async def rows(factory, kind, start, end):
+        return [{"record_date": end, "receivable_amount": 100, "collection_amount": 20,
+                 "customer_name": "A", "aging_days": 42, "upload_id": 7}]
+
+    async def unexpected_legacy(*args, **kwargs):
+        pytest.fail("successful Gold read fell back to legacy")
+
+    monkeypatch.setenv("SMARTBI_GOLD_READ_PRIMARY_ENABLED", "true")
+    monkeypatch.setattr(mod, "_build_finance_overview_from_gold", summary)
+    monkeypatch.setattr(mod, "_query_finance_data", rows)
+    monkeypatch.setattr(mod, "_build_finance_overview_legacy", unexpected_legacy)
+    dates = mod.DateRange.custom(date(2024, 2, 1), date(2024, 2, 29))
+    token = mod._current_ar.set(("F006", {"status": "EMPTY", "asOf": "2026-12-14T01:00:00Z"}))
+    try:
+        result = await mod._get_finance_overview("F006", dates, show_ledger=True)
+        assert result["kpiCards"][0]["key"] == "GOLD_ONLY"
+        assert next(c for c in result["kpiCards"] if c["key"] == "AR_BALANCE")["rawValue"] == 80
+        assert result["charts"]["应收账款账龄分布"]
+        assert result["rankings"]["overdue_customers"]
+    finally:
+        mod._current_ar.reset(token)
