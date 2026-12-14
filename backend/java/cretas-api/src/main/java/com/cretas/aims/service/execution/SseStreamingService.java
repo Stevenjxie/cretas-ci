@@ -1795,14 +1795,14 @@ public class SseStreamingService {
                 .intentRecognized(true)
                 .intentCode(intent.getIntentCode())
                 .intentName(intent.getIntentName())
-                .status("NO_PERMISSION")
+                .status("HR_LEAVE_WITHDRAW".equals(intent.getIntentCode()) ? "PERMISSION_DENIED" : "NO_PERMISSION")
                 .message(deniedMessage)
                 .formattedText(deniedMessage)
                 .executedAt(LocalDateTime.now())
                 .build();
         sendSseEvent(emitter, "result", noPermissionResponse);
         sendSseEvent(emitter, "complete", Map.of(
-                "status", "NO_PERMISSION",
+                "status", noPermissionResponse.getStatus(),
                 "totalLatencyMs", System.currentTimeMillis() - startTime
         ));
         completeStream(emitter);

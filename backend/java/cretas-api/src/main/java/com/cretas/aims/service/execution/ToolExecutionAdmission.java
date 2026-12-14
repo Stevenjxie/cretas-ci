@@ -52,7 +52,9 @@ public final class ToolExecutionAdmission {
      */
     public static boolean toolDisabled(ToolRegistry toolRegistry, String factoryId, String toolName) {
         // Round 8-β Fix: Canvas factory_tool_configs 的开关原来只写不读, 执行期在这里读。
-        return toolRegistry != null && !toolRegistry.isToolEnabledForFactory(factoryId, toolName);
+        return toolRegistry != null && (!toolRegistry.isToolEnabledForFactory(factoryId, toolName)
+                || ("hr_leave_withdraw".equals(toolName)
+                    && !toolRegistry.isToolEnabledForFactory(factoryId, "hr_leave_submit")));
     }
 
     /**

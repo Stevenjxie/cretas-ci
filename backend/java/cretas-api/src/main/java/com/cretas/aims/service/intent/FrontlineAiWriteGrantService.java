@@ -53,6 +53,7 @@ public class FrontlineAiWriteGrantService {
     }
 
     public static final String LEAVE_SUBMIT_INTENT = "HR_LEAVE_SUBMIT";
+    private static final String LEAVE_WITHDRAW_INTENT = "HR_LEAVE_WITHDRAW";
     private static final Set<String> SELF_SERVICE = Set.of("CLOCK_IN", "CLOCK_OUT", LEAVE_SUBMIT_INTENT);
     private static final Set<String> PRODUCTION_LINE = union(SELF_SERVICE,
             Set.of("WORK_PROCESS_TASK_START", "WORK_PROCESS_TASK_COMPLETE"));
@@ -131,6 +132,12 @@ public class FrontlineAiWriteGrantService {
             return Optional.empty();
         }
         String intentCode = intent != null ? intent.getIntentCode() : null;
+        // Withdrawal shares the submit override. Its fresh RBAC check reads the override
+        // after permission validation, before the factory tool switch.
+        if (LEAVE_WITHDRAW_INTENT.equals(intentCode) && tool != null
+                && "hr_leave_withdraw".equals(tool.getToolName())) {
+            return Optional.empty();
+        }
         if (LEAVE_SUBMIT_INTENT.equals(intentCode)) {
             return leaveSubmitDenial(factoryId, userRole);
         }
@@ -295,7 +302,7 @@ public class FrontlineAiWriteGrantService {
     private List<AIIntentConfig> writeIntents(String factoryId) {
         List<AIIntentConfig> out = new ArrayList<>();
         for (AIIntentConfig intent : configService.getAllIntents(factoryId)) {
-            if (intent == null || intent.getIntentCode() == null
+            if (intent == null || intent.getIntentCode() == null || LEAVE_WITHDRAW_INTENT.equals(intent.getIntentCode())
                     || !Boolean.TRUE.equals(intent.getIsActive()) || intent.getDeletedAt() != null
                     || "RESTAURANT".equalsIgnoreCase(intent.getBusinessType())
                     || intent.getToolName() == null || intent.getToolName().isBlank()) {

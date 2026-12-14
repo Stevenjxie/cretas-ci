@@ -7,8 +7,12 @@ import com.cretas.aims.entity.hr.enums.LeaveType;
 import com.cretas.aims.event.LeaveApprovedEvent;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
+import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.hr.LeaveRequestRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import com.cretas.aims.service.ApprovalChainService;
+import com.cretas.aims.service.hr.CompTimeService;
 import com.cretas.aims.service.hr.LeaveBalanceService;
 import com.cretas.aims.service.hr.LeaveRequestService;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.ZoneId;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -48,6 +53,15 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
     @Autowired
     @Lazy
     private ApprovalChainService approvalChainService;
+
+    @Autowired
+    private FactorySettingsRepository factorySettings;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Autowired
+    private CompTimeService compTimeService;
 
     @Override
     @Transactional
@@ -241,8 +255,51 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         return result;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public LeaveRequest previewWithdrawal(String factoryId, Long userId, String id) {
+        return checkWithdrawal(repository.findByIdAndFactoryId(id, factoryId)
+                .orElseThrow(() -> new BusinessException(403, "只能撤回本人的请假申请")), userId);
+    }
+
+    @Override
+    @Transactional
+    public LeaveRequest withdrawOwn(String factoryId, Long userId, String id) {
+        // Serialize with other state transitions, including approval. Never trust the preview.
+        LeaveRequest req = load(factoryId, id);
+        // A request-scoped persistence context may still hold the pre-lock preview.
+        entityManager.refresh(req);
+        checkWithdrawal(req, userId);
+        if (req.getStatus() == HrRequestStatus.APPROVED && BALANCE_TRACKED_TYPES.contains(req.getLeaveType())) {
+            balanceService.addUsed(factoryId, userId, req.getLeaveType(),
+                    YearMonth.from(req.getStartDate()).toString(), req.getDurationHours().negate());
+            if (req.getLeaveType() == LeaveType.COMPTIME) {
+                compTimeService.reverseLeaveUse(factoryId, userId, id);
+            }
+        }
+        req.setStatus(HrRequestStatus.CANCELLED);
+        req.setCancelledAt(LocalDateTime.now());
+        return repository.save(req);
+    }
+
+    private LeaveRequest checkWithdrawal(LeaveRequest req, Long userId) {
+        if (userId == null || !userId.equals(req.getUserId())) {
+            throw new BusinessException(403, "只能撤回本人的请假申请");
+        }
+        String zone = factorySettings.findByFactoryId(req.getFactoryId())
+                .map(settings -> settings.getTimezone()).filter(value -> !value.isBlank()).orElse("Asia/Shanghai");
+        if (!req.getStartDate().isAfter(LocalDate.now(ZoneId.of(zone.trim())))) {
+            throw new BusinessException(409, "假期已开始，请联系主管处理");
+        }
+        if (req.getStatus() != HrRequestStatus.DRAFT && req.getStatus() != HrRequestStatus.SUBMITTED
+                && req.getStatus() != HrRequestStatus.APPROVED) {
+            throw new BusinessException(409, "这条请假申请已不能撤回");
+        }
+        return req;
+    }
+
     private LeaveRequest load(String factoryId, String id) {
-        return repository.findByIdAndFactoryId(id, factoryId)
+        return repository.findLockedByIdAndFactoryId(id, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("LeaveRequest not found: " + id));
     }
 

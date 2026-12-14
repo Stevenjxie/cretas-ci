@@ -1225,6 +1225,18 @@
       "route_type": "TOOL"
     },
     {
+      "intent_code": "HR_LEAVE_WITHDRAW",
+      "intent_name": "撤回本人请假",
+      "intent_category": "DATA_OPERATION",
+      "description": "撤回本人尚未开始的请假申请，包括已批准的假期。须提供请假单号，预览后确认。不能替同事撤回。",
+      "tool_name": "hr_leave_withdraw",
+      "required_entities": null,
+      "is_active": true,
+      "business_type": "COMMON",
+      "factory_id": null,
+      "route_type": "TOOL"
+    },
+    {
       "intent_code": "HR_OVERTIME_REQUEST_QUERY",
       "intent_name": "加班调休申请查询",
       "intent_category": "DATA_QUERY",

@@ -12,6 +12,7 @@ import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolParameterGroups;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.impl.hr.LeaveRequestWithdrawTool;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
@@ -646,6 +647,10 @@ public class ToolDispatchService {
             // backstop so HIGH/CRITICAL write intents (e.g. PROCESSING_WORKER_ASSIGN) are blocked even
             // if the tool-NAME heuristic misses the verb. Sites C/D/E/F lack the bound intent and rely
             // on the expanded WRITE_SUFFIXES list.
+            if (tool instanceof LeaveRequestWithdrawTool
+                    && LeaveRequestWithdrawTool.conflictingSubject(request.getContext(), userId)) {
+                return withdrawalSubjectRefused(intent);
+            }
             Map<String, Object> wgCtx = TrustedExecutionContext.merge(
                     request.getContext(), factoryId, userId, userRole);
             if ((writeGuardService.isWriteTool(tool)
@@ -1698,6 +1703,11 @@ public class ToolDispatchService {
         }
     }
 
+    private static IntentExecuteResponse withdrawalSubjectRefused(AIIntentConfig intent) {
+        return IntentExecuteResponse.builder().intentRecognized(true).intentCode(intent.getIntentCode())
+                .status(PREVIEW_BLOCKED).aiMode("WRITE").message("只能撤回本人的请假申请").build();
+    }
+
     /**
      * 直接调预览 (显式意图码的预览分支, 两入口一份) 与执行出口里的预览同一套门: 工具开关 TOOL_DISABLED、
      * 供应商身份 (ToolExecutionAdmission)、一线未开放、旧逐工具角色检查 (ToolPermissionChain)。
@@ -1782,12 +1792,20 @@ public class ToolDispatchService {
             params.put("userInput", request.getUserInput());
             params.put("intentCode", intent.getIntentCode());
 
+            if (tool instanceof LeaveRequestWithdrawTool
+                    && LeaveRequestWithdrawTool.conflictingSubject(request.getContext(), userId)) {
+                return withdrawalSubjectRefused(intent);
+            }
             // F2 修复: preview 路径也要抽参. 否则纯自然语言走 preview 时, 必填参数 (如 productTypeId /
             // workProcessNames) 为 null → tool.preview 内 resolve 抛 422, "NL→配工序"第一步就跑不通.
             // 与主执行路径 (executeWithTool 的 LLM 抽参) 一致: 只填缺失的必填项, 不覆盖 context 已有值.
             try {
                 Map<String, Object> llmExtractedParams =
                         extractParametersWithLLM(factoryId, request.getUserInput(), tool, params);
+                if (tool instanceof LeaveRequestWithdrawTool
+                        && LeaveRequestWithdrawTool.conflictingSubject(llmExtractedParams, userId)) {
+                    return withdrawalSubjectRefused(intent);
+                }
                 Object unsupportedValue = llmExtractedParams.remove(UNSUPPORTED_CONDITIONS);
                 if (unsupportedConditionsEnabled && tool.getAccessMode() == ToolExecutor.AccessMode.READ
                         && GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) {
@@ -3215,6 +3233,12 @@ public class ToolDispatchService {
                                     !(entry.getValue() instanceof String && ((String) entry.getValue()).isEmpty())) {
                                     raw.put(entry.getKey(), entry.getValue());
                                 }
+                            }
+                            // Grounding may discard a conflicting numeric id. Keep the refusal, never the id.
+                            if (tool instanceof LeaveRequestWithdrawTool
+                                    && LeaveRequestWithdrawTool.conflictingSubject(raw, existingParams.get(TRUSTED_ACTOR_KEY))) {
+                                extractedParams.put("applicantScope", "OTHER");
+                                return extractedParams;
                             }
                             if (strictMaterial && raw.get("materialTypeId") instanceof String id
                                     && (userInput == null || !userInput.contains(id))) {

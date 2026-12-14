@@ -94,7 +94,7 @@ class LeaveRequestServiceImplTest {
     @DisplayName("approve ANNUAL 触发 LeaveBalance.addUsed (tracked type)")
     void approve_calls_balance_for_tracked_type() {
         LeaveRequest req = sample(HrRequestStatus.SUBMITTED, LeaveType.ANNUAL);
-        when(repository.findByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
+        when(repository.findLockedByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
         when(repository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
         LeaveRequest result = service.approve(FACTORY, APPROVER, "L-001");
@@ -110,7 +110,7 @@ class LeaveRequestServiceImplTest {
     @DisplayName("approve PERSONAL (非 tracked) 不动 LeaveBalance 但仍发布事件")
     void approve_skips_balance_for_non_tracked() {
         LeaveRequest req = sample(HrRequestStatus.SUBMITTED, LeaveType.PERSONAL);
-        when(repository.findByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
+        when(repository.findLockedByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
         when(repository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
         LeaveRequest result = service.approve(FACTORY, APPROVER, "L-001");
@@ -125,7 +125,7 @@ class LeaveRequestServiceImplTest {
     @DisplayName("approve 非 SUBMITTED 状态拒绝")
     void approve_rejects_non_submitted() {
         LeaveRequest req = sample(HrRequestStatus.DRAFT, LeaveType.ANNUAL);
-        when(repository.findByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
+        when(repository.findLockedByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
 
         assertThrows(BusinessException.class,
                 () -> service.approve(FACTORY, APPROVER, "L-001"));
@@ -135,7 +135,7 @@ class LeaveRequestServiceImplTest {
     @DisplayName("submit 触发 ApprovalChainService.requiresApproval; needsApproval=true 留 SUBMITTED")
     void submit_with_approval_required_stays_submitted() {
         LeaveRequest req = sample(HrRequestStatus.DRAFT, LeaveType.ANNUAL);
-        when(repository.findByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
+        when(repository.findLockedByIdAndFactoryId("L-001", FACTORY)).thenReturn(Optional.of(req));
         when(repository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
         when(approvalChainService.requiresApproval(eq(FACTORY),
                 eq(DecisionType.LEAVE_APPROVAL), anyMap())).thenReturn(true);
