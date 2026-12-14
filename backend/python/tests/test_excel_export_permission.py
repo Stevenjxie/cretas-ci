@@ -455,14 +455,31 @@ def test_structure_reporting_period(note):
     assert excel._structure_text(note) == note
 
 
-@pytest.mark.parametrize("text", ["毛利率 35%", "成本占比 40%", "毛利率35%"])
+@pytest.mark.parametrize("text", [
+    "毛利率 35%", "成本占比 40%", "毛利率35%", "毛利率三成五", "成本占一半",
+    "利润率百分之三十", "毛利两成", "本期毛利率 叁成伍", "工资表共3人，毛利两成",
+    "工资占比百分之三十", "预算占一半",
+])
 def test_structure_financial_ratio(text):
     assert excel._structure_text(text) == "（金额已隐藏）"
 
 
-@pytest.mark.parametrize("text", ["合格率 98%", "利润为负"])
+@pytest.mark.parametrize("text", [
+    "合格率 98%", "利润为负", "合格率九成", "出勤率百分之九十", "工资表共3人",
+    "工资表共 12 人", "税号 2025-12", "款式 2025-12", "款号 2025-12",
+    "免费 2025-12", "综合计划 2025-12",
+])
 def test_structure_non_amount(text):
     assert excel._structure_text(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "单价 1200/30", "欠款 2025-12", "款式，尾款 2025-12", "税号，税额 2025-12",
+    "服务费 2025-12", "预付款 2025-12", "合计 2025-12",
+    "工资表共3人，工资8000元", "工资表共3人，工资35%", "工资3000人民币",
+])
+def test_structure_mixed_sensitive_values(text):
+    assert "隐藏" in excel._structure_text(text)
 
 
 @pytest.mark.asyncio
