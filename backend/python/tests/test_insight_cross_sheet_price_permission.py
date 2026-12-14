@@ -67,13 +67,16 @@ class _Model:
 async def entry(monkeypatch, analysis_cache):
     policy = SimpleNamespace(allowed=False, calls=0)
 
-    async def price_check(_request):
+    async def price_check(_request, spec):
+        if spec == "SALES_OR_FINANCE":
+            return True
+        assert spec == "UPLOAD"
         policy.calls += 1
         return policy.allowed
 
     model = _Model()
-    monkeypatch.setattr(insight, "can_view_insight_prices", price_check, raising=False)
-    monkeypatch.setattr(cross_sheet, "can_view_insight_prices", price_check, raising=False)
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", price_check)
+
     monkeypatch.setattr(insight, "insight_generator", model)
 
     summaries = []

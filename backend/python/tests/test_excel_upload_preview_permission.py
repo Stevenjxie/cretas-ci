@@ -2,6 +2,7 @@
 from io import BytesIO
 import secrets
 
+import httpx
 import jwt
 import pytest
 from fastapi import FastAPI
@@ -35,15 +36,19 @@ def upload(monkeypatch):
 
     async def post(path, grant, rows=None, **data):
         identities = []
+        specs = []
 
-        async def check(request):
+        async def check(request, spec):
+            specs.append(spec)
             state = request.state
             identities.append((state.auth_method, state.factory_id, state.role, state.user_id))
+            if spec == "SALES_OR_FINANCE":
+                return True
             if grant == "timeout":
                 raise TimeoutError()
             return grant
 
-        monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices", check)
+        monkeypatch.setattr(insight_price_visibility, "can_view_insight_prices_for_spec", check)
         token = jwt.encode({"factoryId": "PREVIEW", "role": "viewer", "userId": 42}, secret, algorithm="HS256")
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post("/api/excel/" + path, headers={"Authorization": "Bearer " + token},
@@ -55,6 +60,7 @@ def upload(monkeypatch):
         if grant is not True:
             for value in ("98765", "54321", "87654", "43210"):
                 assert value not in response.text
+        assert specs == ["UPLOAD"]
         assert identities == [("jwt", "PREVIEW", "viewer", 42)]
         return body
 
@@ -147,3 +153,34 @@ async def test_export_preview_and_inferred_metadata(upload, path, grant, monkeyp
         assert [row[key] for key in HEADERS[3:]] == (expected[3:] if grant else [None, None])
     if not grant:
         assert "period" not in result["metadata"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["detect-regions", "preview", "export/json"])
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_upload_spec_on_java_request(monkeypatch, path, allowed):
+    secret = secrets.token_hex(32)
+    monkeypatch.setenv("INTERNAL_API_SECRET", secret)
+    monkeypatch.setenv("JAVA_API_BASE_URL", "http://127.0.0.1:10010")
+    specs = []
+
+    def check(request):
+        assert request.url.path == "/api/internal/permissions/insight-price-view"
+        spec = request.url.params.get("spec", "SALES_OR_FINANCE")
+        specs.append(spec)
+        return httpx.Response(200, headers={"X-Insight-Price-Spec": spec},
+                              json={"success": True, "data": {"allowed": allowed if spec == "UPLOAD" else True}})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: AsyncClient(transport=httpx.MockTransport(check), **kw))
+    app = FastAPI()
+    app.add_middleware(JWTAuthMiddleware, jwt_secret=secret)
+    app.include_router(excel.router, prefix="/api/excel")
+    token = jwt.encode({"factoryId": "PREVIEW", "role": "viewer", "userId": 42}, secret, algorithm="HS256")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/excel/" + path, headers={"Authorization": "Bearer " + token},
+                                     files={"file": ("orders.xlsx", workbook([HEADERS, *ROWS, *ROWS]))},
+                                     data={"use_llm": "false", "return_content": "true", "data_end_row": "4"})
+    assert response.status_code == 200 and response.json()["success"]
+    assert specs == ["UPLOAD"]
+    for amount in ("98765", "54321"):
+        assert (amount in response.text) is allowed

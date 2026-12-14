@@ -18,11 +18,17 @@ async def test_feedback_revokes_each_price_tier_in_the_persisted_projection(
     projection_client, monkeypatch, first_visible,
 ):
     price_access = AsyncMock()
-    monkeypatch.setattr(analysis_cache.price_projection, "amounts_visible", price_access)
+
+    async def grant(request, spec):
+        if spec == "SALES_OR_FINANCE":
+            return True
+        assert spec == "UPLOAD"
+        return await price_access(request)
+
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", grant)
     # Model a Redis cache miss. A successful feedback response and revoked read
     # must then come from the durable upload projection.
     monkeypatch.setattr(chart_insight, "invalidate", AsyncMock(return_value=False))
-    monkeypatch.setattr(chart_insight, "can_view_insight_prices", price_access)
     monkeypatch.setattr(analysis_cache, "is_revoked", AsyncMock(return_value=False))
 
     auth = projection_auth()

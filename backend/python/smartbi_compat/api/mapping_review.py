@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from smartbi.config import get_pg_pool
 from smartbi.services.domain_standard_fields import ALL_CANONICAL_FIELDS, DOMAIN_FIELDS, REVIEW_DIMENSION_FIELDS
-from smartbi.services.insight_price_visibility import can_view_insight_prices
+from smartbi.services.insight_price_visibility import can_view_upload_prices
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi_compat.auth import AuthContext
 
@@ -109,7 +109,7 @@ async def confirm_mapping(
     if pool is None:
         raise HTTPException(503, "database unavailable")
 
-    chart_source_attested = await can_view_insight_prices(request)
+    chart_source_attested = await can_view_upload_prices(request)
     confirmed = 0
     async with pool.acquire() as conn:
         async with conn.transaction():

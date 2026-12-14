@@ -61,7 +61,7 @@ async def entry(monkeypatch):
         policy.calls += 1
         if policy.error:
             raise policy.error
-        return policy.allowed
+        return policy.allowed if spec == "UPLOAD" else True
 
     async def pool():
         return _Pool()

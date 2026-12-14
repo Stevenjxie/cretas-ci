@@ -1285,13 +1285,71 @@ async def _general_analysis_source(request: GeneralAnalysisRequest, factory_id: 
         return None, None
 
 
-_OPERATING_DIMENSIONS = {
+# AI prose and upload analysis keep their narrower scope. Only structured previews and
+# summaries have the all-row dimension veto.
+_PROSE_DIMENSIONS = {
     "date", "month", "product", "product_name", "category", "store", "region", "channel",
     "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道",
 }
+_OPERATING_DIMENSIONS = _PROSE_DIMENSIONS | {
+    "订单日期", "订单时间", "时间", "年月", "下单时间", "生产日期", "销售日期", "发货日期",
+    "order_date", "order_time", "time", "datetime", "timestamp", "time_period", "production_date", "sales_date",
+    "编码", "编号", "产品编码", "产品编号", "商品编码", "商品编号", "客户编码", "客户编号", "门店编码", "门店编号",
+    "供应商编码", "供应商编号", "订单编号", "订单号", "批次号", "工单号", "sku", "code", "id", "product_code",
+    "product_id", "sku_code", "customer_code", "supplier_code", "store_code", "order_id", "order_no",
+    "产品名", "商品名称", "客户", "客户名称", "供应商", "供应商名称", "门店名称", "商品分类", "产品分类", "状态", "订单状态",
+    "customer", "customer_name", "supplier", "supplier_name", "store_name", "status", "order_status",
+    "省份", "省", "城市", "市", "区域", "网点", "网点名称", "province", "city", "area", "outlet",
+    "币种", "币种代码", "货币代码", "currency", "currency_code",
+}
+# ISO 4217 identifiers (iso-codes), never a free-form currency description.
+_CURRENCY_CODES = frozenset((
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP "
+    "BYN BZD CAD CDF CHF CLP CNY COP CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP "
+    "GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES "
+    "KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRO MUR "
+    "MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB "
+    "RWF SAR SBD SCR SDG SEK SGD SHP SLL SOS SRD SSP STD SVC SYP SZL THB TJS TMT TND TOP TRY TTD "
+    "TWD TZS UAH UGX USD UYU UZS VEF VND VUV WST XAF XAG XAU XBA XBB XBC XBD XCD XDR XOF XPD XPF "
+    "XPT XSU XTS XUA XXX YER ZAR ZMW ZWL MRU STN SLE VES VED UYW ZWG XCG"
+).split())
+_UPLOAD_CURRENCY_CODE_FIELDS = {"币种", "币种代码", "货币代码", "currency", "currency_code"}
+_CURRENCY_NAMES = {"人民币", "美元", "欧元", "英镑", "日元", "港币", "港元", "澳元", "加元", "新加坡元", "韩元", "新台币", "RMB"}
 
 
-def _restricted_operating_rows(rows, *, sample_only=True) -> list[dict]:
+def _safe_upload_dimension(field, value):
+    """Structured upload cells only. Do not relax the checks on prose or AI responses."""
+    from smartbi.services.insight_price_visibility import is_price_label
+
+    if field in _UPLOAD_CURRENCY_CODE_FIELDS:
+        if not isinstance(value, str):
+            return False
+        currency = value.strip().upper()
+        return currency in _CURRENCY_CODES or currency in _CURRENCY_NAMES
+    code = field.endswith(("编码", "编号", "号", "_id", "_code", "_no")) or field in {"sku", "id", "code"}
+    if type(value) is int:
+        return code and value >= 0
+    if not isinstance(value, str):
+        return False
+    text = unicodedata.normalize("NFKC", value).strip()
+    if "元" in text or any(unicodedata.category(c) == "Sc" for c in text) or _restricted_text_has_amount(text):
+        return False
+    if _CELL_DATE.fullmatch(text) or re.fullmatch(r"(?:\d{4}-\d\d?-\d\d?[ T])?\d\d?:\d\d(?::\d\d(?:\.\d+)?)?Z?", text):
+        return True
+    if not re.search(r"\d", text):
+        return True
+    if code and re.fullmatch(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", text):
+        words = re.findall(r"[A-Za-z]+", text.upper())
+        return not any(w in _CURRENCY_CODES or w in {"RMB", "RS", "YUAN"} or is_price_label(w) for w in words)
+    # Preserve the structured product identifiers accepted by the async preview.
+    if field in {"产品名称", "产品名", "产品", "product", "product_name"} and re.fullmatch(
+            r"[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\d+(?:[-_]\d+)*", text):
+        words = text.replace("_", " ").replace("-", " ")
+        return not (is_price_label(words) or (_PRICE_CODE_PREFIXES | _CURRENCY_CODES).intersection(words.upper().split()))
+    return False
+
+
+def _restricted_operating_rows(rows, *, sample_only=True, structured=False) -> list[dict]:
     from smartbi.api.gold_reads import _apply_rbac_strip
 
     restricted = []
@@ -1306,7 +1364,10 @@ def _restricted_operating_rows(rows, *, sample_only=True) -> list[dict]:
                 number = parse_operating_quantity(value)
                 if number is not None:
                     projected[field] = number
-            elif (field.lower() in _OPERATING_DIMENSIONS and isinstance(value, str)
+            elif structured:
+                if field.lower() in _OPERATING_DIMENSIONS and _safe_upload_dimension(field.lower(), value):
+                    projected[field] = value
+            elif (field.lower() in _PROSE_DIMENSIONS and isinstance(value, str)
                   and not contains_amount_label(value)
                   and (sample_only or not contains_amount(value, include_unqualified=True))):
                 projected[field] = value
@@ -1405,7 +1466,7 @@ def _restricted_upload_frame(frame, field_meta=None):
     import pandas as pd
 
     allowed = [col for col in frame.columns
-               if OPERATING_MEASURE.fullmatch(str(col).strip()) or str(col).strip().lower() in _OPERATING_DIMENSIONS]
+               if OPERATING_MEASURE.fullmatch(str(col).strip()) or str(col).strip().lower() in _PROSE_DIMENSIONS]
     records, dropped = [], {}
     for source in frame[allowed].to_dict("records") if allowed else [{}] * len(frame):
         row = {}
@@ -1702,7 +1763,11 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
 async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     factory_id = _require_trusted_factory_id(http_request)
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
-    if upload_id is not None or request.data:
+    probe = (request.context or {}).get("ask_chart_probe")
+    upload_probe = isinstance(probe, dict) and probe.get("upload_id") is not None
+    # Without a selected sheet, the general analysis can still read the tenant's latest upload.
+    fallback = request.allow_tenant_data_fallback and probe is None and not request.chart_context
+    if upload_id is not None or request.data or upload_probe or fallback:
         http_request.state.upload_price_scope = True
     if request.source_scope and upload_id is None:
         raise HTTPException(status_code=422, detail="Default upload scope requires an owned sheet_id")
@@ -1724,6 +1789,11 @@ async def _general_analysis_impl(request: GeneralAnalysisRequest, http_request: 
     selected_upload = request.has_selected_upload(upload_id)
     source = None
     if selected_upload or (request.allow_tenant_data_fallback and not request.data):
+        if not getattr(http_request.state, "upload_price_scope", False):
+            # A business chart follow-up was not handled and will fall through to an upload.
+            http_request.state.upload_price_scope = True
+            if not await can_view_insight_prices(http_request):
+                return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
         source = await _general_analysis_source(request, factory_id, upload_id)
         _, source_upload_id = source
         if source_upload_id is not None or selected_upload or upload_id is not None:
@@ -2381,6 +2451,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 yield _sse_event("done", {"success": False, "answer": failure})
 
             return _analysis_stream_response(http_request, source_failed(), prelocalized=True)
+    if request.allow_tenant_data_fallback and not production_synthesis:
+        http_request.state.upload_price_scope = True
     can_view_prices = await can_view_insight_prices(http_request)
     if not can_view_prices and not production_synthesis:
         async def restricted_events():

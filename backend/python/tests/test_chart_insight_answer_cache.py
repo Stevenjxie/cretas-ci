@@ -50,10 +50,11 @@ def model_result(ctx):
 @pytest.fixture
 async def entry(monkeypatch, analysis_cache):
     monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST", raising=False)
-    async def configured_prices(request):
-        return request.state.role == "finance_manager"
+    async def configured_prices(request, spec):
+        assert spec in {"UPLOAD", "SALES_OR_FINANCE"}
+        return request.state.role == "finance_manager" or (spec == "SALES_OR_FINANCE" and request.state.role == "viewer")
 
-    monkeypatch.setattr(chart_insight, "can_view_insight_prices", configured_prices)
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", configured_prices)
     from smartbi.services.insights.chart_source import ChartMeasure
     async def registered(upload, *_):
         return {

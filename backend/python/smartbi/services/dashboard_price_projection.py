@@ -363,8 +363,23 @@ def restrict(data: Any, mode: str = "dashboard") -> Any:
 
 def monetary_fields(definitions) -> set[str]:
     """Field definitions can veto a quantity alias, never grant visibility to an unknown field."""
+    from smartbi.api.chat import _UPLOAD_CURRENCY_CODE_FIELDS, _OPERATING_DIMENSIONS
+
+    def veto(name, hints):
+        # A currency identifier is not a monetary format. Never exempt the format pattern.
+        for index, hint in enumerate(hints):
+            if (index < 3 and name.lower() in _UPLOAD_CURRENCY_CODE_FIELDS and isinstance(hint, str)
+                    and hint.strip().lower() in _UPLOAD_CURRENCY_CODE_FIELDS):
+                continue
+            if (index in (1, 2) and name.lower() in _OPERATING_DIMENSIONS
+                    and isinstance(hint, str) and hint.strip().lower() == "measure"):
+                return True
+            if names_money(hint):
+                return True
+        return False
+
     return {name.strip() for name, *hints in definitions
-            if isinstance(name, str) and any(names_money(hint) for hint in hints)}
+            if isinstance(name, str) and veto(name.strip(), hints)}
 
 
 def restrict_summary(summary: Any, monetary_names=()) -> Any:
