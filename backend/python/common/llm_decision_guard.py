@@ -36,6 +36,7 @@ class _Circuit:
     retry_at: Optional[float] = None
     probing: bool = False
     generation: int = 0
+    last_failure_seq: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class _Admission:
     slot: str
     circuit: _Circuit
     generation: int
+    seq: int = 0
 
 
 class DecisionsGuard:
@@ -53,6 +55,9 @@ class DecisionsGuard:
         self._inflight: dict[str, Counter[str]] = {}
         self._total_inflight = 0
         self._circuits: dict[tuple[str, str], _Circuit] = {}
+        # Order of admissions and recorded failures. A counter, not a clock: on Windows two events a
+        # few milliseconds apart can read the same monotonic time.
+        self._seq = 0
 
     def admit(self, endpoint: tuple[str, str], slot: str) -> tuple[Optional[_Admission], str]:
         circuit = self._circuits.setdefault(endpoint, _Circuit())
@@ -69,9 +74,10 @@ class DecisionsGuard:
         lanes[slot] += 1
         self._total_inflight += 1
         circuit.probing = circuit.retry_at is not None
-        return _Admission(egress, slot, circuit, circuit.generation), ""
+        self._seq += 1
+        return _Admission(egress, slot, circuit, circuit.generation, self._seq), ""
 
-    def finish(self, admission: _Admission, *, healthy: Optional[bool]) -> None:
+    def finish(self, admission: _Admission, *, healthy: Optional[bool], timeout: bool = False) -> None:
         lanes = self._inflight[admission.egress]
         lanes[admission.slot] -= 1
         if not any(lanes.values()):
@@ -88,7 +94,18 @@ class DecisionsGuard:
         if healthy:
             circuit.failures = 0
             circuit.retry_at = None
+            circuit.last_failure_seq = None
             return
+        # One slow turn sends its choice and its predicate together; when both time out that is one
+        # slow incident, not two. Counted twice it opened the circuit on its own and the next questions
+        # skipped Luna (prod 12-14: 3 timeouts -> 8 cb_open in one worker). A timeout only counts when
+        # its request was admitted after the previous failure was already known. Hard failures
+        # (disconnect, 429, 5xx, bad body) keep counting one each: two of those at once is an outage.
+        if (timeout and circuit.last_failure_seq is not None
+                and admission.seq < circuit.last_failure_seq):
+            return
+        self._seq += 1
+        circuit.last_failure_seq = self._seq
         circuit.failures += 1
         if was_probe or circuit.failures >= DECISIONS_FAILURE_THRESHOLD:
             circuit.retry_at = time.monotonic() + DECISIONS_COOLDOWN_SECONDS
