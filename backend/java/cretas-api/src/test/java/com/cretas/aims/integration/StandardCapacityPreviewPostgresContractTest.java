@@ -65,6 +65,7 @@ class StandardCapacityPreviewPostgresContractTest {
     @Autowired DailyCapacityScheduleGenerator generator;
     private MockMvc mvc;
     private String line;
+    private Long actor;
 
     @BeforeEach
     void setup() {
@@ -80,6 +81,15 @@ class StandardCapacityPreviewPostgresContractTest {
         f.setId(id);
         f.setName(id);
         em.persist(f);
+        User user = new User();
+        user.setFactoryId(id);
+        user.setUsername(id + "-planner");
+        user.setPasswordHash("unused-test-fixture");
+        user.setRoleCode("factory_super_admin");
+        user.setIsActive(true);
+        em.persist(user);
+        em.flush();
+        actor = user.getId();
         ProductionLine l = new ProductionLine();
         l.setFactoryId(id);
         l.setName(id);
@@ -110,7 +120,7 @@ class StandardCapacityPreviewPostgresContractTest {
         p.setPlannedUnit("kg");
         p.setStatus(ProductionPlanStatus.PENDING);
         p.setSourceType(PlanSourceType.MANUAL);
-        p.setCreatedBy(7L);
+        p.setCreatedBy(actor);
         p.setIsLocked(false);
         p.setSkipProcessReporting(false);
         em.persist(p);
@@ -140,7 +150,7 @@ class StandardCapacityPreviewPostgresContractTest {
         var request = new GenerateScheduleRequest();
         request.setPlanDate(DAY);
         request.setPlanIds(List.of("first"));
-        generator.generate("F", request, 7L);
+        generator.generate("F", request, actor);
         em.flush();
         em.clear();
         preview(line, "F-plan").andExpect(status().isOk())
@@ -156,7 +166,7 @@ class StandardCapacityPreviewPostgresContractTest {
         e.setEquipmentCode("oven");
         e.setEquipmentName("oven");
         e.setStatus("scrapped");
-        e.setCreatedBy(7L);
+        e.setCreatedBy(actor);
         em.persist(e);
         em.flush();
         ProductEquipmentRequirement r = new ProductEquipmentRequirement();
@@ -165,7 +175,7 @@ class StandardCapacityPreviewPostgresContractTest {
         r.setEquipmentId(e.getId());
         r.setSource(ProductionLineCapacityConfig.Source.FACTORY_CONFIG);
         r.setActorType(AuthenticatedActorType.FACTORY_USER);
-        r.setActorId(7L);
+        r.setActorId(actor);
         em.persist(r);
         ProductType finished = new ProductType();
         finished.setId("finished");

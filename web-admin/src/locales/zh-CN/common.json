@@ -12,6 +12,7 @@
   "common.capacityB.theory": "周期理论量",
   "common.capacityB.remaining": "待排需求",
   "common.capacityB.suggested": "周期建议量",
+  "common.capacityB.crossLine": "跨线扣减按已保存的占用比例估算。",
   "common.capacityB.history": "历史参考（日）",
   "common.capacityB.raw": "原料投入",
   "common.capacityB.basis": "理论量按单品独占整期计算，各行不可相加。负荷率为已占用和待排所需线日之和除以周期天数。历史参考取前 90 天至少 3 个有量日的中位数，不参与建议。口径 A 单独统计计划内已完成的品项占比。",

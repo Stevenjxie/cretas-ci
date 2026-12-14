@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CS_TOKENS } from '@/styles/csTokens';
+import { formatQty } from './formatQty';
 /**
  * 调度计划详情页
  * 包含甘特图、排程列表、工人分配、概率监控
@@ -89,11 +90,6 @@ const dailyRows = computed(() => {
   }
   return rows.sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order);
 });
-
-function formatQty(value: number | null | undefined) {
-  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
-  return Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-}
 
 /** 推迟区间: 同一天只写一天, 否则「11-10 至 11-12」。 */
 function delayRangeText(delay: DailyAllocationDelay) {
