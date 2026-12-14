@@ -222,12 +222,14 @@ class SelectedTaskClarifyResumeContractTest {
      * replay = 12-15 02:11 线上原数 (完成工序 0.26 / 用户没权限的周转筐报损 0.22 / 继续 0.08 / 摘要 0.07 / 开始工序 0.04,
      * 一个挂起任务) ⇒ 回到挂起的完成工序; noContinue = B540 钉住的 0.39 对 0.36、没有继续类选项 ⇒ 照旧出选项;
      * otherLeading = 有继续类选项但排在最前的不是挂起任务 ⇒ 出选项; value = 原数但带了新值 ⇒ 出选项;
+     * zeroContinue = 原数但继续类选项是 0 分 ⇒ 出选项;
      * denied = 原数但没有写权限 ⇒ 不恢复; olderBest = 模型选中的是更早挂起的那个任务 (栈顶是另一个), 有继续类选项 ⇒ 出选项。
      */
     @ParameterizedTest
     @CsvSource({"EXECUTE,replay", "STREAM,replay", "EXECUTE,noContinue", "STREAM,noContinue",
         "EXECUTE,otherLeading", "STREAM,otherLeading", "EXECUTE,value", "STREAM,value",
-        "EXECUTE,denied", "STREAM,denied", "EXECUTE,olderBest", "STREAM,olderBest"})
+        "EXECUTE,denied", "STREAM,denied", "EXECUTE,olderBest", "STREAM,olderBest",
+        "EXECUTE,zeroContinue", "STREAM,zeroContinue"})
     void nearTieWithSuspendedTask(StreamTurnCollectorEntryParityContractTest.Entry entry, String scenario) throws Exception {
         var h = new StreamTurnCollectorEntryParityContractTest.Harness(entry);
         h.role = "denied".equals(scenario) ? "viewer" : "operator";
@@ -268,7 +270,8 @@ class SelectedTaskClarifyResumeContractTest {
                 ? List.of(c.apply("PROCESS_TASK_QUERY", 0.39), c.apply("WORK_PROCESS_TASK_COMPLETE", 0.36),
                     c.apply("CONTEXT_CONTINUE", 0.1))
                 : List.of(c.apply("WORK_PROCESS_TASK_COMPLETE", 0.26), c.apply("REUSABLE_CONTAINER_LOSS", 0.22),
-                    c.apply("CONTEXT_CONTINUE", 0.08), c.apply("PROCESS_TASK_SUMMARY", 0.07),
+                    c.apply("CONTEXT_CONTINUE", "zeroContinue".equals(scenario) ? 0.0 : 0.08),
+                    c.apply("PROCESS_TASK_SUMMARY", 0.07),
                     c.apply("WORK_PROCESS_TASK_START", 0.04));
         var builder = IntentMatchResult.builder().confidence(0.0)
                 .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(true)

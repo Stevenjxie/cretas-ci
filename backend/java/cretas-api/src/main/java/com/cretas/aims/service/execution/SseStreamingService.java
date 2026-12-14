@@ -2167,12 +2167,6 @@ public class SseStreamingService {
      * 模型候选 (按模型给的顺序) 里排在最前的那件事: 跳过排在它前面的 {@link #CONTINUATION_OPTIONS},
      * 取第一个其它意图码。候选为空 / 只有「继续」类选项 / 遇到空项 = null。
      */
-    /** 模型候选里有没有「继续上一件事」类选项 (只看意图码)。 */
-    static boolean continuationOffered(IntentMatchResult match) {
-        return match != null && match.getTopCandidates() != null && match.getTopCandidates().stream()
-                .anyMatch(c -> c != null && CONTINUATION_OPTIONS.contains(c.getIntentCode()));
-    }
-
     static String leadingTaskCandidate(IntentMatchResult match) {
         if (match == null || match.getTopCandidates() == null) return null;
         for (IntentMatchResult.CandidateIntent candidate : match.getTopCandidates()) {
@@ -2182,6 +2176,13 @@ public class SseStreamingService {
             if (!CONTINUATION_OPTIONS.contains(candidate.getIntentCode())) return candidate.getIntentCode();
         }
         return null;
+    }
+
+    /** 模型候选里有没有分数大于 0 的「继续上一件事」类选项 (只看意图码与模型给的分数; 0 分 = 模型没把它当回事)。 */
+    static boolean continuationOffered(IntentMatchResult match) {
+        return match != null && match.getTopCandidates() != null && match.getTopCandidates().stream()
+                .anyMatch(c -> c != null && CONTINUATION_OPTIONS.contains(c.getIntentCode())
+                        && c.getConfidence() != null && c.getConfidence() > 0.0);
     }
 
     /** 任务状态摘要里的栈顶挂起任务 (level 1 = 最近挂起的) 的意图码; 没有 = null。 */
