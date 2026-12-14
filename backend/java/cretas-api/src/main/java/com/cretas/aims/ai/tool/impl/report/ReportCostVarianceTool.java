@@ -1,14 +1,13 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.OperationalCostVisibility;
 import com.cretas.aims.dto.report.CostVarianceReportDTO;
 import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.PriceMaskResolver;
 import com.cretas.aims.service.ReportService;
 import org.springframework.beans.BeanUtils;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -187,7 +186,7 @@ public class ReportCostVarianceTool extends AbstractBusinessTool {
                 : reportService.getCostVarianceReport(factoryId, startDate, endDate);
 
         // 无权时先投影，也不按隐藏的差异率筛选，避免通过调整阈值推算比率。
-        boolean hidden = costVarianceData.isAmountsHidden() || maskOperationalCost();
+        boolean hidden = costVarianceData.isAmountsHidden() || OperationalCostVisibility.masked(priceMaskResolver);
         if (hidden) {
             costVarianceData = costVarianceData.withoutAmounts();
             varianceThreshold = null;
@@ -306,17 +305,6 @@ public class ReportCostVarianceTool extends AbstractBusinessTool {
         log.info("成本差异报表查询完成 - 工厂ID: {}, 日期范围: {} ~ {}", factoryId, startDate, endDate);
 
         return ReportToolSchemas.withNote(result, productNote);
-    }
-
-    private boolean maskOperationalCost() {
-        try {
-            String authorization = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs
-                    ? attrs.getRequest().getHeader("Authorization") : null;
-            return priceMaskResolver == null || priceMaskResolver.shouldMaskOperationalCost(authorization);
-        } catch (RuntimeException unavailable) {
-            log.warn("Cost variance permission unavailable, masking costs");
-            return true;
-        }
     }
 
     /** 可比时给人看的话 (没有 message 键时通用格式化器会把字段打成 key: value 串, 2026-11-15 Q14)。 */
