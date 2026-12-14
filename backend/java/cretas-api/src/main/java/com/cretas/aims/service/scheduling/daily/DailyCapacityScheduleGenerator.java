@@ -310,9 +310,12 @@ public class DailyCapacityScheduleGenerator {
                 demandDays = demandDays.add(w.remaining().divide(daily, 12, RoundingMode.HALF_UP));
             }
             String status = issues.getOrDefault(id, out.status().name());
-            BigDecimal suggested = issues.containsKey(id) || out.status() == Status.EXCEEDS_HORIZON ? null
-                    : out.days().stream().filter(day -> day.date().isBefore(end))
-                    .map(DayOut::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+            boolean canSuggest = !issues.containsKey(id)
+                    && (out.status() == Status.SCHEDULED || out.status() == Status.NOTHING_REMAINING);
+            BigDecimal suggested = canSuggest
+                    ? out.days().stream().filter(day -> day.date().isBefore(end))
+                            .map(DayOut::quantity).reduce(BigDecimal.ZERO, BigDecimal::add)
+                    : null;
             items.add(new StandardCapacityPreview.Item(id, w.label(), product.getId(), displayName(factoryId, product),
                     w.unit(), product.getDailyCapacityUnit(), daily, daily == null ? null : daily.multiply(period),
                     w.capacity().experience().perDay(), w.joint(),
@@ -394,8 +397,12 @@ public class DailyCapacityScheduleGenerator {
         for (PlanWork w : ordered) {
             ScheduleConstraintReader.PlanConstraint pc = constraints.byPlan().get(w.plan().getId());
             w.notes().addAll(pc.notes());
-            jobs.add(new Job(w.plan().getId(), w.label(), w.plan().getProductTypeId(), w.remaining(),
-                    excluded.contains(w.plan().getId()) ? null : w.capacity().perDay(),
+            BigDecimal perDay = excluded.contains(w.plan().getId()) ? null : w.capacity().perDay();
+            // Match the manual capacity used by generate after converting to the plan unit.
+            if (standardOnly && perDay != null) {
+                perDay = perDay.setScale(DailyCapacityEngine.QTY_SCALE, RoundingMode.HALF_UP);
+            }
+            jobs.add(new Job(w.plan().getId(), w.label(), w.plan().getProductTypeId(), w.remaining(), perDay,
                     null, null, null, pc.equipmentIds(), pc.predecessorPlanIds(),
                     pc.unavailableReason()));
         }

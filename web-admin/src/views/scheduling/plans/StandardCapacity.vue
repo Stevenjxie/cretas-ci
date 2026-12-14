@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { i18n } from '@/i18n';
+import { getErrorMessage } from '@/utils/errorToast';
+import { formatQty } from './formatQty';
 import { previewStandardCapacity, type StandardCapacityPreview } from '@/api/scheduling';
 
 const props = defineProps<{ factoryId: string; firstDay: string; lineId: string; planIds: string[] }>();
@@ -8,35 +10,37 @@ const t = i18n.global.t;
 const days = ref(1);
 const result = ref<StandardCapacityPreview>();
 const loading = ref(false);
-const failed = ref(false);
+const errorMessage = ref('');
 let revision = 0;
 watch(() => [props.factoryId, props.firstDay, props.lineId, days.value, ...props.planIds], () => {
   revision++;
-  loading.value = failed.value = false;
+  loading.value = false;
+  errorMessage.value = '';
   result.value = undefined;
 }, { flush: 'sync' });
 
 async function preview() {
   const current = ++revision;
   loading.value = true;
-  failed.value = false;
+  errorMessage.value = '';
   result.value = undefined;
   try {
     const response = await previewStandardCapacity(props.factoryId, {
       firstDay: props.firstDay, days: days.value, productionLineId: props.lineId, planIds: [...props.planIds],
     });
     if (current !== revision) return;
-    if (!response.success || !response.data) failed.value = true;
+    if (!response.success || !response.data) errorMessage.value = response.message?.trim() || t('common.capacityB.error');
     else result.value = response.data;
-  } catch {
-    if (current === revision) failed.value = true;
+  } catch (error) {
+    if (current === revision) errorMessage.value = getErrorMessage(error, '').trim() || t('common.capacityB.error');
   } finally {
     if (current === revision) loading.value = false;
   }
 }
 
 function amount(value: number | null | undefined, unit: string) {
-  return value == null ? '—' : `${value} ${unit}`;
+  const formatted = formatQty(value);
+  return formatted === '—' ? formatted : `${formatted} ${unit}`;
 }
 </script>
 
@@ -54,7 +58,7 @@ function amount(value: number | null | undefined, unit: string) {
       </el-button>
     </div>
     <p>{{ t('common.capacityB.note') }}</p>
-    <p v-if="failed" role="alert">{{ t('common.capacityB.error') }}</p>
+    <p v-if="errorMessage" role="alert">{{ errorMessage }}</p>
     <div v-if="result" aria-live="polite">
       <div class="toolbar">
         <strong>{{ result.lineName }} · {{ result.firstDay }}</strong>
@@ -72,7 +76,9 @@ function amount(value: number | null | undefined, unit: string) {
             <th>{{ t('common.capacityB.standard') }}</th>
             <th>{{ t('common.capacityB.theory') }}</th>
             <th>{{ t('common.capacityB.remaining') }}</th>
-            <th>{{ t('common.capacityB.suggested') }}</th>
+            <th>{{ t('common.capacityB.suggested') }}
+              <small class="estimate">{{ t('common.capacityB.crossLine') }}</small>
+            </th>
             <th>{{ t('common.capacityB.history') }}</th>
           </tr></thead>
           <tbody>
@@ -82,7 +88,9 @@ function amount(value: number | null | undefined, unit: string) {
                 <td>{{ amount(item.standardPerDay, item.unit) }}</td>
                 <td>{{ amount(item.theoretical, item.unit) }}</td>
                 <td>{{ amount(item.remaining, item.unit) }}</td>
-                <td><strong>{{ amount(item.suggested, item.unit) }}</strong></td>
+                <td><strong :title="item.suggested == null ? t('common.capacityB.' + item.status) : undefined">
+                  {{ amount(item.suggested, item.unit) }}
+                </strong></td>
                 <td>{{ amount(item.historyPerDay, item.unit) }}
                   <small v-if="item.rawInputHistory">{{ t('common.capacityB.raw') }}</small>
                 </td>
@@ -108,6 +116,7 @@ function amount(value: number | null | undefined, unit: string) {
 select { margin-inline-start: 6px; padding: 5px; border: 1px solid var(--el-border-color); border-radius: 4px; }
 p { font-size: 13px; color: var(--el-text-color-regular); line-height: 1.6; }
 .scroll { overflow-x: auto; margin-top: 12px; }
+.estimate { display: block; max-width: 22em; font-weight: normal; color: var(--el-text-color-regular); }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: start; padding: 9px; border-bottom: 1px solid var(--el-border-color-lighter); }
 th { background: var(--el-fill-color-light); }

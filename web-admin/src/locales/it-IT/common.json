@@ -12,6 +12,7 @@
   "common.capacityB.theory": "Massimo nel periodo",
   "common.capacityB.remaining": "Fabbisogno",
   "common.capacityB.suggested": "Quantità suggerita",
+  "common.capacityB.crossLine": "La detrazione per le altre linee è stimata dalle quote salvate.",
   "common.capacityB.history": "Storico giornaliero",
   "common.capacityB.raw": "Quantità in ingresso di materie prime",
   "common.capacityB.basis": "I massimi presuppongono uso esclusivo e non si sommano. Il carico è dato dai giorni linea occupati e richiesti divisi per i giorni del periodo. Lo storico è la mediana di almeno 3 giorni attivi negli ultimi 90, esclusa dai suggerimenti. A misura separatamente la quota di voci pianificate completate.",
