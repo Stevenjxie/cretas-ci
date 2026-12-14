@@ -1518,10 +1518,8 @@ Return JSON:
         regions: List[TableRegion] = []
         for r_idx, (start, end) in enumerate(region_bounds):
             header_cells = rows[start]
-            preview_cols = [
-                str(c).strip() for c in header_cells
-                if c is not None and str(c).strip() != ""
-            ]
+            # Keep blank positions aligned with preview_data for permission checks.
+            preview_cols = [str(c).strip() if c is not None else "" for c in header_cells]
 
             if self._is_all_numeric(header_cells):
                 logger.debug(
