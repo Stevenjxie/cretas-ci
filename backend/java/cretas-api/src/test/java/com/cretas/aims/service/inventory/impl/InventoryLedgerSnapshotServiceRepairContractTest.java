@@ -347,6 +347,8 @@ class InventoryLedgerSnapshotServiceRepairContractTest {
         line.setUnit("kg");
         line.setOpeningQty(new BigDecimal(qty));
         line.setClosingQty(new BigDecimal(qty));
+        line.setCustomerOpeningQty(BigDecimal.ZERO);
+        line.setCustomerClosingQty(BigDecimal.ZERO);
         line.setClosingAmount(amount == null ? null : new BigDecimal(amount));
         line.setMovingAvgUnitPrice(unitPrice == null ? null : new BigDecimal(unitPrice));
         return line;

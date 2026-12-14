@@ -215,10 +215,14 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         return postings;
     }
 
+    private static final String CUSTOMER_DOCS = "('"
+            + String.join("', '", InventoryInboundSummaryService.CUSTOMER_MATERIAL_SOURCES) + "')";
+
     // 需求单的分配记录连接源批和生产仓批。委外单已经逐笔保存双方批次 ID。
     private static final String INTERNAL_MOVEMENTS = """
             WITH requisition_allocations AS (
                 SELECT DISTINCT r.id AS requisition_id, i.id AS item_id, w.id AS workshop_batch_id,
+                    %1$s AS customer, (%1$s <> %2$s) AS conflicting,
                     COALESCE(w.warehouse_id, r.target_warehouse_id) AS workshop_warehouse_id,
                     w.inbound_date AS workshop_inbound_date,
                     s.id AS source_batch_id, s.warehouse_id AS source_warehouse_id, s.inbound_date AS source_inbound_date,
@@ -244,6 +248,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             ),
             requisition_return_pairs AS (
                 SELECT DISTINCT a.requisition_id, a.item_id, a.source_batch_id, a.source_warehouse_id,
+                    a.customer, a.conflicting,
                     a.source_inbound_date, a.workshop_warehouse_id,
                     MIN(a.workshop_inbound_date) OVER (
                         PARTITION BY a.requisition_id, a.item_id, a.source_batch_id, a.workshop_warehouse_id
@@ -253,20 +258,21 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             movements AS (
                 SELECT moved_at, quantity, source_warehouse_id, workshop_warehouse_id AS target_warehouse_id,
                     source_inbound_date, workshop_inbound_date AS target_inbound_date,
-                    TRUE AS creates_target, FALSE AS wastage
+                    TRUE AS creates_target, FALSE AS wastage, customer, conflicting
                 FROM requisition_allocations
                 UNION ALL
                 SELECT COALESCE(c.consumed_at, c.consumption_time), -c.quantity,
                     a.workshop_warehouse_id, a.source_warehouse_id,
-                    a.workshop_inbound_date, a.source_inbound_date, FALSE, FALSE
+                    a.workshop_inbound_date, a.source_inbound_date, FALSE, FALSE, a.customer, a.conflicting
                 FROM material_consumptions c JOIN requisition_return_pairs a ON a.source_batch_id = c.batch_id
                     AND (c.notes = CONCAT('production material return: requisition=', a.requisition_id, ', item=', a.item_id)
-                        OR c.notes LIKE CONCAT('production material return: requisition=', a.requisition_id, ', item=', a.item_id, ', reason=%'))
+                        OR c.notes LIKE CONCAT('production material return: requisition=', a.requisition_id, ', item=', a.item_id, ', reason=%%'))
                 WHERE c.factory_id = :fid AND c.material_type_id = :mid
                     AND c.source_type = 'MATERIAL_RETURN' AND c.deleted_at IS NULL
                 UNION ALL
                 SELECT r.closed_at, i.wastage_qty, a.workshop_warehouse_id, NULL,
-                    MIN(a.workshop_inbound_date), NULL, FALSE, TRUE
+                    MIN(a.workshop_inbound_date), NULL, FALSE, TRUE,
+                    BOOL_OR(a.customer), BOOL_OR(a.conflicting) OR BOOL_OR(a.customer) <> BOOL_AND(a.customer)
                 FROM requisition_allocations a
                 JOIN (
                     SELECT id, material_type_id, wastage_qty
@@ -278,7 +284,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 GROUP BY r.closed_at, i.id, i.wastage_qty, a.workshop_warehouse_id
                 UNION ALL
                 SELECT CAST(o.biz_date AS timestamp), o.quantity, s.warehouse_id, t.warehouse_id,
-                    s.inbound_date, t.inbound_date, o.movement_type = 'ISSUE', FALSE
+                    s.inbound_date, t.inbound_date, o.movement_type = 'ISSUE', FALSE, %1$s, %1$s <> %3$s
                 FROM outsource_movements o
                 JOIN material_batches s ON s.factory_id = o.factory_id AND s.id = o.source_batch_id
                     AND s.material_type_id = o.material_type_id AND s.deleted_at IS NULL
@@ -295,15 +301,16 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                         AND (:factoryWide OR source_warehouse_id = :warehouseId) THEN quantity ELSE 0 END
                     - CASE WHEN NOT creates_target AND target_inbound_date < :fromDay
                         AND (:factoryWide OR target_warehouse_id = :warehouseId) THEN quantity ELSE 0 END
-                ), 0)
+                ), 0), BOOL_OR(conflicting)
             FROM movements WHERE moved_at >= :fromTime AND moved_at < :untilTime
-            """;
+              AND (NOT :customerOnly OR customer)
+            """.formatted(customerSql("s"), customerSql("w"), customerSql("t"));
 
     private record InternalMovement(BigDecimal inbound, BigDecimal outbound, BigDecimal wastage, BigDecimal openingUndo) {
     }
 
     private InternalMovement internalMovement(String factoryId, String materialTypeId, LocalDate from, LocalDate until,
-                                              String warehouseId) {
+                                              String warehouseId, boolean customerOnly) {
         Long batchCount = em.createQuery("""
                 SELECT COUNT(b.id) FROM MaterialBatch b
                 WHERE b.factoryId = :fid AND b.materialTypeId = :mid
@@ -316,8 +323,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("warehouseId", warehouseId == null ? "" : warehouseId)
                 .setParameter("factoryWide", warehouseId == null)
+                .setParameter("customerOnly", customerOnly)
                 .setParameter("fromDay", from).setParameter("fromTime", from.atStartOfDay())
                 .setParameter("untilTime", until.atStartOfDay()).getSingleResult();
+        if (Boolean.TRUE.equals(sums[4])) throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
         return new InternalMovement(toBD(sums[0]), toBD(sums[1]), toBD(sums[2]), toBD(sums[3]));
     }
 
@@ -530,6 +539,15 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         }
         // B669-AMT: 末列「其中客户来料数量」— 入库数量里不计本厂成本的部分 (追加在末尾, 不移动既有列)
         header.add(ledgerLabel("customerSuppliedInboundQty"));
+        header.add(ledgerLabel("customerOpeningQty"));
+        header.add(ledgerLabel("customerOutboundProductionQty"));
+        header.add(ledgerLabel("customerOutboundSalesQty"));
+        header.add(ledgerLabel("customerTransferInQty"));
+        header.add(ledgerLabel("customerTransferOutQty"));
+        header.add(ledgerLabel("customerStocktakeProfitQty"));
+        header.add(ledgerLabel("customerStocktakeLossQty"));
+        header.add(ledgerLabel("customerSampleConsumptionQty"));
+        header.add(ledgerLabel("customerClosingQty"));
         return header;
     }
 
@@ -541,27 +559,17 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         List<String> parts = new ArrayList<>();
         String name = nvlStr(line.getMaterialName());
         String unit = nvlStr(line.getUnit());
-        if (line.getInboundQty() != null && line.getInboundQty().compareTo(java.math.BigDecimal.ZERO) != 0) {
-            parts.add(buildKingdeeMovementSummary("inbound", null, name, line.getInboundQty(), unit));
-        }
-        if (line.getOutboundProductionQty() != null && line.getOutboundProductionQty().compareTo(java.math.BigDecimal.ZERO) != 0) {
-            parts.add(buildKingdeeMovementSummary("production", null, name, line.getOutboundProductionQty(), unit));
-        }
-        if (line.getOutboundSalesQty() != null && line.getOutboundSalesQty().compareTo(java.math.BigDecimal.ZERO) != 0) {
-            parts.add(buildKingdeeMovementSummary("sales", null, name, line.getOutboundSalesQty(), unit));
-        }
-        if (line.getTransferInQty() != null && line.getTransferInQty().compareTo(java.math.BigDecimal.ZERO) != 0) {
-            parts.add(buildKingdeeMovementSummary("transfer_in", null, name, line.getTransferInQty(), unit));
-        }
-        if (line.getTransferOutQty() != null && line.getTransferOutQty().compareTo(java.math.BigDecimal.ZERO) != 0) {
-            parts.add(buildKingdeeMovementSummary("transfer_out", null, name, line.getTransferOutQty(), unit));
-        }
-        if (line.getStocktakeProfitQty() != null && line.getStocktakeProfitQty().compareTo(java.math.BigDecimal.ZERO) != 0) {
-            parts.add(buildKingdeeMovementSummary("stocktake_profit", null, name, line.getStocktakeProfitQty(), unit));
-        }
-        if (line.getStocktakeLossQty() != null && line.getStocktakeLossQty().compareTo(java.math.BigDecimal.ZERO) != 0) {
-            parts.add(buildKingdeeMovementSummary("stocktake_loss", null, name, line.getStocktakeLossQty(), unit));
-        }
+        Map<String, BigDecimal> own = new LinkedHashMap<>();
+        own.put("inbound", nvl(line.getInboundQty()).subtract(nvl(line.getCustomerSuppliedInboundQty())));
+        own.put("production", nvl(line.getOutboundProductionQty()).subtract(nvl(line.getCustomerOutboundProductionQty())));
+        own.put("sales", nvl(line.getOutboundSalesQty()).subtract(nvl(line.getCustomerOutboundSalesQty())));
+        own.put("transfer_in", nvl(line.getTransferInQty()).subtract(nvl(line.getCustomerTransferInQty())));
+        own.put("transfer_out", nvl(line.getTransferOutQty()).subtract(nvl(line.getCustomerTransferOutQty())));
+        own.put("stocktake_profit", nvl(line.getStocktakeProfitQty()).subtract(nvl(line.getCustomerStocktakeProfitQty())));
+        own.put("stocktake_loss", nvl(line.getStocktakeLossQty()).subtract(nvl(line.getCustomerStocktakeLossQty())));
+        own.forEach((kind, qty) -> {
+            if (qty.signum() != 0) parts.add(buildKingdeeMovementSummary(kind, null, name, qty, unit));
+        });
         return parts.isEmpty() ? "" : String.join("; ", parts);
     }
 
@@ -599,6 +607,15 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     buildKingdeeReferenceSummary(line)));
         }
         row.add(qtyCell(line.getCustomerSuppliedInboundQty()));
+        row.add(qtyCell(line.getCustomerOpeningQty()));
+        row.add(qtyCell(line.getCustomerOutboundProductionQty()));
+        row.add(qtyCell(line.getCustomerOutboundSalesQty()));
+        row.add(qtyCell(line.getCustomerTransferInQty()));
+        row.add(qtyCell(line.getCustomerTransferOutQty()));
+        row.add(qtyCell(line.getCustomerStocktakeProfitQty()));
+        row.add(qtyCell(line.getCustomerStocktakeLossQty()));
+        row.add(qtyCell(line.getCustomerSampleConsumptionQty()));
+        row.add(qtyCell(line.getCustomerClosingQty()));
         return row;
     }
 
@@ -622,7 +639,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             rows.get(0).add(ledgerLabel("unknownReason"));
             for (int i = 0; i < lines.size(); i++) {
                 var line = lines.get(i);
-                rows.get(i + 1).add(line.isQuantityUnknown() ? ledgerLabel("invalidReversal") : "");
+                rows.get(i + 1).add(line.isQuantityUnknown() ? ledgerLabel(switch (line.getUnknownReason()) {
+                    case "LEGACY_OWNERSHIP_UNKNOWN" -> "legacyOwnership";
+                    case "NEGATIVE_OWN_STOCK" -> "negativeStock";
+                    case "OWNERSHIP_UNRESOLVED" -> "unknownOwnership";
+                    default -> "invalidReversal";
+                }) : "");
             }
         }
         if (lines.stream().noneMatch(line -> line.getSampleConsumptionQty() != null)) {
@@ -689,143 +711,129 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                                               LocalDate start, LocalDate end,
                                               InventoryLedgerSnapshot openingSnap,
                                               InventoryLedgerService.LedgerReadMode readMode, String warehouseId) {
-        if (hasInvalidReversalLinks(factoryId, mt.getId(), warehouseId)) {
+        try {
+            if (hasInvalidReversalLinks(factoryId, mt.getId(), warehouseId)) {
+                throw new UnknownBalance("INVALID_SETTLEMENT_REVERSAL");
+            }
+            OpeningBalance opening = warehouseId == null
+                    ? resolveOpening(factoryId, mt.getId(), start, openingSnap, readMode)
+                    : reconstructOpening(factoryId, mt.getId(), start, warehouseId);
+            return calculatePeriod(factoryId, mt, start, end, opening, openingSnap != null, readMode, warehouseId);
+        } catch (UnknownBalance e) {
             return InventoryLedgerLineDTO.builder()
                     .materialTypeId(mt.getId()).materialCode(mt.getCode()).materialName(mt.getName()).unit(mt.getUnit())
-                    .quantityUnknown(true).unknownReason("INVALID_SETTLEMENT_REVERSAL")
+                    .quantityUnknown(true).unknownReason(e.getMessage())
                     .openingAmountUnknown(true).inboundAmountUnknown(true).build();
         }
-        // === 期初 (2026-07 修复: 滚算至 start 前一天真实结存, 不透传可能过期的快照) ===
-        OpeningBalance opening;
-        if (warehouseId == null) {
-            opening = resolveOpening(factoryId, mt.getId(), start, openingSnap, readMode);
-        } else {
-            assertLegacyTransfersReconstructable(factoryId, mt.getId(), start);
-            opening = new OpeningBalance(aggregateBatchQtyBefore(factoryId, mt.getId(), start, warehouseId), null);
+    }
+
+    private static final class UnknownBalance extends RuntimeException {
+        UnknownBalance(String reason) { super(reason); }
+    }
+
+    private record Movement(BigDecimal production, BigDecimal sales, BigDecimal transferIn, BigDecimal transferOut,
+                            BigDecimal gain, BigDecimal loss, BigDecimal sample) {
+        static final Movement EMPTY = new Movement(ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO);
+
+        BigDecimal outbound() { return production.add(sales).add(transferOut); }
+
+        BigDecimal closing(BigDecimal opening, BigDecimal inbound) {
+            return opening.add(inbound).add(transferIn).subtract(outbound()).add(gain).subtract(loss)
+                    .subtract(sample).setScale(QTY_SCALE, RoundingMode.HALF_UP);
         }
-        BigDecimal openingQty = opening.qty();
-        BigDecimal openingAmount = opening.amount(); // PriceSensitive — may be null for warehouse role
+    }
 
-        // === 入库 (PurchaseReceiveItem) ===
-        BigDecimal inboundQty = aggregateInboundQty(factoryId, mt.getId(), start, end, warehouseId);
-        InboundValuation inboundValuation = aggregateInboundAmount(factoryId, mt.getId(), start, end, warehouseId);
-        BigDecimal inboundAmount = inboundValuation.amount();
-        // B669-AMT r2: 客户来料数量仍在移动均价分母里 (同 main 口径), 出库不分归属前保证金额守恒、期末不为负
+    private Movement movements(String factoryId, String mid, LocalDate start, LocalDate end, boolean withSnapshot,
+                               LedgerReadMode mode, String warehouseId, boolean customerOnly) {
+        InternalMovement internal = internalMovement(factoryId, mid, start, end.plusDays(1), warehouseId, customerOnly);
+        return new Movement(
+                aggregateProductionOutQty(factoryId, mid, start, end, mode, warehouseId, customerOnly).add(internal.wastage()),
+                aggregateSalesOutQty(factoryId, mid, start, end),
+                aggregateTransferQty(factoryId, mid, start, end, true, mode, withSnapshot, warehouseId, customerOnly)
+                        .add(internal.inbound()),
+                aggregateTransferQty(factoryId, mid, start, end, false, mode, withSnapshot, warehouseId, customerOnly)
+                        .add(internal.outbound()),
+                aggregateStocktakeProfitQty(factoryId, mid, start, end, mode, warehouseId, customerOnly),
+                aggregateStocktakeLossQty(factoryId, mid, start, end, mode, warehouseId, customerOnly),
+                aggregateSampleConsumptionQty(factoryId, mid, start, end, warehouseId, customerOnly));
+    }
 
-        // === 出库-生产领用 (MaterialBatch usedQuantity 变化) ===
-        InternalMovement internal = internalMovement(factoryId, mt.getId(), start, end.plusDays(1), warehouseId);
-        BigDecimal outboundProductionQty = aggregateProductionOutQty(factoryId, mt.getId(), start, end, readMode, warehouseId)
-                .add(internal.wastage());
+    /** A gap and a visible period use identical postings, rounding and ownership checks. */
+    private InventoryLedgerLineDTO calculatePeriod(String factoryId, RawMaterialType mt, LocalDate start, LocalDate end,
+                                                   OpeningBalance opening, boolean withSnapshot,
+                                                   LedgerReadMode mode, String warehouseId) {
+        String mid = mt.getId();
+        verifyAttribution(factoryId, mid, start, end);
+        BigDecimal inboundQty = aggregateInboundQty(factoryId, mid, start, end, warehouseId);
+        InboundValuation inbound = aggregateInboundAmount(factoryId, mid, start, end, warehouseId);
+        Movement total = movements(factoryId, mid, start, end, withSnapshot, mode, warehouseId, false);
+        Movement customer = hasCustomerOwnedHistory(factoryId, mid, end)
+                ? movements(factoryId, mid, start, end, withSnapshot, mode, warehouseId, true) : Movement.EMPTY;
+        BigDecimal profitAmount = aggregateStocktakeProfitAmount(factoryId, mid, start, end, mode, warehouseId);
+        BigDecimal lossAmount = aggregateStocktakeLossAmount(factoryId, mid, start, end, mode, warehouseId);
+        boolean adjustmentUnknown = (total.gain().compareTo(customer.gain()) != 0 && profitAmount == null)
+                || (total.loss().compareTo(customer.loss()) != 0 && lossAmount == null);
+        BigDecimal adjustAmount = !adjustmentUnknown && (profitAmount != null || lossAmount != null)
+                ? nvl(profitAmount).subtract(nvl(lossAmount)).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP) : null;
+        BigDecimal closingQty = total.closing(opening.qty(), inboundQty);
+        BigDecimal customerClosing = customer.closing(opening.customer(), inbound.customerQty());
+        BigDecimal ownClosing = closingQty.subtract(customerClosing);
+        BigDecimal ownInbound = inboundQty.subtract(inbound.customerQty());
+        BigDecimal ownOutbound = total.outbound().subtract(customer.outbound());
+        BigDecimal ownTransferIn = total.transferIn().subtract(customer.transferIn());
+        BigDecimal ownAvailable = opening.own().add(ownInbound);
+        BigDecimal availableAmount = nvl(opening.amount()).add(nvl(inbound.amount()));
+        if (opening.own().signum() < 0 || opening.customer().signum() < 0 || ownClosing.signum() < 0
+                || customerClosing.signum() < 0 || ownInbound.signum() < 0 || availableAmount.signum() < 0) {
+            throw new UnknownBalance("NEGATIVE_OWN_STOCK");
+        }
 
-        // === 出库-销售出货 (SalesDeliveryItem / SalesDeliveryRecord) ===
-        BigDecimal outboundSalesQty = aggregateSalesOutQty(factoryId, mt.getId(), start, end);
-
-        // === 调拨 ===
-        BigDecimal transferInQty = aggregateTransferQty(factoryId, mt.getId(), start, end, true, readMode, openingSnap != null, warehouseId);
-        BigDecimal transferOutQty = aggregateTransferQty(factoryId, mt.getId(), start, end, false, readMode, openingSnap != null, warehouseId);
-        transferInQty = transferInQty.add(internal.inbound());
-        transferOutQty = transferOutQty.add(internal.outbound());
-
-        // === 盘盈/损 (MaterialBatchAdjustment) — W8: 分列 ===
-        BigDecimal profitQty = aggregateStocktakeProfitQty(factoryId, mt.getId(), start, end, readMode, warehouseId);
-        BigDecimal lossQty = aggregateStocktakeLossQty(factoryId, mt.getId(), start, end, readMode, warehouseId);
-        // adjustQty 保留向后兼容: 净调整 = profitQty - lossQty
-        BigDecimal adjustQty = nvl(profitQty).subtract(nvl(lossQty))
-                .setScale(QTY_SCALE, RoundingMode.HALF_UP);
-        BigDecimal profitAmount = aggregateStocktakeProfitAmount(factoryId, mt.getId(), start, end, readMode, warehouseId);
-        BigDecimal lossAmount = aggregateStocktakeLossAmount(factoryId, mt.getId(), start, end, readMode, warehouseId);
-        // adjustAmount 保留向后兼容: 净金额 = profitAmount - lossAmount (诚实 null 当两者均 null)
-        BigDecimal adjustAmount = (profitAmount != null || lossAmount != null)
-                ? nvl(profitAmount).subtract(nvl(lossAmount)).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP)
-                : null;
-
-        // === 期末 ===
-        BigDecimal nonTransferOut = nvl(outboundProductionQty).add(nvl(outboundSalesQty));
-        BigDecimal totalOut = nonTransferOut.add(nvl(transferOutQty));
-        BigDecimal closingBeforeSample = nvl(openingQty)
-                .add(nvl(inboundQty))
-                .subtract(totalOut)
-                .add(nvl(transferInQty))
-                .add(nvl(adjustQty));
-        closingBeforeSample = closingBeforeSample.setScale(QTY_SCALE, RoundingMode.HALF_UP);
-        // 抽样消耗只减数量, 不进费用: 下面的金额与均价仍按扣抽样之前的数量算 (Steve 2026-11-23)
-        BigDecimal sampleQty = aggregateSampleConsumptionQty(factoryId, mt.getId(), start, end, warehouseId);
-        BigDecimal closingQty = closingBeforeSample.subtract(sampleQty).setScale(QTY_SCALE, RoundingMode.HALF_UP);
-
-        // 期末金额 (诚实 null 当无价格时)
         BigDecimal closingAmount = null;
         BigDecimal movingAvgUnitPrice = null;
         BigDecimal outboundAmount = null;
-
-        boolean amountKnown = !opening.unknown() && !inboundValuation.unknown();
-        if (amountKnown && (inboundAmount != null || openingAmount != null)) {
-            // 若任一金额有值, 估算期末金额 = 期初金额 + 入库金额 +/- 调整金额
-            BigDecimal inAmount = nvl(inboundAmount);
-            BigDecimal adjAmount = nvl(adjustAmount);
-            BigDecimal openAmt = nvl(openingAmount);
-            // 出库金额: 按移动均价 (期初均价 * 出库量) 估算
-            BigDecimal avgPrice = (openAmt.add(inAmount).compareTo(ZERO) >= 0
-                    && nvl(openingQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
-                    ? openAmt.add(inAmount)
-                    .divide(nvl(openingQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
-                    : null;
-
-            if (avgPrice != null) {
-                BigDecimal outAmt = nonTransferOut.multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                BigDecimal transferInAmt = nvl(transferInQty).multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                BigDecimal transferOutAmt = nvl(transferOutQty).multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                closingAmount = openAmt.add(inAmount).subtract(outAmt)
-                        .add(transferInAmt).subtract(transferOutAmt).add(adjAmount)
-                        .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                if (closingBeforeSample.compareTo(ZERO) > 0) {
-                    movingAvgUnitPrice = closingAmount.divide(closingBeforeSample, PRICE_SCALE, RoundingMode.HALF_UP);
-                }
-                // 库存耗尽时没有期末均价，沿用扣减时的均价。缺少计价依据时保留 null。
-                outboundAmount = totalOut.multiply(movingAvgUnitPrice != null ? movingAvgUnitPrice : avgPrice)
-                        .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        if (!opening.unknown() && !inbound.unknown() && !adjustmentUnknown && ownAvailable.signum() > 0
+                && (inbound.amount() != null || opening.amount() != null)) {
+            // Round once per posted amount, never multiply the rounded display price.
+            BigDecimal transferAmount = availableAmount.multiply(ownTransferIn)
+                    .divide(ownAvailable, AMOUNT_SCALE, RoundingMode.HALF_UP);
+            outboundAmount = availableAmount.multiply(ownOutbound)
+                    .divide(ownAvailable, AMOUNT_SCALE, RoundingMode.HALF_UP);
+            closingAmount = availableAmount.add(transferAmount).subtract(outboundAmount).add(nvl(adjustAmount))
+                    .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+            if (closingAmount.signum() < 0) throw new UnknownBalance("NEGATIVE_OWN_STOCK");
+            // Sampling changes physical quantity only. Depleted stock has no closing unit price.
+            if (ownClosing.add(total.sample()).subtract(customer.sample()).signum() > 0) {
+                movingAvgUnitPrice = availableAmount.divide(ownAvailable, PRICE_SCALE, RoundingMode.HALF_UP);
             }
         }
 
         return InventoryLedgerLineDTO.builder()
-                .materialTypeId(mt.getId())
-                .materialCode(mt.getCode())
-                .materialName(mt.getName())
-                .unit(mt.getUnit())
-                .openingQty(openingQty)
-                .openingAmount(openingAmount)
-                .openingAmountUnknown(opening.unknown())
-                .inboundAmountUnknown(inboundValuation.unknown())
-                .inboundQty(inboundQty)
-                .inboundAmount(inboundAmount)
-                .customerSuppliedInboundQty(inboundValuation.customerQty().signum() == 0 ? null : inboundValuation.customerQty())
-                .outboundProductionQty(outboundProductionQty)
-                .outboundSalesQty(outboundSalesQty)
-                .transferInQty(transferInQty)
-                .transferOutQty(transferOutQty)
-                .adjustQty(adjustQty)
-                .adjustAmount(adjustAmount)
-                // W8: 盘盈/盘损分列
-                .stocktakeProfitQty(profitQty)
-                .stocktakeLossQty(lossQty)
-                .sampleConsumptionQty(sampleQty.signum() == 0 ? null : sampleQty)
-                .stocktakeProfitAmount(profitAmount)
-                .stocktakeLossAmount(lossAmount)
-                .closingQty(closingQty)
-                .closingAmount(closingAmount)
-                .outboundAmount(outboundAmount)
-                .movingAvgUnitPrice(movingAvgUnitPrice)
-                .build();
+                .materialTypeId(mid).materialCode(mt.getCode()).materialName(mt.getName()).unit(mt.getUnit())
+                .openingQty(opening.qty()).openingAmount(opening.amount()).openingAmountUnknown(opening.unknown())
+                .inboundQty(inboundQty).inboundAmount(inbound.amount()).inboundAmountUnknown(inbound.unknown())
+                .adjustmentAmountUnknown(adjustmentUnknown)
+                .ownOpeningQty(opening.own()).ownInboundQty(ownInbound).ownOutboundQty(ownOutbound).ownClosingQty(ownClosing)
+                .customerOpeningQty(opening.customer())
+                .customerSuppliedInboundQty(inbound.customerQty().signum() == 0 ? null : inbound.customerQty())
+                .customerOutboundProductionQty(customer.production()).customerOutboundSalesQty(customer.sales())
+                .customerTransferInQty(customer.transferIn()).customerTransferOutQty(customer.transferOut())
+                .customerStocktakeProfitQty(customer.gain()).customerStocktakeLossQty(customer.loss())
+                .customerSampleConsumptionQty(customer.sample()).customerClosingQty(customerClosing)
+                .outboundProductionQty(total.production()).outboundSalesQty(total.sales())
+                .transferInQty(total.transferIn()).transferOutQty(total.transferOut())
+                .adjustQty(total.gain().subtract(total.loss()).setScale(QTY_SCALE, RoundingMode.HALF_UP))
+                .adjustAmount(adjustAmount).stocktakeProfitQty(total.gain()).stocktakeLossQty(total.loss())
+                .sampleConsumptionQty(total.sample().signum() == 0 ? null : total.sample())
+                .stocktakeProfitAmount(profitAmount).stocktakeLossAmount(lossAmount)
+                .closingQty(closingQty).closingAmount(closingAmount).outboundAmount(outboundAmount)
+                .movingAvgUnitPrice(movingAvgUnitPrice).build();
     }
 
-    // ========================= 期初解析 (2026-07 修复: 滚算至 startDate 前一天) =========================
-
-    /** 期初结存 (数量 + 金额, 金额诚实 null 当无法计算价格时). */
-    private record OpeningBalance(BigDecimal qty, BigDecimal amount) {
-        boolean unknown() {
-            // An empty opening needs no valuation. Never dilute priced receipts with unvalued stock.
-            return amount == null && qty.signum() != 0;
-        }
+    private record OpeningBalance(BigDecimal qty, BigDecimal customer, BigDecimal amount) {
+        BigDecimal own() { return qty.subtract(customer); }
+        boolean unknown() { return amount == null && own().signum() != 0; }
     }
+
 
     /**
      * 解析期初结存 = startDate 前一天(含)的真实库存状态.
@@ -843,9 +851,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
      * 一个可能已经过期的数字. 若期间记录本身缺失(数据异常), 诚实退回原始快照值(不新增虚假精度),
      * 而不是抛异常阻断整张报表.
      */
-    private OpeningBalance resolveOpening(String factoryId, String materialTypeId, LocalDate start,
+    private OpeningBalance resolveOpening(String factoryId, RawMaterialType mt, LocalDate start,
                                            InventoryLedgerSnapshot openingSnap,
                                            InventoryLedgerService.LedgerReadMode readMode) {
+        String materialTypeId = mt.getId();
         if (openingSnap == null) {
             if (readMode == InventoryLedgerService.LedgerReadMode.STRICT_REPAIR) {
                 throw new IllegalStateException("Strict inventory ledger read requires a period-close opening snapshot for material "
@@ -855,8 +864,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             // 它只在这一处与 STRICT_REPAIR 不同, 其余来源读取同样失败即抛。
             // 从当前旧批次实物余额倒推期初，撤回起点之后已过账的领用、调出、抽样和调整。
             // 查询期结束后的扣减也在当前余额里，撤回后只重放查询期内的流水。
-            assertLegacyTransfersReconstructable(factoryId, materialTypeId, start);
-            return new OpeningBalance(aggregateBatchQtyBefore(factoryId, materialTypeId, start, null), null);
+            return reconstructOpening(factoryId, materialTypeId, start, null);
         }
 
         if (readMode.isStrict()
@@ -866,6 +874,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         }
 
         LocalDate periodEnd = resolveSnapshotPeriodEnd(openingSnap);
+        if (openingSnap.getCustomerClosingQty() == null && hasCustomerOwnedHistory(factoryId, materialTypeId,
+                periodEnd == null ? start.minusDays(1) : periodEnd)) {
+            throw new UnknownBalance("LEGACY_OWNERSHIP_UNKNOWN");
+        }
+        OpeningBalance base = new OpeningBalance(nvl(openingSnap.getClosingQty()),
+                nvl(openingSnap.getCustomerClosingQty()), openingSnap.getClosingAmount());
         if (periodEnd == null) {
             if (readMode.isStrict()) {
                 throw new IllegalStateException("Strict inventory ledger read cannot resolve the accounting period for opening snapshot "
@@ -876,19 +890,18 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             log.warn("[InventoryLedger] AccountingPeriod {} not found for snapshot {} (material={}) "
                             + "— cannot verify opening-balance gap, falling back to raw snapshot value",
                     openingSnap.getAccountingPeriodId(), openingSnap.getId(), materialTypeId);
-            return new OpeningBalance(nvl(openingSnap.getClosingQty()), openingSnap.getClosingAmount());
+            return base;
         }
 
         LocalDate gapStart = periodEnd.plusDays(1);
         LocalDate gapEnd = start.minusDays(1);
         if (gapStart.isAfter(gapEnd)) {
             // 快照期末紧邻查询起点 (下期第 1 天开始查询) — 无缺口, 快照值即真实期初
-            return new OpeningBalance(nvl(openingSnap.getClosingQty()), openingSnap.getClosingAmount());
+            return base;
         }
 
         // 缺口存在 (跨未结账月 和/或 查询起点非月初) — 用同口径流水聚合滚算补齐
-        return rollForwardOpening(factoryId, materialTypeId,
-                nvl(openingSnap.getClosingQty()), openingSnap.getClosingAmount(), gapStart, gapEnd, readMode);
+        return rollForwardOpening(factoryId, mt, base, gapStart, gapEnd, readMode);
     }
 
     /** 快照所属 AccountingPeriod 的期末日期 (该月最后一天); 期间记录缺失时返回 null. */
@@ -901,75 +914,104 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .orElse(null);
     }
 
-    /**
-     * 把 [gapStart, gapEnd] 区间的流水滚算进 baseQty/baseAmount, 算出滚算后的结存.
-     * 复用与 {@link #buildLine} 完全相同的聚合口径与精度规则(scale/HALF_UP), 保证
-     * "期初(滚算) + 本期流水 = 期末" 的算术恒等式对任意查询窗口都成立.
-     */
-    private OpeningBalance rollForwardOpening(String factoryId, String materialTypeId,
-                                               BigDecimal baseQty, BigDecimal baseAmount,
-                                               LocalDate gapStart, LocalDate gapEnd,
-                                               InventoryLedgerService.LedgerReadMode readMode) {
-        BigDecimal inboundQty = aggregateInboundQty(factoryId, materialTypeId, gapStart, gapEnd, null);
-        InboundValuation inboundValuation = aggregateInboundAmount(factoryId, materialTypeId, gapStart, gapEnd, null);
-        BigDecimal inboundAmount = inboundValuation.amount();
-        BigDecimal outProdQty = aggregateProductionOutQty(factoryId, materialTypeId, gapStart, gapEnd, readMode, null)
-                .add(internalMovement(factoryId, materialTypeId, gapStart, gapEnd.plusDays(1), null).wastage());
-        BigDecimal outSalesQty = aggregateSalesOutQty(factoryId, materialTypeId, gapStart, gapEnd);
-        BigDecimal transferInQty = aggregateTransferQty(factoryId, materialTypeId, gapStart, gapEnd, true, readMode, true, null);
-        BigDecimal transferOutQty = aggregateTransferQty(factoryId, materialTypeId, gapStart, gapEnd, false, readMode, true, null);
-        BigDecimal profitQty = aggregateStocktakeProfitQty(factoryId, materialTypeId, gapStart, gapEnd, readMode, null);
-        BigDecimal lossQty = aggregateStocktakeLossQty(factoryId, materialTypeId, gapStart, gapEnd, readMode, null);
-        BigDecimal profitAmount = aggregateStocktakeProfitAmount(factoryId, materialTypeId, gapStart, gapEnd, readMode, null);
-        BigDecimal lossAmount = aggregateStocktakeLossAmount(factoryId, materialTypeId, gapStart, gapEnd, readMode, null);
-
-        BigDecimal nonTransferOut = nvl(outProdQty).add(nvl(outSalesQty));
-        BigDecimal totalOut = nonTransferOut.add(nvl(transferOutQty));
-        BigDecimal adjustQty = nvl(profitQty).subtract(nvl(lossQty));
-        BigDecimal newQty = nvl(baseQty).add(nvl(inboundQty)).subtract(totalOut)
-                .add(nvl(transferInQty)).add(adjustQty)
-                .subtract(aggregateSampleConsumptionQty(factoryId, materialTypeId, gapStart, gapEnd, null))
-                .setScale(QTY_SCALE, RoundingMode.HALF_UP);
-
-        BigDecimal newAmount = null;
-        // 滚算区间有本厂入库批缺单价: 期初金额未知, 诚实 null (B669-AMT)
-        if (!new OpeningBalance(baseQty, baseAmount).unknown() && !inboundValuation.unknown()
-                && (inboundAmount != null || baseAmount != null)) {
-            BigDecimal inAmt = nvl(inboundAmount);
-            BigDecimal baseAmt = nvl(baseAmount);
-            BigDecimal adjAmt = (profitAmount != null || lossAmount != null)
-                    ? nvl(profitAmount).subtract(nvl(lossAmount))
-                    : ZERO;
-            // 移动均价估算 (同 buildLine 出库金额估算口径): (期初金额+入库金额) / (期初数量+入库数量)
-            BigDecimal avgPrice = (baseAmt.add(inAmt).compareTo(ZERO) >= 0
-                    && nvl(baseQty).add(nvl(inboundQty)).compareTo(ZERO) > 0)
-                    ? baseAmt.add(inAmt)
-                    .divide(nvl(baseQty).add(nvl(inboundQty)), PRICE_SCALE, RoundingMode.HALF_UP)
-                    : null;
-            if (avgPrice != null) {
-                BigDecimal outAmt = nonTransferOut.multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                BigDecimal transferInAmt = nvl(transferInQty).multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                BigDecimal transferOutAmt = nvl(transferOutQty).multiply(avgPrice).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                newAmount = baseAmt.add(inAmt).subtract(outAmt)
-                        .add(transferInAmt).subtract(transferOutAmt).add(adjAmt)
-                        .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-            }
-            // avgPrice == null (base+inbound 均为 0 或数量为 0): 诚实 null, 不伪造金额
-        }
-        return new OpeningBalance(newQty, newAmount);
+    // Alias and path arguments below are fixed query fragments, never request parameters.
+    private static String customerSql(String alias) {
+        return "(COALESCE(" + alias + ".ownership = 'CUSTOMER_OWNED', false) OR COALESCE("
+                + alias + ".source_doc_type IN " + CUSTOMER_DOCS + ", false))";
     }
+
+    private static String customerBatch(String path) {
+        return " EXISTS (SELECT cb.id FROM MaterialBatch cb WHERE cb.factoryId = :fid AND cb.materialTypeId = :mid"
+                + " AND cb.id = " + path + " AND (cb.ownership = com.cretas.aims.entity.enums.InventoryOwnership.CUSTOMER_OWNED"
+                + " OR cb.sourceDocType IN " + CUSTOMER_DOCS + ")) ";
+    }
+
+    private static String customerFilter(boolean customerOnly, String path) {
+        return customerOnly ? " AND " + customerBatch(path) : "";
+    }
+
+    @Override
+    public boolean hasCustomerOwnedHistory(String factoryId, String materialId, LocalDate endInclusive) {
+        return !em.createNativeQuery("""
+                SELECT b.id FROM material_batches b WHERE b.factory_id = :fid AND b.material_type_id = :mid
+                  AND b.inbound_date <= :until AND
+                """ + customerSql("b")).setParameter("fid", factoryId).setParameter("mid", materialId)
+                .setParameter("until", endInclusive).setMaxResults(1).getResultList().isEmpty();
+    }
+
+    /** Check the source side before any ownership join can silently drop an orphan. */
+    private void verifyAttribution(String factoryId, String mid, LocalDate start, LocalDate end) {
+        var missing = em.createNativeQuery("""
+                WITH postings AS (
+                    SELECT c.batch_id AS batch_id FROM material_consumptions c
+                    WHERE c.factory_id = :fid AND c.material_type_id = :mid AND c.deleted_at IS NULL
+                      AND c.source_type IS DISTINCT FROM 'TRANSFER_IN'
+                      AND (CASE WHEN c.source_type IN %s THEN c.interim_settled_at
+                                WHEN c.source_type IN ('PRODUCTION_ISSUE','MANUAL_ISSUE','TRANSFER_OUT')
+                                    THEN COALESCE(c.consumed_at,c.consumption_time)
+                                ELSE COALESCE(c.interim_settled_at,c.consumed_at) END) >= :fromTime
+                      AND (CASE WHEN c.source_type IN %s THEN c.interim_settled_at
+                                WHEN c.source_type IN ('PRODUCTION_ISSUE','MANUAL_ISSUE','TRANSFER_OUT')
+                                    THEN COALESCE(c.consumed_at,c.consumption_time)
+                                ELSE COALESCE(c.interim_settled_at,c.consumed_at) END) < :untilTime
+                    UNION ALL
+                    SELECT l.material_batch_id FROM production_settlement_consumptions l
+                    JOIN production_settlements s ON s.id = l.settlement_id AND s.factory_id = l.factory_id
+                      AND s.production_plan_id = l.production_plan_id
+                    WHERE l.factory_id = :fid AND l.material_type_id = :mid AND l.source_type <> 'SEMI_FINISHED'
+                      AND l.quantity > 0 AND l.deleted_at IS NULL AND s.deleted_at IS NULL
+                      AND s.settled_at >= :fromTime AND s.settled_at < :untilTime
+                    UNION ALL
+                    SELECT r.batch_id FROM material_settlement_reversals r
+                    WHERE r.factory_id = :fid AND r.material_type_id = :mid
+                      AND r.reversed_at >= :fromTime AND r.posted_at < :untilTime
+                    UNION ALL
+                    SELECT m.stock_id FROM qc_sample_stock_movements m
+                    WHERE m.factory_id = :fid AND m.material_type_id = :mid AND m.deleted_at IS NULL
+                      AND m.stock_type = 'MATERIAL_BATCH' AND m.occurred_at >= :fromTime AND m.occurred_at < :untilTime
+                    UNION ALL
+                    SELECT w.source_batch_id FROM warehouse_transfer_movements w
+                    JOIN internal_transfer_items i ON i.id = w.transfer_item_id AND i.deleted_at IS NULL
+                    WHERE w.factory_id = :fid AND i.material_type_id = :mid AND w.kind = 'DISPATCH'
+                      AND w.deleted_at IS NULL AND w.created_at >= :fromTime AND w.created_at < :untilTime
+                )
+                SELECT 1 FROM postings p WHERE NOT EXISTS (
+                    SELECT 1 FROM material_batches b WHERE b.factory_id = :fid AND b.material_type_id = :mid
+                      AND b.id = p.batch_id AND b.deleted_at IS NULL)
+                """.formatted(REPORT_SOURCES, REPORT_SOURCES)).setParameter("fid", factoryId).setParameter("mid", mid)
+                .setParameter("fromTime", start.atStartOfDay()).setParameter("untilTime", end.plusDays(1).atStartOfDay())
+                .setMaxResults(1).getResultList();
+        if (!missing.isEmpty()) throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
+    }
+
+    private OpeningBalance reconstructOpening(String factoryId, String mid, LocalDate start, String warehouseId) {
+        assertLegacyTransfersReconstructable(factoryId, mid, start);
+        BigDecimal qty = aggregateBatchQtyBefore(factoryId, mid, start, warehouseId, false);
+        BigDecimal customer = hasCustomerOwnedHistory(factoryId, mid, start.minusDays(1))
+                ? aggregateBatchQtyBefore(factoryId, mid, start, warehouseId, true) : ZERO;
+        return new OpeningBalance(qty, customer, null);
+    }
+
+    private OpeningBalance rollForwardOpening(String factoryId, RawMaterialType mt, OpeningBalance opening,
+                                               LocalDate gapStart, LocalDate gapEnd, LedgerReadMode mode) {
+        var line = calculatePeriod(factoryId, mt, gapStart, gapEnd, opening, true, mode, null);
+        return new OpeningBalance(line.getClosingQty(), line.getCustomerClosingQty(), line.getClosingAmount());
+    }
+
 
     // ========================= 聚合查询 =========================
 
     private Query scopedQuery(String hql, String warehouseId, String predicate) {
-        if (warehouseId == null) {
-            return em.createQuery(hql);
-        }
-        return em.createQuery(hql + " AND " + predicate).setParameter("warehouseId", warehouseId);
+        return scopedQuery(hql, warehouseId, predicate, "");
+    }
+
+    private Query scopedQuery(String hql, String warehouseId, String predicate, String suffix) {
+        if (warehouseId == null) return em.createQuery(hql + suffix);
+        return em.createQuery(hql + " AND " + predicate + suffix).setParameter("warehouseId", warehouseId);
     }
 
     @SuppressWarnings("unchecked")
-    private BigDecimal aggregateBatchQtyBefore(String factoryId, String materialTypeId, LocalDate before, String warehouseId) {
+    private BigDecimal aggregateBatchQtyBefore(String factoryId, String materialTypeId, LocalDate before, String warehouseId, boolean customerOnly) {
         List<Object> result = scopedQuery("""
                 SELECT COALESCE(SUM(b.receiptQuantity - b.usedQuantity + COALESCE((
                     SELECT SUM(c.quantity - (%s)) FROM MaterialConsumption c
@@ -1017,7 +1059,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 WHERE b.factoryId = :fid AND b.materialTypeId = :mid
                   AND b.receiptDate < :before AND b.deletedAt IS NULL
                 """.formatted(COVERED_REPORT_QTY, PRODUCTION_POSTING, POSTED_AT, NET_FORMAL_QTY,
-                        FORMAL_SETTLEMENT_LINES), warehouseId,
+                        FORMAL_SETTLEMENT_LINES) + customerFilter(customerOnly, "b.id"), warehouseId,
                         "b.warehouseId = :warehouseId")
                 .setParameter("fid", factoryId)
                 .setParameter("mid", materialTypeId)
@@ -1027,7 +1069,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .getResultList();
         BigDecimal balance = result.isEmpty() ? ZERO : toBD(result.get(0));
         return balance.add(internalMovement(factoryId, materialTypeId, before, LocalDate.of(9999, 12, 31),
-                warehouseId).openingUndo());
+                warehouseId, customerOnly).openingUndo());
     }
 
     @SuppressWarnings("unchecked")
@@ -1089,7 +1131,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 "WHERE r.factoryId = :fid AND i.materialTypeId = :mid " +
                 "  AND r.receiveDate BETWEEN :start AND :end " +
                 "  AND r.status = :receiveStatus " +
-                "  AND r.deletedAt IS NULL AND i.deletedAt IS NULL", warehouseId,
+                "  AND r.deletedAt IS NULL AND i.deletedAt IS NULL" + " AND NOT " + customerBatch("i.materialBatchId"), warehouseId,
                         "(r.warehouseId = :warehouseId OR (r.warehouseId IS NULL AND EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = i.materialBatchId AND wb.factoryId = r.factoryId AND wb.warehouseId = :warehouseId)))")
                 .setParameter("fid", factoryId)
                 .setParameter("mid", materialTypeId)
@@ -1104,7 +1146,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 "SELECT SUM(b.originalReceiptQuantity * b.unitPrice), COUNT(b) - COUNT(b.unitPrice) FROM MaterialBatch b "
                         + "WHERE b.factoryId = :fid AND b.materialTypeId = :mid "
                         + "AND b.receiptDate BETWEEN :start AND :end "
-                        + "AND b.sourceDocType = 'FREE_GIFT' AND b.deletedAt IS NULL", warehouseId,
+                        + "AND b.sourceDocType = 'FREE_GIFT' AND b.deletedAt IS NULL" + " AND NOT " + customerBatch("b.id"), warehouseId,
                         "b.warehouseId = :warehouseId")
                 .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("start", start).setParameter("end", end).getResultList();
@@ -1132,6 +1174,26 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 .setParameter("start", start).setParameter("end", end).getResultList();
         Object[] opening = openingRows.isEmpty() ? new Object[]{ZERO, null, ZERO, ZERO} : openingRows.get(0);
         BigDecimal customerQty = opening[0] == null ? ZERO : toBD(opening[0]).setScale(QTY_SCALE, RoundingMode.HALF_UP);
+        if (hasCustomerOwnedHistory(factoryId, materialTypeId, end)) {
+            // A linked customer batch also overrides nominal purchase or gift pricing.
+            BigDecimal customerPurchase = toBD(scopedQuery("""
+                    SELECT SUM(i.receivedQuantity) FROM PurchaseReceiveItem i JOIN i.receiveRecord r
+                    WHERE r.factoryId = :fid AND i.materialTypeId = :mid AND r.receiveDate BETWEEN :start AND :end
+                      AND r.status = :receiveStatus AND r.deletedAt IS NULL AND i.deletedAt IS NULL
+                    """ + customerFilter(true, "i.materialBatchId"), warehouseId,
+                    "(r.warehouseId = :warehouseId OR (r.warehouseId IS NULL AND EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = i.materialBatchId AND wb.factoryId = r.factoryId AND wb.warehouseId = :warehouseId)))")
+                    .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
+                    .setParameter("start", start).setParameter("end", end)
+                    .setParameter("receiveStatus", PurchaseReceiveStatus.CONFIRMED).getSingleResult());
+            BigDecimal customerGift = toBD(scopedQuery("""
+                    SELECT SUM(b.originalReceiptQuantity) FROM MaterialBatch b WHERE b.factoryId = :fid
+                      AND b.materialTypeId = :mid AND b.receiptDate BETWEEN :start AND :end
+                      AND b.sourceDocType = 'FREE_GIFT' AND b.deletedAt IS NULL
+                    """ + customerFilter(true, "b.id"), warehouseId, "b.warehouseId = :warehouseId")
+                    .setParameter("fid", factoryId).setParameter("mid", materialTypeId)
+                    .setParameter("start", start).setParameter("end", end).getSingleResult());
+            customerQty = customerQty.add(customerPurchase).add(customerGift);
+        }
         boolean openingPriceUnknown = opening[2] != null && toBD(opening[2]).signum() > 0;
         boolean hasCompanyOpening = opening[3] != null && toBD(opening[3]).signum() > 0;
         BigDecimal openingAmount = opening[1] == null ? ZERO : toBD(opening[1]);
@@ -1148,7 +1210,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     /**
      * 入库计价结果. amount null = 无价或未知; unknown = 有本厂入库批缺单价 (金额不可信, 期末/出库/均价一并 null);
-     * customerQty = 入库数量里的客户来料部分 (金额不计本厂成本; 数量仍留在移动均价分母, 保金额守恒, 见 B669-AMT r2).
+     * customerQty = 入库数量里的客户来料部分 (金额不计本厂成本; 不参与本厂计价, 见 B669-AMT r2).
      */
     private record InboundValuation(BigDecimal amount, boolean unknown, BigDecimal customerQty) {
     }
@@ -1174,7 +1236,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     @SuppressWarnings("unchecked")
     private BigDecimal aggregateProductionOutQty(String factoryId, String materialTypeId,
                                                   LocalDate start, LocalDate end,
-                                                  InventoryLedgerService.LedgerReadMode readMode, String warehouseId) {
+                                                  InventoryLedgerService.LedgerReadMode readMode, String warehouseId, boolean customerOnly) {
         // 调拨按调拨单明细汇总，排除重复留痕的调拨流水。历史领料允许 sourceType 为空。
         try {
             List<Object> result = scopedQuery(
@@ -1187,7 +1249,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                         FROM MaterialSettlementReversal r
                         WHERE r.factoryId = :fid AND r.materialTypeId = :mid
                           AND r.reversedAt >= :start AND r.postedAt < :end
-                    """ + (warehouseId == null ? "" : """
+                    """ + customerFilter(customerOnly, "r.batchId") + (warehouseId == null ? "" : """
                           AND EXISTS (SELECT rb.id FROM MaterialBatch rb
                             WHERE rb.id = r.batchId AND rb.factoryId = r.factoryId AND rb.warehouseId = :warehouseId)
                     """) + "), 0) + COALESCE((SELECT SUM(" + NET_FORMAL_QTY + ") " + FORMAL_SETTLEMENT_LINES + """
@@ -1196,13 +1258,13 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                             WHERE b.id = l.materialBatchId AND b.factoryId = s.factoryId
                               AND b.materialTypeId = :mid AND b.productTypeId IS NULL
                               AND b.byproductSourceReportId IS NULL
-                    """ + (warehouseId == null ? "" : " AND b.warehouseId = :warehouseId") + ")), 0) " +
+                    """ + customerFilter(customerOnly, "b.id") + (warehouseId == null ? "" : " AND b.warehouseId = :warehouseId") + ")), 0) " +
                     "- COALESCE(SUM(" + COVERED_REPORT_QTY + "), 0) FROM MaterialConsumption c " +
                     "WHERE c.factoryId = :fid AND (c.materialTypeId = :mid OR (c.materialTypeId IS NULL AND EXISTS "
                     + "(SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId AND b.materialTypeId = :mid))) "
                     + " AND " + PRODUCTION_POSTING
                     + " AND " + POSTED_AT + " >= :start AND " + POSTED_AT + " < :end " +
-                    "  AND c.deletedAt IS NULL", warehouseId,
+                    "  AND c.deletedAt IS NULL" + customerFilter(customerOnly, "c.batchId"), warehouseId,
                         "EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = c.batchId AND wb.factoryId = c.factoryId AND wb.warehouseId = :warehouseId)")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
@@ -1211,16 +1273,13 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .getResultList();
             return result.isEmpty() ? ZERO : toBD(result.get(0));
         } catch (Exception e) {
-            if (warehouseId != null || readMode.isStrict()) {
-                throw new IllegalStateException("Strict inventory ledger read failed for production consumption", e);
-            }
-            log.debug("[InventoryLedger] MaterialConsumption query failed (entity may not exist): {}", e.getMessage());
-            return ZERO;
+            if (!readMode.isStrict()) throw new IllegalStateException("Ledger production query failed", e);
+            throw new IllegalStateException("Strict inventory ledger read failed for production consumption", e);
         }
     }
 
     /** Old transfers predate consumption tracing; do not count a traced or staged transfer twice. */
-    private BigDecimal legacyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId) {
+    private BigDecimal legacyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId, boolean customerOnly) {
         List<?> result = scopedQuery("""
                 SELECT COALESCE(SUM(i.quantity), 0) FROM InternalTransferItem i JOIN i.transfer t
                 WHERE t.sourceFactoryId = :fid AND i.materialTypeId = :mid
@@ -1238,7 +1297,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                   AND NOT EXISTS (SELECT m.id FROM WarehouseTransferMovement m
                     WHERE m.factoryId = t.sourceFactoryId AND m.transferItemId = i.id
                       AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL)
-                """, warehouseId,
+                """ + customerFilter(customerOnly, "i.sourceBatchId"), warehouseId,
                         "(t.sourceWarehouseId = :warehouseId OR (t.sourceWarehouseId IS NULL AND EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = i.sourceBatchId AND wb.factoryId = t.sourceFactoryId AND wb.warehouseId = :warehouseId)))").setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("start", start).setParameter("end", end)
                 .setParameter("startTime", start.atStartOfDay()).setParameter("endTime", end.plusDays(1).atStartOfDay())
@@ -1371,17 +1430,17 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     /** 抽样消耗净额 (已扣 − 已冲)。读不到直接抛: 当成 0 会让期末数量悄悄偏大。 */
     private BigDecimal aggregateSampleConsumptionQty(String factoryId, String materialTypeId,
-                                                     LocalDate start, LocalDate end, String warehouseId) {
-        if (warehouseId != null) {
-            return toBD(em.createQuery("""
+                                                     LocalDate start, LocalDate end, String warehouseId, boolean customerOnly) {
+        if (warehouseId != null || customerOnly) {
+            return toBD(scopedQuery("""
                     SELECT COALESCE(SUM(-m.quantity), 0)
                     FROM QcSampleStockMovement m, MaterialBatch b
                     WHERE m.factoryId = :fid AND m.materialTypeId = :mid
                       AND m.stockType = 'MATERIAL_BATCH' AND m.deletedAt IS NULL
                       AND m.occurredAt >= :from AND m.occurredAt < :until
-                      AND b.id = m.stockId AND b.factoryId = m.factoryId AND b.warehouseId = :warehouseId
-                    """).setParameter("fid", factoryId).setParameter("mid", materialTypeId)
-                    .setParameter("warehouseId", warehouseId).setParameter("from", start.atStartOfDay())
+                      AND b.id = m.stockId AND b.factoryId = m.factoryId AND b.materialTypeId = :mid
+                    """ + customerFilter(customerOnly, "b.id"), warehouseId, "b.warehouseId = :warehouseId").setParameter("fid", factoryId).setParameter("mid", materialTypeId)
+                    .setParameter("from", start.atStartOfDay())
                     .setParameter("until", end.plusDays(1).atStartOfDay()).getSingleResult());
         }
         return sampleMovementRepo == null ? ZERO : nvl(sampleMovementRepo.netConsumedByMaterial(factoryId, materialTypeId,
@@ -1399,19 +1458,24 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     @SuppressWarnings("unchecked")
     private BigDecimal aggregateTransferQty(String factoryId, String materialTypeId,
                                             LocalDate start, LocalDate end, boolean isIn,
-                                            InventoryLedgerService.LedgerReadMode readMode, boolean includeLegacy, String warehouseId) {
+                                            InventoryLedgerService.LedgerReadMode readMode, boolean includeLegacy, String warehouseId, boolean customerOnly) {
         try {
-            if (!isIn && includeLegacy) assertTransferCoverage(factoryId, materialTypeId, start, end, false);
-            List<Object> result = (isIn ? transferReceipts(start, end, warehouseId)
-                    : transferDispatches(start, end, includeLegacy, warehouseId))
+            if (!isIn && includeLegacy && !customerOnly) assertTransferCoverage(factoryId, materialTypeId, start, end, false);
+            List<Object> result = (isIn ? transferReceipts(start, end, warehouseId, customerOnly)
+                    : transferDispatches(start, end, includeLegacy, warehouseId, customerOnly))
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
                     .getResultList();
             BigDecimal quantity = result.isEmpty() ? ZERO : toBD(result.get(0));
             if (isIn) return quantity;
-            BigDecimal movementOnly = movementOnlyTransferOut(factoryId, materialTypeId, start, end, warehouseId);
-            return quantity.add(movementOnly).add(includeLegacy
-                    ? legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId) : ZERO);
+            BigDecimal movementOnly = movementOnlyTransferOut(factoryId, materialTypeId, start, end, warehouseId, customerOnly);
+            // The legacy sourceBatchId was only a first-batch hint, never allocation evidence.
+            if (includeLegacy && !customerOnly && legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId, false).signum() != 0) {
+                throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
+            }
+            return quantity.add(movementOnly);
+        } catch (UnknownBalance e) {
+            throw e;
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
@@ -1424,7 +1488,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         }
     }
 
-    private BigDecimal movementOnlyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId) {
+    private BigDecimal movementOnlyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId, boolean customerOnly) {
         List<?> rows = scopedQuery("""
                 SELECT COALESCE(SUM(m.quantity), 0) FROM WarehouseTransferMovement m, InternalTransferItem i, InternalTransfer t
                 WHERE m.factoryId = :fid AND m.kind = 'DISPATCH' AND m.createdAt >= :startTime AND m.createdAt < :endTime
@@ -1435,14 +1499,14 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                   AND NOT EXISTS (SELECT c.id FROM MaterialConsumption c WHERE c.factoryId = m.factoryId
                     AND c.batchId = m.sourceBatchId AND c.sourceType = 'TRANSFER_OUT'
                     AND c.notes = CONCAT('调拨出库 ', t.transferNumber) AND c.deletedAt IS NULL)
-                """, warehouseId,
+                """ + customerFilter(customerOnly, "m.sourceBatchId"), warehouseId,
                         "EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = m.sourceBatchId AND wb.factoryId = m.factoryId AND wb.warehouseId = :warehouseId)").setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("startTime", start.atStartOfDay()).setParameter("endTime", end.plusDays(1).atStartOfDay())
                 .getResultList();
         return rows.isEmpty() ? ZERO : toBD(rows.get(0));
     }
 
-    private Query transferReceipts(LocalDate start, LocalDate end, String warehouseId) {
+    private Query transferReceipts(LocalDate start, LocalDate end, String warehouseId, boolean customerOnly) {
         // 按目标批次的入库日归期。分段收货量取逐次流水，原子收货量取已确认明细，
         // 避免之后盘点修改批次收货量时再次计入调拨。
         return scopedQuery("""
@@ -1455,11 +1519,11 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 LEFT JOIN i.transfer t ON t.targetFactoryId = b.factoryId AND t.status = 'CONFIRMED' AND t.deletedAt IS NULL
                 WHERE b.factoryId = :fid AND b.materialTypeId = :mid AND b.deletedAt IS NULL
                   AND b.receiptDate BETWEEN :start AND :end
-                """, warehouseId,
+                """ + customerFilter(customerOnly, "b.id"), warehouseId,
                         "b.warehouseId = :warehouseId").setParameter("start", start).setParameter("end", end);
     }
 
-    private Query transferDispatches(LocalDate start, LocalDate end, boolean withSnapshot, String warehouseId) {
+    private Query transferDispatches(LocalDate start, LocalDate end, boolean withSnapshot, String warehouseId, boolean customerOnly) {
         // 无快照须与期初倒推使用相同在账批次；快照则保留后来软删批次的历史流水。
         String batchScope = withSnapshot ? " AND (c.materialTypeId = :mid OR (c.materialTypeId IS NULL AND EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId AND b.factoryId = c.factoryId AND b.materialTypeId = :mid)))" : """
                   AND EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = c.batchId
@@ -1471,7 +1535,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                   AND COALESCE(c.consumedAt, c.consumptionTime) >= :start
                   AND COALESCE(c.consumedAt, c.consumptionTime) < :end AND c.deletedAt IS NULL
                   AND c.factoryId = :fid
-                """ + batchScope, warehouseId,
+                """ + batchScope + customerFilter(customerOnly, "c.batchId"), warehouseId,
                         "EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = c.batchId AND wb.factoryId = c.factoryId AND wb.warehouseId = :warehouseId)")
                 .setParameter("start", start.atStartOfDay()).setParameter("end", end.plusDays(1).atStartOfDay());
     }
@@ -1492,7 +1556,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     @SuppressWarnings("unchecked")
     private BigDecimal aggregateStocktakeProfitQty(String factoryId, String materialTypeId,
                                                     LocalDate start, LocalDate end,
-                                                    InventoryLedgerService.LedgerReadMode readMode, String warehouseId) {
+                                                    InventoryLedgerService.LedgerReadMode readMode, String warehouseId, boolean customerOnly) {
         try {
             List<Object> result = scopedQuery(
                     "SELECT COALESCE(SUM(a.adjustmentQuantity), 0) " +
@@ -1501,7 +1565,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     "  AND LOWER(a.adjustmentType) NOT IN ('loss','damage','decrease') " +
                     "  AND a.adjustmentQuantity > 0 " +
                     "  AND a.adjustmentTime >= :start AND a.adjustmentTime < :endPlus1 " +
-                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL", warehouseId,
+                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL" + customerFilter(customerOnly, "b.id"), warehouseId,
                         "b.warehouseId = :warehouseId")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
@@ -1510,11 +1574,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .getResultList();
             return result.isEmpty() ? ZERO : toBD(result.get(0)).setScale(QTY_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode.isStrict()) {
-                throw new IllegalStateException("Strict inventory ledger read failed for stocktake profit quantity", e);
-            }
-            log.debug("[InventoryLedger] Stocktake profit qty query failed: {}", e.getMessage());
-            return ZERO;
+            if (!readMode.isStrict()) throw new IllegalStateException("Ledger adjustment query failed", e);
+            throw new IllegalStateException("Strict inventory ledger read failed for stocktake profit quantity", e);
         }
     }
 
@@ -1529,7 +1590,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     @SuppressWarnings("unchecked")
     private BigDecimal aggregateStocktakeLossQty(String factoryId, String materialTypeId,
                                                   LocalDate start, LocalDate end,
-                                                  InventoryLedgerService.LedgerReadMode readMode, String warehouseId) {
+                                                  InventoryLedgerService.LedgerReadMode readMode, String warehouseId, boolean customerOnly) {
         try {
             List<Object> result = scopedQuery(
                     "SELECT COALESCE(SUM(ABS(a.adjustmentQuantity)), 0) " +
@@ -1537,7 +1598,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     "WHERE b.factoryId = :fid AND b.materialTypeId = :mid " +
                     "  AND (LOWER(a.adjustmentType) IN ('loss','damage','decrease') OR a.adjustmentQuantity < 0) " +
                     "  AND a.adjustmentTime >= :start AND a.adjustmentTime < :endPlus1 " +
-                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL", warehouseId,
+                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL" + customerFilter(customerOnly, "b.id"), warehouseId,
                         "b.warehouseId = :warehouseId")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
@@ -1546,11 +1607,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     .getResultList();
             return result.isEmpty() ? ZERO : toBD(result.get(0)).abs().setScale(QTY_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode.isStrict()) {
-                throw new IllegalStateException("Strict inventory ledger read failed for stocktake loss quantity", e);
-            }
-            log.debug("[InventoryLedger] Stocktake loss qty query failed: {}", e.getMessage());
-            return ZERO;
+            if (!readMode.isStrict()) throw new IllegalStateException("Ledger adjustment query failed", e);
+            throw new IllegalStateException("Strict inventory ledger read failed for stocktake loss quantity", e);
         }
     }
 
@@ -1570,9 +1628,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     "  AND LOWER(a.adjustmentType) NOT IN ('loss','damage','decrease') " +
                     "  AND a.adjustmentQuantity > 0 " +
                     "  AND a.adjustmentTime >= :start AND a.adjustmentTime < :endPlus1 " +
-                    "  AND b.unitPrice IS NOT NULL " +
-                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL", warehouseId,
-                        "b.warehouseId = :warehouseId")
+                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL" + " AND NOT " + customerBatch("b.id"), warehouseId,
+                        "b.warehouseId = :warehouseId", " HAVING COUNT(a) = COUNT(b.unitPrice)")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
                     .setParameter("start", start.atStartOfDay())
@@ -1581,11 +1638,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             Object val = result.isEmpty() ? null : result.get(0);
             return val == null ? null : toBD(val).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode.isStrict()) {
-                throw new IllegalStateException("Strict inventory ledger read failed for stocktake profit amount", e);
-            }
-            log.debug("[InventoryLedger] Stocktake profit amount query failed: {}", e.getMessage());
-            return null;
+            if (!readMode.isStrict()) throw new IllegalStateException("Ledger adjustment query failed", e);
+            throw new IllegalStateException("Strict inventory ledger read failed for stocktake profit amount", e);
         }
     }
 
@@ -1605,9 +1659,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     "WHERE b.factoryId = :fid AND b.materialTypeId = :mid " +
                     "  AND (LOWER(a.adjustmentType) IN ('loss','damage','decrease') OR a.adjustmentQuantity < 0) " +
                     "  AND a.adjustmentTime >= :start AND a.adjustmentTime < :endPlus1 " +
-                    "  AND b.unitPrice IS NOT NULL " +
-                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL", warehouseId,
-                        "b.warehouseId = :warehouseId")
+                    "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL" + " AND NOT " + customerBatch("b.id"), warehouseId,
+                        "b.warehouseId = :warehouseId", " HAVING COUNT(a) = COUNT(b.unitPrice)")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
                     .setParameter("start", start.atStartOfDay())
@@ -1617,11 +1670,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             // ABS() 已在 SQL 层逐行取绝对值; Java 侧 .abs() 作双重防御 (理论上 unitPrice 若为负会破坏此不变式)
             return val == null ? null : toBD(val).abs().setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         } catch (Exception e) {
-            if (warehouseId != null || readMode.isStrict()) {
-                throw new IllegalStateException("Strict inventory ledger read failed for stocktake loss amount", e);
-            }
-            log.debug("[InventoryLedger] Stocktake loss amount query failed: {}", e.getMessage());
-            return null;
+            if (!readMode.isStrict()) throw new IllegalStateException("Ledger adjustment query failed", e);
+            throw new IllegalStateException("Strict inventory ledger read failed for stocktake loss amount", e);
         }
     }
 

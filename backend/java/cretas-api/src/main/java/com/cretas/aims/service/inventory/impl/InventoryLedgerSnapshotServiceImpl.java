@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.LinkedHashMap;
@@ -52,6 +53,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
 
     static final String REGENERATE_AUDIT_MODULE = "FINANCE";
     static final String REGENERATE_AUDIT_ACTION = "REGENERATE_INVENTORY_SNAPSHOTS";
+    private static final String INVALID_SETTLEMENT_REVERSAL = "INVALID_SETTLEMENT_REVERSAL";
 
     /** 字段注入: 保持既有 5 参构造器不变 (手工构造的契约测试在用)。重算没有它就拒绝执行, 不会无痕写入。 */
     @Autowired
@@ -90,7 +92,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         ledgerLines = knownLines(factoryId, accountingPeriodId, ledgerLines);
 
         if (!existing.isEmpty()) {
-            validateExistingTargetSnapshots(factoryId, accountingPeriodId, existing, ledgerLines);
+            validateExistingTargetSnapshots(factoryId, lockedPeriod, existing, ledgerLines);
             return new RepairResult(factoryId, accountingPeriodId, 0, existing.size(),
                     existing.stream().map(InventoryLedgerSnapshot::getMaterialTypeId).toList());
         }
@@ -131,7 +133,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         List<InventoryLedgerSnapshot> existing = snapshotRepo
                 .findByFactoryIdAndAccountingPeriodIdAndSnapshotTypeAndDeletedAtIsNull(
                         factoryId, accountingPeriodId, SnapshotType.PERIOD_CLOSE);
-        Map<String, BigDecimal> oldClosingByMaterial = new LinkedHashMap<>();
+        Map<String, ClosingQuantities> oldClosingByMaterial = new LinkedHashMap<>();
         for (InventoryLedgerSnapshot snapshot : existing) {
             if (!factoryId.equals(snapshot.getFactoryId())
                     || !accountingPeriodId.equals(snapshot.getAccountingPeriodId())
@@ -141,7 +143,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                 throw new IllegalStateException(
                         "Existing inventory snapshots contain an incomplete or cross-scope row");
             }
-            if (oldClosingByMaterial.putIfAbsent(snapshot.getMaterialTypeId(), snapshot.getClosingQty()) != null) {
+            if (oldClosingByMaterial.putIfAbsent(snapshot.getMaterialTypeId(), closingQuantities(snapshot)) != null) {
                 throw new IllegalStateException("Existing inventory snapshots contain duplicate material rows");
             }
         }
@@ -168,9 +170,10 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
             if (line.isQuantityUnknown()) skipped.put(line.getMaterialTypeId(), line.getUnknownReason());
         }
         ledgerLines = knownLines(factoryId, accountingPeriodId, ledgerLines);
-        Map<String, BigDecimal> newClosingByMaterial = new LinkedHashMap<>();
+        Map<String, ClosingQuantities> newClosingByMaterial = new LinkedHashMap<>();
         for (InventoryLedgerLineDTO line : ledgerLines) {
-            if (newClosingByMaterial.putIfAbsent(line.getMaterialTypeId(), line.getClosingQty()) != null) {
+            var closing = new ClosingQuantities(line.getClosingQty(), line.getCustomerClosingQty());
+            if (newClosingByMaterial.putIfAbsent(line.getMaterialTypeId(), closing) != null) {
                 throw new IllegalStateException("Validated inventory ledger contains duplicate material rows");
             }
         }
@@ -178,9 +181,10 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         allMaterials.addAll(newClosingByMaterial.keySet());
         int changedRows = 0;
         for (String materialTypeId : allMaterials) {
-            BigDecimal before = oldClosingByMaterial.get(materialTypeId);
-            BigDecimal after = newClosingByMaterial.get(materialTypeId);
-            if (before == null || after == null || before.compareTo(after) != 0) {
+            ClosingQuantities before = oldClosingByMaterial.get(materialTypeId);
+            ClosingQuantities after = newClosingByMaterial.get(materialTypeId);
+            if (before == null || after == null || before.total().compareTo(after.total()) != 0
+                    || before.customer() == null || before.customer().compareTo(after.customer()) != 0) {
                 changedRows++;
             }
         }
@@ -301,13 +305,13 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
     }
 
     private void validateExistingTargetSnapshots(
-            String factoryId, String accountingPeriodId,
+            String factoryId, AccountingPeriod targetPeriod,
             List<InventoryLedgerSnapshot> existing,
             List<InventoryLedgerLineDTO> ledgerLines) {
         Map<MaterialKey, InventoryLedgerSnapshot> actual = new LinkedHashMap<>();
         for (InventoryLedgerSnapshot snapshot : existing) {
             if (!factoryId.equals(snapshot.getFactoryId())
-                    || !accountingPeriodId.equals(snapshot.getAccountingPeriodId())
+                    || !targetPeriod.getId().equals(snapshot.getAccountingPeriodId())
                     || snapshot.getSnapshotType() != SnapshotType.PERIOD_CLOSE
                     || snapshot.getMaterialTypeId() == null || snapshot.getMaterialTypeId().isBlank()
                     || snapshot.getUnit() == null || snapshot.getUnit().isBlank()
@@ -337,11 +341,24 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
             throw new IllegalStateException(
                     "Existing inventory snapshots do not match the complete validated material set");
         }
+        LocalDate periodEnd = YearMonth.of(targetPeriod.getYear(), targetPeriod.getMonth()).atEndOfMonth();
         for (Map.Entry<MaterialKey, InventoryLedgerLineDTO> entry : expected.entrySet()) {
-            BigDecimal actualClosing = actual.get(entry.getKey()).getClosingQty();
-            if (actualClosing.compareTo(entry.getValue().getClosingQty()) != 0) {
+            ClosingQuantities closing = closingQuantities(actual.get(entry.getKey()));
+            if (closing.total().compareTo(entry.getValue().getClosingQty()) != 0) {
                 throw new IllegalStateException(
                         "Existing inventory snapshot closing quantity does not match the validated ledger");
+            }
+            BigDecimal customerClosing = closing.customer();
+            if (customerClosing == null) {
+                if (ledgerService.hasCustomerOwnedHistory(factoryId, entry.getKey().materialTypeId(), periodEnd)) {
+                    throw new IllegalStateException(
+                            "Existing inventory snapshot ownership is unknown; regenerate the period");
+                }
+                customerClosing = BigDecimal.ZERO;
+            }
+            if (customerClosing.compareTo(entry.getValue().getCustomerClosingQty()) != 0) {
+                throw new IllegalStateException(
+                        "Existing inventory snapshot customer closing quantity does not match the validated ledger");
             }
         }
     }
@@ -380,7 +397,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
 
     private PreviousSnapshotState validatePreviousSnapshotState(
             String factoryId, List<InventoryLedgerSnapshot> snapshots) {
-        Map<MaterialKey, BigDecimal> closingQtyByMaterial = new LinkedHashMap<>();
+        Map<MaterialKey, ClosingQuantities> closingByMaterial = new LinkedHashMap<>();
         for (InventoryLedgerSnapshot snapshot : snapshots) {
             String materialTypeId = snapshot.getMaterialTypeId();
             String unit = snapshot.getUnit();
@@ -390,20 +407,20 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                         "Previous inventory snapshot contains an incomplete material row");
             }
             MaterialKey key = new MaterialKey(materialTypeId, unit);
-            if (closingQtyByMaterial.putIfAbsent(key, snapshot.getClosingQty()) != null) {
+            if (closingByMaterial.putIfAbsent(key, closingQuantities(snapshot)) != null) {
                 throw new IllegalStateException(
                         "Previous inventory snapshots contain duplicate material rows");
             }
         }
 
         Map<MaterialKey, RawMaterialType> materialTypesByKey = catalogByKey(factoryId);
-        if (!materialTypesByKey.keySet().containsAll(closingQtyByMaterial.keySet())
-                || materialTypesByKey.keySet().stream().anyMatch(key -> !closingQtyByMaterial.containsKey(key)
+        if (!materialTypesByKey.keySet().containsAll(closingByMaterial.keySet())
+                || materialTypesByKey.keySet().stream().anyMatch(key -> !closingByMaterial.containsKey(key)
                     && !ledgerService.hasInvalidReversalLinks(factoryId, key.materialTypeId(), null))) {
             throw new IllegalStateException(
                     "Previous inventory snapshots do not match the factory material catalog");
         }
-        return new PreviousSnapshotState(closingQtyByMaterial, materialTypesByKey.keySet());
+        return new PreviousSnapshotState(closingByMaterial, materialTypesByKey.keySet());
     }
 
     private Map<MaterialKey, RawMaterialType> catalogByKey(String factoryId) {
@@ -434,10 +451,16 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         }
         for (var entry : ledgerByMaterial.entrySet()) {
             if (entry.getValue().isQuantityUnknown()) continue;
-            BigDecimal closingQty = previous.closingQtyByMaterial().get(entry.getKey());
-            if (closingQty == null || entry.getValue().getOpeningQty().compareTo(closingQty) != 0) {
+            ClosingQuantities closing = previous.closingByMaterial().get(entry.getKey());
+            if (closing == null || entry.getValue().getOpeningQty().compareTo(closing.total()) != 0) {
                 throw new IllegalStateException(
                         "Inventory ledger opening quantity does not match the previous snapshot");
+            }
+            // A strict ledger read only resolves a legacy opening when there is proof it is all-owned.
+            BigDecimal customerClosing = closing.customer() == null ? BigDecimal.ZERO : closing.customer();
+            if (entry.getValue().getCustomerOpeningQty().compareTo(customerClosing) != 0) {
+                throw new IllegalStateException(
+                        "Inventory ledger customer opening quantity does not match the previous snapshot");
             }
         }
         return read.lines();
@@ -459,9 +482,14 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
             String unit = line.getUnit();
             if (materialTypeId == null || materialTypeId.isBlank()
                     || unit == null || unit.isBlank()
-                    || (!line.isQuantityUnknown() && (line.getOpeningQty() == null || line.getClosingQty() == null))) {
+                    || (!line.isQuantityUnknown() && (line.getOpeningQty() == null || line.getClosingQty() == null
+                        || line.getCustomerOpeningQty() == null || line.getCustomerClosingQty() == null))) {
                 throw new IllegalStateException(
                         "Inventory ledger contains an incomplete opening balance row");
+            }
+            if (line.isQuantityUnknown() && !INVALID_SETTLEMENT_REVERSAL.equals(line.getUnknownReason())) {
+                throw new IllegalStateException("Inventory ledger ownership or quantity is unknown for material "
+                        + materialTypeId + ": " + line.getUnknownReason());
             }
             MaterialKey key = new MaterialKey(materialTypeId, unit);
             if (ledgerByMaterial.putIfAbsent(key, line) != null) {
@@ -554,6 +582,7 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         snap.setMaterialName(line.getMaterialName());
         snap.setUnit(line.getUnit());
         snap.setClosingQty(java.util.Objects.requireNonNull(line.getClosingQty(), "closingQty"));
+        snap.setCustomerClosingQty(java.util.Objects.requireNonNull(line.getCustomerClosingQty(), "customerClosingQty"));
         snap.setClosingUnitPrice(line.getMovingAvgUnitPrice()); // null if price-sensitive
         snap.setClosingAmount(line.getClosingAmount());         // null if price-sensitive
     }
@@ -568,7 +597,14 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
     private record MaterialKey(String materialTypeId, String unit) {
     }
 
-    private record PreviousSnapshotState(Map<MaterialKey, BigDecimal> closingQtyByMaterial,
+    private static ClosingQuantities closingQuantities(InventoryLedgerSnapshot snapshot) {
+        return new ClosingQuantities(snapshot.getClosingQty(), snapshot.getCustomerClosingQty());
+    }
+
+    private record ClosingQuantities(BigDecimal total, BigDecimal customer) {
+    }
+
+    private record PreviousSnapshotState(Map<MaterialKey, ClosingQuantities> closingByMaterial,
                                          java.util.Set<MaterialKey> catalog) {
     }
 }

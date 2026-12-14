@@ -39,12 +39,23 @@ public class InventoryLedgerLineDTO {
     private BigDecimal openingQty;
     private BigDecimal inboundQty;
 
-    /**
-     * B669-AMT: 入库数量中的客户来料部分 (客户来料登记 / 销售订单客户供料 / 客户自有归属).
-     * 客户所有、代加工, 不进 inboundAmount, 数量仍计入现行混合均价分母;
-     * 这是「已知不计成本」, 不是「金额未知」(同 OrderCostBreakdownDTO.customerSuppliedItems 口径).
-     * 没有客户来料时不返回.
-     */
+    // Physical quantities include both owners. Customer movements are quantity-only.
+    private BigDecimal customerOpeningQty;
+    private BigDecimal customerOutboundProductionQty;
+    private BigDecimal customerOutboundSalesQty;
+    private BigDecimal customerTransferInQty;
+    private BigDecimal customerTransferOutQty;
+    private BigDecimal customerStocktakeProfitQty;
+    private BigDecimal customerStocktakeLossQty;
+    private BigDecimal customerSampleConsumptionQty;
+    private BigDecimal customerClosingQty;
+    private BigDecimal ownOpeningQty;
+    private BigDecimal ownInboundQty;
+    private BigDecimal ownOutboundQty;
+    private BigDecimal ownClosingQty;
+    private boolean adjustmentAmountUnknown;
+
+    /** Omitted for zero to preserve the original inbound contract. */
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private BigDecimal customerSuppliedInboundQty;
 
@@ -76,7 +87,7 @@ public class InventoryLedgerLineDTO {
     private boolean inboundAmountUnknown;
 
     public boolean isAmountUnknown() {
-        return openingAmountUnknown || inboundAmountUnknown;
+        return quantityUnknown || openingAmountUnknown || inboundAmountUnknown || adjustmentAmountUnknown;
     }
 
     // === 金额 (财务角色可见 - @PriceSensitive) ===
@@ -103,7 +114,7 @@ public class InventoryLedgerLineDTO {
     @PriceSensitive
     private BigDecimal closingAmount;
 
-    /** 移动均价 (period 末) */
+    /** 本厂可计价期初与入库的加权均价 */
     @PriceSensitive
     private BigDecimal movingAvgUnitPrice;
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)

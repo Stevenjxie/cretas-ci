@@ -243,7 +243,7 @@ class WarehouseInventoryLedgerPostgresContractTest {
             assertThat(row.getCell(7).getNumericCellValue()).isEqualTo(3);
             assertThat(row.getCell(8).getNumericCellValue()).isZero();
             assertThat(row.getCell(11).getNumericCellValue()).isEqualTo(3);
-            assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 13); // B669-AMT: 末列 其中客户来料数量
+            assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 22);
         }
     }
 
@@ -307,27 +307,32 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(line.getInboundQty()).isEqualByComparingTo("50");
         assertThat(line.getInboundAmount()).isEqualByComparingTo("75.00");
         assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("20");
+        assertThat(line.getClosingQty()).isEqualByComparingTo("50");
+        assertThat(line.getCustomerClosingQty()).isEqualByComparingTo("20");
+        assertThat(line.getOwnClosingQty()).isEqualByComparingTo("30");
         assertThat(line.getClosingAmount()).isEqualByComparingTo("75.00");
         assertThat(line.isAmountUnknown()).isFalse();
 
-        // 导出同口径: 有金额权限 → 入库金额列 = 75, 末列客户来料 = 20
+        // 有金额权限时导出本厂入库金额、当期客户来料和客户期末结存。
         var out = new java.io.ByteArrayOutputStream();
         ledger.exportInventoryLedger(FACTORY, day, day, MATERIAL, true, out);
         try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(out.toByteArray()))) {
             var header = workbook.getSheetAt(0).getRow(0);
             var row = workbook.getSheetAt(0).getRow(1);
-            assertThat(header.getLastCellNum()).isEqualTo((short) 21);
+            assertThat(header.getLastCellNum()).isEqualTo((short) 30);
             assertThat(row.getCell(13).getNumericCellValue()).isEqualTo(75.0);
             assertThat(row.getCell(20).getNumericCellValue()).isEqualTo(20.0);
+            assertThat(row.getCell(29).getNumericCellValue()).isEqualTo(20.0);
         }
-        // 无金额权限 (controller 双权限门, PermissionService mock=false) → 金额列整列不写, 只剩数量 + 客户来料数量
+        // 无金额权限时仅导出数量列。
         var response = new MockHttpServletResponse();
         controller.exportLedger(FACTORY, day, day, MATERIAL, null, new MockHttpServletRequest(), response);
         try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(response.getContentAsByteArray()))) {
             var row = workbook.getSheetAt(0).getRow(1);
-            assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 13);
+            assertThat(workbook.getSheetAt(0).getRow(0).getLastCellNum()).isEqualTo((short) 22);
             assertThat(row.getCell(4).getNumericCellValue()).isEqualTo(50.0);
             assertThat(row.getCell(12).getNumericCellValue()).isEqualTo(20.0);
+            assertThat(row.getCell(21).getNumericCellValue()).isEqualTo(20.0);
         }
         // JSON 遮蔽仍走 PriceFieldResponseAdvice: 入库金额标 @PriceSensitive, 客户来料数量不是金额
         assertThat(InventoryLedgerLineDTO.class.getDeclaredField("inboundAmount")
@@ -399,39 +404,165 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(line.getMovingAvgUnitPrice()).isNull();
     }
 
-    /**
-     * B669-AMT r2 (B2): 期内有客户来料且有出库时金额守恒 — 期初金额 + 入库金额 − 出库金额 = 期末金额, 期末 ≥ 0,
-     * 显示的移动均价 × 期末数量 = 期末金额 (客户来料数量留在均价分母里, 出库按同一均价计价).
-     */
-    @Test
-    void customerSuppliedInboundWithOutboundKeepsAmountsConserved() {
+    @ParameterizedTest
+    @CsvSource({
+            "0, 0, 30, 20, 0, 75",
+            "20, 0, 10, 20, 50, 25",
+            "0, 20, 30, 0, 0, 75",
+            "20, 20, 10, 0, 50, 25"
+    })
+    void customerReceiptsAndIssuesPreservePhysicalTotalsAndOwnValuation(
+            int ownIssue, int customerIssue, int ownClosing, int customerClosing,
+            int outboundAmount, int closingAmount) {
         LocalDate day = transferDay.minusDays(15);
         Long owner = material.getCreatedBy();
-        var company = batch("AMT-CONS-OPEN", SOURCE, day, "30", "20", owner);
+        var company = batch("AMT-CONS-OPEN", SOURCE, day, "30", Integer.toString(ownIssue), owner);
         company.setSourceDocType("OPENING");
         company.setUnitPrice(new BigDecimal("2.5"));
-        var customer = batch("AMT-CONS-CUST", SOURCE, day, "20", "20", owner);
+        var customer = batch("AMT-CONS-CUST", SOURCE, day, "20", Integer.toString(customerIssue), owner);
         customer.setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
-        consumption(company, "20", "RAW_MATERIAL", day.atTime(9, 0), day.atTime(9, 0), owner);
-        consumption(customer, "20", "RAW_MATERIAL", day.atTime(9, 0), day.atTime(9, 0), owner);
+        LocalDateTime postedAt = day.atTime(9, 0);
+        if (ownIssue > 0) {
+            consumption(company, Integer.toString(ownIssue), "RAW_MATERIAL", postedAt, postedAt, owner);
+        }
+        if (customerIssue > 0) {
+            consumption(customer, Integer.toString(customerIssue), "RAW_MATERIAL", postedAt, postedAt, owner);
+        }
         em.flush();
 
         var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.isQuantityUnknown()).isFalse();
+        assertThat(line.isAmountUnknown()).isFalse();
+        assertThat(line.getOpeningQty()).isZero();
+        assertThat(line.getCustomerOpeningQty()).isZero();
         assertThat(line.getInboundQty()).isEqualByComparingTo("50");
-        assertThat(line.getInboundAmount()).isEqualByComparingTo("75.00");
         assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("20");
-        assertThat(line.getOutboundProductionQty()).isEqualByComparingTo("40");
-        assertThat(line.getClosingQty()).isEqualByComparingTo(line.getOpeningQty().add(BigDecimal.TEN));
+        assertThat(line.getOutboundProductionQty()).isEqualByComparingTo(BigDecimal.valueOf(ownIssue + customerIssue));
+        assertThat(line.getCustomerOutboundProductionQty()).isEqualByComparingTo(BigDecimal.valueOf(customerIssue));
+        assertThat(line.getClosingQty()).isEqualByComparingTo(BigDecimal.valueOf(ownClosing + customerClosing));
+        assertThat(line.getOwnClosingQty()).isEqualByComparingTo(BigDecimal.valueOf(ownClosing));
+        assertThat(line.getCustomerClosingQty()).isEqualByComparingTo(BigDecimal.valueOf(customerClosing));
 
         BigDecimal openingAmount = line.getOpeningAmount() == null ? BigDecimal.ZERO : line.getOpeningAmount();
-        assertThat(line.getClosingAmount()).isNotNull();
-        assertThat(line.getOutboundAmount()).isNotNull();
-        assertThat(line.getClosingAmount().signum()).isGreaterThanOrEqualTo(0);
-        assertThat(line.getOutboundAmount().signum()).isGreaterThanOrEqualTo(0);
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("75.00");
+        assertThat(line.getMovingAvgUnitPrice()).isEqualByComparingTo("2.5");
+        assertThat(line.getClosingAmount()).isEqualByComparingTo(BigDecimal.valueOf(closingAmount));
+        assertThat(line.getOutboundAmount()).isEqualByComparingTo(BigDecimal.valueOf(outboundAmount));
         assertThat(openingAmount.add(line.getInboundAmount()).subtract(line.getOutboundAmount()))
-                .isCloseTo(line.getClosingAmount(), org.assertj.core.data.Offset.offset(new BigDecimal("0.05")));
-        assertThat(line.getMovingAvgUnitPrice().multiply(line.getClosingQty()))
-                .isCloseTo(line.getClosingAmount(), org.assertj.core.data.Offset.offset(new BigDecimal("0.05")));
+                .isEqualByComparingTo(line.getClosingAmount());
+        assertThat(line.getMovingAvgUnitPrice().multiply(line.getOwnClosingQty()))
+                .isEqualByComparingTo(line.getClosingAmount());
+    }
+
+    @Test
+    void customerOnlyStockCarriesThroughSnapshotAndPostsIssueWithoutOwnValuation() {
+        LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
+        LocalDate previous = first.minusDays(1);
+        Long owner = material.getCreatedBy();
+        var customer = batch("CUSTOMER-CARRY", SOURCE, previous, "20", "5", owner);
+        customer.setOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        customer.setSourceDocType("OPENING");
+        LocalDateTime postedAt = first.atTime(9, 0);
+        consumption(customer, "5", "RAW_MATERIAL", postedAt, postedAt, owner);
+        em.flush();
+
+        var beforeClose = ledger.getLedger(FACTORY, previous, previous, MATERIAL).get(0);
+        assertThat(beforeClose.isQuantityUnknown()).isFalse();
+        assertThat(beforeClose.getClosingQty()).isEqualByComparingTo("20");
+        assertThat(beforeClose.getCustomerClosingQty()).isEqualByComparingTo("20");
+        assertThat(beforeClose.getOwnClosingQty()).isZero();
+        assertThat(beforeClose.getClosingAmount()).isNull();
+        persistClosingSnapshot(previous, beforeClose.getClosingQty(), beforeClose.getCustomerClosingQty(),
+                beforeClose.getClosingAmount());
+
+        var next = ledger.getLedger(FACTORY, first, first, MATERIAL).get(0);
+        assertThat(next.isQuantityUnknown()).isFalse();
+        assertThat(next.getOpeningQty()).isEqualByComparingTo("20");
+        assertThat(next.getCustomerOpeningQty()).isEqualByComparingTo("20");
+        assertThat(next.getOutboundProductionQty()).isEqualByComparingTo("5");
+        assertThat(next.getCustomerOutboundProductionQty()).isEqualByComparingTo("5");
+        assertThat(next.getClosingQty()).isEqualByComparingTo("15");
+        assertThat(next.getCustomerClosingQty()).isEqualByComparingTo("15");
+        assertThat(next.getOwnClosingQty()).isZero();
+        assertThat(next.getOpeningAmount()).isNull();
+        assertThat(next.getOutboundAmount()).isNull();
+        assertThat(next.getClosingAmount()).isNull();
+        assertThat(next.getMovingAvgUnitPrice()).isNull();
+    }
+
+    @Test
+    void legacySnapshotWithCustomerHistoryHasUnknownOwnershipEvenAfterCustomerStockIsDepleted() {
+        LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
+        LocalDate previous = first.minusDays(1);
+        Long owner = material.getCreatedBy();
+        var customer = batch("LEGACY-CUSTOMER-DEPLETED", SOURCE, previous, "20", "20", owner);
+        customer.setSourceDocType("CUSTOMER_MATERIAL_ARRIVAL");
+        LocalDateTime postedAt = previous.atTime(9, 0);
+        consumption(customer, "20", "RAW_MATERIAL", postedAt, postedAt, owner);
+        persistClosingSnapshot(previous, BigDecimal.TEN, null, new BigDecimal("25"));
+
+        var line = ledger.getLedger(FACTORY, first, first, MATERIAL).get(0);
+        assertThat(line.isQuantityUnknown()).isTrue();
+        assertThat(line.getUnknownReason()).isEqualTo("LEGACY_OWNERSHIP_UNKNOWN");
+        assertThat(line.getCustomerOpeningQty()).isNull();
+        assertThat(line.getOwnClosingQty()).isNull();
+        assertThat(line.getClosingAmount()).isNull();
+    }
+
+    @Test
+    void legacySnapshotWithoutCustomerHistoryCarriesEntireStockAsOwn() {
+        LocalDate first = transferDay.minusMonths(1).withDayOfMonth(1);
+        persistClosingSnapshot(first.minusDays(1), BigDecimal.TEN, null, new BigDecimal("25"));
+
+        var line = ledger.getLedger(FACTORY, first, first, MATERIAL).get(0);
+        assertThat(line.isQuantityUnknown()).isFalse();
+        assertThat(line.isAmountUnknown()).isFalse();
+        assertThat(line.getOpeningQty()).isEqualByComparingTo("10");
+        assertThat(line.getCustomerOpeningQty()).isZero();
+        assertThat(line.getClosingQty()).isEqualByComparingTo("10");
+        assertThat(line.getCustomerClosingQty()).isZero();
+        assertThat(line.getOwnClosingQty()).isEqualByComparingTo("10");
+        assertThat(line.getOpeningAmount()).isEqualByComparingTo("25");
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("25");
+        assertThat(line.getMovingAvgUnitPrice()).isEqualByComparingTo("2.5");
+    }
+
+    @Test
+    void postedSettlementWithMissingBatchMakesOwnershipUnknown() {
+        LocalDate day = transferDay.minusDays(15);
+        var stock = batch("UNRESOLVED-OPEN", SOURCE, day, "10", "0", material.getCreatedBy());
+        stock.setSourceDocType("OPENING");
+        stock.setUnitPrice(new BigDecimal("2.5"));
+        var settlement = formalSettlement(day.atTime(9, 0));
+        var detail = new ProductionSettlementConsumption();
+        detail.setSettlementId(settlement.getId());
+        detail.setFactoryId(FACTORY);
+        detail.setProductionPlanId(settlement.getProductionPlanId());
+        detail.setSourceType("RAW_MATERIAL");
+        detail.setMaterialTypeId(MATERIAL);
+        detail.setMaterialBatchId("MISSING-PRODUCTION-BATCH");
+        detail.setQuantity(BigDecimal.ONE);
+        em.persist(detail);
+        em.flush();
+
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).get(0);
+        assertThat(line.isQuantityUnknown()).isTrue();
+        assertThat(line.getUnknownReason()).isEqualTo("OWNERSHIP_UNRESOLVED");
+        assertThat(line.getCustomerOutboundProductionQty()).isNull();
+        assertThat(line.getOwnClosingQty()).isNull();
+        assertThat(line.getOutboundAmount()).isNull();
+    }
+
+    private void persistClosingSnapshot(LocalDate month, BigDecimal closingQty,
+                                        BigDecimal customerClosingQty, BigDecimal closingAmount) {
+        var period = AccountingPeriod.builder().factoryId(FACTORY).year(month.getYear())
+                .month(month.getMonthValue()).status(AccountingPeriod.Status.CLOSED).build();
+        em.persist(period);
+        em.persist(InventoryLedgerSnapshot.builder().factoryId(FACTORY).accountingPeriodId(period.getId())
+                .materialTypeId(MATERIAL).unit("kg").closingQty(closingQty)
+                .customerClosingQty(customerClosingQty).closingAmount(closingAmount).build());
+        em.flush();
+        em.clear();
     }
 
     @ParameterizedTest

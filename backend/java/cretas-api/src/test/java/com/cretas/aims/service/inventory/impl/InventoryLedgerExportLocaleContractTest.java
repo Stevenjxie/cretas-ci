@@ -52,7 +52,12 @@ class InventoryLedgerExportLocaleContractTest {
                     assertThat(sheet.getSheetName()).isEqualTo(sheetName);
                     assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo(firstHeader);
                     assertThat(sheet.getRow(0).getCell(3).getStringCellValue()).isEqualTo(numberHeader);
-                    assertThat(sheet.getRow(0).getLastCellNum()).isEqualTo((short) 13); // B669-AMT: 末列 其中客户来料数量
+                    assertThat(sheet.getRow(0).getLastCellNum()).isEqualTo((short) 22);
+                    assertThat(sheet.getRow(0).getCell(21).getStringCellValue()).isEqualTo(switch (language) {
+                        case "zh-CN" -> "客户期末数量";
+                        case "it-IT" -> "Quantità finale del cliente";
+                        default -> "Customer closing quantity";
+                    });
                     var row = sheet.getRow(1);
                     assertThat(row.getCell(0).getStringCellValue()).isEqualTo("QA-R1");
                     assertThat(row.getCell(1).getStringCellValue()).isEqualTo("猪舌");

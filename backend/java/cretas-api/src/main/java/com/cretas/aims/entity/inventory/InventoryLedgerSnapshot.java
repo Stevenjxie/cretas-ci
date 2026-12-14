@@ -17,7 +17,7 @@ import java.util.UUID;
  *
  * <p>精度约定(对齐 CostRollupUtil):
  * <ul>
- *   <li>closingQty: scale-6 (NUMERIC(18,6))</li>
+ *   <li>closingQty, customerClosingQty: scale-6 (NUMERIC(18,6))</li>
  *   <li>closingUnitPrice: scale-4 (NUMERIC(18,4))</li>
  *   <li>closingAmount: scale-2 (NUMERIC(18,2)), ROUND_HALF_UP</li>
  * </ul>
@@ -69,16 +69,20 @@ public class InventoryLedgerSnapshot extends BaseEntity {
     @Column(name = "unit", length = 32)
     private String unit;
 
-    /** 期末数量 (scale-6, 对齐 CostRollupUtil) */
+    /** 期末实物总数量 (scale-6, 对齐 CostRollupUtil) */
     @Column(name = "closing_qty", precision = 18, scale = 6, nullable = false)
     @Builder.Default
     private BigDecimal closingQty = BigDecimal.ZERO;
 
-    /** 期末移动均价 (scale-4); 诚实 null 当无法计算时 */
+    /** 客户料期末数量；null 表示未按归属拆分的旧快照。 */
+    @Column(name = "customer_closing_qty", precision = 18, scale = 6)
+    private BigDecimal customerClosingQty;
+
+    /** 自有库存期末移动均价 (scale-4)，无法计算时为 null。 */
     @Column(name = "closing_unit_price", precision = 18, scale = 4)
     private BigDecimal closingUnitPrice;
 
-    /** 期末金额 = closingQty × closingUnitPrice (scale-2, ROUND_HALF_UP) */
+    /** 自有库存期末金额 (scale-2, ROUND_HALF_UP)。 */
     @Column(name = "closing_amount", precision = 18, scale = 2)
     private BigDecimal closingAmount;
 
