@@ -228,6 +228,23 @@ async def factory_batch_good_rate(http_request: Request, factory_id: Optional[st
     ], 'message': ''}
 
 
+@router.get('/inventory-snapshot-skips')
+async def inventory_snapshot_skips(http_request: Request, factory_id: str):
+    """Same tenant and analytics scope as the quantity-only history projection."""
+    from common.tenant_identity import require_same_factory
+    from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
+    from smartbi.services.factory_charts.finance_sources import snapshot_skips
+
+    tenant = require_same_factory(http_request, factory_id)
+    if getattr(http_request.state, 'role', None) not in ANALYTICS_READ_ROLES:
+        raise HTTPException(403, '当前身份没有经营分析查看权限')
+    try:
+        rows = await snapshot_skips(tenant)
+    except Exception as exc:
+        raise HTTPException(503, '无法读取库存快照未计入物料') from exc
+    return {'success': True, 'data': rows, 'message': ''}
+
+
 @router.post('/factory-recommendations')
 async def factory_recommendations(request: FactoryRecommendationRequest, http_request: Request):
     from common.tenant_identity import require_same_factory
