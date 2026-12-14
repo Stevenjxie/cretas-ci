@@ -21,6 +21,27 @@ import {
 
 const t = i18n.global.t;
 
+const aiFailureKeys = new Map([
+  ['LOCAL_MODEL_BUSY', 'errors.ai_busy'],
+  ['LOCAL_MODEL_UNAVAILABLE', 'errors.ai_local_unavailable'],
+  ['AI_UNAVAILABLE', 'errors.ai_unavailable'],
+  ['AI_ANALYSIS_UNAVAILABLE', 'errors.ai_analysis'],
+  ['MINI_BUSY', 'errors.ai_MINI_BUSY'],
+  ['MINI_UNAVAILABLE', 'errors.ai_MINI_UNAVAILABLE'],
+  ['MINI_TIMEOUT', 'errors.ai_MINI_TIMEOUT'],
+  ['MINI_KB_UNAVAILABLE', 'errors.ai_MINI_KB_UNAVAILABLE'],
+  ['MINI_INCOMPLETE', 'errors.ai_MINI_INCOMPLETE'],
+]);
+
+function aiFailureMessage(body: unknown): string | undefined {
+  const failure = body as { errorCode?: string; code?: string; data?: { reason?: string } } | undefined;
+  const reason = failure?.code === 'SERVICE_UNAVAILABLE' ? failure.data?.reason : undefined;
+  const code = reason === 'local_busy' ? 'LOCAL_MODEL_BUSY'
+    : reason === 'local_unavailable' ? 'LOCAL_MODEL_UNAVAILABLE' : failure?.errorCode ?? failure?.code;
+  const key = code && aiFailureKeys.get(code);
+  return key ? t(key) : undefined;
+}
+
 const CORRELATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
 function newCorrelationId(): string {
@@ -387,8 +408,9 @@ request.interceptors.response.use(
             source: 'web-admin',
           });
         }
+        const failureMessage = aiFailureMessage(data) ?? data.message;
         if (!cfg._silent) {
-          showRichError(data.message || t('errors.operation_failed'), {
+          showRichError(failureMessage || t('errors.operation_failed'), {
             actionHint: rich.actionHint,
             severity: rich.severity,
             hintTarget: rich.hintTarget,
@@ -396,7 +418,7 @@ request.interceptors.response.use(
           });
         }
         return rejectReportedApiError(new ApiError(
-          data.message,
+          failureMessage,
           rich.errorCode || data.code,
           undefined,
           rich.actionHint,
@@ -610,7 +632,7 @@ request.interceptors.response.use(
     // 其他错误 — Apr 19 2026 Bug #58: 5xx/网络断开时 axios 默认 error.message 是英文
     // "Request failed with status code 502",用户看不懂。映射为中文 friendly 文案,
     // 特别对 502/503/504 (nginx 网关 / upstream 未就绪 / 超时) 给出具体指引。
-    const rawMessage = error.response?.data?.message as string | undefined;
+    const rawMessage = aiFailureMessage(error.response?.data) ?? error.response?.data?.message as string | undefined;
     const isAxiosDefault = !!error.message && /^Request failed with status code/i.test(error.message);
     let message: string;
     if (rawMessage) {

@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.client;
 
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -14,7 +15,7 @@ public final class AliyunModelAccess {
 
     static void requireVision(boolean enabled) {
         if (!enabled) {
-            throw new BusinessException(503, VISION_DISABLED)
+            throw new BusinessException(503, ErrorMessages.text("ai.failure.vision"))
                     .withCode("ALIYUN_DISABLED");
         }
     }
@@ -34,7 +35,7 @@ public final class AliyunModelAccess {
 
     static void requireEnabled(boolean enabled) {
         if (!enabled) {
-            throw new BusinessException(503, "此功能暂不可用，阿里云模型已关闭，暂无本地替代。")
+            throw new BusinessException(503, ErrorMessages.text("ai.failure.disabled"))
                     .withCode("ALIYUN_DISABLED");
         }
     }

@@ -80,9 +80,12 @@ class AliyunSwitchContractTest {
         }
     }
 
-    @Test
-    void reportChatPreservesLocalBusyWithoutReturningProviderDetails() throws Exception {
-        try (var server = new MockWebServer()) {
+    @ParameterizedTest
+    @CsvSource({"zh-CN,AI 正忙，请稍后再试", "en-US,AI is busy. Please try again later.",
+            "it-IT,L’AI è occupata. Riprova più tardi."})
+    void reportChatPreservesLocalBusyWithoutReturningProviderDetails(String locale, String expected) throws Exception {
+        try (var server = new MockWebServer();
+             var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(locale)) {
             server.enqueue(new MockResponse().setResponseCode(503).setBody("""
                     {"success":false,"data":{"reason":"local_busy"},"message":"private upstream payload"}
                     """));
@@ -90,10 +93,12 @@ class AliyunSwitchContractTest {
                 var client = ctx.getBean(PythonLLMClient.class);
                 var error = assertThrows(BusinessException.class, () -> client.chat("system", "report"));
                 var response = new GlobalExceptionHandler().handleBusinessException(error);
-                assertThat(response.getBody().getMessage()).isEqualTo("AI 正忙，请稍后再试");
+                assertThat(response.getBody().getMessage()).isEqualTo(expected);
                 assertThat(response.getBody().getSuccess()).isFalse();
                 assertThat(error.getErrorCode()).isEqualTo("LOCAL_MODEL_BUSY");
-                assertThat(server.takeRequest().getBody().readUtf8()).contains("\"slot\":\"chat\"");
+                var request = server.takeRequest();
+                assertThat(request.getHeader("Accept-Language")).isEqualTo(locale);
+                assertThat(request.getBody().readUtf8()).contains("\"slot\":\"chat\"");
             });
         }
     }
@@ -121,7 +126,7 @@ class AliyunSwitchContractTest {
                         assertThat(response.getStatusCode().value()).isEqualTo(503);
                         assertThat(response.getBody().getSuccess()).isFalse();
                         assertThat(response.getBody().getErrorCode()).isEqualTo("ALIYUN_DISABLED");
-                        assertThat(response.getBody().getMessage()).contains("阿里云模型已关闭", "暂无本地替代");
+                        assertThat(response.getBody().getMessage()).isEqualTo("此功能暂不可用，云端模型已关闭，暂无本地替代。");
                         var routed = ctx.getBean(RoutedLlmClient.class);
                         assertThat(routed).isSameAs(ctx.getBean(PythonLLMClient.class));
                         assertThat(routed.chat("s", "x")).isEqualTo("local");

@@ -37,6 +37,7 @@ from slowapi.errors import RateLimitExceeded  # noqa: E402
 from prometheus_fastapi_instrumentator import Instrumentator  # noqa: E402
 
 from auth_middleware import JWTAuthMiddleware  # noqa: E402
+from common.ai_failures import AiFailureLocaleMiddleware  # noqa: E402
 from common.middleware.correlation import CorrelationIdMiddleware, CorrelationIdLogFilter  # noqa: E402
 from common.responses import ApiException, error_response, ErrorCode  # noqa: E402
 
@@ -977,6 +978,7 @@ app.add_middleware(
 # Correlation ID Middleware
 # Added LAST so it wraps all other middleware (Starlette executes in reverse order).
 # Reads X-Correlation-ID from Java→Python calls; generates UUID for direct calls.
+app.add_middleware(AiFailureLocaleMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
 
 # =====================================================
