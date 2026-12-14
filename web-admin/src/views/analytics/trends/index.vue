@@ -26,6 +26,9 @@ import CapabilityGate from '@/components/CapabilityGate.vue';
 import UnlockMoreCTA from '@/components/UnlockMoreCTA.vue';
 import { toDateString } from '@/utils/dateFormat';
 import { i18n } from '@/i18n';
+import { I18nT } from 'vue-i18n';
+
+const { t } = i18n.global;
 
 const { fetchCapability } = useCapability();
 
@@ -102,14 +105,14 @@ let qualityChart: echarts.ECharts | null = null;
 let costChart: echarts.ECharts | null = null;
 let resizeRaf = 0;
 
-const periodOptions = [
-  { label: '全部历史', value: 'all' },
-  { label: '近7天', value: 'week' },
-  { label: '近30天', value: 'month' },
-  { label: '近90天', value: 'quarter' },
-  { label: '2025全年', value: 'y2025' },
-  { label: '2024全年', value: 'y2024' },
-];
+const periodOptions = computed(() => [
+  { label: t('common.bizHub.indicator.periodAll'), value: 'all' },
+  { label: t('common.trends.lastDays', { days: 7 }), value: 'week' },
+  { label: t('common.trends.lastDays', { days: 30 }), value: 'month' },
+  { label: t('common.trends.lastDays', { days: 90 }), value: 'quarter' },
+  { label: t('common.trends.year', { year: 2025 }), value: 'y2025' },
+  { label: t('common.trends.year', { year: 2024 }), value: 'y2024' },
+]);
 
 // Apr 21 2026: detect empty state to show CTA pointing users to AI 问答
 // for POS/sales data (this page is only for production-batch sourced
@@ -176,7 +179,16 @@ async function _resolvePrimaryRange(period: string): Promise<[string, string]> {
 }
 
 // Auto-fallback label shown when Gold chart falls back to a prior range.
-const goldTrendFallbackLabel = ref<string>('');
+// Rebuild labels from dates so old cached translations cannot leak across locales.
+const fallbackRange = ref<{ s: string; e: string } | null>(null);
+const goldTrendFallbackLabel = computed(() => {
+  const range = fallbackRange.value;
+  if (!range) return '';
+  const year = range.s.slice(0, 4);
+  return range.s === `${year}-01-01` && range.e === `${year}-12-31`
+    ? t('common.trends.year', { year })
+    : t('common.trends.lastDays', { days: 90 });
+});
 
 // WS4b #12: restaurant tenants' MAIN trend now renders from the gold
 // /api/smartbi/gold/trend-bundle (all history) — a monthly (or daily fallback)
@@ -223,7 +235,7 @@ async function loadGoldBundle() {
   }
 }
 
-async function updateGoldBundleCharts() {
+async function updateGoldBundleCharts(labelsOnly = false) {
   const vm = goldBundle.value;
   if (!vm) return;
   // The chart DOM nodes render only after goldBundle is set (v-show card +
@@ -242,20 +254,20 @@ async function updateGoldBundleCharts() {
   const fmtRevenue = (value: unknown) => {
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
     return value >= 10000
-      ? `¥${(value / 10000).toFixed(2)}万`
+      ? `¥${(value / 10000).toFixed(2)}${t('common.ask.tenThousandUnit')}`
       : `¥${value.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`;
   };
 
   if (goldBundleRevenueChart) {
     const granLabel = vm.granularity === 'monthly' ? '按月' : '按日';
     const option = {
-      title: { text: `POS 营收趋势 · ${granLabel} (Gold)`, left: 'center', textStyle: { fontSize: 14 } },
+      title: { text: `${t('common.trends.pos')} · ${vm.granularity === 'monthly' ? t('common.trends.monthly') : t('common.trends.daily')} (Gold)`, left: 'center', textStyle: { fontSize: 14 } },
       tooltip: {
         trigger: 'axis', confine: true,
         formatter: (params: Array<{ value: unknown; axisValue: string; marker: string }>) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const p = params[0];
-          return `${p.axisValue}<br/>${p.marker} 营收: ${fmtRevenue(p.value)}`;
+          return `${p.axisValue}<br/>${p.marker} ${t('common.trends.revenue')}: ${fmtRevenue(p.value)}`;
         },
       },
       grid: { top: 50, left: 60, right: 30, bottom: 60 },
@@ -267,11 +279,11 @@ async function updateGoldBundleCharts() {
         axisLabel: { rotate: vm.categories.length > 12 ? 40 : 0, interval: 'auto' },
       },
       yAxis: {
-        type: 'value', name: '营收',
-        axisLabel: { formatter: (v: number) => v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v) },
+        type: 'value', name: t('common.trends.revenue'),
+        axisLabel: { formatter: (v: number) => v >= 10000 ? `${(v / 10000).toFixed(1)}${t('common.ask.tenThousandUnit')}` : String(v) },
       },
       series: [{
-        name: '营收',
+        name: t('common.trends.revenue'),
         type: 'line',
         smooth: true,
         areaStyle: { opacity: 0.3 },
@@ -281,7 +293,7 @@ async function updateGoldBundleCharts() {
     };
     goldBundleRevenueChart.setOption(option, true);
     // chart-insight: update reactive source (LINE TREND restaurant revenue)
-    goldBundleRevData.value = {
+    if (!labelsOnly) goldBundleRevData.value = {
       chartType: 'line',
       title: `POS 营收趋势 · ${granLabel} (Gold)`,
       meta: { xDim: 'time', yMetric: 'revenue', aggregation: granLabel.includes('月') ? 'avg' : 'sum', domain: 'restaurant' },
@@ -301,23 +313,23 @@ async function updateGoldBundleCharts() {
         ]
       : [];
     goldBundleWwChart.setOption({
-      title: { text: '工作日 vs 周末 · 日均营收', left: 'center', textStyle: { fontSize: 14 } },
+      title: { text: t('common.trends.comparison'), left: 'center', textStyle: { fontSize: 14 } },
       tooltip: {
         trigger: 'axis', confine: true, axisPointer: { type: 'shadow' },
         formatter: (params: Array<{ value: unknown; name: string; marker: string }>) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const p = params[0];
-          return `${p.name}<br/>${p.marker} 日均营收: ${fmtRevenue(p.value)}`;
+          return `${p.name}<br/>${p.marker} ${t('common.trends.dailyRevenue')}: ${fmtRevenue(p.value)}`;
         },
       },
       grid: { top: 50, left: 60, right: 30, bottom: 40 },
-      xAxis: { type: 'category', data: ['工作日', '周末'] },
+      xAxis: { type: 'category', data: [t('common.trends.weekdays'), t('common.trends.weekends')] },
       yAxis: {
-        type: 'value', name: '日均营收',
-        axisLabel: { formatter: (v: number) => v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v) },
+        type: 'value', name: t('common.trends.dailyRevenue'),
+        axisLabel: { formatter: (v: number) => v >= 10000 ? `${(v / 10000).toFixed(1)}${t('common.ask.tenThousandUnit')}` : String(v) },
       },
       series: [{
-        name: '日均营收',
+        name: t('common.trends.dailyRevenue'),
         type: 'bar',
         barWidth: '45%',
         data: wwData,
@@ -325,7 +337,7 @@ async function updateGoldBundleCharts() {
       }],
     }, true);
     // chart-insight: update reactive source (BAR RANKING restaurant revenue)
-    goldBundleWwData.value = {
+    if (!labelsOnly) goldBundleWwData.value = {
       chartType: 'bar',
       title: '工作日 vs 周末 · 日均营收',
       meta: { xDim: 'category', yMetric: 'revenue', aggregation: 'avg', domain: 'restaurant' },
@@ -387,7 +399,7 @@ function aggregatePoints(points: TrendPoint[]): { points: TrendPoint[]; granular
 // they are seeing data for the period the dropdown says (e.g. picks 2024全年
 // but chart shows 2025 data with only "已显示 2025全年" hint).
 const selectedPeriodLabel = computed(() => {
-  const opt = periodOptions.find(o => o.value === selectedPeriod.value);
+  const opt = periodOptions.value.find(o => o.value === selectedPeriod.value);
   return opt ? opt.label : selectedPeriod.value;
 });
 
@@ -401,7 +413,7 @@ async function loadGoldTrend() {
   const primary = await _resolvePrimaryRange(selectedPeriod.value);
   const cacheKey = `goldTrend.lastRange.${factoryId.value}`;
   const cached = (() => {
-    try { return JSON.parse(localStorage.getItem(cacheKey) || 'null') as { s: string; e: string; label: string } | null; }
+    try { return JSON.parse(localStorage.getItem(cacheKey) || 'null') as { s: string; e: string } | null; }
     catch { return null; }
   })();
 
@@ -410,7 +422,7 @@ async function loadGoldTrend() {
     const resp = await getDailyTrend({ factoryId: factoryId.value, startDate: primary[0], endDate: primary[1] });
     if (resp && resp.points && resp.points.length > 0) {
       goldTrend.value = resp;
-      goldTrendFallbackLabel.value = '';
+      fallbackRange.value = null;
       updateGoldChart();
       return;
     }
@@ -422,7 +434,7 @@ async function loadGoldTrend() {
       const resp = await getDailyTrend({ factoryId: factoryId.value, startDate: cached.s, endDate: cached.e });
       if (resp && resp.points && resp.points.length > 0) {
         goldTrend.value = resp;
-        goldTrendFallbackLabel.value = cached.label;
+        fallbackRange.value = cached;
         updateGoldChart();
         return;
       }
@@ -430,28 +442,28 @@ async function loadGoldTrend() {
   }
 
   // 3. Standard fallback ladder (also populates cache)
-  const fallbackChain: Array<[string, string, string]> = [
-    (() => { const e = new Date(); const s = new Date(); s.setDate(s.getDate() - 89); return [iso(s), iso(e), '近90天'] as [string, string, string]; })(),
-    [`${y - 1}-01-01`, `${y - 1}-12-31`, `${y - 1}全年`],
-    [`${y - 2}-01-01`, `${y - 2}-12-31`, `${y - 2}全年`],
+  const fallbackChain: Array<[string, string]> = [
+    (() => { const e = new Date(); const s = new Date(); s.setDate(s.getDate() - 89); return [iso(s), iso(e)] as [string, string]; })(),
+    [`${y - 1}-01-01`, `${y - 1}-12-31`],
+    [`${y - 2}-01-01`, `${y - 2}-12-31`],
   ];
-  for (const [s, e, label] of fallbackChain) {
+  for (const [s, e] of fallbackChain) {
     try {
       const resp = await getDailyTrend({ factoryId: factoryId.value, startDate: s, endDate: e });
       if (resp && resp.points && resp.points.length > 0) {
         goldTrend.value = resp;
-        goldTrendFallbackLabel.value = label;
+        fallbackRange.value = { s, e };
         updateGoldChart();
-        try { localStorage.setItem(cacheKey, JSON.stringify({ s, e, label })); } catch { /* quota/privacy mode ignore */ }
+        try { localStorage.setItem(cacheKey, JSON.stringify({ s, e })); } catch { /* quota/privacy mode ignore */ }
         return;
       }
     } catch { /* try next */ }
   }
   goldTrend.value = null;
-  goldTrendFallbackLabel.value = '';
+  fallbackRange.value = null;
 }
 
-function updateGoldChart() {
+function updateGoldChart(labelsOnly = false) {
   if (!goldRevenueChart || !goldTrend.value || goldDailyAmountsHidden.value) return;
   // Apr 25 UX P3: aggregate weekly/monthly when range too dense for daily display
   const agg = aggregatePoints(goldTrend.value.points);
@@ -459,18 +471,20 @@ function updateGoldChart() {
   const pts = agg.points;
   const secondMetric = trendSecondMetric.value;
   const secondMeta = secondMetric === 'bills'
-    ? { name: '订单数', color: '#E6A23C', data: pts.map(p => p.billCount), unit: '' }
-    : { name: '客单价', color: CS_TOKENS.primary, data: pts.map(p => p.avgBillValue ?? null), unit: '元' };
+    ? { name: t('common.trends.orders'), color: '#E6A23C', data: pts.map(p => p.billCount), unit: '' }
+    : { name: t('common.trends.average'), color: CS_TOKENS.primary, data: pts.map(p => p.avgBillValue ?? null), unit: t('common.trends.currency') };
   // Series-aware tooltip: 营收 always gets ¥ + thousands + 万; second metric
   // formats per its nature (整数 for bills, 2-decimal ¥ for avg).
-  const fmtRevenue = (v: number) => v >= 10000 ? `¥${(v / 10000).toFixed(2)}万` : `¥${v.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`;
+  const fmtRevenue = (v: number) => v >= 10000 ? `¥${(v / 10000).toFixed(2)}${t('common.ask.tenThousandUnit')}` : `¥${v.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`;
   const fmtSecond = secondMetric === 'bills'
     ? (v: number) => String(Math.round(v))
     : (v: number) => `¥${v.toFixed(2)}`;
   const granularitySuffix = agg.granularity === 'weekly' ? ' · 按周' : agg.granularity === 'monthly' ? ' · 按月' : '';
+  const displaySuffix = agg.granularity === 'weekly' ? ` · ${t('common.trends.weekly')}`
+    : agg.granularity === 'monthly' ? ` · ${t('common.trends.monthly')}` : '';
   const revenueData = pts.map(p => p.revenue ?? null);
   goldRevenueChart.setOption({
-    title: { text: `POS 营收趋势 (Gold)${granularitySuffix}`, left: 'center', textStyle: { fontSize: 14 } },
+    title: { text: `${t('common.trends.pos')} (Gold)${displaySuffix}`, left: 'center', textStyle: { fontSize: 14 } },
     tooltip: {
       trigger: 'axis', confine: true,
       formatter: (params: Array<{ seriesName: string; value: unknown; axisValue: string; marker: string }>) => {
@@ -478,23 +492,23 @@ function updateGoldChart() {
         const lines = [params[0].axisValue];
         for (const p of params) {
           const formatted = typeof p.value === 'number' && Number.isFinite(p.value)
-            ? (p.seriesName === '营收' ? fmtRevenue(p.value) : fmtSecond(p.value))
+            ? (p.seriesName === t('common.trends.revenue') ? fmtRevenue(p.value) : fmtSecond(p.value))
             : '—';
           lines.push(`${p.marker} ${p.seriesName}: ${formatted}`);
         }
         return lines.join('<br/>');
       },
     },
-    legend: { data: ['营收', secondMeta.name], top: 24 },
+    legend: { data: [t('common.trends.revenue'), secondMeta.name], top: 24 },
     grid: { top: 60, left: 60, right: 60, bottom: 40 },
     xAxis: { type: 'category', data: pts.map(p => p.date) },
     yAxis: [
-      { type: 'value', name: '营收', axisLabel: { formatter: (v: number) => v >= 10000 ? `${(v / 10000).toFixed(1)}万` : String(v) } },
+      { type: 'value', name: t('common.trends.revenue'), axisLabel: { formatter: (v: number) => v >= 10000 ? `${(v / 10000).toFixed(1)}${t('common.ask.tenThousandUnit')}` : String(v) } },
       { type: 'value', name: secondMeta.name + (secondMeta.unit ? `(${secondMeta.unit})` : '') },
     ],
     series: [
       {
-        name: '营收',
+        name: t('common.trends.revenue'),
         type: 'line',
         smooth: true,
         areaStyle: { opacity: 0.3 },
@@ -512,7 +526,7 @@ function updateGoldChart() {
     ],
   }, true);
   // chart-insight: update reactive source (LINE TREND restaurant revenue gold daily)
-  goldRevChartData.value = {
+  if (!labelsOnly) goldRevChartData.value = {
     chartType: 'line',
     title: `POS 营收趋势 (Gold)${granularitySuffix}`,
     meta: {
@@ -558,6 +572,13 @@ onMounted(() => {
   window.addEventListener('resize', handleResize);
 });
 
+// ECharts holds static strings. Repaint from existing data without publishing new insight inputs.
+watch(i18n.global.locale, () => {
+  updateCharts(true);
+  updateGoldChart(true);
+  void updateGoldBundleCharts(true);
+});
+
 watch(selectedPeriod, () => {
   loadTrendData();
   loadGoldTrend();
@@ -580,11 +601,11 @@ async function loadTrendData() {
       trendData.value = response.data;
       updateCharts();
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载趋势数据失败');
+      ElMessage.error(response.message || t('common.trends.loadError'));
     }
   } catch (error) {
     console.error('加载趋势数据失败:', error);
-    ElMessage.error('加载趋势数据失败，请重试');
+    ElMessage.error(t('common.trends.retry'));
   } finally {
     loading.value = false;
   }
@@ -611,7 +632,7 @@ const productionEmpty = ref(false);
 const qualityEmpty = ref(false);
 const costEmpty = ref(false);
 
-function updateCharts() {
+function updateCharts(labelsOnly = false) {
   // 缺期不补零: 没有记录的日子该点为 null (断开), 横轴只覆盖有记录的区间
   const series = buildFactoryTrendSeries(trendData.value);
   const xData = series.dates;
@@ -623,12 +644,12 @@ function updateCharts() {
   if (productionChart) {
     const yData = series.production;
     productionChart.setOption({
-      title: { text: '生产趋势', left: 'center' },
+      title: { text: t('common.trends.production'), left: 'center' },
       tooltip: { trigger: 'axis', confine: true },
       xAxis: { type: 'category', data: xData },
-      yAxis: { type: 'value', name: '日产量 (kg)' },
+      yAxis: { type: 'value', name: `${t('common.bizHub.trend.dailyOutput')} (kg)` },
       series: [{
-        name: '日产量',
+        name: t('common.bizHub.trend.dailyOutput'),
         type: 'line',
         smooth: true,
         connectNulls: false,
@@ -638,7 +659,7 @@ function updateCharts() {
       }]
     }, true);
     // chart-insight: LINE TREND factory quantity
-    productionChartData.value = series.hasProduction ? {
+    if (!labelsOnly) productionChartData.value = series.hasProduction ? {
       chartType: 'line',
       title: '生产趋势',
       meta: {
@@ -656,12 +677,12 @@ function updateCharts() {
   if (qualityChart) {
     const yData = series.quality;
     qualityChart.setOption({
-      title: { text: '质量趋势', left: 'center' },
+      title: { text: t('common.trends.quality'), left: 'center' },
       tooltip: { trigger: 'axis', confine: true, formatter: '{b}: {c}%' },
       xAxis: { type: 'category', data: xData },
-      yAxis: { type: 'value', name: '合格率 (%)', max: 100 },
+      yAxis: { type: 'value', name: `${t('common.analyticsHome.passRate')} (%)`, max: 100 },
       series: [{
-        name: '合格率',
+        name: t('common.analyticsHome.passRate'),
         type: 'line',
         smooth: true,
         connectNulls: false,
@@ -671,7 +692,7 @@ function updateCharts() {
       }]
     }, true);
     // chart-insight: LINE TREND factory pct
-    qualityChartData.value = series.hasQuality ? {
+    if (!labelsOnly) qualityChartData.value = series.hasQuality ? {
       chartType: 'line',
       title: '质量趋势',
       meta: {
@@ -689,19 +710,19 @@ function updateCharts() {
   if (costChart) {
     const yData = series.cost;
     costChart.setOption({
-      title: { text: '成本趋势', left: 'center' },
+      title: { text: t('common.trends.cost'), left: 'center' },
       tooltip: { trigger: 'axis', confine: true },
       xAxis: { type: 'category', data: xData },
-      yAxis: { type: 'value', name: '成本 (元)' },
+      yAxis: { type: 'value', name: t('common.trends.costAxis') },
       series: [{
-        name: '总成本',
+        name: t('common.trends.totalCost'),
         type: 'bar',
         data: yData,
         itemStyle: { color: '#E6A23C' }
       }]
     }, true);
     // chart-insight: BAR RANKING factory cost
-    costChartData.value = series.hasCost ? {
+    if (!labelsOnly) costChartData.value = series.hasCost ? {
       chartType: 'bar',
       title: '成本趋势',
       meta: {
@@ -761,16 +782,16 @@ onUnmounted(() => {
     <div class="page-header">
       <div class="header-left">
         <el-breadcrumb separator="/">
-          <el-breadcrumb-item :to="{ path: '/analytics' }">数据分析</el-breadcrumb-item>
-          <el-breadcrumb-item>趋势分析</el-breadcrumb-item>
+          <el-breadcrumb-item :to="{ path: '/analytics' }">{{ t('nav.menu.data_analytics') }}</el-breadcrumb-item>
+          <el-breadcrumb-item>{{ t('common.analyticsHome.trendTitle') }}</el-breadcrumb-item>
         </el-breadcrumb>
-        <h1>趋势分析</h1>
+        <h1>{{ t('common.analyticsHome.trendTitle') }}</h1>
       </div>
       <div class="header-right">
-        <el-select v-model="selectedPeriod" style="width: 120px; margin-right: 12px;">
+        <el-select v-model="selectedPeriod" style="width: 160px; margin-right: 12px;">
           <el-option v-for="opt in periodOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
         </el-select>
-        <el-button type="primary" @click="handleRefresh">刷新</el-button>
+        <el-button type="primary" @click="handleRefresh">{{ t('common.templateGrid.refresh') }}</el-button>
       </div>
     </div>
 
@@ -782,11 +803,14 @@ onUnmounted(() => {
       style="margin-bottom: 16px;"
     >
       <template #title>
-        暂无生产数据 — 本页展示「生产批次」汇总的产量/良品率/成本趋势。请在
-        <el-link type="primary" href="/production/batches" underline="never">生产管理 → 批次</el-link>
-        录入批次后自动生成。若需查看「POS/销售数据」趋势（如营业额、订单量），请前往
-        <el-link type="primary" href="/smart-bi/query" underline="never">智能BI → AI 问答</el-link>
-        询问「近 N 天营业额趋势」。
+        <I18nT keypath="common.trends.empty" :i18n="i18n.global">
+          <template #batches>
+            <el-link type="primary" href="/production/batches" underline="never">{{ t('common.trends.batches') }}</el-link>
+          </template>
+          <template #query>
+            <el-link type="primary" href="/smart-bi/query" underline="never">{{ t('common.trends.query') }}</el-link>
+          </template>
+        </I18nT>
       </template>
     </el-alert>
 
@@ -806,13 +830,15 @@ onUnmounted(() => {
       >
         <template #header>
           <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; flex-wrap: wrap;">
-            <span>POS 营收趋势</span>
+            <span>{{ t('common.trends.pos') }}</span>
             <el-tag size="small" type="success">Gold · trend_bundle</el-tag>
             <el-tag v-if="goldBundle" size="small" type="info" effect="plain">
-              {{ goldBundle.granularity === 'monthly' ? '按月' : '按日' }}聚合 · 全部历史
+              {{ goldBundle.granularity === 'monthly' ? t('common.trends.monthlyGroup') : t('common.trends.dailyGroup') }} · {{ t('common.bizHub.indicator.periodAll') }}
             </el-tag>
             <span v-if="goldBundle" style="color: #909399; font-size: 12px; margin-left: auto;">
-              {{ goldBundle.pointCount }} {{ goldBundle.granularity === 'monthly' ? '个月' : '天' }}
+              {{ goldBundle.granularity === 'monthly'
+                ? t('common.trends.months', { count: goldBundle.pointCount })
+                : t('common.trends.days', { count: goldBundle.pointCount }) }}
             </span>
           </div>
         </template>
@@ -837,11 +863,13 @@ onUnmounted(() => {
         <el-empty v-if="goldAmountsHidden" :image-size="80" :description="i18n.global.t('common.dashboard.amountsHidden')" />
         <el-empty v-else :image-size="80">
           <template #description>
-            <p style="margin: 0 0 8px;">暂无 POS 营收趋势数据</p>
+            <p style="margin: 0 0 8px;">{{ t('common.trends.noPos') }}</p>
             <p style="margin: 0; color: #909399; font-size: 13px;">
-              请在
-              <el-link type="primary" href="/smart-bi/upload" underline="never">智能BI → 上传</el-link>
-              导入门店流水(POS/销售)数据后,本页自动生成营收趋势。
+              <I18nT keypath="common.trends.uploadHint" :i18n="i18n.global">
+                <template #upload>
+                  <el-link type="primary" href="/smart-bi/upload" underline="never">{{ t('common.trends.upload') }}</el-link>
+                </template>
+              </I18nT>
             </p>
           </template>
         </el-empty>
@@ -855,21 +883,21 @@ onUnmounted(() => {
     <el-card v-show="goldTrend" class="chart-card gold-trend-card" style="margin-bottom: 16px; border-top: 3px solid #67C23A;">
       <template #header>
         <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; flex-wrap: wrap;">
- <span>POS 营收 · 每日明细</span>
+          <span>{{ t('common.trends.details') }}</span>
           <el-tag size="small" type="success">Gold · daily_trend</el-tag>
           <el-tag v-if="trendGranularity === 'weekly'" size="small" type="info" effect="plain"
-                  title="范围 90-365 天时,自动按周聚合以减少视觉噪音">按周聚合</el-tag>
+                  :title="t('common.trends.weeklyHint')">{{ t('common.trends.weeklyGroup') }}</el-tag>
           <el-tag v-else-if="trendGranularity === 'monthly'" size="small" type="info" effect="plain"
-                  title="范围超过 365 天时,自动按月聚合以减少视觉噪音">按月聚合</el-tag>
+                  :title="t('common.trends.monthlyHint')">{{ t('common.trends.monthlyGroup') }}</el-tag>
           <el-tag v-if="goldTrendFallbackLabel" size="small" type="warning" effect="plain">
-            {{ selectedPeriodLabel }}无数据,已自动展示 {{ goldTrendFallbackLabel }}
+            {{ t('common.trends.fallback', { period: selectedPeriodLabel, range: goldTrendFallbackLabel }) }}
           </el-tag>
           <el-radio-group v-if="!goldDailyAmountsHidden" v-model="trendSecondMetric" size="small" @change="onTrendMetricChange" style="margin-left: auto;">
-            <el-radio-button value="bills">订单数</el-radio-button>
-            <el-radio-button value="avg">客单价</el-radio-button>
+            <el-radio-button value="bills">{{ t('common.trends.orders') }}</el-radio-button>
+            <el-radio-button value="avg">{{ t('common.trends.average') }}</el-radio-button>
           </el-radio-group>
           <span v-if="goldTrend" style="color: #909399; font-size: 12px;">
-            {{ goldTrend.points.length }} 天
+            {{ t('common.trends.days', { count: goldTrend.points.length }) }}
           </span>
         </div>
       </template>
