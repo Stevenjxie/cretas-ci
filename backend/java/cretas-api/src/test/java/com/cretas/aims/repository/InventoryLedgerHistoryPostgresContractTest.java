@@ -7,16 +7,17 @@ import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.repository.finance.AccountingPeriodRepository;
 import com.cretas.aims.repository.inventory.InventoryLedgerSnapshotRepository;
 import com.cretas.aims.service.inventory.impl.InventoryLedgerServiceImpl;
+import com.cretas.aims.service.inventory.TradeJpaQueryTestSupport;
 import com.cretas.aims.testutil.FactoryCatalogJpaFixtures;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -25,13 +26,14 @@ import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@DataJpaTest
+@DataJpaTest(showSql = false, properties = {"spring.jpa.hibernate.ddl-auto=create",
+        "spring.flyway.enabled=false", "spring.sql.init.mode=never"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ActiveProfiles("test")
-@TestPropertySource(properties = "spring.datasource.url=jdbc:h2:mem:inventory_ledger_history;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=YEAR,MONTH,VALUE")
 @EntityScan(basePackages = "com.cretas.aims.entity")
 @EnableJpaRepositories(basePackages = "com.cretas.aims.repository")
-class InventoryLedgerHistoryJpaContractTest {
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class InventoryLedgerHistoryPostgresContractTest extends TradeJpaQueryTestSupport {
     @Autowired EntityManager em;
     @Autowired InventoryLedgerSnapshotRepository snapshots;
     @Autowired RawMaterialTypeRepository materials;
@@ -40,6 +42,7 @@ class InventoryLedgerHistoryJpaContractTest {
 
     @Test
     void giftAdjustmentDoesNotChangeOriginalInboundOrDoubleCount() {
+        assertThat(em.createNativeQuery("SELECT version()").getSingleResult().toString()).startsWith("PostgreSQL");
         var owner = FactoryCatalogJpaFixtures.seed(em).first();
         var material = new RawMaterialType();
         material.setId("LEDGER-GIFT-MAT"); material.setFactoryId("F006"); material.setCreatedBy(owner);

@@ -332,6 +332,50 @@ describe('inventory-ledger 进销存台账', () => {
     }
   });
 
+  it('shows customer quantities alongside physical totals and explains the amount basis', async () => {
+    const customerMeasures = {
+      customerOpeningQty: 0, customerSuppliedInboundQty: 12, customerOutboundProductionQty: 3,
+      customerOutboundSalesQty: 4, customerTransferInQty: 5, customerTransferOutQty: 6,
+      customerStocktakeProfitQty: 7, customerStocktakeLossQty: 8, customerSampleConsumptionQty: 1,
+      customerClosingQty: 2,
+    };
+    const unavailableRows = [
+      ['OWNERSHIP_UNRESOLVED', '客户归属无法确认'],
+      ['NEGATIVE_OWN_STOCK', '工厂自有库存出现负数'],
+      ['LEGACY_OWNERSHIP_UNKNOWN', '历史库存归属缺失'],
+      ['INVALID_SETTLEMENT_REVERSAL', '结算撤回'],
+    ] as const;
+    const rows = [{ ...lines[0], ...customerMeasures, closingQty: 10 }, { ...lines[0], materialCode: 'M2' },
+      ...unavailableRows.map(([unknownReason], i) => ({
+        ...lines[0], materialCode: `U${i}`, quantityUnknown: true, unknownReason,
+      }))];
+    mocks.get.mockImplementation(async (url: string) => (url.endsWith('/inventory/ledger')
+      ? { success: true, data: { lines: rows } }
+      : { success: true, data: [] }));
+    const w = mount(LedgerPage, { global: { stubs } });
+    await flushPromises();
+    await w.get('[data-testid="ledger-start"]').setValue('2026-11-01');
+    await w.get('[data-testid="ledger-end"]').setValue('2026-11-17');
+    await w.get('[data-testid="ledger-query"]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid="ledger-own-amount-note"]').text()).toContain('仅按工厂自有库存核算');
+    const headers = w.findAll('th').map(cell => cell.text());
+    expect(headers.slice(-10)).toEqual(['客户期初', '客户来料入库', '客户生产领用', '客户销售出库', '客户调入',
+      '客户调出', '客户盘盈', '客户盘亏', '客户抽样消耗', '客户期末']);
+    const [known, missing, ...unknown] = w.findAll('tbody tr');
+    expect(known.findAll('td')[headers.indexOf('期末数量')].text()).toBe('10.000000');
+    expect(known.findAll('td').slice(-10).map(cell => cell.text())).toEqual(
+      Object.values(customerMeasures).map(value => value.toFixed(6)));
+    expect(missing.findAll('td').slice(-10).map(cell => cell.text())).toEqual(Array(10).fill('—'));
+    for (const [i, [, reason]] of unavailableRows.entries()) {
+      const cells = unknown[i].findAll('td');
+      for (const cell of [...cells.slice(-10), cells[headers.indexOf('期末数量')], cells[headers.indexOf('期末金额')]]) {
+        expect(cell.text()).toBe('—');
+        expect(cell.get('span').attributes('title')).toContain(reason);
+      }
+    }
+  });
+
   it('shows incomplete history and clears prior ledger rows', async () => {
     let calls = 0;
     mocks.get.mockImplementation(async (url: string) => {
