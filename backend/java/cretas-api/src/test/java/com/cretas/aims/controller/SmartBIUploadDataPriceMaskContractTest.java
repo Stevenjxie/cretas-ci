@@ -304,6 +304,29 @@ class SmartBIUploadDataPriceMaskContractTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "pagato cinquecento euro,consegna lunedì",
+            "dieci euro,note for driver",
+            "five hundred dollars,nota: urgente",
+            "mille euro,one-way street",
+            "twenty USD,twenty boxes",
+            "prezzo duemila,duemila pezzi",
+            "COST ONE MILLION,one million units",
+            "VENTI EUR,venti ordini",
+            "twelve pounds,one eurozone office",
+    })
+    void viewerMasksSpelledAmountsInNota(String amount, String visible) throws Exception {
+        MockMvc client = mvc(false, false);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("nota"), field("remark")));
+        storedRow.clear();
+        storedRow.put("nota", amount);
+        storedRow.put("remark", visible);
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("nota")))
+                .andExpect(jsonPath("$.data.data[0].nota").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.data[0].remark").value(visible));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"备注", "Note", "Notes", "Remark", "Remarks", "Nota"})
     void viewerChecksNotesAsDimensions(String name) throws Exception {
         MockMvc client = mvc(false, false);

@@ -370,13 +370,44 @@ async def test_notes_follow_dimension_rules(upload, name):
     assert result["rows"] == [["QA-A", "2025-12", None], ["QA-B", "正常", None], ["QA-C", None, None]]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amount,visible", [
+    ("pagato cinquecento euro", "consegna lunedì"),
+    ("dieci euro", "note for driver"),
+    ("five hundred dollars", "nota: urgente"),
+    ("mille euro", "one-way street"),
+    ("twenty USD", "twenty boxes"),
+    ("prezzo duemila", "duemila pezzi"),
+    ("COST ONE MILLION", "one million units"),
+    ("VENTI EUR", "venti ordini"),
+    ("twelve pounds", "one eurozone office"),
+])
+async def test_spelled_amounts_in_notes(upload, amount, visible):
+    result = await upload("preview", False, [
+        ["单号", "nota"], ["QA-A", amount], ["QA-B", visible],
+    ])
+    assert result["maskedColumns"] == ["nota"]
+    assert result["rows"] == [["QA-A", None], ["QA-B", visible]]
+
+
 def test_finance_vocabulary_matches_java():
+    import json
     import re
     from pathlib import Path
     from smartbi.api import chat
 
     src = Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/controller"
     controller = (src / "SmartBIUploadController.java").read_text(encoding="utf8")
+
+    def java_pattern(name):
+        expr = re.search(rf'String SPELLED_{name} = ([^;]+);', controller)[1]
+        return "".join(json.loads(part) for part in re.findall(r'"[^"]+"', expr))
+
+    currency = java_pattern("CURRENCY")
+    assert currency == insight_price_visibility._CURRENCY
+    assert java_pattern("SCALE") == insight_price_visibility._SPELLED_SCALE.pattern
+    assert java_pattern("PRICE_LABEL") == insight_price_visibility._PRICE_LABEL_RE.pattern
+    assert java_pattern("NUMBER") + f"(?:{currency})" == insight_price_visibility._SPELLED_CURRENCY_AMOUNT.pattern
     for name in ("UPLOAD_CN", "UPLOAD_KEYS", "UPLOAD_WORDS"):
         java = re.search(rf'{name} = "([^"]+)";', controller)[1]
         assert set(java.split("|")) == set(getattr(chat, "_" + name).split("|"))
