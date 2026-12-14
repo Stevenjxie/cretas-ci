@@ -295,7 +295,7 @@ async def test_materialized_reports_share_nonempty_facts_across_levels(postgres,
     monkeypatch.setattr(ai_levels, "enrollments", snapshot)
     for module in (gold_reads, materialized_analytics):
         monkeypatch.setattr(module, "get_pg_pool", AsyncMock(return_value=pool))
-        monkeypatch.setattr(module, "can_view_insight_prices", AsyncMock(return_value=True))
+        monkeypatch.setattr(module, "can_view_upload_prices", AsyncMock(return_value=True))
     monkeypatch.setattr(persistence, "materialization_tenant_type", AsyncMock(return_value=TenantType.FACTORY))
     monkeypatch.setattr(factory_secrecy, "_read", AsyncMock(return_value={}))
 
