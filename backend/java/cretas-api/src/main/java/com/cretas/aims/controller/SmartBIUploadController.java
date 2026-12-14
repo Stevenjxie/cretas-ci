@@ -879,12 +879,13 @@ public class SmartBIUploadController {
     private static final int WORD_FLAGS = java.util.regex.Pattern.CASE_INSENSITIVE
             | java.util.regex.Pattern.UNICODE_CHARACTER_CLASS;
     // Guard only ambiguous Italian words followed by prose (e.g. "USD due next").
-    // Keep terminal amounts, punctuation and numeric continuations. SCALE_WORD
+    // Keep terminal amounts, punctuation, rates and numeric continuations. SCALE_WORD
     // covers hundred, cento etc. but not standalone mila.
     private static final java.util.regex.Pattern SPELLED_CURRENCY_AMOUNT = java.util.regex.Pattern.compile(
             SPELLED_NUMBER + "\\s+(?:" + SPELLED_CURRENCY + ")"
             + "|(?<![a-z])(?:" + SPELLED_CURRENCY + ")\\s+"
-            + "(?!(?:un|una|uno|due|sei|tre)\\s+(?!" + SPELLED_NUMBER + "|mila\\b)[^\\W\\d_])"
+            + "(?!(?:un|una|uno|due|sei|tre)\\s+(?!" + SPELLED_NUMBER
+            + "|(?:mila|per|al|alla|allo|all|a|ad|each|il|la|x|cad|ciascuno|ciascuna|for|ogni)\\b)[^\\W\\d_])"
             + SPELLED_NUMBER, WORD_FLAGS);
     private static final java.util.regex.Pattern SCALE_WORD = java.util.regex.Pattern.compile(SPELLED_SCALE, WORD_FLAGS);
     private static final java.util.regex.Pattern SCALE_CONTEXT = java.util.regex.Pattern.compile(
