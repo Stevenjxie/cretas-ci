@@ -1,3 +1,4 @@
+import time
 import asyncio
 from contextlib import asynccontextmanager
 import importlib.util
@@ -382,8 +383,9 @@ def test_proxy_busy_is_not_a_breaker_failure_but_real_failures_are(configured_ro
 
 
 def test_a_slot_that_stays_busy_does_open_the_breaker_and_a_success_resets_the_run(configured_router, monkeypatch):
-    """复审 P1-b: 槽被占死时 (不带截止时间的流可以占几分钟) 每个请求都先白等一个完整排队时间再回退。
-    连着「没轮到」到第 3 次起算故障 ⇒ 第 4 次打开熔断, 之后立刻走下一跳。中间有一次成功就重新数。"""
+    """复审 P1-b + r3 P1: 槽被占死时 (不带截止时间的流可以占几分钟) 每个请求都先白等一个完整排队时间再回退。
+    从成功之后第一个「没轮到」起过了 LLM_LOCAL_BUSY_STUCK_AFTER_S 且已有 3 个, 才开始记故障; 记到 2 熔断打开,
+    之后立刻走下一跳。中间有一次成功就重新算。"""
     router, sent, script = configured_router, [], []
 
     async def post(url, json, timeout, headers=None, **_):
@@ -405,13 +407,51 @@ def test_a_slot_that_stays_busy_does_open_the_breaker_and_a_success_resets_the_r
         except router.LLMChainExhausted:
             pass
 
-    script[:] = ['busy', 'busy', 'ok', 'busy', 'busy', 'busy', 'busy']
-    for _ in range(5):                                             # 忙 忙 成功 忙 忙: 最长连着 2 次
-        ask()
-    assert len(sent) == 5 and router._CB_FAILURES.get(key, 0) == 0 and not router._cb_should_skip(key)
-    ask()                                                          # 连着第 3 次: 记 1 次
+    monkeypatch.setenv('LLM_LOCAL_BUSY_STUCK_AFTER_S', '0.4')
+    script[:] = ['busy', 'busy', 'busy', 'ok', 'busy', 'busy', 'busy', 'busy', 'busy']
+    ask()
+    time.sleep(0.45)
+    ask()                                                          # 时间到了, 但只有 2 个: 个数不够, 不记
+    assert len(sent) == 2 and router._CB_FAILURES.get(key, 0) == 0
+    ask()                                                          # 第 3 个, 时间也到了: 记 1 次
     assert router._CB_FAILURES.get(key, 0) == 1 and not router._cb_should_skip(key)
-    ask()                                                          # 第 4 次: 记到 2, 熔断打开
-    assert len(sent) == 7 and router._cb_should_skip(key)
+    ask()                                                          # 成功: 清掉这一段
+    assert router._CB_FAILURES.get(key, 0) == 0
+    for _ in range(3):
+        ask()
+    assert router._CB_FAILURES.get(key, 0) == 0                    # 成功之后重新算, 时间又没到
+    time.sleep(0.45)
+    ask()
+    assert router._CB_FAILURES.get(key, 0) == 1
+    ask()                                                          # 记到 2, 熔断打开
+    assert len(sent) == 9 and router._cb_should_skip(key)
     ask()                                                          # 打开后不再发给它
-    assert len(sent) == 7
+    assert len(sent) == 9
+
+
+def test_a_burst_of_busy_right_after_a_success_does_not_open_the_breaker(configured_router, monkeypatch):
+    """复审 r3 P1: 同一秒进来十个决策调用, 8B 6 秒做完 3 个 (约 2/4/6 秒各成功一次), 其余 7 个在最后一次成功
+    之后的一秒内全部「没轮到」。这是正常排队, 不是槽坏了: 一次熔断都不能记 (默认 15 秒判定时间)。"""
+    router, sent, script = configured_router, [], []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        if account != 'local_canada' or json['model'] == P27[1]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        sent.append(json['model'])
+        if script.pop(0) == 'ok':
+            return httpx.Response(200, json={'model': P8[1], 'choices': [{'message': {'content': 'a long enough answer'}}]})
+        return httpx.Response(503, json={'error': 'local_busy'}, headers={router._LOCAL_BUSY_HEADER: 'busy'})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    monkeypatch.setenv('LLM_LOCAL_BUSY_WAIT_S', '0')
+    monkeypatch.delenv('LLM_LOCAL_BUSY_STUCK_AFTER_S', raising=False)
+    key = f'local_canada/{P8[1]}'
+    script[:] = ['ok', 'ok', 'ok'] + ['busy'] * 7
+    for _ in range(10):
+        try:
+            asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+        except router.LLMChainExhausted:
+            pass
+    assert len(sent) == 10                                         # 7 个「没轮到」都真的发到了它, 没被熔断跳过
+    assert router._CB_FAILURES.get(key, 0) == 0 and not router._cb_should_skip(key)

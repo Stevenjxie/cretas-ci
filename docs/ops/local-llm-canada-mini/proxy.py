@@ -19,8 +19,8 @@ ran to completion and the next request waited behind work nobody was reading. No
 for the 8B or the 27B takes that model's one slot here, in arrival order, before it is sent to Ollama
 (since 12-14 the decision layer runs on the 8B, one call ~2s, so it queues too):
   * `X-Cretas-Deadline-Ms: N` = the caller stops waiting N ms from now. No slot while there is
-    still enough time left to be useful (CRETAS_LLM_MIN_USEFUL_MS, default 1500, never more than
-    half of N) -> 503 `local_busy` with `X-Cretas-Slot: busy`, nothing is sent to Ollama. A slot that
+    still enough time left to be useful (27B: CRETAS_LLM_MIN_USEFUL_MS, default 1500; 8B:
+    CRETAS_LLM_MIN_USEFUL_MS_MAIN, default 2500; never more than half of N) -> 503 `local_busy` with `X-Cretas-Slot: busy`, nothing is sent to Ollama. A slot that
     arrives with less than that left would only produce a 504 the router counts as a failure. Non-streaming: no answer by then -> the upstream
     connection is closed (Ollama stops generating) and the caller gets 504 `deadline_exceeded`.
   * No header (streams): waits for the slot as it used to wait inside Ollama, up to 300s.
@@ -48,10 +48,19 @@ MAX_BODY = 512 * 1024
 DEADLINE_HEADER = "X-Cretas-Deadline-Ms"
 BUSY_HEADER = "X-Cretas-Slot"
 UPSTREAM_TIMEOUT_S = 300.0
-try:
-    MIN_USEFUL_S = max(0.0, int(os.environ.get("CRETAS_LLM_MIN_USEFUL_MS", "1500")) / 1000.0)
-except ValueError:
-    MIN_USEFUL_S = 1.5
+
+
+def _ms_env(key, default):
+    try:
+        return max(0.0, int(os.environ.get(key, str(default))) / 1000.0)
+    except ValueError:
+        return default / 1000.0
+
+
+MIN_USEFUL_S = _ms_env("CRETAS_LLM_MIN_USEFUL_MS", 1500)
+# The 8B answers a decision call in about 2 s; handing it a slot with 1.5 s left only produces a 504,
+# which the router counts toward its breaker. So the main model gets its own, larger floor.
+MIN_USEFUL_MAIN_S = _ms_env("CRETAS_LLM_MIN_USEFUL_MS_MAIN", 2500)
 SLOT_GATE = os.environ.get("CRETAS_LLM_SLOT_GATE", "1").strip() != "0"
 DROP = {"enable_thinking", "thinking_budget", "logprobs", "top_logprobs", "stream_options", "response_format_ext"}
 
@@ -212,7 +221,8 @@ class H(BaseHTTPRequestHandler):
         slot = SLOTS.get(model) if SLOT_GATE else None
         # Stop waiting while a useful amount of the caller's time is still left: a slot handed over
         # with less than that only yields a 504, which the router counts toward its breaker.
-        wait = UPSTREAM_TIMEOUT_S if budget is None else budget - min(MIN_USEFUL_S, budget / 2)
+        useful = MIN_USEFUL_MAIN_S if model == MODEL else MIN_USEFUL_S
+        wait = UPSTREAM_TIMEOUT_S if budget is None else budget - min(useful, budget / 2)
         if slot is not None and not slot.acquire(wait):
             print("slot busy model=%s waited_ms=%d waiting=%d" % (model, (time.monotonic() - started) * 1000, slot.waiting()), flush=True)
             return self._send(503, {"error": "local_busy"}, [(BUSY_HEADER, "busy")])
