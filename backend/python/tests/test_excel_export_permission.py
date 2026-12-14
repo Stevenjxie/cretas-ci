@@ -422,7 +422,8 @@ async def test_export_sheet_identity(post, grant):
 
 
 @pytest.mark.asyncio
-async def test_anonymous_stream_before_body():
+@pytest.mark.parametrize("suffix", ["", "/"])
+async def test_anonymous_stream_before_body(suffix):
     from unittest.mock import AsyncMock
 
     app = FastAPI()
@@ -430,7 +431,7 @@ async def test_anonymous_stream_before_body():
     middleware = JWTAuthMiddleware(app, jwt_secret=secrets.token_hex(32))
     receive = AsyncMock(return_value={"type": "http.request", "body": b"", "more_body": False})
     send = AsyncMock()
-    await middleware({"type": "http", "method": "POST", "path": "/api/excel/analyze-workbook-stream",
+    await middleware({"type": "http", "method": "POST", "path": "/api/excel/analyze-workbook-stream" + suffix,
                       "headers": [], "query_string": b""}, receive, send)
     assert send.await_args_list[0].args[0]["status"] == 401
     receive.assert_not_awaited()
@@ -441,6 +442,8 @@ async def test_anonymous_stream_before_body():
     "收入 2025年12月", "价 2025/12", "金额：2025-12", "单价 2025/12 件",
     "2025年2月29日", "2025-00", "成本（含税） 2025-12", "2025-12 单价",
     "1899年12月", "2100/12", "2025年12月32日",
+    "运费 2025-12", "合计 2025/12", "货款 2025-12", "2025-12，单价",
+    "余额 2025/12", "尾款，2025-12", "2025-12，2026-01，运费",
 ])
 def test_structure_sensitive_period(note):
     view = excel._structure_text(note)
@@ -450,6 +453,16 @@ def test_structure_sensitive_period(note):
 @pytest.mark.parametrize("note", ["2025-12 销售汇总", "2025年12月", "2024/02/29", "2024年2月29日"])
 def test_structure_reporting_period(note):
     assert excel._structure_text(note) == note
+
+
+@pytest.mark.parametrize("text", ["毛利率 35%", "成本占比 40%", "毛利率35%"])
+def test_structure_financial_ratio(text):
+    assert excel._structure_text(text) == "（金额已隐藏）"
+
+
+@pytest.mark.parametrize("text", ["合格率 98%", "利润为负"])
+def test_structure_non_amount(text):
+    assert excel._structure_text(text) == text
 
 
 @pytest.mark.asyncio
@@ -497,18 +510,25 @@ async def test_structure_titles_and_notes(post, monkeypatch, analysis_cache):
     async def analyze(*args):
         return excel.LLMAnalysisResponse(
             success=True, structure=dict(
-                success=True, sheet_name="汇总", total_rows=5, total_cols=1,
+                success=True, sheet_name="汇总", total_rows=5, total_cols=2,
                 title_rows=[0, 1, -1, 5, 98765], header_rows=[2], data_start_row=3,
                 columns=[dict(col_letter="A", col_index=0, name="销售金额（元）",
-                              data_type="number", meaning="金额 54321 元", role="measure")],
+                              data_type="number", meaning="金额 54321 元", role="measure"),
+                         dict(col_letter="B", col_index=1, name="毛利率35%",
+                              data_type="number", meaning="成本占比 40%", role="measure")],
                 table_type="sales", table_type_confidence=1,
-                notes=["2026年销售金额（元）", "共3件", "核对：98765元，已入账", "87654"]))
+                notes=["2026年销售金额（元）", "共3件", "核对：98765元，已入账", "87654", "毛利率 35%"]))
 
     monkeypatch.setattr(excel, "_analyze_excel_structure", analyze)
     view = (await post("analyze-structure", False))["structure"]
     assert view["title_rows"] == [0, 1]
     assert view["columns"][0]["name"] == "销售金额（元）"
+    assert view["columns"][1]["name"] == view["columns"][1]["meaning"] == "（金额已隐藏）"
+    assert view["notes"][-1] == "（金额已隐藏）"
     assert view["notes"][:2] == ["2026年销售金额（元）", "共3件"]
     assert "核对" in view["notes"][2] and "已入账" in view["notes"][2]
     full = (await post("analyze-structure", True))["structure"]
     assert full["notes"][2] == "核对：98765元，已入账"
+    assert full["columns"][1]["name"] == "毛利率35%"
+    assert full["columns"][1]["meaning"] == "成本占比 40%"
+    assert full["notes"][-1] == "毛利率 35%"

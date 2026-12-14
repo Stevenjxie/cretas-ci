@@ -35,7 +35,7 @@ from services.fixed_executor import FixedExecutor
 from services.schema_cache import get_schema_cache
 from services.table_classifier import TableClassifier
 
-from smartbi.services.dashboard_price_projection import safe_text
+from smartbi.services.dashboard_price_projection import names_money, safe_text
 from smartbi.services.insight_price_visibility import contains_amount, contains_amount_label, redact_amounts
 from smartbi.api.excel_async import _masked_preview, _preview_amounts_visible
 
@@ -3477,16 +3477,16 @@ def _structure_text(text):
 
     # Capture the entire candidate before validation, never a valid prefix of a bad month/day.
     parts = re.split(r"((?<!\d)\d{4}(?:年(?:\d+月(?:\d+[日号])?)?|[-/]\d+(?:[-/]\d+)?))", text)
+    # A label may follow a comma or another date in the same note.
+    financial = names_money(text)
+    labelled = (financial or contains_amount_label(text) or is_price_label(text)
+                or any(word in text for word in ("费", "款", "合计")))
     result = []
     for i, part in enumerate(parts):
         if i % 2:
-            prefix = re.split(r"[，,。；;\n]", parts[i - 1])[-1]
             # Preserve year headings such as "2026年销售金额（元）".
-            suffix = "" if part.endswith("年") else re.split(r"[，,。；;\n]", parts[i + 1], 1)[0]
-            context = prefix + part + suffix
-            labelled = (contains_amount_label(context) or is_price_label(context)
-                        or "价" in context or "收入" in context)
-            if not labelled and _CELL_DATE.fullmatch(part) and part.startswith(("19", "20")):
+            year_heading = i == 1 and not parts[0].strip() and part.endswith("年")
+            if (year_heading or not labelled) and _CELL_DATE.fullmatch(part) and part.startswith(("19", "20")):
                 try:
                     fields = list(map(int, re.findall(r"\d+", part)))
                     date(*(fields + [1, 1])[:3])
@@ -3498,6 +3498,10 @@ def _structure_text(text):
             continue
         if contains_amount(part, include_unqualified=True):
             part = redact_amounts(part, include_unqualified=True)
+        # Generic amount redaction leaves percentages intact. Hide the whole
+        # financial entry if digits remain outside a validated date.
+        if financial and any(char.isdecimal() for char in part):
+            return "（金额已隐藏）"
         result.append("（金额已隐藏）" if contains_amount_label(part) else part)
     return "".join(result)
 

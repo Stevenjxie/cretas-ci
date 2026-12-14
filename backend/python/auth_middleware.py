@@ -369,7 +369,7 @@ class JWTAuthMiddleware:
             return
 
         # The workbook stream requires authentication before multipart parsing.
-        workbook_stream = path == "/api/excel/analyze-workbook-stream"
+        workbook_stream = path.rstrip("/") == "/api/excel/analyze-workbook-stream"
         if not workbook_stream and any(
             path.startswith(prefix) for prefix in PUBLIC_PREFIXES
         ):
