@@ -1286,14 +1286,12 @@ async def _general_analysis_source(request: GeneralAnalysisRequest, factory_id: 
         return None, None
 
 
-# AI prose and upload analysis keep their narrower scope. Only structured previews and
-# summaries have the all-row dimension veto.
+# AI prose uses the narrowest list. Summaries veto unsafe columns, previews screen each cell.
 _PROSE_DIMENSIONS = {
     "date", "month", "product", "product_name", "category", "store", "region", "channel",
     "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道",
 }
-_OPERATING_DIMENSIONS = _PROSE_DIMENSIONS | {
-    "备注", "note", "notes", "remark", "remarks", "nota",
+_SUMMARY_DIMENSIONS = _PROSE_DIMENSIONS | {
     "订单日期", "订单时间", "时间", "年月", "下单时间", "生产日期", "销售日期", "发货日期",
     "order_date", "order_time", "time", "datetime", "timestamp", "time_period", "production_date", "sales_date",
     "编码", "编号", "产品编码", "产品编号", "商品编码", "商品编号", "客户编码", "客户编号", "门店编码", "门店编号",
@@ -1304,6 +1302,8 @@ _OPERATING_DIMENSIONS = _PROSE_DIMENSIONS | {
     "省份", "省", "城市", "市", "区域", "网点", "网点名称", "province", "city", "area", "outlet",
     "币种", "币种代码", "货币代码", "currency", "currency_code",
 }
+# Free-form notes can be previewed but must not become summary dimensions.
+_OPERATING_DIMENSIONS = _SUMMARY_DIMENSIONS | {"备注", "note", "notes", "remark", "remarks", "nota"}
 # Pin both ISO lists (including legacy JDK codes) so currency prefixes cannot become visible IDs.
 _CURRENCY_CODES = frozenset((
     "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP "
@@ -1370,7 +1370,7 @@ def _safe_upload_dimension(field, value):
     return False
 
 
-def _restricted_operating_rows(rows, *, sample_only=True, structured=False) -> list[dict]:
+def _restricted_operating_rows(rows, *, sample_only=True, structured_dimensions=None) -> list[dict]:
     from smartbi.api.gold_reads import _apply_rbac_strip
 
     restricted = []
@@ -1385,8 +1385,8 @@ def _restricted_operating_rows(rows, *, sample_only=True, structured=False) -> l
                 number = parse_operating_quantity(value)
                 if number is not None:
                     projected[field] = number
-            elif structured:
-                if field.lower() in _OPERATING_DIMENSIONS and _safe_upload_dimension(field.lower(), value):
+            elif structured_dimensions is not None:
+                if field.lower() in structured_dimensions and _safe_upload_dimension(field.lower(), value):
                     projected[field] = value
             elif (field.lower() in _PROSE_DIMENSIONS and isinstance(value, str)
                   and not contains_amount_label(value)
