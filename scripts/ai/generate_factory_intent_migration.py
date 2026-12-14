@@ -28,6 +28,8 @@ POST_V51_INTENTS = frozenset({
     "MATERIAL_CATALOG_SEARCH", "WAREHOUSE_FINISHED_GOODS_RECEIPT_STATUS",
     # V20261202_74__inventory_inbound_period_summary_intent.sql (B291)
     "INVENTORY_INBOUND_PERIOD_SUMMARY",
+    # V20261214_6758__hr_leave_withdraw.sql
+    "HR_LEAVE_WITHDRAW",
 })
 
 # Description before the B413 runtime catalog override. The applied payload keeps its original text.

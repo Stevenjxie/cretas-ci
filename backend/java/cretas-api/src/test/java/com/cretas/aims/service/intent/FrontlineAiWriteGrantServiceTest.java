@@ -121,6 +121,12 @@ class FrontlineAiWriteGrantServiceTest {
     }
 
     @Test
+    void withdrawalSharesLeaveDefault() {
+        addIntent("HR_LEAVE_WITHDRAW", "撤回本人请假", "hr_leave_withdraw", AccessMode.WRITE, "COMMON");
+        assertThat(deny(F006, "operator", "HR_LEAVE_WITHDRAW")).isEmpty();
+    }
+
+    @Test
     @DisplayName("对照: 默认开放的日常工作放行 (操作员完成工序)")
     void defaultOpenAllowed() {
         assertThat(deny(F006, "operator", "WORK_PROCESS_TASK_COMPLETE")).isEmpty();

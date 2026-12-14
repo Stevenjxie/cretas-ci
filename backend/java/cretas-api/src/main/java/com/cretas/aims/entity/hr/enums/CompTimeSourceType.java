@@ -13,6 +13,9 @@ public enum CompTimeSourceType {
     /** 来自 LeaveRequest approve (leaveType=COMPTIME) — 出账 USE */
     LEAVE_APPROVED,
 
+    /** 冲回原调休假出账，按同一请假单号去重。 */
+    LEAVE_CANCELLED,
+
     /** HR 手工调整 — operator_id 为调整人 */
     MANUAL_ADJUST
 }

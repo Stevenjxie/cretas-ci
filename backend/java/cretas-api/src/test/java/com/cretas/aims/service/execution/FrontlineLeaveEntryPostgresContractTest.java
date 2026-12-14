@@ -9,6 +9,15 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.hr.LeaveRequestApproveTool;
 import com.cretas.aims.ai.tool.impl.hr.LeaveRequestQueryTool;
 import com.cretas.aims.ai.tool.impl.hr.LeaveRequestSubmitTool;
+import com.cretas.aims.ai.tool.impl.hr.LeaveRequestWithdrawTool;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.service.hr.LeaveRequestService;
+import com.cretas.aims.service.hr.CompTimeService;
+import com.cretas.aims.service.hr.impl.CompTimeServiceImpl;
+import com.cretas.aims.event.listener.CompTimeEventListener;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.controller.AiFrontlineGrantController;
 import com.cretas.aims.dto.intent.IntentMatchResult;
@@ -77,6 +86,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -97,9 +107,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @ActiveProfiles("test")
 @EntityScan("com.cretas.aims.entity")
 @EnableJpaRepositories("com.cretas.aims.repository")
-@Import({PermissionServiceImpl.class, ToolRbacGuard.class, ToolRbacEnforcer.class,
+@Import({CompTimeServiceImpl.class, CompTimeEventListener.class, PermissionServiceImpl.class, ToolRbacGuard.class, ToolRbacEnforcer.class,
         LeaveRequestServiceImpl.class, LeaveBalanceServiceImpl.class, PreviewTokenServiceImpl.class,
-        LeaveRequestSubmitTool.class, LeaveRequestQueryTool.class, LeaveRequestApproveTool.class})
+        LeaveRequestSubmitTool.class, LeaveRequestWithdrawTool.class, LeaveRequestQueryTool.class, LeaveRequestApproveTool.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class FrontlineLeaveEntryPostgresContractTest {
     private static final String FACTORY = "F006";
@@ -126,6 +136,11 @@ class FrontlineLeaveEntryPostgresContractTest {
     @Autowired private PreviewTokenService tokenService;
     @Autowired private ObjectMapper mapper;
     @Autowired private LeaveRequestSubmitTool submit;
+    @Autowired private LeaveRequestWithdrawTool withdraw;
+    @Autowired private LeaveRequestService leaveService;
+    @Autowired private CompTimeService compTime;
+    @Autowired private com.cretas.aims.repository.FactorySettingsRepository settings;
+    private final java.util.concurrent.atomic.AtomicBoolean leaveEnabled = new java.util.concurrent.atomic.AtomicBoolean(true);
     @Autowired private LeaveRequestQueryTool query;
     @Autowired private LeaveRequestApproveTool approve;
     @Autowired private ToolRbacGuard rbacGuard;
@@ -406,6 +421,288 @@ class FrontlineLeaveEntryPostgresContractTest {
         assertBalance(manager, 32);
     }
 
+    @Test
+    void migrationRegistersOnlyTheSelfServiceTool() throws Exception {
+        var sql = new org.springframework.core.io.ClassPathResource(
+                "db/flyway/V20261214_6758__hr_leave_withdraw.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        jdbc.execute(sql);
+        jdbc.execute(sql);
+        assertThat(jdbc.queryForObject("select required_permission from ai_intent_configs "
+                + "where intent_code = ? and tool_name = ? and is_active and business_type = 'COMMON'",
+                String.class, WITHDRAW, withdraw.getToolName())).isEqualTo(SUBMIT_PERMISSIONS);
+    }
+
+    @Test
+    void pendingLeaveDoesNotGetCredited() throws Exception {
+        LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1);
+        var req = leaveService.createAndSubmit(FACTORY, operator.getId(), LeaveType.SICK,
+                date, date, BigDecimal.valueOf(4), "病假");
+        assertThat(req.getStatus()).isEqualTo(HrRequestStatus.SUBMITTED);
+        MockMvc mvc = withdrawal(req, Map.of());
+        var preview = previewWithdrawal(mvc, req, operator);
+        assertThat(confirm(mvc, operator, FACTORY, preview).path("status").asText()).isEqualTo("SUCCESS");
+        assertThat(leaves.findById(req.getId()).orElseThrow().getStatus()).isEqualTo(HrRequestStatus.CANCELLED);
+        assertThat(balances.count()).isZero();
+    }
+
+    private LeaveRequest approved(User owner) {
+        tomorrow = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1);
+        when(approvalChain.requiresApproval(anyString(), any(), any())).thenReturn(false);
+        jdbc.execute("ALTER TABLE leave_balances DROP COLUMN balance_hours, ADD COLUMN balance_hours "
+                + "numeric(8,2) GENERATED ALWAYS AS (earned_hours - used_hours) STORED");
+        balances.saveAndFlush(LeaveBalance.builder().factoryId(FACTORY).userId(owner.getId())
+                .yearMonth(YearMonth.from(tomorrow).toString()).leaveType(LeaveType.ANNUAL)
+                .earnedHours(BigDecimal.valueOf(40)).build());
+        LeaveRequest req = leaveService.createAndSubmit(FACTORY, owner.getId(), LeaveType.ANNUAL,
+                tomorrow, tomorrow, BigDecimal.valueOf(4), "下午半天");
+        assertBalance(owner, 36);
+        return req;
+    }
+
+    private static final String WITHDRAW = "HR_LEAVE_WITHDRAW";
+    private static final StreamTurnCollectorEntryParityContractTest.Entry EXECUTE =
+            StreamTurnCollectorEntryParityContractTest.Entry.EXECUTE;
+
+    private MockMvc withdrawal(LeaveRequest req, Map<String, Object> extra) throws Exception {
+        Map<String, Object> slots = new java.util.HashMap<>(extra);
+        slots.put("leaveRequestId", req.getId());
+        return entry(EXECUTE, withdraw, WITHDRAW, SUBMIT_PERMISSIONS, withdrawalText(req), slots);
+    }
+
+    private String withdrawalText(LeaveRequest req) {
+        return "撤回我本人的请假，单号 " + req.getId();
+    }
+
+    private JsonNode previewWithdrawal(MockMvc mvc, LeaveRequest req, User actor) throws Exception {
+        return run(mvc, EXECUTE, actor, FACTORY, Map.of("userInput", withdrawalText(req), "mode", "WRITE"));
+    }
+
+    private void unchanged(LeaveRequest req, User owner) {
+        LeaveRequest saved = leaves.findById(req.getId()).orElseThrow();
+        assertThat(saved.getStatus()).isEqualTo(HrRequestStatus.APPROVED);
+        assertThat(saved.getCancelledAt()).isNull();
+        assertBalance(owner, 36);
+    }
+
+    @Test
+    void withdrawTomorrowOnlyOnceWithConcurrentConfirms() throws Exception {
+        LeaveRequest req = approved(operator);
+        MockMvc mvc = withdrawal(req, Map.of());
+        JsonNode first = previewWithdrawal(mvc, req, operator);
+        JsonNode second = previewWithdrawal(mvc, req, operator);
+        assertThat(first.path("status").asText()).as(first.toString()).isEqualTo("PREVIEW");
+        assertThat(first.at("/confirmableAction/confirmToken").asText())
+                .isNotBlank().isNotEqualTo(second.at("/confirmableAction/confirmToken").asText());
+        unchanged(req, operator);
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var results = List.of(first, second).stream().map(preview -> pool.submit(() -> {
+                barrier.await(10, TimeUnit.SECONDS);
+                return confirm(mvc, operator, FACTORY, preview);
+            })).toList();
+            var a = results.get(0).get(30, TimeUnit.SECONDS);
+            var b = results.get(1).get(30, TimeUnit.SECONDS);
+            assertThat(List.of(a, b)).filteredOn(r -> "SUCCESS".equals(r.path("status").asText())).hasSize(1);
+        }
+        LeaveRequest saved = leaves.findById(req.getId()).orElseThrow();
+        assertThat(saved.getStatus()).isEqualTo(HrRequestStatus.CANCELLED);
+        assertThat(saved.getCancelledAt()).isNotNull();
+        assertBalance(operator, 40);
+    }
+
+    // Minting another preview revokes the first. Race the transaction itself as well,
+    // so the HTTP token gate cannot hide a missing leave lock.
+    @Test
+    void twoWritersPastTheTokenGateReverseOnlyOnce() throws Exception {
+        LeaveRequest req = approved(operator);
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Boolean> writer = () -> {
+                barrier.await(10, TimeUnit.SECONDS);
+                try {
+                    leaveService.withdrawOwn(FACTORY, operator.getId(), req.getId());
+                    return true;
+                } catch (com.cretas.aims.exception.BusinessException conflict) {
+                    assertThat(conflict.getMessage()).contains("不能撤回");
+                    return false;
+                }
+            };
+            var a = pool.submit(writer);
+            var b = pool.submit(writer);
+            assertThat(List.of(a.get(30, TimeUnit.SECONDS), b.get(30, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        }
+        assertBalance(operator, 40);
+    }
+
+    @Test
+    void revokedPermissionBlocksConfirmation() throws Exception {
+        LeaveRequest req = approved(operator);
+        MockMvc mvc = withdrawal(req, Map.of());
+        JsonNode preview = previewWithdrawal(mvc, req, operator);
+        User demoted = users.findById(operator.getId()).orElseThrow();
+        demoted.setRoleCode("sales_manager");
+        users.saveAndFlush(demoted);
+        assertThat(confirm(mvc, operator, FACTORY, preview).path("status").asText())
+                .isIn("PERMISSION_DENIED", "NO_PERMISSION");
+        unchanged(req, operator);
+    }
+
+    @Test
+    void factoryLocalMidnightOverridesServerDay() throws Exception {
+        LeaveRequest req = approved(operator);
+        var factory = new com.cretas.aims.entity.FactorySettings();
+        factory.setFactoryId(FACTORY);
+        var west = java.time.ZoneId.of("Pacific/Pago_Pago");
+        var east = java.time.ZoneId.of("Pacific/Kiritimati");
+        factory.setTimezone(west.getId());
+        factory = settings.saveAndFlush(factory);
+        try {
+            req.setStartDate(LocalDate.now(east));
+            req.setEndDate(req.getStartDate());
+            leaves.saveAndFlush(req);
+            MockMvc mvc = withdrawal(req, Map.of());
+            JsonNode preview = previewWithdrawal(mvc, req, operator);
+            assertThat(preview.path("status").asText()).isEqualTo("PREVIEW");
+            factory.setTimezone(east.getId());
+            settings.saveAndFlush(factory);
+            assertThat(confirm(mvc, operator, FACTORY, preview).path("message").asText())
+                    .contains("假期已开始，请联系主管处理");
+            unchanged(req, operator);
+        } finally {
+            settings.deleteById(factory.getId());
+        }
+    }
+
+    @Test
+    void compTimeReversesBothRecordedDebits() throws Exception {
+        when(approvalChain.requiresApproval(anyString(), any(), any())).thenReturn(false);
+        LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1);
+        String month = YearMonth.from(date).toString();
+        LeaveRequest req = leaveService.createAndSubmit(FACTORY, operator.getId(), LeaveType.COMPTIME,
+                date, date, BigDecimal.valueOf(4), "调休");
+        assertThat(compTime.getBalance(FACTORY, operator.getId(), month).orElseThrow().getUsedThisMonth())
+                .isEqualByComparingTo("4");
+        MockMvc mvc = withdrawal(req, Map.of());
+        assertThat(confirm(mvc, operator, FACTORY, previewWithdrawal(mvc, req, operator))
+                .path("status").asText()).isEqualTo("SUCCESS");
+        var restored = compTime.getBalance(FACTORY, operator.getId(), month).orElseThrow();
+        assertThat(restored.getAvailableHours()).isZero();
+        assertThat(restored.getUsedThisMonth()).isZero();
+        assertThat(restored.getEarnedThisMonth()).isZero();
+        assertThat(balances.findByFactoryIdAndUserIdAndLeaveTypeAndYearMonth(
+                FACTORY, operator.getId(), LeaveType.COMPTIME, month).orElseThrow().getUsedHours()).isZero();
+    }
+
+    @Test
+    void yesterdayAndTodayIncludingAfternoonCannotWithdraw() throws Exception {
+        LeaveRequest req = approved(operator);
+        MockMvc mvc = withdrawal(req, Map.of());
+        JsonNode pending = previewWithdrawal(mvc, req, operator);
+        for (int days : List.of(1, 2)) {
+            req.setStartDate(tomorrow.minusDays(days));
+            req.setEndDate(req.getStartDate());
+            leaves.saveAndFlush(req);
+            assertThat(previewWithdrawal(mvc, req, operator).path("message").asText())
+                    .contains("假期已开始，请联系主管处理");
+            if (days == 1) {
+                assertThat(confirm(mvc, operator, FACTORY, pending).path("message").asText())
+                        .contains("假期已开始，请联系主管处理");
+            }
+            unchanged(req, operator);
+        }
+    }
+
+    @Test
+    void otherFactoryLeaveIsIndistinguishableFromMissing() throws Exception {
+        LeaveRequest req = approved(operator);
+        // Preserve the actor ID so the ownership check cannot mask a lost factory predicate.
+        req.setFactoryId(OTHER_FACTORY);
+        leaves.saveAndFlush(req);
+        assertThat(leaves.findByIdAndFactoryId(req.getId(), OTHER_FACTORY)).isPresent();
+        var response = previewWithdrawal(withdrawal(req, Map.of()), req, operator);
+        assertThat(response.path("message").asText()).contains("只能撤回本人的请假申请");
+        assertThat(tokens.count()).isZero();
+        for (String id : List.of(req.getId(), java.util.UUID.randomUUID().toString())) {
+            assertThatThrownBy(() -> leaveService.previewWithdrawal(FACTORY, operator.getId(), id))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403))
+                    .hasMessage("只能撤回本人的请假申请");
+            assertThatThrownBy(() -> leaveService.withdrawOwn(FACTORY, operator.getId(), id))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(403))
+                    .hasMessage("只能撤回本人的请假申请");
+        }
+        unchanged(req, operator);
+    }
+
+    @Test
+    void invalidFactoryTimezoneBlocksPreviewAndWithdrawal() throws Exception {
+        LeaveRequest req = approved(operator);
+        var factory = new com.cretas.aims.entity.FactorySettings();
+        factory.setFactoryId(FACTORY);
+        factory.setTimezone("Invalid/Timezone");
+        factory = settings.saveAndFlush(factory);
+        try {
+            assertThat(previewWithdrawal(withdrawal(req, Map.of()), req, operator).path("message").asText())
+                    .contains("工厂时区配置无效，请联系管理员");
+            assertThat(tokens.count()).isZero();
+            assertThatThrownBy(() -> leaveService.withdrawOwn(FACTORY, operator.getId(), req.getId()))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409))
+                    .hasMessage("工厂时区配置无效，请联系管理员");
+            unchanged(req, operator);
+        } finally {
+            settings.deleteById(factory.getId());
+        }
+    }
+
+    @Test
+    void anotherOwnersIdCannotMintProof() throws Exception {
+        LeaveRequest req = approved(teammate);
+        assertThat(previewWithdrawal(withdrawal(req, Map.of()), req, operator).path("message").asText())
+                .contains("只能撤回本人");
+        assertThat(tokens.count()).isZero();
+        unchanged(req, teammate);
+    }
+
+    @Test
+    void namedColleagueAndConflictingIdsAreRefused() throws Exception {
+        LeaveRequest req = approved(operator);
+        for (String key : List.of("applicantName", "userId", "employeeId", "applicantUserId")) {
+            var mvc = withdrawal(req, Map.of(key, key.equals("applicantName") ? "张三" : teammate.getId()));
+            assertThat(previewWithdrawal(mvc, req, operator).path("message").asText())
+                    .as(key).contains("只能撤回本人");
+        }
+        var mvc = withdrawal(req, Map.of());
+        var refusal = run(mvc, EXECUTE, operator, FACTORY, Map.of("userInput", withdrawalText(req),
+                "mode", "WRITE", "context", Map.of("userId", teammate.getId())));
+        assertThat(refusal.path("message").asText()).contains("只能撤回本人");
+        assertThat(tokens.count()).isZero();
+        unchanged(req, operator);
+    }
+
+    @Test
+    void permissionBeforeSubmitSwitchAndRecheckPendingProof() throws Exception {
+        LeaveRequest req = approved(operator);
+        MockMvc mvc = withdrawal(req, Map.of());
+        JsonNode pending = previewWithdrawal(mvc, req, operator);
+        leaveEnabled.set(false);
+        assertThat(previewWithdrawal(mvc, req, salesManager).path("status").asText()).isEqualTo("NO_PERMISSION");
+        assertThat(previewWithdrawal(mvc, req, operator).path("status").asText()).isEqualTo("TOOL_DISABLED");
+        assertThat(confirm(mvc, operator, FACTORY, pending).path("status").asText()).isNotEqualTo("SUCCESS");
+        unchanged(req, operator);
+    }
+
+    @Test
+    void optOutAfterPreviewStopsWithdrawal() throws Exception {
+        LeaveRequest req = approved(operator);
+        MockMvc mvc = withdrawal(req, Map.of());
+        JsonNode pending = previewWithdrawal(mvc, req, operator);
+        MockMvc settings = entry(EXECUTE, submit, SUBMIT, SUBMIT_PERMISSIONS, REQUEST, Map.of());
+        assertThat(body(settings, auth(delete(GRANTS, FACTORY, "operator", SUBMIT), manager)
+                .requestAttr("userId", manager.getId())).path("success").asBoolean()).isTrue();
+        assertThat(confirm(mvc, operator, FACTORY, pending).path("message").asText()).contains("工厂已关闭");
+        unchanged(req, operator);
+    }
+
     private void assertBalance(User user, int hours) {
         LeaveBalance balance = balances.findByFactoryIdAndUserIdAndLeaveTypeAndYearMonth(
                 FACTORY, user.getId(), LeaveType.ANNUAL, YearMonth.from(tomorrow).toString()).orElseThrow();
@@ -483,6 +780,8 @@ class FrontlineLeaveEntryPostgresContractTest {
                 .matchMethod(IntentMatchResult.MatchMethod.LLM).build());
         h.useRealDispatch();
         when(h.toolRegistry.isToolEnabledForFactory(FACTORY, tool.getToolName())).thenReturn(enabled);
+        when(h.toolRegistry.isToolEnabledForFactory(FACTORY, "hr_leave_submit"))
+                .thenAnswer(call -> enabled && leaveEnabled.get());
         when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(new ChatCompletionResponse());
         when(h.dispatchLlm.hasToolCalls(any())).thenReturn(true);
         Map<String, Object> modelSlots = new java.util.HashMap<>(applicant);

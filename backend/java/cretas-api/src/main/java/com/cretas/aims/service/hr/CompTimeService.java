@@ -21,6 +21,9 @@ import java.util.Optional;
  */
 public interface CompTimeService {
 
+    /** Caller holds the leave row lock. Reverse only a recorded leave debit. */
+    void reverseLeaveUse(String factoryId, Long userId, String leaveId);
+
     /**
      * 调休入账 (EARN — 加班审批通过).
      *

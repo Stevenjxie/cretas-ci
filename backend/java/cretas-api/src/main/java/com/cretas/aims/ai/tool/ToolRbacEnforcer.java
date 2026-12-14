@@ -323,6 +323,7 @@ public class ToolRbacEnforcer {
     }
 
     private Decision checkPermissions(ToolExecutor tool, Map<String, Object> context) {
+        boolean withdrawal = "hr_leave_withdraw".equals(tool.getToolName());
         boolean leaveSubmit = "hr_leave_submit".equals(tool.getToolName());
         if (leaveSubmit) {
             String role = rbacGuard.roleOf(context);
@@ -349,9 +350,19 @@ public class ToolRbacEnforcer {
             return Decision.allow();
         }
         String[] codes = required.toArray(new String[0]);
-        boolean ok = leaveSubmit ? required.stream().anyMatch(code -> rbacGuard.hasFreshPermission(context, code))
+        boolean ok = (leaveSubmit || withdrawal) ? required.stream().anyMatch(code -> rbacGuard.hasFreshPermission(context, code))
                 : rbacGuard.hasAnyPermission(context, codes);
         if (ok) {
+            if (withdrawal) {
+                String role = rbacGuard.roleOf(context);
+                if (role == null || frontlineWriteGrants == null) {
+                    return Decision.deny("无法核对当前登录人和工厂，未撤回请假。", Set.of());
+                }
+                var denial = frontlineWriteGrants.leaveSubmitDenial((String) context.get("factoryId"), role);
+                if (denial.isPresent()) {
+                    return Decision.deny(denial.get(), Set.of());
+                }
+            }
             // 另一组「且」要求 (任一即可): 例如报表数据在 App 里只出现在某个模块的页面上, 对话也要那个模块
             Set<String> also = tool.getAlsoRequiredPermissions();
             if (also != null && !also.isEmpty()) {

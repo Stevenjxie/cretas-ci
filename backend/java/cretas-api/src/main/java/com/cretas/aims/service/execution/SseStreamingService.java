@@ -1802,7 +1802,7 @@ public class SseStreamingService {
                 .build();
         sendSseEvent(emitter, "result", noPermissionResponse);
         sendSseEvent(emitter, "complete", Map.of(
-                "status", "NO_PERMISSION",
+                "status", noPermissionResponse.getStatus(),
                 "totalLatencyMs", System.currentTimeMillis() - startTime
         ));
         completeStream(emitter);
