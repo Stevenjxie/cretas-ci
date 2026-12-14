@@ -3484,15 +3484,27 @@ def _structure_text(text):
     """Keep ordinary headings and counts, including price labels without figures."""
     import re
     from datetime import date
-    from smartbi.api.chat import _CELL_DATE
+    from smartbi.api.chat import _CELL_DATE, _CN_NUMERALS
     from smartbi.services.insight_price_visibility import is_price_label
+
+    # Only exempt a standalone payroll headcount. Mixed notes still need all checks.
+    if re.fullmatch(r"\s*工资表\s*共\s*\d+\s*人\s*", text):
+        return text
+
+    financial = names_money(text.replace("税号", " "))
+    # Check before generic redaction can consume just the first numeral of a ratio.
+    if financial and re.search(rf"[{_CN_NUMERALS}]\s*(?:成|半|分之\s*[{_CN_NUMERALS}])", text):
+        return "（金额已隐藏）"
 
     # Capture the entire candidate before validation, never a valid prefix of a bad month/day.
     parts = re.split(r"((?<!\d)\d{4}(?:年(?:\d+月(?:\d+[日号])?)?|[-/]\d+(?:[-/]\d+)?))", text)
     # A label may follow a comma or another date in the same note.
-    financial = names_money(text)
+    # Supplement shared money names with fee/payment terms and standalone labels.
+    # A bare substring would also match 款式, 免费 and 综合计划.
     labelled = (financial or contains_amount_label(text) or is_price_label(text)
-                or any(word in text for word in ("费", "款", "合计")))
+                or re.search(r"(?:运|运输|服务|手续|管理|材料|人工|加工|水|电|租赁)费"
+                             r"|[尾付收借贷余订定押退]款"
+                             r"|(?<![\u3400-\u9fff])(?:费|款|合计)(?![\u3400-\u9fff])", text))
     result = []
     for i, part in enumerate(parts):
         if i % 2:
