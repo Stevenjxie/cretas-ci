@@ -154,7 +154,7 @@ class CostBatchClarificationContractTest {
     void clearMatchRunsAnalysis() {
         recognize(IntentMatchResult.builder().bestMatch(finance).confidence(.99).build());
         assertThat(run(null).getAnalysis()).isEqualTo("result");
-        assertFinanceCharge();
+        assertFinanceFree();
     }
 
     @Test
@@ -164,17 +164,18 @@ class CostBatchClarificationContractTest {
         verify(intents, never()).recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), anyLong(), anyString());
     }
 
-    private void assertFinanceCharge() {
-        verify(quota).incrementUsedCount(eq("F006"), any(), eq(3));
+    private void assertFinanceFree() {
+        verify(analysis).analyzeScopedCost(eq("F006"), eq(7L), eq("B"), any(), eq("query"), anyBoolean(), anyInt());
+        verifyNoInteractions(quota, prices);
         verify(audit).save(argThat(row -> "REPORT_FINANCE".equals(row.getQuestionType())
-                && Integer.valueOf(3).equals(row.getQuotaCost())));
+                && Integer.valueOf(0).equals(row.getQuotaCost())));
     }
 
     @Test
-    void explicitPermittedUsesRecognizedCharge() {
+    void explicitPermittedIsFree() {
         assertThat(run("REPORT_FINANCE").getAnalysis()).isEqualTo("result");
         verify(gate).check(same(finance), eq(7L), eq("manager"));
-        assertFinanceCharge();
+        assertFinanceFree();
     }
 
     private void rejected(String type, int code, String message) {
@@ -186,11 +187,32 @@ class CostBatchClarificationContractTest {
         verify(processing, never()).getBatchCostAnalysis(any(), any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"report_finance", " REPORT_FINANCE", "REPORT_FINANCE "})
+    void nonExactCodeIsUnknown(String code) {
+        rejected(code, 400, "reportType");
+    }
+
     @Test
-    void explicitQuotaExhaustedStopsBeforeAnalysis() {
+    void platformOnlyIntentRefusedEvenWhenGateAllows() {
+        var governance = config("GOVERNANCE_SKILL_MANAGE", "Manage", true);
+        when(gate.check(same(governance), eq(7L), eq("manager")))
+                .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+        rejected("GOVERNANCE_SKILL_MANAGE", 403, "平台管理员");
+    }
+
+    private void configureCost(String type, int cost) {
+        when(prices.findByFactoryIdAndQuestionType("F006", type)).thenReturn(List.of(
+                com.cretas.aims.entity.config.AIQuotaConfig.builder().quotaCost(cost).build()));
+    }
+
+    @Test
+    void fallbackChecksConfiguredFollowupCostBeforeAnalysis() {
+        recognize(IntentMatchResult.builder().confidence(0.0).build());
+        configureCost("followup", 4);
         when(quota.findByFactoryIdAndWeekStart(eq("F006"), any())).thenReturn(Optional.of(
-                AIQuotaUsage.builder().usedCount(8).quotaLimit(10).build()));
-        assertThatThrownBy(() -> run("REPORT_FINANCE")).isInstanceOf(AIEnterpriseService.QuotaExceededException.class);
+                AIQuotaUsage.builder().usedCount(7).quotaLimit(10).build()));
+        assertThatThrownBy(() -> run(null)).isInstanceOf(AIEnterpriseService.QuotaExceededException.class);
         verifyNoInteractions(analysis);
         verify(quota, never()).incrementUsedCount(any(), any(), anyInt());
     }
@@ -233,9 +255,10 @@ class CostBatchClarificationContractTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"batch", "default", "followup"})
     void legacyBatchModes(String mode) {
+        configureCost("followup", 4);
         assertThat(run(mode).getAnalysis()).isEqualTo("result");
         if ("followup".equals(mode)) {
-            verify(quota).incrementUsedCount(eq("F006"), any(), eq(1));
+            verify(quota).incrementUsedCount(eq("F006"), any(), eq(4));
         } else {
             verifyNoInteractions(quota);
         }
@@ -244,10 +267,11 @@ class CostBatchClarificationContractTest {
 
     @Test
     void legacyHistorical() {
+        configureCost("historical", 5);
         when(scope.creatorIdsForSubject(eq("F006"), any())).thenReturn(null);
         when(results.save(any())).thenAnswer(call -> call.getArgument(0));
         assertThat(run("historical").getAnalysis()).isEqualTo("该时间段内暂无生产数据");
-        verify(quota).incrementUsedCount(eq("F006"), any(), eq(1));
+        verify(quota).incrementUsedCount(eq("F006"), any(), eq(5));
         verifyNoInteractions(intents);
     }
 
