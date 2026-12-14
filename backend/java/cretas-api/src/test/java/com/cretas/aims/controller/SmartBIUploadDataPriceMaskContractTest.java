@@ -334,6 +334,19 @@ class SmartBIUploadDataPriceMaskContractTest {
             "EUR ventotto,EUR ventilazione",
             "USD twenty-two,USD toolbox",
             "euro novantatré,euro ventina",
+            "euro due,balance in USD due next week",
+            "EUR sei.,quanti euro sei disposto",
+            "€ tre mila,l'euro un tempo",
+            "USD two hundred,EUR una tantum",
+            "due euro oggi,tre giorni in euro area",
+            "sei dollari oggi,EUR tre giorni",
+            "EUR uno,EUR uno strumento",
+            "EUR tre venti,EUR due settimane",
+            "EUR un milione,USD due tomorrow",
+            "EUR una!,euro un tempo",
+            "USD one per item,EUR sei pronto",
+            "USD six per item,EUR tre giorni dopo",
+            "EUR due mila,euro una volta",
     })
     void viewerMasksSpelledAmountsInNota(String amount, String visible) throws Exception {
         MockMvc client = mvc(false, false);
