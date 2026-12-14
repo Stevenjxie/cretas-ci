@@ -349,7 +349,7 @@ class QcSampleConsumptionPostgresContractTest {
         insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg",
                 "tax_treatment", "TAXABLE"));
         insert("users", cols("id", OPERATOR, "factory_id", FACTORY, "username", "precision-operator"));
-        material("RAW-1", FACTORY, "RAW", "1.628", "kg", "AVAILABLE");
+        ownedRaw("RAW-1", FACTORY, "1.628", "kg", "AVAILABLE");
         // Establish real opening stock before posting the loss. RAW is not a period receipt.
         outside.update("UPDATE material_batches SET created_by=?, inbound_date=? WHERE id='RAW-1'",
                 OPERATOR, LocalDate.now().minusDays(1));
@@ -470,8 +470,8 @@ class QcSampleConsumptionPostgresContractTest {
                 "month", 7, "status", "CLOSED"));
         insert("inventory_ledger_snapshots", cols("id", "SNAP-OLD", "factory_id", FACTORY, "material_type_id", "M1",
                 "accounting_period_id", "PERIOD-OLD", "snapshot_type", "PERIOD_CLOSE", "closing_qty", BigDecimal.TEN));
-        material("RAW-OLD", FACTORY, "RAW", "10", "kg", "AVAILABLE");
-        material("RAW-TARGET", FACTORY, "RAW", "2", "kg", "AVAILABLE");
+        ownedRaw("RAW-OLD", FACTORY, "10", "kg", "AVAILABLE");
+        ownedRaw("RAW-TARGET", FACTORY, "2", "kg", "AVAILABLE");
         outside.update("UPDATE material_batches SET inbound_date=?, used_quantity=2 WHERE id='RAW-OLD'", day.minusDays(1));
         outside.update("UPDATE material_batches SET inbound_date=? WHERE id='RAW-TARGET'", day);
         insert("internal_transfers", cols("id", "INV-OLD", "transfer_number", "INV-OLD", "status", "CONFIRMED",
@@ -525,7 +525,7 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(traced.getClosingQty()).isEqualByComparingTo("10");
         outside.update("DELETE FROM material_consumptions WHERE source_type='TRANSFER_OUT'");
         outside.update("UPDATE internal_transfer_items SET item_type='PACKAGING_MATERIAL' WHERE transfer_id='INV-OLD'");
-        material("DELETED-RAW", FACTORY, "RAW", "1", "kg", "AVAILABLE");
+        ownedRaw("DELETED-RAW", FACTORY, "1", "kg", "AVAILABLE");
         outside.update("UPDATE material_batches SET deleted_at=? WHERE id='DELETED-RAW'", java.time.LocalDateTime.now());
         insert("material_consumptions", cols("factory_id", FACTORY, "batch_id", "DELETED-RAW", "material_type_id", "M1",
                 "source_type", "TRANSFER_OUT", "quantity", BigDecimal.ONE, "consumed_at", day.atTime(12, 0),
@@ -571,8 +571,8 @@ class QcSampleConsumptionPostgresContractTest {
     void noSnapshotLegacyTransferNeedsAllocationEvidenceAndRebuildsMovementOnly() {
         LocalDate day = LocalDate.now();
         insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg", "tax_treatment", "TAXABLE"));
-        material("LEGACY-SOURCE", FACTORY, "RAW", "10", "kg", "AVAILABLE");
-        material("LEGACY-TARGET", FACTORY, "RAW", "2", "kg", "AVAILABLE");
+        ownedRaw("LEGACY-SOURCE", FACTORY, "10", "kg", "AVAILABLE");
+        ownedRaw("LEGACY-TARGET", FACTORY, "2", "kg", "AVAILABLE");
         outside.update("UPDATE material_batches SET inbound_date=?, used_quantity=2 WHERE id='LEGACY-SOURCE'", day.minusDays(1));
         outside.update("UPDATE material_batches SET inbound_date=? WHERE id='LEGACY-TARGET'", day);
         insert("internal_transfers", cols("id", "LEGACY-T", "transfer_number", "LEGACY-T", "status", "CONFIRMED",
@@ -603,8 +603,8 @@ class QcSampleConsumptionPostgresContractTest {
         LocalDate day = LocalDate.now();
         insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg", "tax_treatment", "TAXABLE"));
         insert("raw_material_types", cols("id", "M2", "factory_id", FACTORY, "code", "M2", "name", "鸡", "unit", "kg", "tax_treatment", "TAXABLE"));
-        material("MULTI-1", FACTORY, "RAW", "10", "kg", "AVAILABLE");
-        material("MULTI-2", FACTORY, "RAW", "10", "kg", "AVAILABLE");
+        ownedRaw("MULTI-1", FACTORY, "10", "kg", "AVAILABLE");
+        ownedRaw("MULTI-2", FACTORY, "10", "kg", "AVAILABLE");
         outside.update("UPDATE material_batches SET inbound_date=?, used_quantity=2 WHERE id='MULTI-1'", day.minusDays(1));
         outside.update("UPDATE material_batches SET material_type_id='M2', inbound_date=?, used_quantity=3 WHERE id='MULTI-2'", day.minusDays(1));
         insert("internal_transfers", cols("id", "MULTI-T", "transfer_number", "MULTI-T", "status", "CONFIRMED",
@@ -635,7 +635,7 @@ class QcSampleConsumptionPostgresContractTest {
         insert("inventory_ledger_snapshots", cols("id", "SNAP-INV", "factory_id", FACTORY, "material_type_id", "M1",
                 "accounting_period_id", "PERIOD-INV", "snapshot_type", "PERIOD_CLOSE", "closing_qty", BigDecimal.TEN,
                 "closing_amount", new BigDecimal("100")));
-        material("RAW-1", FACTORY, "RAW", "10", "kg", "AVAILABLE");
+        ownedRaw("RAW-1", FACTORY, "10", "kg", "AVAILABLE");
         outside.update("UPDATE material_batches SET warehouse_id='FROM-WH', inbound_date=? WHERE id='RAW-1'", today.minusDays(2));
         insert("internal_transfers", cols("id", "INV-TRANSFER", "transfer_number", "INV-TRANSFER", "status", "APPROVED",
                 "transfer_type", "WAREHOUSE_TO_WAREHOUSE", "source_factory_id", FACTORY, "target_factory_id", FACTORY,
@@ -2173,7 +2173,7 @@ class QcSampleConsumptionPostgresContractTest {
     void inventoryLedgerListsSamplesSeparatelyAndLeavesAmountsAlone() {
         insert("raw_material_types", cols("id", "M1", "factory_id", FACTORY, "code", "M1", "name", "鸭", "unit", "kg",
                 "tax_treatment", "TAXABLE"));
-        material("RAW-1", FACTORY, "RAW", "10", "kg", "AVAILABLE");
+        ownedRaw("RAW-1", FACTORY, "10", "kg", "AVAILABLE");
         consumption(FACTORY, BATCH, "RAW-1", "1");
         java.time.LocalDate today = java.time.LocalDate.now();
         outside.update("UPDATE material_batches SET inbound_date=? WHERE id='RAW-1'", today.minusDays(2));
@@ -2413,6 +2413,11 @@ class QcSampleConsumptionPostgresContractTest {
         insert("batch_lineage_edges", cols("factory_id", factory, "edge_type", "PRODUCTION_TO_FINISHED",
                 "source_type", "PRODUCTION_BATCH", "source_id", String.valueOf(batch), "target_type", "FINISHED_BATCH",
                 "target_id", goods));
+    }
+
+    private static void ownedRaw(String id, String factory, String quantity, String unit, String status) {
+        material(id, factory, "RAW", quantity, unit, status);
+        outside.update("UPDATE material_batches SET ownership='COMPANY_OWNED' WHERE factory_id=? AND id=?", factory, id);
     }
 
     private static void material(String id, String factory, String sourceDocType, String quantity, String unit, String status) {

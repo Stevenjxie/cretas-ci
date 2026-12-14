@@ -346,11 +346,45 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         var before = liveFigures(FACTORY, MAR);
         assertThat(before).hasSize(3).allSatisfy(row -> assertThat(row).containsEntry("customer_closing_qty", null));
 
+        service.createForPeriod(FACTORY, MAR);
+        em.flush();
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(before);
         var result = service.repairMissingInventorySnapshots(FACTORY, MAR);
 
         assertThat(result.created()).isZero();
         assertThat(result.existing()).isEqualTo(3);
         assertThat(liveFigures(FACTORY, MAR)).isEqualTo(before);
+    }
+
+    @Test
+    void snapshotFreezesAdjustedOwnBalancePriceWithoutChangingIssueRate() {
+        period("PRICE-JAN", FACTORY, 1, AccountingPeriod.Status.CLOSED);
+        period(FEB, FACTORY, 2, AccountingPeriod.Status.CLOSED);
+        var day = LocalDate.of(2026, 2, 1);
+        batch("PRICE-BASE", "M1", day, "10", "OPENING", "1");
+        batch("PRICE-GAIN", "M1", day, "10", "OPENING", "3");
+        batch("PRICE-CUSTOMER", "M1", day, "5", "CUSTOMER_MATERIAL_ARRIVAL", null);
+        em.find(MaterialBatch.class, "PRICE-GAIN").setOriginalReceiptQuantity(BigDecimal.ZERO);
+        var gain = new com.cretas.aims.entity.MaterialBatchAdjustment();
+        gain.setId("PRICE-ADJ");
+        gain.setMaterialBatchId("PRICE-GAIN");
+        gain.setAdjustmentType("increase");
+        gain.setQuantityBefore(BigDecimal.ZERO);
+        gain.setQuantityAfter(BigDecimal.TEN);
+        gain.setAdjustmentQuantity(BigDecimal.TEN);
+        gain.setAdjustmentTime(day.atTime(10, 0));
+        gain.setAdjustedBy(operator);
+        gain.setReason("Stock count");
+        em.persist(gain);
+        em.flush();
+        assertThat(ledger.getLedger(FACTORY, day, day, "M1").getFirst().getMovingAvgUnitPrice())
+                .isEqualByComparingTo("1");
+        regenerate(FACTORY, FEB);
+        assertThat(liveFigures(FACTORY, FEB).getFirst())
+                .containsEntry("closing_qty", new BigDecimal("25.000000"))
+                .containsEntry("customer_closing_qty", new BigDecimal("5.000000"))
+                .containsEntry("closing_amount", new BigDecimal("40.00"))
+                .containsEntry("closing_unit_price", new BigDecimal("2.0000"));
     }
 
     @Test
@@ -372,6 +406,9 @@ class InventoryLedgerSnapshotRegeneratePostgresContractTest {
         em.clear();
 
         var marchBefore = liveFigures(FACTORY, MAR);
+        assertThatThrownBy(() -> service.createForPeriod(FACTORY, MAR))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("LEGACY_OWNERSHIP_UNKNOWN");
+        assertThat(liveFigures(FACTORY, MAR)).isEqualTo(marchBefore);
         assertThatThrownBy(() -> regenerate(FACTORY, MAR))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("LEGACY_OWNERSHIP_UNKNOWN");
         assertThat(liveFigures(FACTORY, MAR)).isEqualTo(marchBefore);

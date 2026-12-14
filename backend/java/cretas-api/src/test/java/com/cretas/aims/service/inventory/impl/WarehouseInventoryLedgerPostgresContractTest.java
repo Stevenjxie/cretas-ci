@@ -2,6 +2,16 @@ package com.cretas.aims.service.inventory.impl;
 
 import com.cretas.aims.controller.inventory.InventoryLedgerController;
 import com.cretas.aims.dto.inventory.InventoryLedgerLineDTO;
+import com.cretas.aims.dto.inventory.CustomerMaterialArrivalReceiptRequest;
+import com.cretas.aims.entity.inventory.CustomerMaterialArrivalNotice;
+import com.cretas.aims.mapper.MaterialBatchMapper;
+import com.cretas.aims.repository.MaterialBatchRepository;
+import com.cretas.aims.repository.RawMaterialTypeRepository;
+import com.cretas.aims.repository.factory.FactoryWarehouseRepository;
+import com.cretas.aims.repository.inventory.CustomerMaterialArrivalNoticeRepository;
+import com.cretas.aims.service.factory.WarehouseInventoryGuardService;
+import com.cretas.aims.service.inventory.CustomerMaterialArrivalNoticeService;
+import com.cretas.aims.service.unit.*;
 import com.cretas.aims.entity.*;
 import com.cretas.aims.entity.canvas.FactoryThreshold;
 import com.cretas.aims.entity.canvas.ThresholdCategory;
@@ -63,6 +73,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @DataJpaTest(showSql = false)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -84,6 +95,10 @@ class WarehouseInventoryLedgerPostgresContractTest {
 
     @Autowired EntityManager em;
     @Autowired JdbcTemplate jdbc;
+    @Autowired MaterialBatchRepository batches;
+    @Autowired CustomerMaterialArrivalNoticeRepository notices;
+    @Autowired RawMaterialTypeRepository materials;
+    @Autowired FactoryWarehouseRepository warehouses;
     @Autowired InventoryLedgerServiceImpl ledger;
     @Autowired ThresholdResolverService thresholds;
     @Autowired InterimSettleReversalService reversalService;
@@ -528,6 +543,66 @@ class WarehouseInventoryLedgerPostgresContractTest {
     }
 
     @Test
+    void unorderedGiftAndCustomerReceiptShareADocumentTypeButOnlyTheGiftIsValued() {
+        LocalDate day = transferDay.minusDays(15);
+        material.setIsActive(true);
+        em.merge(material);
+        em.find(FactoryWarehouse.class, SOURCE).setIsActive(true);
+        var units = mock(UnitContractService.class);
+        var kg = new CanonicalUnit("kg", UnitDimension.MASS, "kg", BigDecimal.ONE, "kg", 4,
+                java.util.Set.of(UnitUsageScope.INVENTORY_QUANTITY), "kg", true);
+        when(units.normalize(FACTORY, "kg")).thenReturn(new UnitNormalizationResult("kg", "kg", kg));
+        when(units.supportsUsage(FACTORY, "kg", UnitUsageScope.INVENTORY_QUANTITY)).thenReturn(true);
+        var receipts = new CustomerMaterialArrivalNoticeService(notices, null, materials, warehouses,
+                mock(WarehouseInventoryGuardService.class), units, batches, mock(MaterialBatchMapper.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(receipts, "clock", java.time.Clock.fixed(
+                day.atStartOfDay(java.time.ZoneOffset.UTC).toInstant(), java.time.ZoneOffset.UTC));
+        for (var reason : List.of(UnorderedInboundReason.GIFT, UnorderedInboundReason.CUSTOMER_MATERIAL)) {
+            var notice = new CustomerMaterialArrivalNotice();
+            notice.setFactoryId(FACTORY);
+            notice.setNoticeNumber("NOTICE-" + reason);
+            notice.setReason(reason);
+            notice.setCreatedBy(material.getCreatedBy());
+            notice.setStatus(CustomerMaterialArrivalStatus.OPEN);
+            if (reason == UnorderedInboundReason.CUSTOMER_MATERIAL) notice.setCustomerId("CUSTOMER");
+            notices.saveAndFlush(notice);
+            var request = new CustomerMaterialArrivalReceiptRequest();
+            request.setIdempotencyKey("event-" + reason);
+            request.setWarehouseId(SOURCE);
+            request.setMaterialTypeId(MATERIAL);
+            request.setReceivedQuantity(BigDecimal.TEN);
+            receipts.receive(FACTORY, notice.getId(), request, material.getCreatedBy());
+            var received = batches.findByFactoryIdAndSourceDocTypeAndSourceEventKey(
+                    FACTORY, CustomerMaterialArrivalNoticeService.SOURCE_TYPE, request.getIdempotencyKey()).orElseThrow();
+            received.setUnitPrice(new BigDecimal("3"));
+            String qty = reason == UnorderedInboundReason.GIFT ? "2" : "5";
+            received.setUsedQuantity(new BigDecimal(qty));
+            consumption(received, qty, "PRODUCTION_ISSUE", day.atTime(9, 0), null, material.getCreatedBy());
+        }
+        em.flush();
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).getFirst();
+        assertThat(line.getCustomerSuppliedInboundQty()).isEqualByComparingTo("10");
+        assertThat(line.getInboundAmount()).isEqualByComparingTo("30");
+        assertThat(line.getCustomerClosingQty()).isEqualByComparingTo("5");
+        assertThat(line.getOwnClosingQty()).isEqualByComparingTo("8");
+        assertThat(line.getOutboundAmount()).isEqualByComparingTo("6");
+        assertThat(line.getClosingAmount()).isEqualByComparingTo("24");
+    }
+
+    @Test
+    void legacyUnclassifiedBatchMustNotBeAssumedCompanyOwned() {
+        LocalDate day = transferDay.minusDays(15);
+        var unknown = batch("UNKNOWN-LEGACY", SOURCE, day.minusDays(1), "5", "1", material.getCreatedBy());
+        unknown.setOwnership(null);
+        consumption(unknown, "1", "PRODUCTION_ISSUE", day.atTime(9, 0), null, material.getCreatedBy());
+        em.flush();
+        var line = ledger.getLedger(FACTORY, day, day, MATERIAL).getFirst();
+        assertThat(line.getUnknownReason()).isEqualTo("OWNERSHIP_UNRESOLVED");
+        assertThat(line.isAmountUnknown()).isTrue();
+        assertThat(line.getOwnClosingQty()).isNull();
+    }
+
+    @Test
     void customerLossAndSamplingDoNotChangeOwnAmountOrIssuePrice() {
         LocalDate day = transferDay.minusDays(15);
         Long owner = material.getCreatedBy();
@@ -679,6 +754,12 @@ class WarehouseInventoryLedgerPostgresContractTest {
         assertThat(workshopLedger.getTransferOutQty()).isEqualByComparingTo("10");
         assertThat(workshopLedger.getOutboundProductionQty()).isEqualByComparingTo("23");
         assertThat(workshopLedger.getClosingQty()).isEqualByComparingTo(physicalBalance(TARGET));
+
+        item.setBatchNumbers(List.of(Map.of("batchId", "MISSING-SOURCE",
+                "workshopBatchId", workshop.getId(), "qty", new BigDecimal("33"))));
+        em.flush();
+        assertThat(ledger.getLedger(FACTORY, day, day, MATERIAL).getFirst().getUnknownReason())
+                .isEqualTo("OWNERSHIP_UNRESOLVED");
     }
 
     @Test

@@ -538,6 +538,10 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
             // 找到本期快照 (同 accountingPeriodId)
             boolean newSnapshot = existing.stream()
                     .noneMatch(s -> accountingPeriodId.equals(s.getAccountingPeriodId()));
+            // Closing can be retried. Only the audited regeneration path may replace a frozen row.
+            if (!newSnapshot && period.getStatus() == AccountingPeriod.Status.CLOSED) {
+                continue;
+            }
             InventoryLedgerSnapshot snap = existing.stream()
                     .filter(s -> accountingPeriodId.equals(s.getAccountingPeriodId()))
                     .findFirst()
@@ -569,6 +573,10 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
                                                            List<InventoryLedgerLineDTO> lines) {
         for (var line : lines) {
             if (line.isQuantityUnknown()) {
+                if (!INVALID_SETTLEMENT_REVERSAL.equals(line.getUnknownReason())) {
+                    throw new IllegalStateException("Cannot carry inventory balance for material "
+                            + line.getMaterialTypeId() + ": " + line.getUnknownReason());
+                }
                 log.warn("Skipping inventory snapshot factory={} period={} material={} reason={}",
                         factoryId, periodId, line.getMaterialTypeId(), line.getUnknownReason());
             }
@@ -583,7 +591,13 @@ public class InventoryLedgerSnapshotServiceImpl implements InventoryLedgerSnapsh
         snap.setUnit(line.getUnit());
         snap.setClosingQty(java.util.Objects.requireNonNull(line.getClosingQty(), "closingQty"));
         snap.setCustomerClosingQty(java.util.Objects.requireNonNull(line.getCustomerClosingQty(), "customerClosingQty"));
-        snap.setClosingUnitPrice(line.getMovingAvgUnitPrice()); // null if price-sensitive
+        // The issue rate excludes adjustments. The frozen balance price includes
+        // them and keeps the existing rule that sampling does not change money.
+        BigDecimal pricedQty = line.getClosingQty().subtract(line.getCustomerClosingQty())
+                .add(line.getSampleConsumptionQty() == null ? BigDecimal.ZERO : line.getSampleConsumptionQty())
+                .subtract(line.getCustomerSampleConsumptionQty() == null ? BigDecimal.ZERO : line.getCustomerSampleConsumptionQty());
+        snap.setClosingUnitPrice(line.getClosingAmount() == null || pricedQty.signum() <= 0 ? null
+                : line.getClosingAmount().divide(pricedQty, 4, java.math.RoundingMode.HALF_UP));
         snap.setClosingAmount(line.getClosingAmount());         // null if price-sensitive
     }
 

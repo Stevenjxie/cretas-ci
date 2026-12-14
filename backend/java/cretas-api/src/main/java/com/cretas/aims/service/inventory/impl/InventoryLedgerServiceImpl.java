@@ -222,7 +222,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private static final String INTERNAL_MOVEMENTS = """
             WITH requisition_allocations AS (
                 SELECT DISTINCT r.id AS requisition_id, i.id AS item_id, w.id AS workshop_batch_id,
-                    %1$s AS customer, (%1$s <> %2$s) AS conflicting,
+                    %1$s AS customer, (s.id IS NULL OR w.id IS NULL OR %1$s <> %2$s
+                        OR COALESCE(a->>'qty', a->>'quantity', a->>'pickedQty', a->>'issuedQty') IS NULL) AS conflicting,
                     COALESCE(w.warehouse_id, r.target_warehouse_id) AS workshop_warehouse_id,
                     w.inbound_date AS workshop_inbound_date,
                     s.id AS source_batch_id, s.warehouse_id AS source_warehouse_id, s.inbound_date AS source_inbound_date,
@@ -234,12 +235,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     FROM factory_material_requisition_items
                     WHERE deleted_at IS NULL
                 ) i ON i.requisition_id = r.id
-                CROSS JOIN LATERAL jsonb_array_elements(
-                    CASE WHEN jsonb_typeof(i.batch_numbers) = 'array' THEN i.batch_numbers ELSE '[]' END) a
-                JOIN material_batches w ON w.factory_id = r.factory_id AND w.id = a->>'workshopBatchId'
+                LEFT JOIN LATERAL jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(i.batch_numbers) = 'array' THEN i.batch_numbers ELSE '[]' END) a ON true
+                LEFT JOIN material_batches w ON w.factory_id = r.factory_id AND w.id = a->>'workshopBatchId'
                     AND w.source_doc_type = 'MATERIAL_REQUISITION' AND w.source_doc_id = r.id
                     AND w.material_type_id = i.material_type_id AND w.deleted_at IS NULL
-                JOIN material_batches s ON s.factory_id = r.factory_id AND s.material_type_id = i.material_type_id
+                LEFT JOIN material_batches s ON s.factory_id = r.factory_id AND s.material_type_id = i.material_type_id
                     AND s.deleted_at IS NULL
                     AND (s.id = COALESCE(a->>'batchId', a->>'materialBatchId', a->>'id')
                       OR (COALESCE(a->>'batchId', a->>'materialBatchId', a->>'id') IS NULL
@@ -284,11 +285,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 GROUP BY r.closed_at, i.id, i.wastage_qty, a.workshop_warehouse_id
                 UNION ALL
                 SELECT CAST(o.biz_date AS timestamp), o.quantity, s.warehouse_id, t.warehouse_id,
-                    s.inbound_date, t.inbound_date, o.movement_type = 'ISSUE', FALSE, %1$s, %1$s <> %3$s
+                    s.inbound_date, t.inbound_date, o.movement_type = 'ISSUE', FALSE, %1$s,
+                    s.id IS NULL OR t.id IS NULL OR %1$s <> %3$s
                 FROM outsource_movements o
-                JOIN material_batches s ON s.factory_id = o.factory_id AND s.id = o.source_batch_id
+                LEFT JOIN material_batches s ON s.factory_id = o.factory_id AND s.id = o.source_batch_id
                     AND s.material_type_id = o.material_type_id AND s.deleted_at IS NULL
-                JOIN material_batches t ON t.factory_id = o.factory_id AND t.id = o.target_batch_id
+                LEFT JOIN material_batches t ON t.factory_id = o.factory_id AND t.id = o.target_batch_id
                     AND t.material_type_id = o.material_type_id AND t.deleted_at IS NULL
                 WHERE o.factory_id = :fid AND o.material_type_id = :mid AND o.deleted_at IS NULL
                     AND o.movement_type IN ('ISSUE', 'MATERIAL_RETURN') AND o.product_type_id IS NULL
@@ -311,12 +313,18 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
     private InternalMovement internalMovement(String factoryId, String materialTypeId, LocalDate from, LocalDate until,
                                               String warehouseId, boolean customerOnly) {
-        Long batchCount = em.createQuery("""
-                SELECT COUNT(b.id) FROM MaterialBatch b
-                WHERE b.factoryId = :fid AND b.materialTypeId = :mid
-                  AND b.sourceDocType IN ('MATERIAL_REQUISITION', 'OUTSOURCE_ISSUE') AND b.deletedAt IS NULL
-                """, Long.class).setParameter("fid", factoryId).setParameter("mid", materialTypeId).getSingleResult();
-        if (batchCount == 0) {
+        // Look for source documents, not just destination batches. A missing
+        // destination is itself evidence of a broken ownership link.
+        var sources = em.createNativeQuery("""
+                SELECT 1 FROM factory_material_requisition_items i
+                JOIN factory_material_requisitions r ON r.id = i.requisition_id
+                WHERE r.factory_id = :fid AND i.material_type_id = :mid
+                  AND i.deleted_at IS NULL AND r.deleted_at IS NULL
+                UNION ALL
+                SELECT 1 FROM outsource_movements o WHERE o.factory_id = :fid AND o.material_type_id = :mid
+                  AND o.deleted_at IS NULL AND o.product_type_id IS NULL
+                """).setParameter("fid", factoryId).setParameter("mid", materialTypeId).setMaxResults(1).getResultList();
+        if (sources.isEmpty()) {
             return new InternalMovement(ZERO, ZERO, ZERO, ZERO);
         }
         Object[] sums = (Object[]) em.createNativeQuery(INTERNAL_MOVEMENTS)
@@ -783,7 +791,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal ownTransferIn = total.transferIn().subtract(customer.transferIn());
         BigDecimal ownAvailable = opening.own().add(ownInbound);
         BigDecimal availableAmount = nvl(opening.amount()).add(nvl(inbound.amount()));
-        if (opening.own().signum() < 0 || opening.customer().signum() < 0 || ownClosing.signum() < 0
+        if (opening.own().signum() < 0 || nvl(opening.amount()).signum() < 0 || nvl(inbound.amount()).signum() < 0
+                || opening.customer().signum() < 0 || ownClosing.signum() < 0
                 || customerClosing.signum() < 0 || ownInbound.signum() < 0 || availableAmount.signum() < 0) {
             throw new UnknownBalance("NEGATIVE_OWN_STOCK");
         }
@@ -874,9 +883,12 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         }
 
         LocalDate periodEnd = resolveSnapshotPeriodEnd(openingSnap);
-        if (openingSnap.getCustomerClosingQty() == null && hasCustomerOwnedHistory(factoryId, materialTypeId,
-                periodEnd == null ? start.minusDays(1) : periodEnd)) {
-            throw new UnknownBalance("LEGACY_OWNERSHIP_UNKNOWN");
+        if (openingSnap.getCustomerClosingQty() == null) {
+            LocalDate cutoff = periodEnd == null ? start.minusDays(1) : periodEnd;
+            if (hasCustomerOwnedHistory(factoryId, materialTypeId, cutoff)) {
+                throw new UnknownBalance("LEGACY_OWNERSHIP_UNKNOWN");
+            }
+            verifyAttribution(factoryId, materialTypeId, LocalDate.of(1, 1, 1), cutoff);
         }
         OpeningBalance base = new OpeningBalance(nvl(openingSnap.getClosingQty()),
                 nvl(openingSnap.getCustomerClosingQty()), openingSnap.getClosingAmount());
@@ -915,15 +927,36 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     }
 
     // Alias and path arguments below are fixed query fragments, never request parameters.
+    // Unordered gift/other notices use the same source code as customer arrivals.
+    // Require positive same-factory evidence to make that exception to the legacy source rule.
     private static String customerSql(String alias) {
-        return "(COALESCE(" + alias + ".ownership = 'CUSTOMER_OWNED', false) OR COALESCE("
-                + alias + ".source_doc_type IN " + CUSTOMER_DOCS + ", false))";
+        return """
+                (COALESCE(%1$s.ownership = 'CUSTOMER_OWNED', false)
+                 OR (COALESCE(%1$s.source_doc_type IN %2$s, false) AND NOT EXISTS (
+                    SELECT 1 FROM customer_material_arrival_notices n
+                    WHERE %1$s.source_doc_type = 'CUSTOMER_MATERIAL_ARRIVAL'
+                      AND n.id = %1$s.source_doc_id AND n.factory_id = %1$s.factory_id
+                      AND n.inbound_reason IN ('GIFT','OTHER') AND n.deleted_at IS NULL)))
+                """.formatted(alias, CUSTOMER_DOCS);
+    }
+
+    private static String customerHql(String alias, String owner, String docs) {
+        return """
+                ((%1$s.ownership IS NOT NULL AND %1$s.ownership = %2$s)
+                 OR (%1$s.sourceDocType IS NOT NULL AND %1$s.sourceDocType IN %3$s AND NOT EXISTS (
+                    SELECT n.id FROM CustomerMaterialArrivalNotice n
+                    WHERE %1$s.sourceDocType = 'CUSTOMER_MATERIAL_ARRIVAL'
+                      AND n.id = %1$s.sourceDocId AND n.factoryId = %1$s.factoryId
+                      AND n.reason IN (com.cretas.aims.entity.enums.UnorderedInboundReason.GIFT,
+                                       com.cretas.aims.entity.enums.UnorderedInboundReason.OTHER)
+                      AND n.deletedAt IS NULL)))
+                """.formatted(alias, owner, docs);
     }
 
     private static String customerBatch(String path) {
         return " EXISTS (SELECT cb.id FROM MaterialBatch cb WHERE cb.factoryId = :fid AND cb.materialTypeId = :mid"
-                + " AND cb.id = " + path + " AND (cb.ownership = com.cretas.aims.entity.enums.InventoryOwnership.CUSTOMER_OWNED"
-                + " OR cb.sourceDocType IN " + CUSTOMER_DOCS + ")) ";
+                + " AND cb.id = " + path + " AND " + customerHql("cb",
+                "com.cretas.aims.entity.enums.InventoryOwnership.CUSTOMER_OWNED", CUSTOMER_DOCS) + ") ";
     }
 
     private static String customerFilter(boolean customerOnly, String path) {
@@ -978,6 +1011,17 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 SELECT 1 FROM postings p WHERE NOT EXISTS (
                     SELECT 1 FROM material_batches b WHERE b.factory_id = :fid AND b.material_type_id = :mid
                       AND b.id = p.batch_id AND (b.deleted_at IS NULL OR (p.transfer AND NOT %s)))
+                UNION ALL
+                SELECT 1 FROM material_batches b
+                WHERE b.factory_id = :fid AND b.material_type_id = :mid AND b.deleted_at IS NULL
+                  AND b.inbound_date < :untilTime
+                  AND ((b.ownership IS NULL AND COALESCE(b.source_doc_type, '') NOT IN
+                          ('OPENING','PURCHASE_RECEIVE','FREE_GIFT','CUSTOMER_MATERIAL_ARRIVAL','SALES_ORDER_CUSTOMER_SUPPLIED'))
+                    OR (b.source_doc_type = 'CUSTOMER_MATERIAL_ARRIVAL' AND b.source_doc_id IS NOT NULL
+                        AND NOT EXISTS (SELECT 1 FROM customer_material_arrival_notices n
+                          WHERE n.id = b.source_doc_id AND n.factory_id = b.factory_id AND n.deleted_at IS NULL
+                            AND ((n.inbound_reason IN ('GIFT','OTHER') AND b.ownership = 'COMPANY_OWNED')
+                              OR (n.inbound_reason = 'CUSTOMER_MATERIAL' AND b.ownership IS DISTINCT FROM 'COMPANY_OWNED')))))
                 """.formatted(REPORT_SOURCES, REPORT_SOURCES, customerSql("b")))
                 .setParameter("fid", factoryId).setParameter("mid", mid)
                 .setParameter("fromTime", start.atStartOfDay()).setParameter("untilTime", end.plusDays(1).atStartOfDay())
@@ -1216,15 +1260,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private record InboundValuation(BigDecimal amount, boolean unknown, BigDecimal customerQty) {
     }
 
-    /**
-     * 客户来料批: 来源是客户来料登记/销售订单客户供料, 或归属显式标为客户自有. 参数 :customerSources / :customerOwned.
-     * 必须二值: 历史批 ownership 可为 NULL (V20261028_103 未回填), 按本厂处理 (同入库数量口径);
-     * 裸 {@code b.ownership = :customerOwned} 在 NULL 时为 NULL, NOT(...) 仍为 NULL, 会让本厂 OPENING 的
-     * 金额与缺单价计数一起掉进 ELSE 0 (B669-AMT r2).
-     */
-    private static final String CUSTOMER_SUPPLIED_BATCH =
-            "((b.sourceDocType IS NOT NULL AND b.sourceDocType IN :customerSources)"
-                    + " OR (b.ownership IS NOT NULL AND b.ownership = :customerOwned))";
+    /** A null ownership value on an OPENING must not turn NOT(customer) into SQL NULL. */
+    private static final String CUSTOMER_SUPPLIED_BATCH = customerHql("b", ":customerOwned", ":customerSources");
 
     /** OPENING/客户来料批的原始入库量 — 与 aggregateInboundQty 的数量表达式一致. */
     private static final String OPENING_RECEIPT_QTY = """
