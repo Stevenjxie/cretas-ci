@@ -13,6 +13,8 @@ from time import time
 import jwt
 import pytest
 
+from tests._price_assert import assert_amount_absent
+
 os.environ.setdefault("JWT_SECRET", "finance-report-consistency-test-secret")
 
 from smartbi_compat import finance_locale  # noqa: E402
@@ -83,6 +85,9 @@ def _priced_caller(monkeypatch):
 
 @pytest.mark.parametrize("view", ["overview", "receivable", "payable"])
 def test_finance_revoked_even_with_general_price_access(client, monkeypatch, view):
+    # Overview includes generatedAt and lastUpdated, whose microseconds can spell the amount.
+    monkeypatch.setattr(mod, "_utc_now_iso", lambda: "2026-12-14T20:12:17.831121")
+
     async def denied(_request, spec):
         assert spec == "AR_AP"
         return False
@@ -97,8 +102,9 @@ def test_finance_revoked_even_with_general_price_access(client, monkeypatch, vie
         return [{"payable_amount": Decimal("83112.27"), "payment_amount": Decimal("0"), "aging_days": 42}]
 
     monkeypatch.setattr(mod, "_query_finance_payable_data", payables)
-    result = _finance_response(client, "zh-CN", view)
-    assert "83112" not in str(result)
+    response = _finance_envelope(client, "zh-CN", view)
+    assert_amount_absent(response, 83112, "83112.27")
+    result = response.json()["data"]
     if view == "overview":
         assert result["receivableAging"] is None
         assert result["profitMetrics"]
@@ -135,7 +141,7 @@ def _patch_seams(monkeypatch, sales_rows, finance_rows=None):
     monkeypatch.setattr("smartbi_compat.api.analysis_finance._query_finance_sales_fallback", fake_sales)
 
 
-def _finance_response(client, accept_language, analysis_type="profit"):
+def _finance_envelope(client, accept_language, analysis_type):
     headers = {"Authorization": f"Bearer {_token()}"}
     if accept_language is not None:
         headers["Accept-Language"] = accept_language
@@ -143,7 +149,11 @@ def _finance_response(client, accept_language, analysis_type="profit"):
         "startDate": "2026-10-01", "endDate": "2026-11-30", "analysisType": analysis_type,
     }, headers=headers)
     assert resp.status_code == 200, resp.text[:300]
-    return resp.json()["data"]
+    return resp
+
+
+def _finance_response(client, accept_language, analysis_type="profit"):
+    return _finance_envelope(client, accept_language, analysis_type).json()["data"]
 
 
 def _descriptions(client, accept_language):

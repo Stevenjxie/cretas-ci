@@ -19,6 +19,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
 from auth_middleware import JWTAuthMiddleware
+from tests._price_assert import assert_amount_absent
 from common.smartbi_analysis_cache import AnalysisScope
 from smartbi.api import analysis_cache, factory_overview, financial_ratios, gold_reads, rfm, sales_preset
 from smartbi.database.models import Base, SmartBiPgAnalysisResult, SmartBiPgExcelUpload, SmartBiPgFieldDefinition
@@ -33,8 +34,7 @@ from smartbi_compat.auth import PRIVILEGED_ROLES
 from tests.test_chart_insight_answer_cache import FACTORY, SECRET, headers
 
 # Every amount-bearing token in the fixture; none may appear anywhere in a restricted body.
-AMOUNTS = ("7833.47", "174.08", "2727.45", "2612.15", "1627.53", "6205.94", "98765", "55555", "43210", "66.6",
-           "九万八千", "华北", "DEMO工厂", "利润告急")
+AMOUNTS = ("7833.47", "174.08", "2727.45", "2612.15", "1627.53", "6205.94", "98765", "55555", "43210", "66.6")
 # In the static role list, so the older role strip lets everything through: only the live check can hide it.
 ROLE = "production_manager"
 DATES = {"startDate": "2026-11-01", "endDate": "2026-11-05"}
@@ -255,7 +255,7 @@ async def test_platform_price_bypass_requires_expiry_and_an_integer_actor(entry,
 
     response = await client.get(path, headers={"Authorization": f"Bearer {bearer}"}, params=dates)
     assert response.status_code == expected_status
-    assert "7833.47" not in response.text
+    assert_amount_absent(response, 7833.47)
     if expected_status == 200:
         assert response.json()["amountsHidden"] is True
 
@@ -426,9 +426,9 @@ async def call(client, route, **extra):
 
 
 def assert_clean(text):
-    body = json.loads(text)
-    body.pop("timestamp", None)  # microseconds can spell any digits
-    found = [amount for amount in AMOUNTS if amount in json.dumps(body, ensure_ascii=False)]
+    assert_amount_absent(text, *AMOUNTS)
+    decoded = json.dumps(json.loads(text), ensure_ascii=False)
+    found = [label for label in ("九万八千", "华北", "DEMO工厂", "利润告急") if label in decoded]
     assert not found, (found, text)
 
 
@@ -546,7 +546,10 @@ async def test_dashboard_requires_acknowledged_ledger_grant_and_rechecks_every_r
     monkeypatch.setattr(dashboard_composite, "_build_unified_dashboard", composite)
     for policy.allowed, policy.ledger_ack in [(True, False), (True, True), (False, True)]:
         result = await call(client, ("GET", f"{BASE}/dashboard", {}))
-        assert ("83112" in result.text) == (policy.allowed and policy.ledger_ack)
+        if policy.allowed and policy.ledger_ack:
+            assert result.json()["data"]["finance"]["balance"] == 83112
+        else:
+            assert_amount_absent(result, 83112)
     assert seen == [False, True, False]
     assert policy.ledger_calls == 3
 
@@ -771,7 +774,8 @@ async def test_operating_report_source_is_complete_for_the_scheduler_and_cut_for
     policy.allowed = True
     for attempt in (person, {**SERVICE, "X-User-Id": "42"}):
         priced = await read(attempt)
-        assert "98765" in priced.text and "amountsHidden" not in priced.text
+        assert priced.json()["data"]["summary"]["totalAmountWithTax"] == 98765
+        assert "amountsHidden" not in priced.text
 
     monkeypatch.delenv("INTERNAL_API_SECRET")
     assert (await read(SERVICE)).status_code == 401, "no configured key: nothing is a service call"
@@ -1207,6 +1211,8 @@ def test_operating_names_survive(name):
 
 async def test_receivable_uses_same_acknowledged_grant_without_replaying_amount(entry):
     client, policy, monkeypatch = entry
+    # A substring check would mistake these microseconds for the uploaded amount.
+    monkeypatch.setattr("smartbi_compat.schema_compat._now_iso", lambda: "2026-12-14T20:12:17.999897")
     reads = []
 
     async def upload(factory, kind, start, end):
@@ -1224,10 +1230,13 @@ async def test_receivable_uses_same_acknowledged_grant_without_replaying_amount(
     assert reads == [(FACTORY, "AR"), (FACTORY, "AR")]
     reads.clear()
     for policy.allowed, policy.ledger_ack, policy.available in [
-        (False, True, True), (True, False, True), (True, True, False),
+        (True, False, True), (False, True, True), (True, True, False),
     ]:
         response = await call(client, route)
-        assert "arSource" not in response.text and "-123.45" not in response.text
-        assert "999" not in response.text
-        assert response.json()["data"]["amountsHidden"] is True
+        assert ".999897" in response.text
+        assert "arSource" not in response.text
+        assert_amount_absent(response, 999, -123.45)
+        data = response.json()["data"]
+        assert data["metrics"] is None
+        assert data["amountsHidden"] is True
         assert reads == []
