@@ -497,15 +497,21 @@ def test_hotfix2_act_reads_logprobs_chain_not_workspace(prod_1357, monkeypatch, 
 @pytest.mark.parametrize("switch", ["0", "1"])
 @pytest.mark.parametrize("entry", list(ENTRIES), ids=ENTRY_IDS)
 @pytest.mark.parametrize("query", [case[0] for case in CASES[:3]], ids=CASE_IDS[:3])
-def test_hotfix2_pool_unavailable_workspace_clarifies_ordinary_reads(prod_1357, monkeypatch, entry, query, switch):
+def test_hotfix2_pool_unavailable_ordinary_reads_still_execute(prod_1357, monkeypatch, entry, query, switch):
+    """35B 判先问整池不可用 (2026-12-12 08:03 起线上一直如此): 动作题仍发到工作空间, 它对「要不要先问」
+    一律偏 NEED_CLARIFY (0.87–0.91), 不能再套 35B 的 0.2 门槛。此前这条断言钉的是「普通读一律 CLARIFY」,
+    那正是线上探针 6 条 FAIL 的现象 (FABLE-AI-RECURRING-1214)。现在: 改用工作空间选意图时给的「先问」概率,
+    普通读照常 EXECUTE。该问的仍问: 阴性对照在 test_ai_decision_ask_instrument_degraded.py (线上真实分布);
+    这个夹具对任何句子都答 INVENTORY_QUERY, 量不了指代不明的句子。"""
     monkeypatch.setenv("LLM_ACTION_POOL_B_QWEN4", switch)
     inner = Measured47()
     inner.up = {(a, m) for a, m in inner.up if m == "workspace"}
     inner = prod_1357(inner)
     before = {o: _hop("combo", o) for o in ("EXECUTE", "CLARIFY")}
-    ENTRIES[entry](query, monkeypatch)
-    assert _hop("combo", "CLARIFY") == before["CLARIFY"] + 1
-    assert _hop("combo", "EXECUTE") == before["EXECUTE"]
+    code = ENTRIES[entry](query, monkeypatch)
+    assert _hop("combo", "EXECUTE") == before["EXECUTE"] + 1
+    assert _hop("combo", "CLARIFY") == before["CLARIFY"]
+    assert code == "INVENTORY_QUERY"
     assert ("aliyun_b_vl", B_URL, "act") in _workspace_sends(inner)
 
 
