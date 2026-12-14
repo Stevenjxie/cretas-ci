@@ -41,6 +41,8 @@ interface InventoryLedgerLineDTO {
   materialName: string | null;
   unit: string | null;
   // 数量 (全角色可见)
+  quantityUnknown?: boolean;
+  unknownReason?: string;
   openingQty: number | null;
   inboundQty: number | null;
   outboundProductionQty: number | null;
@@ -182,6 +184,12 @@ function fmtPrice(v: number | null): string {
 }
 
 const isMasked = (v: number | null | undefined) => v === null || v === undefined;
+function unknownTip(row: InventoryLedgerLineDTO): string {
+  return row.unknownReason === 'INVALID_SETTLEMENT_REVERSAL'
+    ? t('warehouse.ledger.invalidReversal')
+    : t('warehouse.ledger.amountUnknownOrHidden');
+}
+
 type AmountState = 'masked' | 'unknown' | 'warehouse' | 'unresolved' | 'absent';
 type AmountField = typeof AMT_KEYS[number] | 'movingAvgUnitPrice';
 function amountState(row: InventoryLedgerLineDTO, field: AmountField): AmountState {
@@ -416,21 +424,25 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
           <template #materialCode-cell="{ row }">{{ row.original.materialCode || '—' }}</template>
           <template #materialName-cell="{ row }">{{ row.original.materialName || '—' }}</template>
           <template v-for="k in QTY_KEYS" :key="k" #[`${k}-cell`]="{ row }">
-            <span class="num" :class="{ 'text-danger': k === 'adjustQty' && (row.original.adjustQty ?? 0) < 0 }">{{ fmtQty(row.original[k]) }}</span>
+            <span v-if="row.original.quantityUnknown" class="num masked" :title="unknownTip(row.original)" data-testid="ledger-unknown">—</span>
+            <span v-else class="num" :class="{ 'text-danger': k === 'adjustQty' && (row.original.adjustQty ?? 0) < 0 }">{{ fmtQty(row.original[k]) }}</span>
           </template>
           <template v-for="k in AMT_KEYS" :key="k" #[`${k}-cell`]="{ row }">
             <!-- 遮蔽 (null) 只显示「—」+ 原生 title; 真实 0 金额显示 0.00。UTooltip 需全局 UApp, 暂用 title -->
-            <span v-if="isMasked(row.original[k])" class="num masked" :title="amountTip(row.original, k)" :data-amount-state="amountState(row.original, k)" data-testid="ledger-masked">{{ fmtAmt(row.original[k]) }}</span>
+            <span v-if="row.original.quantityUnknown" class="num masked" :title="unknownTip(row.original)" data-testid="ledger-unknown">—</span>
+            <span v-else-if="isMasked(row.original[k])" class="num masked" :title="amountTip(row.original, k)" :data-amount-state="amountState(row.original, k)" data-testid="ledger-masked">{{ fmtAmt(row.original[k]) }}</span>
             <span v-else class="num" :class="{ 'text-danger': k === 'adjustAmount' && (row.original.adjustAmount ?? 0) < 0 }">{{ fmtAmt(row.original[k]) }}</span>
           </template>
           <template #stale-cell="{ row }">
-            <span :title="row.original.warehouseStock?.lastOutboundDate ?? undefined">
+            <span v-if="row.original.quantityUnknown" class="num masked" :title="unknownTip(row.original)" data-testid="ledger-unknown">—</span>
+            <span v-else :title="row.original.warehouseStock?.lastOutboundDate ?? undefined">
               {{ row.original.warehouseStock?.stale === true ? t('warehouse.ledger.stale')
                 : row.original.warehouseStock?.stale === false ? '—' : t('warehouse.ledger.noOutbound') }}
             </span>
           </template>
           <template #restock-cell="{ row }">
-            <template v-if="row.original.warehouseStock">
+            <span v-if="row.original.quantityUnknown" class="num masked" :title="unknownTip(row.original)" data-testid="ledger-unknown">—</span>
+            <template v-else-if="row.original.warehouseStock">
               <span v-if="row.original.warehouseStock.safetyStock == null">{{ t('warehouse.ledger.noSafetyStock') }}</span>
               <span v-else-if="(row.original.warehouseStock.suggestedRestockQty ?? 0) > 0" class="num">
                 {{ fmtQty(row.original.warehouseStock.suggestedRestockQty) }}
@@ -439,7 +451,8 @@ const staleDays = computed(() => tableData.value.find((row) => row.warehouseStoc
             </template>
           </template>
           <template #movingAvgUnitPrice-cell="{ row }">
-            <span v-if="isMasked(row.original.movingAvgUnitPrice)" class="num masked" :title="priceTip(row.original)" :data-amount-state="amountState(row.original, 'movingAvgUnitPrice')" data-testid="ledger-masked">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
+            <span v-if="row.original.quantityUnknown" class="num masked" :title="unknownTip(row.original)" data-testid="ledger-unknown">—</span>
+            <span v-else-if="isMasked(row.original.movingAvgUnitPrice)" class="num masked" :title="priceTip(row.original)" :data-amount-state="amountState(row.original, 'movingAvgUnitPrice')" data-testid="ledger-masked">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
             <span v-else class="num">{{ fmtPrice(row.original.movingAvgUnitPrice) }}</span>
           </template>
         </UTable>

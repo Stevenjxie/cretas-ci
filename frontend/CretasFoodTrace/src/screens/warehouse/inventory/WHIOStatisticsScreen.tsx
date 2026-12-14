@@ -72,11 +72,18 @@ function getDateRange(filter: TimeFilter): { startDate: string; endDate: string 
 // Summary helpers
 // ============================================================
 
-function sumField(lines: InventoryLedgerLineDTO[], field: keyof InventoryLedgerLineDTO): number {
-  return lines.reduce((acc, line) => {
-    const v = line[field];
-    return acc + (typeof v === 'number' ? v : 0);
-  }, 0);
+function summarize(lines: InventoryLedgerLineDTO[]) {
+  const unknownCount = lines.filter(line => line.quantityUnknown).length;
+  if (unknownCount) return { unknownCount, totals: null };
+  const totals = { inbound: 0, production: 0, sales: 0, closing: 0, adjust: 0 };
+  for (const line of lines) {
+    totals.inbound += line.inboundQty ?? 0;
+    totals.production += line.outboundProductionQty ?? 0;
+    totals.sales += line.outboundSalesQty ?? 0;
+    totals.closing += line.closingQty ?? 0;
+    totals.adjust += line.adjustQty ?? 0;
+  }
+  return { unknownCount, totals };
 }
 
 // ============================================================
@@ -140,12 +147,7 @@ export function WHIOStatisticsScreen() {
 
   const lines: InventoryLedgerLineDTO[] = ledger?.lines ?? [];
 
-  const totalInbound = sumField(lines, 'inboundQty');
-  const totalOutboundProduction = sumField(lines, 'outboundProductionQty');
-  const totalOutboundSales = sumField(lines, 'outboundSalesQty');
-  const totalOutbound = totalOutboundProduction + totalOutboundSales;
-  const totalClosing = sumField(lines, 'closingQty');
-  const totalAdjust = sumField(lines, 'adjustQty');
+  const { unknownCount, totals } = summarize(lines);
 
   // ============================================================
   // Export stub — real xlsx export is web-admin's responsibility;
@@ -284,6 +286,9 @@ export function WHIOStatisticsScreen() {
               {activeFilter === 'today' ? '今日汇总' :
                activeFilter === 'week' ? '近7天汇总' : '本月汇总'}
             </Text>
+            {unknownCount > 0 && (
+              <Text style={styles.unknownNote}>{t('ioStatistics.unknownTotals', { count: unknownCount })}</Text>
+            )}
             <View style={styles.overviewRow}>
               <View style={[styles.overviewCard, styles.overviewCardInbound]}>
                 <View style={styles.overviewIconContainer}>
@@ -292,7 +297,7 @@ export function WHIOStatisticsScreen() {
                 <View style={styles.overviewContent}>
                   <Text style={styles.overviewLabel}>{t('ioStatistics.totalInbound')}</Text>
                   <Text style={styles.overviewValue}>
-                    {fmtQty(totalInbound)} kg
+                    {totals ? `${fmtQty(totals.inbound)} kg` : '—'}
                   </Text>
                 </View>
               </View>
@@ -308,7 +313,7 @@ export function WHIOStatisticsScreen() {
                 <View style={styles.overviewContent}>
                   <Text style={styles.overviewLabel}>{t('ioStatistics.totalOutbound')}</Text>
                   <Text style={styles.overviewValue}>
-                    {fmtQty(totalOutbound)} kg
+                    {totals ? `${fmtQty(totals.production + totals.sales)} kg` : '—'}
                   </Text>
                 </View>
               </View>
@@ -318,24 +323,24 @@ export function WHIOStatisticsScreen() {
             <View style={styles.summaryRow}>
               <View style={styles.summaryItem}>
                 <Text style={styles.summaryLabel}>期末结存</Text>
-                <Text style={styles.summaryValue}>{fmtQty(totalClosing)} kg</Text>
+                <Text style={styles.summaryValue}>{totals ? `${fmtQty(totals.closing)} kg` : '—'}</Text>
               </View>
               <View style={styles.summaryItem}>
                 <Text style={styles.summaryLabel}>领用出库</Text>
-                <Text style={styles.summaryValue}>{fmtQty(totalOutboundProduction)} kg</Text>
+                <Text style={styles.summaryValue}>{totals ? `${fmtQty(totals.production)} kg` : '—'}</Text>
               </View>
               <View style={styles.summaryItem}>
                 <Text style={styles.summaryLabel}>销售出库</Text>
-                <Text style={styles.summaryValue}>{fmtQty(totalOutboundSales)} kg</Text>
+                <Text style={styles.summaryValue}>{totals ? `${fmtQty(totals.sales)} kg` : '—'}</Text>
               </View>
-              {totalAdjust !== 0 && (
+              {totals?.adjust !== 0 && (
                 <View style={styles.summaryItem}>
                   <Text style={styles.summaryLabel}>盘盈/损</Text>
                   <Text style={[
                     styles.summaryValue,
-                    totalAdjust < 0 ? styles.textDanger : styles.textSuccess,
+                    totals && (totals.adjust < 0 ? styles.textDanger : styles.textSuccess),
                   ]}>
-                    {totalAdjust > 0 ? '+' : ''}{fmtQty(totalAdjust)} kg
+                    {totals ? `${totals.adjust > 0 ? '+' : ''}${fmtQty(totals.adjust)} kg` : '—'}
                   </Text>
                 </View>
               )}
@@ -348,7 +353,10 @@ export function WHIOStatisticsScreen() {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>物料明细（{lines.length} 种）</Text>
             {lines.map((line, index) => {
-              const net = (line.inboundQty ?? 0) - (line.outboundProductionQty ?? 0) - (line.outboundSalesQty ?? 0);
+              const net = line.quantityUnknown ? null
+                : (line.inboundQty ?? 0) - (line.outboundProductionQty ?? 0) - (line.outboundSalesQty ?? 0);
+              const detail = (value: number | null, sign = '') =>
+                line.quantityUnknown || value == null ? '—' : `${sign}${fmtQty(value)}${line.unit ? ' ' + line.unit : ''}`;
               return (
                 <View key={line.materialTypeId || String(index)} style={styles.lineItem}>
                   <View style={styles.lineHeader}>
@@ -363,43 +371,48 @@ export function WHIOStatisticsScreen() {
                     <Text
                       style={[
                         styles.lineNet,
-                        net >= 0 ? styles.balancePositive : styles.balanceNegative,
+                        net !== null && (net >= 0 ? styles.balancePositive : styles.balanceNegative),
                       ]}
                     >
-                      净: {net >= 0 ? '+' : ''}{fmtQty(net)}
-                      {line.unit ? ` ${line.unit}` : ' kg'}
+                      净: {net === null ? '—' : `${net >= 0 ? '+' : ''}${fmtQty(net)} ${line.unit || 'kg'}`}
                     </Text>
                   </View>
 
+                  {line.quantityUnknown && (
+                    <Text style={styles.unknownNote}>
+                      {line.unknownReason === 'INVALID_SETTLEMENT_REVERSAL'
+                        ? t('ioStatistics.invalidReversal') : t('ioStatistics.unknownQuantity')}
+                    </Text>
+                  )}
                   <View style={styles.lineDetails}>
                     <View style={styles.lineDetailCol}>
                       <Text style={styles.lineDetailLabel}>期初</Text>
                       <Text style={styles.lineDetailValue}>
-                        {fmtQty(line.openingQty)}{line.unit ? ` ${line.unit}` : ''}
+                        {detail(line.openingQty)}
                       </Text>
                     </View>
                     <View style={styles.lineDetailCol}>
                       <Text style={styles.lineDetailLabel}>入库</Text>
                       <Text style={[styles.lineDetailValue, styles.textSuccess]}>
-                        +{fmtQty(line.inboundQty)}{line.unit ? ` ${line.unit}` : ''}
+                        {detail(line.inboundQty, '+')}
                       </Text>
                     </View>
                     <View style={styles.lineDetailCol}>
                       <Text style={styles.lineDetailLabel}>领用</Text>
                       <Text style={[styles.lineDetailValue, styles.textOrange]}>
-                        -{fmtQty(line.outboundProductionQty)}{line.unit ? ` ${line.unit}` : ''}
+                        {detail(line.outboundProductionQty, '-')}
                       </Text>
                     </View>
                     <View style={styles.lineDetailCol}>
                       <Text style={styles.lineDetailLabel}>期末</Text>
                       <Text style={[styles.lineDetailValue, { fontWeight: '700' }]}>
-                        {fmtQty(line.closingQty)}{line.unit ? ` ${line.unit}` : ''}
+                        {detail(line.closingQty)}
                       </Text>
                     </View>
                   </View>
 
                   {/* 销售出库 + 盘调 (when non-zero) */}
-                  {((line.outboundSalesQty ?? 0) > 0 || (line.adjustQty ?? 0) !== 0 ||
+                  {!line.quantityUnknown && ((line.outboundSalesQty ?? 0) > 0 || (line.adjustQty ?? 0) !== 0 ||
                     (line.transferInQty ?? 0) !== 0 || (line.transferOutQty ?? 0) !== 0) && (
                     <View style={styles.lineExtra}>
                       {(line.outboundSalesQty ?? 0) > 0 && (
@@ -579,6 +592,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
   },
+  unknownNote: { color: '#854D0E', fontSize: 14, marginBottom: 8 },
   sectionTitle: {
     fontSize: 13,
     fontWeight: "600",
