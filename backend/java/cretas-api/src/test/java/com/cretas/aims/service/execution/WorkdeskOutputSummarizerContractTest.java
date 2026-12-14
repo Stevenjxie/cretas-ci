@@ -534,6 +534,30 @@ class WorkdeskOutputSummarizerContractTest {
     }
 
     @Test
+    void italianReadAdoptsEquivalentGroupedDecimal() {
+        String translation = "La produzione totale è di 317.273,44 kg.";
+        assertItalianOutput(translation, translation);
+    }
+
+    @Test
+    void italianReadRevertsChangedDecimal() {
+        assertItalianOutput("La produzione totale è di 317.273,45 kg.", "总产量 317,273.44 kg。");
+    }
+
+    private void assertItalianOutput(String translation, String expected) {
+        String report = "总产量 317,273.44 kg。";
+        var response = IntentExecuteResponse.builder().status("COMPLETED").formattedText(report)
+                .message(report).resultData(Map.of("totalOutput", new BigDecimal("317273.44"))).build();
+        when(mockLlm.chatFast(anyString(), anyString())).thenReturn(translation);
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            IntentTurnSharedSteps.applyTextFallback(response, summarizer, "F006", true);
+        }
+        verify(mockLlm).chatFast(anyString(), anyString());
+        assertThat(response.getFormattedText()).isEqualTo(expected);
+        assertThat(response.getMessage()).isEqualTo(expected);
+    }
+
+    @Test
     void localizedReadKeepsTheToolFactsWhenTranslationDropsOrInventsNumbers() {
         String report = "总产量 847 kg，已完成 29 批。";
         for (String translation : List.of("The output is 847 kg.", "The output is 999 kg in 29 batches.")) {
