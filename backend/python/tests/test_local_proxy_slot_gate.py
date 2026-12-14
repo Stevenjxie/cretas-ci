@@ -26,6 +26,7 @@ class FakeOllama:
     def __init__(self):
         self.lock = threading.Lock()
         self.started, self.finished, self.aborted = [], [], []
+        self.stream_requests = []
         self.running = self.peak = 0
         fake = self
 
@@ -39,11 +40,14 @@ class FakeOllama:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 tag, seconds = body["messages"][0]["content"].split(":")
                 if body.get("stream"):          # 流: 发出状态行和第一块, 然后卡住 (stall) 或直接断开 (break)
+                    fake.stream_requests.append(body)
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
                     self.wfile.write(b"5\r\nhello\r\n")
+                    if tag in ("usage", "invalid"):
+                        self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()
                     if tag == "stall":
                         time.sleep(float(seconds))
@@ -118,9 +122,9 @@ def rig(monkeypatch):
                 results[tag] = out
             return out
 
-        def raw_stream(tag, seconds, model):
+        def raw_stream(tag, seconds, model, **options):
             """发一个流式请求, 把代理写回来的全部字节原样读完 (不经过 http.client 的解析)。"""
-            body = json.dumps({"model": model, "stream": True,
+            body = json.dumps({**options, "model": model, "stream": True,
                                "messages": [{"role": "user", "content": f"{tag}:{seconds}"}]}).encode()
             sock = socket.create_connection(proxy.server_address, timeout=15)
             sock.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nAuthorization: Bearer test-token\r\n"
@@ -142,6 +146,19 @@ def rig(monkeypatch):
     for server in servers:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("model", [M27, M8])
+def test_stream_usage_only(rig, model):
+    _, fake, call = rig()
+    response = call.raw_stream("usage", 0, model, stream_options={"include_usage": True, "extra": 1})
+    assert b"hello" in response
+    request, = fake.stream_requests
+    assert request.get("stream_options") == {"include_usage": True}
+
+    call.raw_stream("invalid", 0, model, stream_options={"include_usage": "true"})
+    assert len(fake.stream_requests) == 2
+    assert "stream_options" not in fake.stream_requests[1]
 
 
 def together(call, *jobs):
