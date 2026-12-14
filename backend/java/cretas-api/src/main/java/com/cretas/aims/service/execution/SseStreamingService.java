@@ -3270,12 +3270,41 @@ public class SseStreamingService {
                 .intentName(matchedIntent == null ? null : matchedIntent.getIntentName())
                 .intentCategory(matchedIntent == null ? null : matchedIntent.getIntentCategory())
                 .status(clarification.status())
+                .permissionDenialSource(permissionDenialSource(matchResult, mode, clarification.status()))
                 .message(clarificationMessage)
                 .formattedText(clarificationMessage)
                 .confidence(matchResult.getConfidence())
                 .suggestedActions(candidateActions)
                 .executedAt(LocalDateTime.now())
                 .build();
+    }
+
+    // Attribute only after the existing permission decision. A missing bestMatch alone
+    // is not abstention: Python also clears it for low-confidence business winners.
+    private static String permissionDenialSource(IntentMatchResult result, String mode, String status) {
+        if (!"READ".equalsIgnoreCase(mode) || !ClarificationCandidateService.STATUS_PERMISSION_DENIED.equals(status)) {
+            return null;
+        }
+        if (result.getBestMatch() != null) {
+            return "MODEL_CHOICE";
+        }
+        // The merged matcher records the final clarification separately. In that
+        // case decisionAttempts.choice only ranks the buttons, even for a business code.
+        var timing = result.getTimingMs();
+        var trace = result.getDecisionTrace();
+        Map<?, ?> last = trace != null && trace.get("decisionAttempts") instanceof List<?> attempts
+                && !attempts.isEmpty() && attempts.getLast() instanceof Map<?, ?> attempt ? attempt : Map.of();
+        if (last.get("selectedIntent") != null) {
+            return "MODEL_CHOICE";
+        }
+        if (timing != null && Long.valueOf(1L).equals(timing.get("mergedClarify"))) {
+            return "PREFLIGHT";
+        }
+        if (last.get("choice") instanceof String choice && !choice.isBlank()) {
+            return "__NONE__".equals(choice) || "__CLARIFY__".equals(choice) ? "PREFLIGHT" : "MODEL_CHOICE";
+        }
+        return timing != null && Long.valueOf(1L).equals(timing.get("kbClarificationNoneWinner"))
+                ? "PREFLIGHT" : null;
     }
 
     /** 一线角色 + 写操作 + 本厂未开放 ⇒ 拒绝说明; 否则 null。与执行入口 (ToolDispatchService) 同一判定。 */

@@ -23,6 +23,7 @@ export interface IntentExecuteResponse {
   message: string;
   formattedText: string;
   kbOutcome?: 'cannot_confirm';
+  permissionDenialSource?: 'MODEL_CHOICE' | 'PREFLIGHT';
   writeNotAllowed?: WriteNotAllowed;
   clarificationQuestions?: string[] | null;
   /** NEED_CLARIFICATION 的可点选项: actionCode=SELECT_INTENT 的 actionName 是要重问的问题。 */
