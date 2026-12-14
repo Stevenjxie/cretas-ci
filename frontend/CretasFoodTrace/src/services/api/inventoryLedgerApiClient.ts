@@ -18,6 +18,9 @@ export interface InventoryLedgerLineDTO {
   materialName: string | null;
   unit: string | null;
   // 数量 (全角色可见)
+  quantityUnknown?: boolean;
+  amountUnknown?: boolean;
+  unknownReason?: string;
   openingQty: number | null;
   inboundQty: number | null;
   outboundProductionQty: number | null;  // 生产领用
@@ -37,6 +40,7 @@ export interface InventoryLedgerLineDTO {
 }
 
 export interface InventoryLedgerDTO {
+  amountUnknown?: boolean;
   factoryId: string;
   startDate: string;   // yyyy-MM-dd
   endDate: string;     // yyyy-MM-dd

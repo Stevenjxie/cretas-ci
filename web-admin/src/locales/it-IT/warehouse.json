@@ -1,4 +1,5 @@
 {
+  "warehouse.ledger.invalidReversal": "Quantità e importo non disponibili perché lo storno della liquidazione è incompleto o presenta collegamenti incoerenti.",
   "warehouse.documents.title": "Ricerca documenti",
   "warehouse.documents.warehouse": "Magazzino",
   "warehouse.documents.allWarehouses": "Tutti i magazzini",

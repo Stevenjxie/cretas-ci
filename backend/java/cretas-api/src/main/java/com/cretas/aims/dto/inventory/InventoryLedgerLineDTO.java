@@ -33,6 +33,9 @@ public class InventoryLedgerLineDTO {
     private String unit;
 
     // === 数量 (全角色可见) ===
+    private boolean quantityUnknown;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String unknownReason;
     private BigDecimal openingQty;
     private BigDecimal inboundQty;
 

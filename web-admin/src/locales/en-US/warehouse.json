@@ -1,4 +1,5 @@
 {
+  "warehouse.ledger.invalidReversal": "Quantity and amount are unknown because a settlement reversal is incomplete or has mismatched links.",
   "warehouse.documents.title": "Document search",
   "warehouse.documents.warehouse": "Warehouse",
   "warehouse.documents.allWarehouses": "All warehouses",

@@ -301,6 +301,37 @@ describe('inventory-ledger 进销存台账', () => {
     expect(masked.every((c) => c.text() === '—')).toBe(true);
     expect(masked[0].attributes('title')).toContain(tip);
   });
+  it('isolates an invalid reversal across quantity, price and amount cells in all locales', async () => {
+    const bad = { ...lines[0], materialTypeId: 'm2', materialCode: 'M2', quantityUnknown: true,
+      amountUnknown: true, unknownReason: 'INVALID_SETTLEMENT_REVERSAL' };
+    mocks.get.mockImplementation(async (url: string) => (url.endsWith('/inventory/ledger')
+      ? { success: true, data: { lines: [bad, ...lines] } }
+      : { success: true, data: [] }));
+    const w = mount(LedgerPage, { global: { stubs } });
+    await flushPromises();
+    await w.get('[data-testid="ledger-start"]').setValue('2026-11-01');
+    await w.get('[data-testid="ledger-end"]').setValue('2026-11-17');
+    await w.get('[data-testid="ledger-query"]').trigger('click');
+    await flushPromises();
+    try {
+      await loadLocaleModule('warehouse');
+      for (const [locale, reason] of [['zh-CN', '结算撤回'], ['en-US', 'settlement reversal'],
+        ['it-IT', 'storno della liquidazione']] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        const [unknown, normal] = w.findAll('tbody tr');
+        const cells = unknown.findAll('[data-testid="ledger-unknown"]');
+        expect(cells).toHaveLength(14);
+        expect(cells.every(cell => cell.text() === '—' && cell.attributes('title')?.includes(reason))).toBe(true);
+        expect(normal.text()).toContain('7.00');
+      }
+    } finally {
+      setExplicitLocale();
+      await whenLocaleReady();
+    }
+  });
+
   it('shows incomplete history and clears prior ledger rows', async () => {
     let calls = 0;
     mocks.get.mockImplementation(async (url: string) => {

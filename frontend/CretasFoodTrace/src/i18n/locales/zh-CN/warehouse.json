@@ -837,6 +837,9 @@
     "success": "处理成功"
   },
   "ioStatistics": {
+    "unknownTotals": "有 {{count}} 种物料数量未知，无法计算汇总。",
+    "invalidReversal": "记录不完整或关联不匹配，请核对结算撤回记录。",
+    "unknownQuantity": "数量未知，请核对库存流水。",
     "title": "出入库统计",
     "headerSubtitle": "查看出入库统计报表",
     "loading": "加载中...",
