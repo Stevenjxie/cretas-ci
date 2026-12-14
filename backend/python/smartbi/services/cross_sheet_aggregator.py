@@ -16,6 +16,8 @@ import httpx
 import numpy as np
 import pandas as pd
 
+from smartbi.services.insights.plain_analysis import STYLE, business_text, commentary
+from smartbi.services.insights.sheet_facts import is_rate, sheet_facts
 from config import get_settings
 from common.utils.llm_limiter import llm_rate_limit
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, result_key
@@ -138,6 +140,15 @@ class CrossSheetAggregator:
 
             # 2. Extract KPIs per sheet
             kpi_comparison = self._extract_kpis(all_sheet_data)
+            if can_view_prices:
+                for item in kpi_comparison:
+                    raw = item["kpis"]
+                    labels = [business_text(str(key)) for key in raw]
+                    # Keep distinct columns when two aliases share a display name.
+                    item["kpis"] = {
+                        label if labels.count(label) == 1 else key: value
+                        for label, (key, value) in zip(labels, raw.items())
+                    }
             if not can_view_prices:
                 kpi_comparison = [
                     {**item, "kpis": {key: value for key, value in item.get("kpis", {}).items()
@@ -149,7 +160,7 @@ class CrossSheetAggregator:
             charts = self._build_comparison_charts(kpi_comparison, all_sheet_data)
 
             # BI-PRICE-R2 L3: the hidden tier uses its own quantity-only prompt version.
-            prompt_version = "cross-sheet-summary-v1" if can_view_prices else "cross-sheet-summary-qty-v1"
+            prompt_version = "cross-sheet-summary-v2" if can_view_prices else "cross-sheet-summary-qty-v1"
             key = result_key(cache_scope, "cross-sheet-summary", (all_sheet_data, kpi_comparison),
                              prompt_version=prompt_version, model_version="insights-routing-v1")
             llm_fallback = False
@@ -166,7 +177,7 @@ class CrossSheetAggregator:
                             await cached.store({"summary": ai_summary})
                     except Exception as e:
                         logger.error(f"LLM summary failed, using statistical fallback: {e}")
-                        ai_summary = self._generate_statistical_summary(kpi_comparison)
+                        ai_summary, _ = sheet_facts(kpi_comparison, all_sheet_data, can_view_prices=can_view_prices)
                         if not can_view_prices and _carries_amount(ai_summary):
                             ai_summary = RESTRICTED_SUMMARY
                         llm_fallback = True
@@ -246,7 +257,7 @@ class CrossSheetAggregator:
                 # Financial report style: first column is labels, others are values
                 for _, row in df.iterrows():
                     label = str(row.get(first_col, "")).strip()
-                    if not label:
+                    if not label or is_rate(label):
                         continue
 
                     for keyword, _ in kpi_keywords:
@@ -263,7 +274,7 @@ class CrossSheetAggregator:
 
             # Fallback: use column sums for numeric columns
             if not kpis and numeric_cols:
-                for col in numeric_cols[:6]:
+                for col in [k for k in numeric_cols if not is_rate(k)][:6]:
                     col_sum = df[col].sum()
                     if pd.notna(col_sum) and col_sum != 0:
                         kpis[col] = round(float(col_sum), 2)
@@ -359,122 +370,8 @@ class CrossSheetAggregator:
                 }
             })
 
-        # Chart 2: If we have a common "营业收入" or "收入" field, make a pie chart
-        revenue_key = None
-        for key in common_keys:
-            if "收入" in key or "revenue" in key.lower():
-                revenue_key = key
-                break
-
-        if revenue_key:
-            pie_data = []
-            for item in kpi_comparison:
-                val = item.get("kpis", {}).get(revenue_key, 0)
-                if val and float(val) > 0:
-                    pie_data.append({
-                        "name": item["sheetName"][:12],
-                        "value": round(abs(float(val)), 2)
-                    })
-
-            if len(pie_data) >= 2:
-                pie_dim = dim_label if dim_label else "报表"
-                charts.append({
-                    "chartType": "pie",
-                    "title": f"{revenue_key} 各{pie_dim}占比",
-                    "config": {
-                        "tooltip": {"trigger": "item", "formatter": "{b}: {c} ({d}%)"},
-                        "legend": {"orient": "vertical", "left": "left", "top": 30},
-                        "series": [{
-                            "name": revenue_key,
-                            "type": "pie",
-                            "radius": ["35%", "65%"],
-                            "center": ["55%", "55%"],
-                            "avoidLabelOverlap": True,
-                            "itemStyle": {"borderRadius": 6, "borderColor": "#fff", "borderWidth": 2},
-                            "label": {"show": True, "formatter": "{b}\n{d}%"},
-                            "data": pie_data
-                        }]
-                    }
-                })
-
-        # Chart 3: Contribution waterfall chart (how each sheet contributes to total)
-        if revenue_key or common_keys:
-            contribution_key = revenue_key or common_keys[0]
-            contrib_data = []
-            for item in kpi_comparison:
-                val = item.get("kpis", {}).get(contribution_key, 0)
-                if val:
-                    contrib_data.append({
-                        "name": item["sheetName"][:12],
-                        "value": round(float(val), 2)
-                    })
-
-            if len(contrib_data) >= 2:
-                # Sort by value descending
-                contrib_data.sort(key=lambda d: abs(d["value"]), reverse=True)
-                total_val = sum(d["value"] for d in contrib_data)
-
-                # Build waterfall: cumulative offset
-                wf_placeholder = []
-                wf_positive = []
-                wf_negative = []
-                cumulative = 0
-                wf_categories = []
-
-                for d in contrib_data:
-                    wf_categories.append(d["name"])
-                    val = d["value"]
-                    if val >= 0:
-                        wf_placeholder.append(round(cumulative, 2))
-                        wf_positive.append(round(val, 2))
-                        wf_negative.append(0)
-                    else:
-                        wf_placeholder.append(round(cumulative + val, 2))
-                        wf_positive.append(0)
-                        wf_negative.append(round(abs(val), 2))
-                    cumulative += val
-
-                # Add total bar
-                wf_categories.append("合计")
-                wf_placeholder.append(0)
-                wf_positive.append(round(total_val, 2) if total_val >= 0 else 0)
-                wf_negative.append(round(abs(total_val), 2) if total_val < 0 else 0)
-
-                charts.append({
-                    "chartType": "waterfall",
-                    "title": f"{contribution_key} 各报表贡献分解",
-                    "config": {
-                        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
-                        "grid": {"left": "3%", "right": "4%", "bottom": "3%", "top": 50, "containLabel": True},
-                        "xAxis": {"type": "category", "data": wf_categories, "axisLabel": {"rotate": 20}},
-                        "yAxis": {"type": "value"},
-                        "series": [
-                            {
-                                "name": "Placeholder",
-                                "type": "bar",
-                                "stack": "Total",
-                                "itemStyle": {"color": "transparent"},
-                                "data": wf_placeholder
-                            },
-                            {
-                                "name": "正向贡献",
-                                "type": "bar",
-                                "stack": "Total",
-                                "itemStyle": {"color": "#36B37E", "borderRadius": [4, 4, 0, 0]},
-                                "label": {"show": True, "position": "top", "fontSize": 10},
-                                "data": wf_positive
-                            },
-                            {
-                                "name": "负向贡献",
-                                "type": "bar",
-                                "stack": "Total",
-                                "itemStyle": {"color": "#FF5630", "borderRadius": [4, 4, 0, 0]},
-                                "label": {"show": True, "position": "top", "fontSize": 10},
-                                "data": wf_negative
-                            }
-                        ]
-                    }
-                })
+        # No pie or cumulative waterfall: sheets can be overlapping views
+        # of the same transactions, not contributions to a common total.
 
         # Chart 4: Quadrant scatter (Revenue x Margin) if both metrics found
         if len(kpi_comparison) >= 2:
@@ -600,79 +497,30 @@ class CrossSheetAggregator:
         Without price permission the model gets a quantity-only prompt (BI-PRICE-R2 L3):
         it is never asked for revenue, profit, cost or amount figures.
         """
+        facts, products = sheet_facts(kpi_comparison, all_sheet_data, can_view_prices=can_view_prices)
         if not self.settings.llm_api_key:
-            return self._generate_statistical_summary(kpi_comparison)
+            return facts
 
-        # P0 出境脱敏: 注册分部/报表名 → 出境占位; 输出叙述还原真名 (叙述引用这些名字).
         from common.llm_redactor import register_values_for_egress, restore_in_scope
         register_values_for_egress({
-            "分部": [str(it.get("sheetName")) for it in kpi_comparison if it.get("sheetName")]
+            "分部": [str(it["sheetName"]) for it in kpi_comparison if it.get("sheetName")],
+            "产品": products,
         })
 
         try:
-            # Build KPI summary for LLM
-            kpi_text_parts = []
-            for item in kpi_comparison:
-                kpi_lines = [f"  {k}: {v:,.2f}" for k, v in item.get("kpis", {}).items()
-                             if isinstance(v, (int, float)) and v == v]  # filter NaN
-                kpi_text_parts.append(
-                    f"**{item['sheetName']}**:\n" + "\n".join(kpi_lines) if kpi_lines
-                    else f"**{item['sheetName']}**: 无数据"
+            if can_view_prices:
+                system_text = "你是食品企业财务分析师。" + STYLE
+                prompt = (
+                    "系统已列示以下统计结果。各表可能重叠，禁止相加、排名或推算贡献。"
+                    "仅基于这些结果补充不含数字的原因说明和核对建议。"
+                    "亏损金额、影响金额未提供时不可估算。\n" + facts
                 )
-
-            kpi_overview = "\n\n".join(kpi_text_parts)
-
-            # Compute cross-sheet derived metrics for LLM
-            derived_metrics = []
-            for item in kpi_comparison:
-                kpis = item.get("kpis", {})
-                rev = next((v for k, v in kpis.items() if "收入" in k), None)
-                profit = next((v for k, v in kpis.items() if "净利润" in k or "利润" in k), None)
-                if rev and abs(rev) > 0 and profit is not None:
-                    margin = profit / abs(rev) * 100
-                    derived_metrics.append(
-                        f"  {item['sheetName']}: 利润率={margin:.1f}%"
-                    )
-
-            derived_text = ""
-            if derived_metrics:
-                derived_text = "\n## 派生指标\n" + "\n".join(derived_metrics)
-
-            prompt = f"""你是一位食品加工企业的CFO级分析师，正在为管理层撰写各分部/区域的横向对比分析报告。
-
-## 各报表核心 KPI
-
-{kpi_overview}
-{derived_text}
-
-## 参考范围（食品加工通用，子行业差异大）
-- 毛利率: 15-35%（禽类6-10%，乳制品10-15%，预制菜15-25%，调味品35-43%）
-- 净利率: 3-8%
-- 费用率: 15-25%
-注意：请根据数据内容判断所属子行业特征，避免机械对标。
-
-## 分析要求（严格遵守）
-
-1. **高管摘要**（1-2句，含关键数字）
-2. **分部排名与对标**:
-   - 按收入和利润率排序各分部
-   - 标注表现最好和最差的分部，差距是多少
-   - 与参考范围对比，注明所属子行业
-3. **关键发现**（每条含具体数字）:
-   - 亏损分部：哪些分部净利润为负？亏损金额是多少？
-   - 费用结构：各分部费用率是否合理？
-   - 贡献度：各分部对总收入/利润的贡献百分比
-4. **风险预警**:
-   - 按严重程度排序（红/黄/绿）
-   - 每条含影响金额估算
-5. **改进建议**（按优先级排序）:
-   - 每条建议含预期效果和量化目标
-   - 可从表现好的分部借鉴什么
-
-请用中文回答，每个观点必须有具体数字支撑。控制在 800 字以内。"""
-            system_text = "你是一个资深财务分析师，擅长跨报表综合分析和横向对比。回答要简洁、结构清晰、有数据支撑。"
-            if not can_view_prices:
-                prompt = _quantity_only_prompt(kpi_overview)
+            else:
+                overview = "\n".join(
+                    f"{it['sheetName']}：" + "，".join(f"{k}: {v:,.2f}" for k, v in it["kpis"].items())
+                    for it in kpi_comparison
+                )
+                prompt = _quantity_only_prompt(overview)
                 system_text = QUANTITY_SYSTEM_PROMPT
 
             # 经免费链 call_chain — 免费 fallback + 熔断保护。INSIGHTS slot 按
@@ -701,44 +549,20 @@ class CrossSheetAggregator:
                     result = await call_chain(
                         SLOT.INSIGHTS, payload, timeout=text_analysis_timeout(60.0),
                     )
-            return restore_in_scope(result["choices"][0]["message"]["content"])  # P0 还原分部真名
+            raw = restore_in_scope(result["choices"][0]["message"]["content"])
+            if not can_view_prices:
+                return raw
+            explanation = commentary(raw, computed=True)
+            if not explanation:
+                return facts
+            if products or any("收入" in k or k == "销售额"
+                               for item in kpi_comparison for k in item["kpis"]):
+                return facts + "\n\n" + explanation
+            return explanation
 
         except Exception as e:
             logger.error(f"LLM cross-sheet summary failed: {e}")
             raise
-
-    def _generate_statistical_summary(
-        self,
-        kpi_comparison: List[Dict[str, Any]]
-    ) -> str:
-        """Fallback: generate statistical summary without LLM"""
-        if not kpi_comparison:
-            return "无可用数据进行综合分析"
-
-        parts = [f"跨 {len(kpi_comparison)} 个报表的综合分析：\n"]
-
-        # Find common KPI keys
-        all_keys: Dict[str, List[float]] = {}
-        for item in kpi_comparison:
-            for key, val in item.get("kpis", {}).items():
-                if key not in all_keys:
-                    all_keys[key] = []
-                all_keys[key].append(float(val))
-
-        for key, values in list(all_keys.items())[:5]:
-            total = sum(values)
-            avg = total / len(values) if values else 0
-            max_val = max(values) if values else 0
-            min_val = min(values) if values else 0
-
-            parts.append(
-                f"**{key}**: 总计 {total:,.2f}, "
-                f"平均 {avg:,.2f}, "
-                f"最高 {max_val:,.2f}, "
-                f"最低 {min_val:,.2f}"
-            )
-
-        return "\n".join(parts)
 
     async def close(self):
         """No-op: shared client lifecycle managed by main.py lifespan"""

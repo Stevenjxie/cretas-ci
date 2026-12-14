@@ -2001,7 +2001,7 @@ async def _general_analysis(
                     key = result_key(cache_scope, "chat-general-text",
                                      (analysis_context, validated_upload_id,
                                       request.enable_thinking, request.thinking_budget),
-                                     prompt_version="chat-general-text-v2", model_version="insights-routing-v1",
+                                     prompt_version="chat-general-text-v3", model_version="insights-routing-v1",
                                      question=query)
                     generated = await cached_response(
                         key, generate_text,
