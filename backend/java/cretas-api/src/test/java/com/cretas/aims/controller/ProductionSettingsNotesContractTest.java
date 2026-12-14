@@ -138,7 +138,8 @@ class ProductionSettingsNotesContractTest {
             mvc.perform(put(PRODUCTS + "/P").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                     .contentType("application/json").content("{\"name\":\"Fillet\",\"unit\":\"kg\"" + suffix + "}"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("Fillet"))
-                    .andExpect(jsonPath("$.data.notes").doesNotExist());
+                    .andExpect(jsonPath("$.data.notes").doesNotExist())
+                    .andExpect(jsonPath("$.data.notesMasked").value(true));
             assertThat(stored.getNotes()).isEqualTo("secret-step");
         }
         when(access.decide(actor, "F", "P", VIEW_FULL)).thenReturn(allow);
@@ -152,6 +153,9 @@ class ProductionSettingsNotesContractTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.notes").value(expected));
             assertThat(stored.getNotes()).isEqualTo(expected);
         }
+        verify(access, never()).audit(any(), any(), any(), any(), eq("DENY"), any(), any());
+        verify(access).audit(eq("F"), eq("P"), eq(actor), eq(edit), eq("ALLOW"), anyString(), anyString());
+        verify(access, times(2)).audit(eq("F"), eq("P"), eq(actor), eq(VIEW_FULL), eq("ALLOW"), anyString(), anyString());
     }
 
     @Test void detailAndActiveListHonorDecisionAndHideOnError() throws Exception {
@@ -170,6 +174,7 @@ class ProductionSettingsNotesContractTest {
                 assertThat(body.contains("secret-step")).as(path).isEqualTo(allowed);
             }
         }
+        verify(access).audit(eq("F"), eq("P"), eq(actor), eq(VIEW_FULL), eq("DENY"), anyString(), anyString());
     }
 
     @Test void failedBatchAuditHidesProtectedNotesOnly() throws Exception {

@@ -314,7 +314,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
             productPackagingSpecService.synchronizeLegacyDefault(productType);
         }
         specificationConversionSyncService.synchronize(productType);
-        return convertToDTO(productType);
+        return convertToDTO(productType, ResponseKind.WRITE);
     }
 
     /**
@@ -592,7 +592,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         }
 
         log.info("产品类型更新成功: id={}", productType.getId());
-        return convertToDTO(productType);
+        return convertToDTO(productType, ResponseKind.WRITE);
     }
 
     private boolean sameDecimal(BigDecimal left, BigDecimal right) {
@@ -745,7 +745,7 @@ public class ProductTypeServiceImpl implements ProductTypeService {
                     .withHint("当前产品类型不属于该工厂, 无法查看");
         }
 
-        return convertToDTO(productType);
+        return convertToDTO(productType, ResponseKind.DETAIL);
     }
 
     @Override
@@ -1356,12 +1356,17 @@ public class ProductTypeServiceImpl implements ProductTypeService {
                 .collect(Collectors.toList());
     }
 
-    private boolean canViewNotes(ProductType product) {
+    private enum ResponseKind { DETAIL, WRITE }
+
+    private boolean canViewNotes(ProductType product, ResponseKind kind) {
         if (processSecretGuard == null || !org.springframework.util.StringUtils.hasText(product.getFactoryId())
                 || !org.springframework.util.StringUtils.hasText(product.getId())) return false;
         try {
-            return com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().isPresent()
-                    && processSecretGuard.permitsProduct(product.getFactoryId(), product.getId(),
+            if (com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().isEmpty()) return false;
+            if (kind == ResponseKind.WRITE) {
+                return processSecretGuard.permitsNotesInWriteResponse(product.getFactoryId(), product.getId());
+            }
+            return processSecretGuard.permitsProduct(product.getFactoryId(), product.getId(),
                     com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL, "product-type:notes");
         } catch (RuntimeException unavailable) {
             log.warn("Product notes hidden: policy unavailable for factory={}, product={}",
@@ -1370,8 +1375,8 @@ public class ProductTypeServiceImpl implements ProductTypeService {
         }
     }
 
-    private ProductTypeDTO convertToDTO(ProductType productType) {
-        boolean visible = canViewNotes(productType);
+    private ProductTypeDTO convertToDTO(ProductType productType, ResponseKind kind) {
+        boolean visible = canViewNotes(productType, kind);
         ProductTypeDTO dto = project(productType, visible ? productType.getNotes() : null);
         if (!visible) dto.setNotesMasked(true);
         return dto;
