@@ -124,7 +124,8 @@ async def test_local_decisions(transport):
 
 
 @pytest.mark.asyncio
-async def test_invalid_distribution_never_becomes_a_decision(monkeypatch):
+@pytest.mark.parametrize("name", ["intent", "act"])
+async def test_invalid_distribution_never_becomes_a_decision(monkeypatch, name):
     async def invalid(slot, payload, **kwargs):
         for content in ('{}', '{"probabilities":{"A":1,"B":1}}', '{"probabilities":{"A":true,"B":0}}',
                         '{"probabilities":{"1":true}}', '{"probabilities":{"1":1,"2":1}}',
@@ -134,4 +135,4 @@ async def test_invalid_distribution_never_becomes_a_decision(monkeypatch):
 
     monkeypatch.setattr(router, "call_chain", invalid)
     with pytest.raises(router.LLMChainExhausted, match="bad_distribution"):
-        await router.local_choice("test", [("A", "A"), ("B", "B")], name="act", timeout=1)
+        await router.local_choice("test", [("A", "A"), ("B", "B")], name=name, timeout=1)

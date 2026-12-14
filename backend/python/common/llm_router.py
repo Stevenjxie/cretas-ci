@@ -4253,7 +4253,7 @@ def _choice_request(state, choices, name, *, compact=False):
              "sum(probabilities)": 1}, ensure_ascii=False)}],
         "response_format": {"type": "json_schema", "json_schema": {
             "name": "probabilities", "strict": True, "schema": schema}},
-        "temperature": 0, "max_tokens": 8 + 8 * len(criteria) if compact else 1536,
+        "temperature": 0, "max_tokens": 8 + 8 * len(criteria) if compact else 64 + 32 * len(criteria),
     }
 
     def parse(content):
@@ -4285,12 +4285,14 @@ async def local_choice(state, choices, *, name, timeout):
 
 
 async def _typed_choice(state, choices, name, timeout, account):
-    payload, parse = _choice_request(state, choices, name, compact=not account)
+    # Indexed action keys biased the 8B toward NEED_CLARIFY. Keep named actions.
+    payload, parse = _choice_request(state, choices, name, compact=not account and name == "intent")
     pair = None
     source = "local"
     if account:
         pair = (account, "glm-5.4")
         source = "glm_" + account.split("_")[1]
+        payload["max_tokens"] = 1536
     elif decision_cloud_enabled():
         pair = _LOCAL_PAIR
     token = _CHOICE_PAIR.set(pair)

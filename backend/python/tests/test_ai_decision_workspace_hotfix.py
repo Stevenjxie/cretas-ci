@@ -657,9 +657,8 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
             return httpx.Response(int(case), json=FREE_TIER_EXHAUSTED)
         win = WINNER[name]
         probs = {k: float(k == win) for k in question["criteria"]}
-        if account == "local":
-            label = {"intent": "查询库存", "act": "开始一个新任务"}[name]
-            index, = [k for k, desc in question["criteria"].items() if label in desc]
+        if account == "local" and name == "intent":
+            index, = [k for k, desc in question["criteria"].items() if "查询库存" in desc]
             probs = {index: 1}
             if case == "local_full":
                 probs = {k: float(k == index) for k in question["criteria"]}
@@ -687,9 +686,12 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
     assert response.status_code == 200
     for name, account, body in sent:
         criteria = json.loads(body["messages"][0]["content"])["questions"][name]["criteria"]
-        if account == "local":
+        if account == "local" and name == "intent":
             assert list(criteria) == [str(i + 1) for i in range(len(criteria))]
             assert body["max_tokens"] == 8 + 8 * len(criteria)
+        elif account == "local":
+            assert list(criteria) == list(fc.ACTS)
+            assert body["max_tokens"] == 64 + 32 * len(criteria)
         else:
             assert WINNER[name] in criteria and body["max_tokens"] == 1536
     if case in ("local_wrong", "local_sum"):
