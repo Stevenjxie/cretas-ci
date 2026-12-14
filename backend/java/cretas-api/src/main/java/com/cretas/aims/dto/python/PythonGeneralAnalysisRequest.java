@@ -23,6 +23,9 @@ public class PythonGeneralAnalysisRequest {
 
     private String message;
 
+    @JsonProperty("batch_cost")
+    private Boolean batchCost;
+
     @JsonProperty("session_id")
     private String sessionId;
 

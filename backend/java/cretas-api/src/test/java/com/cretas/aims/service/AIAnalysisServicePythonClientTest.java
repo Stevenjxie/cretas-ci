@@ -568,4 +568,38 @@ class AIAnalysisServicePythonClientTest {
         when(qualityInspectionRepository.countPassedByFactoryIdAndInspectorIdAndDateRange(
                 eq(employee.getFactoryId()), eq(employee.getId()), any(), any())).thenReturn(passedInspections);
     }
+
+    @Test
+    void onlyServerRenderedBatchCarriesCostIntent() throws Exception {
+        when(pythonClient.analyzeGeneral(anyString(), anyString(), any())).thenReturn(
+                PythonGeneralAnalysisResponse.builder().success(true).answer("核对原料").build());
+        Map<String, Object> costs = Map.of("totalCost", "11157.68", "materialCost", "10726.35",
+                "laborCost", "296.33", "equipmentCost", "100", "otherCost", "35",
+                "materialCostRatio", "96.00", "laborCostRatio", "3.00", "equipmentCostRatio", "1.00");
+        service.analyzeCost("F006", 42L, "11079", costs, null, null, false, 50);
+        service.analyzeCost("F006", 42L, "11079", costs, null,
+                "成本: ¥11157.68\n原料 96.00% | 人工 3.00% | 设备 1.00%", false, 50);
+        service.analyzeCost("F006", 42L, "11079",
+                Map.of("batchInfo", Map.of(), "materialConsumptions", List.of(), "costSummary", costs,
+                        "materialConsumptionCount", 0, "equipmentUsageCount", 0, "totalEquipmentHours", 0,
+                        "laborSessionCount", 0, "qualityInspectionCount", 0, "riskCount", 0),
+                null, null, false, 50);
+        var captor = ArgumentCaptor.forClass(PythonGeneralAnalysisRequest.class);
+        verify(pythonClient, times(3)).analyzeGeneral(eq("F006"), eq("42"), captor.capture());
+        var requests = captor.getAllValues();
+        for (int i : List.of(0, 1, 2)) {
+            PythonSmartBIClient.GeneralAnalysisCall call = ReflectionTestUtils.invokeMethod(
+                    PythonSmartBIClient.class, "generalAnalysisCall", requests.get(i));
+            assertNotNull(call);
+            var body = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(call);
+            if (i == 1) {
+                assertFalse(body.has("batch_cost"));
+            } else {
+                assertTrue(body.path("batch_cost").isBoolean() && body.get("batch_cost").booleanValue());
+                assertTrue(call.query().contains("96.13%"), call.query());
+                assertTrue(call.query().contains("2.66%") && call.query().contains("0.90%"));
+                assertTrue(call.query().contains("其他费用: ¥35.00"));
+            }
+        }
+    }
 }

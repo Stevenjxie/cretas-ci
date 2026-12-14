@@ -21,14 +21,46 @@ def business_text(text: str) -> str:
     return re.sub(r"[a-zA-Z][a-zA-Z0-9_]*", lambda m: _LABELS.get(field_key(m[0]), m[0]), text)
 
 
-def commentary(text: str) -> str:
-    """With system facts, keep only qualitative explanations.
+def _citations(facts: str) -> set[str]:
+    """Index complete subject/metric/value clauses, never a bag of numbers."""
+    quotes = set()
+    for line in facts.splitlines():
+        scope, sep, body = line.partition("：")
+        if not sep:
+            for clause in re.split("[。，]", line):
+                compact = clause.replace(" ", "")
+                if re.search(r"\d", compact):
+                    quotes.add(compact)
+                    if "占" in compact:
+                        quotes.add(compact.replace("占", "占比为"))
+                        quotes.add(compact.replace("占", "占比"))
+                        quotes.add(compact.replace("占", "占比达"))
+                    if compact.startswith("本批次总成本为"):
+                        quotes.add(compact.removeprefix("本批次"))
+                    if compact.startswith("其他费用"):
+                        quotes.add(compact.replace("其他费用", "其他费用为"))
+            continue
+        for item in body.rstrip("。").split("，"):
+            label, space, value = item.rpartition(" ")
+            if not space:
+                continue
+            if scope.startswith("产品毛利率") and value.endswith("%"):
+                subject = label
+                quotes.add(f"{label}（{value}）")
+                quotes.add(label + value)
+                metric = "毛利率"
+            else:
+                subject, metric = scope, label
+            for link in ("", "为", "达"):
+                quotes.add(f"{subject}{metric}{link}{value}".replace(" ", ""))
+                quotes.add(f"{subject}的{metric}{link}{value}".replace(" ", ""))
+    return quotes
 
-    Checking membership in a set of numbers would still allow swapping two
-    products' margins. Only the system renderer may bind figures to subjects.
-    """
+
+def commentary(text: str, facts: str) -> str:
+    """Retain independent explanations even after unsupported claims."""
+    quotes = _citations(facts)
     lines = []
-    rejected = 0
     for raw in text.splitlines():
         line = re.sub(r"[*#\x60~]|__|^\s*[-+>•]\s+", "", raw).strip()
         line = re.sub(r"^[-—]{3,}\s*|\s*[-—]{3,}$", "", line).strip()
@@ -44,19 +76,24 @@ def commentary(text: str) -> str:
             if re.search(r"[？?]|重新计算|自问自答", sentence):
                 continue
             if re.search(
-                r"\d|[%％‰]|百分之|为零|[零一二三四五六七八九十百千万亿]+元|排名|第[一二三]|最高|最低|高于|低于|合计|总计|相加",
+                r"百分之|为零|[零一二三四五六七八九十百千万亿]+(?:元|成|倍|个百分点)|排名|第[一二三]|最高|最低|最优|最差|"
+                r"高于|低于|超过|领先|垫底|居首|居末|合计|总计|相加",
                 sentence,
             ):
-                rejected += 1
-                # Repeated unsupported claims leave disconnected headings and
-                # conclusions. Fall back to the complete statistics block.
-                if rejected >= 2:
-                    return ""
+                continue
+            # A quote must occupy the whole opening clause. Substring
+            # matching would accept a different product with the same suffix.
+            claim, _, rest = sentence.partition("，")
+            if re.search(r"\d|[%％‰]", rest):
+                continue
+            if re.search(r"\d|[%％‰]", claim) and claim.rstrip("。；！!").replace(" ", "") not in quotes:
                 continue
             kept.append(sentence)
         clean = "".join(kept)
+        if clean in {"高管摘要", "分析结果", "结论", "建议"}:
+            continue
         if clean and not clean.endswith(("：", ":")) and re.search(r"\w", clean):
-            lines.append(business_text(clean))
+            lines.append(business_text(clean).replace("物料清单（物料清单）", "物料清单"))
     return "\n".join(lines)
 
 
@@ -78,7 +115,14 @@ def batch_conclusion(text: str) -> str:
     elif quantity and Decimal(quantity[1]) > 0:
         per_kg = (total / Decimal(quantity[1])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         conclusion += f"，按产量 {quantity[1]} 公斤计算，每公斤成本为 {per_kg} 元"
-    ratios = re.match(r"\s*([\d.]+)% \| 人工:?\s*([\d.]+)% \| 设备:?\s*([\d.]+)%", detail)
+    ratios = re.match(r"\s*(约?[\d.]+)% \| 人工:?\s*(约?[\d.]+)% \| 设备:?\s*(约?[\d.]+)%", detail)
     if ratios and total > 0:
-        conclusion += f"。原料占 {ratios[1]}%，人工占 {ratios[2]}%，设备占 {ratios[3]}%"
+        parts = []
+        for label, ratio in zip(("原料", "人工", "设备"), ratios.groups()):
+            approx = ratio.startswith("约") or "." not in ratio or ratio.endswith(".00")
+            parts.append(f"{label}占{'约' if approx else ''} {ratio.lstrip('约')}%")
+        conclusion += "。" + "，".join(parts)
+    other = re.search(r"(?m)^其他费用: ¥([0-9,.]+)$", detail)
+    if other:
+        conclusion += f"，其他费用 {other[1]} 元"
     return conclusion + "。"
