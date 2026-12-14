@@ -180,6 +180,8 @@ async def insight_price_grant_for_spec(request, spec: str):
                 allowed = body["data"]["allowed"]
                 if body["success"] is not True or not isinstance(allowed, bool):
                     return None
+                if spec == "AR_AP" and allowed:
+                    state.ar_ledger = body["data"].get("arLedger")
                 return allowed
     except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
         logger.warning("Insight price check unavailable (%s); using restricted data", type(exc).__name__)

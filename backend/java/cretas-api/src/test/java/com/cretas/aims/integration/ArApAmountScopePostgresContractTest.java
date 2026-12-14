@@ -432,9 +432,11 @@ class ArApAmountScopePostgresContractTest {
     private void checkPythonGrant(AuthenticatedActor actor, boolean visible) {
         var bridge = new com.cretas.aims.controller.InternalPermissionCheckController(permissions, users);
         ReflectionTestUtils.setField(bridge, "amounts", amountAccess);
+        ReflectionTestUtils.setField(bridge, "ledger", ledgerRows);
         var response = bridge.insightPriceView(FACTORY, actor.id(), actor.role(), "AR_AP");
         assertThat(response.getHeaders().getFirst("X-Insight-Price-Spec")).isEqualTo("AR_AP");
         assertThat(response.getBody().getData()).containsEntry("allowed", visible);
+        assertThat(response.getBody().getData().containsKey("arLedger")).isEqualTo(visible);
         assertThat(bridge.insightPriceView(FACTORY, actor.id(), "wrong-role", "AR_AP").getBody().getData())
                 .containsEntry("allowed", false);
     }
@@ -1155,6 +1157,56 @@ class ArApAmountScopePostgresContractTest {
         }
     }
 
+    @Test
+    void currentReceivableUsesReportNetAndDistinguishesNoPostings() {
+        assertThat(ledgerRows.currentReceivableOrNull(FACTORY)).isEqualByComparingTo(ledgerRows.sumReceivables(FACTORY));
+        addLedger(FACTORY, "settle", "CUSTOMER", "AR_PAYMENT", "12302.11");
+        assertThat(ledgerRows.currentReceivableOrNull(FACTORY)).isEqualByComparingTo("0");
+        addLedger(FACTORY, "advance", "CUSTOMER", "AR_PAYMENT", "1.25");
+        assertThat(ledgerRows.currentReceivableOrNull(FACTORY)).isEqualByComparingTo("-1.25");
+        jdbc.update("UPDATE ar_ap_transactions SET deleted_at=now() WHERE factory_id=? AND counterparty_type='CUSTOMER'", FACTORY);
+        assertThat(ledgerRows.currentReceivableOrNull(FACTORY)).isNull();
+        addLedger(FACTORY, "pending", "CUSTOMER", "AR_ADJUSTMENT", "50");
+        jdbc.update("UPDATE ar_ap_transactions SET approval_status='PENDING' WHERE id='pending'");
+        assertThat(ledgerRows.currentReceivableOrNull(FACTORY)).isNull();
+    }
+
+    @Test
+    void ledgerWinsUntilLastEffectiveArIsDeletedAndFailureNeverFallsBack() {
+        var uploads = mock(SmartBiFinanceDataRepository.class);
+        var first = new SmartBiFinanceData();
+        first.setUploadId(1L);
+        first.setReceivableAmount(new BigDecimal("999"));
+        var latest = new SmartBiFinanceData();
+        latest.setUploadId(7L);
+        latest.setReceivableAmount(new BigDecimal("120"));
+        latest.setCollectionAmount(new BigDecimal("20"));
+        LocalDate end = LocalDate.of(2024, 2, 29);
+        when(uploads.findByFactoryIdAndRecordTypeAndRecordDateBetween(
+                FACTORY, com.cretas.aims.entity.smartbi.enums.RecordType.AR, LocalDate.of(2023, 2, 28), end))
+                .thenReturn(List.of(first, latest));
+        var service = new FinanceAnalysisServiceImpl(uploads, mock(SmartBiSalesDataRepository.class),
+                new MetricCalculatorServiceImpl(), null, null);
+        ReflectionTestUtils.setField(service, "arApAmounts", amountAccess);
+        ReflectionTestUtils.setField(service, "ledger", ledgerRows);
+        try (var ignored = ArApAmountAccess.bind(amountAccess.forActor(FACTORY, finance))) {
+            var both = service.getReceivableMetrics(FACTORY, end);
+            assertThat(both.get(0).getValue()).isEqualByComparingTo(ledgerRows.sumReceivables(FACTORY));
+            assertThat(both.get(0).getArSource()).containsEntry("source", "LEDGER");
+            assertThat(both.get(1).getValue()).isEqualByComparingTo("16.67");
+            jdbc.update("UPDATE ar_ap_transactions SET deleted_at=now() WHERE factory_id=? AND counterparty_type='CUSTOMER'", FACTORY);
+            var upload = service.getReceivableMetrics(FACTORY, end).get(0);
+            assertThat(upload.getArSource()).containsEntry("source", "UPLOAD").containsEntry("uploadId", 7L);
+            assertThat(upload.getValue()).isEqualByComparingTo("100");
+            var failure = mock(ArApTransactionRepository.class);
+            when(failure.currentReceivableOrNull(FACTORY)).thenThrow(new IllegalStateException());
+            ReflectionTestUtils.setField(service, "ledger", failure);
+            var unavailable = service.getReceivableMetrics(FACTORY, end).get(0);
+            assertThat(unavailable.getValue()).isNull();
+            assertThat(unavailable.getArSource()).containsEntry("status", "UNAVAILABLE");
+        }
+    }
+
     private void checkDashboard(AuthenticatedActor actor, boolean visible) throws Exception {
         var financeData = mock(SmartBiFinanceDataRepository.class);
         var row = new SmartBiFinanceData();
@@ -1169,6 +1221,7 @@ class ArApAmountScopePostgresContractTest {
         var service = new FinanceAnalysisServiceImpl(financeData, mock(SmartBiSalesDataRepository.class),
                 new MetricCalculatorServiceImpl(), null, null);
         ReflectionTestUtils.setField(service, "arApAmounts", amountAccess);
+        ReflectionTestUtils.setField(service, "ledger", ledgerRows);
         try (var ignored = ArApAmountAccess.bind(amountAccess.forActor(FACTORY, actor))) {
             if (visible) {
                 assertThat(mapper.writeValueAsString(service.getReceivableMetrics(FACTORY, TODAY))).contains("83112.27");

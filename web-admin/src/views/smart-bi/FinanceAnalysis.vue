@@ -169,6 +169,20 @@ const netProfitUnavailable = ref('');
 const { t } = i18n.global;
 /** 后端按价格权限去掉了金额: 不显示金额卡 / 图 / 预警, 也不当成「没有数据」 */
 const amountsHidden = ref(false);
+interface ArSource {
+  label: string;
+  status: string;
+  uploadStatus: string;
+  trendStatus: string;
+}
+const arSource = ref<ArSource | null>(null);
+const arRate = ref<number | null>(null);
+const arUploadNote = computed(() => {
+  const source = arSource.value;
+  if (source?.uploadStatus === 'UNAVAILABLE') return t('common.financePage.arUploadError');
+  if (source?.uploadStatus === 'EMPTY' && source.trendStatus === 'EMPTY') return t('common.financePage.arNoUpload');
+  return t('common.financePage.arUploads');
+});
 
 /** 没有任何字段的 {} (权限裁掉的图) 不是图。 */
 const isChartConfig = (chart: unknown): boolean =>
@@ -190,7 +204,7 @@ const dataQualityWarning = computed(() => {
   if (tab === 'cost' && kpi.totalCost === 0 && kpi.materialCost === 0 && kpi.laborCost === 0) {
     return t('common.dashboard.analysis.quality.noCost');
   }
-  if (tab === 'receivable' && kpi.totalReceivable === 0 && kpi.receivableAge30 === 0 && kpi.receivableAge90Plus === 0) {
+  if (tab === 'receivable' && !arSource.value && kpi.totalReceivable === 0 && kpi.receivableAge30 === 0 && kpi.receivableAge90Plus === 0) {
     return t('common.dashboard.analysis.quality.noReceivable');
   }
   if (tab === 'payable' && kpi.totalPayable === 0 && kpi.payableAge30 === 0 && kpi.payableAge90Plus === 0) {
@@ -966,6 +980,9 @@ async function loadFinanceData() {
   loading.value = true;
   loadError.value = '';
   amountsHidden.value = false;
+  arSource.value = null;
+  arRate.value = null;
+  resetData();
   grossProfitUnavailable.value = '';
   netProfitUnavailable.value = '';
   // Reset previous chart/warnings to avoid stale data when switching analysis types
@@ -990,6 +1007,7 @@ async function loadFinanceData() {
       } as never
     );
 
+    if (signal.aborted) return;
     if (response.success && response.data) {
       // Handle double-wrapped response: interceptor wraps {code,data:{...}} into {success,data:{code,data:{...}}}
       const raw = response.data as TableRow;
@@ -1033,6 +1051,8 @@ async function loadFinanceData() {
           const flat: TableRow = {};
           for (const m of data.metrics as Array<TableRow>) {
             const code = String(m.metricCode || '');
+            if (code === 'AR_BALANCE' && m.arSource) arSource.value = m.arSource as ArSource;
+            if (code === 'COLLECTION_RATE' && typeof m.value === 'number') arRate.value = m.value;
             const mappedKey = metricCodeMap[code];
             if (mappedKey) flat[mappedKey] = m.value;
             if (m.value == null && (code === 'GROSS_PROFIT' || code === 'NET_PROFIT')) {
@@ -1184,7 +1204,7 @@ async function loadFinanceData() {
       // Check if system data is effectively empty (no charts, all KPIs zero)
       const hasChart = !!chartConfig.value;
       const hasNonZeroKpi = Object.values(kpiData.value).some(v => typeof v === 'number' && v !== 0);
-      noSystemData.value = !hasChart && !hasNonZeroKpi && !hasCompositeProfit;
+      noSystemData.value = !arSource.value && !hasChart && !hasNonZeroKpi && !hasCompositeProfit;
 
     } else {
       loadError.value = response.message || t('common.financePage.loadFailed');
@@ -1985,27 +2005,38 @@ onUnmounted(() => {
 
       <!-- 应收分析 KPI -->
       <template v-if="analysisType === 'receivable'">
-        <el-col :xs="24" :sm="12" :md="6">
+        <el-col :span="24">
           <el-card class="kpi-card kpi-accent-0">
-            <div class="kpi-label">{{ t('common.financePage.totalReceivable') }}</div>
-            <div class="kpi-value">{{ formatMoney(kpiData.totalReceivable) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div class="kpi-label">{{ t('common.financePage.arBalance') }}</div>
+            <div v-if="arSource?.status === 'OK' || (!arSource && !loading && !loadError)" class="kpi-value">{{ kpiData.totalReceivable.toLocaleString(i18n.global.locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
+            <div v-if="arSource" class="kpi-sub" data-testid="ar-source">{{ arSource.label }}</div>
           </el-card>
         </el-col>
-        <el-col :xs="24" :sm="12" :md="6">
+        <el-col v-if="arSource" :span="24" class="ar-upload-note">
+          {{ arUploadNote }}
+          <span v-if="arSource.trendStatus === 'UNAVAILABLE'"> · {{ t('common.financePage.arTrendError') }}</span>
+        </el-col>
+        <el-col v-if="arRate != null" :xs="24" :sm="12" :md="6">
+          <el-card class="kpi-card">
+            <div class="kpi-label">{{ t('common.financePage.arRate') }}</div>
+            <div class="kpi-value">{{ formatPercent(arRate) }}</div>
+          </el-card>
+        </el-col>
+        <el-col v-if="!arSource || arSource.uploadStatus === 'OK'" :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card success kpi-accent-1">
             <div class="kpi-label">{{ t('common.financePage.within30') }}</div>
             <div class="kpi-value">{{ formatMoney(kpiData.receivableAge30) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
             <div class="kpi-sub">{{ t('common.financePage.normalTerm') }}</div>
           </el-card>
         </el-col>
-        <el-col :xs="24" :sm="12" :md="6">
+        <el-col v-if="!arSource || arSource.uploadStatus === 'OK'" :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card warning kpi-accent-2">
             <div class="kpi-label">{{ t('common.financePage.overdue30to60') }}</div>
             <div class="kpi-value">{{ formatMoney(kpiData.receivableAge60) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
             <div class="kpi-sub">{{ t('common.financePage.needAttention') }}</div>
           </el-card>
         </el-col>
-        <el-col :xs="24" :sm="12" :md="6">
+        <el-col v-if="!arSource || arSource.uploadStatus === 'OK'" :xs="24" :sm="12" :md="6">
           <el-card class="kpi-card danger kpi-accent-4">
             <div class="kpi-label">{{ t('common.financePage.overdue90') }}</div>
             <div class="kpi-value">{{ formatMoney(kpiData.receivableAge90Plus) }}<small class="kpi-unit">{{ t('common.financePage.unitYuan') }}</small></div>
@@ -2080,7 +2111,7 @@ onUnmounted(() => {
     </el-row>
 
     <!-- 图表和预警 (v-show: 图容器留在页面上, 切回有金额的数据时照常能画) -->
-    <el-row v-show="!amountsHidden" :gutter="16" class="content-section">
+    <el-row v-show="!amountsHidden && (!arSource || !!chartConfig)" :gutter="16" class="content-section">
       <el-col :xs="24" :lg="16">
         <el-card class="chart-card">
           <template #header>
@@ -2674,5 +2705,10 @@ onUnmounted(() => {
   gap: 16px;
   justify-content: space-between;
   flex-wrap: wrap;
+}
+.ar-upload-note {
+  margin: 16px 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
 }
 </style>

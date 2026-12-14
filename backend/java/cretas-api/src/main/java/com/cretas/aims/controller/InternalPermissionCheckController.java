@@ -43,6 +43,9 @@ public class InternalPermissionCheckController {
     private InsightPriceAccess insightPrices;
 
     @Autowired
+    private com.cretas.aims.repository.finance.ArApTransactionRepository ledger;
+
+    @Autowired
     private ArApAmountAccess amounts;
 
     public InternalPermissionCheckController(PermissionService permissionService, UserRepository userRepository) {
@@ -63,15 +66,20 @@ public class InternalPermissionCheckController {
     }
 
     @GetMapping("/insight-price-view")
-    public ResponseEntity<ApiResponse<Map<String, Boolean>>> insightPriceView(
+    public ResponseEntity<ApiResponse<Map<String, Object>>> insightPriceView(
             @RequestParam String factoryId, @RequestParam Long userId, @RequestParam String role,
             @RequestParam(required = false) String spec) {
         if ("AR_AP".equals(spec)) {
             // Python SmartBI aggregates are factory-wide. Recheck active membership, role and ledger scope.
             var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, factoryId, role);
             boolean allowed = amounts.refreshForActor(factoryId, actor).wholeFactory();
+            Map<String, Object> result = new java.util.LinkedHashMap<>();
+            result.put("allowed", allowed);
+            if (allowed) {
+                result.put("arLedger", com.cretas.aims.service.finance.CurrentReceivable.read(ledger, factoryId));
+            }
             return ResponseEntity.ok().header("X-Insight-Price-Spec", spec)
-                    .body(ApiResponse.success(Map.of("allowed", allowed)));
+                    .body(ApiResponse.success(result));
         }
         String permission = switch (spec == null ? "SALES_OR_FINANCE" : spec) {
             case "SALES_OR_FINANCE" -> PriceSensitive.SALES_OR_FINANCE;
