@@ -586,6 +586,12 @@ async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_all
         return None, 77 if upload_allowed else None
 
     source = AsyncMock(side_effect=bind_rows)
+    specs = []
+
+    async def grant(request, spec):
+        specs.append(spec)
+        return request.state.factory_id == FACTORY and spec == ("UPLOAD" if upload_allowed else "SALES_OR_FINANCE")
+
     read = AsyncMock(return_value=None)
     write = AsyncMock()
     pending = []
@@ -605,7 +611,7 @@ async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_all
         completion.completed = True
 
     monkeypatch.setattr(chat, "_general_analysis_source", source)
-    monkeypatch.setattr(chat, "can_view_insight_prices", AsyncMock(return_value=True))
+    monkeypatch.setattr(insight_price_visibility, "insight_price_grant_for_spec", grant)
     monkeypatch.setattr(chat.InsightGenerator, "_call_llm_stream_text", model)
     monkeypatch.setattr(chat, "_capture_qa_distillation", AsyncMock())
     monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=SimpleNamespace(acquire=acquire)))
@@ -621,6 +627,7 @@ async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_all
     for task in pending:
         await task
     source.assert_awaited_once()
+    assert specs == ["UPLOAD" if upload_allowed else "SALES_OR_FINANCE"]
     done = dict(_events(httpx.Response(200, text=body)))["done"]
     assert done["success"] and "经营数据不足" in done["answer"]
     if upload_allowed:
