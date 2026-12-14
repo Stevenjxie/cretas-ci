@@ -3,12 +3,13 @@
  * 成本差异报表 (食品 DAG 缺口 09 / 10, Steve 2026-11-03)
  *
  * 标准成本 = 计划锁定配方的标准用量 × 开计划时物料单价快照 (之后不随价格变)。
- * 差异拆价格差 / 用量差 / 替代料差 / 人工差 / 回料差; 后端给 null 的项一律显示「无法比较」+ 原因, ⛔ 不在前端补 0。
+ * 差异拆价格差 / 用量差 / 替代料差 / 人工差 / 回料差; 有权限但缺数据的项显示「无法比较」+ 原因, ⛔ 不在前端补 0。
  * 回料差 (2026-11-09): 回投了多少、按什么价、对总差异贡献多少, 来源批次取追溯 (先进先出归属)。
  * 明细抽屉同时列出多产出工序用的成本分摊方法 (按重量 / 固定比例 / 报工手填)。
  * 显示文字与 Excel 导出共用 costVarianceFormat.ts —— 页面和导出是同一句话。
  */
 import { computed, onMounted, ref } from 'vue';
+import { i18n } from '@/i18n';
 import { ElMessage } from 'element-plus';
 import { useAuthStore } from '@/store/modules/auth';
 import {
@@ -222,37 +223,37 @@ onMounted(load);
         <div class="summary-grid" data-testid="cost-variance-summary">
           <div class="summary-card">
             <span class="label">标准成本（可比部分）</span>
-            <strong>{{ money(report.totalBomCost) }}</strong>
+            <strong>{{ money(report.totalBomCost, report.amountsHidden) }}</strong>
           </div>
           <div class="summary-card">
             <span class="label">差异</span>
-            <strong :class="varianceClass(report.totalVariance)">{{ signedMoney(report.totalVariance) }}</strong>
-            <small>{{ rate(report.totalVarianceRate) }}</small>
+            <strong :class="varianceClass(report.totalVariance)">{{ signedMoney(report.totalVariance, report.amountsHidden) }}</strong>
+            <small>{{ rate(report.totalVarianceRate, report.amountsHidden) }}</small>
           </div>
           <div class="summary-card" data-testid="summary-price-variance">
             <span class="label">价格差</span>
-            <strong :class="varianceClass(report.priceVariance)">{{ signedMoney(report.priceVariance) }}</strong>
+            <strong :class="varianceClass(report.priceVariance)">{{ signedMoney(report.priceVariance, report.amountsHidden) }}</strong>
           </div>
           <div class="summary-card" data-testid="summary-usage-variance">
             <span class="label">用量差</span>
-            <strong :class="varianceClass(report.usageVariance)">{{ signedMoney(report.usageVariance) }}</strong>
+            <strong :class="varianceClass(report.usageVariance)">{{ signedMoney(report.usageVariance, report.amountsHidden) }}</strong>
           </div>
           <div class="summary-card">
             <span class="label">替代料差</span>
-            <strong :class="varianceClass(report.substituteVariance)">{{ signedMoney(report.substituteVariance) }}</strong>
+            <strong :class="varianceClass(report.substituteVariance)">{{ signedMoney(report.substituteVariance, report.amountsHidden) }}</strong>
           </div>
           <div class="summary-card">
             <span class="label">人工差</span>
-            <strong :class="varianceClass(report.laborVariance)">{{ signedMoney(report.laborVariance) }}</strong>
+            <strong :class="varianceClass(report.laborVariance)">{{ signedMoney(report.laborVariance, report.amountsHidden) }}</strong>
           </div>
           <div class="summary-card" data-testid="summary-rework-variance">
             <span class="label">回料差</span>
-            <strong :class="varianceClass(report.reworkVariance)">{{ reworkVarianceText(report.reworkVariance, report.reworkStatus) }}</strong>
+            <strong :class="varianceClass(report.reworkVariance)">{{ reworkVarianceText(report.reworkVariance, report.reworkStatus, false, report.amountsHidden) }}</strong>
             <small v-if="report.reworkSummary">{{ report.reworkSummary }}</small>
           </div>
           <div class="summary-card">
             <span class="label">期间实际总成本（全部批次）</span>
-            <strong>{{ money(report.totalActualCost) }}</strong>
+            <strong>{{ money(report.totalActualCost, report.amountsHidden) }}</strong>
             <small>可比计划 {{ report.comparedPlanCount ?? 0 }} · 无法比较 {{ report.incomparablePlanCount ?? 0 }}</small>
           </div>
         </div>
@@ -261,16 +262,16 @@ onMounted(load);
           <template #empty>所选期间没有生产计划</template>
           <template #planNumber-cell="{ row }">{{ row.original.planNumber || row.original.planId }}</template>
           <template #productName-cell="{ row }">{{ row.original.productName || row.original.productTypeId || '—' }}</template>
-          <template #standardCost-cell="{ row }">{{ money(row.original.standardCost) }}</template>
-          <template #actualCost-cell="{ row }">{{ money(row.original.actualCost) }}</template>
+          <template #standardCost-cell="{ row }">{{ money(row.original.standardCost, report.amountsHidden || row.original.amountsHidden) }}</template>
+          <template #actualCost-cell="{ row }">{{ money(row.original.actualCost, report.amountsHidden || row.original.amountsHidden) }}</template>
           <template #totalVariance-cell="{ row }">
-            <span :class="varianceClass(row.original.totalVariance)">{{ signedMoney(row.original.totalVariance) }}</span>
-            <div class="sub">{{ rate(row.original.varianceRate) }}</div>
+            <span :class="varianceClass(row.original.totalVariance)">{{ signedMoney(row.original.totalVariance, report.amountsHidden || row.original.amountsHidden) }}</span>
+            <div class="sub">{{ rate(row.original.varianceRate, report.amountsHidden || row.original.amountsHidden) }}</div>
           </template>
-          <template #priceVariance-cell="{ row }">{{ signedMoney(row.original.priceVariance) }}</template>
-          <template #usageVariance-cell="{ row }">{{ signedMoney(row.original.usageVariance) }}</template>
+          <template #priceVariance-cell="{ row }">{{ signedMoney(row.original.priceVariance, report.amountsHidden || row.original.amountsHidden) }}</template>
+          <template #usageVariance-cell="{ row }">{{ signedMoney(row.original.usageVariance, report.amountsHidden || row.original.amountsHidden) }}</template>
           <template #reworkVariance-cell="{ row }">
-            <span :class="varianceClass(row.original.reworkVariance)">{{ reworkVarianceText(row.original.reworkVariance, row.original.reworkStatus, row.original.reworkPriceMasked) }}</span>
+            <span :class="varianceClass(row.original.reworkVariance)">{{ reworkVarianceText(row.original.reworkVariance, row.original.reworkStatus, row.original.reworkPriceMasked, report.amountsHidden || row.original.amountsHidden) }}</span>
             <div v-if="reworkQuantityLine(row.original)" class="sub">{{ reworkQuantityLine(row.original) }}</div>
           </template>
           <template #reason-cell="{ row }"><span class="reason">{{ row.original.comparabilityReason || '全部可比' }}</span></template>
@@ -301,7 +302,8 @@ onMounted(load);
               <span>单价快照时间：{{ detail.snapshotCapturedAt ? detail.snapshotCapturedAt.replace('T', ' ').slice(0, 19) : '无快照' }}</span>
             </div>
             <UAlert v-if="detail.comparabilityReason" color="warning" variant="soft" icon="i-lucide-triangle-alert" :title="detail.comparabilityReason" class="basis-note" />
-            <UAlert v-if="detail.priceMasked" color="info" variant="soft" icon="i-lucide-info" title="你没有采购价查看权限，单价与逐项金额已隐藏" class="basis-note" />
+            <UAlert v-if="detail.priceMasked" color="info" variant="soft" icon="i-lucide-info" :title="i18n.global.t('common.costVariance.price')" class="basis-note" />
+            <UAlert v-if="detail.amountsHidden" color="info" variant="soft" icon="i-lucide-info" :title="i18n.global.t('common.costVariance.cost')" class="basis-note" />
             <UAlert
               v-if="detail.recoveredMaterialNote"
               :color="detail.reworkStatus === 'COMPARABLE' || detail.reworkStatus === 'INCOMPARABLE' ? 'warning' : 'info'"
@@ -316,14 +318,14 @@ onMounted(load);
             </div>
 
             <div class="summary-grid compact">
-              <div class="summary-card"><span class="label">标准成本</span><strong>{{ money(detail.standardCost) }}</strong></div>
-              <div class="summary-card"><span class="label">实际成本</span><strong>{{ money(detail.actualCost) }}</strong></div>
-              <div class="summary-card"><span class="label">差异</span><strong :class="varianceClass(detail.totalVariance)">{{ signedMoney(detail.totalVariance) }}</strong><small>{{ rate(detail.varianceRate) }}</small></div>
-              <div class="summary-card"><span class="label">价格差</span><strong>{{ signedMoney(detail.priceVariance) }}</strong></div>
-              <div class="summary-card"><span class="label">用量差</span><strong>{{ signedMoney(detail.usageVariance) }}</strong></div>
-              <div class="summary-card"><span class="label">替代料差</span><strong>{{ signedMoney(detail.substituteVariance) }}</strong></div>
-              <div class="summary-card"><span class="label">人工差</span><strong>{{ signedMoney(detail.laborVariance) }}</strong></div>
-              <div class="summary-card" data-testid="detail-rework-variance"><span class="label">回料差</span><strong :class="varianceClass(detail.reworkVariance)">{{ reworkVarianceText(detail.reworkVariance, detail.reworkStatus, detail.reworkPriceMasked) }}</strong></div>
+              <div class="summary-card"><span class="label">标准成本</span><strong>{{ money(detail.standardCost, detail.amountsHidden) }}</strong></div>
+              <div class="summary-card"><span class="label">实际成本</span><strong>{{ money(detail.actualCost, detail.amountsHidden) }}</strong></div>
+              <div class="summary-card"><span class="label">差异</span><strong :class="varianceClass(detail.totalVariance)">{{ signedMoney(detail.totalVariance, detail.amountsHidden) }}</strong><small>{{ rate(detail.varianceRate, detail.amountsHidden) }}</small></div>
+              <div class="summary-card"><span class="label">价格差</span><strong>{{ signedMoney(detail.priceVariance, detail.amountsHidden) }}</strong></div>
+              <div class="summary-card"><span class="label">用量差</span><strong>{{ signedMoney(detail.usageVariance, detail.amountsHidden) }}</strong></div>
+              <div class="summary-card"><span class="label">替代料差</span><strong>{{ signedMoney(detail.substituteVariance, detail.amountsHidden) }}</strong></div>
+              <div class="summary-card"><span class="label">人工差</span><strong>{{ signedMoney(detail.laborVariance, detail.amountsHidden) }}</strong></div>
+              <div class="summary-card" data-testid="detail-rework-variance"><span class="label">回料差</span><strong :class="varianceClass(detail.reworkVariance)">{{ reworkVarianceText(detail.reworkVariance, detail.reworkStatus, detail.reworkPriceMasked, detail.amountsHidden) }}</strong></div>
             </div>
 
             <UTable :data="detail.lines" :columns="lineColumns" class="cs-table" data-testid="plan-cost-variance-lines">
@@ -338,10 +340,10 @@ onMounted(load);
                 {{ actualPriceText(row.original) }}
                 <div v-if="row.original.priceSource" class="sub">{{ row.original.priceSource }}</div>
               </template>
-              <template #standardAmount-cell="{ row }">{{ row.original.standardAmount == null ? '—' : money(row.original.standardAmount) }}</template>
-              <template #actualAmount-cell="{ row }">{{ row.original.actualAmount == null ? '—' : money(row.original.actualAmount) }}</template>
-              <template #priceVariance-cell="{ row }"><span :class="varianceClass(row.original.priceVariance)">{{ row.original.lineType === 'LABOR' || row.original.lineType === 'REWORK' || row.original.lineType === 'REWORK_OUTPUT' ? '—' : signedMoney(row.original.priceVariance) }}</span></template>
-              <template #otherVariance-cell="{ row }"><span :class="lineVarianceClass(row.original)">{{ lineVarianceText(row.original, detail.priceMasked) }}</span></template>
+              <template #standardAmount-cell="{ row }">{{ row.original.standardAmount == null ? '—' : money(row.original.standardAmount, report.amountsHidden || row.original.amountsHidden) }}</template>
+              <template #actualAmount-cell="{ row }">{{ row.original.actualAmount == null ? '—' : money(row.original.actualAmount, report.amountsHidden || row.original.amountsHidden) }}</template>
+              <template #priceVariance-cell="{ row }"><span :class="varianceClass(row.original.priceVariance)">{{ row.original.lineType === 'LABOR' || row.original.lineType === 'REWORK' || row.original.lineType === 'REWORK_OUTPUT' ? '—' : signedMoney(row.original.priceVariance, detail.amountsHidden) }}</span></template>
+              <template #otherVariance-cell="{ row }"><span :class="lineVarianceClass(row.original)">{{ lineVarianceText(row.original, detail.priceMasked, detail.amountsHidden) }}</span></template>
               <template #status-cell="{ row }">
                 <UBadge :color="statusColor(row.original.status)" variant="soft">{{ STATUS_LABEL[row.original.status as PlanCostVarianceLine['status']] }}</UBadge>
                 <div v-for="reason in row.original.reasons" :key="reason" class="sub">{{ reason }}</div>
