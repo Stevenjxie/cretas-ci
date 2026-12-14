@@ -1,4 +1,11 @@
 {
+  "common.inventorySnapshot.skipped": "Escluso dalla fotografia di magazzino: {material} ({reason})",
+  "common.inventorySnapshot.unavailable": "Impossibile caricare le esclusioni. Aggiorna la pagina.",
+  "common.inventorySnapshot.OWNERSHIP_UNRESOLVED": "Proprietà da verificare",
+  "common.inventorySnapshot.INVALID_SETTLEMENT_REVERSAL": "Storno della liquidazione non valido",
+  "common.inventorySnapshot.LEGACY_OWNERSHIP_UNKNOWN": "Proprietà storica sconosciuta",
+  "common.inventorySnapshot.NEGATIVE_OWN_STOCK": "Saldo di magazzino non valido",
+  "common.inventorySnapshot.UNKNOWN": "Verifica il registro di magazzino",
   "common.capacityB.title": "B · Capacità standard e carico",
   "common.capacityB.period": "Giorni di calendario",
   "common.capacityB.preview": "Vedi suggerimenti",

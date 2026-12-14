@@ -1,4 +1,11 @@
 {
+  "common.inventorySnapshot.skipped": "Excluded from inventory snapshot: {material} ({reason})",
+  "common.inventorySnapshot.unavailable": "Could not load snapshot exclusions. Refresh to retry.",
+  "common.inventorySnapshot.OWNERSHIP_UNRESOLVED": "Unresolved ownership",
+  "common.inventorySnapshot.INVALID_SETTLEMENT_REVERSAL": "Invalid settlement reversal",
+  "common.inventorySnapshot.LEGACY_OWNERSHIP_UNKNOWN": "Unknown legacy ownership",
+  "common.inventorySnapshot.NEGATIVE_OWN_STOCK": "Invalid inventory balance",
+  "common.inventorySnapshot.UNKNOWN": "Check the inventory ledger",
   "common.capacityB.title": "B · Standard capacity and load",
   "common.capacityB.period": "Calendar days",
   "common.capacityB.preview": "Preview recommendations",

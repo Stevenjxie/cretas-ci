@@ -468,6 +468,8 @@ def _option(series, kind):
         for axis in value_axes if isinstance(value_axes, list) else [value_axes]:
             if isinstance(axis, dict) and axis.get('type', 'value') == 'value':
                 axis.update(min=0, max=100)
+    if series.key.startswith('stock.history@'):
+        return option
     if kind == 'bar_horizontal':
         # Long batch/SKU labels can leave a narrow value axis in a chart card.
         option.setdefault('xAxis', {}).setdefault('axisLabel', {})['hideOverlap'] = True
@@ -1074,7 +1076,7 @@ def _build_dataset(dataset, request, can_price):
     if dataset.source.startswith(('production-inspection-fused ·', 'uploaded-production-inspection-fused ·')):
         charts, gaps = [], []
     elif dataset.source.startswith('historical-inventory ·'):
-        charts, gaps = historical_inventory(dataset)
+        charts, gaps = historical_inventory(dataset, can_price)
     elif dataset.source.startswith('commerce-joint ·'):
         from .commerce_joint import build as build_commerce_joint
         charts, gaps = build_commerce_joint(dataset.frame, request, can_price)
@@ -1212,9 +1214,21 @@ def build(datasets, request, can_price):
     return _sanitize_for_json(candidates), _sanitize_for_json(list(unique_gaps.values()))
 
 
-def historical_inventory(dataset):
+def historical_inventory(dataset, can_price=False):
     """Balances across months are observations, never summed as inventory."""
     frame = dataset.frame
+    gaps, notices = [], []
+    if '快照状态' in frame:
+        skipped = frame['快照状态'].str.startswith('未计入', na=False)
+        if skipped.any():
+            omitted = frame.loc[skipped]
+            notice = f"{omitted['原料'].nunique()} 个物料未计入，详见快照状态"
+            notices.append(notice)
+            gaps.append({'id': 'stock.history.skips', 'title': notice, 'missing': [
+                f"{r['日期']} {r['原料']} {r['快照状态']}" for _, r in omitted.iterrows()]})
+            frame = frame.loc[~skipped]
+            if frame.empty:
+                return [], gaps
     required = ['日期', '原料', '单位', '库存数量']
     if any(c not in frame for c in required) or frame[required].isna().any().any():
         return [], [{'id': 'stock.history', 'title': '历史库存', 'missing': ['完整关账期间、原料、单位和余额快照']}]
@@ -1224,15 +1238,41 @@ def historical_inventory(dataset):
         return [], [{'id': 'stock.history', 'title': '历史库存', 'missing': ['每原料每单位每期间唯一且有效的余额快照']}]
     charts = []
     for (material, unit), group in work.groupby(['原料', '单位']):
-        points = [(str(r['日期']), float(r['库存数量'])) for _, r in group.sort_values('日期').iterrows()]
+        group = group.sort_values('日期')
+        points = [(str(r['日期']), float(r['库存数量'])) for _, r in group.iterrows()]
         series = Series('stock.history@'+str(material)+'@'+str(unit), str(material)+'关账库存余额', '库存', str(unit), points, dataset.source, 'nonadditive')
         chart = series_candidate(series, 'line' if len(points) > 1 else 'bar')
         chart['kpis'] = [{'label': '最后关账余额', 'value': display(points[-1][1]), 'unit': str(unit)}]
+        chart.setdefault('engine', {})['historyMaterial'] = str(material)
+        chart['findings']['attention'].extend(notices)
+        if '客供数量' in group:
+            option = chart['chart']['echartsOption']
+            # Period snapshots are discrete month ends, not a daily time series.
+            option['xAxis']['data'] = [label for label, _ in points]
+            for entry, (_, row) in zip(chart['tableData'], group.iterrows()):
+                for field in ('客供数量', '自有数量', '快照状态'):
+                    entry[field] = None if pd.isna(row[field]) else str(row[field])
+                if can_price and pd.notna(row.get('期末库存金额')):
+                    entry['期末自有库存金额'] = str(row['期末库存金额'])
+            names = ['实物总量', '客供数量', '自有数量']
+            option['legend'] = {'data': names, 'bottom': 0}
+            option['series'] = [
+                {'name': name, 'type': chart['chart']['chartType'], 'smooth': False,
+                 'connectNulls': False, 'data': [None if pd.isna(v) else float(v) for v in group[col]]}
+                for name, col in zip(names, ['库存数量', '客供数量', '自有数量'])]
+            legacy = group.loc[group['客供数量'].isna(), '日期']
+            if not legacy.empty:
+                chart['findings']['attention'].append('旧口径，无法拆分：' + '、'.join(map(str, legacy)))
+            chart['kpis'][0]['label'] = '期末实物总量'
+            last = group.iloc[-1]
+            if can_price and pd.notna(last.get('期末库存金额')):
+                chart['kpis'].append({'label': '期末自有库存金额', 'unit': '元',
+                                      'value': display(last['期末库存金额'])})
         limitation = '关账期间余额快照；不同月份余额不累加，不代表当前可用库存'
         chart['findings']['attention'].append(limitation)
         chart['findings'].setdefault('limitations', []).append(limitation)
         charts.append(chart)
-    return charts, []
+    return charts, gaps
 
 
 def chart_size(chart):

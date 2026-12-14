@@ -17,6 +17,8 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { get, post } from '@/api/request';
+import { pythonFetch } from '@/api/smartbi/common';
+import { i18n } from '@/i18n';
 import { badgeColor } from '@/utils/csBadge';
 import { enumLabel, RECONCILIATION_STATUS_LABELS } from '@/utils/enumDisplay';
 import type { CsTableColumn } from '@/types/csTable';
@@ -190,7 +192,34 @@ const STATUS_TAG_TYPE: Record<PeriodStatus, 'success' | 'warning' | 'danger'> = 
 // ============================================================
 // API calls
 // ============================================================
+interface SnapshotSkip { periodId: string; materialId: string; reason: string }
+const snapshotSkips = ref<SnapshotSkip[]>([]);
+const skipsUnavailable = ref(false);
+
+async function loadSnapshotSkips(context: ActionContext, request: number) {
+  try {
+    const result = await pythonFetch<{ success: boolean; data: SnapshotSkip[] }>(
+      `/api/smartbi/financial-dashboard/inventory-snapshot-skips?factory_id=${encodeURIComponent(context.factoryId)}`,
+      { preserveResponseKeys: true },
+    );
+    if (request !== periodRequest || !isCurrentAction(context)) return;
+    if (result?.success !== true || !Array.isArray(result.data) ||
+        !result.data.every(row => [row?.periodId, row?.materialId, row?.reason]
+          .every(field => typeof field === 'string' && field.trim().length > 0))) {
+      skipsUnavailable.value = true;
+      return;
+    }
+    snapshotSkips.value = result.data;
+  } catch (error) {
+    // Finance readers may lack analytics access to this optional list.
+    if (error && typeof error === 'object' && 'status' in error && error.status === 403) return;
+    if (request === periodRequest && isCurrentAction(context)) skipsUnavailable.value = true;
+  }
+}
+
 async function loadPeriods() {
+  snapshotSkips.value = [];
+  skipsUnavailable.value = false;
   const request = ++periodRequest;
   const context = captureActionContext();
   const sourceQuery = JSON.stringify(route.query);
@@ -212,6 +241,7 @@ async function loadPeriods() {
         return;
       }
       periods.value = res.data;
+      if (res.data.some(p => p.status === 'CLOSED')) void loadSnapshotSkips(context, request);
       openDeepLinkedReopenDialog();
     } else if (res.success === false) {
       periodError.value = res.message || '期间读取失败，请重试';
@@ -584,10 +614,20 @@ const checkColumns: CsTableColumn<CheckItem>[] = [
 
         <UAlert v-if="periodError" color="error" variant="soft" icon="i-lucide-circle-alert" class="mt-3" data-testid="period-error" :title="periodError" />
 
+        <UAlert v-if="skipsUnavailable" color="warning" variant="soft" class="mt-3"
+          :title="i18n.global.t('common.inventorySnapshot.unavailable')" />
         <UTable :data="periods" :columns="columns" :loading="loading" class="cs-table mt-3" data-testid="period-table">
           <template #empty>尚无期间记录 — 点击「打开期间」开始</template>
           <template #period-cell="{ row }">
             <span class="period-name">{{ row.original.year }}-{{ String(row.original.month).padStart(2, '0') }}</span>
+            <template v-if="row.original.status === 'CLOSED'">
+              <div v-for="item in snapshotSkips.filter(s => s.periodId === row.original.id)"
+                :key="item.materialId" class="text-warning text-sm whitespace-normal">
+                {{ i18n.global.t('common.inventorySnapshot.skipped', {
+                  material: item.materialId, reason: i18n.global.t(`common.inventorySnapshot.${item.reason}`),
+                }) }}
+              </div>
+            </template>
           </template>
           <template #status-cell="{ row }">
             <UBadge :color="badgeColor(STATUS_TAG_TYPE[row.original.status as PeriodStatus])" variant="soft">{{ STATUS_LABEL[row.original.status as PeriodStatus] }}</UBadge>
