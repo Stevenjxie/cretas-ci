@@ -616,6 +616,56 @@ def test_combo_b_chat_models_never_receive_action_or_intent(prod_1357, monkeypat
                                        [('aliyun_b_vl', 'workspace', 'act')]))
 
 
+@pytest.mark.parametrize("key", ["01", "1.0", " 1", "0", "3"])
+def test_local_compact_rejects_noncanonical_index(key):
+    import json
+
+    _, parse = llm_router._choice_request("test", [("A", "a"), ("B", "b")], "intent", compact=True)
+    assert parse('{"probabilities":{"1":1}}') == {"A": 1, "B": 0}
+    assert parse(json.dumps({"probabilities": {"1": 1, key: 0}})) is None
+
+
+@pytest.mark.parametrize("name", ["purpose", "read_set", "purpose_write_intent"])
+def test_glm_workspace_off_other_choices_stay_local(monkeypatch, name):
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "0")
+    monkeypatch.setenv("AI_DECISION_GLM_ENABLED", "1")
+    monkeypatch.setattr(llm_router, "_glm_accounts", lambda: pytest.fail("unexpected GLM"))
+
+    async def local(state, choices, *, name, timeout):
+        return {name: timeout}
+
+    monkeypatch.setattr(llm_router, "local_choice", local)
+    assert asyncio.run(llm_router.call_aliyun_decision_choice("s", [("A", "a")], name=name)) == {name: 2}
+
+
+@pytest.mark.parametrize("budget, local_slow", [(5.0, False), (0.4, True)])
+def test_glm_slow_a_reserves_local_and_classifies_timeout(monkeypatch, budget, local_slow):
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "0")
+    monkeypatch.setenv("AI_DECISION_GLM_ENABLED", "1")
+    monkeypatch.setattr(llm_router, "_glm_accounts", lambda: ["aliyun_a_vl"])
+    calls = []
+
+    async def choice(state, choices, name, timeout, account):
+        calls.append((account, timeout))
+        if account or local_slow:
+            await asyncio.sleep(5)
+        return {"A": 1}
+
+    monkeypatch.setattr(llm_router, "_typed_choice", choice)
+    request = llm_router.call_aliyun_decision_choice("s", [("A", "a")], timeout=budget)
+    if local_slow:
+        with pytest.raises(llm_router.LLMChainExhausted) as exc:
+            asyncio.run(request)
+        assert exc.value.errors == ["aliyun_a_vl: timeout", "local: timeout"]
+    else:
+        assert asyncio.run(request) == {"A": 1}
+    assert [account for account, _ in calls] == ["aliyun_a_vl", None]
+    assert 0 < calls[0][1] <= budget / 2
+    assert 0 < calls[1][1] <= budget - calls[0][1]
+    if not local_slow:
+        assert calls[1][1] >= 2
+
+
 @pytest.mark.parametrize("case", ["off", "valid", "partial", "sum", "malformed", "403", "429", "missing", "404", "primary",
                                   "local_full", "local_wrong", "local_sum"])
 def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):

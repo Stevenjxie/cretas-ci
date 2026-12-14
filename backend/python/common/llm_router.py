@@ -4321,7 +4321,7 @@ async def call_aliyun_decision_choice(
     timeout 是所有尝试共用的预算。
     """
     cloud = decision_cloud_enabled()
-    if not cloud and not glm_choice_enabled():
+    if not cloud and (not glm_choice_enabled() or name not in ("intent", "act")):
         return await local_choice(state, choices, name=name, timeout=timeout)
     from common.ai_level_context import configured_chain
     if configured_chain("decision") is not None:
@@ -4349,19 +4349,25 @@ async def call_aliyun_decision_choice(
                 raise
             errors.append(f"{pair[0]}: timeout")
     if glm_choice_enabled():
+        # Preserve half of short budgets (the default is 2s), up to 2s for local.
+        reserve = min(2.0, timeout / 2)
         for account in _glm_accounts():
             left = deadline - time.monotonic()
-            if left <= 0:
+            hop = min(left / 2, left - reserve)
+            if hop <= 0:
                 break
             try:
-                return await asyncio.wait_for(_typed_choice(state, choices, name, left, account), left)
+                return await asyncio.wait_for(_typed_choice(state, choices, name, hop, account), hop)
             except LLMChainExhausted as ex:
                 errors.extend(ex.errors)
             except asyncio.TimeoutError:
                 errors.append(f"{account}: timeout")
         left = deadline - time.monotonic()
         if left > 0:
-            return await asyncio.wait_for(local_choice(state, choices, name=name, timeout=left), left)
+            try:
+                return await asyncio.wait_for(local_choice(state, choices, name=name, timeout=left), left)
+            except asyncio.TimeoutError:
+                errors.append("local: timeout")
     raise LLMChainExhausted("aliyun_decision", errors)
 
 
