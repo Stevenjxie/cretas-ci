@@ -274,8 +274,7 @@ public final class DailyCapacityEngine {
 
             String myProduct = productKey(job.productTypeId(), job.key());
             BigDecimal capacity = job.capacityPerDay();
-            int quantityScale = shareSkuCapacity ? Math.max(QTY_SCALE, capacity.scale()) : QTY_SCALE;
-            BigDecimal remaining = job.quantity().setScale(quantityScale, RoundingMode.HALF_UP);
+            BigDecimal remaining = job.quantity().setScale(QTY_SCALE, RoundingMode.HALF_UP);
             Map<LocalDate, BigDecimal> tentativeLine = new HashMap<>();
             List<DayOut> days = new ArrayList<>();
             LocalDate day = start;
@@ -318,8 +317,7 @@ public final class DailyCapacityEngine {
                 // 占用比例向上取到 6 位 (如 8/62 → 0.129033), free×capacity 会落成 53.99999… ; 向下取就把 54 读成 53.99
                 // (统一验收 2026-11-10 实测 53.99 + 6.01)。整天被占满 (share = free) 时占用比例不受这里影响。
                 BigDecimal producible = free.signum() <= 0 ? BigDecimal.ZERO
-                        : free.multiply(capacity).setScale(quantityScale,
-                                shareSkuCapacity ? RoundingMode.DOWN : RoundingMode.HALF_UP);
+                        : free.multiply(capacity).setScale(QTY_SCALE, RoundingMode.HALF_UP);
                 if (producible.signum() <= 0) {
                     String by = lineUsedBy.get(day);
                     // 只在已落库的排程自己就占满这天时说; 被本次先排的计划用掉是正常先后, 不算推迟原因

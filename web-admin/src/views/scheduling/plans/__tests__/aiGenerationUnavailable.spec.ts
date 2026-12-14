@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CreatePlan from '../create.vue';
+import { i18n } from '@/i18n';
 
 const boundary = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), push: vi.fn(), success: vi.fn(), warning: vi.fn() }));
 vi.mock('@/api/request', () => ({ get: boundary.get, post: boundary.post, put: vi.fn(), del: vi.fn() }));
@@ -153,8 +154,50 @@ describe('scheduling create: daily-capacity auto-schedule when the server says A
     const panel = wrapper.get('[data-testid="standard-capacity"]');
     expect(panel.text()).toContain('112.5%');
     expect(panel.text()).toContain('600 kg');
+    expect(panel.get('th:nth-child(5)').text()).toContain(i18n.global.t('common.capacityB.crossLine'));
     await wrapper.get('[data-testid="aps-plan-PP-B"]').trigger('click');
     expect(panel.text()).not.toContain('600 kg');
+  });
+
+  it.each(['EQUIPMENT_UNAVAILABLE', 'PREDECESSOR_NOT_SCHEDULED'])('explains a missing suggestion for %s', async status => {
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="mode-daily-schedule"]').trigger('click');
+    await wrapper.get('[data-testid="aps-plan-PP-A"]').trigger('click');
+    boundary.post.mockResolvedValueOnce({ success: true, data: {
+      items: [{ planId: 'PP-A', unit: 'kg', suggested: null, status }],
+    } });
+    await wrapper.get('[data-testid="capacity-preview"]').trigger('click');
+    await flushPromises();
+    const cell = wrapper.get('.standard tbody td:nth-child(5) strong');
+    expect(cell.text()).toBe('—');
+    expect(cell.attributes('title')).toBe(i18n.global.t('common.capacityB.' + status));
+  });
+
+  it('formats converted quantities like plan details and keeps a genuine zero', async () => {
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="mode-daily-schedule"]').trigger('click');
+    await wrapper.get('[data-testid="aps-plan-PP-A"]').trigger('click');
+    boundary.post.mockResolvedValueOnce({ success: true, data: {
+      items: [{ planId: 'PP-A', unit: 'kg', remaining: 1234.5678, suggested: 0, status: 'SCHEDULED' }],
+    } });
+    await wrapper.get('[data-testid="capacity-preview"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.standard tbody td:nth-child(4)').text()).toBe('1,234.57 kg');
+    expect(wrapper.get('.standard tbody td:nth-child(5)').text()).toBe('0 kg');
+  });
+
+  it.each(['resolved', 'rejected'])('shows the specific %s preview error', async mode => {
+    const wrapper = await mountPage();
+    await wrapper.get('[data-testid="mode-daily-schedule"]').trigger('click');
+    await wrapper.get('[data-testid="aps-plan-PP-A"]').trigger('click');
+    const message = 'Plan closed. Refresh the selection.';
+    if (mode === 'resolved') boundary.post.mockResolvedValueOnce({ success: false, message });
+    else boundary.post.mockRejectedValueOnce(new Error(message));
+    await wrapper.get('[data-testid="capacity-preview"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.standard [role="alert"]').text()).toBe(message);
+    await wrapper.get('[data-testid="aps-plan-PP-B"]').trigger('click');
+    expect(wrapper.find('.standard [role="alert"]').exists()).toBe(false);
   });
 
   it('lets the user pick plans in order and sends planIds (never batchIds or a start time) then opens the detail with warnings', async () => {

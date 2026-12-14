@@ -12,6 +12,7 @@
   "common.capacityB.theory": "Period ceiling",
   "common.capacityB.remaining": "Demand",
   "common.capacityB.suggested": "Suggested quantity",
+  "common.capacityB.crossLine": "Deductions for other lines are estimated from saved shares.",
   "common.capacityB.history": "Daily history",
   "common.capacityB.raw": "Raw material input quantity",
   "common.capacityB.basis": "Each ceiling assumes exclusive use and cannot be added to others. Load is occupied plus required line-days divided by calendar days. History is the median of at least 3 active days in the previous 90 days, excluded from suggestions. A separately measures the share of planned items completed.",
