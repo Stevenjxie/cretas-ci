@@ -2,7 +2,7 @@
 
 链 (由 orchestrator 在 Luna 没启用 / 失败 / 超时之后调用 ``run_fallback``):
 
-  combo       并行: 阿里云 decision-model-preview 选意图 ‖ qwen 读概率判对话动作, 动作答案里 NEED_CLARIFY 的
+  combo       并行: 阿里云 decision-model 选意图 ‖ qwen 读概率判对话动作, 动作答案里 NEED_CLARIFY 的
               概率 = 「是否先问」; 两边合成后按 v3 口径 (只读题按默认值直接办) 用 ``decide_v3`` 定结论。
   qwen_only   阿里云 Choice 没配 / 失败 ⇒ 用 A/C 免费模型读 logprobs，分别判意图和动作。
   intent_ask  有意图分布但没有动作 (qwen 动作失败) ⇒ 先问；编排器可在目的为 CURRENT 且唯一高置信只读时放行。
@@ -212,7 +212,7 @@ def build_aliyun_intent_prompt(matcher, query: str, role: Optional[str],
 
 async def aliyun_intent(matcher, query: str, role: Optional[str], options: List[Dict[str, Any]], history,
                         notes: str = '', timeout: float = 2.0) -> Dict[str, float]:
-    """阿里云 decision-model-preview 选意图: 候选 + 「以上都不是」「需要先问清楚」。失败抛异常。"""
+    """阿里云 decision-model 选意图: 候选 + 「以上都不是」「需要先问清楚」。失败抛异常。"""
     from common.llm_metrics import llm_caller_context  # type: ignore
     from common.llm_redactor import utterance_egress  # type: ignore
     from common.llm_router import call_aliyun_decision_choice  # type: ignore

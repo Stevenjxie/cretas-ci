@@ -72,7 +72,7 @@ def _models(monkeypatch, state, *, intent=PROD_DIST, read_set=None, read_set_rai
             if read_set_raises is not None:
                 raise read_set_raises
             return {v: (read_set or {}).get(v, 0.0) for v, _d in choices}
-        raise llm_router.LLMChainExhausted("aliyun_decision", ["aliyun_b_vl/decision-model-preview: not_configured"])
+        raise llm_router.LLMChainExhausted("aliyun_decision", ["aliyun_b_vl/decision-model: not_configured"])
     monkeypatch.setattr(llm_router, "call_aliyun_decision_choice", call)
 
 

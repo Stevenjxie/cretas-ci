@@ -418,12 +418,12 @@ DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date
         "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
         "deepseek-v4.1-flash-1017": ("compatible", _d(2027, 1, 17)),
         "deepseek-v4.1-flash": ("compatible", _d(2026, 12, 13)),
-        "decision-model-preview": ("workspace", None),
+        "decision-model": ("workspace", None),
     },
     "aliyun_c_vl": {
         "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
         "qwen3.8-max-0902": ("compatible", _d(2026, 12, 1)),
-        "decision-model-preview": ("workspace", None),
+        "decision-model": ("workspace", None),
     },
 }
 
@@ -4055,18 +4055,20 @@ async def call_decision_predicate(
 
 
 # ---------------------------------------------------------------------------
-# 阿里云专用决策模型 decision-model-preview (SystemOne 接口) —— Luna 之后的组合退路里「选意图」那一半
+# 阿里云专用决策模型 decision-model (SystemOne 接口) —— Luna 之后的组合退路里「选意图」那一半
 # (INTENT-DISTILL 批次 2, 2026-11-12; 读数见 Documents/Cretas意图蒸馏-20261111/decision-model-compare-20261112.md)
 # ---------------------------------------------------------------------------
 #: 2026-11-25 Steve 定(B467): 只用 A、C ⇒ 原 B 账号这一对停用(账号在 `_DISABLED_ACCOUNTS`)。
 #: 2026-11-26 (B481) Steve 确认 C 账号也有 decision-model-preview 且纯免费 ⇒ 改用 C 账号这一对, 「选意图」那一跳恢复。
-ALIYUN_DECISION_PAIR: Tuple[str, str] = ("aliyun_c_vl", "decision-model-preview")
+ALIYUN_DECISION_PAIR: Tuple[str, str] = ("aliyun_c_vl", "decision-model")
 #: 端点只认工作区专属地址(…/compatible-mode/v1/systemone), 没有通用默认 ⇒ 空 = 这一跳不发请求、计数跳过。
 ALIYUN_DECISION_URL_ENV = "LLM_ALIYUN_C_DECISION_URL"
 #: 2026-11-30 (AI-DECISION-HOTFIX-1130) Steve: B 恢复。B 工作空间(LLM_ALIYUN_DECISION_URL, ws-0ru7…)只认 B key,
 #: A/C key 打过去是 access_denied ⇒ 每一对用**自己账号**的 key(`_provider_config(account)`)配自己的端点变量。
-#: 回落顺序 ① B 工作空间决策模型 → ② C 工作空间 decision-model-preview; 都在 `DECISION_ALIYUN_ALLOWLIST` 里。
-ALIYUN_B_DECISION_PAIR: Tuple[str, str] = ("aliyun_b_vl", "decision-model-preview")
+#: 回落顺序 ① B 工作空间决策模型 → ② C 工作空间 decision-model; 都在 `DECISION_ALIYUN_ALLOWLIST` 里。
+#: 2026-12-14: 阿里云把模型名 decision-model-preview 改为 decision-model (旧名 14:27 起 404 model_not_found;
+#: 47 上实测新名 B 200, 返回仍带 probabilities)。
+ALIYUN_B_DECISION_PAIR: Tuple[str, str] = ("aliyun_b_vl", "decision-model")
 ALIYUN_B_DECISION_URL_ENV = "LLM_ALIYUN_DECISION_URL"
 ALIYUN_DECISION_PAIRS: Tuple[Tuple[str, str], ...] = (ALIYUN_B_DECISION_PAIR, ALIYUN_DECISION_PAIR)
 _ALIYUN_DECISION_URL_ENVS: Dict[Tuple[str, str], str] = {
@@ -4222,7 +4224,7 @@ async def _call_aliyun_decision_pair(
     name: str = "intent",
     timeout: float = 2.0,
 ) -> Dict[str, float]:
-    """单选题交给阿里云 decision-model-preview, 返回每个选项的概率。
+    """单选题交给阿里云 decision-model, 返回每个选项的概率。
 
     ``state`` 是要外发的正文(身份行 + 上文 + 用户原话 + 候选清单), 先经共享客户端**同一个脱敏出口**
     (与 Luna / chat 链同一套规则); ``choices`` = [(选项值, 说明)], 说明是我们自己的功能目录文字。

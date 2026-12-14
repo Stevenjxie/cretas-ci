@@ -31,8 +31,8 @@ def test_decision_main_golden(monkeypatch):
     snapshot = (Path(__file__).parent / "golden/llm_router_chains.txt").read_text(encoding="utf8")
     expected = [tuple(line.split()[-1].split("/")) for line in
                 snapshot.split("== decision (len=8)\n")[1].splitlines()]
-    assert r.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model-preview"),
-                                      ("aliyun_c_vl", "decision-model-preview"))
+    assert r.ALIYUN_DECISION_PAIRS == (("aliyun_b_vl", "decision-model"),
+                                      ("aliyun_c_vl", "decision-model"))
     assert r._build_chain(SLOT.DECISION) == expected
     assert r._action_logprob_chain() == [(a, "qwen4-35b-a3b") for a in ("aliyun_a_vl", "aliyun_c_vl")]
     monkeypatch.setenv("LLM_ACTION_POOL_B_QWEN4", "1")
@@ -105,12 +105,12 @@ async def test_no_generation_exemption(monkeypatch, egress_as_factory_request):
         with pytest.raises(r.AliyunDisabledError):
             await client.post("https://ws-b.maas.aliyuncs.com/v1/systemone", json={})
         assert hits == [("dashscope.aliyuncs.com", "qwen4-max"),
-                        ("ws-b.maas.aliyuncs.com", "decision-model-preview")]
+                        ("ws-b.maas.aliyuncs.com", "decision-model")]
         monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
         await client.post("https://dashscope.aliyuncs.com/v1/chat/completions",
                           json={**payload, "model": "qwen4-max"})
         assert [(record.model, record.slot) for record in audit] == [
-            ("qwen4-max", "decision"), ("decision-model-preview", "decision"), ("qwen4-max", None)]
+            ("qwen4-max", "decision"), ("decision-model", "decision"), ("qwen4-max", None)]
 
 
 def _slot_routes():
