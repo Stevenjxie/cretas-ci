@@ -164,7 +164,7 @@ class SmartBIUploadDataPriceMaskContractTest {
         when(analysis.getFieldDefinitions(9L)).thenReturn(fields);
         var first = Map.<String, Object>of("客户名称", "甲", "区域", "华东", "状态", "完成", "产品编码", "SKU-01",
                 "币种", "USD", "备注", "自由文本", "网点", "北站");
-        for (String amount : List.of("USD-120", "1,234", "QA_COST_120", "￥５６", "120.50")) {
+        for (String amount : List.of("USD-120", "UYW-120", "DEM-120", "1,234", "QA_COST_120", "￥５６", "120.50")) {
             var second = new LinkedHashMap<>(first);
             second.put("产品编码", amount);
             second.put("币种", "说明");
@@ -178,6 +178,123 @@ class SmartBIUploadDataPriceMaskContractTest {
                 hidden.forEach(key -> expected.put(key, null));
                 result.andExpect(jsonPath("$.data.data[" + index + "]").value(expected));
             }
+        }
+    }
+
+    @Test
+    void viewerKeepsOperatingColumnsButNeverMonetaryAliases() throws Exception {
+        MockMvc client = mvc(false, false);
+        var headers = List.of("ID", "单号", "output_quantity", "规格", "spec", "", "订单号", "金额ID",
+                "成本编号", "price_id", "销售收入", "客户编号", "批次号", "币种");
+        var values = List.of(123, "QA-D01", 12.5, "500g", "10kg", "华东", 789, 321,
+                654, 888, 98765, 222, "B-01", "XCG");
+        storedRow.clear();
+        for (int i = 0; i < headers.size(); i++) storedRow.put(headers.get(i), values.get(i));
+        when(analysis.getFieldDefinitions(9L)).thenReturn(headers.stream().map(name -> {
+            var dto = field(name);
+            if (name.equals("客户编号")) dto.setStandardName("revenue");
+            return dto;
+        }).toList());
+        var hidden = headers.subList(7, 12);
+        var expected = new LinkedHashMap<>(storedRow);
+        hidden.forEach(key -> expected.put(key, null));
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains(hidden.toArray())))
+                .andExpect(jsonPath("$.data.data[0]").value(expected));
+    }
+
+    @Test
+    void viewerRejectsAmountLikeDimensionsAcrossRows() throws Exception {
+        MockMvc client = mvc(false, false);
+        var headers = List.of("日期", "客户", "区域", "", "规格", "门店", "批次号");
+        when(analysis.getFieldDefinitions(9L)).thenReturn(headers.stream()
+                .map(SmartBIUploadDataPriceMaskContractTest::field).toList());
+        var first = Map.<String, Object>of("日期", "2026/12/14", "客户", "甲", "区域", "华北",
+                "", "文本", "规格", "500g", "门店", "一号店", "批次号", "B-01");
+        var second = Map.<String, Object>of("日期", "1200/30", "客户", "三万", "区域", "一千二百",
+                "", 98765, "规格", "￥123", "门店", "一号店", "批次号", "USD-01");
+        when(analysis.getDataPage("F006", 9L, 0, 50)).thenReturn(new PageImpl<>(List.of(
+                SmartBiDynamicData.builder().rowData(first).build(),
+                SmartBiDynamicData.builder().rowData(second).build())));
+        var hidden = List.of("日期", "客户", "区域", "", "规格", "批次号");
+        var expected = new LinkedHashMap<>(first);
+        hidden.forEach(key -> expected.put(key, null));
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains(hidden.toArray())))
+                .andExpect(jsonPath("$.data.data[0]").value(expected))
+                .andExpect(jsonPath("$.data.data[1]").value(expected));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "1200/12,2025-12",
+            "8000-5,2026年",
+            "3000年,2025/12/31",
+            "2025/02/29,2024/02/29",
+            "2026年4月31日,2026年4月30日",
+            "2025-02-29 12:30,2024-02-29 12:30",
+            "三万块,一号店",
+            "约三万,三楼",
+            "三万元整,一号店",
+            "共一千二百,三楼",
+            "成本三万,一号店",
+            "单价五十,三楼",
+            "利润两万,二期",
+            "成本五,十号店",
+            "单价三,十一楼",
+            "利润二,第十二层",
+            "三万多,十区",
+            "三万余,十号线",
+            "三点五万,十一路",
+            "五十块,十栋",
+            "九十九块,十室",
+            "三万块钱,十班",
+            "大约三万,十组",
+            "五块,十车间",
+            "伍拾余,十线",
+            "三点五,十二店",
+            "十字路口,十二期",
+            "2月30日,12月3日",
+            "13月,2月29日",
+            "4月31日,12月",
+            "合计三万左右,三楼",
+    })
+    void viewerChecksDimensionCells(String amount, String visible) throws Exception {
+        MockMvc client = mvc(false, false);
+        storedRow.clear();
+        storedRow.put("客户", amount);
+        storedRow.put("区域", visible);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("客户"), field("区域")));
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("客户")))
+                .andExpect(jsonPath("$.data.data[0].客户").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.data[0].区域").value(visible));
+    }
+
+    @Test
+    void viewerKeepsPhysicalSpecsOnly() throws Exception {
+        MockMvc client = mvc(false, false);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("spec"), field("规格")));
+        for (String spec : List.of("1,000g", "2小时", "3分钟", "4批", "5卷", "6托盘", "7秒", "8度", "9kWh")) {
+            storedRow.clear();
+            storedRow.put("spec", spec);
+            storedRow.put("规格", "1,000元");
+            fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("规格")))
+                    .andExpect(jsonPath("$.data.data[0].spec").value(spec))
+                    .andExpect(jsonPath("$.data.data[0].规格").value(org.hamcrest.Matchers.nullValue()));
+        }
+    }
+
+    @Test
+    void amountHintVetoesRegisteredCode() throws Exception {
+        MockMvc client = mvc(false, true);
+        storedRow.clear();
+        storedRow.put("ID", 123);
+        storedRow.put("费用编号", 98765);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("ID"), field("费用编号")));
+        try (var registry = mockStatic(SmartBIUploadController.class, CALLS_REAL_METHODS)) {
+            registry.when(() -> SmartBIUploadController.registeredDimension("费用编号")).thenReturn(true);
+            fetch(client).andExpect(jsonPath("$.data.maskedColumns", contains("费用编号")))
+                    .andExpect(jsonPath("$.data.data[0].ID").value(123))
+                    .andExpect(jsonPath("$.data.data[0].费用编号").value(org.hamcrest.Matchers.nullValue()));
+            registry.verify(() -> SmartBIUploadController.registeredDimension("费用编号"), atLeastOnce());
         }
     }
 
