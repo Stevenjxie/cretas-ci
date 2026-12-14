@@ -427,9 +427,102 @@ class FrontlineLeaveEntryPostgresContractTest {
                 "db/flyway/V20261214_6758__hr_leave_withdraw.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         jdbc.execute(sql);
         jdbc.execute(sql);
+        var update = new org.springframework.core.io.ClassPathResource(
+                "db/flyway/V20261215_6759__leave_withdraw_by_date.sql").getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        jdbc.execute(update);
+        jdbc.execute(update);
+        assertThat(jdbc.queryForObject("select description from ai_intent_configs where factory_id is null "
+                + "and intent_code = ?", String.class, WITHDRAW)).contains("可按请假日期或单号查找");
         assertThat(jdbc.queryForObject("select required_permission from ai_intent_configs "
                 + "where intent_code = ? and tool_name = ? and is_active and business_type = 'COMMON'",
                 String.class, WITHDRAW, withdraw.getToolName())).isEqualTo(SUBMIT_PERMISSIONS);
+    }
+
+    private LeaveRequest addLeave(String factory, User owner, LocalDate date, LeaveType type) {
+        return leaves.saveAndFlush(LeaveRequest.builder().factoryId(factory).userId(owner.getId())
+                .leaveType(type).startDate(date).endDate(date.plusDays(1)).durationHours(BigDecimal.valueOf(8))
+                .status(HrRequestStatus.SUBMITTED).build());
+    }
+
+    private JsonNode byDate(LocalDate date, Map<String, Object> extra) throws Exception {
+        String text = "帮我把 " + date.getMonthValue() + " 月 " + date.getDayOfMonth() + " 号的请假撤回";
+        Map<String, Object> slots = new java.util.HashMap<>(extra);
+        slots.put("leaveDate", date.toString());
+        MockMvc mvc = entry(EXECUTE, withdraw, WITHDRAW, SUBMIT_PERMISSIONS, text, slots);
+        return run(mvc, EXECUTE, operator, FACTORY, Map.of("userInput", text, "mode", "WRITE"));
+    }
+
+    @Test
+    void dateBindsOnlyOwnAnnualAndRestoresBalanceDespiteInventedId() throws Exception {
+        LeaveRequest req = approved(operator);
+        addLeave(FACTORY, operator, tomorrow.plusDays(2), LeaveType.PERSONAL);
+        String text = "帮我把 " + tomorrow.getMonthValue() + " 月 " + tomorrow.getDayOfMonth() + " 号的请假撤回";
+        MockMvc mvc = entry(EXECUTE, withdraw, WITHDRAW, SUBMIT_PERMISSIONS, text,
+                Map.of("leaveRequestId", "invented", "leaveDate", tomorrow.toString()));
+        JsonNode preview = run(mvc, EXECUTE, operator, FACTORY, Map.of("userInput", text, "mode", "WRITE"));
+        assertThat(preview.at("/confirmableAction/previewData/data/leaveRequestId").asText())
+                .isEqualTo(req.getId());
+        unchanged(req, operator);
+        assertThat(confirm(mvc, operator, FACTORY, preview).path("status").asText()).isEqualTo("SUCCESS");
+        assertThat(leaves.findById(req.getId()).orElseThrow().getStatus()).isEqualTo(HrRequestStatus.CANCELLED);
+        assertBalance(operator, 40);
+    }
+
+    @Test
+    void dateExcludesOtherActor() throws Exception {
+        addLeave(FACTORY, teammate, tomorrow, LeaveType.SICK);
+        assertNoDateMatch();
+    }
+
+    @Test
+    void dateExcludesOtherFactory() throws Exception {
+        addLeave(OTHER_FACTORY, operator, tomorrow, LeaveType.SICK);
+        assertNoDateMatch();
+    }
+
+    private void assertNoDateMatch() throws Exception {
+        JsonNode response = byDate(tomorrow, Map.of());
+        assertThat(response.path("message").asText()).contains("没有找到你", "可撤回的请假").doesNotContain("病假");
+        assertThat(tokens.count()).isZero();
+    }
+
+    @Test
+    void dateChoicesOnlyShowOwnOverlappingActiveRows() throws Exception {
+        addLeave(FACTORY, operator, tomorrow, LeaveType.PERSONAL);
+        addLeave(FACTORY, operator, tomorrow.plusDays(1), LeaveType.ANNUAL);
+        addLeave(FACTORY, teammate, tomorrow, LeaveType.SICK);
+        addLeave(OTHER_FACTORY, operator, tomorrow, LeaveType.MARRIAGE);
+        JsonNode response = byDate(tomorrow.plusDays(1), Map.of());
+        assertThat(response.path("status").asText()).isEqualTo("NEED_MORE_INFO");
+        assertThat(response.path("message").asText()).contains("事假", "年假", "待审批", tomorrow.toString())
+                .doesNotContain("病假", "婚假");
+        assertThat(tokens.count()).isZero();
+    }
+
+    @Test
+    void dateHonorsStartAndSwitch() throws Exception {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        addLeave(FACTORY, operator, today, LeaveType.SICK);
+        assertThat(byDate(today, Map.of()).path("message").asText()).contains("假期已开始，请联系主管处理");
+        leaveEnabled.set(false);
+        assertThat(byDate(tomorrow, Map.of()).path("status").asText()).isEqualTo("TOOL_DISABLED");
+        assertThat(tokens.count()).isZero();
+    }
+
+    @Test
+    void selfNameAndDecimalIdAreAcceptedButConflictingSubjectsCannotSeeChoices() throws Exception {
+        operator.setFullName("李四");
+        users.saveAndFlush(operator);
+        var req = approved(operator);
+        for (Map<String, Object> bad : List.<Map<String, Object>>of(Map.of("applicantScope", "UNKNOWN"),
+                Map.of("applicantScope", "OTHER"), Map.of("applicantScope", "SELF", "applicantName", "张三"),
+                Map.of("employeeId", operator.getId() + ".1"))) {
+            assertThat(byDate(tomorrow, bad).path("message").asText()).contains("只能撤回本人");
+        }
+        assertThat(tokens.count()).isZero();
+        assertThat(byDate(tomorrow, Map.of("applicantScope", "SELF", "applicantName", " 李四 ",
+                "employeeId", operator.getId() + ".0")).at("/confirmableAction/previewData/data/leaveRequestId").asText())
+                .isEqualTo(req.getId());
     }
 
     @Test
@@ -785,9 +878,13 @@ class FrontlineLeaveEntryPostgresContractTest {
         when(h.dispatchLlm.chatWithTools(anyString(), anyString(), anyList())).thenReturn(new ChatCompletionResponse());
         when(h.dispatchLlm.hasToolCalls(any())).thenReturn(true);
         Map<String, Object> modelSlots = new java.util.HashMap<>(applicant);
-        modelSlots.putIfAbsent("applicantScope", applicant.containsKey("applicantName") ? "OTHER" : "SELF");
-        modelSlots.put("startDate", tomorrow.toString());
-        modelSlots.put("endDate", tomorrow.toString());
+        if (tool != withdraw || !applicant.containsKey("leaveDate")) {
+            modelSlots.putIfAbsent("applicantScope", applicant.containsKey("applicantName") ? "OTHER" : "SELF");
+        }
+        if (tool != withdraw) {
+            modelSlots.put("startDate", tomorrow.toString());
+            modelSlots.put("endDate", tomorrow.toString());
+        }
         when(h.dispatchLlm.getFirstToolCall(any())).thenReturn(
                 ToolCall.of("leave-slot-fixture", "extract_parameters", mapper.writeValueAsString(modelSlots)));
         var grants = new FrontlineAiWriteGrantService(overrides, new WriteGuardService(), h.configService, h.toolRegistry);

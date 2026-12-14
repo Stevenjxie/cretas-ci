@@ -1,0 +1,57 @@
+package com.cretas.aims.ai.tool.impl.hr;
+
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.service.hr.LeaveRequestService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+class LeaveRequestWithdrawToolContractTest {
+    private final LeaveRequestService leaves = mock(LeaveRequestService.class);
+    private final LeaveRequestWithdrawTool tool = new LeaveRequestWithdrawTool(leaves, mock(UserRepository.class));
+
+    @Test
+    void ownDecimalIdIsSelf() {
+        for (String field : List.of("employeeId", "userId", "applicantUserId")) {
+            for (Object id : List.of("1562.0", 1562.0, " 1562 ", 1562L)) {
+                assertThat(tool.conflictingSubject("F006",
+                        Map.of("applicantScope", "SELF", field, id), 1562L)).isFalse();
+            }
+            assertThat(tool.conflictingSubject("F006", Map.of(field, "1562.01"), 1562L)).isTrue();
+        }
+    }
+
+    @Test
+    void dateOnlyDoesNotDemandInternalId() throws Exception {
+        ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
+        LocalDate date = LocalDate.of(2026, 12, 29);
+        when(leaves.withdrawalToday("F006")).thenReturn(date.minusDays(1));
+        String result = tool.preview(ToolCall.of("date", tool.getToolName(), "{\"leaveDate\":\"2026-12-29\"}"),
+                Map.of("factoryId", "F006", "userId", 1562L));
+        assertThat(result).contains("没有找到你12月29日可撤回的请假");
+        verify(leaves).findOverlappingActive("F006", 1562L, date, date);
+    }
+
+    @Test
+    void unspokenIdCannotDisplaceTheDateAndMissingDateSearchesFuture() {
+        String text = "帮我把 12 月 29 号的请假撤回";
+        String id = java.util.UUID.randomUUID().toString();
+        assertThat(tool.literalRequestId(text, id)).isFalse();
+        assertThat(tool.literalRequestId(text, "29")).isFalse();
+        assertThat(tool.literalRequestId("撤回单号 " + id, id)).isTrue();
+        LocalDate today = LocalDate.of(2026, 12, 15);
+        when(leaves.withdrawalToday("F006")).thenReturn(today);
+        tool.resolveChoices("F006", 1562L, Map.of(), text);
+        verify(leaves).findOverlappingActive("F006", 1562L, today.withDayOfMonth(29), today.withDayOfMonth(29));
+        tool.resolveChoices("F006", 1562L, Map.of(), "撤回我的请假");
+        verify(leaves).findOverlappingActive("F006", 1562L, today.plusDays(1), LocalDate.of(9999, 12, 31));
+    }
+}
