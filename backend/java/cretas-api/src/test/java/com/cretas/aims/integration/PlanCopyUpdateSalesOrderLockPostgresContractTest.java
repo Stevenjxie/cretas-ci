@@ -780,6 +780,57 @@ class PlanCopyUpdateSalesOrderLockPostgresContractTest {
         assertThat(persisted.getOutputOwnership()).isEqualTo(InventoryOwnership.CUSTOMER_OWNED);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = PlanSourceType.class, names = {"CUSTOMER_ORDER", "SAFETY_STOCK"})
+    void webAdminPutEchoesSourceWithoutChangingLinksOrOwnership(PlanSourceType source) throws Exception {
+        boolean linked = source == PlanSourceType.CUSTOMER_ORDER;
+        String id = linked ? tollPlan() : plan(source, null);
+        String itemId = linked ? UUID.randomUUID().toString() : null;
+        tx.executeWithoutResult(s -> {
+            ProductionPlan p = plans.findById(id).orElseThrow();
+            p.setSourceOrderIds(new java.util.ArrayList<>());
+            p.setSourceOrderItemId(itemId);
+            p.setPriority(5);
+        });
+        ProductionPlan before = plans.findById(id).orElseThrow();
+        if (linked) {
+            assertThat(before.getSourceOrderId()).isNotBlank();
+        } else {
+            assertThat(before.getSourceOrderId()).isNull();
+        }
+        assertThat(before.getSourceOrderIds()).isEmpty();
+        assertThat(before.getSourceOrderItemId()).isEqualTo(itemId);
+
+        // plans/list.vue 普通编辑保留空数组，两个单值 ID 为空时序列化会省略该键。
+        String links = linked ? """
+                , "sourceOrderId": "%s", "sourceOrderItemId": "%s"
+                """.formatted(before.getSourceOrderId(), itemId) : "";
+        putPlan(id, """
+                , "expectedCompletionDate": "2026-12-18", "priority": 5,
+                  "estimatedMaterialCost": null, "estimatedLaborCost": null,
+                  "estimatedEquipmentCost": null, "estimatedOtherCost": null,
+                  "notes": "网页修改排产", "planType": "FROM_INVENTORY", "estimatedWorkers": 3,
+                  "sourceType": "%s", "sourceOrderIds": []%s,
+                  "aiConfidence": null, "isMixedBatch": false, "relatedOrders": [], "skipProcessReporting": false
+                """.formatted(source.name(), links))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sourceType").value(source.name()))
+                .andExpect(jsonPath("$.data.sourceOrderIds").isEmpty());
+
+        ProductionPlan after = plans.findById(id).orElseThrow();
+        assertThat(after.getPlannedDate()).isEqualTo(LocalDate.of(2026, 12, 16));
+        assertThat(after.getPlannedQuantity()).isEqualByComparingTo("150");
+        assertThat(after.getNotes()).isEqualTo("网页修改排产");
+        assertThat(after.getSourceType()).isEqualTo(source);
+        assertThat(after.getSourceOrderId()).isEqualTo(before.getSourceOrderId());
+        assertThat(after.getSourceOrderIds()).isEmpty();
+        assertThat(after.getSourceOrderItemId()).isEqualTo(itemId);
+        assertThat(after.getCustomerId()).isEqualTo(before.getCustomerId());
+        assertThat(after.getProcessingMode()).isEqualTo(before.getProcessingMode());
+        assertThat(after.getMaterialSupplyMode()).isEqualTo(before.getMaterialSupplyMode());
+        assertThat(after.getOutputOwnership()).isEqualTo(before.getOutputOwnership());
+    }
+
     private String tollOrder(String customer) {
         String order = contractOrder(customer);
         tx.executeWithoutResult(status -> {

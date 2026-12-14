@@ -6,6 +6,7 @@
  * 两样都没有时后端返回需补清单 (什么都没保存), 本页当场弹出让人填, 填完保存到产品并重新排。不自动派工。
  */
 import { ref, onMounted, computed } from 'vue';
+import StandardCapacity from './StandardCapacity.vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
@@ -460,6 +461,13 @@ async function handleSubmit() {
           </label>
         </div>
         <div v-if="autoBlockReason" class="auto-hint warning" data-testid="aps-block-reason">{{ autoBlockReason }}</div>
+        <StandardCapacity
+          v-if="factoryId && !autoBlockReason && form.planDate"
+          :factory-id="factoryId"
+          :first-day="form.planDate"
+          :line-id="autoForm.productionLineId"
+          :plan-ids="autoForm.planIds"
+        />
       </el-card>
 
       <!-- 两样都没有日产能: 当场补填 (保存到产品后重新排) -->

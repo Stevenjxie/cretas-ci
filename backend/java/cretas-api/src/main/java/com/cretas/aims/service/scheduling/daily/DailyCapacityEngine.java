@@ -173,6 +173,11 @@ public final class DailyCapacityEngine {
 
     /** 带约束排; 结果与 {@code input.jobs()} <b>同序</b> (不是执行顺序)。 */
     public static List<JobOut> schedule(Input input) {
+        return schedule(input, false);
+    }
+
+    // Standard-capacity preview only. A SKU shares one daily ceiling across lines.
+    static List<JobOut> schedule(Input input, boolean shareSkuCapacity) {
         LocalDate firstDay = input.firstDay();
         LocalDate horizonEnd = firstDay.plusDays(MAX_DAYS - 1L);
         Map<String, Job> byKey = new LinkedHashMap<>();
@@ -184,11 +189,16 @@ public final class DailyCapacityEngine {
 
         // 占用表: 产线比例 (本线) / 设备那天被哪个产品用 / 设备那天停用
         Map<LocalDate, BigDecimal> lineUsed = new HashMap<>();
+        Map<String, Map<LocalDate, BigDecimal>> skuUsed = new HashMap<>();
         // 只记已落库的占用: 「产线排满」只对它们说 (本次排的计划先后接着做是正常的, 不算推迟原因)
         Map<LocalDate, String> lineUsedBy = new HashMap<>();
         Map<LocalDate, BigDecimal> fixedLineShare = new HashMap<>();
         Map<String, Map<LocalDate, EquipUse>> equipUse = new HashMap<>();
         for (FixedOccupancy f : input.fixed()) {
+            if (shareSkuCapacity && f.productTypeId() != null && f.shareOfDay() != null && f.shareOfDay().signum() > 0) {
+                skuUsed.computeIfAbsent(f.productTypeId(), k -> new HashMap<>())
+                        .merge(f.date(), f.shareOfDay(), BigDecimal::add);
+            }
             if (f.sameLine() && f.shareOfDay() != null && f.shareOfDay().signum() > 0) {
                 lineUsed.merge(f.date(), f.shareOfDay(), BigDecimal::add);
                 fixedLineShare.merge(f.date(), f.shareOfDay(), BigDecimal::add);
@@ -264,7 +274,8 @@ public final class DailyCapacityEngine {
 
             String myProduct = productKey(job.productTypeId(), job.key());
             BigDecimal capacity = job.capacityPerDay();
-            BigDecimal remaining = job.quantity().setScale(QTY_SCALE, RoundingMode.HALF_UP);
+            int quantityScale = shareSkuCapacity ? Math.max(QTY_SCALE, capacity.scale()) : QTY_SCALE;
+            BigDecimal remaining = job.quantity().setScale(quantityScale, RoundingMode.HALF_UP);
             Map<LocalDate, BigDecimal> tentativeLine = new HashMap<>();
             List<DayOut> days = new ArrayList<>();
             LocalDate day = start;
@@ -298,11 +309,17 @@ public final class DailyCapacityEngine {
                 }
                 BigDecimal used = lineUsed.getOrDefault(day, BigDecimal.ZERO);
                 BigDecimal free = BigDecimal.ONE.subtract(used);
+                if (shareSkuCapacity) {
+                    BigDecimal consumed = skuUsed.getOrDefault(job.productTypeId(), Map.of())
+                            .getOrDefault(day, BigDecimal.ZERO);
+                    free = free.min(BigDecimal.ONE.subtract(consumed));
+                }
                 // 取最近的 2 位, 不是向下取: 真实剩余量一定是 2 位小数 (都是 2 位小数的量相加), 这里唯一的误差来自
                 // 占用比例向上取到 6 位 (如 8/62 → 0.129033), free×capacity 会落成 53.99999… ; 向下取就把 54 读成 53.99
                 // (统一验收 2026-11-10 实测 53.99 + 6.01)。整天被占满 (share = free) 时占用比例不受这里影响。
                 BigDecimal producible = free.signum() <= 0 ? BigDecimal.ZERO
-                        : free.multiply(capacity).setScale(QTY_SCALE, RoundingMode.HALF_UP);
+                        : free.multiply(capacity).setScale(quantityScale,
+                                shareSkuCapacity ? RoundingMode.DOWN : RoundingMode.HALF_UP);
                 if (producible.signum() <= 0) {
                     String by = lineUsedBy.get(day);
                     // 只在已落库的排程自己就占满这天时说; 被本次先排的计划用掉是正常先后, 不算推迟原因
@@ -334,6 +351,10 @@ public final class DailyCapacityEngine {
             }
             lineUsed.putAll(tentativeLine);
             for (DayOut d : days) {
+                if (shareSkuCapacity) {
+                    skuUsed.computeIfAbsent(job.productTypeId(), k -> new HashMap<>())
+                            .merge(d.date(), d.shareOfDay(), BigDecimal::add);
+                }
                 for (String e : job.equipmentIds()) {
                     equipUse.computeIfAbsent(e, k -> new HashMap<>())
                             .putIfAbsent(d.date(), new EquipUse(myProduct, job.label()));
