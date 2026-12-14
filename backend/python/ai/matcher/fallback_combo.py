@@ -389,6 +389,9 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
             failures.setdefault('qwen_act', _reason(ex))
             logger.warning('decision fallback: qwen act failed: %s', str(ex)[:200])
 
+    # 本地模式 (决策云关) 下 qwen_act 直接委托 aliyun_act: 记真实来源, 否则 0.2 门槛又会套到 B 判动作上。
+    if act is not None and act_source == 'qwen_act' and not decision_cloud_enabled():
+        act_source = 'aliyun_act'
     act_clarify = act.get('NEED_CLARIFY', 0.0) if act_source == 'qwen_act' and isinstance(act, dict) else None
 
     def done(fd: FallbackDecision) -> FallbackDecision:

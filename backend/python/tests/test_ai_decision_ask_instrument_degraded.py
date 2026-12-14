@@ -96,3 +96,16 @@ def test_degraded_cancel_act_still_cancels(monkeypatch):
     result, _ = _run(monkeypatch, PROD_1214['查库存'][0], qwen_act=AsyncMock(side_effect=QuotaSkip('quota_skip')),
                      b_act={'CANCEL': .9, 'NEW_TASK': .05, 'NEED_CLARIFY': .05})
     assert result.outcome == 'NONE' and result.reason == 'act_cancel'
+
+
+def test_local_mode_delegation_is_recorded_as_b_act(monkeypatch):
+    """决策云关时 qwen_act 内部直接委托 aliyun_act: 来源要记成 aliyun_act, 同样走降级门槛, 不套 0.2。"""
+    monkeypatch.setattr(llm_router, 'decision_cloud_enabled', lambda: False)
+
+    async def delegated(*_args, **_kwargs):   # 与线上 qwen_act 在本地模式的行为同形: 返回的是 B 判动作的分布
+        return dict(B_ACT)
+
+    result, b_act = _run(monkeypatch, PROD_1214['查库存'][0], qwen_act=delegated)
+    assert b_act.await_count == 0 and 'qwen_act' not in result.failures      # 没有失败, 是委托
+    assert result.timing['askDegradedToBIntent'] == 1 and result.clarify_a is None
+    assert (result.outcome, result.intent) == ('EXECUTE', 'REPORT_INVENTORY')
