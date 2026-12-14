@@ -45,7 +45,8 @@ public class LeaveRequestWithdrawTool extends AbstractBusinessTool implements Pa
                 "description", "用户提到的请假日期，按 YYYY-MM-DD 填写，未提及则省略"));
         fields.put("leaveRequestId", Map.of("type", "string", "description", "仅逐字提取明确提供的请假单号，日期不是单号，不能猜测"));
         fields.put("applicantScope", Map.of("type", "string", "enum", List.of("SELF", "OTHER", "UNKNOWN"),
-                "description", "明确撤回本人请假填 SELF，提到同事或代办填 OTHER，无法判断填 UNKNOWN"));
+                "description", "未提及他人（如“帮我把 12 月 29 号的请假撤回”“撤回我的请假”）填 SELF 或省略，"
+                        + "仅明确提及同事或他人姓名时填 OTHER，仅申请人确有歧义时填 UNKNOWN"));
         fields.put("applicantName", Map.of("type", "string", "description", "代办时提到的姓名或称呼"));
         for (String key : List.of("applicantUserId", "employeeId", "userId")) {
             fields.put(key, Map.of("type", "integer", "description", "仅提取明确给出的员工编号"));
@@ -123,14 +124,14 @@ public class LeaveRequestWithdrawTool extends AbstractBusinessTool implements Pa
             if (!dates.isEmpty()) date = dates.get(0);
         }
         var active = leaves.findOverlappingActive(factoryId, userId,
-                date == null ? today.plusDays(1) : date, date == null ? LocalDate.of(9999, 12, 31) : date);
+                date == null ? today : date, date == null ? LocalDate.of(9999, 12, 31) : date);
         List<Choice> choices = active.stream().filter(req -> req.getStartDate().isAfter(today))
                 .sorted(java.util.Comparator.comparing(LeaveRequest::getStartDate).thenComparing(LeaveRequest::getId))
                 .map(req -> new Choice(req.getId(), req.getStartDate() + " 至 " + req.getEndDate()
                         + " · " + req.getLeaveType().getDisplayName() + " · " + status(req),
                         List.of(req.getLeaveType().getDisplayName()))).toList();
         if (choices.isEmpty()) {
-            if (date != null && !active.isEmpty()) return Resolution.none("假期已开始，请联系主管处理");
+            if (!active.isEmpty()) return Resolution.none("假期已开始，请联系主管处理");
             String when = date == null ? "" : date.getMonthValue() + "月" + date.getDayOfMonth() + "日";
             return Resolution.none("没有找到你" + when + "可撤回的请假");
         }
@@ -139,7 +140,7 @@ public class LeaveRequestWithdrawTool extends AbstractBusinessTool implements Pa
         for (int i = 0; i < choices.size(); i++) {
             message.append("\n").append(i + 1).append(". ").append(choices.get(i).label());
         }
-        return Resolution.many(choices, message.toString(), "请回复序号。", "请带上请假单号重新说明。");
+        return Resolution.many(choices, message.toString(), "请回复序号。", "请说一下要撤回哪天的请假。");
     }
 
     private String status(LeaveRequest req) {

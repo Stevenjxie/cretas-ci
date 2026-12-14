@@ -19,6 +19,14 @@ class LeaveRequestWithdrawToolContractTest {
     private final LeaveRequestWithdrawTool tool = new LeaveRequestWithdrawTool(leaves, mock(UserRepository.class));
 
     @Test
+    void implicitSelfIsExplicitInExtractorInstructions() {
+        var schema = new ObjectMapper().valueToTree(tool.getParametersSchema());
+        assertThat(schema.at("/properties/applicantScope/description").asText())
+                .contains("未提及他人", "SELF 或省略", "帮我把 12 月 29 号的请假撤回", "撤回我的请假",
+                        "仅明确提及同事或他人姓名时填 OTHER", "仅申请人确有歧义时填 UNKNOWN");
+    }
+
+    @Test
     void ownDecimalIdIsSelf() {
         for (String field : List.of("employeeId", "userId", "applicantUserId")) {
             for (Object id : List.of("1562.0", 1562.0, " 1562 ", 1562L)) {
@@ -41,7 +49,7 @@ class LeaveRequestWithdrawToolContractTest {
     }
 
     @Test
-    void unspokenIdCannotDisplaceTheDateAndMissingDateSearchesFuture() {
+    void unspokenIdCannotDisplaceTheDateAndMissingDateIncludesOngoingLeave() {
         String text = "帮我把 12 月 29 号的请假撤回";
         String id = java.util.UUID.randomUUID().toString();
         assertThat(tool.literalRequestId(text, id)).isFalse();
@@ -52,6 +60,6 @@ class LeaveRequestWithdrawToolContractTest {
         tool.resolveChoices("F006", 1562L, Map.of(), text);
         verify(leaves).findOverlappingActive("F006", 1562L, today.withDayOfMonth(29), today.withDayOfMonth(29));
         tool.resolveChoices("F006", 1562L, Map.of(), "撤回我的请假");
-        verify(leaves).findOverlappingActive("F006", 1562L, today.plusDays(1), LocalDate.of(9999, 12, 31));
+        verify(leaves).findOverlappingActive("F006", 1562L, today, LocalDate.of(9999, 12, 31));
     }
 }
