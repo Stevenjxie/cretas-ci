@@ -8,6 +8,7 @@ Includes Zero-Code auto-parse functionality.
 import asyncio
 from hashlib import sha256
 import logging
+import re
 import time
 from typing import Optional, List, Dict, Any
 
@@ -3480,9 +3481,16 @@ class ColumnInfoModel(BaseModel):
     is_key: bool = False
 
 
+# Exclude only the affected word so later labels still protect mixed notes.
+_STRUCTURE_FEE_PAYMENT = re.compile(
+    r"[㐀-鿿](?<!免)费(?!者)"  # 免费 describes a free item, 消费者 a person.
+    r"|[㐀-鿿](?<!新)款(?!式|号)"  # 新款 and 款式 denote styles, 款号 a product code.
+    r"|款项|返利|佣金|押金"
+)
+
+
 def _structure_text(text):
     """Keep ordinary headings and counts, including price labels without figures."""
-    import re
     from datetime import date
     from smartbi.api.chat import _CELL_DATE, _CN_NUMERALS
     from smartbi.services.insight_price_visibility import is_price_label
@@ -3495,18 +3503,15 @@ def _structure_text(text):
     if re.fullmatch(r"\s*款[式号]\s*[A-Za-z]+\d+(?:\s*共\s*\d+\s*件)?\s*", text):
         return text
 
-    # Match fee/payment suffixes regardless of prefix. Exclude non-money uses
-    # locally so a second label in the same note still triggers redaction.
     labelled = (names_money(text.replace("税号", " ")) or is_price_label(text)
                 or contains_amount_label(text)
-                or re.search(r"[㐀-鿿](?<!免)费(?!者)|[㐀-鿿](?<!新)款(?!式|号)"
-                             r"|款项|返利|佣金|押金"
-                             rf"|(?<![㐀-鿿])(?:费|款|合计)(?=[{_CN_NUMERALS}]|[^㐀-鿿]|$)", text))
+                or _STRUCTURE_FEE_PAYMENT.search(text)
+                or re.search(rf"(?<![㐀-鿿])(?:费|款|合计)(?=[{_CN_NUMERALS}]|[^㐀-鿿]|$)", text))
     # Check ratios before generic redaction can consume just the first numeral.
     # A bare Chinese figure can also end a value without 元. Keep heading
     # prefixes like 一季度 and 第一车间 which continue into another word.
     if labelled and re.search(
-        rf"过半|[{_CN_NUMERALS}]\s*(?:成|半|分之\s*[{_CN_NUMERALS}])"
+        rf"过半|[{_CN_NUMERALS}]\s*(?:[块圆]|折|成|半|分之\s*[{_CN_NUMERALS}])"
         rf"|[{_CN_NUMERALS}](?![㐀-鿿])|[{_CN_NUMERALS}][十百千万亿拾佰仟]", text
     ):
         return "（金额已隐藏）"
