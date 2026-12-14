@@ -52,7 +52,7 @@ def wire():
     (A, "deepseek-v4.1-flash-1017", "not_allowlisted"),
     (B, "qwen4-max", None),
     (B, "qwen-plus", "not_allowlisted"),
-    (B, "decision-model-preview", "not_allowlisted"),
+    (B, "decision-model", "not_allowlisted"),
     ("", "qwen4-max", "empty_api_key"),
     (None, "qwen4-max", "empty_api_key"),
     (A, None, "not_allowlisted"),

@@ -293,7 +293,7 @@ LUNA_BODY = {"model": "gpt-6-luna", "input": "用户原话 秘密原文ABC",
              "questions": [{"type": "choice", "name": "intent", "instructions": "规则说明",
                             "choices": [{"value": "MATERIAL_QUERY", "description": "查原料"},
                                         {"value": "BATCH_QUERY", "description": "查批次"}]}]}
-SYSTEMONE_BODY = {"model": "decision-model-preview", "state": "身份 上文 秘密原文ABC",
+SYSTEMONE_BODY = {"model": "decision-model", "state": "身份 上文 秘密原文ABC",
                   "questions": {"intent": {"type": "choice",
                                            "criteria": {"MATERIAL_QUERY": "查原料", "BATCH_QUERY": "查批次"}}}}
 

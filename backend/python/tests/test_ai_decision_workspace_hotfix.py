@@ -315,7 +315,7 @@ def test_action_pool_usage_logged_from_real_entry(prod_1357, monkeypatch, caplog
 from ai import api  # noqa: E402
 from ai.dto import IntentMatchRequest  # noqa: E402
 
-#: 2026-11-30 organizer 在 47 上只读实测 (合成问句): 工作空间 decision-model-preview 对动作题的 P(NEED_CLARIFY)。
+#: 2026-11-30 organizer 在 47 上只读实测 (合成问句): 工作空间 decision-model 对动作题的 P(NEED_CLARIFY)。
 #: 两条阴性句 47 上没量工作空间读数, 这里取 0.95 (同样偏「先问」), 不影响判据: 阴性两条看 logprobs 链。
 WS_ACT_CLARIFY = {"查库存": 0.87, "今天的生产统计": 0.91, "看看工序列表": 0.90,
                   "帮我把那个改一下": 0.95, "把它删了": 0.95}
