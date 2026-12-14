@@ -943,7 +943,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private void verifyAttribution(String factoryId, String mid, LocalDate start, LocalDate end) {
         var missing = em.createNativeQuery("""
                 WITH postings AS (
-                    SELECT c.batch_id AS batch_id FROM material_consumptions c
+                    SELECT c.batch_id AS batch_id, c.source_type = 'TRANSFER_OUT' AS transfer FROM material_consumptions c
                     WHERE c.factory_id = :fid AND c.material_type_id = :mid AND c.deleted_at IS NULL
                       AND c.source_type IS DISTINCT FROM 'TRANSFER_IN'
                       AND (CASE WHEN c.source_type IN %s THEN c.interim_settled_at
@@ -955,30 +955,31 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                                     THEN COALESCE(c.consumed_at,c.consumption_time)
                                 ELSE COALESCE(c.interim_settled_at,c.consumed_at) END) < :untilTime
                     UNION ALL
-                    SELECT l.material_batch_id FROM production_settlement_consumptions l
+                    SELECT l.material_batch_id, false FROM production_settlement_consumptions l
                     JOIN production_settlements s ON s.id = l.settlement_id AND s.factory_id = l.factory_id
                       AND s.production_plan_id = l.production_plan_id
                     WHERE l.factory_id = :fid AND l.material_type_id = :mid AND l.source_type <> 'SEMI_FINISHED'
                       AND l.quantity > 0 AND l.deleted_at IS NULL AND s.deleted_at IS NULL
                       AND s.settled_at >= :fromTime AND s.settled_at < :untilTime
                     UNION ALL
-                    SELECT r.batch_id FROM material_settlement_reversals r
+                    SELECT r.batch_id, false FROM material_settlement_reversals r
                     WHERE r.factory_id = :fid AND r.material_type_id = :mid
                       AND r.reversed_at >= :fromTime AND r.posted_at < :untilTime
                     UNION ALL
-                    SELECT m.stock_id FROM qc_sample_stock_movements m
+                    SELECT m.stock_id, false FROM qc_sample_stock_movements m
                     WHERE m.factory_id = :fid AND m.material_type_id = :mid AND m.deleted_at IS NULL
                       AND m.stock_type = 'MATERIAL_BATCH' AND m.occurred_at >= :fromTime AND m.occurred_at < :untilTime
                     UNION ALL
-                    SELECT w.source_batch_id FROM warehouse_transfer_movements w
+                    SELECT w.source_batch_id, false FROM warehouse_transfer_movements w
                     JOIN internal_transfer_items i ON i.id = w.transfer_item_id AND i.deleted_at IS NULL
                     WHERE w.factory_id = :fid AND i.material_type_id = :mid AND w.kind = 'DISPATCH'
                       AND w.deleted_at IS NULL AND w.created_at >= :fromTime AND w.created_at < :untilTime
                 )
                 SELECT 1 FROM postings p WHERE NOT EXISTS (
                     SELECT 1 FROM material_batches b WHERE b.factory_id = :fid AND b.material_type_id = :mid
-                      AND b.id = p.batch_id AND b.deleted_at IS NULL)
-                """.formatted(REPORT_SOURCES, REPORT_SOURCES)).setParameter("fid", factoryId).setParameter("mid", mid)
+                      AND b.id = p.batch_id AND (b.deleted_at IS NULL OR (p.transfer AND NOT %s)))
+                """.formatted(REPORT_SOURCES, REPORT_SOURCES, customerSql("b")))
+                .setParameter("fid", factoryId).setParameter("mid", mid)
                 .setParameter("fromTime", start.atStartOfDay()).setParameter("untilTime", end.plusDays(1).atStartOfDay())
                 .setMaxResults(1).getResultList();
         if (!missing.isEmpty()) throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
@@ -1279,7 +1280,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     }
 
     /** Old transfers predate consumption tracing; do not count a traced or staged transfer twice. */
-    private BigDecimal legacyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId, boolean customerOnly) {
+    private BigDecimal legacyTransferOut(String factoryId, String materialTypeId, LocalDate start, LocalDate end, String warehouseId, boolean missingSourceOnly) {
         List<?> result = scopedQuery("""
                 SELECT COALESCE(SUM(i.quantity), 0) FROM InternalTransferItem i JOIN i.transfer t
                 WHERE t.sourceFactoryId = :fid AND i.materialTypeId = :mid
@@ -1297,7 +1298,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                   AND NOT EXISTS (SELECT m.id FROM WarehouseTransferMovement m
                     WHERE m.factoryId = t.sourceFactoryId AND m.transferItemId = i.id
                       AND m.kind = 'DISPATCH' AND m.deletedAt IS NULL)
-                """ + customerFilter(customerOnly, "i.sourceBatchId"), warehouseId,
+                """ + (missingSourceOnly ? """
+                  AND NOT EXISTS (SELECT b.id FROM MaterialBatch b WHERE b.id = i.sourceBatchId
+                    AND b.factoryId = t.sourceFactoryId AND b.materialTypeId = i.materialTypeId)
+                """ : ""), warehouseId,
                         "(t.sourceWarehouseId = :warehouseId OR (t.sourceWarehouseId IS NULL AND EXISTS (SELECT wb.id FROM MaterialBatch wb WHERE wb.id = i.sourceBatchId AND wb.factoryId = t.sourceFactoryId AND wb.warehouseId = :warehouseId)))").setParameter("fid", factoryId).setParameter("mid", materialTypeId)
                 .setParameter("start", start).setParameter("end", end)
                 .setParameter("startTime", start.atStartOfDay()).setParameter("endTime", end.plusDays(1).atStartOfDay())
@@ -1469,11 +1473,15 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             BigDecimal quantity = result.isEmpty() ? ZERO : toBD(result.get(0));
             if (isIn) return quantity;
             BigDecimal movementOnly = movementOnlyTransferOut(factoryId, materialTypeId, start, end, warehouseId, customerOnly);
-            // The legacy sourceBatchId was only a first-batch hint, never allocation evidence.
-            if (includeLegacy && !customerOnly && legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId, false).signum() != 0) {
+            // A first-batch hint cannot allocate a mixed transfer. Preserve an evidenced
+            // all-company transfer only if the source exists and no customer stock ever entered.
+            BigDecimal legacy = includeLegacy && !customerOnly
+                    ? legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId, false) : ZERO;
+            if (legacy.signum() != 0 && (hasCustomerOwnedHistory(factoryId, materialTypeId, end)
+                    || legacyTransferOut(factoryId, materialTypeId, start, end, warehouseId, true).signum() != 0)) {
                 throw new UnknownBalance("OWNERSHIP_UNRESOLVED");
             }
-            return quantity.add(movementOnly);
+            return quantity.add(movementOnly).add(legacy);
         } catch (UnknownBalance e) {
             throw e;
         } catch (BusinessException e) {
@@ -1629,7 +1637,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     "  AND a.adjustmentQuantity > 0 " +
                     "  AND a.adjustmentTime >= :start AND a.adjustmentTime < :endPlus1 " +
                     "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL" + " AND NOT " + customerBatch("b.id"), warehouseId,
-                        "b.warehouseId = :warehouseId", " HAVING COUNT(a) = COUNT(b.unitPrice)")
+                        "b.warehouseId = :warehouseId", " GROUP BY b.materialTypeId HAVING COUNT(a) = COUNT(b.unitPrice)")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
                     .setParameter("start", start.atStartOfDay())
@@ -1660,7 +1668,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                     "  AND (LOWER(a.adjustmentType) IN ('loss','damage','decrease') OR a.adjustmentQuantity < 0) " +
                     "  AND a.adjustmentTime >= :start AND a.adjustmentTime < :endPlus1 " +
                     "  AND a.deletedAt IS NULL AND b.deletedAt IS NULL" + " AND NOT " + customerBatch("b.id"), warehouseId,
-                        "b.warehouseId = :warehouseId", " HAVING COUNT(a) = COUNT(b.unitPrice)")
+                        "b.warehouseId = :warehouseId", " GROUP BY b.materialTypeId HAVING COUNT(a) = COUNT(b.unitPrice)")
                     .setParameter("fid", factoryId)
                     .setParameter("mid", materialTypeId)
                     .setParameter("start", start.atStartOfDay())

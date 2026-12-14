@@ -482,6 +482,13 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(line.getTransferInQty()).isEqualByComparingTo("2");
         assertThat(line.getTransferOutQty()).isEqualByComparingTo("2");
         assertThat(line.getClosingQty()).isEqualByComparingTo("10");
+        assertThat(line.getCustomerClosingQty()).isZero();
+        outside.update("UPDATE internal_transfer_items SET source_batch_id=NULL WHERE transfer_id='INV-OLD'");
+        var unallocated = ledger.getLedger(FACTORY, day, day, "M1").getFirst();
+        assertThat(unallocated.isQuantityUnknown()).isTrue();
+        assertThat(unallocated.isAmountUnknown()).isTrue();
+        assertThat(unallocated.getUnknownReason()).isEqualTo("OWNERSHIP_UNRESOLVED");
+        outside.update("UPDATE internal_transfer_items SET source_batch_id='RAW-OLD' WHERE transfer_id='INV-OLD'");
         Long legacyItem = outside.queryForObject("SELECT id FROM internal_transfer_items WHERE transfer_id='INV-OLD'", Long.class);
         insert("warehouse_transfer_movements", cols("factory_id", FACTORY, "transfer_id", "INV-OLD", "transfer_item_id", legacyItem,
                 "kind", "DISPATCH", "operation_id", "old-op", "request_key", "old-partial", "source_batch_id", "RAW-OLD",
