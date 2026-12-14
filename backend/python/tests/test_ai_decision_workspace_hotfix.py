@@ -616,7 +616,7 @@ def test_combo_b_chat_models_never_receive_action_or_intent(prod_1357, monkeypat
                                        [('aliyun_b_vl', 'workspace', 'act')]))
 
 
-@pytest.mark.parametrize("case", ["off", "valid", "partial", "sum", "malformed", "403", "429", "missing", "404"])
+@pytest.mark.parametrize("case", ["off", "valid", "partial", "sum", "malformed", "403", "429", "missing", "404", "primary"])
 def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
     import json
     from common import llm_egress_audit, llm_metrics
@@ -624,6 +624,8 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
     monkeypatch.setenv("LLM_ALIYUN_ENABLED", "0")
     monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "1" if case == "404" else "0")
     monkeypatch.setenv("AI_DECISION_GLM_ENABLED", "0" if case == "off" else "1")
+    monkeypatch.setenv("AI_DECISION_ACTION_PRIMARY", "b" if case == "primary" else "qwen")
+    caplog.set_level("INFO", logger=fc.logger.name)
     monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "offline")
     monkeypatch.setenv("AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES", "1")
     if case == "missing":
@@ -673,7 +675,7 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
     assert response.json()["data"]["bestMatch"]["intentCode"] == "INVENTORY_QUERY", sent
     a, c, b = "aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"
     expected = {"off": ["local"], "missing": [b], "403": [a, c], "429": [a, c],
-                "404": [a], "valid": [a]}.get(case, [a, c, b, "local"])
+                "404": [a], "valid": [a], "primary": [a]}.get(case, [a, c, b, "local"])
     assert [ac for n, ac, _ in sent if n == "intent"] == expected, sent
     if case == "404":
         assert B_URL in workspaces and C_URL in workspaces
@@ -695,3 +697,5 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
     if case == "valid":
         assert "name=intent source=glm_a" in caplog.text
         assert "name=act source=glm_a" in caplog.text
+    if case == "primary":
+        assert "askSource=glm_a_intent" in caplog.text
