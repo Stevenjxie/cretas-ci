@@ -214,6 +214,15 @@ describe('ExcelUpload 异步解析预览: 按价格权限遮盖', () => {
     }
   });
 
+  it('保留部分遮蔽列的可见值', async () => {
+    const wrapper = await parseLarge({
+      previewData: [{ 产品名称: '鸡腿', 数量: 120, 销售额: null }, { 产品名称: null, 数量: 80, 销售额: null }],
+      maskedColumns: ['产品名称', '销售额'], priceRestricted: true,
+    });
+    expect(cells(wrapper, '产品名称')).toEqual(['鸡腿', PRICE_MASKED_TEXT]);
+    wrapper.unmount();
+  });
+
   it('无价格权限: 遮盖列每格「按权限不显示」, 不是空白或 0; 数量与产品照常', async () => {
     const wrapper = await parseLarge({
       previewData: [{ 产品名称: '鸡腿', 数量: 120, 销售额: null }, { 产品名称: '鸡翅', 数量: 80, 销售额: null }],
@@ -317,13 +326,13 @@ describe('detect-regions preview', () => {
       "销售成本"
     ]
   };
-  async function preview() {
+  async function preview(first = original) {
     const shifted = {
       ...original, index: 1, startRow: 5, headerRow: 5, endRow: 8,
       previewCols: ['  ', ...original.previewCols, 'A', 'B', 'C', 'D'],
       previewData: original.previewData.map(row => ['X', ...row, 'a', 'b', 'c', 'd']),
     };
-    detect.mockResolvedValueOnce({ success: true, totalRegions: 2, regions: [original, shifted] });
+    detect.mockResolvedValueOnce({ success: true, totalRegions: 2, regions: [first, shifted] });
     const wrapper = mount(ExcelUpload, { global: { stubs, directives: { loading: () => undefined } } });
     const raw = new File(['x'], 'regions.xlsx');
     await wrapper.findComponent(UploadStub).props('onChange')({ name: raw.name, raw });
@@ -333,6 +342,16 @@ describe('detect-regions preview', () => {
     expect(cards).toHaveLength(2);
     return { wrapper, cards };
   }
+
+  it('renders visible cells in a partially masked region column', async () => {
+    const { wrapper, cards } = await preview({
+      ...original, maskedColumns: [...original.maskedColumns, '产品名称'],
+      previewData: original.previewData.map((row, i) => i === 1 ? [row[0], null, ...row.slice(2)] : row),
+    });
+    expect(cards[0].findAll('.col-stub')[1].findAll('.col-cell').map(c => c.text()))
+      .toEqual(['QA-STAGE-1213-1', PRICE_MASKED_TEXT, 'QA-STAGE-1213-3']);
+    wrapper.unmount();
+  });
 
   it('renders each restricted cell including after a blank header', async () => {
     const { wrapper, cards } = await preview();

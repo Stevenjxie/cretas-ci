@@ -568,8 +568,9 @@ async def test_db_only_skips_upload_answer_with_null_id():
     cache.get.assert_awaited_once_with(FACTORY, query, None)
 
 
+@pytest.mark.parametrize("silent_timeout", [False, True])
 @pytest.mark.parametrize("upload_allowed", [False, True])
-async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_allowed):
+async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_allowed, silent_timeout):
     import asyncio
     from smartbi.services.llm_answer_cache import LlmAnswerCache
     from smartbi.services.query_normalizer import normalize_for_match
@@ -607,6 +608,8 @@ async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_all
                               fetchval=AsyncMock(return_value=None))
 
     async def model(self, prompt, *args, completion, **kwargs):
+        if silent_timeout:
+            return
         yield "经营数据不足，请补充统计范围。"
         completion.completed = True
 
@@ -629,6 +632,13 @@ async def test_legacy_stream_answer_cache_follows_source(monkeypatch, upload_all
     source.assert_awaited_once()
     assert specs == ["UPLOAD" if upload_allowed else "SALES_OR_FINANCE"]
     done = dict(_events(httpx.Response(200, text=body)))["done"]
+    if silent_timeout:
+        assert chat._INCOMPLETE_ANALYSIS_NOTICE in body
+        assert read.await_count == (2 if upload_allowed else 0)
+        for call in read.await_args_list:
+            assert call.args == (FACTORY, normalize_for_match(query), None)
+        write.assert_not_awaited()
+        return
     assert done["success"] and "经营数据不足" in done["answer"]
     if upload_allowed:
         read.assert_awaited_once()

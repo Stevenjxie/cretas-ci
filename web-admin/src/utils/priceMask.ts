@@ -31,9 +31,9 @@ export function maskedKpis(summary: SummaryLike | null | undefined): SmartKPI[] 
   }));
 }
 
-/** 原始行预览的单元格: 被遮盖列一律显示「按权限不显示」(不显示空白, 更不显示 0)。 */
+/** 原始行预览的单元格: 被遮盖列中置空的格子显示「按权限不显示」(不显示空白, 更不显示 0)。 */
 export function previewCell(row: Record<string, unknown>, header: string, maskedColumns?: string[] | null): unknown {
-  if (maskedColumns?.includes(header)) return PRICE_MASKED_TEXT;
+  if (row[header] == null && maskedColumns?.includes(header)) return PRICE_MASKED_TEXT;
   return row[header];
 }
 

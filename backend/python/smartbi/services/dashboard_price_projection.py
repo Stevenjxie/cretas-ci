@@ -95,7 +95,7 @@ def names_money(text: Any) -> bool:
     if not isinstance(text, str):
         return False
     bare = _NOT_MONEY.sub("", text)
-    return insight_price_visibility.is_price_label(bare) or _is_money_key(bare) or bool(_MONEY_NAME.search(bare))
+    return _is_money_key(bare) or bool(_MONEY_NAME.search(bare))
 
 
 def names_operating(text: Any) -> bool:

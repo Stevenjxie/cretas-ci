@@ -235,11 +235,14 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
      * PRICE_CONTAINER_PATH_REGEX above) OR the key itself matches here AND
      * the value is numeric (leaf scalar).
      */
-    private static final String FINANCE_CN = "金额|价格|单价|售价|成本|利润|收入|营收|营业|营业额|销售额|总额|毛利|实付|应收|应付|费用|支出|租金|工资|薪酬|薪资|奖金|补贴|社保|税|增值税|税额|发票|报销|预算|实际额";
-    private static final String FINANCE_KEYS = "price|cost|amount|revenue|profit|expense|salary|wage|bonus|rent|tax|labor|labour";
-    private static final String FINANCE_WORDS = "prices|costs|amounts|revenues|profits|sales|turnover|margins?|prezz[oi]|cost[oi]|import[oi]|ricav[oi]|fatturat[oi]|util[ei]|profitt[oi]|margin[ei]|vendit[ae]";
     private static final Pattern FINANCE_COLUMN_KEY_REGEX = Pattern.compile(
-            "(?i).*(" + FINANCE_CN + "|" + FINANCE_KEYS + "|\\b(?:" + FINANCE_WORDS + ")\\b).*"
+            "(?i).*(" +
+                    "金额|amount|价格|单价|售价|成本|利润|收入|营收|营业" +
+                    "|费用|支出|租金|工资|薪酬|薪资|奖金|补贴|社保" +
+                    "|税|增值税|税额|发票|报销|预算|实际额" +
+                    "|revenue|profit|cost|expense|salary|wage|bonus|rent|tax" +
+                    "|price|labor|labour" +
+                    ").*"
     );
 
     /**

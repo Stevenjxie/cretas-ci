@@ -205,7 +205,7 @@ async def test_viewer_vetoes_suspicious_dimensions(upload):
         ["1200/30", "三万", "一千二百", "￥123", "DEM-01", "人民币", "QA-D02"],
     ])
     assert result["regions"][0]["previewData"] == [
-        [None] * 5 + ["XCG", "QA-D01"], [None] * 5 + ["人民币", "QA-D02"]]
+        ["2026/12/14", "甲", "华北", "500g", "B-01", "XCG", "QA-D01"], [None] * 5 + ["人民币", "QA-D02"]]
 
 
 @pytest.mark.asyncio
@@ -278,7 +278,11 @@ _DIMENSION_CASES = [
     ("二亿区", "二期"),
     ("五千店", "一百店"),
     ("壹仟线", "十线"),
-    ("一百二层", "三成"),
+    ("一百二十层", "三成"),
+    ("三万号", "二十三楼"),
+    ("一千二百组", "二十一号"),
+    ("预算三万", "一百二层"),
+    ("发票五", "发票组"),
     ("应收八", "应收部门"),
     ("工资五", "工资组"),
     ("销售额三", "销售部"),
@@ -306,6 +310,13 @@ async def test_r2_upload_mixed_blank_header(upload):
     assert result["rows"] == [["QA-D01", None, "华东", None], ["QA-D02", None, "华南", None]]
 
 
+@pytest.mark.asyncio
+async def test_r2_upload_weight_units(upload):
+    specs = ["2斤", "2两", "2市斤", "2公斤", "2千克", "2克", "1,000g"]
+    result = await upload("preview", False, [["规格", "单号"], *[[s, "QA-A"] for s in specs], ["2元", "QA-B"]])
+    assert result["rows"] == [[s, "QA-A"] for s in specs] + [[None, "QA-B"]]
+
+
 def test_r2_upload_java_samples_and_units():
     from pathlib import Path
     import re
@@ -321,17 +332,39 @@ def test_r2_upload_java_samples_and_units():
     assert set(units.split("|")) == _PHYSICAL_UNITS
 
 
+@pytest.mark.parametrize("text", ["发票2张", "营业中的门店12家", "预算3个项目"])
+def test_prose_counts_survive_upload_vocabulary(text):
+    from smartbi.api.chat import _restricted_operating_rows
+
+    assert _restricted_operating_rows([{"产品": text, "门店": "成本八元"}]) == [{"产品": text}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["preview", "detect-regions"])
+async def test_partial_dimensions(upload, path):
+    rows = [["单号", "客户", "规格", "备注", "金额"],
+            ["QA-A", "一号店", "1,000g", "2025-12", 98765],
+            ["QA-B", "成本三万", "2斤", "三点五万", 54321],
+            ["QA-C", "华东", "1,000元", "成本三万", 87654]]
+    result = await upload(path, False, rows)
+    if path == "detect-regions":
+        result = result["regions"][0]
+    assert set(result["maskedColumns"]) == {"客户", "规格", "备注", "金额"}
+    assert result.get("rows", result.get("previewData")) == [
+        ["QA-A", "一号店", "1,000g", "2025-12", None],
+        ["QA-B", None, "2斤", None, None], ["QA-C", "华东", None, None, None]]
+
+
 def test_finance_vocabulary_matches_java():
     import re
     from pathlib import Path
-    from smartbi.services import insight_price_visibility as visibility
-    from smartbi.services.dashboard_price_projection import names_money
+    from smartbi.api import chat
 
-    src = Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/security"
-    advice = (src / "PriceFieldResponseAdvice.java").read_text(encoding="utf8")
-    for name in ("FINANCE_CN", "FINANCE_KEYS", "FINANCE_WORDS"):
-        java = re.search(rf'{name} = "([^"]+)";', advice)[1]
-        assert set(java.split("|")) == set(getattr(visibility, "_" + name).split("|"))
-    for word in visibility._FINANCE_CN.split("|"):
-        assert visibility.contains_amount_label(word + "八") and names_money(word), word
-    assert not visibility.contains_amount_label("三成") and not names_money("生产数量")
+    src = Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims/controller"
+    controller = (src / "SmartBIUploadController.java").read_text(encoding="utf8")
+    for name in ("UPLOAD_CN", "UPLOAD_KEYS", "UPLOAD_WORDS"):
+        java = re.search(rf'{name} = "([^"]+)";', controller)[1]
+        assert set(java.split("|")) == set(getattr(chat, "_" + name).split("|"))
+    for word in chat._UPLOAD_CN.split("|"):
+        assert not chat._safe_upload_dimension("客户", word + "八"), word
+    assert chat._safe_upload_dimension("客户", "三成")
