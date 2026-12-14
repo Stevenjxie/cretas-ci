@@ -1,3 +1,4 @@
+import time
 import asyncio
 from contextlib import asynccontextmanager
 import importlib.util
@@ -330,3 +331,127 @@ def test_chat_busy_wait_and_27b_window_share_one_local_budget(configured_router,
     model, cap, started = attempts[-1]
     assert cap == hop_8b
     assert started + cap <= wait_budget + hop_8b + 1e-6
+
+
+def test_router_sends_its_own_attempt_timeout_to_the_local_proxy_only(configured_router, monkeypatch):
+    """入口: call_chain。发给 mini 的每次非流式请求带上本次尝试的超时; 发给别家的不带。"""
+    router, seen = configured_router, []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        seen.append((account, json['model'], timeout.read, (headers or {}).get(router._LOCAL_DEADLINE_HEADER)))
+        if account != 'local_canada' or json['model'] == P27[1]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        return httpx.Response(200, json={'model': P8[1], 'choices': [{'message': {'content': 'a long enough answer'}}]})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    local = [row for row in seen if row[0] == 'local_canada']
+    assert [row[1] for row in local] == [P27[1], P8[1]] and len(seen) > len(local)        # 两类请求都真的发了
+    assert all(row[3] == str(router._local_deadline_ms(row[2])) for row in local)
+    assert all(row[2] * 1000 - 500 <= int(row[3]) < row[2] * 1000 for row in local)   # 早于自己的超时, 最多早 0.5s
+    assert all(row[3] is None for row in seen if row[0] != 'local_canada')
+
+
+@pytest.mark.parametrize('body,flag,counted', [
+    ({'error': 'local_busy'}, 'busy', False), ({'error': 'local_busy'}, None, True),
+    ({'error': 'model_warming'}, None, True), ({'error': 'deadline_exceeded'}, None, True),
+], ids=['busy', 'busy_body_without_header', 'warming', 'deadline'])
+def test_proxy_busy_is_not_a_breaker_failure_but_real_failures_are(configured_router, monkeypatch, body, flag, counted):
+    """入口: call_chain。mini 代理回「到点没轮到槽」(503 local_busy) 说明请求没进模型, 不记熔断;
+    别的 503 / 504 照旧记, 连续 2 次后 60 秒内不再发 (阴性对照)。12-14 线上: 决策层全走本地 8B,
+    并发下两次排队超时就熔断, 之后全部退成点按钮。"""
+    router, sent = configured_router, []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        if account != 'local_canada':
+            return httpx.Response(503, json={'error': 'unavailable'})
+        sent.append(json['model'])
+        return httpx.Response(504 if body['error'] == 'deadline_exceeded' else 503, json=body,
+                              headers={router._LOCAL_BUSY_HEADER: flag} if flag else None)
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    monkeypatch.setenv('LLM_LOCAL_BUSY_WAIT_S', '0')
+    monkeypatch.setenv('LLM_LOCAL_BUSY_STREAK', '99')              # 「连着忙」另有一条测试
+    for _ in range(3):
+        with pytest.raises(router.LLMChainExhausted):
+            asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+    assert sent[:4] == [P27[1], P8[1], P27[1], P8[1]]              # 必然发生: 前两轮两个本地模型都真的发了
+    assert sent.count(P8[1]) == (2 if counted else 3), sent        # 记了熔断 ⇒ 第三轮不再发
+    assert router._cb_should_skip(f'local_canada/{P8[1]}') is counted
+
+
+def test_a_slot_that_stays_busy_does_open_the_breaker_and_a_success_resets_the_run(configured_router, monkeypatch):
+    """复审 P1-b + r3 P1: 槽被占死时 (不带截止时间的流可以占几分钟) 每个请求都先白等一个完整排队时间再回退。
+    从成功之后第一个「没轮到」起过了 LLM_LOCAL_BUSY_STUCK_AFTER_S 且已有 3 个, 才开始记故障; 记到 2 熔断打开,
+    之后立刻走下一跳。中间有一次成功就重新算。"""
+    router, sent, script = configured_router, [], []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        if account != 'local_canada' or json['model'] == P27[1]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        sent.append(json['model'])
+        if script.pop(0) == 'ok':
+            return httpx.Response(200, json={'model': P8[1], 'choices': [{'message': {'content': 'a long enough answer'}}]})
+        return httpx.Response(503, json={'error': 'local_busy'}, headers={router._LOCAL_BUSY_HEADER: 'busy'})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    monkeypatch.setenv('LLM_LOCAL_BUSY_WAIT_S', '0')
+    key = f'local_canada/{P8[1]}'
+
+    def ask():
+        try:
+            asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+        except router.LLMChainExhausted:
+            pass
+
+    monkeypatch.setenv('LLM_LOCAL_BUSY_STUCK_AFTER_S', '0.4')
+    script[:] = ['busy', 'busy', 'busy', 'ok', 'busy', 'busy', 'busy', 'busy', 'busy']
+    ask()
+    time.sleep(0.45)
+    ask()                                                          # 时间到了, 但只有 2 个: 个数不够, 不记
+    assert len(sent) == 2 and router._CB_FAILURES.get(key, 0) == 0
+    ask()                                                          # 第 3 个, 时间也到了: 记 1 次
+    assert router._CB_FAILURES.get(key, 0) == 1 and not router._cb_should_skip(key)
+    ask()                                                          # 成功: 清掉这一段
+    assert router._CB_FAILURES.get(key, 0) == 0
+    for _ in range(3):
+        ask()
+    assert router._CB_FAILURES.get(key, 0) == 0                    # 成功之后重新算, 时间又没到
+    time.sleep(0.45)
+    ask()
+    assert router._CB_FAILURES.get(key, 0) == 1
+    ask()                                                          # 记到 2, 熔断打开
+    assert len(sent) == 9 and router._cb_should_skip(key)
+    ask()                                                          # 打开后不再发给它
+    assert len(sent) == 9
+
+
+def test_a_burst_of_busy_right_after_a_success_does_not_open_the_breaker(configured_router, monkeypatch):
+    """复审 r3 P1: 同一秒进来十个决策调用, 8B 6 秒做完 3 个 (约 2/4/6 秒各成功一次), 其余 7 个在最后一次成功
+    之后的一秒内全部「没轮到」。这是正常排队, 不是槽坏了: 一次熔断都不能记 (默认 15 秒判定时间)。"""
+    router, sent, script = configured_router, [], []
+
+    async def post(url, json, timeout, headers=None, **_):
+        account = url.split('/')[3]
+        if account != 'local_canada' or json['model'] == P27[1]:
+            return httpx.Response(503, json={'error': 'unavailable'})
+        sent.append(json['model'])
+        if script.pop(0) == 'ok':
+            return httpx.Response(200, json={'model': P8[1], 'choices': [{'message': {'content': 'a long enough answer'}}]})
+        return httpx.Response(503, json={'error': 'local_busy'}, headers={router._LOCAL_BUSY_HEADER: 'busy'})
+
+    monkeypatch.setattr(router, '_client_for', lambda account: mock.Mock(post=post))
+    monkeypatch.setenv('LLM_LOCAL_BUSY_WAIT_S', '0')
+    monkeypatch.delenv('LLM_LOCAL_BUSY_STUCK_AFTER_S', raising=False)
+    key = f'local_canada/{P8[1]}'
+    script[:] = ['ok', 'ok', 'ok'] + ['busy'] * 7
+    for _ in range(10):
+        try:
+            asyncio.run(router.call_chain(router.SLOT.INSIGHTS, {'messages': [{'role': 'user', 'content': 'hi'}]}))
+        except router.LLMChainExhausted:
+            pass
+    assert len(sent) == 10                                         # 7 个「没轮到」都真的发到了它, 没被熔断跳过
+    assert router._CB_FAILURES.get(key, 0) == 0 and not router._cb_should_skip(key)
