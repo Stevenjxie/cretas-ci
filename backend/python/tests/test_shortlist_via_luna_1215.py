@@ -8,6 +8,7 @@
 """
 import asyncio
 import json
+import os
 import time
 from types import SimpleNamespace
 
@@ -216,6 +217,7 @@ def _log(tmp_path, now, entries):
                    for tail in entries)
     path = tmp_path / "python-prod.log"
     path.write_text(body, encoding="utf-8")
+    os.utime(path, (now - 30, now - 30))                                    # 日志刚被写过
     return str(path)
 
 
@@ -244,14 +246,35 @@ def test_health_check_three_states_reach_the_alert_file(tmp_path):
     assert _alerts(tmp_path)[-1].startswith("AI SHORTLIST RECOVERED ")
 
 
-@pytest.mark.parametrize("kind", ["missing_log", "field_missing"])
-def test_health_check_not_measured_is_rc_2_and_alerts(tmp_path, kind):
+@pytest.mark.parametrize("kind, reason", [("missing_log", "log_unreadable"), ("field_missing", "field_missing"),
+                                          ("stale_log", "log_stale"), ("bad_timestamps", "timestamp_unparsed")])
+def test_health_check_not_measured_is_rc_2_and_alerts(tmp_path, kind, reason):
+    """「窗口里 0 行」只有在日志是新的、且没有决策流量时才算空闲; 日志挪走了 / 时间戳格式变了都是没量到。"""
     now = time.time()
-    log = str(tmp_path / "nope.log") if kind == "missing_log" else _log(tmp_path, now, [""] * 3)
+    if kind == "missing_log":
+        log = str(tmp_path / "nope.log")
+    elif kind == "field_missing":
+        log = _log(tmp_path, now, [""] * 3)
+    elif kind == "stale_log":
+        log = _log(tmp_path, now - 7200, [" shortlist=ok"] * 3)            # 两小时前写的, 之后再没动过
+    else:
+        log = _log(tmp_path, now, [" shortlist=failed"] * 5)
+        text = open(log, encoding="utf-8").read()
+        with open(log, "w", encoding="utf-8") as f:                         # 时间戳换成认不出的格式
+            f.write("".join("15/12/2026 02:33:05 " + ln[24:] + "\n" for ln in text.splitlines()))
+        os.utime(log, (now - 30, now - 30))
     assert shortlist_health.check(log, str(tmp_path), now) == 2
     lines = _alerts(tmp_path)
     assert len(lines) == 1 and lines[0].startswith("AI SHORTLIST NOT MEASURED ")
-    assert ("log_unreadable" if kind == "missing_log" else "field_missing") in lines[0]
+    assert reason in lines[0]
+
+
+def test_health_check_fresh_log_without_decision_traffic_is_idle(tmp_path):
+    now = time.time()
+    path = tmp_path / "python-prod.log"
+    path.write_text("2026-12-15 02:00:00,000 - httpx - INFO - something else\n", encoding="utf-8")
+    os.utime(path, (now - 30, now - 30))
+    assert shortlist_health.check(str(path), str(tmp_path), now) == 0 and _alerts(tmp_path) == []
 
 
 def test_health_check_that_cannot_write_its_alert_is_rc_2(tmp_path):

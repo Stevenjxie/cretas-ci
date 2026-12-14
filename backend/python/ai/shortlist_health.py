@@ -3,9 +3,11 @@
 12-10 ~ 12-15 线上 ``decision shortlist failed`` 124 次, 没有任何告警: 粗选槽里的模型全部额度用完时,
 非中文的句子候选全错, 一路安静地答错。这里只读决策日志行尾的 ``shortlist=ok|failed|skipped``:
 
-  rc 0  正常 (窗口里没有粗选也算: 仪器在、且为空, 不喊)
+  rc 0  正常 (日志是新的、窗口里没有决策流量也算: 仪器在、且为空, 不喊)
   rc 1  粗选不可用: 窗口内失败 >= ``AI_SHORTLIST_HEALTH_MIN_FAILED`` 次且占粗选次数一半以上
-  rc 2  没量到: 日志读不到 / 窗口里有决策日志却一行都没有 shortlist= 字段 / 告警文件写不了
+  rc 2  没量到: 日志读不到 / 日志文件在窗口内没被写过 (日志挪走了) / 有决策日志行但时间戳一行都认不出 (格式变了) /
+        窗口里有决策日志却一行都没有 shortlist= 字段 / 告警文件写不了。
+        这几种都会让「窗口里 0 行」看起来像空闲, 所以单独判 (measurement-and-wiring 硬约束 4)。
 
 告警文件 ``ai-shortlist-alerts.log`` (文件名含 alert ⇒ scripts/cron/alert-digest.sh 自动发现), 状态变了写一行,
 非 0 状态持续时每 ``AI_SHORTLIST_HEALTH_REPEAT_MIN`` 分钟再写一行。
@@ -45,7 +47,8 @@ def state_dir() -> str:
 
 def read_window(log_path: str, now: float, window_s: int) -> Dict[str, int]:
     """窗口内决策日志行按 shortlist= 字段计数; 读不到文件向上抛 OSError。"""
-    counts = {"lines": 0, "ok": 0, "failed": 0, "skipped": 0, "no_field": 0}
+    counts = {"lines": 0, "ok": 0, "failed": 0, "skipped": 0, "no_field": 0, "unparsed": 0,
+              "log_age_s": int(max(0, now - os.path.getmtime(log_path)))}
     with open(log_path, "rb") as f:
         f.seek(0, os.SEEK_END)
         size = f.tell()
@@ -57,6 +60,7 @@ def read_window(log_path: str, now: float, window_s: int) -> Dict[str, int]:
         try:
             stamp = time.mktime(time.strptime(line[:19], "%Y-%m-%d %H:%M:%S"))
         except ValueError:
+            counts["unparsed"] += 1
             continue
         if not (now - window_s <= stamp <= now + 60):
             continue
@@ -66,7 +70,11 @@ def read_window(log_path: str, now: float, window_s: int) -> Dict[str, int]:
     return counts
 
 
-def judge(counts: Dict[str, int], min_failed: int) -> Tuple[int, str]:
+def judge(counts: Dict[str, int], min_failed: int, window_s: int) -> Tuple[int, str]:
+    if counts["log_age_s"] > window_s:
+        return 2, "log_stale"
+    if not counts["lines"] and counts["unparsed"]:
+        return 2, "timestamp_unparsed"
     if counts["lines"] and counts["no_field"] == counts["lines"]:
         return 2, "field_missing"
     attempts = counts["ok"] + counts["failed"]
@@ -91,7 +99,7 @@ def check(log_path: Optional[str] = None, dir_: Optional[str] = None, now: Optio
     repeat_s = _env_int("AI_SHORTLIST_HEALTH_REPEAT_MIN", 60) * 60
     try:
         counts = read_window(log_path, now, window_s)
-        rc, reason = judge(counts, _env_int("AI_SHORTLIST_HEALTH_MIN_FAILED", 3))
+        rc, reason = judge(counts, _env_int("AI_SHORTLIST_HEALTH_MIN_FAILED", 3), window_s)
     except OSError as ex:
         counts, rc, reason = {}, 2, f"log_unreadable:{type(ex).__name__}"
     state_path = os.path.join(d, STATE_FILE)
