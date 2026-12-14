@@ -46,6 +46,15 @@ describe('uploads/{id}/data 原始行预览', () => {
     expect(text).not.toMatch(/(^|\D)0(\D|$)/);
   });
 
+  it('同一列仅遮蔽被置空的单元格', async () => {
+    const text = await openPreview({
+      headers: ['客户'], data: [{ 客户: '一号店' }, { 客户: null }], total: 2, totalPages: 1,
+      maskedColumns: ['客户'], priceRestricted: true,
+    });
+    expect(text).toContain('一号店');
+    expect(text.split(PRICE_MASKED_TEXT)).toHaveLength(2);
+  });
+
   it('有价格权限: 金额原值显示, 不出现「按权限不显示」', async () => {
     const text = await openPreview({
       headers: HEADERS, data: [{ 产品: '鸡腿', 数量: 120, 销售额: 3200.5 }], total: 1, totalPages: 1,

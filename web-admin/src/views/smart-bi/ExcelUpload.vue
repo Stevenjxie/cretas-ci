@@ -1124,7 +1124,7 @@ function isPriceHeader(header: string): boolean {
                   </div>
                 </template>
                 <template #default="{ row }">
-                  <span v-if="parseResult.maskedColumns?.includes(header)" class="price-masked">{{ PRICE_MASKED_TEXT }}</span>
+                  <span v-if="row[header] == null && parseResult.maskedColumns?.includes(header)" class="price-masked">{{ PRICE_MASKED_TEXT }}</span>
                   <template v-else>{{ previewCell(row, header) }}</template>
                 </template>
               </el-table-column>
@@ -1272,7 +1272,7 @@ function isPriceHeader(header: string): boolean {
                   min-width="90"
                 >
                   <template #default="{ row }">
-                    {{ region.maskedColumns?.includes(col) ? t('common.dashboard.procurement.amountsHidden') : row[idx] }}
+                    {{ row[idx] == null && region.maskedColumns?.includes(col) ? t('common.dashboard.procurement.amountsHidden') : row[idx] }}
                   </template>
                 </el-table-column>
               </el-table>

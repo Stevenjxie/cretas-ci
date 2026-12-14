@@ -699,7 +699,7 @@ public class SmartBIUploadController {
                         .map(DynamicAnalysisService.FieldDefinitionDTO::getOriginalName)
                         .filter(java.util.Objects::nonNull).map(String::strip).collect(java.util.stream.Collectors.toSet());
                 maskedColumns = maskedColumns(headers, rows, denied);
-                rows = keepOperatingCells(rows, maskedColumns);
+                rows = keepOperatingCells(rows, maskedColumns, denied);
             }
 
             TableDataResponse response = TableDataResponse.builder()
@@ -757,7 +757,7 @@ public class SmartBIUploadController {
         rows = rows == null ? List.of() : rows;
         List<String> headers = parsed.getHeaders() == null ? List.of() : parsed.getHeaders();
         List<String> masked = maskedColumns(headers, rows, java.util.Set.of());
-        parsed.setPreviewData(keepOperatingCells(rows, masked));
+        parsed.setPreviewData(keepOperatingCells(rows, masked, java.util.Set.of()));
         parsed.setMaskedColumns(masked);
         parsed.setPriceRestricted(true);
         return parsed;
@@ -846,26 +846,35 @@ public class SmartBIUploadController {
 
     private static final java.util.regex.Pattern CODE_FIELD = java.util.regex.Pattern.compile(
             ".*(?:编码|编号|号|_id|_code|_no)|sku|id|code");
-    private static final String CN_DIGITS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟";
+    private static final String UPLOAD_CN = "金额|价格|单价|售价|成本|利润|收入|营收|营业|营业额|销售额|总额|毛利|实付|应收|应付|费用|支出|租金|工资|薪酬|薪资|奖金|补贴|社保|税|增值税|税额|发票|报销|预算|实际额";
+    private static final String UPLOAD_KEYS = "price|cost|amount|revenue|profit|expense|salary|wage|bonus|rent|tax|labor|labour";
+    private static final String UPLOAD_WORDS = "prices|costs|amounts|revenues|profits|sales|turnover|margins?|prezz[oi]|cost[oi]|import[oi]|ricav[oi]|fatturat[oi]|util[ei]|profitt[oi]|margin[ei]|vendit[ae]";
+    private static final java.util.regex.Pattern UPLOAD_CELL_PRICE_WORDS = java.util.regex.Pattern.compile(
+            "(?i)" + UPLOAD_CN + "|\\b(?:" + UPLOAD_KEYS + "|" + UPLOAD_WORDS + ")\\b");
+
+    private static final String CN_DIGITS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟廿卅卌";
     private static final java.util.regex.Pattern AMOUNT_HINT = java.util.regex.Pattern.compile(
             "[\\p{Nd}\\p{Sc}元]|^[" + CN_DIGITS + "]+$|[" + CN_DIGITS + "]\\s*[块圆点]");
     private static final java.util.regex.Pattern NUMBER_HINT = java.util.regex.Pattern.compile(
             "[\\p{Nd}" + CN_DIGITS + "]");
     private static final java.util.regex.Pattern CN_RUN = java.util.regex.Pattern.compile(
             "([" + CN_DIGITS + "]+)\\s*([号楼店层期区线路栋室班组]|车间)?");
-    private static final java.util.regex.Pattern CN_SCALE = java.util.regex.Pattern.compile("[十百千万亿拾佰仟]");
+    private static final java.util.regex.Pattern CN_SCALE = java.util.regex.Pattern.compile("[十百千万亿拾佰仟廿卅卌]");
 
     private static boolean scaledChineseAmount(String text) {
         var run = CN_RUN.matcher(text);
         while (run.find()) {
-            if (run.group(2) == null && CN_SCALE.matcher(run.group(1)).find()) return true;
+            String number = run.group(1);
+            // Only short identifiers like 十三楼 qualify. A suffix cannot excuse 三万号.
+            if (run.group(2) != null && number.length() <= 3 && !number.matches(".*[千仟万亿].*")) continue;
+            if (CN_SCALE.matcher(number).find()) return true;
         }
         return false;
     }
 
     private static final java.util.regex.Pattern SPEC_UNIT = java.util.regex.Pattern.compile(
             "(?i)[-+]?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*"
-            + "(?:g|kg|t|ml|l|m|cm|mm|小时|分钟|个|箱|袋|件|批|卷|托盘|升|毫升|米|厘米|毫米|公斤|千克|克|吨|秒|度|千瓦时|kwh|wh|pcs)");
+            + "(?:g|kg|t|ml|l|m|cm|mm|小时|分钟|个|箱|袋|件|批|卷|托盘|升|毫升|米|厘米|毫米|斤|两|市斤|公斤|千克|克|吨|秒|度|千瓦时|kwh|wh|pcs)");
 
     private static boolean currencyField(String name) {
         return name != null && CURRENCY_FIELDS.contains(name.strip().toLowerCase(java.util.Locale.ROOT));
@@ -886,7 +895,7 @@ public class SmartBIUploadController {
                 || !monetaryHint(field));
     }
 
-    /** Any suspect dimension cell vetoes that column across the entire result page. */
+    /** Lists columns with any denied cells, including partially visible dimensions. */
     private static List<String> maskedColumns(List<String> headers, List<Map<String, Object>> rows,
                                                java.util.Set<String> denied) {
         var names = new java.util.LinkedHashSet<>(headers);
@@ -904,7 +913,8 @@ public class SmartBIUploadController {
                 || (!operatingMeasure(name) && !operatingDimension(name))).toList();
     }
 
-    private static List<Map<String, Object>> keepOperatingCells(List<Map<String, Object>> rows, List<String> masked) {
+    private static List<Map<String, Object>> keepOperatingCells(List<Map<String, Object>> rows, List<String> masked,
+                                                                 java.util.Set<String> denied) {
         var hidden = new java.util.HashSet<>(masked);
         List<Map<String, Object>> kept = new java.util.ArrayList<>(rows.size());
         for (var row : rows) {
@@ -914,8 +924,16 @@ public class SmartBIUploadController {
             }
             var copy = new java.util.LinkedHashMap<>(row);
             copy.replaceAll((name, value) -> {
+                if (value == null || name == null || denied.contains(name.strip())) return null;
+                if (operatingDimension(name)) {
+                    if (!hidden.contains(name)) return value;
+                    if (name.isBlank()) return null;
+                    return safeDimension(name, value) ? value : null;
+                }
+                if ("备注".equals(name.strip()) && value instanceof String text && validDimensionDate(text.strip())) {
+                    return value;
+                }
                 if (hidden.contains(name)) return null;
-                if (operatingDimension(name)) return value;
                 return value instanceof Number number && Double.isFinite(number.doubleValue()) ? value : null;
             });
             kept.add(copy);
@@ -936,14 +954,15 @@ public class SmartBIUploadController {
         }
         if ((field.equals("spec") || field.equals("规格")) && SPEC_UNIT.matcher(trimmed).matches()) return true;
         if (validDimensionDate(trimmed)) return true;
-        if (NUMBER_HINT.matcher(trimmed).find() && monetaryHint(trimmed)) return false;
+        if (NUMBER_HINT.matcher(trimmed).find() && (monetaryHint(trimmed) || UPLOAD_CELL_PRICE_WORDS.matcher(trimmed).find())) return false;
         if (scaledChineseAmount(trimmed)) return false;
         if (!AMOUNT_HINT.matcher(trimmed).find()) return true;
         boolean product = java.util.Set.of("产品名称", "产品名", "产品", "product", "product_name").contains(field);
         if (!(code && trimmed.matches("[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*"))
                 && !(product && trimmed.matches("[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]\\d+(?:[-_]\\d+)*"))) return false;
         for (String word : trimmed.toUpperCase(java.util.Locale.ROOT).split("[^A-Z]+")) {
-            if (CURRENCIES.contains(word) || CURRENCY_NAMES.contains(word) || monetaryHint(word) || "RS".equals(word) || "YUAN".equals(word)
+            if (CURRENCIES.contains(word) || CURRENCY_NAMES.contains(word) || monetaryHint(word)
+                    || UPLOAD_CELL_PRICE_WORDS.matcher(word).find() || "RS".equals(word) || "YUAN".equals(word)
                     || (!code && "P".equals(word))) return false;
         }
         return true;
