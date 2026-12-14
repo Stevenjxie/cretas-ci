@@ -241,7 +241,9 @@ async def get_analysis_cache(upload_id: int, request: Request):
 @router.post("/analysis-cache/{upload_id}")
 async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: Request):
     """
-    Merge supplied enrichment fields into the upload's JSONB cache.
+    Merge non-empty shared fields into the upload's JSONB cache.
+    Null, {} and [] are frontend placeholders. To clear the cache, use
+    DELETE /analysis-cache/{upload_id} (refresh analysis).
     """
     factory_id = _caller_factory(request)
     if body.factory_id and body.factory_id != factory_id:
@@ -265,12 +267,12 @@ async def save_analysis_cache(upload_id: int, body: SaveCacheRequest, request: R
             previous = (existing.analysis_result or {}) if existing else {}
             payload = dict(previous)
             if visible:
-                changes = body.model_dump(include=set(_SHARED), exclude_unset=True)
+                shared = body.model_dump(include=set(_SHARED))
+                changes = {key: value for key, value in shared.items() if value}
                 payload.update(changes)
                 if "charts" in changes:
-                    payload["chartConfig"] = body.charts[0].get("config") if body.charts else None
-                # Restricted reads fall back to saved charts/KPIs for empty shared values.
-                # Invalidate all role snapshots even on an explicit clear.
+                    payload["chartConfig"] = changes["charts"][0].get("config")
+                # Only a real chart or KPI update makes role-specific fallbacks stale.
                 if "charts" in changes or "kpiSummary" in changes:
                     payload.pop(_RESTRICTED_VIEW, None)
                 # Only a complete pair can retire the precompute flag. Scoped AI below
