@@ -204,7 +204,8 @@ class ToolAccessModeDeclarationTest {
     void everyToolDeclaresItsAccessMode() {
         List<ToolInfo> tools = scanRegisteredTools();
         // The shipped-profit and explicit uploaded-sheet-profit readers add two tools to the 511-tool baseline.
-        assertThat(tools).as("classpath 上应扫到全部工具, 扫不到说明包名或过滤器坏了").hasSize(513);
+        // 2026-12-14 B728: hr_leave_withdraw adds one explicit WRITE/MEDIUM tool with preview.
+        assertThat(tools).as("classpath 上应扫到全部工具, 扫不到说明包名或过滤器坏了").hasSize(514);
         assertThat(tools).extracting(ToolInfo::toolName)
                 .contains("report_shipped_gross_profit", "report_sheet_gross_profit");
 

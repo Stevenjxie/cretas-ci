@@ -46,6 +46,31 @@ public class CompTimeServiceImpl implements CompTimeService {
 
     @Override
     @Transactional
+    public void reverseLeaveUse(String factoryId, Long userId, String leaveId) {
+        // The approval listener is best-effort. A missing debit must never create credit.
+        var debit = ledgerRepository.findBySourceTypeAndSourceRefId(CompTimeSourceType.LEAVE_APPROVED, leaveId);
+        if (debit.isEmpty()) return;
+        var use = debit.get();
+        if (!factoryId.equals(use.getFactoryId()) || !userId.equals(use.getUserId())
+                || use.getTransactionType() != CompTimeTransactionType.USE) {
+            throw new IllegalStateException("调休流水与请假单不符");
+        }
+        var balance = balanceRepository.findForUpdate(factoryId, userId, use.getYearMonth()).orElseThrow();
+        if (ledgerRepository.findBySourceTypeAndSourceRefId(CompTimeSourceType.LEAVE_CANCELLED, leaveId).isPresent()) {
+            return;
+        }
+        balance.setUsedThisMonth(balance.getUsedThisMonth().subtract(use.getHours()));
+        balance.setAvailableHours(balance.getAvailableHours().add(use.getHours()));
+        balance.setLastCalculatedAt(LocalDateTime.now());
+        ledgerRepository.save(CompTimeLedgerEntry.builder()
+                .factoryId(factoryId).userId(userId).yearMonth(use.getYearMonth())
+                .transactionType(CompTimeTransactionType.EARN).hours(use.getHours())
+                .sourceType(CompTimeSourceType.LEAVE_CANCELLED).sourceRefId(leaveId)
+                .balanceAfterHours(balance.getAvailableHours()).operatorId(userId).note("撤回调休假").build());
+    }
+
+    @Override
+    @Transactional
     public CompTimeLedgerEntry addEarn(String factoryId, Long userId, BigDecimal hours,
                                        CompTimeSourceType sourceType, String sourceRefId,
                                        LocalDateTime sourceTime, String note, Long operatorId) {

@@ -64,7 +64,7 @@ class WriteIntentRequiredPermissionContractTest {
                 + " migratedEntries=" + migrated.size());
 
         // 阳性对照: 已知是写的那几个必须被判成写 —— 判定器坏了 (全判读) 时这里先红, 而不是「0 个写意图 ⇒ 全过」
-        assertThat(writes).containsKeys("RECEIVE_CONFIRM_CREATE", "QUALITY_CHECK_CREATE", "PRODUCTION_PLAN_CREATE",
+        assertThat(writes).containsKeys("HR_LEAVE_WITHDRAW", "RECEIVE_CONFIRM_CREATE", "QUALITY_CHECK_CREATE", "PRODUCTION_PLAN_CREATE",
                 "SHIPMENT_CREATE", "FINANCE_PAYMENT_RECORD");
         assertThat(writes.size()).as("写意图数量级 (目录 270 个意图里约 1/3 是写)").isGreaterThan(50);
 
@@ -113,7 +113,8 @@ class WriteIntentRequiredPermissionContractTest {
             if (toolCodes == null) toolCodes = Set.of();
             for (String c : codes) {
                 // 本人请假是已登记的专用写码。工具声明的权限上限仍在下面完整校验。
-                if ("HR_LEAVE_SUBMIT".equals(code) && PermissionService.LEAVE_SUBMIT_SELF_PERMISSION.equals(c)) {
+                if (Set.of("HR_LEAVE_SUBMIT", "HR_LEAVE_WITHDRAW").contains(code)
+                        && PermissionService.LEAVE_SUBMIT_SELF_PERMISSION.equals(c)) {
                     if (!toolCodes.contains(c)) bad.add(code + ": 工具未声明 " + c);
                     continue;
                 }
@@ -193,12 +194,14 @@ class WriteIntentRequiredPermissionContractTest {
     @Test
     void frontlineSelfLeavePassesTheExecutionGateWithTheMigratedPermission() {
         String permission = WriteIntentPermissionSources.migratedPermissions().get("HR_LEAVE_SUBMIT");
+        assertThat(WriteIntentPermissionSources.migratedPermissions().get("HR_LEAVE_WITHDRAW")).isEqualTo(permission);
         assertThat(IntentPermissionGate.splitCodes(permission)).containsExactly(
                 "hr:read", PermissionService.LEAVE_SUBMIT_SELF_PERMISSION, "hr:read_write");
         ExecutionChainHarness chain = ExecutionChainHarness.build(WriteIntentPermissionSources.tools());
         for (String role : FrontlineAiWriteGrantService.FRONTLINE_ROLES.keySet()) {
             assertThat(chain.holds(role, PermissionService.LEAVE_SUBMIT_SELF_PERMISSION)).as(role).isTrue();
             assertThat(chain.passes(role, "HR_LEAVE_SUBMIT", "hr_leave_submit", permission)).as(role).isTrue();
+            assertThat(chain.passes(role, "HR_LEAVE_WITHDRAW", "hr_leave_withdraw", permission)).as(role).isTrue();
         }
     }
 

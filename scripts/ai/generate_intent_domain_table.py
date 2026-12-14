@@ -26,9 +26,9 @@ OUT = ROOT / "backend/java/cretas-api/src/main/resources/ai/intent-domain-table.
 # Python 决策层读的同步副本 (逐字节相同, 由 backend/python/tests/test_intent_domain_scope_contract.py 钉住)
 PY_OUT = ROOT / "backend/python/ai/data/intent-domain-table.json"
 
-CATALOG_VERSION = "2026-12-02.72"
+CATALOG_VERSION = "2026-12-14.73"
 # 本版表内容的摘要 (content_sha256)。改了规则 / 人工清单 / 业务词 / 次域 ⇒ 生成脚本 rc=1, 直到同时升 CATALOG_VERSION 并更新这里。
-CONTENT_SHA256 = "99f1862a4e18d2aaff9aff603b53d4d8ecab85dfac937076e674d1d32df829ed"
+CONTENT_SHA256 = "3fd16497ed365fba27b5113e7848da80f2cd687a157ad7a6935aa30f98769dd5"
 
 DOMAINS = [
     ("PRODUCTION", "生产", "生产计划/批次/工序任务/排产/产能/生产效率与出成率"),
@@ -115,6 +115,7 @@ MANUAL_DOMAIN = {
 
 # Manual action overrides: code -> (action, reason). Beats rules.
 MANUAL_ACTION = {
+    "HR_LEAVE_WITHDRAW": ("UPDATE", "本人撤回请假只更新申请状态，保留申请记录"),
     "ADDITIVE_BOM_COMPLIANCE": ("QUERY", "合规校验结果查询，不改数据；旧分类 ANALYSIS"),
     "PERIOD_CONFIRM_CLOSE": ("APPROVE", "确认关账，是审批流末端的确认动作"),
     "SCALE_TROUBLESHOOT": ("ANALYZE", "诊断电子秤读数异常"),
