@@ -5,7 +5,7 @@
         <el-table-column v-for="header in data.headers" :key="header"
           :prop="header" :label="getColumnLabel(header)" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <span v-if="data.maskedColumns?.includes(header)" class="price-masked">{{ PRICE_MASKED_TEXT }}</span>
+            <span v-if="row[header] == null && data.maskedColumns?.includes(header)" class="price-masked">{{ PRICE_MASKED_TEXT }}</span>
             <template v-else>{{ previewCell(row, header) }}</template>
           </template>
         </el-table-column>

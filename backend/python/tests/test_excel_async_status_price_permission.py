@@ -163,15 +163,15 @@ async def test_price_visible_user_sees_amounts(entry):
 @pytest.mark.parametrize("unsafe", [
     "USD-120", "PRICE-120", "QA-USD-120", "QA_COST_120", "成本120", "120.50", "120",
 ])
-async def test_one_unsafe_product_masks_whole_column(entry, unsafe):
+async def test_one_unsafe_product_masks_only_that_cell(entry, unsafe):
     entry.db.rows = [{"产品名称": "QA-STAGE-1213-1"}, {"产品名称": unsafe}]
     body = (await _status(entry)).json()
     assert body["maskedColumns"] == ["产品名称"]
-    assert body["previewData"] == [{"产品名称": None}, {"产品名称": None}]
+    assert body["previewData"] == [{"产品名称": "QA-STAGE-1213-1"}, {"产品名称": None}]
 
 
 @pytest.mark.parametrize("mixed", [None, "¥1,234", "1,234", "USD-120", "QA_COST_120"])
-async def test_upload_5306_dimensions_checked_as_whole_columns(entry, mixed):
+async def test_upload_5306_cell_preview_keeps_whole_column_summary_veto(entry, mixed):
     from smartbi.api.insight import _restricted_summary_rows
 
     safe = {"订单日期": "2026-12-14", "产品名称": "鸡腿", "产品编码": "P00123",
@@ -184,7 +184,9 @@ async def test_upload_5306_dimensions_checked_as_whole_columns(entry, mixed):
     entry.db.rows = rows
     body = (await _status(entry)).json()
     assert set(body["maskedColumns"]) == set(hidden)
-    assert body["previewData"] == [dict(row, **dict.fromkeys(hidden)) for row in rows]
+    preview = [dict(row, **dict.fromkeys(hidden)) for row in rows]
+    preview[0]["产品编码"] = "P00123"
+    assert body["previewData"] == preview
     projected, _ = _restricted_summary_rows(rows)
     assert projected == [{k: v for k, v in row.items() if k not in hidden} for row in rows]
 

@@ -276,26 +276,36 @@ async def _preview_amounts_visible(request: Request) -> bool:
 
 
 def _masked_preview(rows: list) -> tuple[list, list]:
-    """Use the summary keep-list plus structured preview dimensions, checking every cell.
-
-    Any other column is listed in maskedColumns and every one of its cells is null (shown 按权限不显示, never 0).
-    """
-    from smartbi.api.insight import _restricted_summary_rows
+    """maskedColumns lists headers with any denied cell. Only null cells are hidden."""
+    from smartbi.api.chat import _restricted_operating_rows, _valid_cell_date
     from smartbi.services.insight_price_visibility import parse_operating_quantity
 
-    dict_rows = [row for row in rows if isinstance(row, dict)]
-    projected, _ = _restricted_summary_rows(dict_rows)
     masked: dict = {}
-    for row, safe in zip(dict_rows, projected):
+    view = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        # The summary deliberately vetoes entire columns. Preview each row independently.
+        approved = _restricted_operating_rows([row], sample_only=False, structured=True)
+        safe = approved[0] if approved else {}
+        copy = dict(row)
         for key, value in row.items():
             name = str(key).strip()
-            # Region previews stringify quantities. Compare with the numeric value
-            # already approved by the summary projection, preserving wire types.
-            if isinstance(value, str) and name in safe and safe[name] == parse_operating_quantity(value):
+            if value is None or (isinstance(value, str) and not value.strip()):
                 continue
-            if value is not None and not (isinstance(value, str) and not value.strip()) and safe.get(name) != value:
-                masked.setdefault(str(key), None)
-    view = [{key: (None if str(key) in masked else value) for key, value in row.items()} for row in dict_rows]
+            if name == "备注" and isinstance(value, str) and _valid_cell_date(value.strip()):
+                continue
+            if name in safe and (safe[name] == value or (
+                    isinstance(value, str) and safe[name] == parse_operating_quantity(value))):
+                continue
+            masked.setdefault(str(key), None)
+            copy[key] = None
+        view.append(copy)
+    # Unlabelled columns still fail closed across rows.
+    for row in view:
+        for key in row:
+            if str(key) in masked and not str(key).strip():
+                row[key] = None
     return view, list(masked)
 
 
