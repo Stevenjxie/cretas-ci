@@ -374,9 +374,14 @@ async def generate_text_analysis(
     from .plain_analysis import STYLE, batch_conclusion, commentary
 
     conclusion = batch_conclusion(text)
-    system_role = "你是一位食品加工企业分析师。" + STYLE
+    system_role = (
+        "你是一位服务于食品加工企业的资深分析师。"
+        "请根据提供的数据进行深入分析，给出关键发现和可执行建议。"
+        "要求：引用具体数字，分析因果关系，给出量化建议。"
+        "用中文回复，使用Markdown格式。"
+    )
     if conclusion:
-        system_role += (
+        system_role = "你是一位食品加工企业分析师。" + STYLE + (
             "系统会先展示批次成本结论。只补充不带数字的解释及核对建议。"
             "区间汇总和批次明细口径不同，不得混用。BOM 写作物料清单。"
         )
@@ -406,7 +411,9 @@ async def generate_text_analysis(
                     SLOT.INSIGHTS, payload, timeout=text_analysis_timeout(LLM_TIMEOUT_BASE),
                 )
         raw = result["choices"][0]["message"]["content"]
-        explanation = commentary(raw, computed=bool(conclusion))
+        if not conclusion:
+            return raw
+        explanation = commentary(raw)
         return "\n\n".join(filter(None, (conclusion, explanation)))
     except (EgressRedactionError, LocalModelBusy):
         # 外发被拦 (没有工厂 / 脱敏失败) 不是供应商故障: ⛔ 不重试、不返回空串, 原样抛给调用方报错

@@ -21,7 +21,7 @@ def business_text(text: str) -> str:
     return re.sub(r"[a-zA-Z][a-zA-Z0-9_]*", lambda m: _LABELS.get(field_key(m[0]), m[0]), text)
 
 
-def commentary(text: str, *, computed: bool) -> str:
+def commentary(text: str) -> str:
     """With system facts, keep only qualitative explanations.
 
     Checking membership in a set of numbers would still allow swapping two
@@ -43,7 +43,7 @@ def commentary(text: str, *, computed: bool) -> str:
                 continue
             if re.search(r"[？?]|重新计算|自问自答", sentence):
                 continue
-            if computed and re.search(
+            if re.search(
                 r"\d|[%％‰]|百分之|为零|[零一二三四五六七八九十百千万亿]+元|排名|第[一二三]|最高|最低|高于|低于|合计|总计|相加",
                 sentence,
             ):

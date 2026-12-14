@@ -55,6 +55,12 @@ async def test_conclusion(monkeypatch):
     assert "结论" in str(call.await_args)
 
 
+async def test_unrelated_text_keeps_identifiers(monkeypatch):
+    body = "请核对 product-42 的 BOM。"
+    stub(monkeypatch, body)
+    assert await llm_client.generate_text_analysis("请分析本期报表。") == body
+
+
 async def test_format(monkeypatch):
     stub(monkeypatch, "### **核对领料记录**\n---\n* *建议查看 `BOM`。")
     text = await llm_client.generate_text_analysis(BATCH)

@@ -552,7 +552,7 @@ class CrossSheetAggregator:
             raw = restore_in_scope(result["choices"][0]["message"]["content"])
             if not can_view_prices:
                 return raw
-            explanation = commentary(raw, computed=True)
+            explanation = commentary(raw)
             if not explanation:
                 return facts
             if products or any("收入" in k or k == "销售额"
