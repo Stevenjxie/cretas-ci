@@ -162,4 +162,58 @@ class SelectedTaskClarifyResumeContractTest {
             }
         }
     }
+
+    /**
+     * CONTINUE-RESUME-1215 复审 P2: 模型排在最前的那件事是<b>更早</b>挂起的任务 (第 2 层), 不是栈顶 ⇒ 不恢复, 照旧出选项。
+     * 带 fallbackWriteHeld=1 时 mayResumeSelectedTask 只要求「对得上任意一层挂起任务」, 所以这条只由
+     * clarificationChoosingSuspendedTask 里「排在最前的那件事 == 栈顶挂起任务」那一行守着。
+     */
+    @ParameterizedTest
+    @CsvSource({"EXECUTE", "STREAM"})
+    void heldWriteLeadingAnOlderSuspendedTaskAsksInsteadOfResuming(StreamTurnCollectorEntryParityContractTest.Entry entry)
+            throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(entry);
+        h.role = "operator";
+        h.configService.getIntentByCode("F006", "WORK_PROCESS_TASK_COMPLETE").orElseThrow();
+        h.intent("WORK_PROCESS_TASK_START", "开始工序", "work_process_task_start",
+                com.cretas.aims.ai.tool.ToolExecutor.AccessMode.WRITE);
+        h.intent("CONTEXT_CONTINUE", "继续上一件事", "context_continue",
+                com.cretas.aims.ai.tool.ToolExecutor.AccessMode.READ);
+        when(h.permissionGate.check(any(), eq(1707L), eq(h.role)))
+                .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+        var older = ConversationSession.createForParameterCollection("F006", 1707L,
+                "WORK_PROCESS_TASK_COMPLETE", List.of(), "请提供任务");
+        older.setSessionId("slot-older");
+        older.setCollectedParameters(Map.of("actualQuantity", "100"));
+        older.suspend(LocalDateTime.now().minusMinutes(5));
+        var top = ConversationSession.createForParameterCollection("F006", 1707L,
+                "WORK_PROCESS_TASK_START", List.of(), "请提供任务");
+        top.setSessionId("slot-top");
+        top.suspend(LocalDateTime.now());
+        when(h.sessionRepository.findSuspendedByFactoryAndUser("F006", 1707L)).thenAnswer(inv ->
+                java.util.stream.Stream.of(top, older)
+                        .filter(s -> s.getStatus() == ConversationSession.SessionStatus.SUSPENDED).toList());
+        when(h.sessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        var state = new ConversationTaskStateService(h.sessionRepository);
+        state.setEnabled(true);
+        ReflectionTestUtils.setField(state, "writeConversationAdmission", mock(WriteConversationAdmission.class));
+        var match = IntentMatchResult.builder().confidence(0.0)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(true)
+                .questionType(QuestionType.OPERATIONAL_COMMAND)
+                .timingMs(Map.of("fallbackWriteHeld", 1L))
+                .topCandidates(List.of(
+                        IntentMatchResult.CandidateIntent.builder().intentCode("CONTEXT_CONTINUE").confidence(0.3).build(),
+                        IntentMatchResult.CandidateIntent.builder().intentCode("WORK_PROCESS_TASK_COMPLETE").confidence(0.25).build(),
+                        IntentMatchResult.CandidateIntent.builder().intentCode("WORK_PROCESS_TASK_START").confidence(0.1).build()))
+                .build();
+        h.recognizerAnswers(match);
+        h.build();
+        ReflectionTestUtils.setField(h.sse, "taskStateService", state);
+        var response = h.send(IntentExecuteRequest.builder().userInput("继续报工").mode("OPERATE").context(Map.of()).build());
+        assertThat(response.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(String.valueOf(response.getMessage())).doesNotContain("回到刚才");
+        assertThat(older.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
+        assertThat(top.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
+        verify(h.toolDispatch, never()).executeWithTool(any(), anyString(), any(), any(), any(), any(), any());
+    }
 }
