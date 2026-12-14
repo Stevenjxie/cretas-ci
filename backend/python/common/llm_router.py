@@ -4225,25 +4225,35 @@ class DecisionChoiceDistribution(dict):
         self.account = account
 
 
-def _choice_request(state, choices, name):
+def _choice_request(state, choices, name, *, compact=False):
     """Ollama proxy strips logprobs. Request the original criteria as a typed distribution."""
     import math
 
     criteria = dict(choices)
     if not criteria or len(criteria) != len(choices):
         raise ValueError("decision choices must be non-empty and unique")
+    values = list(criteria)
+    if compact:
+        keys = {str(i): key for i, key in enumerate(values, 1)}
+        criteria = {i: criteria[key] for i, key in keys.items()}
     question = {name: {"type": "choice", "criteria": criteria}}
     distribution = {"type": "object", "required": list(criteria), "additionalProperties": False,
                     "properties": {k: {"type": "number", "minimum": 0, "maximum": 1} for k in criteria}}
     schema = {"type": "object", "required": ["probabilities"], "additionalProperties": False,
               "properties": {"probabilities": distribution}}
+    if compact:
+        del distribution["required"]
+        distribution["minProperties"] = 1
+        output = '仅输出单行紧凑 JSON {"probabilities":{"选项编号":概率}}。列出所有非零概率，省略概率为零的编号，概率之和为1。'
+    else:
+        output = schema
     payload = {
         "messages": [{"role": "user", "content": json.dumps(
-            {"state": state, "questions": question, "response_schema": schema,
+            {"state": state, "questions": question, "response_schema": output,
              "sum(probabilities)": 1}, ensure_ascii=False)}],
         "response_format": {"type": "json_schema", "json_schema": {
             "name": "probabilities", "strict": True, "schema": schema}},
-        "temperature": 0, "max_tokens": 64 + 32 * len(criteria),
+        "temperature": 0, "max_tokens": 8 + 8 * len(criteria) if compact else 1536,
     }
 
     def parse(content):
@@ -4251,7 +4261,13 @@ def _choice_request(state, choices, name):
             answer = json.loads(content)
         except (ValueError, TypeError):
             return None
-        dist = _systemone_choice({"answers": {name: answer}}, name, list(criteria))
+        if compact:
+            probs = answer.get("probabilities") if isinstance(answer, dict) else None
+            if not isinstance(probs, dict) or not probs.keys() <= keys.keys():
+                return None
+            # Omitted entries contribute zero. Never redistribute missing mass.
+            answer = {"probabilities": {key: probs.get(i, 0) for i, key in keys.items()}}
+        dist = _systemone_choice({"answers": {name: answer}}, name, values)
         return dist if dist and math.isclose(sum(dist.values()), 1, abs_tol=0.01) else None
 
     return payload, parse
@@ -4269,13 +4285,12 @@ async def local_choice(state, choices, *, name, timeout):
 
 
 async def _typed_choice(state, choices, name, timeout, account):
-    payload, parse = _choice_request(state, choices, name)
+    payload, parse = _choice_request(state, choices, name, compact=not account)
     pair = None
     source = "local"
     if account:
         pair = (account, "glm-5.4")
         source = "glm_" + account.split("_")[1]
-        payload["max_tokens"] = 1536
     elif decision_cloud_enabled():
         pair = _LOCAL_PAIR
     token = _CHOICE_PAIR.set(pair)

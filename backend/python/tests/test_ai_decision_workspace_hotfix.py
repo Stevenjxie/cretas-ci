@@ -616,14 +616,16 @@ def test_combo_b_chat_models_never_receive_action_or_intent(prod_1357, monkeypat
                                        [('aliyun_b_vl', 'workspace', 'act')]))
 
 
-@pytest.mark.parametrize("case", ["off", "valid", "partial", "sum", "malformed", "403", "429", "missing", "404", "primary"])
+@pytest.mark.parametrize("case", ["off", "valid", "partial", "sum", "malformed", "403", "429", "missing", "404", "primary",
+                                  "local_full", "local_wrong", "local_sum"])
 def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
     import json
     from common import llm_egress_audit, llm_metrics
 
     monkeypatch.setenv("LLM_ALIYUN_ENABLED", "0")
     monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "1" if case == "404" else "0")
-    monkeypatch.setenv("AI_DECISION_GLM_ENABLED", "0" if case == "off" else "1")
+    local_only = case == "off" or case.startswith("local_")
+    monkeypatch.setenv("AI_DECISION_GLM_ENABLED", "0" if local_only else "1")
     monkeypatch.setenv("AI_DECISION_ACTION_PRIMARY", "b" if case == "primary" else "qwen")
     caplog.set_level("INFO", logger=fc.logger.name)
     monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "offline")
@@ -655,6 +657,16 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
             return httpx.Response(int(case), json=FREE_TIER_EXHAUSTED)
         win = WINNER[name]
         probs = {k: float(k == win) for k in question["criteria"]}
+        if account == "local":
+            label = {"intent": "查询库存", "act": "开始一个新任务"}[name]
+            index, = [k for k, desc in question["criteria"].items() if label in desc]
+            probs = {index: 1}
+            if case == "local_full":
+                probs = {k: float(k == index) for k in question["criteria"]}
+            elif case == "local_wrong":
+                probs["0"] = 0
+            elif case == "local_sum":
+                probs[index] = .95
         if name == "intent" and account != "local":
             if case == "partial":
                 probs = {"ORDER_LIST": 1}
@@ -672,10 +684,23 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
         response = _post_match(monkeypatch, f"查库存 {PHONE}")
     finally:
         asyncio.run(inner.aclose())
+    assert response.status_code == 200
+    for name, account, body in sent:
+        criteria = json.loads(body["messages"][0]["content"])["questions"][name]["criteria"]
+        if account == "local":
+            assert list(criteria) == [str(i + 1) for i in range(len(criteria))]
+            assert body["max_tokens"] == 8 + 8 * len(criteria)
+        else:
+            assert WINNER[name] in criteria and body["max_tokens"] == 1536
+    if case in ("local_wrong", "local_sum"):
+        assert sent and sent[0][:2] == ("intent", "local")
+        assert "invalid (bad_distribution)" in caplog.text
+        assert not response.json()["data"].get("bestMatch")
+        return
     assert response.json()["data"]["bestMatch"]["intentCode"] == "INVENTORY_QUERY", sent
     a, c, b = "aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"
     expected = {"off": ["local"], "missing": [b], "403": [a, c], "429": [a, c],
-                "404": [a], "valid": [a], "primary": [a]}.get(case, [a, c, b, "local"])
+                "404": [a], "valid": [a], "primary": [a], "local_full": ["local"]}.get(case, [a, c, b, "local"])
     assert [ac for n, ac, _ in sent if n == "intent"] == expected, sent
     if case == "404":
         assert B_URL in workspaces and C_URL in workspaces
@@ -686,8 +711,9 @@ def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
         assert not llm_router._quota_should_skip(c + "/glm-5.4")
         assert [ac for n, ac, _ in sent if n == "act"] == [c]
     cloud = [body for _, ac, body in sent if ac != "local"]
-    if case == "off":
+    if local_only:
         assert not cloud
+        assert [n for n, _, _ in sent] == ["intent", "act"]
         return
     assert cloud and all(PHONE not in str(body) for body in cloud)
     assert all("enable_thinking" not in body and body["temperature"] == 0 and
