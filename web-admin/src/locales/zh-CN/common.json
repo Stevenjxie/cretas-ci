@@ -2438,7 +2438,7 @@
   "common.pageAiCtx.processOutput": "工序产出分布",
   "common.costVariance.hidden": "因权限已隐藏",
   "common.costVariance.price": "你没有采购价查看权限，单价与逐项金额已隐藏",
-  "common.costVariance.cost": "你没有经营成本查看权限，成本合计和差异已隐藏",
+  "common.costVariance.cost": "无经营成本查看权限，合计和差异已隐藏",
   "common.costVariance.missing": "无法比较",
   "common.pageAiCtx.costVariance": "成本差异",
   "common.pageAiCtx.costVarianceSummary": "成本差异汇总",
