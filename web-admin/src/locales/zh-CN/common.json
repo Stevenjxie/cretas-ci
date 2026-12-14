@@ -1,4 +1,11 @@
 {
+  "common.inventorySnapshot.skipped": "未计入库存快照：{material}（{reason}）",
+  "common.inventorySnapshot.unavailable": "无法读取库存快照未计入的物料，请刷新重试",
+  "common.inventorySnapshot.OWNERSHIP_UNRESOLVED": "库存归属未确定",
+  "common.inventorySnapshot.INVALID_SETTLEMENT_REVERSAL": "结算撤销记录异常",
+  "common.inventorySnapshot.LEGACY_OWNERSHIP_UNKNOWN": "旧库存归属不明",
+  "common.inventorySnapshot.NEGATIVE_OWN_STOCK": "库存余额异常",
+  "common.inventorySnapshot.UNKNOWN": "请核对库存台账",
   "common.capacityB.title": "口径 B · 标准产能与负荷",
   "common.capacityB.period": "日历天数",
   "common.capacityB.preview": "查看排产建议",

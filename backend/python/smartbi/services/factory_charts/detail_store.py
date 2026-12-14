@@ -156,6 +156,9 @@ def _prepared(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], 
             unit = unit.rsplit("/", 1)[-1]
         unit = unit.strip()
         engine_meta = item.get("engine") if isinstance(item.get("engine"), Mapping) else {}
+        if source.startswith("historical-inventory ·") and "historyMaterial" in engine_meta:
+            rows = details.history_rows(rows, engine_meta["historyMaterial"], unit_col, unit)
+            unit_col = None
         trusted_quantity_rows = engine_meta.get("detailUnitPolicy") == "trusted_quantity_rows"
         if unit_col and not trusted_quantity_rows and not details._currency_quantity_independent(item, by_source[source]):
             quantity_unit = str(item.get("sourceQuantityUnit", item.get("quantityUnit", "")) or "").strip()

@@ -11,7 +11,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), post: vi.fn(),
+  get: vi.fn(), post: vi.fn(), skips: vi.fn().mockResolvedValue({ success: true, data: [] }),
   auth: { factoryId: 'F006', user: { id: 1 } },
   perm: { canWrite: (_m?: string) => true, canViewPrice: true, getPermissionLevel: vi.fn(), canAccess: vi.fn() },
   list: vi.fn(), del: vi.fn(), setDefault: vi.fn(),
@@ -32,6 +32,7 @@ vi.mock('@/api/voucher', async (orig) => ({
 }));
 
 import ArApPage from '../ar-ap/index.vue';
+vi.mock('@/api/smartbi/common', () => ({ pythonFetch: mocks.skips }));
 import PeriodPage from '../accounting-period/index.vue';
 import TemplatePage from '../voucher-template/index.vue';
 
@@ -252,6 +253,42 @@ describe('accounting-period 期间结账', () => {
     reportReadyAt: '2026-02-01T00:00:00Z', reconciliationStatus: 'PASS', netProfitSnapshot: 12,
   });
   const setup = (rows: unknown[]) => mocks.get.mockResolvedValue({ success: true, data: rows });
+
+  it.each([
+    [403, false],
+    [500, true],
+    [undefined, true],
+  ] as const)('snapshot request status %s shows warning = %s', async (status, warning) => {
+    setup([period('CLOSED'), period('PENDING_CLOSE', 3)]);
+    mocks.skips.mockClear().mockRejectedValueOnce(Object.assign(new Error('fetch failed'), { status }));
+    const w = mount(PeriodPage, { global: { stubs } });
+    await flushPromises();
+    expect(mocks.skips).toHaveBeenCalledTimes(1);
+    expect(w.text().includes('无法读取库存快照')).toBe(warning);
+    expect(btn(w, '确认结账').attributes('disabled')).toBeUndefined();
+  });
+
+  it.each([{}, { success: true, data: [null] }, { success: true, data: [{}] }])(
+    'warns on malformed snapshot response %j', async response => {
+      setup([period('CLOSED')]);
+      mocks.skips.mockResolvedValueOnce(response);
+      const w = mount(PeriodPage, { global: { stubs } });
+      await flushPromises();
+      expect(w.text()).toContain('无法读取库存快照');
+    },
+  );
+
+  it('shows skipped materials and reasons without disabling close', async () => {
+    setup([period('CLOSED'), period('PENDING_CLOSE', 3)]);
+    mocks.skips.mockResolvedValueOnce({ success: true, data: [
+      { periodId: 'p1', materialId: 'RM-42', reason: 'OWNERSHIP_UNRESOLVED' },
+      { periodId: 'p1', materialId: 'RM-43', reason: 'INVALID_SETTLEMENT_REVERSAL' },
+    ] });
+    const w = mount(PeriodPage, { global: { stubs } });
+    await flushPromises();
+    for (const text of ['RM-42', 'RM-43', '归属', '撤销']) expect(w.text()).toContain(text);
+    expect(btn(w, '确认结账').attributes('disabled')).toBeUndefined();
+  });
 
   it('Chinese status and reconciliation result, no English codes', async () => {
     setup([period('CLOSED'), period('OPEN', 2), period('PENDING_CLOSE', 3)]);

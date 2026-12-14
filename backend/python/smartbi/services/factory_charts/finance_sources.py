@@ -29,18 +29,81 @@ WHERE factory_id=$1 AND deleted_at IS NULL AND transaction_type='AR_INVOICE'
  AND payment_status IN ('UNPAID','PARTIALLY_PAID') AND outstanding_amount>0
 ORDER BY id LIMIT 10001
 """
-_HISTORY_QUERY = """
-SELECT (make_date(p.year,p.month,1)+INTERVAL '1 month'-INTERVAL '1 day')::date AS "日期", s.material_type_id AS "原料", s.unit AS "单位",
-       s.closing_qty AS "库存数量"{amount_column}
-FROM inventory_ledger_snapshots s
-JOIN accounting_periods p ON p.id=s.accounting_period_id AND p.factory_id=s.factory_id AND p.deleted_at IS NULL
-WHERE s.factory_id=$1 AND s.deleted_at IS NULL AND s.snapshot_type='PERIOD_CLOSE' AND p.status='CLOSED'
+# CREATE logs only exceptions. A newer regeneration replaces the entire list,
+# including an empty list. A successful close retry can also fill a missing row.
+_PERIODS_AND_SKIPS = """
+WITH periods AS (
+ SELECT p.id, (make_date(p.year,p.month,1)+INTERVAL '1 month'-INTERVAL '1 day')::date AS closing_date
+ FROM accounting_periods p
+ WHERE p.factory_id=$1 AND p.deleted_at IS NULL AND p.status='CLOSED'
  AND ($2::date IS NULL OR make_date(p.year,p.month,1) >= $2)
  AND ($3::date IS NULL OR make_date(p.year,p.month,1) <= $3)
-ORDER BY p.year,p.month,s.material_type_id,s.id LIMIT 10001
+), skips AS (
+ SELECT p.id, p.closing_date, item.key AS material, item.value AS reason
+ FROM periods p
+ CROSS JOIN LATERAL (
+    SELECT o.new_value FROM operation_logs o
+    WHERE o.factory_id=$1 AND o.module='FINANCE' AND o.entity_type='AccountingPeriod'
+      AND o.action IN ('CREATE_INVENTORY_SNAPSHOTS','REGENERATE_INVENTORY_SNAPSHOTS')
+      AND o.success AND o.deleted_at IS NULL
+      AND o.entity_id=CASE WHEN length(p.id)<=100 THEN p.id
+          ELSE 'sha256:' || encode(sha256(convert_to(p.id,'UTF8')),'hex') END
+    ORDER BY o.created_at DESC, o.id DESC LIMIT 1
+ ) audit
+ CROSS JOIN LATERAL jsonb_each_text(audit.new_value->'skippedMaterials') item
+ WHERE NOT EXISTS (
+    SELECT 1 FROM inventory_ledger_snapshots live
+    WHERE live.accounting_period_id=p.id AND live.factory_id=$1 AND live.deleted_at IS NULL
+      AND live.snapshot_type='PERIOD_CLOSE' AND live.material_type_id=item.key
+ )
+)
 """
-HISTORY_SQL = _HISTORY_QUERY.format(amount_column='')
-HISTORY_AMOUNT_SQL = _HISTORY_QUERY.format(amount_column=', s.closing_amount AS "期末库存金额"')
+SKIPS_SQL = _PERIODS_AND_SKIPS + """
+SELECT id AS "periodId", material AS "materialId", reason FROM skips
+ORDER BY closing_date, material LIMIT 10001
+"""
+_HISTORY_QUERY = _PERIODS_AND_SKIPS + """
+SELECT p.closing_date AS "日期", s.material_type_id AS "原料", s.unit AS "单位",
+       s.customer_closing_qty AS "客供数量", s.closing_qty - s.customer_closing_qty AS "自有数量",
+       s.closing_qty AS "库存数量"{amount_column}, NULL::text AS skip_reason
+FROM inventory_ledger_snapshots s JOIN periods p ON p.id=s.accounting_period_id
+WHERE s.factory_id=$1 AND s.deleted_at IS NULL AND s.snapshot_type='PERIOD_CLOSE'
+UNION ALL
+SELECT closing_date, material, NULL, NULL, NULL, NULL{missing_amount}, reason FROM skips
+ORDER BY 1,2,3 LIMIT 10001
+"""
+HISTORY_SQL = _HISTORY_QUERY.format(amount_column='', missing_amount='')
+HISTORY_AMOUNT_SQL = _HISTORY_QUERY.format(
+    amount_column=', s.closing_amount AS "期末库存金额"', missing_amount=', NULL')
+
+_SKIP_LABELS = {
+    'INVALID_SETTLEMENT_REVERSAL': '结算撤销记录异常',
+    'OWNERSHIP_UNRESOLVED': '库存归属未确定',
+    'LEGACY_OWNERSHIP_UNKNOWN': '旧库存归属不明',
+    'NEGATIVE_OWN_STOCK': '库存余额异常',
+}
+
+
+def history_row(record):
+    row = dict(record)
+    reason = row.pop('skip_reason', None)
+    if reason is not None:
+        row['快照状态'] = '未计入：' + _SKIP_LABELS.get(reason, '请核对库存台账')
+    elif '客供数量' in row:
+        legacy = row['客供数量'] is None
+        row['快照状态'] = '旧口径，无法拆分' if legacy else '已拆分，金额仅计自有库存'
+        if legacy and '期末库存金额' in row:
+            row['期末库存金额'] = None
+    return row
+
+
+async def snapshot_skips(factory_id):
+    from .sources import _tenant_rows
+    rows = await _tenant_rows(config.get_cretas_pool, factory_id, SKIPS_SQL, [factory_id, None, None])
+    if len(rows) > 10000:
+        raise ValueError('source limit exceeded')
+    return [{**row, 'reason': row['reason'] if row['reason'] in _SKIP_LABELS else 'UNKNOWN'}
+            for row in rows]
 
 
 def _decimal(value):
@@ -164,6 +227,8 @@ async def load(factory_id, request, access: FinanceAccess, *, auth_request=None,
                 raise ValueError('source limit exceeded')
             if name=='cashflow':
                 rows=cash_rows(rows)
+            if name == 'historical-inventory':
+                rows = [history_row(row) for row in rows]
             frame=pd.DataFrame([dict(row) for row in rows])
             datasets.append(Dataset(frame,name+' · '+title,currency='CNY'))
         except ValueError:

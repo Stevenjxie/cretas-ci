@@ -333,6 +333,14 @@ def _new_context() -> str:
     return secrets.token_urlsafe(24)
 
 
+def history_rows(rows, material, unit_column, unit):
+    # Audit exceptions have no unit or balance. Keep them visible alongside
+    # the selected material, without importing balances from other series.
+    return tuple(row for row in rows if
+                 str(row.get("快照状态", "")).startswith("未计入") or
+                 (str(row.get("原料")) == material and str(row.get(unit_column, "")).strip() == unit))
+
+
 def register(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], request: Any,
              owner: Any, can_price: bool) -> list[dict[str, Any]]:
     """Attach immutable detail contexts to eligible candidates.
@@ -408,6 +416,9 @@ def register(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], r
             if "/" in candidate_unit:
                 candidate_unit = candidate_unit.rsplit("/", 1)[-1]
             candidate_unit = candidate_unit.strip()
+            if source.startswith("historical-inventory ·") and "historyMaterial" in engine_meta:
+                rows = history_rows(rows, engine_meta["historyMaterial"], unit_column, candidate_unit)
+                unit_column = None
             distinct_units = {str(row.get(unit_column, "")).strip() for row in rows} if unit_column else set()
             trusted_quantity_rows = engine_meta.get("detailUnitPolicy") == "trusted_quantity_rows"
             if unit_column and not trusted_quantity_rows and not _currency_quantity_independent(item, dataset):
