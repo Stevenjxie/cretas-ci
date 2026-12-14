@@ -444,6 +444,10 @@ async def test_anonymous_stream_before_body(suffix):
     "1899年12月", "2100/12", "2025年12月32日",
     "运费 2025-12", "合计 2025/12", "货款 2025-12", "2025-12，单价",
     "余额 2025/12", "尾款，2025-12", "2025-12，2026-01，运费",
+    "杂费 2025-12", "包装费 2025-12", "快递费 2025-12", "保险费 2025-12",
+    "差旅费 2025-12", "维修费 2025-12", "罚款 2025-12", "返利 2025-12",
+    "款项 2025-12", "佣金 2025-12", "押金 2025-12", "经费 2025-12",
+    "免费样品，包装费 2025-12", "新款，罚款 2025-12",
 ])
 def test_structure_sensitive_period(note):
     view = excel._structure_text(note)
@@ -459,6 +463,7 @@ def test_structure_reporting_period(note):
     "毛利率 35%", "成本占比 40%", "毛利率35%", "毛利率三成五", "成本占一半",
     "利润率百分之三十", "毛利两成", "本期毛利率 叁成伍", "工资表共3人，毛利两成",
     "工资占比百分之三十", "预算占一半",
+    "成本过半", "运费占三成", "尾款占一半", "佣金占百分之五", "包装费 35%",
 ])
 def test_structure_financial_ratio(text):
     assert excel._structure_text(text) == "（金额已隐藏）"
@@ -468,9 +473,28 @@ def test_structure_financial_ratio(text):
     "合格率 98%", "利润为负", "合格率九成", "出勤率百分之九十", "工资表共3人",
     "工资表共 12 人", "税号 2025-12", "款式 2025-12", "款号 2025-12",
     "免费 2025-12", "综合计划 2025-12",
+    "款式A3", "款式A3 共20件", "款号B12", "新款 2025-12", "免费样品 20 件",
+    "消费者 2025-12", "出勤率过半", "一季度成本", "第一车间运费",
 ])
 def test_structure_non_amount(text):
     assert excel._structure_text(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "尾款 两万", "货款 三千五", "押金 十二万", "运费 一千二", "佣金伍佰",
+    "成本：三", "尾款 三", "返利为两千", "款式A3 尾款 两万", "合计两万", "尾款两万待收",
+])
+def test_structure_unqualified_money(text):
+    assert excel._structure_text(text) == "（金额已隐藏）"
+
+
+@pytest.mark.parametrize("label", [
+    "杂费", "包装费", "快递费", "保险费", "差旅费", "维修费", "罚款", "返利",
+    "款项", "佣金", "押金", "工资表共12人 合计", "款式A3 共20件 货款",
+])
+def test_structure_numeric_money(label):
+    view = excel._structure_text(label + "36000")
+    assert "隐藏" in view and "36000" not in view
 
 
 @pytest.mark.parametrize("text", [
@@ -534,7 +558,8 @@ async def test_structure_titles_and_notes(post, monkeypatch, analysis_cache):
                          dict(col_letter="B", col_index=1, name="毛利率35%",
                               data_type="number", meaning="成本占比 40%", role="measure")],
                 table_type="sales", table_type_confidence=1,
-                notes=["2026年销售金额（元）", "共3件", "核对：98765元，已入账", "87654", "毛利率 35%"]))
+                notes=["2026年销售金额（元）", "共3件", "核对：98765元，已入账", "87654",
+                       "尾款 两万", "运费占三成", "款式A3 共20件", "毛利率 35%"]))
 
     monkeypatch.setattr(excel, "_analyze_excel_structure", analyze)
     view = (await post("analyze-structure", False))["structure"]
@@ -542,6 +567,7 @@ async def test_structure_titles_and_notes(post, monkeypatch, analysis_cache):
     assert view["columns"][0]["name"] == "销售金额（元）"
     assert view["columns"][1]["name"] == view["columns"][1]["meaning"] == "（金额已隐藏）"
     assert view["notes"][-1] == "（金额已隐藏）"
+    assert view["notes"][4:7] == ["（金额已隐藏）", "（金额已隐藏）", "款式A3 共20件"]
     assert view["notes"][:2] == ["2026年销售金额（元）", "共3件"]
     assert "核对" in view["notes"][2] and "已入账" in view["notes"][2]
     full = (await post("analyze-structure", True))["structure"]
@@ -549,3 +575,4 @@ async def test_structure_titles_and_notes(post, monkeypatch, analysis_cache):
     assert full["columns"][1]["name"] == "毛利率35%"
     assert full["columns"][1]["meaning"] == "成本占比 40%"
     assert full["notes"][-1] == "毛利率 35%"
+    assert full["notes"][4:7] == ["尾款 两万", "运费占三成", "款式A3 共20件"]
