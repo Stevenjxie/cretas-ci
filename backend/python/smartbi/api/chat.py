@@ -637,6 +637,7 @@ class GeneralAnalysisRequest(BaseModel):
     auto_select_upload: bool = Field(False, description="Select an upload by model decision after the business lookup")
     query: Optional[str] = Field(None, description="Analysis query/question")
     message: Optional[str] = Field(None, description="Alias for query (Java compat)")
+    batch_cost: bool = False
     data: Optional[List[Dict[str, Any]]] = Field(None, description="Data to analyze")
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context")
     fields: Optional[List[Dict[str, str]]] = Field(None, description="Field mappings")
@@ -1935,8 +1936,11 @@ async def _general_analysis(
     cache_scope = None if no_capture else request_scope(http_request)
     use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture and not selected_upload
                         and not getattr(http_request.state, "auth_method", None))
+    batch_cost = request.batch_cost and not request.allow_tenant_data_fallback and not selected_upload
     cache_key = _make_chat_cache_key(
         "general_analysis_v4",
+        text_version="chat-general-text-v4",
+        batch_cost=batch_cost,
         factory_id=trusted_factory_id,
         trusted_user_id=trusted_user_key,
         trusted_role=trusted_role or "__LEAST_PRIVILEGE__",
@@ -1985,7 +1989,9 @@ async def _general_analysis(
                         nonlocal completed, receipt
                         if locale == DEFAULT_AI_LOCALE:
                             with student_capture.bind_student_call() as receipt:
-                                answer, reason = await text_with_finish_reason(insight_gen.generate_text_analysis(query))
+                                generation = (insight_gen.generate_text_analysis(query, batch_cost=True)
+                                              if batch_cost else insight_gen.generate_text_analysis(query))
+                                answer, reason = await text_with_finish_reason(generation)
                             completed = is_complete_finish_reason(reason)
                             if answer:
                                 _require_chinese_model_answer(answer)
@@ -2000,8 +2006,8 @@ async def _general_analysis(
 
                     key = result_key(cache_scope, "chat-general-text",
                                      (analysis_context, validated_upload_id,
-                                      request.enable_thinking, request.thinking_budget),
-                                     prompt_version="chat-general-text-v3", model_version="insights-routing-v1",
+                                      request.enable_thinking, request.thinking_budget, batch_cost),
+                                     prompt_version="chat-general-text-v4", model_version="insights-routing-v1",
                                      question=query)
                     generated = await cached_response(
                         key, generate_text,
