@@ -392,6 +392,8 @@ class InventoryLedgerSnapshotServiceRegenerateContractTest {
         line.setUnit("kg");
         line.setOpeningQty(new BigDecimal(opening));
         line.setClosingQty(new BigDecimal(closing));
+        line.setCustomerOpeningQty(BigDecimal.ZERO);
+        line.setCustomerClosingQty(BigDecimal.ZERO);
         return line;
     }
 
@@ -410,6 +412,7 @@ class InventoryLedgerSnapshotServiceRegenerateContractTest {
         snapshot.setMaterialTypeId(materialTypeId);
         snapshot.setUnit("kg");
         snapshot.setClosingQty(new BigDecimal(closingQty));
+        snapshot.setCustomerClosingQty(BigDecimal.ZERO);
         snapshot.setSnapshotType(SnapshotType.PERIOD_CLOSE);
         return snapshot;
     }

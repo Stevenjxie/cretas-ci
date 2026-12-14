@@ -19,6 +19,9 @@ import java.util.List;
  */
 public interface InventoryLedgerService {
     /** A missing previous snapshot is only expected while the material is still unquantifiable. */
+    /** Includes deleted batches when checking whether a legacy snapshot can be used. */
+    boolean hasCustomerOwnedHistory(String factoryId, String materialId, LocalDate endInclusive);
+
     boolean hasInvalidReversalLinks(String factoryId, String materialId, String warehouseId);
 
 

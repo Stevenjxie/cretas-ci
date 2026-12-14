@@ -375,6 +375,13 @@ class InventoryLedgerRepairTransactionContractTest {
         InventoryLedgerSnapshot row=new InventoryLedgerSnapshot();row.setMaterialTypeId(id);row.setUnit("kg");row.setClosingQty(BigDecimal.valueOf(quantity));return row;
     }
     private static InventoryLedgerLineDTO line(String id,BigDecimal quantity) {
-        InventoryLedgerLineDTO row=new InventoryLedgerLineDTO();row.setMaterialTypeId(id);row.setUnit("kg");row.setOpeningQty(quantity);row.setClosingQty(quantity);return row;
+        InventoryLedgerLineDTO row = new InventoryLedgerLineDTO();
+        row.setMaterialTypeId(id);
+        row.setUnit("kg");
+        row.setOpeningQty(quantity);
+        row.setClosingQty(quantity);
+        row.setCustomerOpeningQty(BigDecimal.ZERO);
+        row.setCustomerClosingQty(BigDecimal.ZERO);
+        return row;
     }
 }
