@@ -1293,6 +1293,7 @@ _PROSE_DIMENSIONS = {
     "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道",
 }
 _OPERATING_DIMENSIONS = _PROSE_DIMENSIONS | {
+    "备注", "note", "notes", "remark", "remarks", "nota",
     "订单日期", "订单时间", "时间", "年月", "下单时间", "生产日期", "销售日期", "发货日期",
     "order_date", "order_time", "time", "datetime", "timestamp", "time_period", "production_date", "sales_date",
     "编码", "编号", "产品编码", "产品编号", "商品编码", "商品编号", "客户编码", "客户编号", "门店编码", "门店编号",
@@ -1462,7 +1463,9 @@ def _restricted_text_has_amount(text) -> bool:
     return bool(contains_amount_label(text) or contains_amount(text)
                 or _CN_MONEY_UNIT.search(text) or _CN_NUMBER_CELL.fullmatch(text.strip())
                 or any(_CN_SCALE.search(number)
-                       and not (suffix and len(number) <= 3 and not re.search("[千仟万亿]", number))
+                       # A suffix alone cannot distinguish 一百二层 from an embedded amount.
+                       and not (suffix and not re.search("[千仟万亿]", number)
+                                and len(number) <= (2 if "百" in number or "佰" in number else 3))
                        for number, suffix in _CN_RUN.findall(text)))
 
 

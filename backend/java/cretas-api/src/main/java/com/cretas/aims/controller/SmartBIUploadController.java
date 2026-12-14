@@ -785,6 +785,7 @@ public class SmartBIUploadController {
     static final java.util.Set<String> OPERATING_DIMENSIONS = java.util.Set.of(
             "date", "month", "product", "product_name", "category", "store", "region", "channel",
             "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道",
+            "备注", "note", "notes", "remark", "remarks", "nota",
             "订单日期", "订单时间", "时间", "年月", "下单时间", "生产日期", "销售日期", "发货日期",
             "order_date", "order_time", "time", "datetime", "timestamp", "time_period", "production_date", "sales_date",
             "编码", "编号", "产品编码", "产品编号", "商品编码", "商品编号", "客户编码", "客户编号", "门店编码", "门店编号",
@@ -865,8 +866,9 @@ public class SmartBIUploadController {
         var run = CN_RUN.matcher(text);
         while (run.find()) {
             String number = run.group(1);
-            // Only short identifiers like 十三楼 qualify. A suffix cannot excuse 三万号.
-            if (run.group(2) != null && number.length() <= 3 && !number.matches(".*[千仟万亿].*")) continue;
+            // 一百二层 can encode an amount even with a floor suffix. Keep 一百店 and 二十三楼.
+            int limit = number.contains("百") || number.contains("佰") ? 2 : 3;
+            if (run.group(2) != null && number.length() <= limit && !number.matches(".*[千仟万亿].*")) continue;
             if (CN_SCALE.matcher(number).find()) return true;
         }
         return false;
@@ -929,9 +931,6 @@ public class SmartBIUploadController {
                     if (!hidden.contains(name)) return value;
                     if (name.isBlank()) return null;
                     return safeDimension(name, value) ? value : null;
-                }
-                if ("备注".equals(name.strip()) && value instanceof String text && validDimensionDate(text.strip())) {
-                    return value;
                 }
                 if (hidden.contains(name)) return null;
                 return value instanceof Number number && Double.isFinite(number.doubleValue()) ? value : null;
