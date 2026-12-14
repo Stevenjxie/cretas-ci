@@ -1134,6 +1134,9 @@ public class ToolDispatchService {
             var accessFingerprint = access == null ? List.of() : access.fingerprint();
             // Session/parameter keys do not carry the current row scope, which can change between turns.
             boolean cacheableRead = !writeOperation && !boundRead && access != null && access.cacheable()
+                    // Cached text cannot recheck the request token against operational cost access.
+                    && !"processing_batch_detail".equals(tool.getToolName())
+                    && !"report_bom_cost".equals(tool.getToolName())
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
                     && !com.cretas.aims.ai.tool.impl.material.FinishedGoodsReceiptStatusTool.TOOL_NAME.equals(tool.getToolName())
                     && !ROW_SCOPED_READ_TOOLS.contains(tool.getToolName());

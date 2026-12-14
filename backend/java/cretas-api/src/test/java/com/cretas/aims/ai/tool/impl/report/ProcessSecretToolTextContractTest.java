@@ -59,6 +59,8 @@ class ProcessSecretToolTextContractTest {
         ProductTypeRepository productTypes = mock(ProductTypeRepository.class);
         AIContextServiceImpl contexts = new AIContextServiceImpl(bom, reports, batchRepository, productTypes, scope);
         ReportBomCostTool tool = new ReportBomCostTool();
+        // Authorized for operational costs, still subject to process confidentiality.
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", mock(com.cretas.aims.security.PriceMaskResolver.class));
         ReflectionTestUtils.setField(tool, "bomService", bom);
         ReflectionTestUtils.setField(tool, "aiContextService", contexts);
         ReflectionTestUtils.setField(tool, "llmCostScope", scope);
