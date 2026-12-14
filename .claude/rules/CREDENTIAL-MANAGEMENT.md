@@ -42,6 +42,7 @@ paths:
 | 变量 | 用途 | 位置 |
 |------|------|------|
 | `DASHSCOPE_API_KEY` | 通义千问 LLM API Key | `backend/python/.env` |
+| `SMARTBI_EXCEL_EXPORT_ROOT` | SmartBI Excel 批量保存的服务端私有根目录（绝对路径，未配置时禁止保存） | `backend/python/.env` |
 | PostgreSQL 连接 | 在 `.env` 中配置 | `backend/python/.env` |
 
 ---

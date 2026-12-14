@@ -1,4 +1,5 @@
 """HTTP regression for the Excel response boundary. Only remote/model results are deterministic."""
+import errno
 import json
 import secrets
 from io import BytesIO
@@ -77,7 +78,7 @@ def post(monkeypatch):
                 return await client.get("/api/excel/uploads", headers=headers, params=data)
             res = await client.post("/api/excel/" + path, headers=headers,
                                     files={"file": ("test.xlsx", payload or stream.getvalue())}, data=data)
-        if specs:
+        if specs or (path == "analyze-workbook-stream" and grant is False):
             assert specs == ["UPLOAD"]
         if raw:
             return res
@@ -381,7 +382,153 @@ async def test_export_directory(post, tmp_path, monkeypatch, case):
     monkeypatch.setenv("SMARTBI_EXCEL_EXPORT_ROOT", str(root))
     other = tmp_path / "other"
     other.mkdir()
-    (root / "link").symlink_to(other, target_is_directory=True)
+    if case == "link":
+        try:
+            (root / "link").symlink_to(other, target_is_directory=True)
+        except NotImplementedError:
+            pytest.skip("Directory symlinks are unavailable")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314 or exc.errno in (errno.ENOSYS, errno.ENOTSUP):
+                pytest.skip(f"Directory symlink unavailable: {exc}")
+            raise
     name = {"absolute": str(other), "parent": "../other", "link": "link"}[case]
     res = await post("export/batch/save", "internal", raw=True, output_dir=name)
     assert res.status_code == 400 and not list(other.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grant", [False, True])
+async def test_export_sheet_identity(post, grant):
+    book = Workbook()
+    book.active.title = "汇总"
+    sheet = book.create_sheet("收入98765")
+    for page in book:
+        for row in [HEAD, *ROWS, *ROWS]:
+            page.append(row)
+    buf = BytesIO()
+    book.save(buf)
+    expected = sheet.title if grant else "Sheet2"
+    body = await post("export/batch", grant, payload=buf.getvalue(), return_content="true")
+    files = body["files"]
+    sheets = json.loads(files["all_sheets.json"])["sheets"]
+    assert sheets[0]["metadata"]["sheet"] == "汇总"
+    assert sheets[1]["name"] == sheets[1]["metadata"]["sheet"] == body["sheets"][1]["name"] == expected
+    assert any(f"# sheet: {expected}" in value.splitlines() for k, value in files.items() if k.endswith(".csv"))
+    single = await post("export/csv", grant, payload=buf.getvalue(), sheet_index="1")
+    assert single["metadata"]["sheet"] == expected
+    assert f"# sheet: {expected}" in single["content"].splitlines()
+    raw = await post("raw-export", grant, payload=buf.getvalue(), sheet_index="1")
+    assert raw["sheet_name"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", ["", "/"])
+async def test_anonymous_stream_before_body(suffix):
+    from unittest.mock import AsyncMock
+
+    app = FastAPI()
+    app.include_router(excel.router, prefix="/api/excel")
+    middleware = JWTAuthMiddleware(app, jwt_secret=secrets.token_hex(32))
+    receive = AsyncMock(return_value={"type": "http.request", "body": b"", "more_body": False})
+    send = AsyncMock()
+    await middleware({"type": "http", "method": "POST", "path": "/api/excel/analyze-workbook-stream" + suffix,
+                      "headers": [], "query_string": b""}, receive, send)
+    assert send.await_args_list[0].args[0]["status"] == 401
+    receive.assert_not_awaited()
+
+
+@pytest.mark.parametrize("note", [
+    "单价 1200/30 件", "成本 3500-12", "2025年13月", "1200/30", "2025-12-32",
+    "收入 2025年12月", "价 2025/12", "金额：2025-12", "单价 2025/12 件",
+    "2025年2月29日", "2025-00", "成本（含税） 2025-12", "2025-12 单价",
+    "1899年12月", "2100/12", "2025年12月32日",
+    "运费 2025-12", "合计 2025/12", "货款 2025-12", "2025-12，单价",
+    "余额 2025/12", "尾款，2025-12", "2025-12，2026-01，运费",
+])
+def test_structure_sensitive_period(note):
+    view = excel._structure_text(note)
+    assert "隐藏" in view and not any(c.isdecimal() for c in view), view
+
+
+@pytest.mark.parametrize("note", ["2025-12 销售汇总", "2025年12月", "2024/02/29", "2024年2月29日"])
+def test_structure_reporting_period(note):
+    assert excel._structure_text(note) == note
+
+
+@pytest.mark.parametrize("text", ["毛利率 35%", "成本占比 40%", "毛利率35%"])
+def test_structure_financial_ratio(text):
+    assert excel._structure_text(text) == "（金额已隐藏）"
+
+
+@pytest.mark.parametrize("text", ["合格率 98%", "利润为负"])
+def test_structure_non_amount(text):
+    assert excel._structure_text(text) == text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enrolled", [True, False])
+async def test_bearer_workbook_stream(post, monkeypatch, enrolled):
+    from common.llm_client import _egress_factory
+    from services.unified_analyzer import UnifiedAnalyzer
+    from smartbi.services.ai_levels import enrollments
+    from smartbi.tenant_ctx import get_factory_id
+
+    monkeypatch.setattr(enrollments, "factories", frozenset({"EXPORT"} if enrolled else ()))
+    seen = []
+    original = excel._preview_amounts_visible
+
+    async def observe(request):
+        assert "x-internal-secret" not in request.headers
+        assert request.headers["authorization"].startswith("Bearer ")
+        assert request.headers["content-type"].startswith("multipart/form-data")
+        state = request.state
+        assert (state.auth_method, state.factory_id, state.role, state.user_id) == ("jwt", "EXPORT", "viewer", 42)
+        assert getattr(state, "ai_verified_factory", None) == ("EXPORT" if enrolled else None)
+        assert not getattr(state, "upload_price_scope", False)
+        seen.append(await original(request))
+        return seen[-1]
+
+    async def events(self, file_bytes, cache_scope, **kwargs):
+        assert get_factory_id() == _egress_factory() == cache_scope.factory == "EXPORT"
+        assert cache_scope.permission == "viewer"
+        assert load_workbook(BytesIO(file_bytes)).active["D2"].value == 98765
+        yield {"event": "start", "data": {"total_sheets": 1, "sheet_names": ["金额 98765"]}}
+
+    monkeypatch.setattr(excel, "_preview_amounts_visible", observe)
+    monkeypatch.setattr(UnifiedAnalyzer, "analyze_all_sheets_stream", events)
+    before = get_factory_id(), _egress_factory()
+    res = await post("analyze-workbook-stream", False, raw=True)
+    assert res.status_code == 200 and seen == [False]
+    assert res.headers["content-type"].startswith("text/event-stream")
+    assert res.text.startswith("event: start\ndata: ") and "98765" not in res.text
+    assert json.loads(res.text.splitlines()[1][6:]) == {"total_sheets": 1, "sheet_names": [""]}
+    assert (get_factory_id(), _egress_factory()) == before
+
+
+@pytest.mark.asyncio
+async def test_structure_titles_and_notes(post, monkeypatch, analysis_cache):
+    async def analyze(*args):
+        return excel.LLMAnalysisResponse(
+            success=True, structure=dict(
+                success=True, sheet_name="汇总", total_rows=5, total_cols=2,
+                title_rows=[0, 1, -1, 5, 98765], header_rows=[2], data_start_row=3,
+                columns=[dict(col_letter="A", col_index=0, name="销售金额（元）",
+                              data_type="number", meaning="金额 54321 元", role="measure"),
+                         dict(col_letter="B", col_index=1, name="毛利率35%",
+                              data_type="number", meaning="成本占比 40%", role="measure")],
+                table_type="sales", table_type_confidence=1,
+                notes=["2026年销售金额（元）", "共3件", "核对：98765元，已入账", "87654", "毛利率 35%"]))
+
+    monkeypatch.setattr(excel, "_analyze_excel_structure", analyze)
+    view = (await post("analyze-structure", False))["structure"]
+    assert view["title_rows"] == [0, 1]
+    assert view["columns"][0]["name"] == "销售金额（元）"
+    assert view["columns"][1]["name"] == view["columns"][1]["meaning"] == "（金额已隐藏）"
+    assert view["notes"][-1] == "（金额已隐藏）"
+    assert view["notes"][:2] == ["2026年销售金额（元）", "共3件"]
+    assert "核对" in view["notes"][2] and "已入账" in view["notes"][2]
+    full = (await post("analyze-structure", True))["structure"]
+    assert full["notes"][2] == "核对：98765元，已入账"
+    assert full["columns"][1]["name"] == "毛利率35%"
+    assert full["columns"][1]["meaning"] == "成本占比 40%"
+    assert full["notes"][-1] == "毛利率 35%"

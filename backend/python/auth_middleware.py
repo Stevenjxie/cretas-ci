@@ -368,8 +368,11 @@ class JWTAuthMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Skip public prefixes (no JWT required, no internal-secret either)
-        if any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES):
+        # The workbook stream requires authentication before multipart parsing.
+        workbook_stream = path.rstrip("/") == "/api/excel/analyze-workbook-stream"
+        if not workbook_stream and any(
+            path.startswith(prefix) for prefix in PUBLIC_PREFIXES
+        ):
             await self._run_public(scope, receive, send, headers, path)
             return
 
@@ -430,6 +433,11 @@ class JWTAuthMiddleware:
         scope["state"]["username"] = claims.get("sub")
         scope["state"]["role"] = claims.get("role")
         scope["state"]["auth_method"] = "jwt"
+        if workbook_stream:
+            from smartbi.services.ai_levels import enrollments
+            from smartbi.tenant_ctx import is_real_factory
+            if is_real_factory(factory_id) and factory_id in enrollments.factories:
+                scope["state"]["ai_verified_factory"] = factory_id
         scope["state"]["platform_view_marker"] = any(
             key in claims for key in _FACTORY_VIEW_MARKERS
         )
@@ -581,7 +589,6 @@ class JWTAuthMiddleware:
                         "/api/excel/analyze-structure",
                         "/api/excel/smart-analyze",
                         "/api/excel/analyze-workbook",
-                        "/api/excel/analyze-workbook-stream",
                         "/api/excel/uploads",
                         "/api/excel/list-sheets",
                         "/api/excel/analyze-sheets",

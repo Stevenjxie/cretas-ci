@@ -35,7 +35,8 @@ from services.fixed_executor import FixedExecutor
 from services.schema_cache import get_schema_cache
 from services.table_classifier import TableClassifier
 
-from smartbi.services.dashboard_price_projection import safe_text
+from smartbi.services.dashboard_price_projection import names_money, safe_text
+from smartbi.services.insight_price_visibility import contains_amount, contains_amount_label, redact_amounts
 from smartbi.api.excel_async import _masked_preview, _preview_amounts_visible
 
 logger = logging.getLogger(__name__)
@@ -364,14 +365,22 @@ def _headers(values):
     return [_header(value) for value in values]
 
 
-def _structural_metadata(metadata):
+def _export_sheet_name(name, index):
+    return _header(name) or f"Sheet{index + 1}"
+
+
+def _structural_metadata(metadata, index):
     fields = ("sheet", "header_rows", "data_start_row", "row_count", "column_count")
-    return {k: v for k, v in (metadata or {}).items() if k in fields}
+    view = {k: v for k, v in (metadata or {}).items() if k in fields}
+    if "sheet" in view:
+        view["sheet"] = _export_sheet_name(view["sheet"], index)
+    return view
 
 
-def _project_sheet(data):
+def _project_sheet(data, index):
     data.rows, _ = _masked_preview(data.rows)
-    data.metadata = _structural_metadata(data.metadata)
+    data.metadata = _structural_metadata(data.metadata, index)
+    data.source_sheet = data.metadata.get("sheet") or _export_sheet_name(data.source_sheet, index)
     data.context = None
     for col in data.columns:
         if not _header(col.name):
@@ -383,6 +392,7 @@ def _project_sheet(data):
 
 
 def _project_raw(data):
+    data.sheet_name = _export_sheet_name(data.sheet_name, data.sheet_index)
     # Raw rows have no schema. Only the first physical row can provide labels.
     if data.rows:
         first, *rest = data.rows
@@ -412,13 +422,15 @@ def _filter_validation(validation):
         validation.llm_review = None
 
 
-async def _project_export_preview(request, response):
+async def _project_export_preview(request, response, index):
     if await _preview_amounts_visible(request):
         return response
     response.preview_rows, response.maskedColumns = _masked_preview(response.preview_rows or [])
     # The exporter can infer period/title from an entire data row. Validation
     # messages and fix logs may also quote cells, even at preview_rows_count=0.
-    response.metadata = _structural_metadata(response.metadata)
+    response.metadata = _structural_metadata(response.metadata, index)
+    if isinstance(response, SmartParseResponse):
+        response.sheet_name = _export_sheet_name(response.sheet_name, index)
     for column in response.columns or []:
         for key in ("name", "original_name"):
             if key in column:
@@ -429,6 +441,7 @@ async def _project_export_preview(request, response):
         if response.fix_log:
             response.fix_log = [entry for entry in response.fix_log if safe_text(entry)]
         if response.validation:
+            response.validation.sheet_name = _export_sheet_name(response.validation.sheet_name, index)
             _filter_validation(response.validation)
     return response
 
@@ -2236,7 +2249,7 @@ async def export_excel(
         )
 
         if not await _preview_amounts_visible(request):
-            _project_sheet(data)
+            _project_sheet(data, effective_index)
 
         # Export to requested format
         if format_lower == "json":
@@ -2410,7 +2423,7 @@ async def get_export_metadata(
         )
 
         if not await _preview_amounts_visible(request):
-            _project_sheet(data)
+            _project_sheet(data, effective_index)
         return ExportMetadataResponse(
             success=True,
             metadata=data.metadata,
@@ -2785,7 +2798,7 @@ async def smart_parse_excel(
             row_count=data.row_count,
             column_count=data.column_count,
             preview_rows=preview
-        ))
+        ), sheet_index)
 
     except AliyunDisabledError:
         raise
@@ -2954,7 +2967,7 @@ async def export_with_validation(
             validation=validation_model,
             processing_time_ms=processing_time,
             **(llm_client.cache_fields if llm_client else {}),
-        ))
+        ), effective_index)
 
     except AliyunDisabledError:
         raise
@@ -3106,7 +3119,7 @@ async def export_with_validation_and_fix(
             fix_log=fix_log if fix_log else None,
             processing_time_ms=processing_time,
             **(llm_client.cache_fields if llm_client else {}),
-        ))
+        ), effective_index)
 
     except AliyunDisabledError:
         raise
@@ -3210,7 +3223,7 @@ async def batch_export_with_validation(
                 _filter_validation(validation)
             validation_results.append({
                 "sheet_index": idx,
-                "sheet_name": sheet_result.name,
+                "sheet_name": sheet_result.name if visible else _export_sheet_name(sheet_result.name, idx),
                 "success": validation.success,
                 "has_errors": has_errors,
                 "issue_count": issue_count,
@@ -3455,6 +3468,44 @@ class ColumnInfoModel(BaseModel):
     is_key: bool = False
 
 
+def _structure_text(text):
+    """Keep ordinary headings and counts, including price labels without figures."""
+    import re
+    from datetime import date
+    from smartbi.api.chat import _CELL_DATE
+    from smartbi.services.insight_price_visibility import is_price_label
+
+    # Capture the entire candidate before validation, never a valid prefix of a bad month/day.
+    parts = re.split(r"((?<!\d)\d{4}(?:年(?:\d+月(?:\d+[日号])?)?|[-/]\d+(?:[-/]\d+)?))", text)
+    # A label may follow a comma or another date in the same note.
+    financial = names_money(text)
+    labelled = (financial or contains_amount_label(text) or is_price_label(text)
+                or any(word in text for word in ("费", "款", "合计")))
+    result = []
+    for i, part in enumerate(parts):
+        if i % 2:
+            # Preserve year headings such as "2026年销售金额（元）".
+            year_heading = i == 1 and not parts[0].strip() and part.endswith("年")
+            if (year_heading or not labelled) and _CELL_DATE.fullmatch(part) and part.startswith(("19", "20")):
+                try:
+                    fields = list(map(int, re.findall(r"\d+", part)))
+                    date(*(fields + [1, 1])[:3])
+                    result.append(part)
+                    continue
+                except ValueError:
+                    pass
+            result.append("（金额已隐藏）")
+            continue
+        if contains_amount(part, include_unqualified=True):
+            part = redact_amounts(part, include_unqualified=True)
+        # Generic amount redaction leaves percentages intact. Hide the whole
+        # financial entry if digits remain outside a validated date.
+        if financial and any(char.isdecimal() for char in part):
+            return "（金额已隐藏）"
+        result.append("（金额已隐藏）" if contains_amount_label(part) else part)
+    return "".join(result)
+
+
 class StructureAnalysisModel(BaseModel):
     """结构分析模型"""
     success: bool
@@ -3530,15 +3581,15 @@ async def analyze_excel_structure(
         view[key] = [text for text in view[key] if safe_text(text)]
     structure = view.get("structure")
     if structure:
-        structure["title_rows"] = []
-        structure["notes"] = [text for text in structure["notes"] if safe_text(text)]
+        # These are zero-based row positions, not the cell text.
+        structure["title_rows"] = [i for i in structure["title_rows"] if 0 <= i < structure["total_rows"]]
+        structure["notes"] = [_structure_text(text) for text in structure["notes"]]
         structure["sheet_name"] = _header(structure["sheet_name"])
         structure["merged_cells_meaning"] = {}
         structure["error"] = None
         for column in structure["columns"]:
-            column["name"] = _header(column["name"])
-            if not safe_text(column["meaning"]):
-                column["meaning"] = ""
+            column["name"] = _structure_text(column["name"])
+            column["meaning"] = _structure_text(column["meaning"])
     for item in view["recommendations"]:
         item["required_columns"] = _headers(item["required_columns"])
         if not safe_text(item["description"]):
