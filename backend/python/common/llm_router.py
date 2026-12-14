@@ -75,7 +75,7 @@ from urllib.request import getproxies
 
 import httpx
 from collections.abc import MutableMapping
-from aliyun_switch import aliyun_enabled, decision_cloud_enabled
+from aliyun_switch import aliyun_enabled, decision_cloud_enabled, glm_choice_enabled
 
 from common.llm_client import (
     EgressRedactionError,
@@ -251,6 +251,9 @@ _REGISTRY_AUDIT_DATE = datetime.date(2026, 11, 25)  # 11-25 复审(B467): A、C 
 #: ⇒ 推日期必须同时换上新一轮的逐条读数, 「只推日期过闸」在结构上做不到不留痕。
 _REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 11, 25)
 _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
+    ("aliyun_a_vl", "glm-5.4"): "2026-12-14 47: 200 strict json_schema intent + act, Steve 12-14 confirmed",
+    ("aliyun_c_vl", "glm-5.4"): "Steve 12-14 confirmed free quota, not probed (quota reserved)",
+    ("aliyun_b_vl", "glm-5.4"): "Steve 12-14 confirmed free quota, not probed (quota reserved)",
     ("aliyun_a_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 385/435 ms; "
         "2026-12-11 47 CHAT: 403 (270 ms), probe stopped after one request",
     ("aliyun_c_vl", "qwen4-35b-a3b"): "2026-12-05 47: 200 ×5, logprobs 5/5, correct 5/5, p50/p95 409/538 ms",
@@ -409,11 +412,14 @@ _DECISION_GENERATIVE_TAIL: List[Tuple[str, str]] = [
 # 阿里云免费额度白名单，成员以 AI-DECISION-HOTFIX-1130 为准。
 # 每个型号只在这里登记路由类别与到期日。到期当天起拒绝发送。
 # B 的到期日沿用热修，实际控制台日期待核。工作空间模型使用 SystemOne。
+# glm-5.4 free quota: Steve 12-14 confirmed. TODO verify console expiries (30-day cap).
 DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date]]]] = {
     "aliyun_a_vl": {
+        "glm-5.4": ("compatible", _d(2027, 1, 13)),
         "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
     },
     "aliyun_b_vl": {
+        "glm-5.4": ("compatible", _d(2027, 1, 13)),
         "qwen4-max": ("compatible", _d(2027, 2, 14)),
         "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
         "deepseek-v4.1-flash-1017": ("compatible", _d(2027, 1, 17)),
@@ -421,6 +427,7 @@ DECISION_ALIYUN_ALLOWLIST: Dict[str, Dict[str, Tuple[str, Optional[datetime.date
         "decision-model": ("workspace", None),
     },
     "aliyun_c_vl": {
+        "glm-5.4": ("compatible", _d(2027, 1, 13)),
         "kimi-k3.1-pro": ("compatible", _d(2027, 2, 2)),
         "qwen3.8-max-0902": ("compatible", _d(2026, 12, 1)),
         "decision-model": ("workspace", None),
@@ -460,6 +467,7 @@ _DECISION_ALIYUN_ORDER: List[Tuple[str, str]] = [
 
 #: B 账号的逻辑名(含旧名 aliyun_b); 计费闸对它们只认 `DECISION_ALIYUN_ALLOWLIST["aliyun_b_vl"]`。
 _B_ACCOUNT_NAMES: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
+_CHOICE_PAIR: ContextVar[Optional[Tuple[str, str]]] = ContextVar("choice_pair", default=None)
 _ACTION_LOGPROB_CONTEXT: ContextVar[bool] = ContextVar("action_logprob_pool", default=False)
 
 
@@ -799,6 +807,7 @@ _SAFE_MODELS: Dict[Tuple[str, str], Optional[datetime.date]] = {
 # REASONING slot; NEVER placed in fast slots (CHAT/MAPPER/CHART). Param layer also
 # skips enable_thinking=false for these (no-op / unsupported).
 _THINKING_ONLY: frozenset = frozenset({
+    "glm-5.4",
     "deepseek-r1", "deepseek-r1-0528", "deepseek-r1-distill-qwen-32b",
     "qwen3-235b-a22b-thinking-2507", "qwq-plus", "kimi-k2.7-code", "kimi-k2-thinking",
     # 2026-07-26 live probes on A/B/C: both SKUs reject
@@ -1105,8 +1114,13 @@ def _refuse_reason(account: str, model: str,
         return "provider_disabled" if _account_disabled(account) else None
     pair = (account, model)
     text_fallback = _is_qwen4_text_fallback(fallback_slot, pair)
+    disabled = _account_disabled(account, "decision" if workspace else fallback_slot)
+    if model == "glm-5.4":
+        if fallback_slot != "decision" or _CHOICE_PAIR.get() != pair or not glm_choice_enabled():
+            return "choice_only"
+        disabled = account in _DISABLED_ACCOUNTS
     if account.startswith("aliyun"):
-        if _account_disabled(account, "decision" if workspace else fallback_slot):
+        if disabled:
             return "provider_disabled"
         if is_paid_denied(model):
             return "paid_denylist"
@@ -1129,7 +1143,7 @@ def _refuse_reason(account: str, model: str,
         return "registry_stale"          # fail SAFE: only minimal set until re-audit
     if pair not in _SAFE_MODELS and pair not in _QWEN4_35B_PAIRS:
         return "not_allowlisted"         # not a confirmed-ON model on this account
-    if _account_disabled(account, "decision" if workspace else fallback_slot):
+    if disabled:
         return "provider_disabled"       # 停用账号(见 `_DISABLED_ACCOUNTS`), 不发请求
     if is_paid_denied(model):
         return "paid_denylist"           # final veto: 禁用型号(含前缀): qwen-max 系列 / qwen3.8-flash / qwen3.7-flash
@@ -3419,6 +3433,8 @@ async def call_chain(
 
 
 def _request_chain(slot, level_chain):
+    if slot is SLOT.DECISION and level_chain is None and _CHOICE_PAIR.get() is not None:
+        return [_CHOICE_PAIR.get()]
     if _requires_27b(slot):
         # Level pools may still name 8B. Rotate only real requests, never health reads.
         pairs = _build_chain(slot)
@@ -3677,7 +3693,8 @@ async def _call_chain_attempts(
                         json=req_payload,
                         timeout=httpx.Timeout(request_timeout),
                     )
-                with routed_send(account, f"{base_url}/chat/completions", decision=slot is SLOT.DECISION):
+                with routed_send(account, f"{base_url}/chat/completions", decision=slot is SLOT.DECISION,
+                                 glm_choice=model == "glm-5.4"):
                     resp = await asyncio.wait_for(post, timeout=request_timeout)
                 body_text = resp.text  # may trigger aread() internally
 
@@ -4166,7 +4183,8 @@ def stage_allowed_pairs() -> List[Tuple[str, str]]:
 
 def aliyun_decision_enabled() -> bool:
     """① B 或 ② C 任一对: 账号没停用、在白名单、配了端点且 key 非空。读 env(不缓存)。"""
-    return any(_aliyun_decision_pair_enabled(p) for p in ALIYUN_DECISION_PAIRS)
+    return (any(_aliyun_decision_pair_enabled(p) for p in ALIYUN_DECISION_PAIRS)
+            or (decision_cloud_enabled() and bool(_glm_accounts())))
 
 
 def _aliyun_decision_semaphore() -> asyncio.Semaphore:
@@ -4207,7 +4225,7 @@ class DecisionChoiceDistribution(dict):
         self.account = account
 
 
-async def local_choice(state, choices, *, name, timeout):
+def _choice_request(state, choices, name):
     """Ollama proxy strips logprobs. Request the original criteria as a typed distribution."""
     import math
 
@@ -4236,12 +4254,42 @@ async def local_choice(state, choices, *, name, timeout):
         dist = _systemone_choice({"answers": {name: answer}}, name, list(criteria))
         return dist if dist and math.isclose(sum(dist.values()), 1, abs_tol=0.01) else None
 
-    body = await call_chain(SLOT.DECISION, payload, timeout=timeout, total_timeout=timeout,
-                            content_validator=lambda text: None if parse(text) else "bad_distribution")
+    return payload, parse
+
+
+def _glm_accounts():
+    if not glm_choice_enabled():
+        return []
+    return [account for account in ("aliyun_a_vl", "aliyun_c_vl", ALIYUN_B_DECISION_PAIR[0])
+            if account not in _DISABLED_ACCOUNTS and all((v or "").strip() for v in _provider_config(account))]
+
+
+async def local_choice(state, choices, *, name, timeout):
+    return await _typed_choice(state, choices, name, timeout, None)
+
+
+async def _typed_choice(state, choices, name, timeout, account):
+    payload, parse = _choice_request(state, choices, name)
+    pair = None
+    source = "local"
+    if account:
+        pair = (account, "glm-5.4")
+        source = "glm_" + account.split("_")[1]
+        payload["max_tokens"] = 1536
+    elif decision_cloud_enabled():
+        pair = _LOCAL_PAIR
+    token = _CHOICE_PAIR.set(pair)
+    try:
+        body = await call_chain(SLOT.DECISION, payload, timeout=timeout, total_timeout=timeout,
+                                content_validator=lambda text: None if parse(text) else "bad_distribution")
+    finally:
+        _CHOICE_PAIR.reset(token)
     dist = parse(_extract_content(body))
     if not dist:
         raise LLMChainExhausted("decision", ["bad_distribution"])
-    return DecisionChoiceDistribution(dist, "local")
+    if account:
+        logger.info("decision choice name=%s source=%s", name, source)
+    return DecisionChoiceDistribution(dist, source)
 
 
 async def call_aliyun_decision_choice(
@@ -4251,31 +4299,52 @@ async def call_aliyun_decision_choice(
     name: str = "intent",
     timeout: float = 2.0,
 ) -> Dict[str, float]:
-    """按 ① B 工作空间 → ② C 工作空间依次问工作空间决策模型(SystemOne 形状: 选项 → 概率)。
+    """B/C 工作空间可用时优先。独立开关启用后再试 GLM A/C/B，最后回到本地。
 
-    每一跳是 :func:`_call_aliyun_decision_pair`(同一套脱敏出口与护栏); 全部失败抛 :class:`LLMChainExhausted`,
-    原因逐跳列出。``timeout`` 是整段预算(两跳共用), 不是每跳各给一份。
+    timeout 是所有尝试共用的预算。
     """
-    if not decision_cloud_enabled():
+    cloud = decision_cloud_enabled()
+    if not cloud and not glm_choice_enabled():
         return await local_choice(state, choices, name=name, timeout=timeout)
     from common.ai_level_context import configured_chain
     if configured_chain("decision") is not None:
+        if not cloud:
+            return await local_choice(state, choices, name=name, timeout=timeout)
         raise LLMChainExhausted("aliyun_decision", ["native: configured_chain"])
     values = [v for v, _d in choices]
     if not values or len(set(values)) != len(values):
         raise ValueError("decision choices must be non-empty and unique")
     errors: List[str] = []
     deadline = time.monotonic() + timeout
-    for pair in ALIYUN_DECISION_PAIRS:
+    for pair in ALIYUN_DECISION_PAIRS if cloud else ():
         left = deadline - time.monotonic()
         if left <= 0:
             errors.append(f"{pair[0]}/{pair[1]}: timeout")
             break
         try:
-            result = await _call_aliyun_decision_pair(pair, state, choices, name=name, timeout=left)
+            request = _call_aliyun_decision_pair(pair, state, choices, name=name, timeout=left)
+            result = await asyncio.wait_for(request, left) if glm_choice_enabled() else await request
             return DecisionChoiceDistribution(result, 'b' if pair == ALIYUN_B_DECISION_PAIR else 'c')
         except LLMChainExhausted as ex:
             errors.extend(ex.errors if getattr(ex, "errors", None) else [str(ex)])
+        except asyncio.TimeoutError:
+            if not glm_choice_enabled():
+                raise
+            errors.append(f"{pair[0]}: timeout")
+    if glm_choice_enabled():
+        for account in _glm_accounts():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            try:
+                return await asyncio.wait_for(_typed_choice(state, choices, name, left, account), left)
+            except LLMChainExhausted as ex:
+                errors.extend(ex.errors)
+            except asyncio.TimeoutError:
+                errors.append(f"{account}: timeout")
+        left = deadline - time.monotonic()
+        if left > 0:
+            return await asyncio.wait_for(local_choice(state, choices, name=name, timeout=left), left)
     raise LLMChainExhausted("aliyun_decision", errors)
 
 

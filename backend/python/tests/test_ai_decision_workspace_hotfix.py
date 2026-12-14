@@ -423,13 +423,10 @@ def _via_http_route(query, monkeypatch):
     return None if best is None else best["intentCode"]
 
 
-def test_defaults_intent_testclient_keeps_workspace_and_action(prod_1357, monkeypatch):
+def _post_match(monkeypatch, query):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    for key in ("LLM_ALIYUN_ENABLED", "LLM_ALIYUN_DECISION_ENABLED"):
-        monkeypatch.delenv(key, raising=False)
-    inner = prod_1357(Measured47())
     rows = [dict(r, business_type="FACTORY", factory_id="F006") for r in ROWS]
     orch = Orchestrator(semantic_matcher=FakeRetriever(), classifier_matcher=FakeRetriever(),
                         llm_matcher=LegacyMustNotRun(), decision_matcher=DecisionMatcher(),
@@ -447,7 +444,15 @@ def test_defaults_intent_testclient_keeps_workspace_and_action(prod_1357, monkey
 
     with TestClient(app) as client:
         response = client.post("/api/ai/intent/match", json=dict(
-            query="查库存", factoryId="F006", businessType="FACTORY", userId="u", role="operator"))
+            query=query, factoryId="F006", businessType="FACTORY", userId="u", role="operator"))
+    return response
+
+
+def test_defaults_intent_testclient_keeps_workspace_and_action(prod_1357, monkeypatch):
+    for key in ("LLM_ALIYUN_ENABLED", "LLM_ALIYUN_DECISION_ENABLED"):
+        monkeypatch.delenv(key, raising=False)
+    inner = prod_1357(Measured47())
+    response = _post_match(monkeypatch, "查库存")
     assert response.json()["data"]["bestMatch"]["intentCode"] == "INVENTORY_QUERY"
     sends = _workspace_sends(inner)
     assert ("aliyun_b_vl", B_URL, "intent") in sends
@@ -609,3 +614,84 @@ def test_combo_b_chat_models_never_receive_action_or_intent(prod_1357, monkeypat
     assert sorted(b_sent) == sorted([('aliyun_b_vl', 'workspace', 'intent')]
                                     + ([('aliyun_b_vl', 'qwen4-35b-a3b', 'act')] if switch == '1' else
                                        [('aliyun_b_vl', 'workspace', 'act')]))
+
+
+@pytest.mark.parametrize("case", ["off", "valid", "partial", "sum", "malformed", "403", "429", "missing", "404"])
+def test_glm_choice_route(prod_1357, monkeypatch, caplog, case):
+    import json
+    from common import llm_egress_audit, llm_metrics
+
+    monkeypatch.setenv("LLM_ALIYUN_ENABLED", "0")
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_ENABLED", "1" if case == "404" else "0")
+    monkeypatch.setenv("AI_DECISION_GLM_ENABLED", "0" if case == "off" else "1")
+    monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "offline")
+    monkeypatch.setenv("AI_DECISION_FALLBACK_ACT_WITH_CANDIDATES", "1")
+    if case == "missing":
+        monkeypatch.setenv("LLM_ALIYUN_A_BASE_URL", "")
+        monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "")
+    audit, sent, workspaces = [], [], []
+    monkeypatch.setattr(llm_metrics, "_enabled", True)
+    monkeypatch.setattr(llm_metrics, "_enqueue", lambda _: None)
+    monkeypatch.setattr(llm_egress_audit, "record_egress", audit.append)
+    caplog.set_level("INFO", logger=llm_router.__name__)
+
+    def respond(req):
+        body = json.loads(req.content)
+        model = body["model"]
+        if "questions" in body:
+            workspaces.append(str(req.url))
+            return httpx.Response(404, json={"error": {"code": "model_not_found"}})
+        if model not in ("glm-5.4", "qwen3:8b"):
+            return httpx.Response(503)
+        text = body["messages"][0]["content"]
+        if "questions" not in text:
+            return httpx.Response(200, json={"choices": [{"message": {"content": '{"purpose":"CURRENT"}'}}]})
+        (name, question), = json.loads(text)["questions"].items()
+        account = _owner({"Authorization": req.headers["authorization"]}) if model == "glm-5.4" else "local"
+        sent.append((name, account, body))
+        if case in ("403", "429") and account == "aliyun_a_vl":
+            return httpx.Response(int(case), json=FREE_TIER_EXHAUSTED)
+        win = WINNER[name]
+        probs = {k: float(k == win) for k in question["criteria"]}
+        if name == "intent" and account != "local":
+            if case == "partial":
+                probs = {"ORDER_LIST": 1}
+            if case == "sum":
+                probs[win] = .4
+        content = json.dumps({"probabilities": probs})
+        if case == "malformed" and account != "local":
+            content = "ORDER_LIST"
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    inner = httpx.AsyncClient(transport=httpx.MockTransport(respond),
+                              event_hooks={"response": [llm_metrics.metrics_response_hook]})
+    prod_1357(inner)
+    try:
+        response = _post_match(monkeypatch, f"查库存 {PHONE}")
+    finally:
+        asyncio.run(inner.aclose())
+    assert response.json()["data"]["bestMatch"]["intentCode"] == "INVENTORY_QUERY", sent
+    a, c, b = "aliyun_a_vl", "aliyun_c_vl", "aliyun_b_vl"
+    expected = {"off": ["local"], "missing": [b], "403": [a, c], "429": [a, c],
+                "404": [a], "valid": [a]}.get(case, [a, c, b, "local"])
+    assert [ac for n, ac, _ in sent if n == "intent"] == expected, sent
+    if case == "404":
+        assert B_URL in workspaces and C_URL in workspaces
+    else:
+        assert not workspaces
+    if case in ("403", "429"):
+        assert llm_router._quota_should_skip(a + "/glm-5.4")
+        assert not llm_router._quota_should_skip(c + "/glm-5.4")
+        assert [ac for n, ac, _ in sent if n == "act"] == [c]
+    cloud = [body for _, ac, body in sent if ac != "local"]
+    if case == "off":
+        assert not cloud
+        return
+    assert cloud and all(PHONE not in str(body) for body in cloud)
+    assert all("enable_thinking" not in body and body["temperature"] == 0 and
+               body["response_format"]["json_schema"]["strict"] and
+               0 < body["max_tokens"] <= 2048 for body in cloud)
+    assert any(record.model == "glm-5.4" and record.slot == "decision" for record in audit)
+    if case == "valid":
+        assert "name=intent source=glm_a" in caplog.text
+        assert "name=act source=glm_a" in caplog.text

@@ -200,6 +200,9 @@ def test_text_slots_contain_only_allowlisted_aliyun_pairs_and_no_expired_model()
             if model == "decision-model":
                 continue  # 工作空间决策模型别名, 不走到期表
             reason = llm_router._refuse_reason(account, model, today=today)
+            if model == "glm-5.4":
+                assert reason == "choice_only"
+                continue
             assert reason in (None, "expired"), (account, model, reason)
             if reason == "expired":
                 expired.add((account, model))

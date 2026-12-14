@@ -312,7 +312,7 @@ def test_the_gate_refuses_them_even_if_someone_registers_them(monkeypatch, pair,
     monkeypatch.setitem(llm_router._SAFE_MODELS, pair, None)
     monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
     assert llm_router._refuse_reason(*pair) == reason
-    good = next(p for p in llm_router._ALIYUN_FREE_QUOTA if p[0] == "aliyun_a_vl")
+    good = ("aliyun_a_vl", "kimi-k3.1-pro")
     assert llm_router._refuse_reason(*good, today=llm_router._REGISTRY_AUDIT_DATE) is None
 
 
@@ -323,7 +323,8 @@ def test_steve_1130_ruling_b_allowed_only_on_allowlist_and_qwen38_flash_banned_e
     b_allowed = sorted(p for p in llm_router._ALIYUN_FREE_QUOTA if p[0] == "aliyun_b_vl")
     assert b_allowed, "白名单里没有 B 的型号 —— 与 11-30 裁定不符"
     for pair in b_allowed:
-        assert llm_router._refuse_reason(*pair, today=audit) is None, pair
+        expected = "choice_only" if pair[1] == "glm-5.4" else None
+        assert llm_router._refuse_reason(*pair, today=audit) == expected, pair
     # 阴性对照: B + 白名单外型号
     for model in ("qwen3.8-max-0902", "qwen-plus", "qwen3.5-flash", "some-unlisted-model"):
         assert llm_router._refuse_reason("aliyun_b_vl", model, today=audit) is not None, model

@@ -390,6 +390,8 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         fd.failures, fd.timing = failures, timing
         fd.clarify_a = act_clarify
         fd.intent_source = (source if decision_cloud_enabled() else 'local') if intent is not None else None
+        if getattr(intent, 'account', None) in ('glm_a', 'glm_c', 'glm_b', 'local'):
+            fd.intent_source = intent.account
         fd.choice_probs = intent or {}
         timing['fallbackMs'] = int((time.time() - t0) * 1000)
         return fd
