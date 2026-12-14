@@ -71,9 +71,10 @@ class FakeOllama:
 
 @pytest.fixture
 def rig(monkeypatch):
-    def build(gate="1"):
+    def build(gate="1", min_useful_ms="0"):
         monkeypatch.setenv("CRETAS_LLM_EXTRA_MODELS", M27)
         monkeypatch.setenv("CRETAS_LLM_SLOT_GATE", gate)
+        monkeypatch.setenv("CRETAS_LLM_MIN_USEFUL_MS", min_useful_ms)
         path = Path(__file__).resolve().parents[3] / "docs/ops/local-llm-canada-mini/proxy.py"
         spec = importlib.util.spec_from_file_location("local_proxy_slot_gate", path)
         mod = importlib.util.module_from_spec(spec)
@@ -97,7 +98,8 @@ def rig(monkeypatch):
             conn.request("POST", "/v1/chat/completions", json.dumps(
                 {"model": model, "messages": [{"role": "user", "content": f"{tag}:{seconds}"}]}), headers)
             response = conn.getresponse()
-            out = (response.status, json.loads(response.read()), time.monotonic() - began)
+            out = (response.status, json.loads(response.read()), time.monotonic() - began,
+                   response.getheader(mod.BUSY_HEADER))
             conn.close()
             if results is not None:
                 results[tag] = out
@@ -127,26 +129,27 @@ def together(call, *jobs):
 
 def test_short_deadline_behind_a_long_job_is_refused_and_never_reaches_the_model(rig):
     _, fake, call = rig()
-    results = together(call, ("long", 1.0, 5000), ("short", 0.1, 300))
+    results = together(call, ("long", 3.0, 9000), ("short", 0.1, 600))
     assert results["long"][0] == 200                              # 必然发生: 长的照常答完
-    status, body, took = results["short"]
-    assert (status, body) == (503, {"error": "local_busy"}) and 0.25 <= took < 0.9   # 等到自己的截止时间才报忙
+    status, body, took, flag = results["short"]
+    assert (status, body, flag) == (503, {"error": "local_busy"}, "busy")
+    assert 0.5 <= took < 2.5                                      # 等到自己的截止时间才报忙, 而不是等长的跑完
     time.sleep(0.3)
     assert fake.started == ["long"] and fake.peak == 1            # 短的没有进模型排队
 
 
 def test_waiters_with_time_left_are_served_in_arrival_order_one_at_a_time(rig):
     _, fake, call = rig()
-    results = together(call, ("a", 0.4, 5000), ("b", 0.2, 5000), ("c", 0.2, 5000))
+    results = together(call, ("a", 0.8, 9000), ("b", 0.4, 9000), ("c", 0.4, 9000))
     assert [results[t][0] for t in "abc"] == [200, 200, 200]
     assert fake.started == ["a", "b", "c"] and fake.finished == ["a", "b", "c"] and fake.peak == 1
-    assert results["b"][2] >= 0.45 and results["c"][2] >= 0.55     # 确实排了队
+    assert results["b"][2] >= 0.9 and results["c"][2] >= 1.2       # 确实排了队 (只有下限, 机器慢也不误报)
 
 
 def test_generation_past_the_deadline_is_cancelled_and_frees_the_slot(rig):
     _, fake, call = rig()
-    status, body, took = call("slow", 3.0, deadline_ms=300)
-    assert (status, body) == (504, {"error": "deadline_exceeded"}) and took < 1.5
+    status, body, took, flag = call("slow", 6.0, deadline_ms=400)
+    assert (status, body, flag) == (504, {"error": "deadline_exceeded"}, None) and took < 4.0
     time.sleep(0.2)
     assert fake.aborted == ["slow"] and fake.finished == []       # 上游连接被关, 生成停了
     assert call("next", 0.1, deadline_ms=2000)[0] == 200          # 槽已释放
@@ -154,7 +157,7 @@ def test_generation_past_the_deadline_is_cancelled_and_frees_the_slot(rig):
 
 def test_a_waiter_that_gave_up_does_not_block_the_line(rig):
     _, fake, call = rig()
-    results = together(call, ("long", 0.6, 5000), ("quit", 0.1, 200), ("stay", 0.1, 5000))
+    results = together(call, ("long", 1.5, 9000), ("quit", 0.1, 400), ("stay", 0.1, 9000))
     assert results["quit"][0] == 503 and results["stay"][0] == 200
     assert fake.started == ["long", "stay"]
 
@@ -174,11 +177,33 @@ def test_each_model_has_its_own_slot_and_the_off_switch_removes_the_gate(rig):
     assert [results[t][0] for t in "xyz"] == [200, 200, 200]
     assert fake.peak == 2                                          # 8B 两个串行, 27B 同时在跑
     assert set(mod.SLOTS) == {M8, M27}
-    status, body, _ = together(call, ("hold", 0.6, 5000), ("late", 0.1, 200))["late"]   # 27B 在忙
+    status, body, _, _ = together(call, ("hold", 1.5, 9000), ("late", 0.1, 400))["late"]   # 27B 在忙
     assert (status, body) == (503, {"error": "local_busy"})
     _, fake_off, call_off = rig(gate="0")
-    together(call_off, ("a", 0.4, 5000), ("b", 0.4, 5000))
+    together(call_off, ("a", 0.8, 9000), ("b", 0.8, 9000))
     assert fake_off.peak == 2
+
+
+def test_a_slot_that_would_arrive_with_too_little_time_left_is_refused_instead_of_started(rig):
+    """复审 P1-a: 排在后面的请求拿到槽时只剩一点时间, 发出去只会得到 504, 路由会记熔断 (两次就又全退成点按钮)。
+    剩余时间不够「最小可用时间」就不再等, 回 503 local_busy, 请求不进模型。"""
+    _, fake, call = rig(min_useful_ms="2000")
+    results = together(call, ("long", 2.5, 9000), ("tail", 6.0, 3500))   # tail 等到 2.5s 才能拿到槽, 只剩 1s
+    assert results["long"][0] == 200
+    status, body, took, flag = results["tail"]
+    assert (status, body, flag) == (503, {"error": "local_busy"}, "busy")
+    assert took < 2.4                                              # 在 3.5-min(2, 1.75)=1.75s 就放弃, 没等到槽
+    time.sleep(0.3)
+    assert fake.started == ["long"] and fake.aborted == []        # tail 从没进模型
+    assert call("fits", 0.1, deadline_ms=3500)[0] == 200          # 槽空着时同样的截止时间照常服务
+
+
+def test_min_useful_time_never_exceeds_half_of_a_short_deadline(rig):
+    _, fake, call = rig(min_useful_ms="2000")
+    assert call("quick", 0.1, deadline_ms=1000)[0] == 200         # 截止时间本身比最小可用时间短, 空槽仍服务
+    # 要排一小会儿队时也一样: 截止 1.5s < 最小可用 2s, 仍肯等到 0.75s, 而不是一来就报忙
+    results = together(call, ("hold", 0.4, 9000), ("short", 0.1, 1500))
+    assert results["short"][0] == 200 and fake.finished == ["quick", "hold", "short"]
 
 
 @pytest.mark.parametrize("raw", ["", "abc", "0", "-5", None])

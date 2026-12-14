@@ -2780,14 +2780,40 @@ def _local_deadline_ms(request_timeout: float) -> int:
     return max(1, int((request_timeout - min(0.5, request_timeout * 0.1)) * 1000))
 
 
-def _proxy_says_busy(status_code: int, body_text: str) -> bool:
-    """mini 代理的「到截止时间也没轮到槽」: 503 + {"error": "local_busy"}。别的 503 (model_warming) 不算。"""
-    if status_code != 503:
+_LOCAL_BUSY_HEADER = "X-Cretas-Slot"  # 与代理的 BUSY_HEADER 同名
+_local_busy_streak: Dict[str, Tuple[int, float]] = {}
+
+
+def _proxy_says_busy(status_code: int, body_text: str, headers: Any = None) -> bool:
+    """mini 代理的「没轮到槽」: 503 + 头 X-Cretas-Slot: busy + {"error": "local_busy"}。别的 503 (model_warming) 不算。"""
+    if status_code != 503 or (headers or {}).get(_LOCAL_BUSY_HEADER) != "busy":
         return False
     try:
         return json.loads(body_text).get("error") == "local_busy"
     except (ValueError, AttributeError):
         return False
+
+
+def _local_busy_is_stuck(cb_key: str) -> bool:
+    """同一个 (账号, 模型) 连着「没轮到」到第 N 次 (默认 3 次, 30 秒窗口, 中间没有一次成功) 起算故障。
+
+    一两次是正常争用, 不记熔断。一直轮不到说明槽被占死 (不带截止时间的流可以占几分钟): 这时要让熔断打开,
+    后面的请求立刻走下一跳, 而不是每个都先白等一个完整的排队时间。
+    """
+    limit = max(1, int(_positive_seconds("LLM_LOCAL_BUSY_STREAK", 3)))
+    window = _positive_seconds("LLM_LOCAL_BUSY_STREAK_WINDOW_S", 30.0)
+    now = time.monotonic()
+    with _local_lock:
+        count, first = _local_busy_streak.get(cb_key, (0, now))
+        if now - first > window:
+            count, first = 0, now
+        _local_busy_streak[cb_key] = (count + 1, first)
+        return count + 1 >= limit
+
+
+def _local_busy_clear(cb_key: str) -> None:
+    with _local_lock:
+        _local_busy_streak.pop(cb_key, None)
 _INSIGHTS_STREAM_GATE = "insights-stream"
 
 
@@ -3703,6 +3729,7 @@ async def _call_chain_attempts(
                         errors.append(f"{account}/{model}: invalid_{invalid}")
                         continue
                     _cb_record_success(cb_key)
+                    _local_busy_clear(cb_key)
                     _quota_record_success(quota_key)
                     if _ACTION_LOGPROB_CONTEXT.get() and (account, model) in _QWEN4_35B_PAIRS:
                         usage = body_json.get("usage")
@@ -3737,10 +3764,15 @@ async def _call_chain_attempts(
                 if account == _AURORA_CHART_PAIR[0] and resp.status_code == 429:
                     errors.append(f"{account}/{model}: local_busy")
                     continue
-                if account == _LOCAL_ACCOUNT and _proxy_says_busy(resp.status_code, body_text):
-                    # 排队排到截止时间也没轮到, 请求没进模型: 忙不是故障, 不记熔断 (与进程内并发闸同一口径)。
+                if account == _LOCAL_ACCOUNT and _proxy_says_busy(resp.status_code, body_text, resp.headers):
+                    # 排队没轮到, 请求没进模型: 忙不是故障, 不记熔断 (与进程内并发闸同一口径)。
                     # 否则探针那样的并发会两次排队超时就把 8B 熔断 60 秒, 之后的决策全部退成点按钮。
-                    logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy at proxy — not a failure")
+                    # 连着轮不到则算槽被占死, 照常记 (见 _local_busy_is_stuck)。
+                    stuck = _local_busy_is_stuck(cb_key)
+                    if stuck:
+                        _cb_record_failure(cb_key)
+                    logger.info(f"[llm_router] slot={slot.value} {account}/{model} busy at proxy — "
+                                f"{'slot looks stuck, counted' if stuck else 'not a failure'}")
                     errors.append(f"{account}/{model}: local_busy")
                     continue
                 if _is_quota_exhausted(resp.status_code, body_text):
