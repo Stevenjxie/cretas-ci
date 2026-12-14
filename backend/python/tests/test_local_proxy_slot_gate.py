@@ -165,12 +165,17 @@ def test_no_header_keeps_waiting_like_before_but_still_one_at_a_time(rig):
     assert [results[t][0] for t in "ab"] == [200, 200] and fake.peak == 1 and fake.finished == ["a", "b"]
 
 
-def test_other_models_and_the_off_switch_are_not_gated(rig):
-    _, fake, call = rig()
+def test_each_model_has_its_own_slot_and_the_off_switch_removes_the_gate(rig):
+    mod, fake, call = rig()
     results = {}
-    threads = [threading.Thread(target=call, args=(t, 0.4), kwargs={"model": M8, "results": results}) for t in "xy"]
+    jobs = [("x", M8), ("y", M8), ("z", M27)]
+    threads = [threading.Thread(target=call, args=(t, 0.4), kwargs={"model": m, "results": results}) for t, m in jobs]
     [t.start() for t in threads]; [t.join(10) for t in threads]
-    assert fake.peak == 2 and [results[t][0] for t in "xy"] == [200, 200]
+    assert [results[t][0] for t in "xyz"] == [200, 200, 200]
+    assert fake.peak == 2                                          # 8B 两个串行, 27B 同时在跑
+    assert set(mod.SLOTS) == {M8, M27}
+    status, body, _ = together(call, ("hold", 0.6, 5000), ("late", 0.1, 200))["late"]   # 27B 在忙
+    assert (status, body) == (503, {"error": "local_busy"})
     _, fake_off, call_off = rig(gate="0")
     together(call_off, ("a", 0.4, 5000), ("b", 0.4, 5000))
     assert fake_off.peak == 2

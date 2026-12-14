@@ -15,13 +15,15 @@ Token: ~/cretas-llm/token (0600). Nothing here ever prints the token.
 
 Physical slot gate (2026-12-14). Ollama serves the 27B with NUM_PARALLEL=1 and queues up to 512
 requests behind it; the callers on 47 give up after their own timeout, but the queued work still
-ran to completion and the next request waited behind work nobody was reading. Now every 27B
-request takes the one slot here, in arrival order, before it is sent to Ollama:
+ran to completion and the next request waited behind work nobody was reading. Now every request
+for the 8B or the 27B takes that model's one slot here, in arrival order, before it is sent to Ollama
+(since 12-14 the decision layer runs on the 8B, one call ~2s, so it queues too):
   * `X-Cretas-Deadline-Ms: N` = the caller stops waiting N ms from now. No slot by then -> 503
     `local_busy`, nothing is sent to Ollama. Non-streaming: no answer by then -> the upstream
     connection is closed (Ollama stops generating) and the caller gets 504 `deadline_exceeded`.
   * No header (streams): waits for the slot as it used to wait inside Ollama, up to 300s.
-Other models are not gated. Rollback: CRETAS_LLM_SLOT_GATE=0 and restart the launchd service.
+A 503 `local_busy` means "never reached the model": the router does not count it as a failure.
+Other extra models are not gated. Rollback: CRETAS_LLM_SLOT_GATE=0 and restart the launchd service.
 """
 import hmac
 import http.client
@@ -128,7 +130,7 @@ class Slot:
             return len(self._line)
 
 
-SLOT_27B = Slot()
+SLOTS = {MODEL: Slot(), WARM_EXTRA_MODEL: Slot()}  # one runner slot per model
 
 
 def _deadline_seconds(raw):
@@ -198,15 +200,15 @@ class H(BaseHTTPRequestHandler):
         req["stream"] = bool(req.get("stream"))
         started = time.monotonic()
         budget = _deadline_seconds(self.headers.get(DEADLINE_HEADER))
-        gated = SLOT_GATE and model == WARM_EXTRA_MODEL
-        if gated and not SLOT_27B.acquire(UPSTREAM_TIMEOUT_S if budget is None else budget):
-            print("slot busy waited_ms=%d waiting=%d" % ((time.monotonic() - started) * 1000, SLOT_27B.waiting()), flush=True)
+        slot = SLOTS.get(model) if SLOT_GATE else None
+        if slot is not None and not slot.acquire(UPSTREAM_TIMEOUT_S if budget is None else budget):
+            print("slot busy model=%s waited_ms=%d waiting=%d" % (model, (time.monotonic() - started) * 1000, slot.waiting()), flush=True)
             return self._send(503, {"error": "local_busy"})
         try:
             self._forward(req, model, budget, started)
         finally:
-            if gated:
-                SLOT_27B.release()
+            if slot is not None:
+                slot.release()
 
     def _forward(self, req, model, budget, started):
         timeout = UPSTREAM_TIMEOUT_S
