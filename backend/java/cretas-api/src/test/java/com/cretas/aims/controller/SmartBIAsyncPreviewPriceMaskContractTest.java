@@ -119,9 +119,9 @@ class SmartBIAsyncPreviewPriceMaskContractTest {
                 mock(DynamicAnalysisService.class), mock(SmartBiPgExcelUploadRepository.class));
         InsightPriceAccess insight = mock(InsightPriceAccess.class);
         if (insightFailure != null) {
-            when(insight.current("F006")).thenThrow(insightFailure);
+            when(insight.currentUpload("F006")).thenThrow(insightFailure);
         } else {
-            when(insight.current("F006")).thenReturn(insightAllows);
+            when(insight.currentUpload("F006")).thenReturn(insightAllows);
         }
         ReflectionTestUtils.setField(controller, "insightPrices", insight);
 

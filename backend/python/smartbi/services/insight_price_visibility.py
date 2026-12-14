@@ -127,7 +127,13 @@ TIERED_SURFACES = ("insight", "cross-sheet")
 
 
 async def can_view_insight_prices(request) -> bool:
-    return await can_view_insight_prices_for_spec(request, "SALES_OR_FINANCE")
+    spec = "UPLOAD" if getattr(request.state, "upload_price_scope", False) is True else "SALES_OR_FINANCE"
+    return await can_view_insight_prices_for_spec(request, spec)
+
+
+async def can_view_upload_prices(request) -> bool:
+    """Ask Java for the factory user's configured general price permission."""
+    return await can_view_insight_prices_for_spec(request, "UPLOAD")
 
 
 async def can_view_insight_prices_for_spec(request, spec: str) -> bool:
@@ -142,7 +148,7 @@ async def insight_price_grant_for_spec(request, spec: str):
     a PURCHASE answer that does not confirm the spec. A caller that records the
     result (B335 answer history) must not store None as "denied".
     """
-    if spec not in {"SALES_OR_FINANCE", "PURCHASE", "AR_AP"}:
+    if spec not in {"SALES_OR_FINANCE", "PURCHASE", "AR_AP", "UPLOAD"}:
         return False
     state = request.state
     if getattr(state, "auth_method", None) not in {"internal", "jwt"}:

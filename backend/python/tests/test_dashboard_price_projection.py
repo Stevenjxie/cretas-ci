@@ -21,7 +21,7 @@ from sqlalchemy.orm import sessionmaker
 from auth_middleware import JWTAuthMiddleware
 from common.smartbi_analysis_cache import AnalysisScope
 from smartbi.api import analysis_cache, factory_overview, financial_ratios, gold_reads, rfm, sales_preset
-from smartbi.database.models import Base, SmartBiPgAnalysisResult, SmartBiPgExcelUpload
+from smartbi.database.models import Base, SmartBiPgAnalysisResult, SmartBiPgExcelUpload, SmartBiPgFieldDefinition
 from smartbi.services import dashboard_price_projection as projection
 from smartbi.services import insight_price_visibility
 from smartbi_compat.api import (
@@ -111,8 +111,11 @@ async def entry(monkeypatch):
                                   json={"success": True, "data": {"allowed": policy.allowed}})
         policy.calls += 1
         return httpx.Response(200 if policy.available else 503,
-                              headers={"X-Insight-Price-Spec": "PURCHASE"} if spec == "PURCHASE" and policy.purchase_ack else {},
-                              json={"success": True, "data": {"allowed": policy.purchase_allowed if spec == "PURCHASE" else policy.allowed}})
+                              headers={"X-Insight-Price-Spec": spec} if spec in {"PURCHASE", "UPLOAD"} and policy.purchase_ack else {},
+                              json={"success": True, "data": {"allowed": {
+                                  "PURCHASE": policy.purchase_allowed,
+                                  "UPLOAD": getattr(policy, "upload_allowed", policy.allowed),
+                              }.get(spec, policy.allowed)}})
 
     policy.generic_price = True
     policy.generic_calls = 0
@@ -819,7 +822,8 @@ def document():
 @pytest.fixture
 def stored(monkeypatch):
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine, tables=[SmartBiPgExcelUpload.__table__, SmartBiPgAnalysisResult.__table__])
+    Base.metadata.create_all(engine, tables=[SmartBiPgExcelUpload.__table__, SmartBiPgAnalysisResult.__table__,
+                                             SmartBiPgFieldDefinition.__table__])
     Session = sessionmaker(bind=engine)
 
     @event.listens_for(Session, "before_flush")
@@ -874,6 +878,42 @@ async def test_platform_cache_read_preserves_the_existing_upload_scope_and_facto
     policy.identity = {"factoryId": PLATFORM_NAMESPACE, "role": PLATFORM_ROLE, "userId": "42"}
     factory = (await client.get(path, headers=headers(factory=PLATFORM_NAMESPACE, role=PLATFORM_ROLE))).json()
     assert factory["aiAnalysis"] == "营收达到 98765 元" and policy.calls == 1
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_upload_module_read_alone_cannot_expose_cached_amounts(entry, stored, legacy):
+    client, policy, _ = entry
+    route = ("GET", "/api/smartbi/analysis-cache/11", {})
+    policy.allowed = True
+    policy.upload_allowed = False
+    policy.identity["role"] = "viewer"
+    columns = [{"name": "销售数量", "sum": 810}, {"name": "销售金额", "sum": 141002.46},
+               {"name": "总成本", "sum": 625000}, {"name": "数量", "unit": "元", "sum": 1250}]
+    if not legacy:
+        columns[1]["semanticType"] = "currency"
+    with analysis_cache.get_db_context() as db:
+        row = db.query(SmartBiPgAnalysisResult).one()
+        if not legacy:
+            db.add(SmartBiPgFieldDefinition(id=17, upload_id=11, original_name="数量", standard_name="cost"))
+            columns[-1].pop("unit")
+        aliased_chart = {"title": "数量", "config": {"series": [{"name": "数量", "data": [1250]}]}}
+        assert projection.operating_chart(aliased_chart)
+        row.analysis_result = {**document(), "charts": [*document()["charts"], aliased_chart],
+                               "kpiSummary": {"columns": columns},
+                               "aiByScope": {AnalysisScope(FACTORY, "viewer").prefix: {"aiAnalysis": "销售金额141002.46元"}}}
+    original = stored()
+    for allowed, ack in [(False, True), (True, False), (True, True), (False, True)]:
+        policy.upload_allowed, policy.purchase_ack = allowed, ack
+        view = (await call(client, route, **headers(role="viewer"))).json()
+        if allowed and ack:
+            assert view["kpiSummary"]["columns"] == columns
+            assert view["aiAnalysis"] == "销售金额141002.46元"
+        else:
+            assert view.get("amountsHidden") is True, view["kpiSummary"]
+            assert [c["sum"] for c in view["kpiSummary"]["columns"]] == [810, None, None, None]
+            assert view["aiAnalysis"] is None and view["financialMetrics"] is None
+            assert [c["title"] for c in view["charts"]] == ["订单数"]
+        assert stored() == original
 
 
 async def test_saved_workbook_analysis_is_projected_on_read_and_never_overwritten_by_a_restricted_caller(entry, stored):
@@ -996,6 +1036,11 @@ async def test_first_save_by_a_restricted_caller_is_not_the_shared_document(entr
     policy.allowed = True
     priced = (await call(client, route)).json()
     assert priced["charts"] is None and priced["kpiSummary"] is None and priced["_partial"] is True
+    policy.allowed = False
+    assert (await call(client, route)).json()["charts"] == [document()["charts"][2]]
+    policy.identity["role"] = "viewer"
+    peer = (await call(client, route, **headers(role="viewer"))).json()
+    assert peer["charts"] is None and peer["kpiSummary"] is None and peer["amountsHidden"]
 
 
 async def test_customer_value_segments_keep_their_names_counts_and_shares(entry):

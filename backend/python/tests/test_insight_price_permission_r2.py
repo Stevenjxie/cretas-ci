@@ -30,6 +30,68 @@ from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
 _REAL_SUMMARY = cross_sheet_aggregator.CrossSheetAggregator._generate_ai_summary
 
 FACTORY = "F-PRICE-R2"
+
+
+@pytest.mark.parametrize("spec", ["SALES_OR_FINANCE", "PURCHASE", "AR_AP", "UPLOAD", "UNKNOWN"])
+async def test_combined_java_price_specs_require_matching_confirmation(monkeypatch, spec):
+    import httpx
+    from smartbi.services import insight_price_visibility as visibility
+
+    state = SimpleNamespace(auth_method="jwt", factory_id=FACTORY, user_id=42, role="viewer")
+    request = SimpleNamespace(state=state)
+    monkeypatch.setenv("INTERNAL_API_SECRET", "test-only")
+    monkeypatch.setattr(visibility, "java_base_url", lambda: "http://java.test")
+    calls = []
+    headers = {}
+
+    async def get(self, url, **kwargs):
+        calls.append(kwargs["params"].get("spec"))
+        return httpx.Response(200, request=httpx.Request("GET", url), headers=headers,
+                              json={"success": True, "data": {"allowed": True}})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    check = visibility.can_view_insight_prices_for_spec
+    if spec == "UNKNOWN":
+        assert await check(request, spec) is False
+        assert calls == []
+    elif spec == "SALES_OR_FINANCE":
+        assert await check(request, spec) is True
+        assert calls == [None]
+    else:
+        assert await check(request, spec) is False
+        headers["X-Insight-Price-Spec"] = "UPLOAD" if spec == "AR_AP" else "AR_AP"
+        assert await check(request, spec) is False
+        headers["X-Insight-Price-Spec"] = spec
+        assert await check(request, spec) is True
+        assert calls == [spec] * 3
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_selected_upload_ask_uses_upload_grant(monkeypatch, allowed):
+    import pandas as pd
+    from smartbi.api import chat, financial_dashboard
+
+    checked = []
+    restricted = []
+
+    async def grant(request, spec):
+        checked.append(spec)
+        return allowed
+
+    async def calculate(*args, **kwargs):
+        restricted.append(kwargs["restricted"])
+        return SimpleNamespace(upload_computed=False)
+
+    monkeypatch.setattr("smartbi.services.insight_price_visibility.can_view_insight_prices_for_spec", grant)
+    monkeypatch.setattr(chat, "_bound_upload_json", calculate)
+    http = Request({"type": "http", "headers": []})
+    http.state.factory_upload_frame = (FACTORY, 11, pd.DataFrame(ROWS))
+    request = SimpleNamespace(question="销售额合计", inspection_upload_id=None, analysis_subject=None)
+    await financial_dashboard._selected_upload_analysis(request, http, FACTORY, None, {"period_type": "all"}, 11)
+    assert checked == ["UPLOAD"]
+    assert restricted == [not allowed]
+
+
 ROWS = [
     {"产品": "鸡排", "数量": 120, "销售额": 98765.43, "成本": 51234.5},
     {"产品": "鸡柳", "数量": 80, "销售额": 45678.9, "成本": 21000.0},
@@ -159,6 +221,7 @@ def _assert_masked(col) -> None:
 async def test_quick_summary_hidden_tier_keeps_amount_columns_masked_with_null_stats(entry, monkeypatch, shape):
     async def owns(upload_id, factory_id):
         assert upload_id == 77 and factory_id == FACTORY
+        return set()
 
     async def load(upload_id, limit=50000, *, factory_id=None):
         assert upload_id == 77
@@ -268,7 +331,8 @@ async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch)
         await conn.execute("""
             CREATE TEMP TABLE smart_bi_pg_excel_uploads (id bigint PRIMARY KEY, factory_id text);
             CREATE TEMP TABLE smart_bi_dynamic_data (id bigint PRIMARY KEY, upload_id bigint, row_data jsonb);
-            CREATE TEMP TABLE smart_bi_pg_field_definitions (upload_id bigint, original_name text, agg_strategy text);
+            CREATE TEMP TABLE smart_bi_pg_field_definitions (upload_id bigint, original_name text, agg_strategy text,
+                standard_name text, field_type text, semantic_type text, format_pattern text);
         """)
         await conn.executemany("INSERT INTO smart_bi_pg_excel_uploads VALUES ($1, $2)",
                                [(77, FACTORY), (78, "F_FOREIGN_CONTRACT")])
@@ -301,6 +365,10 @@ async def test_quick_summary_checks_upload_owner_in_postgres(entry, monkeypatch)
         assert valid.status_code == 200
         assert _column(valid.json(), "数量")["sum"] == 1200
         _assert_masked(_column(valid.json(), "销售额"))
+        await conn.execute("UPDATE smart_bi_pg_field_definitions SET semantic_type='currency' WHERE upload_id=77")
+        conflict = await entry.client.post("/api/insight/quick-summary", json={"upload_id": 77})
+        assert conflict.json()["amountsHidden"] is True
+        _assert_masked(_column(conflict.json(), "数量"))
         invalid = await entry.client.post("/api/insight/quick-summary", json={"upload_id": 78})
         assert invalid.status_code == 404
         assert invalid.json() == {"detail": "Upload not found"}

@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from common.tenant_identity import require_same_factory
-from smartbi.services.insight_price_visibility import can_view_insight_prices, insight_tier_scope
+from smartbi.services.insight_price_visibility import can_view_upload_prices as can_view_insight_prices, insight_tier_scope
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Cross-Sheet Analysis"])

@@ -29,9 +29,11 @@ async def entry(monkeypatch, analysis_cache):
         assert request.url.path == "/api/internal/permissions/insight-price-view"
         assert request.headers["X-Internal-Key"] == "synthetic-insight-test-internal-key"
         params = dict(request.url.params)
+        spec = params.pop("spec", "SALES_OR_FINANCE")
+        assert spec in {"UPLOAD", "SALES_OR_FINANCE"}
         assert params == {"factoryId": FACTORY, "userId": "42", "role": "viewer"}
         policy.calls.append(params)
-        return httpx.Response(200 if policy.available else 503,
+        return httpx.Response(200 if policy.available else 503, headers={"X-Insight-Price-Spec": spec},
                               json={"success": True, "data": {"allowed": policy.allowed}})
 
     transport = httpx.MockTransport(check)

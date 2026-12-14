@@ -397,6 +397,7 @@ class ShippedGrossProfitPostgresContractTest {
         var permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(any(User.class), eq("sales:read"), anySet())).thenReturn(true);
         when(permissions.hasConfiguredPermission(any(User.class), eq("finance:read"), anySet())).thenReturn(true);
+        when(permissions.hasPermission(any(User.class), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(true);
         var prices = new InsightPriceAccess(users, new PriceVisibility(permissions));
         var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, own.user().getId(), F, "finance_manager");
         var rowScope = mock(BusinessRowScope.class);

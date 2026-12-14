@@ -46,9 +46,7 @@ public class ReportUploadedGrossProfitTool extends AbstractBusinessTool {
         if (UnsupportedScopeFilters.requested(params, UnsupportedScopeFilters.all())) {
             return buildSimpleResult(ChatReadMessages.text("uploadedProfit.unsupportedDimensions"), Map.of());
         }
-        boolean platform = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
-                .filter(com.cretas.aims.security.AuthenticatedActor::hasFactoryBypass).isPresent();
-        if ((!platform && !prices.current(factoryId)) || !ShippedGrossProfitScope.permits(factoryId, rows, secrets)) {
+        if (!prices.currentUpload(factoryId) || !ShippedGrossProfitScope.permits(factoryId, rows, secrets)) {
             return buildSimpleResult(ChatReadMessages.text("uploadedProfit.hidden"), Map.of());
         }
         LocalDate today = LocalDate.now();

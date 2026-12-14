@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from common.responses import ApiException, ErrorCode
 from common.tenant_identity import caller_factory
 from smartbi.services.insight_price_visibility import (
-    OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, insight_tier_scope,
+    OPERATING_MEASURE, can_view_upload_prices as can_view_insight_prices, contains_amount, contains_amount_label, insight_tier_scope,
     is_price_label, parse_operating_quantity,
 )
 from smartbi.tenant_ctx import get_factory_id, is_real_factory
@@ -309,7 +309,8 @@ async def analyze_metrics(metrics: List[dict], http_request: Request):
         return InsightResponse(success=False, error="分析生成失败，请稍后重试", message="分析生成失败，请稍后重试")
 
 
-async def _require_quick_summary_upload(upload_id: int, factory_id: str) -> None:
+async def _require_quick_summary_upload(upload_id: int, factory_id: str) -> set[str]:
+    from smartbi.services.dashboard_price_projection import monetary_fields
     from smartbi.config import get_pg_pool
 
     if not is_real_factory(factory_id):
@@ -322,8 +323,13 @@ async def _require_quick_summary_upload(upload_id: int, factory_id: str) -> None
             "SELECT EXISTS(SELECT 1 FROM smart_bi_pg_excel_uploads WHERE id = $1 AND factory_id = $2)",
             upload_id, factory_id,
         )
-    if not owned:
-        raise HTTPException(status_code=404, detail="Upload not found")
+        if not owned:
+            raise HTTPException(status_code=404, detail="Upload not found")
+        return monetary_fields(await conn.fetch(
+            """SELECT d.original_name, d.standard_name, d.field_type, d.semantic_type, d.format_pattern
+               FROM smart_bi_pg_field_definitions d JOIN smart_bi_pg_excel_uploads u ON u.id = d.upload_id
+               WHERE u.id = $1 AND u.factory_id = $2""", upload_id, factory_id,
+        ))
 
 
 async def _load_upload_data(
@@ -384,7 +390,7 @@ async def _load_agg_strategy_map(upload_id: int, *, factory_id: Optional[str] = 
     return out
 
 
-def _restricted_summary_rows(rows) -> tuple[List[Dict[str, Any]], List[str]]:
+def _restricted_summary_rows(rows, monetary_names=()) -> tuple[List[Dict[str, Any]], List[str]]:
     """Row-aligned restricted projection for quick-summary (B150 选 A).
 
     Each source row maps to exactly one projected row (``{}`` when nothing is visible), so
@@ -402,12 +408,13 @@ def _restricted_summary_rows(rows) -> tuple[List[Dict[str, Any]], List[str]]:
             seen.setdefault(name, None)
             if _numeric_cell(value):
                 numeric.add(name)
-        safe = _restricted_rows([row])
+        safe = _restricted_rows([{key: value for key, value in row.items() if key.strip() not in monetary_names}])
         projected.append(safe[0] if safe else {})
     kept = {key for row in projected for key in row}
     # Review F7: every dropped column that held numbers (总价/采购价/GMV/均价…) or carries a price label is
     # listed as masked, so the page says 按权限不显示 instead of the column silently vanishing.
-    masked = [name for name in seen if name not in kept and (name in numeric or is_price_label(name))]
+    masked = [name for name in seen if name not in kept
+              and (name in monetary_names or name in numeric or is_price_label(name))]
     return projected, masked
 
 
@@ -593,6 +600,7 @@ async def quick_summary(request: Request):
         # Determine data source
         data: List[Dict[str, Any]] = []
         upload_id_for_agg: Optional[int] = None
+        monetary_names: set[str] = set()
         factory_id: Optional[str] = None
         if isinstance(body, list):
             data = body
@@ -605,7 +613,7 @@ async def quick_summary(request: Request):
                 except (TypeError, ValueError):
                     raise ApiException(f"Invalid upload_id: {upload_id}", ErrorCode.VALIDATION_ERROR, 400)
                 factory_id = caller_factory(request)
-                await _require_quick_summary_upload(upload_id_for_agg, factory_id)
+                monetary_names = await _require_quick_summary_upload(upload_id_for_agg, factory_id)
             if not data and upload_id_for_agg is not None:
                 data = await _load_upload_data(upload_id_for_agg, factory_id=factory_id)
         else:
@@ -621,7 +629,7 @@ async def quick_summary(request: Request):
         can_view_prices = await can_view_insight_prices(request)
         masked_columns: List[str] = []
         if not can_view_prices:
-            data, masked_columns = _restricted_summary_rows(data)
+            data, masked_columns = _restricted_summary_rows(data, monetary_names)
             if not masked_columns and not any(data):
                 return {"success": False, "rowCount": 0, "columnCount": 0, "columns": [],
                         "priceRestricted": True, "message": RESTRICTED_EMPTY_MESSAGE}
@@ -642,6 +650,7 @@ async def quick_summary(request: Request):
         summary["columnCount"] = len(summary["columns"])
         summary["maskedColumns"] = masked_columns
         summary["priceRestricted"] = True
+        summary["amountsHidden"] = True
         summary["message"] = QUICK_SUMMARY_RESTRICTED_MESSAGE
         return summary
 

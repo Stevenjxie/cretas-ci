@@ -156,13 +156,14 @@ def card_view(card: dict) -> dict:
     return view
 
 
-def _free_of_money(node: Any, key: str = "") -> bool:
+def _free_of_money(node: Any, key: str = "", blocked=()) -> bool:
     if isinstance(node, dict):
-        return all(not names_money(name) and _free_of_money(value, name) for name, value in node.items())
+        return all(name not in blocked and not names_money(name) and _free_of_money(value, name, blocked)
+                   for name, value in node.items())
     if isinstance(node, list):
-        return all(_free_of_money(item, key) for item in node)
+        return all(_free_of_money(item, key, blocked) for item in node)
     if isinstance(node, str):
-        return not (names_money(node) or contains_amount(node)
+        return not (node.strip() in blocked or names_money(node) or contains_amount(node)
                     or (key in _TITLE_KEYS and _FIGURE.search(_DATED.sub("", node))))
     return True
 
@@ -240,9 +241,9 @@ def _axis_ok(axis: Any) -> bool:
     return not isinstance(points, list) or not any(_number(p) and not 0 <= p <= 2200 for p in points)
 
 
-def operating_chart(chart: Any) -> bool:
+def operating_chart(chart: Any, *, blocked=()) -> bool:
     """A chart survives only when every measure it names is an operating one and nothing in it names money."""
-    if not isinstance(chart, dict) or not _free_of_money(chart):
+    if not isinstance(chart, dict) or not _free_of_money(chart, blocked=blocked):
         return False
     options = [chart] + [chart[key] for key in _OPTION_KEYS if isinstance(chart.get(key), dict)]
     measures: list = []
@@ -360,12 +361,18 @@ def restrict(data: Any, mode: str = "dashboard") -> Any:
     return view
 
 
-def restrict_summary(summary: Any) -> Any:
+def monetary_fields(definitions) -> set[str]:
+    """Field definitions can veto a quantity alias, never grant visibility to an unknown field."""
+    return {name.strip() for name, *hints in definitions
+            if isinstance(name, str) and any(names_money(hint) for hint in hints)}
+
+
+def restrict_summary(summary: Any, monetary_names=()) -> Any:
     """Upload quick summary: per-column statistics stay only for columns that are operating quantities."""
     if not isinstance(summary, dict):
         return None
     view = {key: _deny(key, value) for key, value in summary.items() if key not in ("columns", "maskedColumns")}
-    _STATS = ("sum", "mean", "min", "max", "median", "std", "topValues", "ratio")
+    _STATS = ("sum", "mean", "min", "max", "median", "std", "topValues", "ratio", "sparkline", "trendPercent", "value", "statistics")
     masked_names: list = []
     if isinstance(summary.get("columns"), list):
         columns = []
@@ -374,7 +381,10 @@ def restrict_summary(summary: Any) -> Any:
                 continue
             name = column.get("name")
             operating = isinstance(name, str) and insight_price_visibility.OPERATING_MEASURE.fullmatch(name.strip())
-            if operating or not (names_money(name) or any(column.get(stat) is not None for stat in _STATS)):
+            monetary = (isinstance(name, str) and name.strip() in monetary_names) or any(names_money(column.get(key)) for key in (
+                "name", "unit", "semanticType", "standardName", "fieldType", "formatPattern", "type",
+            ))
+            if not monetary and (operating or not any(column.get(stat) is not None for stat in _STATS)):
                 columns.append(column)
             else:
                 # B150 选 A (review F6): a cache hit keeps the 按权限不显示 card the live reply had —
