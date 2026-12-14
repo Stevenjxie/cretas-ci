@@ -48,6 +48,7 @@ class ReportCostVarianceProductResolutionContractTest {
         when(types.findByFactoryIdAndIsActiveTrue("F1")).thenReturn(List.of(
                 product("P-1", "卤牛肉"), product("P-2", "卤牛肉片"), product("P-3", "五香卤牛肉片"), product("P-4", "酱鸭")));
         tool = new ReportCostVarianceTool();
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", mock(com.cretas.aims.security.PriceMaskResolver.class));
         ReflectionTestUtils.setField(tool, "reportService", reportService);
         ReflectionTestUtils.setField(tool, "productTypeRepository", types);
     }

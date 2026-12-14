@@ -1,5 +1,11 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.security.PriceMaskResolver;
+import com.cretas.aims.service.MobileService;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.ai.client.DashScopeClient;
@@ -62,29 +68,18 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/**
- * 成本差异: 对话 == REST (ERP-S6-MSG-TEXT-PRICE-LEAK-001 复测, #1394 CI 红在 ProcessSecretCostVarianceToolOverfetch)。
- *
- * <p>REST {@code GET /reports/cost-variance} 返回类型化 {@link CostVarianceReportDTO} (没有 @PriceSensitive 字段),
- * 门槛是类上的 {@code finance:read | finance:read_write | procurement:price:view}: 过了门槛就看得到成本。对话工具
- * {@code report_cost_variance} 同一份 DTO、同一个门槛, 但结果到响应层是 Map, Rule 2b (要 finance:read_write)
- * 把部门管理员 (finance r) 在 REST 上看得到的实际总成本剥成 null —— 对话比 App 遮得多 (#932 要求 AI = App)。
- *
- * <p>这里钉: 每个 F006 角色, REST 过不过门槛 == 对话工具过不过门槛; 过了的, 对话字段与回复文字都与 REST 一样
- * 看得到实际总成本; 没过的两边都拿不到。真实 {@link PermissionServiceImpl} (prod L1), 真实
- * {@link PriceFieldResponseAdvice}, 真实 {@link ToolDispatchService} 直调分支。
- */
+/** 同一个请求身份经真实权限服务、REST 控制器和工具调度后，文字与字段的成本可见性一致。 */
 class CostVarianceChatRestParityContractTest {
 
     private static final String F = "F006";
-    /** prod L1 (platform_role_permissions) 里的 finance / procurement 级别; F006 没有这些角色的 L2 覆盖。 */
+    /** 覆盖只读 viewer 和没有报表入口权限的角色。 */
     private static final Map<String, Map<String, String>> L1 = Map.of(
             "finance_manager", Map.of("procurement", "-", "finance", "rw"),
             "department_admin", Map.of("procurement", "r", "finance", "r"),
             "procurement_manager", Map.of("procurement", "rw", "finance", "-"),
             "sales_manager", Map.of("procurement", "-", "finance", "-"),
             "warehouse_manager", Map.of("procurement", "r", "finance", "-"),
-            "viewer", Map.of("procurement", "r", "finance", "-"));
+            "viewer", Map.of("procurement", "r", "finance", "r"));
     private static final List<String> ROLES = List.of("factory_super_admin", "finance_manager", "department_admin",
             "procurement_manager", "sales_manager", "warehouse_manager", "viewer");
 
@@ -97,6 +92,8 @@ class CostVarianceChatRestParityContractTest {
     private PriceFieldResponseAdvice advice;
     private ToolDispatchService dispatch;
     private ReportCostVarianceTool tool;
+    private ReportController controller;
+    private final CostVarianceReportDTO cached = report();
 
     @BeforeEach
     void setUp() {
@@ -115,6 +112,7 @@ class CostVarianceChatRestParityContractTest {
             row.setPermissionLevel(level);
             return Optional.of(row);
         });
+        MobileService mobile = mock(MobileService.class);
         long id = 300;
         for (String role : ROLES) {
             User u = new User();
@@ -125,6 +123,9 @@ class CostVarianceChatRestParityContractTest {
             u.setIsActive(true);
             when(users.findById(id)).thenReturn(Optional.of(u));
             org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(id, F)).thenReturn(Optional.of(u));
+            UserDTO dto = mock(UserDTO.class);
+            when(dto.getId()).thenReturn(id);
+            when(mobile.getUserFromToken(role)).thenReturn(dto);
             idOf.put(role, id);
         }
 
@@ -134,11 +135,14 @@ class CostVarianceChatRestParityContractTest {
         ReflectionTestUtils.setField(advice, "objectMapper", mapper);
 
         ReportService reports = mock(ReportService.class);
-        when(reports.getCostVarianceReport(eq(F), any(), any())).thenAnswer(inv -> report());
+        when(reports.getCostVarianceReport(eq(F), any(), any())).thenReturn(cached);
+        PriceMaskResolver resolver = new PriceMaskResolver(mobile, users, permissions);
+        controller = new ReportController(reports, resolver, null, null, null);
         com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope costScope =
                 mock(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.class);
         when(costScope.forCurrentCaller(F)).thenReturn(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.Excluded.NONE);
         tool = new ReportCostVarianceTool();
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", resolver);
         ReflectionTestUtils.setField(tool, "reportService", reports);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "priceView", advice);
@@ -161,6 +165,7 @@ class CostVarianceChatRestParityContractTest {
 
     @AfterEach
     void clear() {
+        RequestContextHolder.resetRequestAttributes();
         PriceSensitiveContext.clear();
     }
 
@@ -175,31 +180,47 @@ class CostVarianceChatRestParityContractTest {
             "procurement_manager", "sales_manager", "warehouse_manager", "viewer"})
     void chatEqualsRestForEveryRole(String role) throws Exception {
         boolean passes = permissions.hasAnyPermission(users.findById(idOf.get(role)).orElseThrow(), restGate());
+        if (Set.of("viewer", "finance_manager", "department_admin").contains(role)) {
+            assertThat(passes).isTrue();
+        }
         if (!passes) {
             // REST: 类上的 @RequirePermission 403; 对话: ToolRbacEnforcer 按同一个集合拒绝 (门槛同一个, 上一个测试钉住)
             return;
         }
-        BigDecimal rest = decimalOrNull(restBody(role).at("/data/totalActualCost"));
+        bind(role);
+        JsonNode restData = restBody(role).path("data");
         IntentExecuteResponse chat = chat(role);
-        BigDecimal chatField = decimalOrNull(writeThroughAdvice(ApiResponse.success(chat), role)
-                .at("/data/resultData/data/totalActualCost"));
-
-        assertThat(rest).as("REST 过了门槛就看得到 (role=%s)", role).isEqualByComparingTo("3442.39");
-        assertThat(chatField).as("对话字段 == REST (role=%s)", role).isEqualByComparingTo("3442.39");
-        assertThat(chat.getMessage()).as("回复文字 == 字段 (role=%s)", role).contains("实际总成本 ¥3442.39");
+        JsonNode chatData = writeThroughAdvice(ApiResponse.success(chat), role).at("/data/resultData/data");
+        boolean canReadCost = permissions.hasPermission(users.findById(idOf.get(role)).orElseThrow(), "finance:read_write");
+        if ("finance_manager".equals(role)) assertThat(canReadCost).isTrue();
+        if ("viewer".equals(role)) assertThat(canReadCost).isFalse();
+        if (canReadCost) {
+            assertThat(decimalOrNull(restData.path("totalActualCost"))).isEqualByComparingTo("3442.39");
+            assertThat(decimalOrNull(chatData.path("totalActualCost"))).isEqualByComparingTo("3442.39");
+            assertThat(chat.getMessage()).contains("实际总成本 ¥3442.39");
+        } else {
+            for (JsonNode data : List.of(restData, chatData)) {
+                assertThat(data.path("amountsHidden").asBoolean()).isTrue();
+                assertThat(data.path("batchCount").asInt()).isOne();
+                assertThat(data.toString()).doesNotContain("3442.39", "98.76", "56.78");
+            }
+            assertHidden(chat);
+        }
         // 批次口径写明是按创建日 (与成本查询按完工日不同, 演示题 Q14 两个批次数对不上却不说, #1810)
         assertThat(chat.getMessage()).as("口径说明 (role=%s)", role).contains("按批次创建日期统计");
     }
 
-    /** 缺陷本体 + 阴阳性锚点: 部门管理员 (finance r, 不是 rw) 过门槛、对话看得到; 至少一个角色两边都拿不到。 */
+
     @Test
-    void departmentAdminSeesTheCostInChatAndSomeRoleIsRefusedOnBothPaths() throws Exception {
+    void departmentAdminCannotSeeTheCostInChatAndSomeRoleIsRefusedOnBothPaths() throws Exception {
         User deptAdmin = users.findById(idOf.get("department_admin")).orElseThrow();
         assertThat(permissions.hasPermission(deptAdmin, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION))
                 .as("前提: 部门管理员没有 finance:read_write (Rule 2b 会剥他)").isFalse();
         assertThat(permissions.hasAnyPermission(deptAdmin, restGate())).isTrue();
+        bind("department_admin");
+        assertHidden(chat("department_admin"));
         assertThat(decimalOrNull(writeThroughAdvice(ApiResponse.success(chat("department_admin")), "department_admin")
-                .at("/data/resultData/data/totalActualCost"))).isEqualByComparingTo("3442.39");
+                .at("/data/resultData/data/totalActualCost"))).isNull();
 
         long refused = ROLES.stream()
                 .filter(r -> !permissions.hasAnyPermission(users.findById(idOf.get(r)).orElseThrow(), restGate()))
@@ -215,10 +236,66 @@ class CostVarianceChatRestParityContractTest {
 
     private JsonNode restBody(String role) throws Exception {
         try {
-            return writeThroughAdvice(ApiResponse.success(report()), role);
+            return writeThroughAdvice(controller.getCostVarianceReport(F, null, null, "Bearer " + role), role);
         } finally {
             PriceSensitiveContext.clear();
         }
+    }
+
+    private void bind(String role) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + role);
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, null));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    }
+
+    private void assertHidden(IntentExecuteResponse response) throws Exception {
+        assertThat(response.getMessage()).contains("当前权限下不显示成本金额").doesNotContain("¥", "%");
+        assertThat(mapper.writeValueAsString(response)).doesNotContain("3442.39", "98.76", "56.78", "731.49");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en-US", "it-IT"})
+    void hiddenNoticeUsesRequestLanguage(String language) throws Exception {
+        bind("viewer");
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            var response = chat("viewer");
+            assertThat(response.getMessage()).contains("en-US".equals(language)
+                    ? "The amounts are hidden" : "Gli importi non sono visibili");
+            assertThat(mapper.writeValueAsString(response)).doesNotContain("3442.39", "98.76", "56.78");
+        }
+    }
+
+    @Test
+    void missingIdentityAndResolverFailureHideEvenForFinance() throws Exception {
+        assertHidden(chat("finance_manager"));
+        bind("finance_manager");
+        PriceMaskResolver broken = mock(PriceMaskResolver.class);
+        when(broken.shouldMaskOperationalCost(any())).thenThrow(new IllegalStateException());
+        ReflectionTestUtils.setField(tool, "priceMaskResolver", broken);
+        assertHidden(chat("finance_manager"));
+    }
+
+    @Test
+    void thresholdCannotProbeHiddenRatesOrChangeSharedReport() throws Exception {
+        cached.setComparable(true);
+        cached.setComparabilityReason(null);
+        cached.setTotalVarianceRate(new BigDecimal("56.78"));
+        cached.setTotalVariance(new BigDecimal("731.49"));
+        cached.setTotalBomCost(new BigDecimal("2710.90"));
+        String original = mapper.writeValueAsString(cached);
+        bind("viewer");
+        assertHidden(chat("viewer"));
+        var params = Map.<String, Object>of("varianceThreshold", 90);
+        Map<String, Object> hidden = ReflectionTestUtils.invokeMethod(tool, "doExecute", F, params, Map.of());
+        assertThat(mapper.valueToTree(hidden).at("/data/productVariances").size()).isOne();
+        assertThat(mapper.writeValueAsString(hidden)).doesNotContain("56.78", "731.49", "98.76", "2710.9", "3442.39");
+        bind("finance_manager");
+        Map<String, Object> visible = ReflectionTestUtils.invokeMethod(tool, "doExecute", F, params, Map.of());
+        assertThat(mapper.valueToTree(visible).at("/data/productVariances").size()).isZero();
+        assertThat(visible.get("summary").toString()).contains("731.49", "56.78");
+        assertThat(mapper.writeValueAsString(cached)).isEqualTo(original);
     }
 
     private IntentExecuteResponse chat(String role) {
@@ -249,6 +326,8 @@ class CostVarianceChatRestParityContractTest {
                 .comparable(false)
                 .comparabilityReason(CostVarianceReportDTO.NO_INDEPENDENT_STANDARD_REASON)
                 .totalActualCost(new BigDecimal("3442.39"))
+                .productVariances(List.of(CostVarianceReportDTO.ProductCostVariance.builder()
+                        .actualUnitCost(new BigDecimal("98.76")).varianceRate(new BigDecimal("56.78")).build()))
                 .batchCount(1)
                 .build();
     }

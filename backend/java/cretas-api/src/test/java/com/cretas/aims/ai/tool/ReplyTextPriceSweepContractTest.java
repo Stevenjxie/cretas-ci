@@ -77,7 +77,7 @@ class ReplyTextPriceSweepContractTest {
         reviewed("report/ReportLaborCostShareTool.java", Verdict.CHECKED, "laborCost / totalCost / 占比 (无权限整份不出, 见 ReportLaborCostShareToolContractTest)");
         reviewed("report/ReportSalesMarginSummaryTool.java", Verdict.CHECKED, "revenue / cost / grossProfit / 毛利率 (无权限整份不出, 见 ReportSalesMarginSummaryToolContractTest)");
         reviewed("report/ReportCostQueryTool.java", Verdict.CHECKED, "totalCost / unitCost / 分项成本 (无权限整份金额与图不出, 见 ReportCostQueryToolContractTest)");
-        reviewed("report/ReportCostVarianceTool.java", Verdict.SAME_AS_REST, "sameVisibilityAsRest(");
+        reviewed("report/ReportCostVarianceTool.java", Verdict.SAME_AS_REST, "operational cost visibility");
         reviewed("report/SkuGrossMarginTool.java", Verdict.CHECKED, "revenue / cost / price / unitCost");
         reviewed("workdesk/AccountsReceivableAgingTool.java", Verdict.CHECKED, "totalAmount / highRiskAmount");
         reviewed("workdesk/BalanceSheetQueryTool.java", Verdict.OWN_GATE, "statementAmountAccess.canView(");
@@ -135,13 +135,30 @@ class ReplyTextPriceSweepContractTest {
                 case CHECKED -> {
                     if (!CHECK_CALL.matcher(src).find()) missing.put(e.getKey(), "no replyShowsAmount/PriceSpec call");
                 }
-                case OWN_GATE, SAME_AS_REST -> {
+                case SAME_AS_REST -> {
+                    if (!asksCostVisibility(src)) missing.put(e.getKey(), "missing " + e.getValue().note());
+                }
+                case OWN_GATE -> {
                     if (!src.contains(e.getValue().note())) missing.put(e.getKey(), "gate token gone: " + e.getValue().note());
                 }
                 default -> { }
             }
         }
         assertThat(missing).isEmpty();
+    }
+
+    private static boolean asksCostVisibility(String src) {
+        return src.contains("sameVisibilityAsRest(") || src.contains("OperationalCostVisibility.masked(");
+    }
+
+    @Test
+    void costVarianceWithoutEitherDecisionFailsTheSweep() throws IOException {
+        String path = "report/ReportCostVarianceTool.java";
+        assertThat(REVIEWED.get(path).verdict()).isEqualTo(Verdict.SAME_AS_REST);
+        String src = Files.readString(TOOLS.resolve(path), StandardCharsets.UTF_8);
+        String unguarded = src.replace("OperationalCostVisibility.masked(priceMaskResolver)", "false");
+        assertThat(unguarded).isNotEqualTo(src);
+        assertThat(asksCostVisibility(unguarded)).isFalse();
     }
 
     @Test
