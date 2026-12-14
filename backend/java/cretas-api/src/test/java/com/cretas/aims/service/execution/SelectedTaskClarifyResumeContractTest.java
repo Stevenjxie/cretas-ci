@@ -216,4 +216,84 @@ class SelectedTaskClarifyResumeContractTest {
         assertThat(top.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
         verify(h.toolDispatch, never()).executeWithTool(any(), anyString(), any(), any(), any(), any(), any());
     }
+
+    /**
+     * RESUME-NEAR-TIE-1215: Luna 自己答、标了 lunaWriteWeak + lunaWriteNearTie 的「请选择」。
+     * replay = 12-15 02:11 线上原数 (完成工序 0.26 / 用户没权限的周转筐报损 0.22 / 继续 0.08 / 摘要 0.07 / 开始工序 0.04,
+     * 一个挂起任务) ⇒ 回到挂起的完成工序; noContinue = B540 钉住的 0.39 对 0.36、没有继续类选项 ⇒ 照旧出选项;
+     * otherLeading = 有继续类选项但排在最前的不是挂起任务 ⇒ 出选项; value = 原数但带了新值 ⇒ 出选项;
+     * denied = 原数但没有写权限 ⇒ 不恢复; olderBest = 模型选中的是更早挂起的那个任务 (栈顶是另一个), 有继续类选项 ⇒ 出选项。
+     */
+    @ParameterizedTest
+    @CsvSource({"EXECUTE,replay", "STREAM,replay", "EXECUTE,noContinue", "STREAM,noContinue",
+        "EXECUTE,otherLeading", "STREAM,otherLeading", "EXECUTE,value", "STREAM,value",
+        "EXECUTE,denied", "STREAM,denied", "EXECUTE,olderBest", "STREAM,olderBest"})
+    void nearTieWithSuspendedTask(StreamTurnCollectorEntryParityContractTest.Entry entry, String scenario) throws Exception {
+        var h = new StreamTurnCollectorEntryParityContractTest.Harness(entry);
+        h.role = "denied".equals(scenario) ? "viewer" : "operator";
+        var complete = h.configService.getIntentByCode("F006", "WORK_PROCESS_TASK_COMPLETE").orElseThrow();
+        h.intent("WORK_PROCESS_TASK_START", "开始工序", "work_process_task_start",
+                com.cretas.aims.ai.tool.ToolExecutor.AccessMode.WRITE);
+        h.intent("PROCESS_TASK_QUERY", "工序查询", "process_task_query", com.cretas.aims.ai.tool.ToolExecutor.AccessMode.READ);
+        h.intent("CONTEXT_CONTINUE", "继续上一件事", "context_continue", com.cretas.aims.ai.tool.ToolExecutor.AccessMode.READ);
+        when(h.permissionGate.check(any(), eq(1707L), eq(h.role)))
+                .thenReturn("denied".equals(scenario)
+                        ? IntentPermissionGate.PermissionCheck.denied("production:read_write")
+                        : IntentPermissionGate.PermissionCheck.allowed());
+        var session = ConversationSession.createForParameterCollection("F006", 1707L,
+                "WORK_PROCESS_TASK_COMPLETE", List.of(), "请提供任务");
+        session.setSessionId("slot-1");
+        session.setCollectedParameters(Map.of("actualQuantity", "100"));
+        session.suspend(LocalDateTime.now().minusMinutes(5));
+        var newer = ConversationSession.createForParameterCollection("F006", 1707L,
+                "WORK_PROCESS_TASK_START", List.of(), "请提供任务");
+        newer.setSessionId("slot-newer");
+        newer.suspend(LocalDateTime.now());
+        when(h.sessionRepository.findSuspendedByFactoryAndUser("F006", 1707L))
+                .thenAnswer(inv -> java.util.stream.Stream.of(newer, session)
+                        .filter(s -> s != newer || "olderBest".equals(scenario))
+                        .filter(s -> s.getStatus() == ConversationSession.SessionStatus.SUSPENDED).toList());
+        when(h.sessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        var state = new ConversationTaskStateService(h.sessionRepository);
+        state.setEnabled(true);
+        ReflectionTestUtils.setField(state, "writeConversationAdmission", mock(WriteConversationAdmission.class));
+        java.util.function.BiFunction<String, Double, IntentMatchResult.CandidateIntent> c =
+                (code, p) -> IntentMatchResult.CandidateIntent.builder().intentCode(code).confidence(p).build();
+        var candidates = "noContinue".equals(scenario)
+                ? List.of(c.apply("WORK_PROCESS_TASK_COMPLETE", 0.39), c.apply("PROCESS_TASK_QUERY", 0.36))
+                : "olderBest".equals(scenario)
+                ? List.of(c.apply("WORK_PROCESS_TASK_COMPLETE", 0.39), c.apply("CONTEXT_CONTINUE", 0.1),
+                    c.apply("WORK_PROCESS_TASK_START", 0.05))
+                : "otherLeading".equals(scenario)
+                ? List.of(c.apply("PROCESS_TASK_QUERY", 0.39), c.apply("WORK_PROCESS_TASK_COMPLETE", 0.36),
+                    c.apply("CONTEXT_CONTINUE", 0.1))
+                : List.of(c.apply("WORK_PROCESS_TASK_COMPLETE", 0.26), c.apply("REUSABLE_CONTAINER_LOSS", 0.22),
+                    c.apply("CONTEXT_CONTINUE", 0.08), c.apply("PROCESS_TASK_SUMMARY", 0.07),
+                    c.apply("WORK_PROCESS_TASK_START", 0.04));
+        var builder = IntentMatchResult.builder().confidence(0.0)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).requiresConfirmation(true)
+                .questionType(QuestionType.OPERATIONAL_COMMAND)
+                .timingMs(Map.of("lunaWriteWeak", 1L, "lunaWriteNearTie", 1L, "decisionClarify", 1L))
+                .topCandidates(candidates);
+        // olderBest: 模型已选中 (带着 lunaWriteWeak 的写目标), 走「选中后恢复」那条入口
+        var match = ("olderBest".equals(scenario) ? builder.bestMatch(complete).confidence(0.39) : builder).build();
+        h.recognizerAnswers(match);
+        h.build();
+        ReflectionTestUtils.setField(h.sse, "taskStateService", state);
+        String input = "value".equals(scenario) ? "继续报工 产量200" : "继续报工";
+        var response = h.send(IntentExecuteRequest.builder().userInput(input).mode("OPERATE")
+                .context("value".equals(scenario) ? Map.of("actualQuantity", 200) : Map.of()).build());
+        if ("replay".equals(scenario)) {
+            assertThat(response.getIntentCode()).isEqualTo("WORK_PROCESS_TASK_COMPLETE");
+            assertThat(response.getStatus()).isEqualTo("NEED_MORE_INFO");
+            assertThat(response.getMessage()).contains("回到刚才").doesNotContain("上次您查询的是", "actualQuantity", "taskId");
+            assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.ACTIVE);
+            assertThat(session.getCollectedParameters()).containsEntry("actualQuantity", "100");
+        } else {
+            assertThat(response.getStatus()).isEqualTo("denied".equals(scenario) ? "NO_PERMISSION" : "NEED_CLARIFICATION");
+            assertThat(String.valueOf(response.getMessage())).doesNotContain("回到刚才");
+            assertThat(session.getStatus()).isEqualTo(ConversationSession.SessionStatus.SUSPENDED);
+        }
+        verify(h.toolDispatch, never()).executeWithTool(any(), anyString(), any(), any(), any(), any(), any());
+    }
 }
