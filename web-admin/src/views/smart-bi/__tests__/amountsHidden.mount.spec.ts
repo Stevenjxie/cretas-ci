@@ -44,10 +44,10 @@ const stubs = {
 };
 const upload = { id: 9, fileName: 'a.xlsx', status: 'COMPLETED' };
 
-async function show(component: unknown, data: unknown) {
+async function show(component: unknown, data: unknown, extraStubs = {}) {
   mocks.get.mockImplementation(async (url: string) =>
     url.includes('/smart-bi/analysis/') ? { success: true, data } : { success: true, data: [] });
-  const w = mount(component as never, { global: { stubs, directives: { loading: {} } } });
+  const w = mount(component as never, { global: { stubs: { ...stubs, ...extraStubs }, directives: { loading: {} } } });
   for (let i = 0; i < 4; i += 1) await flushPromises();
   return w;
 }
@@ -94,6 +94,33 @@ describe('FinanceAnalysis', () => {
 
 describe('SalesAnalysis', () => {
   const count = { key: 'ORDER_COUNT', title: '订单数', value: '0', rawValue: 0, unit: '单' };
+
+  it('reads top-level salespeople separately from the store ranking', async () => {
+    const w = await show(SalesAnalysis, {
+      overview: { kpiCards: [count], rankings: { top_stores: [{ name: 'Shop' }] } },
+      salespersonRanking: [{ name: 'Alex', value: 375 }],
+    }, { ElTable: { props: ['data'], template: '<div>{{ data[0].name }} {{ data[0].sales }}</div>' } });
+    expect(w.get('.ranking-card').text()).toContain('Alex 375');
+    expect(w.find('.ranking-card .empty-ranking').exists()).toBe(false);
+    expect(mocks.get.mock.calls.some(([, opts]) => opts?.params?.dimension === 'salesperson')).toBe(false);
+    w.unmount();
+  });
+
+  it('distinguishes missing salesperson detail from missing sales', async () => {
+    const w = await show(SalesAnalysis, {
+      overview: { kpiCards: [{ ...count, rawValue: 279, value: '279' }], rankings: { top_stores: [{ name: 'Shop' }] } },
+      salespersonRanking: [],
+    });
+    expect(w.get('.empty-ranking .empty-state').attributes('title')).toBe('暂无销售员排行');
+    expect(w.get('.empty-ranking .empty-state').attributes('description')).toContain('按销售员');
+    w.unmount();
+  });
+
+  it('keeps the shared no-sales message when the entire period is empty', async () => {
+    const w = await show(SalesAnalysis, { overview: { kpiCards: [] }, salespersonRanking: [] });
+    expect(w.get('.empty-ranking .empty-state').attributes('title')).toBe('所选期间没有销售数据');
+    w.unmount();
+  });
 
   it('requests the initial overview once and leaves its 403 notification to the shared request handler', async () => {
     mocks.get.mockRejectedValue(new ApiError('权限不足', 'FORBIDDEN', 403));

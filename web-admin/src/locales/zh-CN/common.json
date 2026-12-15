@@ -2132,6 +2132,8 @@
   "common.factoryChart.export": "导出",
   "common.factoryChart.unavailableHint": "还有 {count} 张图缺少数据暂时画不出，点开看缺什么",
   "common.factoryChart.unavailableHide": "收起说明",
+  "common.dashboard.analysis.sales.rankingEmptyTitle": "暂无销售员排行",
+  "common.dashboard.analysis.sales.rankingEmptyDesc": "所选期间暂无按销售员汇总的销售明细。",
   "common.dashboard.analysis.sales.emptyNoDataDesc": "业务系统和已上传的数据里，都没有该期间的销售数据。",
   "common.factoryChart.otherProducts": "其他 {count} 个产品",
   "common.blacklakeFixed.module.dashboard": "经营驾驶舱",

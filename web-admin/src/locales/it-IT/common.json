@@ -2130,6 +2130,8 @@
   "common.factoryChart.export": "Esporta",
   "common.factoryChart.unavailableHint": "Altri {count} grafici non si possono ancora disegnare perché mancano dati. Apri per vedere cosa manca.",
   "common.factoryChart.unavailableHide": "Nascondi dettagli",
+  "common.dashboard.analysis.sales.rankingEmptyTitle": "Classifica dei venditori non disponibile",
+  "common.dashboard.analysis.sales.rankingEmptyDesc": "Per il periodo selezionato non sono disponibili le vendite suddivise per venditore.",
   "common.dashboard.analysis.sales.emptyNoDataDesc": "Né il sistema gestionale né i dati caricati contengono vendite per questo periodo.",
   "common.factoryChart.otherProducts": "Altri {count} prodotti",
   "common.blacklakeFixed.module.dashboard": "Cruscotto operativo",

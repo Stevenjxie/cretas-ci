@@ -530,6 +530,32 @@ describe('AIQuery 问数据统一入口 (B355-S1B)', () => {
     expect(usersOf(wrapper).at(-1)!.content).toBe(reply);
   };
 
+  it.each(['source', 'tab'])('B473 expires a pending choice after a round trip through another %s', async via => {
+    const fetchMock = stubSse([ev('result', clarify()), ev('complete', {})]);
+    const wrapper = await mountAs();
+    const vm = wrapper.vm as unknown as TabVm;
+    try {
+      vm.selectedUploadId = 77;
+      await ask(wrapper, QUESTION);
+      if (via === 'source') {
+        vm.selectedUploadId = 88;
+        await flushPromises();
+        vm.selectedUploadId = 77;
+        await ask(wrapper, '1');
+        expectExpiredNoResend(wrapper, fetchMock, '1');
+      } else {
+        vm.activeAiTab = 'operate';
+        await flushPromises();
+        vm.activeAiTab = 'consult';
+        await wrapper.find('[data-testid="suggested-action-1"]').trigger('click');
+        await settle();
+        expectExpiredNoResend(wrapper, fetchMock, '销售排行');
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('B473 P1 切表后打字「1」: 不发请求、不改投, 明确告知上一轮选择已失效; 之后新问题回到聊天会话并带新表', async () => {
     const fetchMock = stubSse(
       [ev('result', clarify()), ev('complete', {})],
