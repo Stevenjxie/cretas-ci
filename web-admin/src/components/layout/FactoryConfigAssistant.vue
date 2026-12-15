@@ -169,6 +169,14 @@ function display(value: Value | undefined): string | undefined {
   bottom: 84px;
   z-index: 100;
 }
+/* The query page can scroll past any fixed launcher, including its input. */
+@media (max-width: 768px) {
+  .app-layout:has(.ai-query-page) > .config-assistant-launch {
+    position: static;
+    display: flex;
+    margin: 12px auto;
+  }
+}
 .config-assistant-form {
   display: grid;
   gap: 12px;

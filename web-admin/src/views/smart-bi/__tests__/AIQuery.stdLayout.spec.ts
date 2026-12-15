@@ -132,6 +132,17 @@ const successResponse = {
   sessionId: 's1',
 };
 
+it('B318 keeps long mobile answers scrollable and report exports inside the dialog', () => {
+  const mobile = cssBlock(AIQUERY_SRC, '@media (max-width: 540px)');
+  expect(mobile).toContain('repeat(3, minmax(0, 1fr))');
+  expect(cssBlock(mobile, '.chat-history')).toContain('55dvh');
+  const report = readFileSync(resolve(__dirname, '../../analytics/ai-reports/index.vue'), 'utf8');
+  expect(report).toContain('max-height: calc(100dvh - 24px)');
+  const action = cssBlock(report, '.report-actions :deep(.el-button)', report.indexOf('.report-actions {'));
+  expect(action).toContain('max-width: 100%');
+  expect(action).toContain('white-space: normal');
+});
+
 const AIQUERY_SRC = readFileSync(resolve(__dirname, '../AIQuery.vue'), 'utf8');
 
 /** 取 `<selector> {` 开始的整个花括号块的文本 (含嵌套)。 */

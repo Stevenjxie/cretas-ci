@@ -397,6 +397,7 @@ async function loadSalesData() {
   try {
     // Load overview data first (contains KPIs, charts, rankings in unified response)
     await loadOverviewData(signal);
+    if (signal.aborted) return;
 
     // Load dimension-specific data in parallel ONLY if overview succeeded but
     // didn't populate them. Skip entirely on overview failure (issue #230 — 410
@@ -405,7 +406,7 @@ async function loadSalesData() {
     const tasks: Promise<void>[] = [];
     if (!overviewFailed.value && !amountsHidden.value) {
       if (salesPersonRanking.value.length === 0) {
-        tasks.push(loadRankingData());
+        tasks.push(loadRankingData(signal));
       } else {
         rankingLoading.value = false;
       }
@@ -479,20 +480,6 @@ function parseUnifiedResponse(data: TableRow) {
     hasSystemData.value = true;
   }
 
-  // Extract rankings (may be in overview.rankings or data.rankings)
-  const rankingsSource = (overview?.rankings || data.rankings) as Record<string, unknown[]> | undefined;
-  if (rankingsSource) {
-    const spRanking = rankingsSource.salesperson || rankingsSource.sales_person;
-    if (Array.isArray(spRanking) && spRanking.length > 0) {
-      salesPersonRanking.value = spRanking.map((item: TableRow) => ({
-        name: String(item.name || ''),
-        sales: Number(item.value || item.sales || 0),
-        orderCount: Number(item.orderCount || item.count || 0),
-        growth: Number(item.growthRate || item.growth || 0),
-      }));
-    }
-  }
-
   // Extract charts (may be in overview.charts or data.charts)
   const chartsSource = (overview?.charts || data.charts) as Record<string, ChartConfig> | undefined;
   if (chartsSource && typeof chartsSource === 'object') {
@@ -549,7 +536,9 @@ async function loadOverviewData(signal?: AbortSignal) {
         ? raw.data as TableRow
         : raw;
       // Set from the answer, not reset at the start: an overtaken load must not act on a half-reset flag.
+      if (signal?.aborted) return;
       amountsHidden.value = actualData.amountsHidden === true;
+      salesPersonRanking.value = amountsHidden.value ? [] : readSalespersonRanking(actualData);
       parseUnifiedResponse(actualData);
     } else {
       // Mark failure so fan-out is skipped (issue #230 dedupe)
@@ -571,11 +560,29 @@ async function loadOverviewData(signal?: AbortSignal) {
   }
 }
 
+// The overview may rank stores while the same response ranks salespeople separately.
+function readSalespersonRanking(data: TableRow, dimensionRows?: unknown): SalesPersonRank[] {
+  if (data.amountsHidden === true) return [];
+  const overview = data.overview as TableRow | undefined;
+  const nested = overview?.rankings as TableRow | undefined;
+  const direct = data.rankings as TableRow | undefined;
+  const rows = [
+    dimensionRows, nested?.salesperson, nested?.sales_person,
+    direct?.salesperson, direct?.sales_person, data.salespersonRanking,
+  ].find((value): value is TableRow[] => Array.isArray(value) && value.length > 0);
+  return (rows ?? []).map(item => ({
+    name: String(item.name || ''),
+    sales: Number(item.value ?? item.sales ?? 0),
+    orderCount: Number(item.orderCount ?? item.count ?? 0),
+    growth: Number(item.growthRate ?? item.growth ?? 0),
+  }));
+}
+
 /**
  * Load salesperson ranking (dimension-specific fallback).
  * API: GET /{factoryId}/smart-bi/analysis/sales?dimension=salesperson
  */
-async function loadRankingData() {
+async function loadRankingData(signal: AbortSignal) {
   if (!factoryId.value || !dateRange.value) return;
   try {
     const params = {
@@ -583,26 +590,15 @@ async function loadRankingData() {
       endDate: formatDate(dateRange.value[1]),
       dimension: 'salesperson'
     };
-    const response = await get(`/${factoryId.value}/smart-bi/analysis/sales`, { params, _silent: true } as never);
-    if (response.success && response.data) {
+    const response = await get(`/${factoryId.value}/smart-bi/analysis/sales`, { params, signal, _silent: true } as never);
+    if (!signal.aborted && !amountsHidden.value && response.success && response.data) {
       const data = response.data as TableRow;
-      // May return { ranking: [...] } or unified response with overview.rankings
-      if (Array.isArray(data.ranking)) {
-        salesPersonRanking.value = (data.ranking as TableRow[]).map(item => ({
-          name: String(item.name || ''),
-          sales: Number(item.value || item.sales || 0),
-          orderCount: Number(item.orderCount || item.count || 0),
-          growth: Number(item.growthRate || item.growth || 0),
-        }));
-      } else {
-        // Try parsing as unified response
-        parseUnifiedResponse(data);
-      }
+      salesPersonRanking.value = readSalespersonRanking(data, data.ranking);
     }
   } catch (error) {
-    console.warn('加载销售员排行失败:', error);
+    if (!signal.aborted) console.warn('加载销售员排行失败:', error);
   } finally {
-    rankingLoading.value = false;
+    if (!signal.aborted) rankingLoading.value = false;
   }
 }
 
@@ -1302,11 +1298,15 @@ onUnmounted(() => {
           </template>
           <div v-else-if="!rankingLoading" class="empty-ranking">
             <SmartBIEmptyState
-          type="no-data"
-          :show-action="false"
-          :title="t('common.dashboard.analysis.sales.emptyTitle')"
-          :description="t('common.dashboard.analysis.sales.emptyNoDataDesc')"
-        />
+              type="no-data"
+              :show-action="false"
+              :title="noSystemSalesData
+                ? t('common.dashboard.analysis.sales.emptyTitle')
+                : t('common.dashboard.analysis.sales.rankingEmptyTitle')"
+              :description="noSystemSalesData
+                ? t('common.dashboard.analysis.sales.emptyNoDataDesc')
+                : t('common.dashboard.analysis.sales.rankingEmptyDesc')"
+            />
           </div>
         </el-card>
       </el-col>
