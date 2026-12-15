@@ -158,6 +158,12 @@ class StockExpiryCompoundContractTest {
 
         assertThat(response.path("success").asBoolean()).isTrue();
         var result = response.path("data");
+        if (compound) {
+            assertThat(result.has("lowStockWarnings")).isFalse();
+            verify(service, never()).assessLowStock("F", null);
+            result = mapper.valueToTree(assess());
+            toolName = "material_low_stock_alert";
+        }
         boolean workdesk = tool instanceof StockAlertWorkdeskTool;
         var assessmentData = workdesk ? result.path("data") : result;
         var expectedItems = missing.subList(0, 10).stream()
@@ -169,7 +175,7 @@ class StockExpiryCompoundContractTest {
                 .contains("12 种物料均未设置安全库存", "无法判断", "原料01", "原料10等 12 种")
                 .doesNotContain("原料11", "原料12");
         if (compound) {
-            assertThat(result.path("lowStockMessage").asText()).isEqualTo(result.path("thresholdNotice").asText());
+            assertThat(result.path("message").asText()).startsWith(result.path("thresholdNotice").asText());
         }
         String finalReply = workdesk ? result.path("message").asText()
                 : reply(mapper.convertValue(result, new TypeReference<Map<String, Object>>() {}),
@@ -190,10 +196,8 @@ class StockExpiryCompoundContractTest {
     void expiringSentenceWithLowStockAlsoAnswersLowStock() throws Exception {
         when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(warning()),
                 List.of(new UnconfiguredMaterial("RM-missing", "桂皮"))));
-        Map<String, Object> result = assessCompound();
-        String reply = reply(result, "MATERIAL_EXPIRING_ALERT");
-
-        assertThat(reply).contains("牛腱", "花椒", "桂皮", "无法判断");
+        String result = assessCompound();
+        assertThat(result).contains("牛腱", "花椒", "桂皮", "无法判断");
         verify(service).assessLowStock("F", null);
         verify(service, never()).getLowStockWarnings("F");
     }
@@ -202,8 +206,8 @@ class StockExpiryCompoundContractTest {
     void compoundEmptyCatalogCannotEstablishSufficientStock() throws Exception {
         when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(0, List.of(), List.of()));
 
-        Map<String, Object> result = assessCompound();
-        assertThat(reply(result, "MATERIAL_EXPIRING_ALERT"))
+        String result = assessCompound();
+        assertThat(result)
                 .contains("没有原材料", "无法判断", "花椒").doesNotContain("均达到安全库存");
     }
 
@@ -212,9 +216,8 @@ class StockExpiryCompoundContractTest {
         when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(1, List.of(),
                 List.of(new UnconfiguredMaterial("RM-missing", "桂皮"))));
 
-        Map<String, Object> result = assessCompound();
-        assertThat(result.get("message").toString()).contains("均未设置安全库存", "无法判断", "桂皮");
-        assertThat(reply(result, "MATERIAL_EXPIRING_ALERT"))
+        String result = assessCompound();
+        assertThat(result)
                 .contains("均未设置安全库存", "无法判断", "桂皮", "花椒").doesNotContain("暂无低库存预警");
     }
 
@@ -222,7 +225,7 @@ class StockExpiryCompoundContractTest {
     void compoundWithCompleteAssessmentCanReportSufficientStock() throws Exception {
         when(service.assessLowStock("F", null)).thenReturn(new LowStockAssessment(2, List.of(), List.of()));
 
-        assertThat(reply(assessCompound(), "MATERIAL_EXPIRING_ALERT"))
+        assertThat(assessCompound())
                 .contains("均达到安全库存", "花椒").doesNotContain("无法判断");
     }
 
@@ -232,12 +235,14 @@ class StockExpiryCompoundContractTest {
                 .contains("无法判断").doesNotContain("暂无低库存预警");
     }
 
-    private Map<String, Object> assessCompound() throws Exception {
+    private String assessCompound() throws Exception {
         MaterialExpiringAlertTool tool = new MaterialExpiringAlertTool();
         ReflectionTestUtils.setField(tool, "materialBatchService", service);
         when(service.getExpiringBatches("F", 7)).thenReturn(List.of(expiring()));
-        return tool.doExecute("F",
+        var expiry = tool.doExecute("F",
                 new HashMap<>(Map.of("originalUserInput", "有没有快过期的？库存够不够？")), Map.of());
+        verify(service, never()).assessLowStock("F", null);
+        return reply(expiry, "MATERIAL_EXPIRING_ALERT") + "\n" + reply(assess(), "MATERIAL_LOW_STOCK_ALERT");
     }
 
     @Test

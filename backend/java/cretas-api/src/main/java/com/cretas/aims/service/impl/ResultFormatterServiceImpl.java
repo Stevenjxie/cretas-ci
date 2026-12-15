@@ -355,6 +355,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     }
 
     private String formatShipmentStats(Map<String, Object> data) {
+        if (Boolean.TRUE.equals(data.get("needMoreInfo"))) return getString(data, "message");
         if (data.get("stats") instanceof Map && data.get("summary") instanceof String summary && !summary.isBlank()) {
             return summary;
         }
@@ -575,6 +576,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             }
             String thresholdNotice = getString(data, "thresholdNotice");
             if (thresholdNotice != null) sb.append("\n").append(thresholdNotice);
+            if (data.get("stockSource") instanceof String source) sb.append("\n").append(source);
         }
         if (data.get("expiringBatches") instanceof List<?>) {
             List<Map<String, Object>> expiring = getList(data, "expiringBatches");
@@ -901,6 +903,10 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     // instead of generic key/value dump (was "startYear: 2026 | startMonth: 5 ...").
     private String formatIncomeStatement(Map<String, Object> d) {
         if (d == null) return null;
+        if (!Boolean.TRUE.equals(d.get("amountsHidden"))) {
+            if (Boolean.TRUE.equals(d.get("comparisonNeedsMonths"))) return "请提供要比较的两个不同月份（目标月、基准月）。";
+            if (d.get("comparisonText") instanceof String text) return text;
+        }
         BigDecimal revenue = getBigDecimal(d, "totalRevenue");
         BigDecimal cost = getBigDecimal(d, "totalCost");
         BigDecimal grossProfit = getBigDecimal(d, "grossProfit");
@@ -1287,6 +1293,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
     @SuppressWarnings("unchecked")
     private String formatDashboardReport(Map<String, Object> data) {
+        if (data.get("snapshotMessage") instanceof String message) return message;
         StringBuilder sb = new StringBuilder("仪表盘总览\n");
         boolean hasMetrics = false;
 

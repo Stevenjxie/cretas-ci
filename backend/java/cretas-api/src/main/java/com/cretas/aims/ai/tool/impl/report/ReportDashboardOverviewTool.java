@@ -6,8 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.Instant;
 import java.util.*;
 
 /**
@@ -42,6 +41,8 @@ public class ReportDashboardOverviewTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put(com.cretas.aims.ai.tool.TimeRangeFilter.MODE, "none");
+        schema.put(com.cretas.aims.ai.tool.TimeRangeFilter.NOTICE, "生产仪表盘仅提供当前快照。");
 
         Map<String, Object> properties = new HashMap<>();
 
@@ -82,36 +83,28 @@ public class ReportDashboardOverviewTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行Dashboard概览报表查询 - 工厂ID: {}, 参数: {}", factoryId, params);
 
-        // 解析时间参数
-        String period = getString(params, "period", "today");
-        String startDateStr = getString(params, "startDate");
-        String endDateStr = getString(params, "endDate");
+        // ProductionReportService delegates to the current snapshot regardless of the requested period.
+        Map<String, Object> overview = reportService.getDashboardOverview(factoryId, "today");
+        String snapshot = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString();
+        Map<String, Object> summary = metrics(overview, "summary", "totalBatches", "activeBatches");
+        Map<String, Object> today = metrics(overview, "todayStats", "todayOutputKg");
+        String message = "来源：生产仪表盘，当前快照 " + snapshot + "（不含销售收入和订单）"
+                + "\n今日新建生产批次：" + summary.getOrDefault("totalBatches", "缺失")
+                + "，全部进行中批次：" + summary.getOrDefault("activeBatches", "缺失")
+                + "\n今日产量：" + (today.containsKey("todayOutputKg") ? today.get("todayOutputKg") + " kg" : "缺失");
+        Map<String, Object> data = Map.of("summary", summary, "todayStats", today, "snapshotMessage", message);
+        return Map.of("reportType", "DASHBOARD_OVERVIEW", "period", "today", "generatedAt", snapshot,
+                "data", data, "message", message);
+    }
 
-        // 如果指定了日期范围，则使用自定义日期
-        if (startDateStr != null && endDateStr != null) {
-            period = "custom";
+    private static Map<String, Object> metrics(Map<String, Object> overview, String group, String... keys) {
+        Map<String, Object> visible = new LinkedHashMap<>();
+        if (overview != null && overview.get(group) instanceof Map<?, ?> values) {
+            for (String key : keys) {
+                if (values.get(key) instanceof Number value) visible.put(key, value);
+            }
         }
-
-        // 调用服务获取Dashboard概览数据
-        Map<String, Object> dashboardData = reportService.getDashboardOverview(factoryId, period);
-
-        // 构建返回结果
-        Map<String, Object> result = new HashMap<>();
-        result.put("reportType", "DASHBOARD_OVERVIEW");
-        result.put("period", period);
-        result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
-        result.put("data", dashboardData);
-
-        // 添加查询条件摘要
-        Map<String, Object> queryConditions = new HashMap<>();
-        queryConditions.put("period", period);
-        if (startDateStr != null) queryConditions.put("startDate", startDateStr);
-        if (endDateStr != null) queryConditions.put("endDate", endDateStr);
-        result.put("queryConditions", queryConditions);
-
-        log.info("Dashboard概览报表查询完成 - 工厂ID: {}", factoryId);
-
-        return result;
+        return visible;
     }
 
     @Override

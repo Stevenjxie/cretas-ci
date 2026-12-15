@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.HashMap;
@@ -61,6 +62,10 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
 
         Map<String, Object> properties = new HashMap<>();
 
+        properties.put("compare", Map.of("type", "boolean", "description",
+                "利润变动、下降原因或两期对比时为 true。缺少月份时仍传 true，不猜月份。"));
+        properties.put("month", Map.of("type", "string", "description", "比较的目标月份 YYYY-MM"));
+        properties.put("comparisonMonth", Map.of("type", "string", "description", "比较的基准月份 YYYY-MM"));
         Map<String, Object> startYear = new HashMap<>();
         startYear.put("type", "integer");
         startYear.put("description", "起始年 (可选, 默认本年)");
@@ -112,6 +117,10 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
                     && request.getUserInput() != null) {
                 periodParams.put("userInput", request.getUserInput());
             }
+        }
+        if (Boolean.parseBoolean(String.valueOf(periodParams.get("compare")))
+                || periodParams.containsKey("comparisonMonth")) {
+            return compareMonths(factoryId, executorId, periodParams, context);
         }
         YearMonth[] period = resolvePeriod(periodParams, LocalDate.now());
         Integer startYear = period[0].getYear();
@@ -257,6 +266,81 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
                     : "";
         }
         return buildSimpleResult(message, data);
+    }
+
+    private Map<String, Object> compareMonths(String factoryId, Long userId, Map<String, Object> params,
+                                               Map<String, Object> context) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("factoryId", factoryId);
+        if (!statementAmountAccess.canView(factoryId, userId)) {
+            data.put("amountsHidden", true);
+            data.put("marginHidden", true);
+            return buildSimpleResult(StatementAmountAccess.deniedMessage(), data);
+        }
+        YearMonth target = comparisonMonth(params.get("month"));
+        YearMonth base = comparisonMonth(params.get("comparisonMonth"));
+        if (target == null || base == null || target.equals(base)) {
+            data.put("comparisonNeedsMonths", true);
+            return buildSimpleResult("请提供要比较的两个不同月份（目标月、基准月）。", data);
+        }
+        String role = getUserRole(context);
+        IncomeStatementDTO current = scopedMonth(factoryId, userId, role, target);
+        IncomeStatementDTO previous = scopedMonth(factoryId, userId, role, base);
+        StringBuilder message = new StringBuilder("来源：当前授权范围内的已过账利润表。")
+                .append(target).append(" 对比 ").append(base).append("（目标月、基准月、差额）");
+        appendComparison(message, "营业收入", revenue(current), revenue(previous));
+        appendComparison(message, "营业成本", cost(current), cost(previous));
+        appendComparison(message, "费用", expenses(current), expenses(previous));
+        appendComparison(message, "净利润", profit(current), profit(previous));
+        message.append("\n缺少分录的项目不作比较，不能仅凭差额判断变动原因。");
+        data.put("scopeApplied", current.getScopeApplied());
+        data.put("scopeNote", current.getScopeNote());
+        data.put("comparisonMonths", List.of(target.toString(), base.toString()));
+        data.put("comparisonText", message.toString());
+        sameVisibilityAsRest(data);
+        return buildSimpleResult(message.toString(), data);
+    }
+
+    private static YearMonth comparisonMonth(Object raw) {
+        try {
+            return raw == null ? null : YearMonth.parse(raw.toString().trim());
+        } catch (java.time.DateTimeException invalid) {
+            return null;
+        }
+    }
+
+    private IncomeStatementDTO scopedMonth(String factoryId, Long userId, String role, YearMonth period) {
+        int year = period.getYear();
+        int month = period.getMonthValue();
+        return voucherReportScope.generateAs(factoryId, userId, role,
+                () -> incomeStatementService.generate(factoryId, year, month, year, month),
+                VoucherReportScope::applyMetadata);
+    }
+
+    private static BigDecimal revenue(IncomeStatementDTO dto) {
+        BigDecimal value = dto.getTotalRevenue();
+        return value != null && value.signum() == 0 && org.springframework.util.CollectionUtils.isEmpty(dto.getRevenues())
+                ? null : value;
+    }
+
+    private static BigDecimal cost(IncomeStatementDTO dto) {
+        return dto.isCostDataAvailable() && dto.getGrossMarginStatus() != IncomeStatementDTO.GrossMarginStatus.MISSING_COST_DATA
+                ? dto.getTotalCost() : null;
+    }
+
+    private static BigDecimal expenses(IncomeStatementDTO dto) {
+        return org.springframework.util.CollectionUtils.isEmpty(dto.getExpenses()) ? null : dto.getTotalExpense();
+    }
+
+    private static BigDecimal profit(IncomeStatementDTO dto) {
+        return revenue(dto) != null && cost(dto) != null ? dto.getNetProfit() : null;
+    }
+
+    private static void appendComparison(StringBuilder message, String label, BigDecimal current, BigDecimal previous) {
+        message.append("\n").append(label).append("：")
+                .append(current == null ? "缺失" : "¥" + current.toPlainString()).append("、")
+                .append(previous == null ? "缺失" : "¥" + previous.toPlainString()).append("、")
+                .append(current == null || previous == null ? "不可比" : "¥" + current.subtract(previous).toPlainString());
     }
 
     static YearMonth[] resolvePeriod(Map<String, Object> params, LocalDate today) {

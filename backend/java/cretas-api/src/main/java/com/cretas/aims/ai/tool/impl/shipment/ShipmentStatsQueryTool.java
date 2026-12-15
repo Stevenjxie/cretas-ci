@@ -8,6 +8,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import com.cretas.aims.ai.tool.TimeRangeFilter;
+import com.cretas.aims.repository.FactoryTimezoneRepository;
+import com.cretas.aims.util.DateRangeUtils;
+import java.time.Clock;
+import java.time.ZoneId;
 import java.time.LocalDate;
 import java.math.BigDecimal;
 import java.util.*;
@@ -28,6 +33,9 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private ShipmentRecordService shipmentRecordService;
+    @Autowired
+    private FactoryTimezoneRepository factoryTimezoneRepository;
+    private Clock clock = Clock.systemDefaultZone();
 
     @Override
     public java.util.Set<String> getRequiredPermissions() {
@@ -59,7 +67,8 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
         period.put("type", "string");
         period.put("description", "统计时间周期");
         period.put("enum", Arrays.asList("today", "week", "month", "all"));
-        period.put("default", "all");
+        properties.put("startDate", TimeRangeFilter.dateProperty("出货日期起（含）"));
+        properties.put("endDate", TimeRangeFilter.dateProperty("出货日期止（含）"));
         properties.put("period", period);
 
         // customerId: 客户ID（可选）
@@ -88,24 +97,31 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
         log.info("查询出货统计: factoryId={}, period={}, customerId={}",
                 factoryId, period, customerId);
 
-        // 2. 计算日期范围
-        LocalDate startDate = null;
-        LocalDate endDate = LocalDate.now();
-
-        switch (period.toLowerCase()) {
-            case "today":
-                startDate = LocalDate.now();
-                break;
-            case "week":
-                startDate = LocalDate.now().minusDays(7);
-                break;
-            case "month":
-                startDate = LocalDate.now().minusDays(30);
-                break;
-            case "all":
-            default:
-                // 不限制日期
-                break;
+        LocalDate startDate = TimeRangeFilter.parseDate(params.get("startDate"), "startDate");
+        LocalDate endDate = TimeRangeFilter.parseDate(params.get("endDate"), "endDate");
+        String input = getString(params, "originalUserInput", getString(params, "userInput"));
+        if (input == null && context != null) {
+            input = getString(context, "userInput");
+            if (input == null && context.get("request") instanceof com.cretas.aims.dto.ai.IntentExecuteRequest request) {
+                input = request.getUserInput();
+            }
+        }
+        if (startDate != null && endDate != null && !startDate.isAfter(endDate)) {
+            period = "custom";
+        } else if (startDate != null || endDate != null || params.containsKey(TimeRangeFilter.SAID)
+                || ("all".equalsIgnoreCase(period) && TimeRangeFilter.mentionsOrderTime(input))) {
+            return clarifyPeriod();
+        } else if (!"all".equalsIgnoreCase(period)) {
+            Clock local = factoryTimezoneRepository.findTimezoneByFactoryId(factoryId)
+                    .filter(zone -> !zone.isBlank()).map(zone -> clock.withZone(ZoneId.of(zone.trim()))).orElse(clock);
+            endDate = LocalDate.now(local);
+            startDate = switch (period.toLowerCase(Locale.ROOT)) {
+                case "today" -> endDate;
+                case "week" -> DateRangeUtils.getWeekStart(endDate);
+                case "month" -> DateRangeUtils.getMonthStart(endDate);
+                default -> null;
+            };
+            if (startDate == null) return clarifyPeriod();
         }
 
         // 3. 获取统计数据
@@ -145,6 +161,9 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
         // 5. 构建返回结果
         Map<String, Object> result = new HashMap<>();
         result.put("period", period);
+        if (startDate != null) {
+            result.put(TimeRangeFilter.APPLIED, Map.of("from", startDate.toString(), "to", endDate.toString()));
+        }
         if (customerId != null) {
             result.put("customerId", customerId);
         }
@@ -156,16 +175,22 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
         stats.put("shipped", shipped);
         stats.put("delivered", delivered);
         stats.put("returned", returned);
-        stats.put("completionRate", String.format("%.1f%%", completionRate));
-        stats.put("inProgressRate", String.format("%.1f%%", inProgressRate));
+        if (total > 0) {
+            stats.put("completionRate", String.format("%.1f%%", completionRate));
+            stats.put("inProgressRate", String.format("%.1f%%", inProgressRate));
+        }
         result.put("stats", stats);
         result.put("quantitiesByUnit", quantitiesByUnit);
-
-        // 生成摘要信息
+        String range = startDate == null ? "全部" : startDate.equals(endDate)
+                ? startDate.toString() : startDate + " 至 " + endDate;
         String summary = String.format(
-                "出货统计（%s）：总计%d条，待发货%d，已发货%d，已送达%d，已退回%d，完成率%.1f%%",
-                getPeriodDescription(period), total, pending, shipped, delivered, returned, completionRate
-        );
+                "出货统计（%s）：单据总计%d条，待发货%d，已发货%d，已送达%d，已退回%d",
+                range, total, pending, shipped, delivered, returned);
+        if (total > 0) summary += "，完成率" + stats.get("completionRate");
+        if (records.stream().anyMatch(r -> r.getQuantity() == null &&
+                ("shipped".equalsIgnoreCase(r.getStatus()) || "delivered".equalsIgnoreCase(r.getStatus())))) {
+            summary += "；有单据数量缺失，仅汇总已记录数量";
+        }
         if (!quantitiesByUnit.isEmpty()) {
             summary += "；已发货及已送达数量：" + quantitiesByUnit.entrySet().stream()
                     .map(e -> e.getValue().stripTrailingZeros().toPlainString() + e.getKey())
@@ -191,13 +216,9 @@ public class ShipmentStatsQueryTool extends AbstractBusinessTool {
     /**
      * 获取周期描述
      */
-    private String getPeriodDescription(String period) {
-        return switch (period.toLowerCase()) {
-            case "today" -> "今日";
-            case "week" -> "近7天";
-            case "month" -> "近30天";
-            default -> "全部";
-        };
+    private Map<String, Object> clarifyPeriod() {
+        String question = getParameterQuestion("period");
+        return Map.of("needMoreInfo", true, "summary", question, "message", question);
     }
 
     @Override

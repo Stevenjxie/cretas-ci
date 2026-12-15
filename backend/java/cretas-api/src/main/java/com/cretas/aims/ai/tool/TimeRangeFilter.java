@@ -309,6 +309,12 @@ public final class TimeRangeFilter {
             return result;
         }
         String[] range = said.split("~", 2);
+        // A clarification did not query a period. Comparisons report two distinct months, not a continuous range.
+        if (Boolean.TRUE.equals(result.get("needMoreInfo"))
+                || (result.get("data") instanceof Map<?, ?> body &&
+                (body.containsKey("comparisonMonths") || Boolean.TRUE.equals(body.get("comparisonNeedsMonths"))))) {
+            return result;
+        }
         Map<String, String> requested = Map.of("from", range[0], "to", range[1]);
         String mode = periodMode(parametersSchema);
         if (mode != null) return annotateMonthPeriod(mode, requested, result);
