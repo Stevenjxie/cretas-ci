@@ -698,6 +698,18 @@ public class WorkflowInstanceController {
                             notes);
             businessEntityId = transfer.getId();
             businessStatus = transfer.getStatus().name();
+        } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())
+                && instance.getBusinessEntityId() != null && instance.getBusinessEntityId().startsWith("SC-")
+                && "SEMI_COST_ADJUSTMENT".equals(instance.getContextJson().get("requestType"))) {
+            if (user.getId().equals(instance.getInitiatedBy())) {
+                throw new BusinessException(403, com.cretas.aims.i18n.ErrorMessages.text("semiCost.denied"))
+                        .withCode("SEMI_COST_SELF_APPROVAL");
+            }
+            // Approval records a decision only. It must never rewrite a closed ledger.
+            var decision = workflowEngine.transitionNode(instanceId, user.getId(), user.getRoleCode(),
+                    action, notes, expectedNodeId);
+            businessEntityId = instance.getBusinessEntityId();
+            businessStatus = decision.getStatus().name();
         } else if ("INVENTORY_ADJUSTMENT".equals(instance.getModuleCode())) {
             com.cretas.aims.entity.factory.FactoryStocktake stocktake = stocktakeService.applyWorkflowActionAtNode(
                     factoryId, instance.getBusinessEntityId(), instanceId, user.getId(), user.getRoleCode(),

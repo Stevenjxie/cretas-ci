@@ -1083,6 +1083,45 @@ public class InterimSettleServiceImpl implements InterimSettleService {
         return out;
     }
 
+    /** Replay the original FG weighting with approved prices on detached payloads only. */
+    public BigDecimal replayFinishedCost(String factory, String plan, LocalDateTime posted, String product,
+                                         BigDecimal expected, Map<String, BigDecimal> prices) {
+        BigDecimal weighted = BigDecimal.ZERO;
+        BigDecimal quantity = BigDecimal.ZERO;
+        for (var row : rowRepository.findByFactoryIdAndPlanIdAndInterimSettledAt(factory, plan, posted)) {
+            var request = parsePayload(row.getRowPayload());
+            if (request == null) return null;
+            if (!request.isFinished() || !product.equals(request.getProductTypeId())) continue;
+            var output = request.getOutputQuantity();
+            if (output == null || output.signum() <= 0) return null;
+            var retained = request.getSampleRetainQuantity();
+            var net = output.subtract(retained == null ? BigDecimal.ZERO : BigDecimal.valueOf(retained));
+            if (net.signum() == 0) continue;
+            if (net.signum() < 0 || net.compareTo(output) > 0) return null;
+            if (request.getUpstreamSources() != null) {
+                for (var ref : request.getUpstreamSources()) {
+                    if (!ref.isSemiFinished()) continue;
+                    var snapshot = com.cretas.aims.service.wip.SemiFeedSnapshots.require(ref);
+                    if (nz(ref.getFeedQuantityKg()).signum() <= 0) return null;
+                    if (snapshot.unitCost() == null) {
+                        var price = prices.get(ref.getSourceBatchNumber());
+                        if (price == null) return null;
+                        ref.setSemiFeedDeduction(new ProcessSheetRowRequest.SemiFeedDeduction(snapshot.quantity(), price));
+                    }
+                }
+            }
+            // Do not substitute today's labor rate for a missing historical cost.
+            if (row.getBatchId() == null && request.getLaborSegments() != null
+                    && !request.getLaborSegments().isEmpty()) return null;
+            var cost = computeOutputUnitCost(factory, new UnsettledRow(row, request), output, BigDecimal.ZERO);
+            if (cost == null) return null;
+            weighted = weighted.add(net.multiply(cost));
+            quantity = quantity.add(net);
+        }
+        return quantity.signum() > 0 && quantity.compareTo(expected) == 0
+                ? weighted.divide(quantity, 4, RoundingMode.HALF_UP) : null;
+    }
+
     private ProcessSheetRowRequest parsePayload(String payload) {
         if (payload == null || payload.isBlank()) {
             return null;
