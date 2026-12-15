@@ -947,10 +947,28 @@ class Orchestrator:
             timing["decisionModelAbstained"] = 1
             return self._none_result(query, timing, t0)
         # 「需要先问清楚」最大 → 一律出按钮 (不管真实第一名的概率是多少)
-        force_clarify = bool(timing.get("lunaPredicateUnavailable")) or (
+        auto_threshold = self.config.decision_auto_threshold
+        # 12-15: 「要不要先问」那一次调用没回来 (背压 / 超时), 但 Luna 的选择题已经有结果。
+        # 只读目标、选择题自己的「需要先问清楚」低于本厂先问门槛、首选过只读门槛并且领先第二名够多 (两条都要, 比判断题在手时更严) ⇒ 按默认值办,
+        # 并打 purposeReadOnly 让 Java 按工具声明再核一次只读。⛔ 写 / 删 / 审批目标不走这里: 判断题没回来照旧先问。
+        ask_missing_read = False
+        if special and ask_tier is not None and p_ask is None and ranked:
+            first_code, first_p = ranked[0]
+            runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
+            first_row = by_code.get(first_code)
+            ask_missing_read = (
+                first_row is not None and not _is_write_row(first_row)
+                and first_p > p_clarify and first_p > p_none and first_p > runner_up
+                and p_clarify < ask_tier.ask_threshold
+                and first_p >= ask_tier.read_threshold and first_p - runner_up >= ask_tier.margin
+            )
+        if ask_missing_read:
+            timing["lunaAskMissingRead"] = 1
+            timing["purposeReadOnly"] = 1
+            auto_threshold = 0.0
+        force_clarify = (bool(timing.get("lunaPredicateUnavailable")) and not ask_missing_read) or (
             special and p_clarify > top_real and p_clarify >= p_none
         )
-        auto_threshold = self.config.decision_auto_threshold
         if p_ask is not None and ranked and ask_tier is not None:
             # Luna 判断题在手: 先问 / 按默认直接办 / 写确认卡; 门槛按本厂档位 (ai/ask_policy.py)
             timing["lunaPolicyV3"] = 1
