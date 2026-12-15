@@ -13,10 +13,23 @@ import java.util.Optional;
 @Repository
 public interface ProductionLineCapacityConfigRepository extends JpaRepository<ProductionLineCapacityConfig, Long> {
 
+    // Strictly newer only: a legacy tie must still reach the scheduler's ambiguity check.
+    String NO_NEWER_AT = """
+             and not exists (select n.id from ProductionLineCapacityConfig n
+                 where n.factoryId = c.factoryId and n.productionLineId = c.productionLineId
+                   and (n.productTypeId = c.productTypeId or (n.productTypeId is null and c.productTypeId is null))
+                   and n.effectiveFrom > c.effectiveFrom and n.effectiveFrom <= :at)
+            """;
+
+    @Query("select c from ProductionLineCapacityConfig c where c.factoryId = :factoryId "
+            + NO_NEWER_AT + " order by c.productionLineId, c.productTypeId, c.effectiveFrom")
+    List<ProductionLineCapacityConfig> findCurrentAndUpcoming(@Param("factoryId") String factoryId,
+                                                              @Param("at") LocalDateTime at);
+
     /** 本厂对该产品生效的产能行: 产品专用行 + 通用行 (product_type_id 为空), 已生效的。 */
     @Query("select c from ProductionLineCapacityConfig c where c.factoryId = :factoryId"
             + " and (c.productTypeId = :productTypeId or c.productTypeId is null)"
-            + " and c.effectiveFrom <= :at")
+            + " and c.effectiveFrom <= :at " + NO_NEWER_AT)
     List<ProductionLineCapacityConfig> findEffectiveForProduct(@Param("factoryId") String factoryId,
                                                               @Param("productTypeId") String productTypeId,
                                                               @Param("at") LocalDateTime at);
@@ -25,7 +38,17 @@ public interface ProductionLineCapacityConfigRepository extends JpaRepository<Pr
 
     Optional<ProductionLineCapacityConfig> findByIdAndFactoryId(Long id, String factoryId);
 
-    /** 当前在用的那一行; productTypeId 为 null 时按 IS NULL 匹配 (通用行)。 */
-    Optional<ProductionLineCapacityConfig> findByFactoryIdAndProductionLineIdAndProductTypeId(
-            String factoryId, String productionLineId, String productTypeId);
+    boolean existsByFactoryIdAndProductionLineIdAndProductTypeIdAndEffectiveFrom(
+            String factoryId, String productionLineId, String productTypeId, LocalDateTime effectiveFrom);
+
+    List<ProductionLineCapacityConfig> findByFactoryIdAndProductionLineIdAndProductTypeIdAndEffectiveFromLessThanEqual(
+            String factoryId, String productionLineId, String productTypeId, LocalDateTime at);
+
+    default Optional<ProductionLineCapacityConfig> findByFactoryIdAndProductionLineIdAndProductTypeId(
+            String factoryId, String productionLineId, String productTypeId) {
+        return findEffectiveForProduct(factoryId, productTypeId, LocalDateTime.now()).stream()
+                .filter(c -> productionLineId.equals(c.getProductionLineId())
+                        && java.util.Objects.equals(productTypeId, c.getProductTypeId()))
+                .findFirst();
+    }
 }

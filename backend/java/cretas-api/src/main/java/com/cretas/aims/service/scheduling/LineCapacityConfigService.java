@@ -54,11 +54,11 @@ public class LineCapacityConfigService {
 
     @Transactional(readOnly = true)
     public List<ProductionLineCapacityConfig> listCapacity(String factoryId) {
-        return capacityConfigs.findByFactoryId(factoryId);
+        return capacityConfigs.findCurrentAndUpcoming(factoryId, LocalDateTime.now());
     }
 
     /**
-     * 设定一条线 (可细到产品) 每小时产能; 同线同产品已有在用行时先软删它再插新行。
+     * 设定一条线 (可细到产品) 每小时产能; 未指定时间时立即生效。
      *
      * @param productTypeId 为空 = 该线通用
      */
@@ -66,6 +66,13 @@ public class LineCapacityConfigService {
     public ProductionLineCapacityConfig setCapacity(String factoryId, String productionLineId, String productTypeId,
                                                     BigDecimal capacityPerHour, String unit, Source source,
                                                     ActorRef actor) {
+        return setCapacity(factoryId, productionLineId, productTypeId, capacityPerHour, unit, source, actor, null);
+    }
+
+    @Transactional
+    public ProductionLineCapacityConfig setCapacity(String factoryId, String productionLineId, String productTypeId,
+                                                    BigDecimal capacityPerHour, String unit, Source source,
+                                                    ActorRef actor, LocalDateTime effectiveFrom) {
         resourceWriteLock.lockFactory(factoryId);
         if (actor == null) {
             throw new BusinessException(401, "无法识别当前操作人, 未保存");
@@ -100,13 +107,15 @@ public class LineCapacityConfigService {
             throw new BusinessException(404, "产品不存在或不属于本厂: " + product);
         }
 
-        LocalDateTime now = LocalDateTime.now();
-        // 先把旧行软删并立刻落库, 再插新行: 否则部分唯一索引会挡住新行 (Hibernate 默认先插后改)
-        capacityConfigs.findByFactoryIdAndProductionLineIdAndProductTypeId(factoryId, line.getId(), product)
-                .ifPresent(old -> {
-                    old.setDeletedAt(now);
-                    capacityConfigs.saveAndFlush(old);
-                });
+        LocalDateTime now = LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        LocalDateTime at = effectiveFrom == null ? now : effectiveFrom.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        if (at.isBefore(now)) {
+            throw new BusinessException(400, "生效时间不能早于当前时间，请选择未来时间或留空立即生效");
+        }
+        if (capacityConfigs.existsByFactoryIdAndProductionLineIdAndProductTypeIdAndEffectiveFrom(
+                factoryId, line.getId(), product, at)) {
+            throw new BusinessException(409, "该产线和产品在此时间已有产能配置，请选择其他生效时间");
+        }
 
         ProductionLineCapacityConfig row = new ProductionLineCapacityConfig();
         row.setFactoryId(factoryId);
@@ -117,7 +126,7 @@ public class LineCapacityConfigService {
         row.setPackageUnit(packageUnit);
         row.setSource(source);
         row.setActor(actor);
-        row.setEffectiveFrom(now);
+        row.setEffectiveFrom(at);
         return capacityConfigs.saveAndFlush(row);
     }
 
@@ -127,8 +136,19 @@ public class LineCapacityConfigService {
         resourceWriteLock.lockFactory(factoryId);
         ProductionLineCapacityConfig row = capacityConfigs.findByIdAndFactoryId(configId, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "产能配置不存在或不属于本厂: " + configId));
-        row.setDeletedAt(LocalDateTime.now());
-        capacityConfigs.saveAndFlush(row);
+        LocalDateTime now = LocalDateTime.now();
+        if (row.getEffectiveFrom().isAfter(now)) {
+            row.setDeletedAt(now);
+        } else {
+            // Removing the current version must not reactivate a superseded rate.
+            var history = capacityConfigs.findByFactoryIdAndProductionLineIdAndProductTypeIdAndEffectiveFromLessThanEqual(
+                    factoryId, row.getProductionLineId(), row.getProductTypeId(), now);
+            if (history.stream().anyMatch(c -> c.getEffectiveFrom().isAfter(row.getEffectiveFrom()))) {
+                throw new BusinessException(409, "该配置已被替换，请刷新后再操作");
+            }
+            history.forEach(c -> c.setDeletedAt(now));
+        }
+        capacityConfigs.flush();
     }
 
     @Transactional(readOnly = true)

@@ -47,6 +47,7 @@ public class LineCapacityConfigController {
         private BigDecimal capacityPerHour;
         @NotBlank(message = "产能单位不能为空")
         private String capacityUnit;
+        private LocalDateTime effectiveFrom;
     }
 
     @Data
@@ -83,13 +84,13 @@ public class LineCapacityConfigController {
     @RequirePermission({"scheduling:read_write", "production:read_write"})
     @RequireModule("scheduling")
     @PutMapping("/capacity")
-    @Operation(summary = "设定产线产能", description = "同线同产品已有配置时替换 (旧行留作审计), 新值立即生效")
+    @Operation(summary = "设定产线产能", description = "可预约生效时间，不填立即生效")
     public ApiResponse<CapacityView> setCapacity(@PathVariable String factoryId,
                                                  @Valid @RequestBody CapacityRequest request,
                                                  HttpServletRequest http) {
         ProductionLineCapacityConfig saved = service.setCapacity(factoryId, request.getProductionLineId(),
                 request.getProductTypeId(), request.getCapacityPerHour(), request.getCapacityUnit(),
-                Source.FACTORY_CONFIG, writer(http, factoryId));
+                Source.FACTORY_CONFIG, writer(http, factoryId), request.getEffectiveFrom());
         return ApiResponse.success("保存成功", CapacityView.of(saved));
     }
 
