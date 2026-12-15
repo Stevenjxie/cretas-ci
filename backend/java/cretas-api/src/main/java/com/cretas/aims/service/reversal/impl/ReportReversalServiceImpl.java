@@ -3806,7 +3806,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     private List<FinishedGoodsBatch> lockedPlanGoods(String factoryId, String planId) {
         var goods = fgbRepo.findByFactoryIdAndProductionPlanIdForUpdate(factoryId, planId);
         // A submission and its approval may share a persistence context.
-        for (FinishedGoodsBatch batch : goods) entityManager.refresh(batch);
+        if (entityManager != null) {
+            for (FinishedGoodsBatch batch : goods) entityManager.refresh(batch);
+        }
         return goods;
     }
 

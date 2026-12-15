@@ -123,6 +123,14 @@ public class SupplyChainOrchestrator {
      */
     private final org.springframework.transaction.PlatformTransactionManager transactionManager;
 
+    /**
+     * B461: whether an order line is sold in its packaging unit is decided by the unit contract
+     * (箱 / case are one unit). Field injection keeps the positional constructor used by unit tests;
+     * it is required in the application context, and a missing bean fails loudly, never falls back.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.production.SalesOrderPlanQuantityNormalizer salesOrderPlanQuantityNormalizer;
+
     /** D1 双仓流转 (2026-05-10 spec, PR #309 A1=A) — production output 默认 WH-WKS. */
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
@@ -665,9 +673,10 @@ public class SupplyChainOrchestrator {
         // Remaining-to-plan is measured in order units. Matching expands packaging before reserving.
         for (var line : sourceOrder.getItems()) {
             if (!String.valueOf(line.getId()).equals(sourceOrderItemId)) continue;
-            boolean packaged = line.getUnit() != null && line.getUnit().equals(line.getPackagingUnit())
-                    && line.getPackagingBaseUnit() != null && line.getPackagingFactor() != null
-                    && line.getPackagingFactor().signum() > 0;
+            if (salesOrderPlanQuantityNormalizer == null) {
+                throw new IllegalStateException("SalesOrderPlanQuantityNormalizer is not wired");
+            }
+            boolean packaged = salesOrderPlanQuantityNormalizer.isSoldInPackagingUnit(factoryId, line);
             plan.setSourceDisplayQuantity(packaged
                     ? shortfallQuantity.divide(line.getPackagingFactor(), 6, RoundingMode.HALF_UP)
                     : shortfallQuantity);

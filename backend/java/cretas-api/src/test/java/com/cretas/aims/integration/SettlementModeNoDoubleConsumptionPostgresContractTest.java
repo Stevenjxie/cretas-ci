@@ -132,6 +132,7 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
             ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, UnitContractServiceImpl.class,
+            com.cretas.aims.service.production.SalesOrderPlanQuantityNormalizer.class,
             SupplyChainOrchestrator.class, BatchConsumptionServiceImpl.class, MaterialBatchServiceImpl.class,
             FactoryDisciplinePolicy.class, ThresholdResolverServiceImpl.class,
             // #1844: MaterialBatchServiceImpl 建/改批次挂来源个体时必须过真实的 requireLinkable (只依赖 JPA 仓储)

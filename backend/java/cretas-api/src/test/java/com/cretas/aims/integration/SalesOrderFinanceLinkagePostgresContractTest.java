@@ -183,6 +183,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     @EnableJpaRepositories("com.cretas.aims.repository")
     @EnableAsync
     @Import({SalesServiceImpl.class, ApprovedSalesOrderCancellation.class, SupplyChainOrchestrator.class,
+            com.cretas.aims.service.production.SalesOrderPlanQuantityNormalizer.class,
             InventoryMatchingService.class, FgReservationLedgerService.class, SellableLineDomainResolver.class,
             WarehouseResolver.class, SalesOrderShortageReportListener.class, ShortageCaseListener.class,
             ShortageCaseService.class, ShortageAnalysisServiceImpl.class, CancelledPlanScheduleCascade.class,
@@ -2782,6 +2783,28 @@ class SalesOrderFinanceLinkagePostgresContractTest {
                 + "i.quantity - coalesce(i.delivered_quantity, 0) - coalesce(p.source_display_quantity, p.planned_quantity) AS remaining "
                 + "FROM production_plans p JOIN sales_order_items i ON i.id::text = p.source_order_item_id "
                 + "WHERE p.source_order_id = ?", owner);
+        assertThat((BigDecimal) row.get("remaining")).isEqualByComparingTo("1");
+        assertThat(row.get("source_display_unit")).isEqualTo("case");
+    }
+
+    /**
+     * B461: the order line is written with the English alias ('case') while its packaging snapshot
+     * carries the Chinese code ('箱'). They are one unit per the unit contract, so the plan must still
+     * be shown in order units (18 kg = 3 cases). A raw string comparison showed 18 and left -14 to plan.
+     */
+    @Test
+    void packagingAutoPlanTreatsAliasedPackagingUnitAsOrderUnit() throws Exception {
+        when(units.areEquivalent(any(), eq("case"), eq("箱"))).thenReturn(true);
+        batchIn("WH-FG", "6");
+        String owner = orderOf("4", stockedProduct);
+        jdbc.update("UPDATE sales_order_items SET unit = 'case', packaging_unit = '箱', "
+                + "packaging_base_unit = 'kg', packaging_factor = 6 WHERE sales_order_id = ?", owner);
+        approveAndLink(owner);
+        var row = jdbc.queryForMap("SELECT p.source_display_unit, p.source_display_quantity, "
+                + "i.quantity - coalesce(i.delivered_quantity, 0) - coalesce(p.source_display_quantity, p.planned_quantity) AS remaining "
+                + "FROM production_plans p JOIN sales_order_items i ON i.id::text = p.source_order_item_id "
+                + "WHERE p.source_order_id = ?", owner);
+        assertThat((BigDecimal) row.get("source_display_quantity")).isEqualByComparingTo("3");
         assertThat((BigDecimal) row.get("remaining")).isEqualByComparingTo("1");
         assertThat(row.get("source_display_unit")).isEqualTo("case");
     }
