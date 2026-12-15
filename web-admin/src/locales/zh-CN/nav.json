@@ -259,5 +259,13 @@
   "nav.search.placeholder": "输入菜单名、拼音或首字母",
   "nav.search.results": "菜单搜索结果",
   "nav.search.shortcut": "搜索菜单（Ctrl+K）",
-  "nav.menu.qc_sample_consumption": "抽样消耗"
+  "nav.menu.qc_sample_consumption": "抽样消耗",
+  "nav.reference.region": "同屏只读参考",
+  "nav.reference.heading": "同屏参考 · {title}",
+  "nav.reference.hint": "只读展示，当前任务不会被替换",
+  "nav.reference.sync": "同步滚动",
+  "nav.reference.independent": "独立滚动",
+  "nav.reference.close": "关闭同屏参考",
+  "nav.reference.frame": "只读参考：{title}",
+  "nav.reference.scroll": "滚动只读参考，可使用方向键和翻页键"
 }

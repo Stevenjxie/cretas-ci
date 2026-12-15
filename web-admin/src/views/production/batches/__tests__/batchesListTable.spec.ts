@@ -14,6 +14,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import ElementPlus from 'element-plus';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
+import { CompatPagination } from '@/components/compat';
 
 const apiGet = vi.fn();
 
@@ -60,10 +61,10 @@ function mountList() {
 }
 
 function renderedWidths(wrapper: ReturnType<typeof mountList>): Record<string, string | undefined> {
-  const cols = wrapper.findAll('col').slice(0, COLUMN_ORDER.length);
+  const cols = wrapper.findComponent({ name: 'CompatTableSurface' }).props('columns') as { size: number }[];
   const result: Record<string, string | undefined> = {};
   COLUMN_ORDER.forEach((prop, index) => {
-    result[prop] = cols[index]?.attributes('width');
+    result[prop] = String(cols[index]?.size);
   });
   return result;
 }
@@ -86,6 +87,26 @@ describe('生产批次列表 — 表头与列宽', () => {
   });
 
   // ── A. 表头 ───────────────────────────────────────────────────────
+
+  it('replaces visible batches on page change and returns to page one on resize', async () => {
+    apiGet.mockImplementation((_url: string, { params }: { params: { page: number } }) =>
+      Promise.resolve({ success: true, data: {
+        content: [{ id: String(params.page), batchNumber: 'QA-page-' + params.page }], totalElements: 120,
+      } }));
+    const wrapper = mountList();
+    await flushPromises();
+    expect(wrapper.text()).toContain('QA-page-1');
+    const pager = wrapper.getComponent(CompatPagination);
+    pager.vm.$emit('current-change', 2);
+    await flushPromises();
+    expect(wrapper.text()).toContain('QA-page-2');
+    expect(wrapper.text()).not.toContain('QA-page-1');
+    pager.vm.$emit('size-change', 50);
+    await flushPromises();
+    expect(apiGet.mock.calls.at(-1)?.[1].params).toMatchObject({ page: 1, size: 50 });
+    expect(wrapper.text()).toContain('QA-page-1');
+    wrapper.unmount();
+  });
 
   it('每个可排序表头都是一个有名字的按钮 (屏幕阅读器读得出按哪列排)', async () => {
     const wrapper = mountList();
@@ -136,10 +157,17 @@ describe('生产批次列表 — 表头与列宽', () => {
     const wrapper = mountList();
     await flushPromises();
 
+    const group = wrapper.get('button[aria-expanded="true"]');
+    expect(group.text()).toContain('PP-20260731-01');
+    expect(wrapper.text()).toContain('WIP-20260731-01');
+    await group.trigger('click');
+    expect(wrapper.text()).not.toContain('WIP-20260731-01');
+    await group.trigger('click');
+    expect(wrapper.text()).toContain('WIP-20260731-01');
     expect(wrapper.find('tr.plan-group-row').exists()).toBe(true);
     const source = readFileSync(resolve(__dirname, '../list.vue'), 'utf8');
     expect(source).toContain(':row-class-name="batchRowClassName"');
-    expect(source).toContain('tr.plan-group-row > td.el-table__cell .cell');
+    expect(source).toContain('tr.plan-group-row > td');
     expect(source).toContain('font-weight: 600');
   });
 
@@ -170,7 +198,7 @@ describe('生产批次列表 — 表头与列宽', () => {
     const wrapper = mountList();
     await flushPromises();
 
-    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('header-dragend', 260, 120, { property: 'status' });
+    wrapper.findComponent({ name: 'ProductionTable' }).vm.$emit('header-dragend', 260, 120, { property: 'status' });
     await nextTick();
 
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY_F006) || 'null')).toEqual({ status: 260 });
@@ -185,7 +213,7 @@ describe('生产批次列表 — 表头与列宽', () => {
     const wrapper = mountList();
     await flushPromises();
 
-    wrapper.findComponent({ name: 'ElTable' }).vm.$emit('header-dragend', 300, 160, { columnKey: 'sourceProcess' });
+    wrapper.findComponent({ name: 'ProductionTable' }).vm.$emit('header-dragend', 300, 160, { columnKey: 'sourceProcess' });
     await nextTick();
 
     expect(renderedWidths(wrapper).sourceProcess).toBe('300');

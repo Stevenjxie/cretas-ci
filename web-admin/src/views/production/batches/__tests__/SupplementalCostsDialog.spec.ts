@@ -10,7 +10,6 @@ vi.mock('@/api/request', () => ({ put: vi.fn() }));
 vi.mock('@/api/productionPlan', () => ({ recalculateSettledPlanCosts: vi.fn() }));
 
 function openDialog(overrides: Record<string, unknown> = {}) {
-  // 对话框已迁到 Compat 组件（Nuxt UI 之上）：用项目的 Nuxt UI 桩渲染真实 Compat 组件，只替身尚未迁移的 el-input。
   return mount(Dialog, {
     props: {
       modelValue: true,
@@ -23,7 +22,6 @@ function openDialog(overrides: Record<string, unknown> = {}) {
     global: {
       stubs: {
         ...nuxtPilotStubs,
-        'el-input': { props: ['modelValue'], emits: ['update:modelValue'], template: '<input :value="modelValue" />' },
       },
     },
   });

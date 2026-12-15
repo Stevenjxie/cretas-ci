@@ -259,5 +259,13 @@
   "nav.search.placeholder": "Inserisci il nome del menu o le iniziali",
   "nav.search.results": "Risultati ricerca nel menu",
   "nav.search.shortcut": "Cerca nel menu (Ctrl+K)",
-  "nav.menu.qc_sample_consumption": "Consumo campioni"
+  "nav.menu.qc_sample_consumption": "Consumo campioni",
+  "nav.reference.region": "Riquadro di sola lettura",
+  "nav.reference.heading": "Riferimento · {title}",
+  "nav.reference.hint": "Sola lettura. L’attività corrente resta aperta.",
+  "nav.reference.sync": "Scorrimento sincronizzato",
+  "nav.reference.independent": "Scorrimento indipendente",
+  "nav.reference.close": "Chiudi il riquadro di riferimento",
+  "nav.reference.frame": "Riferimento in sola lettura: {title}",
+  "nav.reference.scroll": "Usare le frecce o i tasti Pagina su e Pagina giù per scorrere il riquadro"
 }

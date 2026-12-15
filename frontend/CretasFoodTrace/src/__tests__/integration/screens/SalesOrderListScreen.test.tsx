@@ -14,6 +14,11 @@
  */
 
 import React from 'react';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
+import zh from '../../../i18n/locales/zh-CN/management.json';
+import en from '../../../i18n/locales/en-US/management.json';
+import itCatalog from '../../../i18n/locales/it-IT/management.json';
 import { render, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import SalesOrderListScreen from '../../../screens/factory-admin/inventory/SalesOrderListScreen';
@@ -199,7 +204,13 @@ const countRenderedCards = (utils: ReturnType<typeof render>): number =>
  */
 const probe = (line: string) => { process.stdout.write('[SALES-LIST-PROBE] ' + line + '\n'); };
 
-const renderScreen = () => render(<SalesOrderListScreen />);
+const renderScreen = (lng = 'zh-CN') => {
+  const language = createInstance();
+  void language.init({ lng, initImmediate: false, fallbackLng: false, resources: {
+    'zh-CN': { management: zh }, 'en-US': { management: en }, 'it-IT': { management: itCatalog },
+  } });
+  return render(<I18nextProvider i18n={language}><SalesOrderListScreen /></I18nextProvider>);
+};
 
 describe('SalesOrderListScreen — viewer read boundary and masked money', () => {
   beforeEach(() => {
@@ -218,6 +229,16 @@ describe('SalesOrderListScreen — viewer read boundary and masked money', () =>
         { ...makeOrder(2, 'DRAFT'), status: 'DRAFT', totalAmount: 0 },
       ] },
     });
+  });
+
+  it.each([['en-US', en], ['it-IT', itCatalog]] as const)('translates order fields in %s without inventing quantities', async (locale, catalog) => {
+    useAuthStore.setState({ user: mockSalesManager, isAuthenticated: true });
+    const view = renderScreen(locale);
+    const ui = catalog.salesOrderListUi;
+    expect(await view.findByText(ui.unavailable)).toBeTruthy();
+    expect(view.getAllByText(ui.customer).length).toBe(2);
+    expect(view.getAllByText(ui.locked.replace('{{qty}}', ui.unknown)).length).toBe(2);
+    expect(view.getByText('¥0')).toBeTruthy();
   });
 
   it('shows a missing amount distinctly from true zero and removes viewer write actions', async () => {

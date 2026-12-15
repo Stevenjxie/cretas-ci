@@ -30,7 +30,7 @@
 
     <CompatForm label-width="110px" @submit.prevent="submit">
       <CompatFormItem :label="t('production.batches_supplementalcostsdialog.label_8334d00ff0c7')">
-        <el-input data-testid="supplemental-equipment-cost"
+        <CompatInput data-testid="supplemental-equipment-cost"
           v-model="equipmentInput"
           :disabled="saving"
           type="number"
@@ -40,10 +40,10 @@
           :placeholder="t('production.batches_supplementalcostsdialog.placeholder_a4de4ac23621')"
         >
           <template #append>{{ t('production.batches_supplementalcostsdialog.text_7f77f23af7b0') }}</template>
-        </el-input>
+        </CompatInput>
       </CompatFormItem>
       <CompatFormItem :label="t('production.batches_supplementalcostsdialog.label_d91321cafd0f')">
-        <el-input data-testid="supplemental-other-cost"
+        <CompatInput data-testid="supplemental-other-cost"
           v-model="otherInput"
           :disabled="saving"
           type="number"
@@ -53,7 +53,7 @@
           :placeholder="t('production.batches_supplementalcostsdialog.placeholder_a4de4ac23621')"
         >
           <template #append>{{ t('production.batches_supplementalcostsdialog.text_7f77f23af7b0') }}</template>
-        </el-input>
+        </CompatInput>
       </CompatFormItem>
     </CompatForm>
 
@@ -67,7 +67,7 @@
 </template>
 
 <script setup lang="ts">
-import { CompatAlert, CompatDialog, CompatForm, CompatFormItem } from '@/components/compat';
+import { CompatAlert, CompatInput, CompatDialog, CompatForm, CompatFormItem } from '@/components/compat';
 import { useT } from '@/i18n-pilot/useT';
 const { t } = useT();
 

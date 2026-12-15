@@ -76,6 +76,7 @@ export const nuxtPilotStubs = {
         default: (): Column[] => [],
       },
       getRowId: Function,
+      meta: Object as PropType<{ class?: { tr?: (row: { original: object; index: number }) => string } }>,
       empty: String,
     },
     setup(props, { slots }) {
@@ -97,7 +98,7 @@ export const nuxtPilotStubs = {
             const value = slot ? slot({ row, getValue }) : column.cell ? column.cell({ row, getValue }) : String(getValue() ?? '');
             return h('td', { key }, [value]);
           });
-          const dataRow = h('tr', { key: id }, cells);
+          const dataRow = h('tr', { key: id, class: props.meta?.class?.tr?.(row) }, cells);
           return row.getIsExpanded() && slots.expanded
             ? [dataRow, h('tr', { key: id + '-details' }, [h('td', { colspan: props.columns.length }, slots.expanded({ row }))])]
             : [dataRow];

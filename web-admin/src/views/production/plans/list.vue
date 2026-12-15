@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProductionTable from '../ProductionTable';
 import { CompatTimeline, CompatTimelineItem } from '@/components/compat';
 
 import { CompatButton, CompatCheckbox, CompatCheckboxGroup, CompatCol, CompatDivider, CompatDrawer, CompatDropdown, CompatDropdownItem, CompatDropdownMenu, CompatEmpty, CompatInput, CompatInputNumber, CompatLink, CompatPopover, CompatRadio, CompatRadioGroup, CompatRow, CompatSwitch, CompatTabPane, CompatTabs, CompatTag, CompatTooltip } from '@/components/compat';
@@ -4540,22 +4541,20 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       </div>
 
       <!-- #726 SP12: @selection-change 驱动合并打印 -->
-      <el-table
+      <ProductionTable
         :key="productionBatchMode ? 'production-batch' : 'production-standard'"
         :data="tableData"
-        v-loading="loading"
+        :loading="loading"
         :empty-text="emptyText"
         stripe
         border
-        table-layout="fixed"
-        :scrollbar-always-on="true"
         class="wide-table business-list-table"
         style="width: 100%"
         :row-class-name="planRowClassName"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column v-if="productionBatchMode" type="selection" width="45" />
-        <el-table-column prop="planNumber" :label="t('production.plans_list.label_c68a7f735afe')" width="160" sortable>
+        <CompatTableColumn v-if="productionBatchMode" type="selection" width="45" />
+        <CompatTableColumn prop="planNumber" :label="t('production.plans_list.label_c68a7f735afe')" width="160" sortable>
           <template #default="{ row }">
             <UButton
               color="primary"
@@ -4566,8 +4565,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               @click="handleViewPlan(row)"
             >{{ row.planNumber || row.id }}</UButton>
           </template>
-        </el-table-column>
-        <el-table-column prop="productTypeName" :label="t('production.plans_list.label_f6469fb8876c')" min-width="240" sortable>
+        </CompatTableColumn>
+        <CompatTableColumn prop="productTypeName" :label="t('production.plans_list.label_f6469fb8876c')" min-width="240" sortable>
           <template #default="{ row }">
             <div class="plan-product-cell">
               <span class="plan-product-name">{{ planFinishedProductNames(row).join('、') }}</span>
@@ -4601,11 +4600,11 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               </CompatPopover>
             </div>
           </template>
-        </el-table-column>
-        <el-table-column v-if="isProductionColumnVisible('customer')" prop="sourceCustomerName" :label="t('production.plans_list.label_ad4af312dbc2')" min-width="120" show-overflow-tooltip sortable />
-        <el-table-column v-if="isProductionColumnVisible('process')" prop="processName" :label="t('production.plans_list.label_648cd106a0b7')" width="120" show-overflow-tooltip sortable />
-        <el-table-column v-if="isProductionColumnVisible('batchDate')" prop="batchDate" :label="t('production.plans_list.label_4ab95394a48e')" width="120" sortable />
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn v-if="isProductionColumnVisible('customer')" prop="sourceCustomerName" :label="t('production.plans_list.label_ad4af312dbc2')" min-width="120" show-overflow-tooltip sortable />
+        <CompatTableColumn v-if="isProductionColumnVisible('process')" prop="processName" :label="t('production.plans_list.label_648cd106a0b7')" width="120" show-overflow-tooltip sortable />
+        <CompatTableColumn v-if="isProductionColumnVisible('batchDate')" prop="batchDate" :label="t('production.plans_list.label_4ab95394a48e')" width="120" sortable />
+        <CompatTableColumn
           v-if="isProductionColumnVisible('plannedQuantity')"
           prop="plannedQuantity"
           :label="t('production.plans_list.label_79c31e394ad1')"
@@ -4615,16 +4614,16 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :sort-method="(a: TableRow, b: TableRow) => compareNullableNumber(a.plannedQuantity, b.plannedQuantity)"
         >
           <template #default="{ row }">{{ formatPlanDisplayQuantity(row) }}</template>
-        </el-table-column>
-        <el-table-column :label="t('production.plans_list.label_ffb141f8ff73')" width="110" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn :label="t('production.plans_list.label_ffb141f8ff73')" width="110" align="center">
           <template #default="{ row }">
             <CompatTag
               size="small"
               :type="productionPlanType(row) === 'ORDER' ? 'primary' : 'info'"
             >{{ productionPlanTypeLabel(row) }}</CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn
           v-if="isProductionColumnVisible('actualQuantity')"
           prop="actualQuantity"
           :label="t('production.plans_list.label_dbf1981b4fdb')"
@@ -4634,9 +4633,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :sort-method="(a: TableRow, b: TableRow) => compareNullableNumber(a.actualQuantity, b.actualQuantity)"
         >
           <template #default="{ row }">{{ formatPlanActualQuantity(row) }}</template>
-        </el-table-column>
-        <el-table-column v-if="isProductionColumnVisible('plannedDate')" prop="plannedDate" :label="t('production.plans_list.label_011247215d19')" width="120" sortable />
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn v-if="isProductionColumnVisible('plannedDate')" prop="plannedDate" :label="t('production.plans_list.label_011247215d19')" width="120" sortable />
+        <CompatTableColumn
           prop="status"
           :label="t('production.plans_list.label_6320b4a8722a')"
           width="100"
@@ -4655,8 +4654,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               {{ getStatusText(row.status) }}
             </CompatTag>
           </template>
-        </el-table-column>
-        <el-table-column v-if="isProductionColumnVisible('inventoryStatus')" :label="t('production.plans_list.label_a54c13487c75')" width="125" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="isProductionColumnVisible('inventoryStatus')" :label="t('production.plans_list.label_a54c13487c75')" width="125" align="center">
           <template #default="{ row }">
             <CompatTag
               v-if="getSettlementStatus(row)"
@@ -4685,8 +4684,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             </UBadge>
             <span v-else>-</span>
           </template>
-        </el-table-column>
-        <el-table-column v-if="isProductionColumnVisible('materialReference')" :label="t('production.plans_list.label_407a177f0d11')" width="130" align="center">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="isProductionColumnVisible('materialReference')" :label="t('production.plans_list.label_407a177f0d11')" width="130" align="center">
           <template #default="{ row }">
             <CompatTooltip
               v-if="getPlanAdvisory(row)?.hasWarning"
@@ -4705,8 +4704,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             <UBadge variant="soft" v-else-if="isUnfinishedStatus(row.status)" color="info" size="sm">{{ t('production.plans_list.text_d04fcbda737f') }}</UBadge>
             <span v-else>-</span>
           </template>
-        </el-table-column>
-        <el-table-column v-if="isProductionColumnVisible('nextStep')" :label="t('production.plans_list.label_acfc4e74a650')" min-width="220">
+        </CompatTableColumn>
+        <CompatTableColumn v-if="isProductionColumnVisible('nextStep')" :label="t('production.plans_list.label_acfc4e74a650')" min-width="220">
           <template #default="{ row }">
             <div class="next-step-cell">
               <CompatTag :type="nextStepTagType(row)" size="small" effect="plain">
@@ -4730,10 +4729,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               </div>
             </div>
           </template>
-        </el-table-column>
-        <el-table-column v-if="isProductionColumnVisible('workers')" prop="estimatedWorkers" :label="t('production.plans_list.label_7dd57ce90957')" width="90" align="center" sortable />
-        <el-table-column v-if="isProductionColumnVisible('supervisor')" prop="assignedSupervisorName" :label="t('production.plans_list.label_8f4fdba6fb72')" width="100" show-overflow-tooltip sortable />
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn v-if="isProductionColumnVisible('workers')" prop="estimatedWorkers" :label="t('production.plans_list.label_7dd57ce90957')" width="90" align="center" sortable />
+        <CompatTableColumn v-if="isProductionColumnVisible('supervisor')" prop="assignedSupervisorName" :label="t('production.plans_list.label_8f4fdba6fb72')" width="100" show-overflow-tooltip sortable />
+        <CompatTableColumn
           v-if="isProductionColumnVisible('source')"
           prop="sourceType"
           :label="t('production.plans_list.label_a488e93d69cc')"
@@ -4761,9 +4760,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               @click="openSourceOrder(row)"
             >{{ sourceOrderDisplay(row) }}</UButton>
           </template>
-        </el-table-column>
+        </CompatTableColumn>
         <!-- Wave2: 报工模式 badge -->
-        <el-table-column v-if="isProductionColumnVisible('reportMode')" :label="t('production.plans_list.label_32ac10e7e9ae')" width="100" align="center">
+        <CompatTableColumn v-if="isProductionColumnVisible('reportMode')" :label="t('production.plans_list.label_32ac10e7e9ae')" width="100" align="center">
           <template #default="{ row }">
             <UBadge variant="soft"
               v-if="row.skipProcessReporting === false"
@@ -4778,9 +4777,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               :title="t('production.plans_list.title_d0836b5890b0')"
             >{{ t('production.plans_list.text_1287b1f994d8') }}</UBadge>
           </template>
-        </el-table-column>
-        <el-table-column v-if="isProductionColumnVisible('createdAt')" prop="createdAt" :label="t('production.plans_list.label_07ec86e0f1d4')" width="180" :formatter="formatDateTimeCell" sortable />
-        <el-table-column
+        </CompatTableColumn>
+        <CompatTableColumn v-if="isProductionColumnVisible('createdAt')" prop="createdAt" :label="t('production.plans_list.label_07ec86e0f1d4')" width="180" :formatter="formatDateTimeCell" sortable />
+        <CompatTableColumn
           :label="t('production.plans_list.label_ed31fbb483ee')"
           width="360"
           fixed="right"
@@ -4956,8 +4955,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             </CompatDropdown>
             </div>
           </template>
-        </el-table-column>
-      </el-table>
+        </CompatTableColumn>
+      </ProductionTable>
 
       <TableFooter
         :stats="footerSummary?.stats ?? []"
@@ -7128,44 +7127,44 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
   flex-wrap: wrap;
 }
 
-.el-table {
+.business-list-table {
   flex: 1;
 }
 
-:deep(.el-table__body tr.plan-row-pending > td.el-table__cell) {
+:deep(tbody tr.plan-row-pending > td) {
   background: #fff4cf !important;
 }
 
-:deep(.el-table__body tr.plan-row-in-progress > td.el-table__cell) {
+:deep(tbody tr.plan-row-in-progress > td) {
   background: #e8f3ff !important;
 }
 
-:deep(.el-table__body tr.plan-row-completed > td.el-table__cell) {
+:deep(tbody tr.plan-row-completed > td) {
   background: #e8f8df !important;
 }
 
-:deep(.el-table__body tr.plan-row-cancelled > td.el-table__cell) {
+:deep(tbody tr.plan-row-cancelled > td) {
   background: var(--cs-surface-subtle) !important;
   color: var(--text-color-secondary, var(--cs-muted));
 }
 
-:deep(.el-table__body tr.plan-row-exception > td.el-table__cell) {
+:deep(tbody tr.plan-row-exception > td) {
   background: #fde8e8 !important;
 }
 
-:deep(.el-table__body tr.plan-row-pending:hover > td.el-table__cell) {
+:deep(tbody tr.plan-row-pending:hover > td) {
   background: #ffe9a8 !important;
 }
 
-:deep(.el-table__body tr.plan-row-in-progress:hover > td.el-table__cell) {
+:deep(tbody tr.plan-row-in-progress:hover > td) {
   background: #d8ebff !important;
 }
 
-:deep(.el-table__body tr.plan-row-completed:hover > td.el-table__cell) {
+:deep(tbody tr.plan-row-completed:hover > td) {
   background: #dcf3d0 !important;
 }
 
-:deep(.el-table__body tr.plan-row-exception:hover > td.el-table__cell) {
+:deep(tbody tr.plan-row-exception:hover > td) {
   background: #fad1d1 !important;
 }
 
