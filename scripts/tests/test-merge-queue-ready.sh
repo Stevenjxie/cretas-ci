@@ -427,6 +427,24 @@ try:
                   dispatch_base="0123456789abcdef0123456789abcdef01234567", want_warn=True)
     dispatch_case("dispatch-base-equals-head-true", ["web-admin/**"], ["docs/x.md"], "true",
                   dispatch_base="HEAD", want_warn=True)
+    # 基线传成车分支上的中间提交 (非第一父): 车里更早的 web-admin 改动不在 基线...HEAD 里,
+    # 旧实现会判 false 误跳; 现在必须 run=true + warning (12-15 红线审 #9 P1)。
+    head_with(["web-admin/early.ts"])
+    mid = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp, capture_output=True, text=True).stdout.strip()
+    open(os.path.join(tmp, "docs-late.md"), "w").write("late\n")
+    git(tmp, "add", "-A")
+    git(tmp, "commit", "-q", "-m", "late")
+    open(os.path.join(tmp, "docs-later.md"), "w").write("later\n")
+    git(tmp, "add", "-A")
+    git(tmp, "commit", "-q", "-m", "later")  # HEAD 第一父 = late ≠ mid
+    with open(pf, "w", encoding="utf-8", newline="") as fh:
+        fh.write("web-admin/**\n")
+    rc, val, out = run_cp(["--patterns", pf], tmp, {
+        "EVENT_NAME": "workflow_dispatch", "BASE_SHA": "", "HEAD_SHA": "", "DISPATCH_BASE_SHA": mid})
+    print("READING: case=dispatch-base-not-first-parent-true rc=%d run=%s expect=true" % (rc, val))
+    if rc != 0 or val != "true" or "::warning::" not in out:
+        problems.append("changed-paths 用例 dispatch-base-not-first-parent-true: rc=%d run=%s (期望 run=true + warning)\n%s"
+                        % (rc, val, out))
     case("missing-sha-true", ["web-admin/**"], ["docs/x.md"], "true", base_sha="", want_warn=True)
     case("bogus-sha-true", ["web-admin/**"], ["docs/x.md"], "true",
          base_sha="0123456789abcdef0123456789abcdef01234567", want_warn=True)

@@ -116,6 +116,21 @@ def changed_files(base, head, cwd=None):
     return [l.strip() for l in r.stdout.splitlines() if l.strip()], None
 
 
+def dispatch_base_is_first_parent(base, head, cwd=None):
+    """派发基线必须解析成 head 的第一父; 任何取不到/对不上都返回 (False, 原因)。"""
+    rb = subprocess.run(["git", "rev-parse", "--verify", "-q", base + "^{commit}"], cwd=cwd,
+                        capture_output=True, text=True)
+    rp = subprocess.run(["git", "rev-parse", "--verify", "-q", head + "^1"], cwd=cwd,
+                        capture_output=True, text=True)
+    if rb.returncode != 0 or not rb.stdout.strip():
+        return False, "解析不了基线 %s" % base
+    if rp.returncode != 0 or not rp.stdout.strip():
+        return False, "取不到 %s 的第一父 (浅克隆或无父提交)" % head
+    if rb.stdout.strip() != rp.stdout.strip():
+        return False, "基线 %s ≠ 第一父 %s" % (rb.stdout.strip()[:10], rp.stdout.strip()[:10])
+    return True, None
+
+
 # 按 diff 判定的事件; 其余事件一律 run=true。
 DIFF_EVENTS = ("pull_request", "merge_group")
 
@@ -125,6 +140,11 @@ def decide(event, base, head, pats, cwd=None, dispatch_base=""):
     if event == "workflow_dispatch" and dispatch_base:
         # 手动派发: 派发方给了对比基线才按 diff 判; head 取签出的提交。
         base, head = dispatch_base, head or "HEAD"
+        # 基线必须恰好是这辆车的第一父 (车 = main 尖 + 各头的合并提交)。传成车分支上的某个提交
+        # (如 HEAD~1) 时三点 diff 会漏掉车里更早的改动而误跳分片 —— 对不上就按 run=true 处理。
+        ok, why = dispatch_base_is_first_parent(base, head, cwd)
+        if not ok:
+            return True, None, [], "派发基线不是车的第一父 (%s), 按 run=true 处理" % why
     elif event not in DIFF_EVENTS:
         return True, None, [], None
     if not base or not head:
