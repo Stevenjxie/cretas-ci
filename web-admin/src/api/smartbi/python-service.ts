@@ -424,7 +424,20 @@ export async function generateInsightsStream(params: {
   maxInsights?: number;
   signal?: AbortSignal;
   onPreview?: (text: string) => void;
+  onWaiting?: (waiting: boolean) => void;
 }): Promise<InsightsResult & { _streamingUsed?: boolean }> {
+  const started = performance.now();
+  let previewSeen = false;
+  let waiting = false;
+  const timer = setTimeout(() => {
+    waiting = true;
+    params.onWaiting?.(true);
+  }, 10_000);
+  function stopWaiting() {
+    clearTimeout(timer);
+    if (waiting) params.onWaiting?.(false);
+    waiting = false;
+  }
   try {
     const response = await fetch(`${PYTHON_SMARTBI_URL}/api/insight/generate-stream`, {
       method: 'POST',
@@ -459,8 +472,16 @@ export async function generateInsightsStream(params: {
         if (event?.event === 'preview') {
           const preview: Pick<InsightsResult, 'insights'> = JSON.parse(event.data);
           const text = preview.insights?.map(item => item.text).filter(Boolean).join('\n');
-          if (text) params.onPreview?.(text);
+          if (text?.trim()) {
+            if (!previewSeen) {
+              previewSeen = true;
+              stopWaiting();
+              console.info('[SSE] insights', { first_preview_ms: Math.round(performance.now() - started) });
+            }
+            params.onPreview?.(text);
+          }
         } else if (event?.event === 'done') {
+          stopWaiting();
           finalResult = JSON.parse(event.data);
         }
       }
@@ -475,6 +496,8 @@ export async function generateInsightsStream(params: {
     console.warn('[SSE] generateInsightsStream failed, falling back:', error);
     const fallback = await generateInsights(params);
     return { ...fallback, _streamingUsed: false };
+  } finally {
+    stopWaiting();
   }
 }
 

@@ -375,6 +375,7 @@
               <AIInsightsStream
                 :visible="!!(sheet.flowResult?.aiAnalysis || sheet.flowResult?.chartConfig?.aiAnalysis || enrichingSheets.has(sheet.sheetIndex))"
                 :enriching="enrichingSheets.has(sheet.sheetIndex)"
+                :waiting="enrichPhases.get(sheet.sheetIndex)?.aiWaiting"
                 :structured-insight="getStructuredInsight(sheet)"
                 :raw-analysis="getAIAnalysis(sheet)"
                 :cache-hint="getCacheHint(sheet)"
@@ -839,6 +840,7 @@ const enrichingSheets = ref<Set<number>>(new Set());
 const enrichedSheets = ref<Set<number>>(new Set());
 // P0: Progressive rendering phase tracking
 interface EnrichPhaseState {
+  aiWaiting?: boolean;
   kpi: boolean;
   charts: number;       // count of charts loaded so far
   chartsTotal: number;  // expected total charts
@@ -3057,8 +3059,9 @@ const enrichSheet = async (sheet: SheetResult, forceRefresh = false) => {
       }
 
       // Keep the loading skeleton until a parsed preview or final result arrives.
-      if (progress.phase === 'ai-streaming' && progress.partial.aiAnalysis) {
-        currentSheet.flowResult.aiAnalysis = progress.partial.aiAnalysis;
+      if (progress.phase === 'ai-streaming') {
+        if (phase && progress.partial.aiWaiting !== undefined) phase.aiWaiting = progress.partial.aiWaiting;
+        if (progress.partial.aiAnalysis) currentSheet.flowResult.aiAnalysis = progress.partial.aiAnalysis;
       }
 
       if (progress.phase === 'ai') {
