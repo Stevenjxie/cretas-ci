@@ -9,7 +9,10 @@ STYLE = (
     "使用 Markdown 或字段代码。仅引用系统提供的数字，不估算或补造数字。"
 )
 # Matching the unit already covers trailing qualifiers such as 两万多 or 三千余.
-_CHINESE_AMOUNT = re.compile(r"[零一二两三四五六七八九十百千万亿]\s*[万千百块元]")
+_CHINESE_AMOUNT = re.compile(
+    r"[零一二两三四五六七八九十百千万亿]\s*[亿万千百块元]|[几数]\s*[十百千万亿]|"
+    r"[零一二两三四五六七八九十百千万亿]+\s*[wWkK]\b"
+)
 _LABELS = {key: field["synonyms"][0] for key, field in STANDARD_FIELDS.items() if field["synonyms"]}
 _LABELS["bom"] = "物料清单"
 _LABELS["sales_revenue"] = _LABELS["revenue"]
@@ -83,7 +86,7 @@ def commentary(text: str, facts: str) -> str:
                 continue
             if re.search(
                 r"百分之|为零|[零一二两三四五六七八九十百千万亿]+(?:成|倍|个百分点)|排名|第[一二三]|最高|最低|最优|最差|"
-                r"高于|低于|超过|领先|垫底|居首|居末|合计|总计|相加",
+                r"翻倍|过半|高于|低于|超过|领先|垫底|居首|居末|合计|总计|相加",
                 sentence,
             ):
                 continue

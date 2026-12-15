@@ -60,6 +60,7 @@ def test_quoted_explanation(subject):
 
 
 @pytest.mark.parametrize("bad", [
+    "预计节省三亿", "损失几万", "多花数千", "成本翻倍", "损耗过半", "节省三w", "少付两k",
     "可节省约两万", "损失三千块", "多花了两千多", "节约两万多", "损失三千余",
     "多花五百", "少付八块", "黄油鸡毛利率28.0%，预计可节省两万",
     "黄油鸡毛利率为44.9%", "五香豆干（28.0%）", "黄油鸡毛利率28.1%",
@@ -71,7 +72,14 @@ def test_unverified_claims(bad):
     assert commentary(bad + "。建议复核定价。", FACTS) == "建议复核定价。"
 
 
-@pytest.mark.parametrize("amount", ["两万", "三千块", "两万元", "20,000.00 元"])
+@pytest.mark.parametrize("claim", ["成本翻倍", "损耗过半"])
+def test_relative_claims_rejected_even_when_quoted(claim):
+    assert commentary(claim + "，建议复核。", claim + "。") == ""
+
+
+@pytest.mark.parametrize("amount", [
+    "两万", "三千块", "两万元", "20,000.00 元", "三亿", "几 万", "数千", "三 W", "两K",
+])
 def test_amount_requires_exact_opening_fact(amount):
     fact = f"原料成本为{amount}"
     text = fact + "，建议核对采购单。"
