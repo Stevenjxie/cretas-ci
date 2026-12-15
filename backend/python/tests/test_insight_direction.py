@@ -70,16 +70,63 @@ async def test_direction_before_delivery(monkeypatch, stream):
     assert "毛利率：首尾持平，环比持平" in prompts[0]
 
 
-@pytest.mark.parametrize("word", ["上升", "增长", "增加", "提高", "改善", "升至"])
+@pytest.mark.parametrize("word", [
+    "上升", "增长", "增加", "提高", "改善", "升至", "走高", "攀升", "反弹", "回升", "上行", "翻倍", "扩大",
+])
 def test_up(word):
     directions = Directions(pd.DataFrame({"产量": [2, 1], "客流": [1, 2]}))
     assert directions.clean(f"产量{word}。客流{word}。") == f"客流{word}。"
 
 
-@pytest.mark.parametrize("word", ["下降", "减少", "降低", "下滑", "恶化", "降至"])
+@pytest.mark.parametrize("word", [
+    "下降", "减少", "降低", "下滑", "恶化", "降至", "走低", "下行", "缩水", "萎缩", "腰斩", "收窄",
+])
 def test_down(word):
     directions = Directions(pd.DataFrame({"产量": [2, 1], "客流": [1, 2]}))
     assert directions.clean(f"产量{word}。客流{word}。") == f"产量{word}。"
+
+
+@pytest.mark.parametrize("good,bad", [("改善", "恶化"), ("走强", "走弱")])
+@pytest.mark.parametrize("metric", ["成本", "费用", "亏损", "期间费用(万元)"])
+def test_lower_is_better(metric, good, bad):
+    facts = Directions(pd.DataFrame({metric: [120, 100]}))
+    text = f"{metric}{good}。{metric}下降。"
+    assert facts.clean(text + f"{metric}{bad}。{metric}上升。") == text
+
+
+@pytest.mark.parametrize("metric", ["营收", "利润", "毛利", "净利率", "毛利率"])
+def test_higher_is_better(metric):
+    facts = Directions(pd.DataFrame({metric: [20, 23.5]}))
+    text = f"{metric}改善。{metric}走强。"
+    assert facts.clean(text + f"{metric}恶化。{metric}走弱。") == text
+
+
+def test_unknown_polarity_keeps_sentiment_but_checks_value():
+    facts = Directions(pd.DataFrame({"库存": [120, 100]}))
+    text = "库存改善。库存恶化。库存走强。库存走弱。"
+    assert facts.clean(text + "库存反弹。") == text
+
+
+@pytest.mark.parametrize("metric", ["利润", "profit", "net_profit", "亏损", "成本"])
+def test_magnitude(metric):
+    start, end = (120, 100) if metric == "成本" else (-50, -20)
+    label = "成本" if metric == "成本" else "亏损"
+    facts = Directions(pd.DataFrame({"月份": [1, 2, 3], metric: [start, end, end]}))
+    assert facts.clean(f"{label}收窄。{label}扩大。") == f"{label}收窄。"
+    assert facts.clean(f"{label}环比收窄。") == ""
+    reverse = Directions(pd.DataFrame({metric: [end, start]}))
+    assert reverse.clean(f"{label}收窄。{label}扩大。") == f"{label}扩大。"
+
+
+def test_profit_value_and_loss_magnitude_are_opposite():
+    facts = Directions(pd.DataFrame({"利润": [-50, -20]}))
+    text = "利润回升。利润改善。亏损收窄。亏损改善。"
+    assert facts.clean(text + "利润走低。亏损扩大。亏损恶化。") == text
+
+
+def test_explicit_loss_overrides_profit_inference():
+    facts = Directions(pd.DataFrame({"利润": [-50, -20], "亏损": [10, 30]}))
+    assert facts.clean("亏损扩大。亏损收窄。利润回升。") == "亏损扩大。利润回升。"
 
 
 def test_rate_and_latest_in_time_order():

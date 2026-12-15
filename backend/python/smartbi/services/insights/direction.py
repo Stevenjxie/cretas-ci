@@ -10,10 +10,20 @@ from .data_summarizer import period_column
 
 _NAMES = {key: [key, *spec["synonyms"]] for key, spec in STANDARD_FIELDS.items()}
 _NAMES["revenue"].extend(["营收", "营业额", "sales_revenue"])
+_NAMES["net_profit"].append("profit")
+_NAMES["loss"] = ["loss", "亏损"]
 _KEYS = {name.lower(): key for key, names in _NAMES.items() for name in names}
-_UP = "上升 增长 增加 提高 改善 提升 上涨 升至 增至 涨到 升到".split()
-_DOWN = "下降 减少 降低 下滑 恶化 下跌 降至 回落 降到".split()
-_WORD = re.compile("|".join(_UP + _DOWN) + r"|持平|[增减升降](?=\s*\d)")
+_UP = "上升 增长 增加 提高 提升 上涨 升至 增至 涨到 升到 走高 攀升 反弹 回升 上行 翻倍".split()
+_DOWN = "下降 减少 降低 下滑 下跌 降至 回落 降到 走低 下行 缩水 萎缩 腰斩".split()
+_MAGNITUDE = {"收窄": "下降", "扩大": "上升"}
+_SENTIMENT = {"改善": 1, "走强": 1, "恶化": -1, "走弱": -1}
+# Unknown metrics have no assumed business preference.
+_POLARITY = {
+    "revenue": 1, "gross_profit": 1, "net_profit": 1,
+    "gross_margin_rate": 1, "net_margin_rate": 1, "output_quantity": 1, "客流": 1,
+    "cost": -1, "expense": -1, "期间费用": -1, "loss": -1,
+}
+_WORD = re.compile("|".join([*_UP, *_DOWN, *_MAGNITUDE, *_SENTIMENT]) + r"|持平|[增减升降](?=\s*\d)")
 _LATEST = re.compile(r"环比|较上[期月周季日]|最新一期|最后一期")
 _CONTINUATION = re.compile(r"\s*(?:呈现|呈|整体|总体|明显|持续|环比|较上期|小幅|大幅)*" + r"(?:" + _WORD.pattern + ")")
 
@@ -69,6 +79,8 @@ class Directions:
         from .plain_analysis import field_key
 
         self.facts = {}
+        self.magnitudes = {}
+        self.keys = {}
         self.lines = []
         self.pattern = None
         if len(df) < 2:
@@ -103,9 +115,20 @@ class Directions:
                     label = f"{name} / {label}"
                 parts = ([f"首尾{overall}"] if overall else []) + ([f"环比{latest}"] if latest else [])
                 self.lines.append(label + "：" + "，".join(parts))
+                magnitude = (_direction(abs(series.iloc[0]), abs(series.iloc[-1])),
+                             _direction(abs(series.iloc[-2]), abs(series.iloc[-1])) if dates is not None else None)
                 for alias in [name, *aliases]:
                     if alias:
                         self.facts[alias.lower()] = (overall, latest)
+                        self.magnitudes[alias.lower()] = magnitude
+                        self.keys[alias.lower()] = key
+                # A loss inferred from profit is meaningful only in loss-making periods.
+                if key == "net_profit" and len(names) == 1 and "loss" not in columns:
+                    loss = tuple(direction if series.iloc[start] <= 0 and series.iloc[-1] <= 0 else None
+                                 for start, direction in zip((0, -2), magnitude))
+                    if any(loss):
+                        self.facts["亏损"] = self.magnitudes["亏损"] = loss
+                        self.keys["亏损"] = "loss"
         if self.facts:
             self.pattern = re.compile("|".join(map(re.escape, sorted(self.facts, key=len, reverse=True))), re.I)
 
@@ -131,11 +154,24 @@ class Directions:
                     continue
                 if tail[word.end():].startswith(("率", "空间", "计划", "目标")):
                     continue
-                overall, latest = self.facts[metric[0].lower()]
+                alias = metric[0].lower()
                 context = clause[metric.start() if i else 0:end]
-                actual = latest if _LATEST.search(context) else overall
-                claim = "持平" if word[0] == "持平" else (
-                    "上升" if word[0] in _UP or word[0] in ("增", "升") else "下降")
+                period = 1 if _LATEST.search(context) else 0
+                actual = self.facts[alias][period]
+                if word[0] in _MAGNITUDE:
+                    actual = self.magnitudes[alias][period]
+                    claim = _MAGNITUDE[word[0]]
+                elif word[0] in _SENTIMENT:
+                    key = self.keys[alias]
+                    polarity = _POLARITY.get(key)
+                    if polarity is None:
+                        continue
+                    if key == "loss":
+                        actual = self.magnitudes[alias][period]
+                    claim = "上升" if polarity * _SENTIMENT[word[0]] > 0 else "下降"
+                else:
+                    claim = "持平" if word[0] == "持平" else (
+                        "上升" if word[0] in _UP or word[0] in ("增", "升") else "下降")
                 if actual and actual != claim:
                     return True
         return False
