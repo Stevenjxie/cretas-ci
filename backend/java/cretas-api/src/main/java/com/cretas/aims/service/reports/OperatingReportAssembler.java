@@ -79,12 +79,15 @@ public class OperatingReportAssembler {
         BigDecimal costCoverage=number(marginSummary.get("costCoverage"));
         String pendingProductionCost = input.marginHigh().get("pendingProductionCostMessage") instanceof String message
                 ? message + "。" : "";
-        sections.add(section("margin", "产品毛利与成本覆盖", true, "仅已回填成本的折后未税收入减成本；缺成本不当零。毛利率分母为已回填成本的收入。" + pendingProductionCost, List.of(
+        int pending = OperatingReportGrossMarginQuery.pendingCount(marginSummary);
+        String reason = pending > 0 ? OperatingReportGrossMarginQuery.pendingReason(pending) : null;
+        String basis = pending > 0 ? reason : "仅已回填成本的折后未税收入减成本；缺成本不当零。毛利率分母为已回填成本的收入。" + pendingProductionCost;
+        sections.add(section("margin", "产品毛利与成本覆盖", true, basis, List.of(
                 metric("margin.revenue", "产品折后未税收入", number(marginSummary.get("revenue")), "元", "收入缺失", costCoverage, "gross-margin.summary.revenue"),
                 metric("margin.costedRevenue", "已回填成本的收入", number(marginSummary.get("costedRevenue")), "元", "成本覆盖收入缺失", costCoverage, "gross-margin.summary.costedRevenue"),
-                metric("margin.cost", "已回填成本", number(marginSummary.get("cost")), "元", "成本缺失", costCoverage, "gross-margin.summary.cost"),
-                metric("margin.profit", "已覆盖部分毛利", number(marginSummary.get("grossProfit")), "元", "成本缺失", costCoverage, "gross-margin.summary.grossProfit"),
-                metric("margin.rate", "已覆盖部分毛利率", percentage(number(marginSummary.get("marginRate"))), "%", "成本缺失或分母不大于零", costCoverage, "gross-margin.summary.marginRate*100"))));
+                metric("margin.cost", "已回填成本", number(marginSummary.get("cost")), "元", reason != null ? reason : "成本缺失", costCoverage, "gross-margin.summary.cost"),
+                metric("margin.profit", pending > 0 ? "毛利" : "已覆盖部分毛利", number(marginSummary.get("grossProfit")), "元", reason != null ? reason : "成本缺失", costCoverage, "gross-margin.summary.grossProfit"),
+                metric("margin.rate", pending > 0 ? "毛利率" : "已覆盖部分毛利率", percentage(number(marginSummary.get("marginRate"))), "%", reason != null ? reason : "成本缺失或分母不大于零", costCoverage, "gross-margin.summary.marginRate*100"))));
         sections.add(productRank("marginHigh", "产品毛利率高榜", input.marginHigh(), false));
         sections.add(productRank("marginLow", "产品毛利率低榜", input.marginLow(), false));
         sections.add(productRank("profitHigh", "产品毛利金额高榜", input.marginHigh(), true));
@@ -176,8 +179,9 @@ public class OperatingReportAssembler {
         List<Metric> metrics=new ArrayList<>();
         for(Map<String,Object> row:rank.stream().limit(10).toList()) {
             String product=String.valueOf(row.get("productTypeId")),name=text(row.get("productName"),"产品名称缺失"); BigDecimal coverage=number(row.get("costCoverage"));
-            metrics.add(metric(id+"."+product+".profit",name+" 毛利",number(row.get("grossProfit")),"元","成本缺失",coverage,"gross-margin.rank["+product+"].grossProfit"));
-            metrics.add(metric(id+"."+product+".rate",name+" 毛利率",percentage(number(row.get("marginRate"))),"%","成本缺失或分母不大于零",coverage,"gross-margin.rank["+product+"].marginRate*100"));
+            int pending = OperatingReportGrossMarginQuery.pendingCount(row);
+            metrics.add(metric(id+"."+product+".profit",name+" 毛利",number(row.get("grossProfit")),"元",pending > 0 ? OperatingReportGrossMarginQuery.pendingReason(pending) : "成本缺失",coverage,"gross-margin.rank["+product+"].grossProfit"));
+            metrics.add(metric(id+"."+product+".rate",name+" 毛利率",percentage(number(row.get("marginRate"))),"%",pending > 0 ? OperatingReportGrossMarginQuery.pendingReason(pending) : "成本缺失或分母不大于零",coverage,"gross-margin.rank["+product+"].marginRate*100"));
         }
         BigDecimal productCount=number(map(payload.get("summary")).get("productCount"));
         String basis=byProfit?"按毛利金额从高到低排序":"按毛利率排序";

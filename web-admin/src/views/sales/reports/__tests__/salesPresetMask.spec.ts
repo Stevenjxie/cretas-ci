@@ -28,6 +28,19 @@ const stubs = {
   ElRadioGroup: true, ElRadioButton: true, ElDatePicker: true, ElButton: true,
 };
 
+it('shows pending shipments instead of claiming there is no cost', async () => {
+  const gross = reports(false).gross;
+  const pending = { costStatus: 'COST_PENDING', pendingProductionCostCount: 2,
+    cost: null, grossProfit: null, marginRate: null, costCoverage: 0.5 };
+  fetchReport.mockResolvedValueOnce({ success: true, data: {
+    ...gross, summary: { ...gross.summary, ...pending }, rank: [{ ...gross.rank[0], ...pending }],
+  } });
+  const wrapper = mount(Gross, { global: { stubs } });
+  await flushPromises();
+  expect(wrapper.text()).toContain('2 条发货明细成本待补');
+  expect(wrapper.text()).not.toContain('无成本');
+});
+
 // B707 test_dashboard_price_projection.py presets and test_product_rank_checks_configured_price.
 // Other endpoints use the corresponding sales_preset.py response fields.
 function reports(mask: boolean) {

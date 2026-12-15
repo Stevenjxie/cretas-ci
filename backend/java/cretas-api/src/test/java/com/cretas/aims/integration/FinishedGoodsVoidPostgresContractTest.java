@@ -88,7 +88,7 @@ class FinishedGoodsVoidPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({SalesServiceImpl.class, FinishedGoodsFeedServiceImpl.class, InterimSettleReversalServiceImpl.class,
+    @Import({SalesServiceImpl.class, com.cretas.aims.service.production.PendingProductionCost.class, FinishedGoodsFeedServiceImpl.class, InterimSettleReversalServiceImpl.class,
             FinishedGoodsRecallGuard.class,
             // B325 F2: 真走召回冻结 (两个读取器是包内可见, 按名字扫进来)
             com.cretas.aims.service.impl.LinkArrayServiceImpl.class,

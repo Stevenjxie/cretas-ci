@@ -181,6 +181,11 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
             }
             return buildSimpleResult(only.toString(), data);
         }
+        int pending = OperatingReportGrossMarginQuery.pendingCount(summary);
+        if (pending > 0) {
+            data.put("pendingProductionCostCount", pending);
+            data.put("costStatus", "COST_PENDING");
+        }
         if (!showAmounts) {
             return amountsHiddenResult(heading, summary, margin, showCoverage ? coverage : null, excludedProtected, rank, data);
         }
@@ -202,6 +207,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
             row.put("productName", r.get("productName"));
             row.put("revenue", money(zero(OperatingReportAssembler.number(r.get("revenue")))));
             row.put("grossProfit", money(OperatingReportAssembler.number(r.get("grossProfit"))));
+            row.put("pendingProductionCostCount", OperatingReportGrossMarginQuery.pendingCount(r));
             row.put("marginRate", pct(OperatingReportAssembler.number(r.get("marginRate"))));
             top.add(row);
         }
@@ -211,7 +217,9 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         StringBuilder sb = new StringBuilder();
         sb.append(heading).append(" 销售额 ¥").append(money(revenue)).append("（共 ")
                 .append(summary.get("productCount")).append(" 个产品）。");
-        if (cost == null || margin == null) {
+        if (pending > 0) {
+            sb.append("\n").append(OperatingReportGrossMarginQuery.pendingReason(pending));
+        } else if (cost == null || margin == null) {
             sb.append("\n没有已回填成本的销售明细，毛利和毛利率算不出，不估算。");
         } else {
             sb.append("\n毛利 ¥").append(money(profit)).append("，毛利率 ").append(margin).append("%（已回填成本明细的收入 ¥")
@@ -224,7 +232,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         if (excludedProtected > 0) {
             sb.append("\n").append(ProcessSecretLlmCostScope.note(excludedProtected));
         }
-        sb.append("\n口径：与 SKU 毛利率「实际销售毛利」一致（折后未税收入；毛利只算已回填成本的明细）。");
+        if (pending == 0) sb.append("\n口径：与 SKU 毛利率「实际销售毛利」一致（折后未税收入；毛利只算已回填成本的明细）。");
         return buildSimpleResult(sb.toString(), data);
     }
 
@@ -246,6 +254,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("productTypeId", r.get("productTypeId"));
             row.put("productName", r.get("productName"));
+            row.put("pendingProductionCostCount", OperatingReportGrossMarginQuery.pendingCount(r));
             row.put("marginRate", pct(OperatingReportAssembler.number(r.get("marginRate"))));
             products.add(row);
         }
@@ -253,7 +262,10 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
 
         StringBuilder sb = new StringBuilder();
         sb.append(heading).append(" 共 ").append(summary.get("productCount")).append(" 个产品有销售。");
-        if (margin == null) {
+        int pending = OperatingReportGrossMarginQuery.pendingCount(summary);
+        if (pending > 0) {
+            sb.append("\n").append(OperatingReportGrossMarginQuery.pendingReason(pending));
+        } else if (margin == null) {
             sb.append("\n没有已回填成本的销售明细，毛利率算不出，不估算。");
         } else {
             sb.append("\n毛利率 ").append(margin).append("%（只算已回填成本的明细");
@@ -267,7 +279,7 @@ public class ReportSalesMarginSummaryTool extends AbstractBusinessTool {
         if (excludedProtected > 0) {
             sb.append("\n").append(ProcessSecretLlmCostScope.note(excludedProtected));
         }
-        sb.append("\n口径：与 SKU 毛利率「实际销售毛利」一致（折后未税收入；毛利只算已回填成本的明细）。");
+        if (pending == 0) sb.append("\n口径：与 SKU 毛利率「实际销售毛利」一致（折后未税收入；毛利只算已回填成本的明细）。");
         return buildSimpleResult(sb.toString(), data);
     }
 

@@ -78,6 +78,20 @@ class ReportSalesMarginSummaryToolContractTest {
                 .thenReturn(OperatingReportGrossMarginQuery.payload(rows, false));
     }
 
+    @Test
+    void pendingCostBlocksPartialProfitEvenWithKnownProducts() throws Exception {
+        var mixed = row("A", "mixed", "119", "20", "6");
+        mixed.put("pending_count", 2);
+        stub(List.of(mixed, row("B", "known", "20", "20", "6")));
+        var result = run().path("data");
+        var data = result.path("data");
+        assertEquals(139.0, data.path("revenue").asDouble(), 0.001);
+        assertEquals(2, data.path("pendingProductionCostCount").asInt());
+        assertFalse(data.hasNonNull("grossProfit"));
+        assertFalse(data.hasNonNull("marginRate"));
+        assertTrue(result.path("message").asText().contains("成本待补，毛利和毛利率未知"));
+    }
+
     private JsonNode run() throws Exception {
         return run("{}");
     }

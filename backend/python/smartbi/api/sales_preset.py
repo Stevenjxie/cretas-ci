@@ -569,11 +569,68 @@ _GROSS_MARGIN_FORBIDDEN = (
 )
 
 
+# Keep this lineage query identical to PendingProductionCost (order-date basis).
+_PENDING_SHIPMENT_LINES = """
+WITH pending_anchors AS (
+    SELECT DISTINCT jsonb_array_elements_text(s.summary -> CAST('stopCostPendingSemiAnchors' AS text)) AS anchor
+    FROM production_interim_settlement s
+    JOIN production_plans p ON p.id = s.production_plan_id AND p.factory_id = s.factory_id
+    WHERE s.factory_id = $1 AND p.status = 'COMPLETED'
+      AND s.deleted_at IS NULL AND p.deleted_at IS NULL
+      AND jsonb_extract_path_text(s.summary, CAST('stopCostPending' AS text)) = 'true'
+)
+SELECT DISTINCT i.id AS shipment_line_id, COALESCE(explicit_item.id, legacy_item.id) AS sales_order_item_id
+FROM sales_delivery_records r
+JOIN sales_delivery_items i ON i.delivery_record_id = r.id AND i.deleted_at IS NULL
+LEFT JOIN sales_orders so ON so.id = r.sales_order_id AND so.factory_id = r.factory_id AND so.deleted_at IS NULL
+LEFT JOIN sales_order_items explicit_item ON explicit_item.id = i.sales_order_item_id
+    AND explicit_item.sales_order_id = so.id AND explicit_item.product_type_id = i.product_type_id
+    AND explicit_item.deleted_at IS NULL
+LEFT JOIN LATERAL (
+    SELECT MIN(only_item.id) AS id FROM sales_order_items only_item
+    WHERE only_item.sales_order_id = so.id AND only_item.product_type_id = i.product_type_id
+        AND only_item.deleted_at IS NULL
+    HAVING COUNT(*) = 1
+) legacy_item ON i.sales_order_item_id IS NULL
+JOIN batch_lineage_edges shipped ON shipped.factory_id = r.factory_id AND shipped.target_id = r.id
+    AND shipped.target_type = 'SHIPMENT_RECORD' AND shipped.source_type = 'FINISHED_BATCH'
+    AND shipped.edge_type = 'FINISHED_TO_SHIPMENT' AND shipped.deleted_at IS NULL
+    AND shipped.meta ->> 'shipmentCarrier' = 'SALES_DELIVERY_RECORD'
+    AND shipped.meta ->> 'origin' = 'SALES_DELIVERY_SHIPMENT'
+    AND shipped.meta ->> 'deliveryItemId' = CAST(i.id AS text)
+JOIN finished_goods_batches f ON f.factory_id = r.factory_id AND f.id = shipped.source_id
+    AND f.product_type_id = i.product_type_id AND f.deleted_at IS NULL AND f.unit_cost IS NULL
+JOIN process_sheet_rows ps ON ps.factory_id = f.factory_id AND ps.plan_id = f.production_plan_id
+    AND ps.row_payload ->> 'productTypeId' = f.product_type_id
+    AND ps.row_payload ->> 'finished' = 'true' AND ps.deleted_at IS NULL
+    AND CASE WHEN jsonb_typeof(ps.row_payload -> 'outputQuantity') = 'number'
+        AND COALESCE(jsonb_typeof(ps.row_payload -> 'sampleRetainQuantity'), 'null') IN ('number', 'null')
+        THEN (ps.row_payload ->> 'outputQuantity')::numeric
+            > COALESCE((ps.row_payload ->> 'sampleRetainQuantity')::numeric, 0)
+        ELSE FALSE END
+JOIN production_interim_settlement downstream ON downstream.factory_id = ps.factory_id
+    AND downstream.production_plan_id = ps.plan_id AND downstream.posted_at = ps.interim_settled_at
+    AND downstream.deleted_at IS NULL
+    AND jsonb_exists(downstream.summary -> 'finishedGoodsBatchNumbers', f.batch_number)
+WHERE r.factory_id = $1 AND r.deleted_at IS NULL
+    AND COALESCE(r.record_role, 'LEGACY') <> 'MASTER' AND r.status IN ('SHIPPED', 'DELIVERED')
+    AND i.delivered_quantity > 0 AND so.order_date BETWEEN $2 AND $3
+    AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements(CASE
+            WHEN jsonb_typeof(ps.row_payload -> 'upstreamSources') = 'array'
+            THEN ps.row_payload -> 'upstreamSources' ELSE '[]'::jsonb END) AS src(value)
+        JOIN pending_anchors a ON a.anchor = src.value ->> 'sourceBatchNumber'
+        WHERE src.value ->> 'semiFinished' = 'true'
+    )
+"""
+
+
 def _gross_margin_row(r) -> dict:
     revenue = float(r["revenue"] or 0)
     costed_revenue = float(r["costed_revenue"] or 0)
+    pending = int(r["pending_count"])
     costed_lines = int(r["costed_line_count"])
-    cost = float(r["cost"]) if costed_lines > 0 and r["cost"] is not None else None
+    cost = float(r["cost"]) if not pending and costed_lines > 0 and r["cost"] is not None else None
     gross_profit = costed_revenue - cost if cost is not None else None
     margin_rate = (
         gross_profit / costed_revenue
@@ -592,6 +649,8 @@ def _gross_margin_row(r) -> dict:
         "marginRate": margin_rate,
         "costCoverage": costed_revenue / revenue if revenue > 0 else None,
         "lineCount": int(r["line_count"]),
+        "pendingProductionCostCount": pending,
+        "costStatus": "COST_PENDING" if pending else None,
         "costedLineCount": costed_lines,
         "zeroCostLineCount": int(r["zero_cost_line_count"]),
         "missingPriceLineCount": int(r["missing_price_line_count"]),
@@ -601,7 +660,7 @@ def _gross_margin_row(r) -> dict:
 # 工艺保密: 受保护产品对无授权账号隐藏的毛利字段 (收入 / 数量照常可见)。
 _GROSS_MARGIN_HIDDEN_FIELDS = (
     "costedRevenue", "cost", "grossProfit", "marginRate", "costCoverage",
-    "costedLineCount", "zeroCostLineCount",
+    "costedLineCount", "zeroCostLineCount", "pendingProductionCostCount", "costStatus",
 )
 
 
@@ -649,7 +708,10 @@ def _gross_margin_payload(rows: list, order: str, limit: int, scope=None) -> dic
         visible_revenue = sum(p["revenue"] for p in visible)
         costed_revenue = sum(p["costedRevenue"] for p in visible)
         costs = [p["cost"] for p in visible if p["cost"] is not None]
-        cost = sum(costs) if costs else None
+        pending = sum(p["pendingProductionCostCount"] for p in visible)
+        summary["pendingProductionCostCount"] = pending
+        summary["costStatus"] = "COST_PENDING" if pending else None
+        cost = sum(costs) if costs and not pending else None
         gross_profit = costed_revenue - cost if cost is not None else None
         summary.update({
             "costedRevenue": costed_revenue,
@@ -699,13 +761,27 @@ async def gross_margin(
     async with pool.acquire() as conn:
         await conn.execute("SELECT set_config('app.factory_id', $1, false)", caller)
         rows = await conn.fetch(
-            """
+            f"""
+            WITH pending AS ({_PENDING_SHIPMENT_LINES}),
+            pending_items AS (
+                SELECT sales_order_item_id, COUNT(*) AS pending_count
+                FROM pending WHERE sales_order_item_id IS NOT NULL GROUP BY sales_order_item_id
+            ),
+            margin_items AS (
+                SELECT item.sales_order_id, item.product_type_id, item.product_name, item.unit,
+                       item.quantity, item.unit_price, item.discount_rate, item.deleted_at,
+                       CASE WHEN p.pending_count IS NULL THEN item.cost_unit_price END AS cost_unit_price,
+                       p.pending_count
+                FROM sales_order_items item
+                LEFT JOIN pending_items p ON p.sales_order_item_id = item.id
+            )
             SELECT soi.product_type_id,
                    MAX(soi.product_name) AS product_name,
                    MAX(soi.unit) AS unit,
                    SUM(COALESCE(soi.quantity, 0)) AS total_qty,
                    COUNT(DISTINCT soi.sales_order_id) AS order_count,
                    COUNT(*) AS line_count,
+                   COALESCE(SUM(soi.pending_count), 0) AS pending_count,
                    COUNT(*) FILTER (WHERE soi.unit_price IS NULL) AS missing_price_line_count,
                    COUNT(*) FILTER (WHERE soi.unit_price IS NOT NULL
                                       AND soi.cost_unit_price IS NOT NULL) AS costed_line_count,
@@ -721,7 +797,7 @@ async def gross_margin(
                    SUM(COALESCE(soi.quantity, 0) * soi.cost_unit_price)
                      FILTER (WHERE soi.unit_price IS NOT NULL
                                AND soi.cost_unit_price IS NOT NULL) AS cost
-            FROM sales_order_items soi
+            FROM margin_items soi
             JOIN sales_orders so ON so.id = soi.sales_order_id
             WHERE so.factory_id = $1 AND so.order_date BETWEEN $2 AND $3
               AND so.status NOT IN ('DRAFT', 'CANCELLED')

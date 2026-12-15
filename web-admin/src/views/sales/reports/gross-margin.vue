@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
+
 import { fetchGrossMargin, type GrossMarginReport } from '@/api/salesPreset';
 import { missingAmount, useReportAmounts, reportErrorText, monthToDateRange } from './reportFormat';
 
+const { t } = useT();
 const FORBIDDEN_TEXT = '销售毛利率报表含成本数据,需要价格查看权限(工厂超管 / 财务经理 / 销售经理 / 采购经理等),请联系管理员开通';
 
 const data = ref<GrossMarginReport | null>(null);
@@ -60,7 +63,7 @@ onMounted(load);
       </div>
     </div>
 
-    <p class="hint">
+    <p v-if="!data || data.summary.marginRate != null" class="hint">
       毛利 = 折后未税收入 − 未税成本。成本取订单明细上回填的实际成本单价;没有回填成本的明细不计入毛利,「成本覆盖」列表示这个毛利率覆盖了多少收入。
     </p>
 
@@ -74,7 +77,9 @@ onMounted(load);
         show-icon
         :closable="false"
         class="block"
-        :title="`只有 ${pct(data.summary.costCoverage)} 的销售收入有成本数据(${data.summary.costedProductCount} / ${data.summary.productCount} 个产品),毛利率只按这部分计算`"
+        :title="data.summary.marginRate == null
+          ? t('smartbi.salesMargin.unavailable', { coverage: pct(data.summary.costCoverage) })
+          : `只有 ${pct(data.summary.costCoverage)} 的销售收入有成本数据(${data.summary.costedProductCount} / ${data.summary.productCount} 个产品),毛利率只按这部分计算`"
         description="成本在生产完工后回填到订单明细;还没完工或没走生产的订单没有成本。"
       />
 
@@ -107,6 +112,9 @@ onMounted(load);
           <template #default="{ row }">
             <span v-if="amountsHidden">{{ pct(row.marginRate) }}</span>
             <el-tag v-else-if="row.marginRate !== null" :type="marginTagType(row.marginRate)" size="small">{{ pct(row.marginRate) }}</el-tag>
+            <span v-else-if="row.costStatus === 'COST_PENDING'" class="muted">
+              {{ t('smartbi.salesMargin.pending', { count: row.pendingProductionCostCount }) }}
+            </span>
             <el-tooltip v-else content="这个产品的订单明细还没有回填成本" placement="top">
               <span class="muted">无成本</span>
             </el-tooltip>

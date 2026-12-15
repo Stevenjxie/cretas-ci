@@ -172,7 +172,7 @@ class ReportReversalMaterializationPostgresContractTest {
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, UnitContractServiceImpl.class,
             com.cretas.aims.service.impl.WorkReportingServiceImpl.class, com.cretas.aims.util.BackdateWindowValidator.class,
             WorkProcessTaskServiceImpl.class, OutsourceService.class,
-            WorkflowTaskProgressEventListener.class, OrderCostBreakdownService.class, YieldCalculationServiceImpl.class,
+            WorkflowTaskProgressEventListener.class, OrderCostBreakdownService.class, com.cretas.aims.service.production.PendingProductionCost.class, YieldCalculationServiceImpl.class,
             com.cretas.aims.service.scheduling.CancelledPlanScheduleCascade.class,
             com.cretas.aims.service.yield.impl.PendingInterimFeedServiceImpl.class,
             com.cretas.aims.service.inventory.FinishedGoodsReservationLock.class})
