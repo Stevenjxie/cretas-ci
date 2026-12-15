@@ -127,6 +127,7 @@ class MaterialBatchExtractionContractTest {
         verifyNoInteractions(batches);
     }
 
+    // 点名原料后另有一次不限入库日期的合计查询 (STOCK-REMAINING-TOTAL-1215): 下面三条改为「每次都带同样的条件」
     @Test void knownNameReturnsTwoAndKeepsStatus() throws Exception {
         when(directory.findMaterialRows("F006")).thenReturn(Collections.singletonList(
                 new Object[]{"M1", "QA-ACC1204-B290-原料", "M001", "肉类", "kg", true}));
@@ -135,7 +136,7 @@ class MaterialBatchExtractionContractTest {
         returns("{\"materialName\":\"QA-ACC1204-B290-原料\"}");
         var result = run("查询QA-ACC1204-B290-原料已过期的原料批次");
         assertThat(result.getStatus()).isEqualTo("SUCCESS");
-        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> "EXPIRED".equals(p.getStatus())),
+        verify(batches, org.mockito.Mockito.atLeastOnce()).getMaterialBatchList(eq("F006"), argThat(p -> "EXPIRED".equals(p.getStatus())),
                 argThat(f -> "M1".equals(f.materialTypeId())));
         assertThat(String.valueOf(result.getResultData())).contains("B1", "B2");
     }
@@ -148,7 +149,7 @@ class MaterialBatchExtractionContractTest {
         when(batches.getMaterialBatchList(eq("F006"), any(), any())).thenReturn(PageResponse.of(rows, 1, 10, 2L));
         returns("{\"batchNumber\":\"QA-ACC1204-B290-原料\"}");
         var result = run("查询QA-ACC1204-B290-原料的批次");
-        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null && p.getStatus() == null),
+        verify(batches, org.mockito.Mockito.atLeastOnce()).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null && p.getStatus() == null),
                 argThat(f -> "M1".equals(f.materialTypeId())));
         assertThat(String.valueOf(result.getResultData())).contains("QA-ACC1204-B290-RAW-OK", "QA-ACC1204-B290-RAW-CCP", "materialName");
     }
@@ -161,7 +162,7 @@ class MaterialBatchExtractionContractTest {
         when(batches.getMaterialBatchList(eq("F006"), any(), any())).thenReturn(PageResponse.of(rows, 1, 10, 2L));
         returns("{\"batchNumber\":\"QA-ACC1204-B290-原料\",\"status\":\"IN_STOCK\"}");
         var result = run("查询QA-ACC1204-B290-原料的批次");
-        verify(batches).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null && p.getStatus() == null),
+        verify(batches, org.mockito.Mockito.atLeastOnce()).getMaterialBatchList(eq("F006"), argThat(p -> p.getKeyword() == null && p.getStatus() == null),
                 argThat(f -> "M1".equals(f.materialTypeId())));
         assertThat(new ResultFormatterServiceImpl().format(result)).contains("QA-ACC1204-B290-RAW-OK", "QA-ACC1204-B290-RAW-CCP");
     }
