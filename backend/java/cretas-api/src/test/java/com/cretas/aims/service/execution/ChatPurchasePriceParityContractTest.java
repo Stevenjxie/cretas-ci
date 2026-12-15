@@ -283,6 +283,10 @@ class ChatPurchasePriceParityContractTest {
     @ParameterizedTest
     @ValueSource(strings = {"viewer", "procurement_manager"})
     void listAndDetailSeparateSalesFromCostThroughAdvice(String role) throws Exception {
+        var thresholds = mock(com.cretas.aims.service.canvas.ThresholdResolverService.class);
+        when(thresholds.getString(F, com.cretas.aims.service.canvas.ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                .thenReturn("viewer");
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         var sales = mock(com.cretas.aims.service.inventory.SalesService.class);
         var controller = new com.cretas.aims.controller.inventory.SalesController(
                 sales, null, permissions, users, null, null, null, null, null, null, null, null);
