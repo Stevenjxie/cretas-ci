@@ -19,6 +19,7 @@ or a read-only intent whose Tool schema cannot be located. Usage:
     python scripts/finetune/build_clarify_rubric.py --check    # rc=1 if the committed file is stale
 """
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -37,11 +38,30 @@ PIPELINE_PY = 'scripts/finetune/distill_pipeline.py'
 
 
 def _line_of(rel, needle):
-    text = (ROOT / rel).read_text(encoding='utf-8').splitlines()
-    for i, line in enumerate(text, 1):
-        if needle in line:
-            return '%s:%d' % (rel, i)
-    raise SystemExit('source anchor not found: %s :: %s' % (rel, needle))
+    # Resolve at build time so --check sees the current source even in a long-lived process.
+    return rel, needle
+
+
+def _resolve_rules(rules):
+    resolved, cited = [], {}
+    lines = {rel: (ROOT / rel).read_text(encoding='utf-8').splitlines()
+             for rel in (DECISION_PY, PIPELINE_PY)}
+    for rule in rules:
+        sources = []
+        for anchor in rule['source']:
+            if isinstance(anchor, str):
+                sources.append(anchor)
+                continue
+            rel, needle = anchor
+            for i, line in enumerate(lines[rel], 1):
+                if needle in line:
+                    sources.append('%s:%d' % (rel, i))
+                    cited.setdefault(rule['id'], []).append(line)
+                    break
+            else:
+                raise ValueError('source anchor not found: %s :: %s' % (rel, needle))
+        resolved.append(dict(rule, source=sources))
+    return resolved, cited
 
 
 # Each rule cites the line that states it. ``label`` is what the rule implies for dialogue_act.
@@ -300,7 +320,7 @@ def _list_literal(code, m_end):
 
 def _var_facts(code, var):
     facts = {}
-    for key in ('description', 'default'):
+    for key in ('description', 'default', 'type', 'enum', 'format'):
         m = re.search(r'\b' + re.escape(var) + r'\.put\(\s*"' + key + r'"\s*,\s*("(?:\\.|[^"\\])*"|[^;]+?)\s*\)\s*;', code)
         if m:
             facts[key] = m.group(1).strip().strip('"')
@@ -309,6 +329,13 @@ def _var_facts(code, var):
 
 def _inline_facts(chunk):
     facts = {}
+    for key in ('type', 'format'):
+        match = re.search(r'"' + key + r'"\s*,\s*"([^"]+)"', chunk)
+        if match:
+            facts[key] = match.group(1)
+    enum = re.search(r'"enum"\s*,\s*', chunk)
+    if enum:
+        facts['enum'] = _list_literal(chunk, enum.end())
     m = re.search(r'"description"\s*,\s*"((?:\\.|[^"\\])*)"', chunk)
     if m:
         facts['description'] = m.group(1)
@@ -334,11 +361,11 @@ def tool_schema(path):
         name, var = pm.group(1), pm.group(2)
         if name in ('properties', 'required', 'items') or var in ('true', 'false', 'null'):
             continue
-        facts = _var_facts(code, var)
-        built = re.search(r'\b' + re.escape(var) + r'\s*=\s*[A-Z]\w*\.\w*[Pp]roperty\(\s*"((?:\\.|[^"\\])*)"', code)
-        if not facts and built:                     # var = StatusFilter.property("desc", ...)
-            facts = dict(description=built.group(1))
-        if not facts and not built and not re.search(r'\b' + re.escape(var) + r'\.put\(\s*"type"', code):
+        facts = _var_facts(body, var)
+        built = re.search(r'\b' + re.escape(var) + r'\s*=\s*[A-Z]\w*\.\w*[Pp]roperty\(\s*"((?:\\.|[^"\\])*)"', body)
+        if built and 'default' not in facts:
+            facts.setdefault('description', built.group(1))
+        if not facts:
             continue
         params[name] = dict(facts, source='%s:%d' % (rel, _lineno(code, off + pm.start())))
     for pm in re.finditer(r'"(\w+)"\s*,\s*(?:Map\.of|Map\.ofEntries|new LinkedHashMap<>\(Map\.of)\s*\(', body):
@@ -392,10 +419,13 @@ def _parent_file(path, files_by_class):
     return files_by_class.get(m.group(1)) if m else None
 
 
+def _tool_names(r):
+    return (r.get('skill_tools') or []) if r.get('route_type') == 'SKILL' else [r.get('tool_name')]
+
+
 def tool_sources(cat, code, files):
     """Tool file:line (getToolName) for an intent, read or write."""
-    r = cat[code]
-    tools = (r.get('skill_tools') or []) if r.get('route_type') == 'SKILL' else [r.get('tool_name')]
+    tools = _tool_names(cat[code])
     out = []
     for t in tools:
         p = files.get(t)
@@ -411,6 +441,34 @@ def _has_default_text(desc):
     return bool(desc) and bool(re.search(r'默认|缺省|不填(?:则|时|就)|不传(?:则|时)|为空(?:则|时)', desc))
 
 
+def _description(path, by_class):
+    while path:
+        code = strip_comments(path.read_text(encoding='utf-8'))
+        method = re.search(r'String\s+getDescription\s*\(\s*\)\s*\{', code)
+        if method:
+            body = code[method.end():_match_paren(code, method.end() - 1)]
+            return ''.join(_strings(body))
+        path = _parent_file(path, by_class)
+    return ''
+
+
+def _canonical(value):
+    """Keep citation paths for integrity checks, but ignore their moving line numbers."""
+    if isinstance(value, dict):
+        return {k: _canonical(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_canonical(v) for v in value]
+    if isinstance(value, str):
+        return re.sub(r'(\.java|\.py):\d+$', r'\1', ' '.join(value.split()))
+    return value
+
+
+def _fingerprint(tools, cited):
+    inputs = _canonical(dict(tools=tools, rules=cited))
+    data = json.dumps(inputs, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+    return hashlib.sha256(data.encode('utf-8')).hexdigest()
+
+
 def build(version=1):
     sys.path.insert(0, str(ROOT / 'backend' / 'python'))
     from ai import factory_catalog as fc
@@ -419,11 +477,11 @@ def build(version=1):
     files = tool_files()
     by_class = {p.stem: p for p in TOOL_IMPL.rglob('*.java')}
     intents, missing = {}, []
+    inputs = {}
     for code, v in sorted(table.items()):
         if not v['read_only']:
             continue
-        r = cat[code]
-        tools = (r.get('skill_tools') or []) if r.get('route_type') == 'SKILL' else [r.get('tool_name')]
+        tools = _tool_names(cat[code])
         entry = dict(name=v['name'], family=v['family'], tools=tools, must_ask=[], defaults=[], optional=[])
         for t in tools:
             p = files.get(t)
@@ -434,6 +492,10 @@ def build(version=1):
             if sch is None:
                 missing.append('%s/%s' % (code, t))
                 continue
+            inputs[t] = dict(description=_description(files[t], by_class),
+                             params={k: {key: val for key, val in v.items() if key != 'source'}
+                                     for k, v in sch['params'].items()},
+                             required=sorted(sch['required']))
             entry.setdefault('schema_source', []).append(sch['schema_source'])
             if sch['required_source']:
                 entry.setdefault('required_source', []).append(sch['required_source'])
@@ -465,18 +527,24 @@ def build(version=1):
         for i in c['intents']:
             if i in intents:
                 intents[i].setdefault('confusions', []).append(c['id'])
+            else:
+                for name in _tool_names(cat[i]):
+                    if name not in inputs:
+                        inputs[name] = dict(description=_description(files[name], by_class))
     head = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
     stats = dict(read_intents=len(intents),
                  with_must_ask=sum(bool(v['must_ask']) for v in intents.values()),
                  with_defaults=sum(bool(v['defaults']) for v in intents.values()),
                  with_no_params=sum(not (v['must_ask'] or v['defaults'] or v['optional']) for v in intents.values()),
                  confusions=len(confusions))
+    rules, cited = _resolve_rules(RULES if version == 1 else RULES_V3)
     return dict(
         version=version, batch='INTENT-DISTILL-20261111', generated_by='scripts/finetune/build_clarify_rubric.py',
         source_head=head,
+        fingerprint=_fingerprint(inputs, cited),
         purpose=('Luna 与 Terra 各自独立依据本标准判断 NEED_CLARIFY；只读意图的参数来自 Java Tool 源码。老师一致仍只是银标。' if version == 1 else
                  'v3（Steve 口径）：只有缺了必填且无合理默认、或对象确实指不定时才 NEED_CLARIFY，其余按默认执行；老师一致仍只是银标。'),
-        rules=RULES if version == 1 else RULES_V3, confusions=confusions, stats=stats, intents=intents)
+        rules=rules, confusions=confusions, stats=stats, intents=intents)
 
 
 def main():
@@ -484,15 +552,23 @@ def main():
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--version', type=int, choices=[1, 3], default=1)
     a = ap.parse_args()
-    rub = build(a.version)
+    try:
+        rub = build(a.version)
+    except ValueError as exc:
+        if not a.check:
+            raise
+        print('RUBRIC_STALE', exc)
+        return 1
     OUT = globals()['OUT'] if a.version == 1 else OUT_V3
-    body = json.dumps({k: v for k, v in rub.items() if k != 'source_head'}, ensure_ascii=False, indent=1, sort_keys=False)
+    cur = json.loads(OUT.read_text(encoding='utf-8')) if OUT.exists() else {}
+    comparable = dict(rub, source_head=cur.get('source_head'))
     if a.check:
-        cur = json.loads(OUT.read_text(encoding='utf-8')) if OUT.exists() else {}
-        cur.pop('source_head', None)
-        same = json.dumps(cur, ensure_ascii=False, indent=1) == body
+        same = _canonical(cur) == _canonical(comparable)
         print('RUBRIC_FRESH' if same else 'RUBRIC_STALE')
         return 0 if same else 1
+    # Preserve provenance when only adding the fingerprint to an unchanged snapshot.
+    if 'source_head' in cur and dict(cur, fingerprint=rub['fingerprint']) == comparable:
+        rub['source_head'] = cur['source_head']
     OUT.write_text(json.dumps(rub, ensure_ascii=False, indent=1) + '\n', encoding='utf-8', newline='\n')
     print('WROTE', OUT, json.dumps(rub['stats'], ensure_ascii=False))
     return 0
