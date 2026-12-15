@@ -112,3 +112,64 @@ async def test_general_analysis_separates_identical_paste_and_batch(monkeypatch)
         assert "建议复核原料消耗" in result.answer
         assert result.answer.startswith("本批次总成本") == bool(marker)
     assert len(set(keys)) == 2
+
+
+# Canada local 27B, 5243+5244 v3 replay. Only the standalone advice survived.
+CROSS_RAW = """整体经营盈利状况良好，2025月度净利润为391.00万元，毛利率为34.2%。
+
+依据系统数据，2025月度经营表中销售收入为2,391.80万元，成本为1,573.80万元，毛利为818.00万元，期间费用为427.00万元，产出数量为519.90。
+
+在产品毛利表中，销售收入为939.00万元，成本为131.90万元，毛利为339.50万元，销售量为287,500.00，原料成本为467.60万元，毛利率为36.2%。
+
+产品毛利率表中，酱鸭翅毛利率为39.0%，卤猪蹄毛利率为31.0%，酱牛肉毛利率为36.0%，卤鸭脖毛利率为42.0%，黄油鸡毛利率为28.0%，卤鸡爪毛利率为37.0%，五香豆干毛利率为44.9%，卤鸭掌毛利率为33.0%。
+
+建议核对各表数据口径是否一致，特别是产品毛利表中的原料成本与整体成本之间的对应关系，以及各产品毛利率与整体毛利率的差异原因。"""
+CROSS_V4 = """某单品毛利率显著低于整体平均水平，可能源于该品类原料价格波动或配方损耗率偏高。
+建议核对低毛利产品的原料采购单价与标准成本差异明细。
+建议核查该单品的生产损耗记录及废品处理台账。
+期间费用占收入比重较高，可能反映销售推广投入激增或固定分摊基数不足。
+建议核对销售费用中推广费与渠道佣金的支付凭证。
+建议核查管理费用中折旧摊销与人工成本的归集逻辑。"""
+CROSS_FACTS = """2025月度经营：成本 1,573.80，销售收入 2,391.80，净利润 391.00，毛利 818.00，产出数量 519.90，期间费用(万元) 427.00，毛利率 34.2%。
+产品毛利：成本 131.90，销售收入 939.00，毛利 339.50，销售量 287,500.00，原料成本(万元) 467.60，毛利率 36.2%。
+产品毛利率：酱鸭翅 39.0%，卤猪蹄 31.0%，酱牛肉 36.0%，卤鸭脖 42.0%，黄油鸡 28.0%，卤鸡爪 37.0%，五香豆干 44.9%，卤鸭掌 33.0%。
+各表可能覆盖同一笔业务，按表分别列示，收入不相加。
+毛利率按同一范围的毛利合计除以收入合计计算。"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw, expected", [
+    (CROSS_RAW, CROSS_RAW.splitlines()[-1]),
+    (CROSS_V4, "\n".join(CROSS_V4.splitlines()[1:])),  # first sentence claims a comparison
+])
+async def test_cross_explanation_contract(monkeypatch, raw, expected):
+    call = reply(raw)
+    monkeypatch.setattr(llm_router, "call_chain", call)
+    monkeypatch.setattr(sheets, "sheet_facts", lambda *args, **kwargs: (CROSS_FACTS, ["黄油鸡", "五香豆干"]))
+    key = sheets.result_key
+    versions = []
+
+    def record(*args, **kwargs):
+        versions.append(kwargs["prompt_version"])
+        return key(*args, **kwargs)
+
+    monkeypatch.setattr(sheets, "result_key", record)
+    agg = sheets.CrossSheetAggregator()
+    agg.settings = SimpleNamespace(llm_api_key="offline")
+    agg._fetch_sheet_data = AsyncMock(side_effect=[[{"revenue": 100}], [{"revenue": 200}]])
+    result = await agg.aggregate([5243, 5244], ["2025月度经营", "产品毛利"], can_view_prices=True)
+    assert result["aiSummary"] == CROSS_FACTS + "\n\n" + expected
+    system, user = call.await_args.args[1]["messages"]
+    assert "禁止输出数字" in system["content"]
+    assert "原因和建议分别成句" in user["content"]
+    assert user["content"].endswith(CROSS_FACTS)
+    assert versions == ["cross-sheet-summary-v4"]
+
+
+@pytest.mark.parametrize("bad", [
+    "黄油鸡毛利率为44.9%。", "2025月度经营毛利率为36.2%。", "黄油鸡毛利率最高。",
+    "两表销售收入合计为3330.80。", "两表收入可以相加。", "产品毛利毛利率为36.2%，黄油鸡为44.9%。",
+])
+def test_cross_mixed_claims(bad):
+    advice = "建议核对各表数据口径是否一致。"
+    assert commentary(bad + advice, CROSS_FACTS) == advice

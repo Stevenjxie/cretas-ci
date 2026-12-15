@@ -16,7 +16,7 @@ import httpx
 import numpy as np
 import pandas as pd
 
-from smartbi.services.insights.plain_analysis import STYLE, business_text, commentary
+from smartbi.services.insights.plain_analysis import business_text, commentary
 from smartbi.services.insights.sheet_facts import is_rate, sheet_facts
 from config import get_settings
 from common.utils.llm_limiter import llm_rate_limit
@@ -160,7 +160,7 @@ class CrossSheetAggregator:
             charts = self._build_comparison_charts(kpi_comparison, all_sheet_data)
 
             # BI-PRICE-R2 L3: the hidden tier uses its own quantity-only prompt version.
-            prompt_version = "cross-sheet-summary-v3" if can_view_prices else "cross-sheet-summary-qty-v1"
+            prompt_version = "cross-sheet-summary-v4" if can_view_prices else "cross-sheet-summary-qty-v1"
             key = result_key(cache_scope, "cross-sheet-summary", (all_sheet_data, kpi_comparison),
                              prompt_version=prompt_version, model_version="insights-routing-v1")
             llm_fallback = False
@@ -509,11 +509,18 @@ class CrossSheetAggregator:
 
         try:
             if can_view_prices:
-                system_text = "你是食品企业财务分析师。" + STYLE
+                # Facts are rendered separately. Keep each explanation independently
+                # checkable so an unsupported claim cannot discard adjacent advice.
+                system_text = (
+                    "你是食品企业财务分析师。系统已经展示统计结论，你只写定性解读。"
+                    "禁止输出数字、年份、百分比、金额、排名或高低比较，不复述报表。"
+                    "用中文短句，不要标题、编号、寒暄、自问自答、Markdown 或字段代码。"
+                )
                 prompt = (
-                    "系统已列示以下统计结果。各表可能重叠，禁止相加、排名或推算贡献。"
-                    "仅补充原因和核对建议，优先用不带数字的完整句子。引用数字时每句只写一个表或产品及对应指标和数值。"
-                    "亏损金额、影响金额未提供时不可估算。\n" + facts
+                    "各表可能重叠，禁止相加、排名或推算贡献。以下数据只供理解，不要引用数值。"
+                    "亏损金额、影响金额未提供时不可估算。"
+                    "选一个值得核查的经营现象，用“可能”说明原因，避免把推测当成事实。"
+                    "再用“建议”说明具体核对哪些明细。原因和建议分别成句，每句单独一行，以句号结尾。\n" + facts
                 )
             else:
                 overview = "\n".join(
