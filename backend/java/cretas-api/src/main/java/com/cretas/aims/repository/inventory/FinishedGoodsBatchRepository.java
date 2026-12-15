@@ -198,17 +198,21 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
      * 这些批次里，哪些是为<b>别的未完结订单</b>生产的：那些订单靠它补自己的差额，别单不能预留。
      *
      * <p>来源订单 = 批次自己的 {@code source_sales_order_id}，没有则取生产计划的来源订单；一张计划供多张订单时
-     * 其中每一张都算。同厂调拨拆出的子批不带这些字段，沿调拨行的来源批次逐级往上追。来源订单为空、已完结、
+     * 其中每一张都算。调拨子批沿单据两端工厂和来源批次逐级追溯。来源订单为空、已完结、
      * 已删除或就是当前订单的批次不在结果里。只返回 id，不把批次读进持久化上下文。
      */
     @Query(nativeQuery = true, value = """
             WITH RECURSIVE origin(batch_id, source_id, factory_id) AS (
               SELECT b.id, b.id, b.factory_id FROM finished_goods_batches b WHERE b.id IN (:batchIds)
               UNION
-              SELECT o.batch_id, parent.id, o.factory_id
+              SELECT o.batch_id, parent.id, parent.factory_id
               FROM origin o
               JOIN internal_transfer_items t ON t.target_batch_id = o.source_id AND t.deleted_at IS NULL
-              JOIN finished_goods_batches parent ON parent.id = t.source_batch_id AND parent.factory_id = o.factory_id
+              JOIN internal_transfers tr ON tr.id = t.transfer_id AND tr.deleted_at IS NULL
+                AND tr.target_factory_id = o.factory_id AND t.item_type = 'FINISHED_GOODS'
+              JOIN finished_goods_batches parent ON parent.id = t.source_batch_id
+                AND parent.factory_id = tr.source_factory_id
+                AND (parent.factory_id = o.factory_id OR tr.status = 'CONFIRMED')
             ), source_order(batch_id, order_id, factory_id) AS (
               SELECT o.batch_id, src.source_sales_order_id, o.factory_id
               FROM origin o
