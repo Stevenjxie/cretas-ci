@@ -1,8 +1,6 @@
 package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.client.DashScopeClient;
-import com.cretas.aims.ai.dto.ChatCompletionResponse;
-import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
@@ -32,11 +30,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -45,6 +41,26 @@ import com.cretas.aims.ai.tool.impl.material.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import java.util.stream.Stream;
+
+import com.cretas.aims.ai.tool.gateway.ConfirmationProof;
+import com.cretas.aims.config.DashScopeConfig;
+import com.cretas.aims.config.IntentKnowledgeBase;
+import com.cretas.aims.entity.intent.IntentPreviewToken.TokenStatus;
+import com.cretas.aims.repository.AIAnalysisResultRepository;
+import com.cretas.aims.repository.intent.IntentPreviewTokenRepository;
+import com.cretas.aims.service.*;
+import com.cretas.aims.service.impl.PreviewTokenServiceImpl;
+import com.cretas.aims.entity.*;
+import com.cretas.aims.entity.enums.MaterialBatchStatus;
+import com.cretas.aims.repository.*;
+import com.cretas.aims.mapper.MaterialBatchMapper;
+import com.cretas.aims.service.impl.MaterialBatchServiceImpl;
+import com.cretas.aims.service.impl.BatchConsumptionServiceImpl;
+import com.cretas.aims.service.material.AbacaQuantityLogService;
+import java.math.BigDecimal;
+import java.util.List;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.argThat;
 
 class MaterialPreviewDispatchContractTest {
     private final WriteGuardService guard = new WriteGuardService();
@@ -59,7 +75,7 @@ class MaterialPreviewDispatchContractTest {
 
     @BeforeEach
     void setUp() {
-        ToolRegistry registry = mock(ToolRegistry.class);
+        registry = mock(ToolRegistry.class);
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
         dispatch = new ToolDispatchService(
                 registry,
@@ -71,11 +87,9 @@ class MaterialPreviewDispatchContractTest {
                 mock(ExternalVerifierService.class),
                 mock(ToolResultValidatorService.class),
                 mock(ParameterExtractionLearningService.class));
-        previewTokenService = mock(PreviewTokenService.class);
+        previewTokenService = tokenService();
         ReflectionTestUtils.setField(dispatch, "previewTokenService", previewTokenService);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", guard);
-        when(previewTokenService.createBoundToken(any())).thenReturn(IntentPreviewToken.builder()
-                .token("tok-1").commandDigest("digest-1").expiresAt(LocalDateTime.now().plusMinutes(5)).build());
         var users = mock(UserRepository.class);
         user.setId(USER);
         user.setFactoryId(FACTORY);
@@ -99,16 +113,7 @@ class MaterialPreviewDispatchContractTest {
                 new MaterialUpdateTool());
     }
 
-    @ParameterizedTest
-    @MethodSource("tools")
-    void requiresConfirmationAndRoutesToSafePreview(ToolExecutor tool) {
-        assertThat(call(tool, false, Map.of()).getStatus()).isEqualTo("WRITE_CONFIRM_REQUIRED");
-        var response = call(tool, true, Map.of());
-        assertThat(response.getStatus()).as(tool.getToolName()).isEqualTo("NEED_MORE_INFO");
-        org.mockito.Mockito.verifyNoInteractions(previewTokenService);
-    }
-
-    private IntentExecuteResponse call(ToolExecutor tool, boolean preview, Map<String, Object> params) {
+    IntentExecuteResponse call(ToolExecutor tool, boolean preview, Map<String, Object> params) {
         String role = "factory_super_admin";
         String code = tool.getToolName().toUpperCase(Locale.ROOT);
         user.setRoleCode(role);
@@ -122,4 +127,293 @@ class MaterialPreviewDispatchContractTest {
         }
     }
 
+    private final MaterialBatchRepository stocks = mock(MaterialBatchRepository.class);
+    private final MaterialBatchAdjustmentRepository adjustments = mock(MaterialBatchAdjustmentRepository.class);
+    private final ProductionPlanBatchUsageRepository usages = mock(ProductionPlanBatchUsageRepository.class);
+    private final MaterialConsumptionRepository consumptions = mock(MaterialConsumptionRepository.class);
+    private final ProductionBatchRepository production = mock(ProductionBatchRepository.class);
+    private final RawMaterialTypeRepository types = mock(RawMaterialTypeRepository.class);
+    private final AbacaQuantityLogRepository logs = mock(AbacaQuantityLogRepository.class);
+    private final MaterialBatch stock = new MaterialBatch();
+    private final ProductionPlanBatchUsage usage = new ProductionPlanBatchUsage();
+    private final ProductionBatch batch = new ProductionBatch();
+    private final RawMaterialType material = new RawMaterialType();
+    private final Map<String, IntentPreviewToken> tokens = new HashMap<>();
+    private IntentExecutionOrchestrator orchestrator;
+    private ToolRegistry registry;
+    private static final String ROLE = "factory_super_admin";
+
+    // In-memory persistence only. Token binding, digest, expiry and replay checks run in the real service.
+    private PreviewTokenService tokenService() {
+        var repo = mock(IntentPreviewTokenRepository.class, invocation -> {
+            IntentPreviewToken row = tokens.get(invocation.getArguments().length == 0 ? null : invocation.getArgument(0));
+            return switch (invocation.getMethod().getName()) {
+                case "save" -> {
+                    IntentPreviewToken value = invocation.getArgument(0);
+                    value.setId((long) tokens.size() + 1);
+                    tokens.put(value.getToken(), value);
+                    yield value;
+                }
+                case "findByToken", "findByTokenAndClaimIdAndStatus" -> Optional.ofNullable(row);
+                case "cancelPendingToken", "expirePendingToken", "claimForExecution" -> {
+                    if (row == null || row.getStatus() != TokenStatus.PENDING) yield 0;
+                    switch (invocation.getMethod().getName()) {
+                        case "cancelPendingToken" -> row.setStatus(TokenStatus.CANCELLED);
+                        case "expirePendingToken" -> row.setStatus(TokenStatus.EXPIRED);
+                        default -> {
+                            row.setStatus(TokenStatus.EXECUTING);
+                            row.setClaimId(invocation.getArgument(11));
+                        }
+                    }
+                    yield 1;
+                }
+                default -> {
+                    if (invocation.getMethod().getName().startsWith("resolve") && row != null) {
+                        row.setStatus(invocation.getArgument(4));
+                        yield 1;
+                    }
+                    yield org.mockito.Answers.RETURNS_DEFAULTS.answer(invocation);
+                }
+            };
+        });
+        return new PreviewTokenServiceImpl(repo, mapper);
+    }
+
+    private void wire(ToolExecutor tool) {
+        var plans = mock(ProductionPlanRepository.class);
+        var plan = new ProductionPlan();
+        plan.setId("P");
+        plan.setFactoryId(FACTORY);
+        when(plans.findById("P")).thenReturn(Optional.of(plan));
+        when(plans.existsById("P")).thenReturn(true);
+        stock.setFactoryId(FACTORY);
+        stock.setId("B");
+        stock.setMaterialTypeId("M");
+        stock.setBatchNumber("LOT-798");
+        stock.setQuantityUnit("kg");
+        stock.setReceiptQuantity(BigDecimal.TEN);
+        stock.setReservedQuantity(BigDecimal.valueOf(3));
+        stock.setUsedQuantity(BigDecimal.ONE);
+        stock.setStatus(MaterialBatchStatus.AVAILABLE);
+        stock.setCreatedBy(USER);
+        stock.setUnitPrice(BigDecimal.ONE);
+        material.setId("M");
+        material.setName("牛肉");
+        material.setUnit("kg");
+        material.setFactoryId(FACTORY);
+        material.setIsAbacaPackaging(true);
+        when(types.findByIdAndFactoryId("M", FACTORY)).thenReturn(Optional.of(material));
+        when(types.findById("M")).thenReturn(Optional.of(material));
+        when(types.findByFactoryIdAndIsActive(FACTORY, true)).thenReturn(List.of(material));
+        when(stocks.findById("B")).thenReturn(Optional.of(stock));
+        when(stocks.findByIdAndFactoryId("B", FACTORY)).thenReturn(Optional.of(stock));
+        when(stocks.findByIdAndFactoryIdForUpdate("B", FACTORY)).thenReturn(Optional.of(stock));
+        when(stocks.findByFactoryIdAndBatchNumber(FACTORY, "LOT-798")).thenReturn(Optional.of(stock));
+        when(stocks.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(logs.save(any())).thenAnswer(i -> i.getArgument(0));
+        usage.setId("U");
+        usage.setReservedQuantity(BigDecimal.valueOf(3));
+        usage.setUsedQuantity(BigDecimal.ZERO);
+        when(usages.findByProductionPlanIdAndMaterialBatchId("P", "B")).thenReturn(Optional.of(usage));
+        var service = new MaterialBatchServiceImpl(stocks, adjustments, types, new MaterialBatchMapper(),
+                consumptions, usages, null, null);
+        ReflectionTestUtils.setField(service, "productionPlanRepository", plans);
+        ReflectionTestUtils.setField(service, "inventoryLowStockEventPublisher",
+                mock(com.cretas.aims.service.alerts.InventoryLowStockEventPublisher.class));
+        if (tool instanceof AbacaWeightLogTool) {
+            ReflectionTestUtils.setField(tool, "materialBatchRepo", stocks);
+            ReflectionTestUtils.setField(tool, "abacaService", new AbacaQuantityLogService(logs, types, stocks));
+        } else if (tool instanceof BatchConsumptionAdjustTool) {
+            batch.setId(7L);
+            batch.setBatchNumber("PROD-7");
+            batch.setFactoryId(FACTORY);
+            batch.setProductionPlanId("P");
+            when(production.findById(7L)).thenReturn(Optional.of(batch));
+            when(production.findByIdAndFactoryId(7L, FACTORY)).thenReturn(Optional.of(batch));
+            var warehouse = mock(com.cretas.aims.service.factory.WarehouseResolver.class);
+            when(warehouse.resolveWorkshopId(FACTORY)).thenReturn("W");
+            when(stocks.findAvailableBatchesFEFOByWarehouse(FACTORY, "M", "W")).thenReturn(List.of(stock));
+            ReflectionTestUtils.setField(tool, "productionBatchRepository", production);
+            ReflectionTestUtils.setField(tool, "rawMaterialTypeRepository", types);
+            ReflectionTestUtils.setField(tool, "batchConsumptionService", new BatchConsumptionServiceImpl(
+                    null, service, stocks, consumptions, production, types, warehouse));
+        } else {
+            ReflectionTestUtils.setField(tool, "materialBatchService", service);
+        }
+        bindConfirmation(tool);
+    }
+
+    void wireDatabase(ToolExecutor tool, MaterialBatchRepository database, MaterialConsumptionRepository ledger,
+                      ProductionPlanBatchUsageRepository planRows, PreviewTokenService realTokens) {
+        previewTokenService = realTokens;
+        ReflectionTestUtils.setField(dispatch, "previewTokenService", realTokens);
+        wire(tool);
+        var service = ReflectionTestUtils.getField(tool, "materialBatchService");
+        ReflectionTestUtils.setField(service, "materialBatchRepository", database);
+        ReflectionTestUtils.setField(service, "materialConsumptionRepository", ledger);
+        ReflectionTestUtils.setField(service, "productionPlanBatchUsageRepository", planRows);
+    }
+
+    private void bindConfirmation(ToolExecutor tool) {
+        String code = tool.getToolName().toUpperCase(Locale.ROOT);
+        when(registry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        var intents = mock(AIIntentService.class);
+        when(intents.getIntentByCode(FACTORY, code)).thenReturn(Optional.of(AIIntentConfig.builder()
+                .intentCode(code).intentName(code).intentCategory("DATA_OPERATION").toolName(tool.getToolName())
+                .isActive(true).build()));
+        when(intents.hasPermission(code, ROLE)).thenReturn(true);
+        orchestrator = new IntentExecutionOrchestrator(
+                intents, mock(IntentSemanticsParser.class), mock(SemanticCacheService.class),
+                mock(RuleEngineService.class), mock(ConversationService.class),
+                mock(ConversationMemoryService.class), mapper, null,
+                mock(DashScopeConfig.class), mock(IntentKnowledgeBase.class),
+                mock(AIAnalysisResultRepository.class), registry, mock(AnalysisRouterService.class),
+                mock(ComplexityRouter.class), mock(AgentOrchestrator.class),
+                mock(AgenticRAGRouterService.class), mock(ResultValidatorService.class),
+                dispatch, mock(DynamicToolSelectionService.class), mock(QueryPreprocessorService.class));
+        var domain = mock(com.cretas.aims.service.intent.IntentConfigManagementService.class);
+        when(domain.resolveBusinessDomain(FACTORY)).thenReturn("FACTORY");
+        ReflectionTestUtils.setField(orchestrator, "configService", domain);
+        ReflectionTestUtils.setField(orchestrator, "previewTokenService", previewTokenService);
+        ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
+    }
+
+    private void unchanged() {
+        for (Object repo : List.of(stocks, adjustments, usages, consumptions, logs, production, types)) {
+            assertThat(org.mockito.Mockito.mockingDetails(repo).getInvocations())
+                    .noneMatch(i -> i.getMethod().getName().matches("(save|delete|update|insert|remove|flush).*"));
+        }
+        assertThat(stock.getReservedQuantity()).isEqualByComparingTo("3");
+        assertThat(stock.getUsedQuantity()).isEqualByComparingTo("1");
+        assertThat(stock.getReceiptQuantity()).isEqualByComparingTo("10");
+        assertThat(stock.getNotes()).isNull();
+        assertThat(stock.getStatus()).isEqualTo(MaterialBatchStatus.AVAILABLE);
+        assertThat(usage.getReservedQuantity()).isEqualByComparingTo("3");
+        assertThat(usage.getUsedQuantity()).isEqualByComparingTo("0");
+    }
+
+    private ConfirmationProof preview(ToolExecutor tool, Map<String, Object> params) {
+        var response = call(tool, true, params);
+        unchanged();
+        assertThat(response.getStatus()).as("%s %s", tool.getToolName(), response.getMessage()).isEqualTo("PREVIEW");
+        assertThat(response.getMessage()).contains("牛肉", "kg", "LOT-798", "currentValues", "newValues")
+                .doesNotContain("unitPrice", "totalCost", "totalValue");
+        var action = response.getConfirmableAction();
+        assertThat(action).isNotNull();
+        return new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt());
+    }
+
+    IntentExecuteResponse confirm(ConfirmationProof proof) {
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, ROLE);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return orchestrator.confirm(FACTORY, proof, USER, ROLE);
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("tools")
+    void previewCancelExpireAndConfirmOnce(ToolExecutor tool) {
+        wire(tool);
+        Map<String, Object> params = switch (tool.getToolName()) {
+            case "abaca_weight_log" -> Map.of("batchNumber", "LOT-798", "actualWeight", 2);
+            case "batch_consumption_adjust" -> Map.of("batchId", 7, "materialName", "牛肉", "actualQuantity", 2);
+            case "material_update" -> Map.of("batchId", "B", "notes", "QA");
+            case "material_adjust_quantity" -> Map.of("batchId", "B", "quantity", 2, "reason", "QA");
+            default -> Map.of("batchId", "B", "quantity", 2, "productionPlanId", "P");
+        };
+        assertThat(call(tool, false, params).getStatus()).isEqualTo("WRITE_CONFIRM_REQUIRED");
+        var cancelled = preview(tool, params);
+        assertThat(previewTokenService.cancelToken(cancelled.proofToken(), FACTORY, USER, "取消")).isTrue();
+        assertThat(confirm(cancelled).getMessage()).contains("取消");
+        unchanged();
+        var expired = preview(tool, params);
+        tokens.get(expired.proofToken()).setExpiresAt(LocalDateTime.now().minusMinutes(1));
+        assertThat(confirm(expired).getMessage()).contains("过期");
+        unchanged();
+        var valid = preview(tool, params);
+        var result = confirm(valid);
+        assertThat(result.getStatus()).as(result.getMessage()).isEqualTo("SUCCESS");
+        assertThat(confirm(valid).getStatus()).isNotEqualTo("SUCCESS");
+        switch (tool.getToolName()) {
+            case "abaca_weight_log" -> verify(logs).save(argThat(row -> row.getActualWeight().intValueExact() == 2));
+            case "batch_consumption_adjust" -> {
+                verify(production).save(batch);
+                verify(consumptions).save(argThat(row -> row.getQuantity().intValueExact() == 2));
+                assertThat(stock.getUsedQuantity()).isEqualByComparingTo("3");
+            }
+            case "material_update" -> assertThat(stock.getNotes()).isEqualTo("QA");
+            case "material_adjust_quantity" -> {
+                verify(adjustments).save(any());
+                assertThat(stock.getCurrentQuantity()).isEqualByComparingTo("2");
+            }
+            case "material_batch_reserve" -> {
+                verify(usages).save(argThat(row -> row.getReservedQuantity().intValueExact() == 2));
+                assertThat(stock.getReservedQuantity()).isEqualByComparingTo("5");
+            }
+            case "material_batch_release" -> {
+                verify(usages).save(usage);
+                assertThat(stock.getReservedQuantity()).isEqualByComparingTo("1");
+            }
+            case "material_batch_consume" -> {
+                verify(usages).save(usage);
+                verify(consumptions).save(argThat(row -> row.getQuantity().intValueExact() == 2));
+                assertThat(stock.getUsedQuantity()).isEqualByComparingTo("3");
+                assertThat(stock.getReservedQuantity()).isEqualByComparingTo("1");
+            }
+        }
+        if (!(tool instanceof AbacaWeightLogTool)) verify(stocks).save(stock);
+    }
+
+    @ParameterizedTest
+    @MethodSource("tools")
+    void rejectsInvalidForeignAndMissingWithoutToken(ToolExecutor tool) {
+        wire(tool);
+        var params = new HashMap<String, Object>();
+        params.put("batchId", tool instanceof BatchConsumptionAdjustTool ? 7 : "B");
+        params.put("batchNumber", "LOT-798");
+        params.put("quantity", 2);
+        params.put("actualWeight", 2);
+        params.put("actualQuantity", 2);
+        params.put("materialName", "牛肉");
+        params.put("notes", "QA");
+        params.put("reason", "QA");
+        params.put("productionPlanId", "P");
+        var other = new MaterialBatch();
+        other.setFactoryId("OTHER");
+        when(stocks.findById("X")).thenReturn(Optional.of(other));
+        var foreignBatch = new ProductionBatch();
+        foreignBatch.setFactoryId("OTHER");
+        when(production.findById(8L)).thenReturn(Optional.of(foreignBatch));
+        var absent = new HashMap<>(params);
+        absent.put("batchId", tool instanceof BatchConsumptionAdjustTool ? 8 : "X");
+        absent.put("batchNumber", "FOREIGN");
+        var foreign = call(tool, true, absent);
+        when(stocks.findById("X")).thenReturn(Optional.empty());
+        when(production.findById(8L)).thenReturn(Optional.empty());
+        var missing = call(tool, true, absent);
+        assertThat(foreign.getMessage()).isEqualTo(missing.getMessage()).contains(tool instanceof AbacaWeightLogTool ? "不存在" : "not found");
+        switch (tool.getToolName()) {
+            case "abaca_weight_log" -> material.setIsAbacaPackaging(false);
+            case "batch_consumption_adjust" -> params.put("actualQuantity", 7);
+            case "material_update" -> stock.setStatus(MaterialBatchStatus.DEPLETED);
+            case "material_adjust_quantity" -> params.put("quantity", -1);
+            default -> params.put("quantity", 7);
+        }
+        var invalid = call(tool, true, params);
+        assertThat(invalid.getMessage()).contains(switch (tool.getToolName()) {
+            case "abaca_weight_log" -> "未标记为抄码品";
+            case "batch_consumption_adjust" -> "车间可用库存不足";
+            case "material_update" -> "只能修改可用状态的批次";
+            case "material_adjust_quantity" -> "调整数量不能为负数";
+            case "material_batch_release" -> "预留数量不足以释放";
+            case "material_batch_consume" -> "预留数量不足以消耗";
+            default -> "批次剩余数量不足以预留";
+        });
+        assertThat(tokens).isEmpty();
+        if (tool instanceof MaterialUpdateTool) {
+            assertThat(stock.getStatus()).isEqualTo(MaterialBatchStatus.DEPLETED);
+            stock.setStatus(MaterialBatchStatus.AVAILABLE);
+        }
+        unchanged();
+    }
 }

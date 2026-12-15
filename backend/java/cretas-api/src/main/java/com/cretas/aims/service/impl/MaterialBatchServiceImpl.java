@@ -138,6 +138,122 @@ import java.util.stream.Collectors;
  */
 @Service
 public class MaterialBatchServiceImpl implements MaterialBatchService {
+    /** Project only whitelisted fields. Never mutate a managed entity, even in a read-only transaction. */
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> previewChange(String factoryId, String batchId, PreviewOperation operation,
+            BigDecimal quantity, String planId, Long actor, String reason, UpdateMaterialBatchRequest update) {
+        MaterialBatch batch = materialBatchRepository.findByIdAndFactoryId(batchId, factoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("原材料批次", "id", batchId));
+        DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, batch.getCreatedBy(), "material_batches");
+        RawMaterialType type = materialTypeRepository.findByIdAndFactoryId(batch.getMaterialTypeId(), factoryId)
+                .orElseThrow(() -> new BusinessException("原料类型不存在"));
+        var before = new LinkedHashMap<String, Object>();
+        before.put("batchId", batchId);
+        before.put("batchNumber", batch.getBatchNumber());
+        before.put("materialName", type.getName());
+        before.put("unit", batch.getQuantityUnit() == null ? type.getUnit() : batch.getQuantityUnit());
+        before.put("status", batch.getStatus());
+        before.put("receiptQuantity", batch.getReceiptQuantity());
+        before.put("reservedQuantity", batch.getReservedQuantity());
+        before.put("usedQuantity", batch.getUsedQuantity());
+        before.put("availableQuantity", batch.getRemainingQuantity());
+        var after = new LinkedHashMap<>(before);
+        BigDecimal available = batch.getRemainingQuantity();
+        BigDecimal reserved = batch.getReservedQuantity();
+        switch (operation) {
+            case UPDATE -> {
+                runConfiguredValidation(factoryId, "UPDATE", Map.of("batchId", batchId,
+                        "quantity", BigDecimal.ZERO, "materialTypeId", ""));
+                if (batch.getStatus() != MaterialBatchStatus.AVAILABLE) {
+                    throw new BusinessException(409, "只能修改可用状态的批次");
+                }
+                // The mapper validates and normalizes configured locations. Use a detached projection.
+                MaterialBatch target = new MaterialBatch();
+                target.setFactoryId(factoryId);
+                target.setStorageLocation(batch.getStorageLocation());
+                target.setNotes(batch.getNotes());
+                materialBatchMapper.updateEntity(target, update);
+                before.put("storageLocation", batch.getStorageLocation());
+                before.put("notes", batch.getNotes());
+                after.put("storageLocation", target.getStorageLocation());
+                after.put("notes", target.getNotes());
+            }
+            case ADJUST -> {
+                com.cretas.aims.service.quality.release.MaterialBatchHoldService.assertNotOutsourceQuantityEdit(batch);
+                if (quantity == null || quantity.signum() < 0) throw new IllegalArgumentException("调整数量不能为负数");
+                BigDecimal target = quantity.setScale(6, RoundingMode.HALF_UP);
+                BigDecimal delta = target.subtract(available);
+                after.put("availableQuantity", target);
+                after.put("receiptQuantity", batch.getReceiptQuantity().add(delta));
+                after.put("adjustment", Map.of("quantity", delta.abs(), "reason", reason, "adjustedBy", actor,
+                        "adjustmentType", delta.signum() > 0 ? "INCREASE" : "DECREASE"));
+            }
+            case RESERVE, RELEASE, CONSUME -> {
+                String verb = switch (operation) {
+                    case RESERVE -> "预留";
+                    case RELEASE -> "释放";
+                    default -> "消耗";
+                };
+                if (quantity == null || quantity.signum() <= 0) throw new IllegalArgumentException(verb + "数量必须大于0");
+                if (operation == PreviewOperation.RESERVE && (planId == null || planId.isBlank())) {
+                    throw new IllegalArgumentException("预留需要生产计划编号");
+                }
+                if (planId != null && !planId.isBlank() && productionPlanRepository.findById(planId)
+                        .filter(p -> factoryId.equals(p.getFactoryId())).isEmpty()) {
+                    throw new BusinessException(404, "生产计划不存在: " + planId);
+                }
+                if (operation != PreviewOperation.RELEASE) {
+                    validateProductionPlanRef(planId);
+                    assertMaterialBatchUsable(batch);
+                    assertIssuable(factoryId, batch, planId);
+                }
+                before.put("productionPlanId", planId);
+                after.put("productionPlanId", planId);
+                after.put("quantity", quantity);
+                if (operation == PreviewOperation.RESERVE) {
+                    if (available.compareTo(quantity) < 0) throw new BusinessException(409, "批次剩余数量不足以预留");
+                    after.put("reservedQuantity", reserved.add(quantity));
+                    after.put("availableQuantity", available.subtract(quantity));
+                    if (available.compareTo(quantity) == 0) after.put("status", MaterialBatchStatus.DEPLETED);
+                    after.put("newPlanUsage", Map.of("plannedQuantity", quantity, "reservedQuantity", quantity,
+                            "usedQuantity", BigDecimal.ZERO));
+                } else {
+                    boolean consume = operation == PreviewOperation.CONSUME;
+                    if (consume) runConfiguredValidation(factoryId, "CONSUME", Map.of("batchId", batchId, "quantity", quantity));
+                    if (reserved.compareTo(quantity) < 0) throw new BusinessException(409, "预留数量不足以" + verb);
+                    after.put("reservedQuantity", reserved.subtract(quantity));
+                    if (consume) {
+                        batch.assertConsumptionInvariant();
+                        after.put("usedQuantity", batch.getUsedQuantity().add(quantity));
+                        after.put("consumption", Map.of("quantity", quantity, "recordedBy", actor,
+                                "sourceType", planId == null ? "MANUAL_ISSUE" : "PRODUCTION_ISSUE"));
+                        if (reserved.compareTo(quantity) == 0 && available.signum() == 0) {
+                            after.put("status", MaterialBatchStatus.DEPLETED);
+                        }
+                    } else {
+                        after.put("availableQuantity", available.add(quantity));
+                        if (batch.getStatus() == MaterialBatchStatus.DEPLETED && available.add(quantity).signum() > 0) {
+                            after.put("status", com.cretas.aims.service.quality.release.MaterialQcRejectionGuard
+                                    .statusWhenRestored(qcReleaseRecordRepository, processTimeLimitEventRepository, batch));
+                        }
+                    }
+                    productionPlanBatchUsageRepository.findByProductionPlanIdAndMaterialBatchId(planId, batchId)
+                            .ifPresent(usage -> {
+                                BigDecimal left = usage.getReservedQuantity().subtract(quantity);
+                                before.put("planUsage", Map.of("id", usage.getId(), "reservedQuantity",
+                                        usage.getReservedQuantity(), "usedQuantity", usage.getUsedQuantity()));
+                                after.put("planUsage", !consume && left.signum() <= 0
+                                        ? Map.of("id", usage.getId(), "deleted", true)
+                                        : Map.of("id", usage.getId(), "reservedQuantity", left, "usedQuantity",
+                                                consume ? usage.getUsedQuantity().add(quantity) : usage.getUsedQuantity()));
+                            });
+                }
+            }
+        }
+        return Map.of("status", "PREVIEW", "currentValues", before, "newValues", after,
+                "message", "请核对原料批次和变更明细，确认后执行。");
+    }
     private static final Logger log = LoggerFactory.getLogger(MaterialBatchServiceImpl.class);
     private static final String SOURCE_DOC_REQUIRED_MESSAGE =
             "创建批次必须指定来源单据(采购入库/退货/盘点),仓库无单不可建库存";
