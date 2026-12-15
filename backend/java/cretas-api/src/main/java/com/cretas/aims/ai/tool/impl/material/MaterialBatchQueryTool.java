@@ -297,11 +297,116 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         if (endDate != null) queryConditions.put("endDate", endDate.toString());
         result.put("queryConditions", queryConditions);
         // totalElements 用数据库给的真实总数 (buildPageResult 已写入); ⛔ 不再改成「本页条数」
+        // STOCK-REMAINING-TOTAL-1215: 点名了一种原料 ⇒ 另给它不限入库日期的当前剩余合计。
+        // 12-15 线上「这个月牛肉还剩多少」: 句子里的「这个月」被当成入库日期窗口, 回「没有找到…批次（0 条）」, 读起来像没货。
+        // 批次列表照旧按窗口筛; 合计不看入库日期, 其余条件 (本厂 / 原料 / 状态) 与列表同一个查询。
+        if (named != null && named.status() == FactoryEntityResolver.Status.UNIQUE
+                && materialTypeId != null && !materialTypeId.isBlank()) {
+            // 列表这一次查询本身就是「这种原料、不限日期、没有别的关键字、一页装完」时, 合计直接用它, 不再查第二次。
+            boolean sameScope = startDate == null && endDate == null && pageRequest.getKeyword() == null
+                    && (batchNumber == null || batchNumber.isBlank()) && page == 1
+                    && content != null && pageResponse.getTotalElements() != null
+                    && pageResponse.getTotalElements() <= content.size();
+            result.put(CURRENT_REMAINING, currentRemaining(factoryId, materialTypeId.trim(), status,
+                    sameScope ? pageResponse : null));
+        }
 
         log.info("原料批次查询完成 - 总记录数: {}, 当前页: {}",
                 pageResponse.getTotalElements(), page);
 
         return result;
+    }
+
+    /** 结果键: 点名原料不限入库日期的当前剩余合计 {byUnit: [{unit, quantity}], batchCount, complete}。 */
+    public static final String CURRENT_REMAINING = "currentRemainingTotal";
+    private static final int REMAINING_PAGE_SIZE = 100;
+    private static final int REMAINING_MAX_PAGES = 100;
+
+    /**
+     * 逐页读完这一种原料的全部批次 (与列表同一个服务方法, 只是不带入库日期), 按单位分别合计账面数量。
+     * 有批次没有账面数量、或页数超过上限 ⇒ complete=false (回复如实说算不出), ⛔ 不给半个合计。
+     */
+    private Map<String, Object> currentRemaining(String factoryId, String materialTypeId, String status,
+                                                 PageResponse<MaterialBatchDTO> alreadyRead) {
+        // 没说状态 ⇒ 合计只算「可用」(与 MaterialBatchDTO#getAvailableQuantityReason 同一个判断); 其余状态各自单列, 不并入也不藏。
+        // 说了状态 ⇒ 查询本身已按该状态筛过, 全部算进合计。
+        boolean usableOnly = status == null || status.trim().isEmpty();
+        Bucket total = new Bucket();
+        Map<String, Bucket> others = new LinkedHashMap<>();
+        boolean complete = true;
+        for (int page = 1; ; page++) {
+            if (page > REMAINING_MAX_PAGES) {
+                complete = false;
+                break;
+            }
+            PageRequest request = new PageRequest();
+            request.setPage(page);
+            request.setSize(REMAINING_PAGE_SIZE);
+            if (status != null && !status.trim().isEmpty()) request.setStatus(status);
+            PageResponse<MaterialBatchDTO> response = alreadyRead != null ? alreadyRead
+                    : materialBatchService.getMaterialBatchList(
+                            factoryId, request, new MaterialBatchListFilter(materialTypeId, null, null));
+            if (response == null) {
+                throw new IllegalStateException("原料批次查询没有返回分页结果 (factoryId=" + factoryId + ")");
+            }
+            List<MaterialBatchDTO> rows = response.getContent() == null ? List.of() : response.getContent();
+            for (MaterialBatchDTO row : rows) {
+                String other = usableOnly ? notUsableLabel(row) : null;
+                Bucket bucket = other == null ? total : others.computeIfAbsent(other, key -> new Bucket());
+                bucket.batchCount++;
+                if (row.getCurrentQuantity() == null) {
+                    complete = false;
+                    continue;
+                }
+                String unit = row.getQuantityUnit() != null && !row.getQuantityUnit().isBlank()
+                        ? row.getQuantityUnit().trim() : row.getUnit() != null ? row.getUnit().trim() : "";
+                bucket.byUnit.merge(unit, row.getCurrentQuantity(), java.math.BigDecimal::add);
+            }
+            Integer totalPages = response.getTotalPages();
+            if (alreadyRead != null || rows.isEmpty()) break;
+            if (totalPages == null) {
+                // 不知道一共几页: 这一页没装满才能确定读完了; 装满了就不知道后面还有没有, 不给半个数
+                if (rows.size() >= REMAINING_PAGE_SIZE) complete = false;
+                break;
+            }
+            if (page >= totalPages) break;
+        }
+        Map<String, Object> remaining = new LinkedHashMap<>();
+        remaining.put("byUnit", total.totals());
+        remaining.put("batchCount", total.batchCount);
+        remaining.put("complete", complete);
+        remaining.put("usableOnly", usableOnly);
+        List<Map<String, Object>> excluded = new ArrayList<>();
+        others.forEach((label, bucket) -> {
+            // 数量全为 0 的 (已用完等) 不占一行; 有量的一个都不藏
+            if (bucket.byUnit.values().stream().anyMatch(quantity -> quantity.signum() != 0)) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("label", label);
+                entry.put("byUnit", bucket.totals());
+                entry.put("batchCount", bucket.batchCount);
+                excluded.add(entry);
+            }
+        });
+        remaining.put("excluded", excluded);
+        return remaining;
+    }
+
+    /** 不计入「可用」合计的批次归到哪一类 (给人看的名字); 可用批次返回 null。 */
+    private static String notUsableLabel(MaterialBatchDTO row) {
+        if (row.getStatus() == null) return "状态未知";
+        if (row.getStatus() != com.cretas.aims.entity.enums.MaterialBatchStatus.AVAILABLE) return row.getStatus().getDisplayName();
+        return row.getAvailableQuantityReason() != null ? "客户自有" : null;
+    }
+
+    private static final class Bucket {
+        final Map<String, java.math.BigDecimal> byUnit = new LinkedHashMap<>();
+        long batchCount;
+
+        List<Map<String, Object>> totals() {
+            List<Map<String, Object>> totals = new ArrayList<>();
+            byUnit.forEach((unit, quantity) -> totals.add(Map.of("unit", unit, "quantity", quantity)));
+            return totals;
+        }
     }
 
     private static List<SameNameMatches.Match> matchesOf(FactoryEntityResolver.Resolution resolution) {
