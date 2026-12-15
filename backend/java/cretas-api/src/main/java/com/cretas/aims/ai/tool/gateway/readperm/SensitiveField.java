@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.gateway.readperm;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * 字段级读权限的四类敏感字段 (AI-LLM-TOOLS-P01 ②)。判定口径见 {@link ToolReadPermissionGate#canView}:
@@ -14,13 +15,13 @@ import java.util.Optional;
 public enum SensitiveField {
     /** 应收/应付/预收 (AR/AP 页面判定)。 */
     RECEIVABLE(true, List.of("receivable", "payable", "arbalance", "apbalance", "aramount", "apamount",
-            "advancereceipt", "应收", "应付", "预收")),
+            "advancereceipt", "应收", "应付", "预收", "余额", "balance")),
     /** 采购单价/采购价 (采购价可见性按权限配置, B382)。 */
-    UNIT_PRICE(true, List.of("unitprice", "purchaseprice", "unitcost", "单价", "采购价", "均价")),
+    UNIT_PRICE(true, List.of("unitprice", "purchaseprice", "unitcost", "单价", "采购价", "均价", "price", "价")),
     /** 成本。 */
     COST(false, List.of("cost", "成本")),
     /** 报表金额 (收入/利润/毛利/金额, 三张财务报表金额权限)。 */
-    AMOUNT(false, List.of("revenue", "profit", "grossmargin", "amount", "收入", "利润", "毛利", "金额"));
+    AMOUNT(false, List.of("revenue", "profit", "grossmargin", "amount", "收入", "利润", "毛利", "金额", "total", "合计", "总计"));
 
     private final boolean global;
     private final List<String> keyFragments;
@@ -41,10 +42,14 @@ public enum SensitiveField {
     );
 
     public static Optional<SensitiveField> classify(String key) {
+        return classify(key, field -> true);
+    }
+
+    static Optional<SensitiveField> classify(String key, Predicate<SensitiveField> applies) {
         if (key == null || key.isBlank() || ALLOWLIST.contains(key)) return Optional.empty();
         String normalized = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
         for (SensitiveField field : values()) {
-            if (field.keyFragments.stream().anyMatch(normalized::contains)) {
+            if (field.keyFragments.stream().anyMatch(normalized::contains) && applies.test(field)) {
                 return Optional.of(field);
             }
         }

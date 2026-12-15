@@ -1,6 +1,9 @@
 package com.cretas.aims.service.impl;
 
 import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate;
+import com.cretas.aims.ai.tool.gateway.readperm.ReadPermModeResolver;
+import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.controller.IntentAnalysisController;
@@ -337,10 +340,58 @@ class ProcessSecretCrossFactoryRound4ContractTest {
         assertThat(c.checkPermission(FA, intent.getIntentCode(), null).getBody().getData().isHasPermission()).isTrue();
     }
 
+    @Test
+    void blankRoleCannotUseRequestParameter() {
+        bindActor(" ");
+        var service = mock(AIIntentService.class);
+        var response = controller(service, mock(IntentConfigRollbackService.class)).checkPermission(FA, "X", "manager");
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        Mockito.verifyNoInteractions(service);
+    }
+
+    @Test
+    void factorySwitchAndEnforcedReadDenialAlsoApplyToPermissionPreview() {
+        bindActor("viewer");
+        var intent = row(FA, "[]");
+        String code = intent.getIntentCode();
+        String name = "production_query";
+        intent.setToolName(name);
+        var service = mock(AIIntentService.class);
+        when(service.getIntentByCode(FA, code)).thenReturn(Optional.of(intent));
+        when(service.hasPermission(FA, code, "viewer")).thenReturn(true);
+        var c = controller(service, mock(IntentConfigRollbackService.class));
+        ReflectionTestUtils.setField(c, "intentPermissionGate", new IntentPermissionGate());
+        wireTool(c, intent);
+        var registry = (ToolRegistry) ReflectionTestUtils.getField(c, "toolRegistry");
+        var modes = mock(ReadPermModeResolver.class);
+        // No user repository: runtime would deny this unknown actor only in ENFORCE.
+        ReflectionTestUtils.setField(c, "readPermissionGate", new ToolReadPermissionGate(
+                modes, new WriteGuardService(), null, null, null, null, new ObjectMapper()));
+        when(modes.mode(FA)).thenReturn(ReadPermModeResolver.Mode.SHADOW);
+        when(registry.isToolEnabledForFactory(FA, name)).thenReturn(false, true);
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isFalse();
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isTrue();
+        when(modes.mode(FA)).thenReturn(ReadPermModeResolver.Mode.ENFORCE);
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isFalse();
+        when(modes.mode(FA)).thenReturn(ReadPermModeResolver.Mode.OFF);
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isTrue();
+        when(registry.getExecutor(name)).thenReturn(Optional.empty());
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isFalse();
+        intent.setToolName(" ");
+        assertThat(c.checkPermission(FA, code, null).getBody().getData().isHasPermission()).isFalse();
+        verify(registry, never()).getExecutor(" ");
+    }
+
     private ToolPermissionChain wireTool(AIIntentConfigController controller, AIIntentConfig intent) {
         var registry = mock(ToolRegistry.class);
         var chain = mock(ToolPermissionChain.class);
-        when(registry.getExecutor(intent.getToolName())).thenReturn(Optional.of(mock(ToolExecutor.class)));
+        var tool = mock(ToolExecutor.class);
+        when(tool.getToolName()).thenReturn(intent.getToolName());
+        when(tool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(tool.getActionType()).thenReturn(ToolExecutor.ActionType.READ);
+        when(registry.getExecutor(intent.getToolName())).thenReturn(Optional.of(tool));
+        when(registry.isToolEnabledForFactory(FA, intent.getToolName())).thenReturn(true);
+        ReflectionTestUtils.setField(controller, "readPermissionGate", mock(ToolReadPermissionGate.class));
         ReflectionTestUtils.setField(controller, "toolRegistry", registry);
         ReflectionTestUtils.setField(controller, "toolPermissionChain", chain);
         return chain;

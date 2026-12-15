@@ -88,6 +88,14 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     private record Actor(String factoryId, Long userId, String role, User user) {
     }
 
+    /** Permission preview must not count as a tool invocation in the shadow ledger. */
+    public boolean refusesRead(ToolExecutor tool, Map<String, Object> context) {
+        if (isWrite(tool)) return false;
+        Actor actor = actor(context);
+        return modes.mode(actor.factoryId()) == ReadPermModeResolver.Mode.ENFORCE
+                && denyReason(tool, actor).isPresent();
+    }
+
     @Override
     public Optional<String> beforeRead(ToolInvocationEntry.Site site, ToolExecutor tool, Map<String, Object> context) {
         if (isWrite(tool)) {
@@ -145,10 +153,11 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         // Work on a private tree even in shadow. A restricted leaf may follow its summary or export link.
         List<String> stripped = new ArrayList<>();
         collect(root, "$", declared, purchase, hidden, stripped);
-        if (!stripped.isEmpty() || declared.stream().anyMatch(hidden)) {
+        if (!stripped.isEmpty() || declared.stream().anyMatch(hidden)
+                || hidden.test(SensitiveField.RECEIVABLE) || hidden.test(SensitiveField.UNIT_PRICE)) {
             if (root == null || !root.isContainerNode()) {
                 String text = root == null ? result : root.asText();
-                if (!containsAmount(text)) return result;
+                if (!stripText(text)) return result;
                 stripped.add("$[OPAQUE]");
                 root = objectMapper.createObjectNode();
             } else {
@@ -228,12 +237,16 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 String key = entry.getKey();
                 String child = path + "." + key;
                 JsonNode value = entry.getValue();
-                SensitiveField field = SensitiveField.classify(key).orElse(null);
-                if (purchase && (field == SensitiveField.AMOUNT || PURCHASE_KEYS.contains(normalize(key)))) {
+                if (value.isNull()) continue;
+                // Overlapping fragments (e.g. totalPrice) must not hide a second restriction.
+                SensitiveField field = SensitiveField.classify(key, f ->
+                        purchase && f == SensitiveField.AMOUNT ? hidden.test(SensitiveField.UNIT_PRICE)
+                                : (f.global() || declared.contains(f)) && hidden.test(f)).orElse(null);
+                if (purchase && (field == SensitiveField.AMOUNT
+                        || PURCHASE_KEYS.contains(normalize(key)) && hidden.test(SensitiveField.UNIT_PRICE))) {
                     field = SensitiveField.UNIT_PRICE;
                 }
-                if (field != null && (field.global() || declared.contains(field)) && !value.isNull()
-                        && hidden.test(field)) {
+                if (field != null) {
                     stripped.add(child + "[" + field + "]");
                     fields.remove();
                 } else {
@@ -251,20 +264,19 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     private static final Set<String> EXPORT_KEYS = Set.of("csv", "excel", "pdf", "xlsx", "attachment",
             "attachments", "file", "fileurl", "fileid", "导出", "下载链接");
 
-    // PriceFieldResponseAdvice amount shapes plus signed currency values in either order.
-    // Match the digit next to the currency, without trying to infer what the payment was for.
-    private static final String CURRENCY = "(?:\\p{Sc}|人民币|元|美元|欧元|英镑|日元|港币|块钱|RMB|"
-            + java.util.Currency.getAvailableCurrencies().stream().map(java.util.Currency::getCurrencyCode)
-                    .collect(java.util.stream.Collectors.joining("|")) + ")";
-    private static final Pattern AMOUNT_TEXT = Pattern.compile(
-            CURRENCY + "\\s*[-+−]?\\s*\\p{Nd}|\\p{Nd}\\s*(?:" + CURRENCY + "|万|亿)"
-            + "|\\p{Nd},\\p{Nd}{3}"
-            + "|(?:单价|现价|均价|价格|进价|采购价|金额|总价|成本|收入|利润|毛利|应收|应付|预收"
-            + "|price|cost|amount|revenue|profit|receivable|payable)\\s*[:：=为]?\\s*[-+−]?\\s*\\p{Nd}",
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
+    private static final Set<String> TEXT_KEYS = Set.of("message", "summary", "text", "formattedtext", "answer",
+            "description", "markdown", "html", "content", "reporttext", "resulttext", "narrative", "insights",
+            "analysis", "摘要", "汇总说明");
 
-    private static boolean containsAmount(String text) {
-        return AMOUNT_TEXT.matcher(text).find();
+    // Only integer item counts may vary. Quote all literal text, including regex metacharacters.
+    static final List<String> NOTICE_TEMPLATES = List.of("共 {n} 项，价格无权限查看");
+    private static final List<Pattern> NOTICES = NOTICE_TEMPLATES.stream()
+            .map(template -> Pattern.compile(Pattern.quote(template).replace("{n}", "\\E[0-9]+\\Q")))
+            .toList();
+    private static final Pattern NUMBER = Pattern.compile("[\\p{N}零〇一二三四五六七八九十百千万亿两]");
+
+    private static boolean stripText(String text) {
+        return NUMBER.matcher(text).find() && NOTICES.stream().noneMatch(p -> p.matcher(text).matches());
     }
 
     private static String normalize(String key) {
@@ -281,7 +293,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 JsonNode value = entry.getValue();
                 if (key.startsWith("export") || key.startsWith("download") || key.endsWith("exporturl")
                         || key.endsWith("downloadurl") || EXPORT_KEYS.contains(key)
-                        || value.isTextual() && containsAmount(value.textValue())) {
+                        || TEXT_KEYS.contains(key) && !value.isTextual() && !value.isArray()
+                        || value.isTextual() && stripText(value.textValue())) {
                     fields.remove();
                     stripped.add(child + "[OPAQUE]");
                 } else {
@@ -290,7 +303,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             }
         } else if (node instanceof ArrayNode array) {
             for (int i = array.size() - 1; i >= 0; i--) {
-                if (array.get(i).isTextual() && containsAmount(array.get(i).textValue())) {
+                if (array.get(i).isTextual() && stripText(array.get(i).textValue())) {
                     array.remove(i);
                     stripped.add(path + "[" + i + "][OPAQUE]");
                 } else {

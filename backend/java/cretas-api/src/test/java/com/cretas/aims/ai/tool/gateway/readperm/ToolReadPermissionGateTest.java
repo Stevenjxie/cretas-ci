@@ -148,8 +148,8 @@ class ToolReadPermissionGateTest {
     @ValueSource(strings = {"supplier_price_alert", "purchase_order_list", "purchase_order_detail"})
     void prefilteredTextSurvivesWithoutShadowNoise(String name) throws Exception {
         String data = """
-                {"message":"发现 2 项异常，涨幅 12.5%","data":[{"价格":"无权限查看","quantity":2}],
-                 "summary":"近90天无异常","notes":["正常","待确认"]}""";
+                {"message":"共 2 项，价格无权限查看","data":[{"notice":"价格无权限查看","quantity":2}],
+                 "summary":"暂无异常","notes":["正常","待确认"]}""";
         for (String mode : List.of("off", "shadow", "enforce")) {
             env.setProperty(ReadPermModeResolver.PROPERTY, mode);
             assertThat(run(readTool(name, Set.of(), data))).isEqualTo(data);
@@ -163,7 +163,7 @@ class ToolReadPermissionGateTest {
             "现价 12.5/kg", "90天均价 5", "单价：11", "1,234.56", "金额 43", "¥8", "5美元", "人民币 45", "4.2万"})
     void restrictedTextOnlyRemovesMatchingLeaves(String amount) throws Exception {
         String data = """
-                {"message":"%s","summary":"正常","notes":["安全","%s"],"description":"2 条"}""".formatted(amount, amount);
+                {"message":"%s","summary":"正常","notes":["安全","%s"],"description":"待查看"}""".formatted(amount, amount);
         var tool = readTool("supplier_price_alert", Set.of(), data);
         env.setProperty(ReadPermModeResolver.PROPERTY, "off");
         assertThat(run(tool)).isEqualTo(data);
@@ -176,8 +176,9 @@ class ToolReadPermissionGateTest {
         });
         env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
         assertThat(run(tool)).isEqualTo("""
-                {"summary":"正常","notes":["安全"],"description":"2 条"}""");
+                {"summary":"正常","notes":["安全"],"description":"待查看"}""");
         when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
         assertThat(run(tool)).isEqualTo(data);
     }
 
@@ -185,7 +186,91 @@ class ToolReadPermissionGateTest {
     void restrictedKeyDoesNotEraseSafeExplanation() throws Exception {
         env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
         assertThat(run(readTool("purchase_order_list", Set.of(),
-                "{\"totalAmount\":18,\"message\":\"共 3 单\"}"))).isEqualTo("{\"message\":\"共 3 单\"}");
+                "{\"totalAmount\":18,\"message\":\"共 3 项，价格无权限查看\"}"))).isEqualTo("{\"message\":\"共 3 项，价格无权限查看\"}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "单价是12.5", "单价约 12.5/kg", "售价 12.5",
+            "报价 12.5", "原价12.5", "定价 12.5",
+            "采购价从 11.8 涨至 13.2", "价格涨到 13.2", "均价在 12.5 左右",
+            "毛利率 32.5%", "利润率 15%", "成本占比 40%",
+            "gross margin 32%", "margin 32%", "销售额 12000",
+            "营业额 12000", "总额 1200", "合计 1200",
+            "余额 1200", "欠款 5000", "货款 1200",
+            "运费 50", "费用 300", "税额 12",
+            "回款 2000", "12块", "12.5块/斤",
+            "一斤十二块五", "十二元五角", "单价十二点五",
+            "1，234", "1 234.56", "12.5/kg",
+            "unit price is 12.5", "price of 12.5", "total 1200",
+            "balance 1200", "sales 1200", "value 1200",
+            "{\"unitPrice\":12.5}", "{\"单价\":12.5}", "{\"totalAmount\": 1200}",
+            "[{\"price\":12.5}]", "单价(元/kg)：12.5", "单价（元）12.5",
+            "| 品名 | 单价 | 数量 |\n|---|---|---|\n| 面粉 | 12.50 | 3 |",
+            "| 品名 | 单价(元) | 数量 |\n|---|---|---|\n| 面粉 | 12.50 | 3 |",
+            "品名\t单价\t数量\n面粉\t12.50\t3",
+            "面粉,12.50,3", "12.5", "发现 2 项异常，涨幅 12.5%",
+            "近90天无异常", "第 2 批", "2 个 SKU",
+            "2 lot", "十二块五", "单价(元)12.5",
+            "共 2 项，价格无权限查看 12", "１２", "零",
+            "〇", "两"})
+    void restrictedAnalysisNeverReleasesNumbers(String sample) throws Exception {
+        viewer.setRoleCode("dispatcher");
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(true);
+        String data = new ObjectMapper().writeValueAsString(Map.of("analysis", sample));
+        assertRestricted("report_cost_trend_analysis", data, "{}");
+    }
+
+    private void assertRestricted(String name, String data, String expected) throws Exception {
+        var tool = readTool(name, Set.of(), data);
+        env.setProperty(ReadPermModeResolver.PROPERTY, "off");
+        assertThat(run(tool)).isEqualTo(data);
+        assertThat(ReadPermShadowLedger.recent()).isEmpty();
+        env.setProperty(ReadPermModeResolver.PROPERTY, "shadow");
+        assertThat(run(tool)).isEqualTo(data);
+        assertThat(ReadPermShadowLedger.recent()).singleElement().satisfies(event -> {
+            assertThat(event.mode()).isEqualTo(ReadPermModeResolver.Mode.SHADOW);
+            assertThat(event.decision()).isEqualTo(ToolReadPermissionGate.Decision.WOULD_STRIP);
+        });
+        env.setProperty(ReadPermModeResolver.PROPERTY, "enforce");
+        assertThat(run(tool)).isEqualTo(expected);
+    }
+
+    @Test
+    void noticesAreExactAndObjectsAreOpaque() throws Exception {
+        assertThat(ToolReadPermissionGate.NOTICE_TEMPLATES).containsExactly("共 {n} 项，价格无权限查看");
+        assertRestricted("supplier_price_alert", """
+                {"summary":{"value":42},"analysis":{"label":"正常"},"content":{"value":12.5},
+                 "message":42,"notes":["单价","12.5"],"formattedText":"共 23 项，价格无权限查看"}""",
+                """
+                {"notes":["单价"],"formattedText":"共 23 项，价格无权限查看"}""");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RECEIVABLE", "UNIT_PRICE"})
+    void globalRestrictionAloneScansText(String hidden) throws Exception {
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(!hidden.equals("UNIT_PRICE"));
+        when(prices.canViewFinanceArApAmounts(viewer)).thenReturn(!hidden.equals("RECEIVABLE"));
+        assertThat(ToolReadPermissionGate.declaredFieldClasses(readTool("customer_list", Set.of(), "{}"))).isEmpty();
+        assertRestricted("customer_list", "{\"message\":\"单价是12.5\"}", "{}");
+    }
+
+    @Test
+    void broadFragmentsAlsoProtectOverlappingFields() throws Exception {
+        for (String key : List.of("weightedAvgPrice", "报价", "售价")) {
+            assertThat(SensitiveField.classify(key)).contains(SensitiveField.UNIT_PRICE);
+        }
+        for (String key : List.of("balance", "余额")) {
+            assertThat(SensitiveField.classify(key)).contains(SensitiveField.RECEIVABLE);
+        }
+        for (String key : List.of("subtotal", "合计", "总计")) {
+            assertThat(SensitiveField.classify(key)).contains(SensitiveField.AMOUNT);
+        }
+        when(statements.canView(FACTORY, 7L)).thenReturn(false);
+        when(prices.canViewPurchasePrices(viewer)).thenReturn(true);
+        assertRestricted("report_finance", """
+                {"totalPrice":1,"total":2,"合计":3,"总计":4,"余额":5,"balance":6,"price":7}""", "{\"price\":7}");
     }
 
     @Test
@@ -278,15 +363,15 @@ class ToolReadPermissionGateTest {
         assertThat(gate.denyReason(tool, context)).contains(ToolReadPermissionGate.DenyReason.UNKNOWN_ACTOR);
     }
 
-    private static Map<String, Object> ctx() {
+    private Map<String, Object> ctx() {
         Map<String, Object> c = new HashMap<>();
         c.put("factoryId", FACTORY);
         c.put("userId", 7L);
-        c.put("userRole", "viewer");
+        c.put("userRole", viewer.getRoleCode());
         return c;
     }
 
-    private static String run(ToolExecutor tool) throws Exception {
+    private String run(ToolExecutor tool) throws Exception {
         return ToolInvocationEntry.invoke(ToolInvocationEntry.Invocation
                 .of(ToolInvocationEntry.Site.TOOL_DISPATCH_B, tool, ToolCall.of("1", tool.getToolName(), "{}"), ctx())
                 .confirmRequired(new WriteGuardService(), Map.of())
