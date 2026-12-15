@@ -151,6 +151,21 @@ class SkuGrossMarginToolContractTest {
                 what + " expected " + expected + " but was " + actual);
     }
 
+    @Test
+    void pendingProductionCostIsNotZeroRevenue() throws Exception {
+        type("A", "牛肉酱", "100");
+        sales("A", "牛肉酱", 2, 1, 0, "119", "20", "6");
+        salesRows.getFirst().put("pending_count", 1);
+        JsonNode result = run("{}");
+        JsonNode realized = item(result, "牛肉酱").get("realized");
+        assertEquals("COST_PENDING", realized.path("status").asText());
+        assertEquals(1, realized.path("pendingProductionCostCount").asInt());
+        assertDecimal("119", realized.get("totalRevenue"), "totalRevenue");
+        assertFalse(realized.hasNonNull("marginRate"));
+        assertFalse(realized.hasNonNull("grossProfit"));
+        assertTrue(result.path("data").path("message").asText().contains("成本待补"));
+    }
+
     // ---- 两个口径都算得出 ----
 
     @Test

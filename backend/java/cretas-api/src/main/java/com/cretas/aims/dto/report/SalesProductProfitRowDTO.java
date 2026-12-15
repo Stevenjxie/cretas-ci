@@ -23,6 +23,8 @@ import java.math.BigDecimal;
 public class SalesProductProfitRowDTO {
 
     private String productTypeId;
+    private int pendingProductionCostCount;
+    private String pendingProductionCostMessage;
 
     private String productName;
 

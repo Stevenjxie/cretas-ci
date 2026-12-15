@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DataJpaTest(showSql = false, properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop",
         "spring.sql.init.mode=never", "spring.datasource.hikari.data-source-properties.stringtype=unspecified"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({SalesServiceImpl.class, FinishedGoodsRecallGuard.class})
+@Import({SalesServiceImpl.class, com.cretas.aims.service.production.PendingProductionCost.class, FinishedGoodsRecallGuard.class})
 @MockBean({ArApService.class, ProductPackagingSpecService.class, WarehouseLocationCatalog.class,
         WarehouseResolver.class, SalesOrderSuppliedMaterialRequirementService.class,
         OperationalQuoteOrderGuard.class, ProductionCostConsistency.class})

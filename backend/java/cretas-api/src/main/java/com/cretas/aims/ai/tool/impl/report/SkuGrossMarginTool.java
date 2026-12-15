@@ -350,7 +350,14 @@ public class SkuGrossMarginTool extends AbstractBusinessTool {
 
         String status;
         String reason;
-        if (lines == 0) {
+        int pending = row == null ? 0 : OperatingReportGrossMarginQuery.pendingCount(row);
+        if (pending > 0) {
+            status = "COST_PENDING";
+            reason = OperatingReportGrossMarginQuery.pendingReason(pending);
+            m.put("pendingProductionCostCount", pending);
+            m.put("definition", reason);
+            if (missingPriceLines == lines) totalRevenue = null;
+        } else if (lines == 0) {
             status = "NO_SALES";
             reason = "所选期间没有销售记录";
             costedRevenue = null; cost = null; profit = null; marginRate = null; coverage = null; totalRevenue = null;

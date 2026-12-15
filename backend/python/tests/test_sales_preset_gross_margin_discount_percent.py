@@ -35,14 +35,18 @@ class QueryPool:
 
 @pytest.fixture
 def db(monkeypatch):
+    # SQLite lacks the PostgreSQL JSONB lineage operators. Only substitute the lineage input.
+    monkeypatch.setattr(sales_preset, "_PENDING_SHIPMENT_LINES",
+                        "SELECT shipment_line_id, sales_order_item_id FROM pending_lines")
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     connection.executescript("""
+        CREATE TABLE pending_lines (shipment_line_id INTEGER PRIMARY KEY, sales_order_item_id INTEGER);
         CREATE TABLE sales_orders (
             id TEXT PRIMARY KEY, factory_id TEXT, order_date TEXT,
             status TEXT, deleted_at TEXT);
         CREATE TABLE sales_order_items (
-            sales_order_id TEXT, product_type_id TEXT, product_name TEXT,
+            id INTEGER PRIMARY KEY, sales_order_id TEXT, product_type_id TEXT, product_name TEXT,
             quantity REAL, unit TEXT, unit_price REAL, discount_rate REAL,
             cost_unit_price REAL, deleted_at TEXT);
         INSERT INTO sales_orders VALUES ('o1','F006','2026-09-15','CONFIRMED',NULL);
@@ -70,7 +74,7 @@ def _full_cost_authority(monkeypatch):
 
 
 def add_line(db, product, discount, cost, qty=2, price=100):
-    db.execute("INSERT INTO sales_order_items VALUES ('o1',?,?,?,'kg',?,?,?,NULL)",
+    db.execute("INSERT INTO sales_order_items VALUES (NULL,'o1',?,?,?,'kg',?,?,?,NULL)",
                (product, product, qty, price, discount, cost))
 
 
@@ -78,6 +82,34 @@ def margin_rows():
     request = SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="finance_manager"))
     data = asyncio.run(sales_preset.gross_margin("F006", request, "2026-09-01", "2026-09-30"))["data"]
     return {r["productTypeId"]: r for r in data["rank"]}
+
+
+def test_pending_mixed_cost_suppresses_product_and_full_margin(db):
+    add_line(db, "MIX", 0, 6, qty=1, price=20)
+    add_line(db, "MIX", 0, 3, qty=1, price=99)
+    add_line(db, "KNOWN", 0, 5, qty=1, price=10)
+    db.execute("INSERT INTO pending_lines VALUES (11,2),(12,2)")
+    request = SimpleNamespace(state=SimpleNamespace(factory_id="F006", role="finance_manager"))
+    data = asyncio.run(sales_preset.gross_margin("F006", request, "2026-09-01", "2026-09-30"))["data"]
+    known, mixed = data["rank"]
+    assert known["grossProfit"] == 5 and known["marginRate"] == 0.5
+    assert mixed["revenue"] == 119 and mixed["costedRevenue"] == 20
+    assert mixed["costedLineCount"] == 1 and mixed["lineCount"] == 2
+    assert data["summary"]["revenue"] == 129 and data["summary"]["costedRevenue"] == 30
+    for row in (mixed, data["summary"]):
+        assert row["pendingProductionCostCount"] == 2 and row["costStatus"] == "COST_PENDING"
+        assert row["cost"] is None and row["grossProfit"] is None and row["marginRate"] is None
+
+
+def test_pending_shipment_lineage_matches_java_order_date_query():
+    from pathlib import Path
+    java = (Path(__file__).resolve().parents[2] / "java/cretas-api/src/main/java/com/cretas/aims"
+            / "service/production/PendingProductionCost.java").read_text(encoding="utf8")
+    sql = java.split('PENDING_SHIPMENT_LINES = """')[1].split('"""')[0]
+    sql = (sql.replace(":factoryId", "$1").replace(":startDate", "$2").replace(":endDate", "$3")
+           .replace("%s", "so.order_date").replace(":anchorsKey", "'stopCostPendingSemiAnchors'")
+           .replace(":summaryKey", "'stopCostPending'"))
+    assert sql.split() == sales_preset._PENDING_SHIPMENT_LINES.split()
 
 
 def test_discount_five_percent_takes_five_percent_off_revenue(db):
