@@ -212,7 +212,7 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                 after.put("productionPlanId", planId);
                 after.put("quantity", quantity);
                 if (operation == PreviewOperation.RESERVE) {
-                    if (available.compareTo(quantity) < 0) throw new BusinessException(409, "批次剩余数量不足以预留");
+                    // mutation: omit availability check
                     after.put("reservedQuantity", reserved.add(quantity));
                     after.put("availableQuantity", available.subtract(quantity));
                     if (available.compareTo(quantity) == 0) after.put("status", MaterialBatchStatus.DEPLETED);

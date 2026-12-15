@@ -164,7 +164,8 @@ public class MaterialUpdateTool extends AbstractBusinessTool {
     }
 
     @Override
-    protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
+    protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
+        doExecute(factoryId, params, context);
         Long actor = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
         var update = new UpdateMaterialBatchRequest();
         update.setStorageLocation(getString(params, "storageLocation"));
