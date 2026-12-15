@@ -4,12 +4,12 @@ import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.inventory.CounterpartyStatisticsResponse;
 import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.service.CustomerService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.lang.reflect.RecordComponent;
 import java.util.*;
 
 /**
@@ -109,7 +109,8 @@ public class CustomerStatsTool extends AbstractBusinessTool {
             var projected = CounterpartyStatisticsResponse.Customer.from(customerStats, access,
                     ArApAmountAccess.canViewCounterpartyLedger(access, counterpartyRowScope));
             result.put("customerId", customerId);
-            result.put("customerStatistics", withoutHiddenFields(projected));
+            result.put("customerStatistics", visibleFields(projected,
+                    replyShowsPriceSpec(context, PriceSensitive.SALES)));
             result.put("type", "INDIVIDUAL");
             log.info("客户统计查询完成 - 客户ID: {}", customerId);
         } else {
@@ -138,20 +139,35 @@ public class CustomerStatsTool extends AbstractBusinessTool {
         return result;
     }
 
-    /**
-     * The web response omits hidden (null) fields; the AI result must not carry them as keys either,
-     * so the model cannot read "currentBalance: null" as "balance is zero".
-     */
-    private static Map<String, Object> withoutHiddenFields(CounterpartyStatisticsResponse.Customer projected) {
+    // Explicit projection keeps new DTO fields out until their permission is known.
+    private static Map<String, Object> visibleFields(CounterpartyStatisticsResponse.Customer stats, boolean showSales) {
         Map<String, Object> out = new LinkedHashMap<>();
-        for (RecordComponent component : CounterpartyStatisticsResponse.Customer.class.getRecordComponents()) {
-            try {
-                Object value = component.getAccessor().invoke(projected);
-                if (value != null) out.put(component.getName(), value);
-            } catch (ReflectiveOperationException e) {
-                throw new IllegalStateException("customer statistics projection unreadable: " + component.getName(), e);
-            }
-        }
+        out.put("customerId", stats.customerId());
+        out.put("customerName", stats.customerName());
+        out.put("type", stats.type());
+        out.put("industry", stats.industry());
+        out.put("rating", stats.rating());
+        out.put("isActive", stats.isActive());
+        out.put("committedOrderCount", stats.committedOrderCount());
+        out.put("lastOrderDate", stats.lastOrderDate());
+        out.put("totalOrders", stats.totalOrders());
+
+        // Customer.from already applied the independent AR/AP balance and ledger decisions.
+        out.put("creditLimit", stats.creditLimit());
+        out.put("currentBalance", stats.currentBalance());
+        out.put("creditAvailable", stats.creditAvailable());
+        out.put("pendingCollection", stats.pendingCollection());
+        out.put("receivedAmount", stats.receivedAmount());
+        out.put("counterpartyLedgerScopeMode", stats.counterpartyLedgerScopeMode());
+        out.put("arApAmountNotice", stats.arApAmountNotice());
+
+        String hidden = "按权限不显示";
+        out.put("contractAmount", showSales ? stats.contractAmount() : hidden);
+        out.put("averageOrderValue", showSales ? stats.averageOrderValue() : hidden);
+        out.put("pendingShipmentAmount", showSales ? stats.pendingShipmentAmount() : hidden);
+        out.put("pendingInvoiceAmount", showSales ? stats.pendingInvoiceAmount() : hidden);
+        out.put("totalSales", showSales ? stats.totalSales() : hidden);
+        out.values().removeIf(Objects::isNull);
         return out;
     }
 
