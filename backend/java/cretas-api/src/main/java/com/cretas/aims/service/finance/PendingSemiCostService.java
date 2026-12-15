@@ -130,7 +130,7 @@ public class PendingSemiCostService {
                 rs.getString("product_type_id"),rs.getTimestamp("posted_at").toLocalDateTime(),
                 rs.getBigDecimal("produced_quantity")),factory,pool.batch());
         int updated = 0;
-        boolean unresolved = false;
+        // Several pending pools may feed one output. Only the last price completes it.
         for (Output out : outputs) {
             if (closed(factory,out.plan())) {
                 frozen.add(out.id());
@@ -139,7 +139,14 @@ public class PendingSemiCostService {
             BigDecimal cost = settlement.replayFinishedCost(factory,out.plan(),out.posted(),out.product(),
                     out.quantity(),prices);
             if (cost == null) {
-                unresolved = true;
+                if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS(SELECT 1 FROM pending_semi_outputs o
+                          JOIN production_interim_settlement s ON s.factory_id=o.factory_id AND s.deleted_at IS NULL
+                            AND s.summary->>'stopCostPending'='true'
+                            AND jsonb_exists(s.summary->'stopCostPendingSemiAnchors',o.anchor)
+                          WHERE o.factory_id=? AND o.batch_id=? AND NOT EXISTS (
+                            SELECT 1 FROM pending_semi_cost_entries a WHERE a.factory_id=o.factory_id AND a.anchor=o.anchor))
+                        """,Boolean.class,factory,out.id()))) throw conflict("INCOMPLETE");
                 continue;
             }
             if (jdbc.update("""
@@ -161,7 +168,7 @@ public class PendingSemiCostService {
             jdbc.update("UPDATE pending_semi_cost_entries SET workflow_id=? WHERE factory_id=? AND id=?",
                     workflowId,factory,entry);
         }
-        if (frozen.isEmpty() && !unresolved) {
+        if (frozen.isEmpty()) {
             jdbc.update("""
                     UPDATE production_interim_settlement SET summary=jsonb_set(
                         jsonb_set(summary,'{stopCostPendingSemiAnchors}',(summary->'stopCostPendingSemiAnchors')-CAST(? AS text)),
@@ -200,14 +207,15 @@ public class PendingSemiCostService {
         jdbc.update("""
                 WITH lines AS (
                     SELECT item_id,line_id,delivered_quantity,sum(quantity_used*unit_cost) amount,
-                           bool_and(unit_cost IS NOT NULL AND quantity_used>0 AND order_unit=unit) complete
+                           bool_and(unit_cost IS NOT NULL AND quantity_used IS NOT NULL AND quantity_used>0
+                               AND order_unit IS NOT NULL AND unit IS NOT NULL AND order_unit=unit) complete
                     FROM semi_cost_shipments WHERE factory_id=? AND item_id IN (
                       SELECT m.item_id FROM semi_cost_shipments m JOIN pending_semi_cost_effects e
                         ON e.target_id=m.batch_id AND e.kind='FINISHED' AND e.entry_id=? WHERE m.factory_id=?)
                     GROUP BY item_id,line_id,delivered_quantity
                 ), prices AS (
-                    SELECT item_id,round(sum(amount)/sum(delivered_quantity),4) price
-                    FROM lines GROUP BY item_id HAVING bool_and(complete)
+                    SELECT item_id,CASE WHEN bool_and(complete) THEN round(sum(amount)/sum(delivered_quantity),4) END price
+                    FROM lines GROUP BY item_id
                 ), audit AS (
                     INSERT INTO pending_semi_cost_effects
                     SELECT ?,'ORDER_ITEM',CAST(i.id AS text),i.cost_unit_price,p.price

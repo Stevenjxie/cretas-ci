@@ -561,6 +561,17 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
             long stock = pool.stockId();
             assertRejected(() -> controller.list("OTHER"),403);
             assertRejected(() -> controller.enter("OTHER",stock,entry),403);
+            var other = new com.cretas.aims.entity.User();
+            other.setId(8L);
+            other.setFactoryId("OTHER");
+            other.setIsActive(true);
+            doReturn(java.util.Optional.of(other)).when(users).findByIdAndFactoryId(8L,"OTHER");
+            when(permissions.hasPermission(other,"finance:read_write")).thenReturn(true);
+            try (var ignored = AuthenticatedActor.trustedAsyncScope(
+                    new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,8L,"OTHER","finance_manager"))) {
+                assertThat(controller.list("OTHER").getData()).isEmpty();
+                assertRejected(() -> controller.enter("OTHER",stock,entry),409);
+            }
             assertRejected(() -> controller.enter(F,stock,new PendingSemiCostService.Entry(
                     BigDecimal.ONE,"stale",null,pool.version()+1,"other")),409);
             assertThat(pythonMargin(day).get("pending_count").toString()).isEqualTo("1");
@@ -581,6 +592,8 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
                         """, F,day.getYear(),day.getMonthValue());
                 var closed = controller.enter(F,stock,entry).getData();
                 assertThat(closed.updatedBatches()).isZero();
+                assertThat(jdbc.queryForObject("SELECT unit_cost FROM semi_finished_inventory WHERE factory_id=? AND id=?",
+                        BigDecimal.class,F,stock)).isNull();
                 assertThat(jdbc.queryForObject("""
                         SELECT count(*) FROM approval_workflow_instances WHERE factory_id=? AND id=?
                             AND business_entity_id=? AND module_code='INVENTORY_ADJUSTMENT' AND status='RUNNING'
