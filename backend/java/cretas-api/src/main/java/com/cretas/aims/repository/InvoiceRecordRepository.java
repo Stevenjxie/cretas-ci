@@ -2,9 +2,11 @@ package com.cretas.aims.repository;
 
 import com.cretas.aims.entity.finance.InvoiceRecord;
 import com.cretas.aims.entity.enums.InvoiceStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -15,6 +17,10 @@ import java.util.Optional;
 
 @Repository
 public interface InvoiceRecordRepository extends JpaRepository<InvoiceRecord, String> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM InvoiceRecord i WHERE i.id = :id AND i.factoryId = :factoryId AND i.deletedAt IS NULL")
+    Optional<InvoiceRecord> findByIdAndFactoryIdForUpdate(@Param("id") String id, @Param("factoryId") String factoryId);
 
     Page<InvoiceRecord> findByFactoryIdAndDeletedAtIsNull(String factoryId, Pageable pageable);
 

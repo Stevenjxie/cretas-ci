@@ -3211,7 +3211,10 @@ public class ToolDispatchService {
                 parametersSchema.put("properties", properties);
             }
             boolean groundRelativeDates = Boolean.TRUE.equals(parametersSchema.get("x-llm-relative-dates"));
-            Collection<String> candidates = (optionalOnly || (groundRelativeDates && extractOptional))
+            // Writes can opt in to filling optional fields even when the order and amount are already bound.
+            boolean fillMissing = Boolean.TRUE.equals(parametersSchema.get("x-llm-extract-missing-optional"));
+            Collection<String> candidates = fillMissing ? properties.keySet()
+                    : (optionalOnly || (groundRelativeDates && extractOptional))
                     ? (extractOptional ? properties.keySet().stream()
                             .filter(name -> !QUERY_SUBJECT.equals(name)).collect(Collectors.toList()) : List.<String>of())
                     : requiredParams;
@@ -3340,6 +3343,7 @@ public class ToolDispatchService {
                                 throw new CustomerParameterExtractionException();
                             }
                             extractedParams.putAll(grounded.accepted());
+                            if (fillMissing) extractedParams.keySet().retainAll(missingParams);
                             if ("customer_search".equals(tool.getToolName())) extractedParams.remove("listAll");
                             if (strictMaterial && factoryEntityResolver != null && factoryId != null
                                     && !given.test("batchNumber") && !given.test("materialName")
