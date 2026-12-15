@@ -183,8 +183,13 @@ class FinancePreviewDispatchPostgresContractTest {
         var chain = new ToolPermissionChain(enforcer, mock(FrontlineAiWriteGrantService.class));
         ReflectionTestUtils.setField(dispatch, "writeConversationAdmission", new WriteConversationAdmission(chain, registry, null));
 
-        // Only the fixture bypasses unrelated factory/user FKs in the disposable database.
-        jdbc.execute("set local session_replication_role = replica");
+        var factory = new com.cretas.aims.entity.Factory();
+        factory.setId(FACTORY);
+        factory.setName("测试工厂");
+        em.persist(factory);
+        em.flush();
+        jdbc.update("insert into users(id, factory_id, username, password_hash, is_active, created_at, updated_at) "
+                + "values (42,'F006','QA-payment','!',true,now(),now())");
         jdbc.update("insert into customers(id, factory_id, code, customer_code, name, is_active, created_by, version, created_at, updated_at) "
                 + "values ('C1','F006','C1','C1','QA客户',true,42,0,now(),now())");
         SalesOrder order = new SalesOrder();
@@ -207,7 +212,6 @@ class FinancePreviewDispatchPostgresContractTest {
         inv.setTotalAmount(BigDecimal.TEN);
         inv.setStatus(InvoiceStatus.REQUESTED);
         invoiceId = invoices.saveAndFlush(inv).getId();
-        jdbc.execute("set local session_replication_role = origin");
         em.clear();
     }
 
@@ -224,7 +228,8 @@ class FinancePreviewDispatchPostgresContractTest {
     private IntentExecuteResponse call(ToolExecutor tool, boolean preview, String role, Map<String, Object> params) {
         String code = tool.getToolName().toUpperCase(Locale.ROOT);
         user.setRoleCode(role);
-        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, role);
+        var type = "platform_admin".equals(role) ? AuthenticatedActorType.PLATFORM_ADMIN : AuthenticatedActorType.FACTORY_USER;
+        var actor = new AuthenticatedActor(type, USER, FACTORY, role);
         try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
             var request = IntentExecuteRequest.builder().intentCode(code).previewOnly(preview)
                     .userInput(preview ? (tool == payment ? "给销售订单 " + orderId + " 登记一笔收款 20 元，备注 QA-x"
@@ -310,6 +315,20 @@ class FinancePreviewDispatchPostgresContractTest {
         verifyNoInteractions(previewTokenService);
         verifyNoInteractions(payments, approvals);
         assertThat(paymentCount()).isZero();
+    }
+
+    @Test
+    void platformActorCannotUseFactoryPaymentTools() {
+        var params = Map.<String, Object>of("salesOrderId", orderId, "counterpartyId", "C1", "amount", 20);
+        for (ToolExecutor tool : List.of(payment, quick)) {
+            for (boolean preview : List.of(true, false)) {
+                assertThat(call(tool, preview, "platform_admin", params).getStatus()).isEqualTo("NO_PERMISSION");
+            }
+        }
+        verifyNoInteractions(previewTokenService);
+        assertThat(paymentCount()).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ar_ap_transactions where sales_order_id=?",
+                Integer.class, orderId)).isZero();
     }
 
     @ParameterizedTest
