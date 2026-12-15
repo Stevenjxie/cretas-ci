@@ -254,11 +254,17 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         noBusinessWrite();
     }
 
-    /** 收款已有只读预览，交办本身仍不能产生业务写入。 */
+    /** 财务单码收款不归销售文员办理。财务岗位可交办，仍无业务写入。 */
     @Test
-    void clerkPaymentRecordCanBeDelegatedForPreview() throws Exception {
+    void clerkRedirectsPaymentToAccountantForPreview() throws Exception {
         assertThat(previewSupported("FINANCE_PAYMENT_RECORD")).isTrue();
         ask("clerk", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("OUT_OF_SCOPE"))
+                .andExpect(jsonPath("$.data.ownerKey").value("accountant"))
+                .andExpect(jsonPath("$.data.text", containsString("数字成本会计")));
+        assertThat(saved).isEmpty();
+        noBusinessWrite();
+        ask("accountant", "登记客户张三付款 5000")
                 .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
                 .andExpect(jsonPath("$.data.item.status").value("DELEGATED"));
         assertThat(saved).hasSize(1);
