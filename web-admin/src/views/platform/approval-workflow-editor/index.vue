@@ -41,7 +41,7 @@
               <el-option
                 v-for="dt in items"
                 :key="dt.decisionType"
-                :label="dt.chineseName"
+                :label="decisionTypeLabel(dt.decisionType, dt.chineseName)"
                 :value="dt.decisionType"
               />
             </el-option-group>
@@ -406,7 +406,7 @@ import JoinNode from './components/nodes/JoinNode.vue'
 import NotifyNode from './components/nodes/NotifyNode.vue'
 import EndNode from './components/nodes/EndNode.vue'
 import PropertyPanel from './components/PropertyPanel.vue'
-import { i18n } from '@/i18n'
+import { decisionTypeLabel } from './decisionTypeLabel'
 import StepListEditor from './components/StepListEditor.vue'
 import ApprovalWorkflowAIComposer from './components/ApprovalWorkflowAIComposer.vue'
 import WorkflowSimulator from './components/WorkflowSimulator.vue'
@@ -718,8 +718,8 @@ const groupedDecisionTypeOptions = computed<Record<string, DecisionTypeMetadataD
 // ==================== Computed ====================
 
 const isShortage = computed(() => selectedDecisionType.value === 'SHORTAGE_DECISION')
-const selectedDecisionTypeLabel = computed(() => (
-  isShortage.value ? i18n.global.t('common.shortageDecision.name') :
+const selectedDecisionTypeLabel = computed(() => decisionTypeLabel(
+  selectedDecisionType.value,
   decisionTypeMetadata.value.find(
     (item) => item.decisionType === selectedDecisionType.value,
   )?.chineseName ?? selectedDecisionType.value

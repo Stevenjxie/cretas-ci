@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { decisionTypeLabel } from '@/views/platform/approval-workflow-editor/decisionTypeLabel'
 import { useAuthStore } from '@/store/modules/auth'
 import { usePermissionStore } from '@/store/modules/permission'
 import {
@@ -48,7 +49,10 @@ const keyword = ref('')
 const approvalFilter = ref<ApprovalFilter>('all')
 
 const catalog = computed(() => buildApprovalCatalog(
-  metadata.value,
+  metadata.value.map(item => ({
+    ...item,
+    chineseName: decisionTypeLabel(item.decisionType, item.chineseName),
+  })),
   workflows.value,
   readiness.value,
 ))
