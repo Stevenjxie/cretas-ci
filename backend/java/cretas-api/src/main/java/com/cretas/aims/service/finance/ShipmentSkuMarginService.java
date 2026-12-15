@@ -55,7 +55,8 @@ public class ShipmentSkuMarginService {
         for (var pending : pendingProductionCost.findPendingShipmentLines(factoryId, start, end)) {
             pendingLines.add(pending.shipmentLineId());
         }
-        List<Line> lines = shippedLines(factoryId, start, end).stream()
+        List<Line> allLines = shippedLines(factoryId, start, end);
+        List<Line> lines = allLines.stream()
                 .filter(line -> !pendingLines.contains(line.id)).toList();
         Core core = margin(factoryId, start, end, lines, pendingLines);
         ShipmentSkuMarginDTO result = core.result();
@@ -69,8 +70,7 @@ public class ShipmentSkuMarginService {
                 result.setRoundingAdjustment(null);
             }
             if (!pendingLines.isEmpty()) {
-                result.setReconciliationStatus("COST_PENDING");
-                result.setReconciliationMessage(PendingProductionCost.message(pendingLines.size()));
+                includePending(result, allLines, pendingLines);
             }
             if (result.getRows().isEmpty() || !pendingLines.isEmpty()) {
                 return result;
@@ -80,6 +80,39 @@ public class ShipmentSkuMarginService {
             reconcile(result, factoryId, start, end, core.revenue(), core.rawCost());
         }
         return result;
+    }
+
+    private static void includePending(ShipmentSkuMarginDTO result, List<Line> lines, Set<Long> pending) {
+        String reason = FinanceReportText.say("shipped.unavailable.costPending", pending.size());
+        result.setPendingShipmentLineCount(pending.size());
+        result.setPendingProductionCostMessage(reason);
+        result.setReconciliationStatus("COST_PENDING");
+        result.setReconciliationMessage(reason);
+        result.setTotalCost(null);
+        result.setGrossProfit(null);
+        result.setMarginRate(null);
+        result.setRoundingAdjustment(null);
+        Map<Key, ShipmentSkuMarginDTO.Row> rows = new LinkedHashMap<>();
+        for (var row : result.getRows()) rows.put(new Key(row.getProductTypeId(), row.getUnit()), row);
+        for (Line line : lines) {
+            if (!pending.contains(line.id)) continue;
+            var row = rows.computeIfAbsent(new Key(line.product, line.unit), key ->
+                    ShipmentSkuMarginDTO.Row.builder().productTypeId(line.product).productName(line.name)
+                            .unit(line.unit).quantity(BigDecimal.ZERO).revenue(BigDecimal.ZERO)
+                            .sources(List.of()).build());
+            row.setPendingProductionCostCount(row.getPendingProductionCostCount() + 1);
+            row.setShipmentLineCount(row.getShipmentLineCount() + 1);
+            row.setQuantity(row.getQuantity().add(line.quantity));
+            BigDecimal revenue = line.price == null ? null : lineRevenue(line);
+            row.setRevenue(revenue == null || row.getRevenue() == null ? null : row.getRevenue().add(revenue));
+            result.setTotalRevenue(revenue == null || result.getTotalRevenue() == null
+                    ? null : result.getTotalRevenue().add(revenue));
+            row.setCost(null);
+            row.setRawCost(null);
+            row.setGrossProfit(null);
+            row.setMarginRate(null);
+        }
+        result.setRows(new ArrayList<>(rows.values()));
     }
 
     /** 经营分析系统毛利取本期发货实际出库成本，净额口径另扣本期销售退货回库成本。 */
@@ -100,6 +133,8 @@ public class ShipmentSkuMarginService {
                     .unavailableReason(FinanceReportText.say("shipped.unavailable.noShipment"))
                     .build();
         }
+        int pendingCount = pendingProductionCost.findPendingShipmentLines(factoryId, start, end).size();
+        out.pendingProductionCostCount(pendingCount);
         long missingPrice = lines.stream().filter(l -> l.price == null).count();
         if (missingPrice > 0) {
             return out.status(ShippedGrossProfitDTO.PRICE_MISSING)
@@ -119,6 +154,11 @@ public class ShipmentSkuMarginService {
         }
         revenue = money(revenue);
         out.revenue(revenue);
+        if (pendingCount > 0) {
+            return out.status(ShippedGrossProfitDTO.COST_PENDING)
+                    .unavailableReason(FinanceReportText.say("shipped.unavailable.costPending", pendingCount))
+                    .build();
+        }
         BigDecimal cost;
         try {
             cost = margin(factoryId, start, end, lines, Set.of()).rawCost();

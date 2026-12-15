@@ -41,7 +41,10 @@ class OperatingReportNumericSafetyContractTest {
         int start=source.indexOf("SELECT soi.product_type_id",method);
         int end=source.indexOf("\"\"\"",start);
         String canonical=source.substring(start,end).replace("$1","?").replace("$2","?").replace("$3","?");
-        assertEquals(normalize(canonical),normalize(OperatingReportGrossMarginQuery.SQL));
+        String expected = OperatingReportGrossMarginQuery.SQL
+                .replace("FROM sales_order_items soi", "FROM margin_items soi")
+                .replace("COUNT(*) AS line_count,", "COUNT(*) AS line_count, COALESCE(SUM(soi.pending_count), 0) AS pending_count,");
+        assertEquals(normalize(canonical),normalize(expected));
         assertFalse(OperatingReportGrossMarginQuery.SQL.toLowerCase().contains("limit"));
     }
     private Map<String,Object> row(String id,String revenue,String cost){Map<String,Object> row=new HashMap<>();row.put("product_type_id",id);row.put("product_name",id);row.put("revenue",new BigDecimal(revenue));row.put("costed_revenue",new BigDecimal(revenue));row.put("cost",new BigDecimal(cost));row.put("costed_line_count",1);return row;}

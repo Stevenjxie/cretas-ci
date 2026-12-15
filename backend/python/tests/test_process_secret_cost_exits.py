@@ -454,7 +454,7 @@ def _gm(pid, revenue, cost):
     return {
         "product_type_id": pid, "product_name": pid, "unit": "kg",
         "total_qty": Decimal("10"), "order_count": 1, "line_count": 1,
-        "costed_line_count": 1, "zero_cost_line_count": 0, "missing_price_line_count": 0,
+        "pending_count": 0, "costed_line_count": 1, "zero_cost_line_count": 0, "missing_price_line_count": 0,
         "revenue": Decimal(revenue), "costed_revenue": Decimal(revenue), "cost": Decimal(cost),
     }
 
