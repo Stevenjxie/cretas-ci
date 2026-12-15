@@ -74,6 +74,29 @@ async def snapshots(finance_http, monkeypatch):
         yield pool
 
 
+def _content(card):
+    # detailContext carries a random id and expiresAt with microseconds, which can
+    # contain any digit run (12-15: 98765 matched once). Amount checks cover the rest.
+    return json.dumps({k: v for k, v in card.items() if k != 'detailContext'}, ensure_ascii=False)
+
+
+@pytest.mark.asyncio
+async def test_history_chart_amount_check_ignores_context_timestamp(snapshots, monkeypatch):
+    from datetime import datetime as real, timezone
+    from . import detail_store
+
+    class Fixed(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real(2026, 12, 15, 17, 0, 0, 987650, tzinfo=tz or timezone.utc)
+
+    monkeypatch.setattr(detail_store, 'datetime', Fixed)
+    async with caller(role='viewer') as client:
+        [card] = cards_for(await recommendations(client), 'historical-inventory')
+    assert '98765' in card['detailContext']['expiresAt']
+    assert '98765' not in _content(card) and '73591.25' not in _content(card)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('role', ['department_admin', 'viewer'])
 async def test_history_chart(snapshots, role):
@@ -86,8 +109,8 @@ async def test_history_chart(snapshots, role):
             ('实物总量', [20, 12]), ('客供数量', [None, 5]), ('自有数量', [None, 7])]
         assert '旧口径，无法拆分' in str(card['findings'])
         assert '2 个物料未计入' in str(card['findings'])
-        assert '98765' not in json.dumps(card)
-        assert ('73591.25' in json.dumps(card)) == (role == 'department_admin')
+        assert '98765' not in _content(card)
+        assert ('73591.25' in _content(card)) == (role == 'department_admin')
         assert 'closing_amount' not in finance_sources.HISTORY_SQL
         saved = await snapshots.fetchval(
             "SELECT rows::text FROM pg_temp.smart_bi_factory_chart_detail_snapshots WHERE source LIKE 'historical-inventory%'")
