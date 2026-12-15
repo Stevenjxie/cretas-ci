@@ -1956,11 +1956,15 @@ interface PendingTurn {
   uploadId: number;
   origQuery: string;
   tab: 'consult' | 'operate';
+  contextVersion: number;
   kind: 'choice' | 'more_info';
   /** 那条先问气泡: 按钮只能点这一条上的。 */
   messageId: string;
 }
 const pendingTurn = ref<PendingTurn | null>(null);
+// A round trip to the same source/tab must not revive a choice, even while its response is in flight.
+let contextVersion = 0;
+watch([selectedUploadId, activeAiTab], () => { contextVersion++; }, { flush: 'sync' });
 
 type PendingReply =
   | { via: 'button'; messageId: string; index: number }
@@ -1989,6 +1993,7 @@ function consumePendingTurn(reply: PendingReply): PendingResolution | null {
   if (bubble) { bubble.clarifyActions = undefined; bubble.clarifyChoices = undefined; }
   const valid = unifiedEligibleNow(effectiveUploadId.value, hasExplicitUpload.value)
     && pending.uploadId === effectiveUploadId.value
+    && pending.contextVersion === contextVersion
     && pending.tab === activeAiTab.value
     && (reply.via === 'text' || (reply.messageId === pending.messageId && !!choice));
   if (!valid) return { ok: false };
@@ -2075,8 +2080,8 @@ function sendBlockFollowUp(item: FollowUp, message: ChatMessage) {
 }
 
 function availableUploadChoices(message: ChatMessage): UploadHistoryItem[] {
-  if (selectedUploadId.value !== ALL_DATA_SOURCE_ID || message !== lastAssistantAnswer()) return [];
-  return (message.uploadChoices ?? []).flatMap(id => {
+  if (activeAiTab.value !== 'consult' || selectedUploadId.value !== ALL_DATA_SOURCE_ID || message !== lastAssistantAnswer()) return [];
+  return [...new Set(message.uploadChoices)].flatMap(id => {
     const source = dataSources.value.find(item => item.id === id);
     return source ? [source] : [];
   });
@@ -2248,6 +2253,7 @@ function startAnalysisStream(
   assistant.unifiedEntry = unifiedEntry;
   // 发出这一轮时的页签 (等待选择的 pendingTurn 记它, 不记回复到达时的页签)
   const turnTab = activeAiTab.value;
+  const turnContextVersion = contextVersion;
 
   // SSE degradation watchdog: 30s warning + 60s retry button (backend status 心跳会 reset)
   // 200K 行冷缓存聚合实测 35s — 30s 有 brief "网络不稳定" 警告是可接受的,60s 才 retry 兜底
@@ -2617,6 +2623,7 @@ function startAnalysisStream(
             uploadId: Number(requestParams.uploadId),
             origQuery: query,
             tab: turnTab,
+            contextVersion: turnContextVersion,
             kind: status === 'NEED_CLARIFICATION' ? 'choice' : 'more_info',
             messageId: assistantId,
           } : null;

@@ -335,6 +335,38 @@ it.each([true, false])('keeps an unbound Java clarification on the page, includi
   }
 });
 
+it('B629 offers each accessible source once and never reasks a consult question in operate mode', async () => {
+  h.authState.user = { id: 1, factoryType: 'FACTORY' };
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
+    { id: 77, fileName: 'a.xlsx', status: 'COMPLETED' },
+    { id: 88, fileName: 'b.xlsx', status: 'COMPLETED' },
+  ] as UploadHistoryItem[] });
+  vi.mocked(executeIntent).mockResolvedValueOnce({
+    status: 'NO_MATCH', intentRecognized: false, intentCode: null,
+    intentName: null, message: '', formattedText: '',
+  });
+  replySuccess = false;
+  replyIncompleteReason = 'choose_upload';
+  replyUploadChoices = [88, 77, 88];
+  replyCharts = [];
+  const wrapper = mount(AIQuery, { global: { stubs: globalStubs } });
+  try {
+    await flushPromises();
+    const vm = wrapper.vm as unknown as Vm & { activeAiTab: string };
+    vm.inputQuery = 'Show sales';
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect.soft(wrapper.findAll('button.upload-choice')).toHaveLength(2);
+    vm.activeAiTab = 'operate';
+    await flushPromises();
+    expect(wrapper.findAll('button.upload-choice')).toHaveLength(0);
+    expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('reasks the same question for the clicked upload ID even when sheets share a name', async () => {
   h.authState.user = { id: 1, factoryType: 'FACTORY' };
   vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [

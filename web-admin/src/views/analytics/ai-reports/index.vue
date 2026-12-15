@@ -263,7 +263,13 @@ h1 { margin: 0 0 8px; font-size: 24px; color: #172c3e; }
 .report-body :deep(h1), .report-body :deep(h2), .report-body :deep(h3) { color: #172c3e; }
 .report-body { color: #243746; background: #f7f9fa; padding: 20px; border-radius: 8px; }
 .report-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-.report-actions :deep(.el-button) { margin: 0; }
+.report-actions :deep(.el-button) {
+  margin: 0;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 :global(.operating-report-dialog .el-dialog__headerbtn) { width: 44px; height: 44px; }
 :global(.operating-report-dialog .el-dialog__body) { overflow-y: auto; min-height: 0; }
 @media (max-width: 700px) {
