@@ -243,7 +243,17 @@ class ShippedGrossProfitPostgresContractTest extends ShipmentPostgresFixture {
                 if (finance) {
                     var call = com.cretas.aims.ai.dto.ToolCall.of("1", tool.getToolName(),
                             "{\"startDate\":\"" + START + "\",\"endDate\":\"" + END + "\"}");
-                    String answer = gate.afterRead(site, tool, context, tool.execute(call, context));
+                    String raw = tool.execute(call, context);
+                    // A visible finance amount in free text still needs both global grants.
+                    when(permissions.hasFreshFinanceRead(any(User.class))).thenReturn(true);
+                    when(permissions.hasPermission(any(User.class), eq(PermissionService.AR_AP_AMOUNT_VIEW_PERMISSION)))
+                            .thenReturn(true);
+                    when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
+                            .thenReturn(false);
+                    assertThat(gate.afterRead(site, tool, context, raw)).doesNotContain("38.00");
+                    when(permissions.hasPermission(any(User.class), eq("procurement:purchase_price:view")))
+                            .thenReturn(true);
+                    String answer = gate.afterRead(site, tool, context, raw);
                     assertThat(answer.contains("38.00")).isEqualTo(configuredFinance);
                     String fields = gate.afterRead(site, tool, context, "{\"revenue\":50,\"cost\":12}");
                     assertThat(fields.contains("revenue")).isEqualTo(configuredFinance);

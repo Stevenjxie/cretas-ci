@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * 读工具权限闸 (AI-LLM-TOOLS-P01 ②), 挂在统一工具入口上 ({@link ToolInvocationEntry.ReadPermissionHook})。
@@ -87,6 +88,14 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     private record Actor(String factoryId, Long userId, String role, User user) {
     }
 
+    /** Permission preview must not count as a tool invocation in the shadow ledger. */
+    public boolean refusesRead(ToolExecutor tool, Map<String, Object> context) {
+        if (isWrite(tool)) return false;
+        Actor actor = actor(context);
+        return modes.mode(actor.factoryId()) == ReadPermModeResolver.Mode.ENFORCE
+                && denyReason(tool, actor).isPresent();
+    }
+
     @Override
     public Optional<String> beforeRead(ToolInvocationEntry.Site site, ToolExecutor tool, Map<String, Object> context) {
         if (isWrite(tool)) {
@@ -103,7 +112,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             return Optional.empty();
         }
         ReadPermShadowLedger.record(new ReadPermShadowLedger.Event(site, tool.getToolName(), actor.factoryId(),
-                actor.role(), mode, Decision.WOULD_DENY, deny.get().name(), List.of()));
+                actor.role(), mode, Decision.WOULD_DENY, deny.get().name(), 0, List.of()));
         log.warn("AI_READ_PERM_SHADOW mode={} site={} tool={} factory={} role={} decision=WOULD_DENY reason={}",
                 mode, site, tool.getToolName(), actor.factoryId(), actor.role(), deny.get());
         return mode == ReadPermModeResolver.Mode.ENFORCE
@@ -121,8 +130,8 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             return result;
         }
         String name = tool.getToolName();
-        Set<SensitiveField> declared = ToolReadPermissionRegistry.resolve(tool)
-                .map(ToolReadPermission::fields).orElse(Set.of());
+        var declaration = ToolReadPermissionRegistry.resolve(tool);
+        Set<SensitiveField> declared = declaration.map(ToolReadPermission::fields).orElse(Set.of());
         boolean purchase = Set.of("purchase_order_list", "purchase_order_detail").contains(name);
         boolean statement = Set.of("income_statement_query", "balance_sheet_query", "cashflow_statement_query")
                 .contains(name);
@@ -142,10 +151,14 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             root = null;
         }
         // Work on a private tree even in shadow. A restricted leaf may follow its summary or export link.
-        List<String> stripped = new ArrayList<>();
+        Stripped stripped = new Stripped();
         collect(root, "$", declared, purchase, hidden, stripped);
-        if (!stripped.isEmpty() || declared.stream().anyMatch(hidden)) {
+        if (!stripped.isEmpty() || declared.stream().anyMatch(hidden)
+                || (declaration.isEmpty() || !ToolReadPermissionRegistry.registeredNonMoney(name))
+                && (hidden.test(SensitiveField.RECEIVABLE) || hidden.test(SensitiveField.UNIT_PRICE))) {
             if (root == null || !root.isContainerNode()) {
+                String text = root == null ? result : root.asText();
+                if (!stripText(text)) return result;
                 stripped.add("$[OPAQUE]");
                 root = objectMapper.createObjectNode();
             } else {
@@ -156,9 +169,9 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             return result;
         }
         ReadPermShadowLedger.record(new ReadPermShadowLedger.Event(site, tool.getToolName(), actor.factoryId(),
-                actor.role(), mode, Decision.WOULD_STRIP, null, stripped));
-        log.warn("AI_READ_PERM_SHADOW mode={} site={} tool={} factory={} role={} decision=WOULD_STRIP fields={}",
-                mode, site, tool.getToolName(), actor.factoryId(), actor.role(), stripped);
+                actor.role(), mode, Decision.WOULD_STRIP, null, stripped.count, stripped.paths));
+        log.warn("AI_READ_PERM_SHADOW mode={} site={} tool={} factory={} role={} decision=WOULD_STRIP count={} fields={}",
+                mode, site, tool.getToolName(), actor.factoryId(), actor.role(), stripped.count, stripped.paths);
         if (mode != ReadPermModeResolver.Mode.ENFORCE) {
             return result;
         }
@@ -216,8 +229,29 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
     private static final Set<String> PURCHASE_KEYS = Set.of("pricesource", "purchasepricesourcemode",
             "referenceprice", "referencepricelistid", "referencepricelistname", "pricedeviationpct", "taxrate");
 
+    static final List<String> COUNT_KEYS = List.of(
+            "totalCount", "totalPages", "totalElements", "totalRecords", "totalItems",
+            "totalRows", "totalLines", "totalTasks", "totalBatches", "totalEmployees",
+            "totalWorkers", "totalDevices", "totalEquipment", "totalProducts", "totalSuppliers",
+            "totalShipments", "totalInspections", "totalAlerts", "totalIssues", "totalChecked",
+            "totalSteps", "totalProcedures", "totalReports", "totalRules", "totalConfigs");
+
+    private static final class Stripped {
+        private int count;
+        private final List<String> paths = new ArrayList<>(10);
+
+        void add(String path) {
+            count++;
+            if (paths.size() < 10) paths.add(path);
+        }
+
+        boolean isEmpty() {
+            return count == 0;
+        }
+    }
+
     private void collect(JsonNode node, String path, Set<SensitiveField> declared, boolean purchase,
-                         Predicate<SensitiveField> hidden, List<String> stripped) {
+                         Predicate<SensitiveField> hidden, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -225,12 +259,16 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 String key = entry.getKey();
                 String child = path + "." + key;
                 JsonNode value = entry.getValue();
-                SensitiveField field = SensitiveField.classify(key).orElse(null);
-                if (purchase && (field == SensitiveField.AMOUNT || PURCHASE_KEYS.contains(normalize(key)))) {
+                if (value.isNull() || value.isIntegralNumber() && COUNT_KEYS.contains(key)) continue;
+                // Overlapping fragments (e.g. totalPrice) must not hide a second restriction.
+                SensitiveField field = SensitiveField.classify(key, f ->
+                        purchase && f == SensitiveField.AMOUNT ? hidden.test(SensitiveField.UNIT_PRICE)
+                                : (f.global() || declared.contains(f)) && hidden.test(f)).orElse(null);
+                if (purchase && (field == SensitiveField.AMOUNT
+                        || PURCHASE_KEYS.contains(normalize(key)) && hidden.test(SensitiveField.UNIT_PRICE))) {
                     field = SensitiveField.UNIT_PRICE;
                 }
-                if (field != null && (field.global() || declared.contains(field)) && !value.isNull()
-                        && hidden.test(field)) {
+                if (field != null) {
                     stripped.add(child + "[" + field + "]");
                     fields.remove();
                 } else {
@@ -244,16 +282,39 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
         }
     }
 
-    private static final Set<String> OPAQUE = Set.of("message", "summary", "text", "formattedtext", "answer",
+    // Opaque downloads cannot be inspected like inline text. Keep the existing export guard.
+    private static final Set<String> EXPORT_KEYS = Set.of("csv", "excel", "pdf", "xlsx", "attachment",
+            "attachments", "file", "fileurl", "fileid", "导出", "下载链接");
+
+    private static final Set<String> TEXT_KEYS = Set.of("message", "summary", "text", "formattedtext", "answer",
             "description", "markdown", "html", "content", "reporttext", "resulttext", "narrative", "insights",
-            "analysis", "csv", "excel", "pdf", "xlsx", "attachment", "attachments", "file", "fileurl", "fileid",
-            "摘要", "汇总说明", "导出", "下载链接");
+            "analysis", "摘要", "汇总说明");
+
+    // Only integer item counts may vary. Quote all literal text, including regex metacharacters.
+    static final List<String> NOTICE_TEMPLATES = List.of("共 {n} 项，价格无权限查看");
+    private static final List<Pattern> NOTICES = NOTICE_TEMPLATES.stream()
+            .map(template -> Pattern.compile(Pattern.quote(template).replace("{n}", "\\E[0-9]+\\Q")))
+            .toList();
+    private static final Pattern NUMBER = Pattern.compile("[\\p{N}" + com.cretas.aims.util.ChineseNumerals.CHARACTERS + "]");
+
+    private static final Pattern ID = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
+    private static final Pattern DATE = Pattern.compile(
+            "[0-9]{4}-[0-9]{2}-[0-9]{2}(?: [0-9]{2}:[0-9]{2}(?::[0-9]{2})?"
+                    + "|T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?");
+
+    private static boolean token(String value) {
+        return ID.matcher(value).matches() || DATE.matcher(value).matches();
+    }
+
+    private static boolean stripText(String text) {
+        return NUMBER.matcher(text).find() && NOTICES.stream().noneMatch(p -> p.matcher(text).matches());
+    }
 
     private static String normalize(String key) {
         return key.replace("_", "").replace("-", "").toLowerCase(java.util.Locale.ROOT);
     }
 
-    private void stripOpaque(JsonNode node, String path, List<String> stripped) {
+    private void stripOpaque(JsonNode node, String path, Stripped stripped) {
         if (node instanceof ObjectNode object) {
             var fields = object.fields();
             while (fields.hasNext()) {
@@ -262,8 +323,10 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
                 String key = normalize(entry.getKey());
                 JsonNode value = entry.getValue();
                 if (key.startsWith("export") || key.startsWith("download") || key.endsWith("exporturl")
-                        || key.endsWith("downloadurl") || OPAQUE.contains(key)
-                        || value.isTextual() && (key.endsWith("summary") || key.equals("data") || key.equals("result"))) {
+                        || key.endsWith("downloadurl") || EXPORT_KEYS.contains(key)
+                        || TEXT_KEYS.contains(key) && !value.isTextual() && !value.isArray()
+                        || value.isTextual() && stripText(value.textValue())
+                        && (TEXT_KEYS.contains(key) || !token(value.textValue()))) {
                     fields.remove();
                     stripped.add(child + "[OPAQUE]");
                 } else {
@@ -272,7 +335,7 @@ public class ToolReadPermissionGate implements ToolInvocationEntry.ReadPermissio
             }
         } else if (node instanceof ArrayNode array) {
             for (int i = array.size() - 1; i >= 0; i--) {
-                if (array.get(i).isTextual()) {
+                if (array.get(i).isTextual() && stripText(array.get(i).textValue())) {
                     array.remove(i);
                     stripped.add(path + "[" + i + "][OPAQUE]");
                 } else {

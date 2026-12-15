@@ -167,7 +167,7 @@ class ReadToolPathBatch2ContractTest {
         assertThat(catalog.size()).as("阳性对照: 目录读到了").isGreaterThan(100);
         WriteGuardService writeGuard = new WriteGuardService();
         Map<String, Set<String>> expectedFields = Map.of(
-                "price_history_query", Set.of("UNIT_PRICE"), "income_statement_query", Set.of("AMOUNT", "COST"));
+                "price_history_query", Set.of("UNIT_PRICE", "AMOUNT"), "income_statement_query", Set.of("AMOUNT", "COST"));
         for (Map.Entry<String, String> entry : ReadToolPathCatalog.SECOND_BATCH.entrySet()) {
             ToolExecutor tool = tools.get(entry.getKey());
             assertThat(tool).as(entry.getKey()).isNotNull();
