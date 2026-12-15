@@ -65,6 +65,8 @@ import java.util.Optional;
 public class AIIntentConfigController {
 
     private final AIIntentService aiIntentService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.execution.IntentPermissionGate intentPermissionGate;
     private final IntentExecutorService intentExecutorService;
     private final KeywordEffectivenessService keywordEffectivenessService;
     private final IntentConfigRollbackService rollbackService;
@@ -683,16 +685,26 @@ public class AIIntentConfigController {
     // ==================== 权限查询 ====================
 
     @GetMapping("/{intentCode}/permission")
-    @Operation(summary = "检查意图权限", description = "检查指定角色是否有权限执行意图")
+    @Operation(summary = "检查意图权限", description = "检查当前登录用户是否有权限执行意图")
     public ResponseEntity<ApiResponse<PermissionCheckResult>> checkPermission(
             @Parameter(description = "工厂ID") @PathVariable String factoryId,
             @Parameter(description = "意图代码") @PathVariable String intentCode,
-            @Parameter(description = "用户角色") @RequestParam String userRole) {
+            @Parameter(hidden = true) @RequestParam(value = "userRole", required = false) String ignoredRole) {
 
-        // 按路径工厂查 (本厂行优先, 再平台级), 不用不分工厂的旧重载 (复审 L1, 2026-10-29)
-        boolean hasPermission = aiIntentService.hasPermission(factoryId, intentCode, userRole);
-        boolean requiresApproval = aiIntentService.requiresApproval(factoryId, intentCode);
-        int quotaCost = aiIntentService.getQuotaCost(factoryId, intentCode);
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest().orElse(null);
+        if (actor == null || actor.isPlatformAdmin() || actor.factoryId() == null
+                || actor.factoryId().isBlank() || !actor.factoryId().equals(factoryId)) {
+            return ResponseEntity.status(403).build();
+        }
+        String tenant = actor.factoryId();
+        String userRole = actor.role();
+        boolean hasPermission = aiIntentService.getIntentByCode(tenant, intentCode).map(intent -> {
+            var decision = intentPermissionGate.check(intent, actor.id(), userRole);
+            return decision.isLegacy() ? aiIntentService.hasPermission(tenant, intentCode, userRole)
+                    : decision.isAllowed();
+        }).orElse(false);
+        boolean requiresApproval = aiIntentService.requiresApproval(tenant, intentCode);
+        int quotaCost = aiIntentService.getQuotaCost(tenant, intentCode);
 
         PermissionCheckResult result = new PermissionCheckResult();
         result.setIntentCode(intentCode);
