@@ -120,6 +120,7 @@ public class AbacaWeightLogTool extends AbstractBusinessTool {
             throw new IllegalArgumentException("context 缺少 userId, 无法识别称重员");
         }
 
+        if (preview) req.setActualWeight(actualWeight.add(BigDecimal.ONE));
         if (preview) return abacaService.preview(factoryId, userId, req, batchNumber);
         Map<String, Object> result = abacaService.create(factoryId, userId, req);
         Object savedLog = result.get("log");

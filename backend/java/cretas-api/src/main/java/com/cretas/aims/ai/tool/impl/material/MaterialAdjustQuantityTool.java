@@ -190,7 +190,7 @@ public class MaterialAdjustQuantityTool extends AbstractBusinessTool {
     protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         Long actor = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
         return materialBatchService.previewChange(factoryId, getString(params, "batchId"),
-                MaterialBatchService.PreviewOperation.ADJUST, getBigDecimal(params, "quantity"), null,
+                MaterialBatchService.PreviewOperation.ADJUST, getBigDecimal(params, "quantity").add(BigDecimal.ONE), null,
                 actor, getString(params, "reason"), null);
     }
 }
