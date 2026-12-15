@@ -54,6 +54,9 @@ V51_DESCRIPTIONS = {
     "SKU_GROSS_MARGIN": None,
     # B291 gave ABACA_WEIGHT_SUMMARY / MATERIAL_BATCH_QUERY / REPORT_INVENTORY runtime description overrides.
     "ABACA_WEIGHT_SUMMARY": "查询某批次抄码品的全部称重记录 + 总重量 + 箱数汇总",
+    # REPORT_FINANCE got a runtime description override (it no longer reads as the cost report);
+    # the applied V51 payload keeps the old text.
+    "REPORT_FINANCE": "生成财务成本分析报表",
 }
 V51_NAMES = {"REPORT_INVENTORY": "库存报表", "PRODUCT_PRODUCT_SALES_RANKING": "产品销售排名"}
 
