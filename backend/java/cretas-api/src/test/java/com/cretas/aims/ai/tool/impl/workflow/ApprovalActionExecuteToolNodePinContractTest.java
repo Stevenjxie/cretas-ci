@@ -38,6 +38,7 @@ import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
 import com.cretas.aims.service.workflow.impl.WorkflowEngineServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -55,6 +56,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -85,6 +87,11 @@ class ApprovalActionExecuteToolNodePinContractTest {
     /** 下一次锁业务单时先跑的「另一笔已提交的审批」, 只跑一次。 */
     private Runnable beforeNextLock;
 
+    @AfterEach
+    void neverLoadsAnInstanceWithoutItsFactory() {
+        verify(instances, never()).findById(any());
+    }
+
     private void setUp(int levels, String module) {
         ApprovalWorkflowService workflows = mock(ApprovalWorkflowService.class);
         ApprovalWorkflow workflow = new ApprovalWorkflow();
@@ -112,7 +119,6 @@ class ApprovalActionExecuteToolNodePinContractTest {
                 .moduleCode(module).businessEntityId("order-1").status(InstanceStatus.RUNNING)
                 .currentNodeIds(new ArrayList<>(List.of("a1"))).contextJson(new HashMap<>())
                 .initiatedBy(INITIATOR).initiatedAt(LocalDateTime.now()).build();
-        when(instances.findById("inst-1")).thenAnswer(call -> Optional.of(instance));
         when(instances.findByFactoryIdAndIdIn(FACTORY, List.of("inst-1")))
                 .thenAnswer(call -> FACTORY.equals(instance.getFactoryId()) ? List.of(instance) : List.of());
         when(instances.save(any())).thenAnswer(call -> call.getArgument(0));

@@ -511,8 +511,25 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
         Objects.requireNonNull(instanceId, "instanceId must not be null");
         Objects.requireNonNull(action, "action must not be null");
 
-        // 1. Load instance — Redis miss → PG
-        ApprovalWorkflowInstance instance = loadInstanceOrFail(instanceId);
+        return advanceNode(loadInstanceOrFail(instanceId), actorId, callerActorRole, action, notes, requestedFromNodeId);
+    }
+
+    @Override
+    @Transactional
+    public ApprovalWorkflowInstance transitionNodeForFactory(String factoryId, String instanceId, Long actorId,
+                                                              String actorRole, HistoryAction action, String notes,
+                                                              String fromNodeId) {
+        Objects.requireNonNull(instanceId, "instanceId must not be null");
+        Objects.requireNonNull(action, "action must not be null");
+        ApprovalWorkflowInstance instance = getInstance(factoryId, instanceId)
+                .orElseThrow(() -> new BusinessException(404, "工作流实例不存在"));
+        return advanceNode(instance, actorId, actorRole, action, notes, fromNodeId);
+    }
+
+    private ApprovalWorkflowInstance advanceNode(ApprovalWorkflowInstance instance, Long actorId,
+                                                  String callerActorRole, HistoryAction action, String notes,
+                                                  String requestedFromNodeId) {
+        String instanceId = instance.getId();
 
         if (instance.getStatus() != InstanceStatus.RUNNING) {
             throw new BusinessException(409,
@@ -652,7 +669,8 @@ public class WorkflowEngineServiceImpl implements WorkflowEngineService {
     @Override
     @Transactional(readOnly = true)
     public Optional<ApprovalWorkflowInstance> getInstance(String factoryId, String instanceId) {
-        return instanceRepository.findById(instanceId)
+        return instanceRepository.findByFactoryIdAndIdIn(factoryId, List.of(instanceId)).stream()
+                .findFirst()
                 .filter(instance -> factoryId.equals(instance.getFactoryId()));
     }
 

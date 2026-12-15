@@ -1167,7 +1167,7 @@ public class PurchaseServiceImpl implements PurchaseService {
             throw new BusinessException(422, "驳回采购单必须填写原因").withHintTarget("notes");
         }
         ApprovalWorkflowInstance updated = pinnedToExpectedNode
-                ? workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes, expectedNodeId)
+                ? workflowEngine.transitionNodeForFactory(factoryId, instanceId, actorId, actorRole, action, notes, expectedNodeId)
                 : workflowEngine.transitionNode(instanceId, actorId, actorRole, action, notes);
         projectWorkflowState(order, updated, actorId);
         return saveAndAnnounceSupplyChange(order);
