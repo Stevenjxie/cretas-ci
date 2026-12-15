@@ -180,6 +180,7 @@ class MaterialPreviewDispatchContractTest {
     }
 
     private void wire(ToolExecutor tool) {
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         var plans = mock(ProductionPlanRepository.class);
         var plan = new ProductionPlan();
         plan.setId("P");
@@ -300,7 +301,45 @@ class MaterialPreviewDispatchContractTest {
                 .doesNotContain("unitPrice", "totalCost", "totalValue");
         var action = response.getConfirmableAction();
         assertThat(action).isNotNull();
+        var after = action.getNewValues();
+        assertThat(after).containsEntry("materialName", "牛肉");
+        switch (tool.getToolName()) {
+            case "abaca_weight_log" -> {
+                assertThat(after).containsEntry("boxIndex", 1);
+                number(after, "actualWeight", "2");
+            }
+            case "batch_consumption_adjust" -> {
+                number(after, "actualQuantity", "2");
+                assertThat(after.get("adjustments").toString()).contains("LOT-798", "availableBefore=6", "availableAfter=4");
+            }
+            case "material_update" -> assertThat(after).containsEntry("notes", "QA");
+            case "material_adjust_quantity" -> {
+                number(after, "availableQuantity", "2");
+                number(after, "receiptQuantity", "6");
+                assertThat(after).containsKey("adjustment");
+            }
+            case "material_batch_reserve" -> {
+                number(after, "reservedQuantity", "5");
+                number(after, "availableQuantity", "4");
+                assertThat(after).containsEntry("productionPlanId", "P").containsKey("newPlanUsage");
+            }
+            case "material_batch_release" -> {
+                number(after, "reservedQuantity", "1");
+                number(after, "availableQuantity", "8");
+                assertThat(after).containsKey("planUsage");
+            }
+            case "material_batch_consume" -> {
+                number(after, "reservedQuantity", "1");
+                number(after, "usedQuantity", "3");
+                number(after, "availableQuantity", "6");
+                assertThat(after).containsKeys("planUsage", "consumption");
+            }
+        }
         return new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt());
+    }
+
+    private void number(Map<String, Object> values, String key, String expected) {
+        assertThat(new BigDecimal(values.get(key).toString())).as(key).isEqualByComparingTo(expected);
     }
 
     IntentExecuteResponse confirm(ConfirmationProof proof) {
