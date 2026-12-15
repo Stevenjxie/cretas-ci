@@ -109,7 +109,10 @@ class OptionalFilterChatEntryContractTest {
                 eq(java.time.LocalDate.now().minusDays(6)), eq(java.time.LocalDate.now()), anyInt(), anyInt());
         // 性质: 主查询按日期过滤、不拿不限时间的整页 (size=20) 列表当结果; 默认窗口 0 条时只会另取最近 100 单找最近订单日期 (放宽逻辑)
         verify(sales, never()).getSalesOrders(anyString(), anyInt(), eq(20));
-        verify(llm, never()).chatWithTools(anyString(), anyString(), anyList());
+        // 状态不经模型 (上面的 CONFIRMED 来自句子里的词); 模型只被问 groupBy 这一个参数 (R12, 12-15), 桩什么都没回
+        ArgumentCaptor<List<com.cretas.aims.ai.dto.Tool>> sent = ArgumentCaptor.forClass(List.class);
+        verify(llm).chatWithTools(anyString(), anyString(), sent.capture());
+        assertThat(mapper.writeValueAsString(sent.getValue())).contains("groupBy").doesNotContain("\"status\"", "startDate");
     }
 
     @Test

@@ -74,10 +74,13 @@ public class OrderListTool extends AbstractBusinessTool {
         properties.put("groupBy", Map.of(
                 "type", "string",
                 "enum", List.of("customer"),
-                "description", "按客户汇总 (每个客户的订单数与金额, 按订单数排名); 用户说「按客户汇总 / 各客户下单 / 哪个客户下单最多」时填 customer"));
+                "description", "要按客户比较、排名或汇总订单时填 customer (例如问哪个客户买得最多、各客户各下了多少单); "
+                        + "只是看订单列表、或只看某一个客户的订单时不填"));
         return Map.of(
                 "type", "object",
                 "properties", properties,
+                // groupBy 由模型按上面的描述填 (只这一个参数; 状态 / 日期 / 页码仍走各自的确定性来源)
+                com.cretas.aims.service.execution.ToolDispatchService.EXTRACT_OPTIONAL_ONLY, List.of("groupBy"),
                 // 没说时间 = 最近 7 天, 回复写明 (Steve 2026-11-12 口径 1; 只在对话只读链路上补, REST 列表不受影响)
                 TimeRangeFilter.DEFAULT_RECENT_DAYS, 7,
                 "required", Collections.emptyList());
@@ -132,7 +135,7 @@ public class OrderListTool extends AbstractBusinessTool {
             }
         }
         // 汇总要看完整窗口内的订单 (不分页), 其余仍按页
-        int querySize = byCustomer ? 100 : size;
+        int querySize = byCustomer ? SUMMARY_PAGE_SIZE : size;
         int queryPage = byCustomer ? 1 : page;
         PageResponse<SalesOrder> orders = query(factoryId, status, from, to, queryPage, querySize, context);
         String windowNotice = null;
@@ -168,14 +171,85 @@ public class OrderListTool extends AbstractBusinessTool {
             result.put("effectiveTo", to.toString());
         }
         if (byCustomer) {
-            result.put("customerSummary", summarizeByCustomer(orders));
+            // 排名口径跟销售金额权限走 (与页面 / B725 同一个判定): 看得到 ⇒ 按金额排并给金额; 看不到 ⇒ 按订单数排,
+            // 结果里不带任何金额, 同单数时按客户名排 —— 顺序也不泄露金额高低。
+            boolean amounts = replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES);
+            CustomerTotals totals = new CustomerTotals(amounts);
+            totals.add(orders.getContent());
+            // 汇总看整个窗口: 第一页之后逐页读完 (同一个按数据范围收窄的查询); 超过上限如实说只汇总了多少单。
+            long all = orders.getTotalElements() == null ? totals.orders : orders.getTotalElements();
+            for (int next = 2; totals.orders < all && next <= SUMMARY_MAX_PAGES; next++) {
+                PageResponse<SalesOrder> more = query(factoryId, status, from, to, next, SUMMARY_PAGE_SIZE, context);
+                if (more == null || more.getContent() == null || more.getContent().isEmpty()) break;
+                totals.add(more.getContent());
+            }
+            List<Map<String, Object>> rows = totals.ranked();
+            if (amounts) {
+                // 客户合计用自己的键, 只放行这一个键 (同 B725 的字段级放行); 订单行上的 totalAmount 照旧按原规则遮。
+                for (Map<String, Object> row : rows) {
+                    com.cretas.aims.security.PriceSensitiveContext.approveKeys(row, java.util.Set.of(CUSTOMER_AMOUNT));
+                }
+                com.cretas.aims.security.PriceSensitiveContext.recordVisibleKeys(java.util.Set.of(CUSTOMER_AMOUNT));
+            }
+            result.put("customerSummary", rows);
             result.put("groupBy", "customer");
-            long shown = orders.getContent().size();
-            if (orders.getTotalElements() > shown) {
+            result.put("rankBy", amounts ? RANK_BY_AMOUNT : RANK_BY_COUNT);
+            result.put("summaryOrderCount", totals.orders);
+            if (all > totals.orders) {
                 result.put("summaryTruncated", true);
             }
         }
         return result;
+    }
+
+    /** 按客户汇总时一页读多少单、最多读多少页 (5000 单); 超过如实说只汇总了多少。 */
+    public static final int SUMMARY_PAGE_SIZE = 100;
+    public static final int SUMMARY_MAX_PAGES = 50;
+    /** 客户的销售金额合计; 只在调用者有销售金额权限时出现在结果里。 */
+    public static final String CUSTOMER_AMOUNT = "customerSalesAmount";
+    public static final String RANK_BY_AMOUNT = "SALES_AMOUNT";
+    public static final String RANK_BY_COUNT = "ORDER_COUNT";
+
+    /** 逐页累计每个客户的订单数 (与金额)。没有金额权限时金额根本不进这个对象。 */
+    static final class CustomerTotals {
+        private final boolean amounts;
+        private final Map<String, Integer> counts = new LinkedHashMap<>();
+        private final Map<String, BigDecimal> sums = new HashMap<>();
+        long orders;
+
+        CustomerTotals(boolean amounts) {
+            this.amounts = amounts;
+        }
+
+        void add(List<SalesOrder> page) {
+            for (SalesOrder order : page == null ? List.<SalesOrder>of() : page) {
+                String name = order.getCustomerName() != null && !order.getCustomerName().isBlank()
+                        ? order.getCustomerName() : "未填写客户";
+                counts.merge(name, 1, Integer::sum);
+                if (amounts) {
+                    sums.merge(name, order.getTotalAmount() == null ? BigDecimal.ZERO : order.getTotalAmount(), BigDecimal::add);
+                }
+                orders++;
+            }
+        }
+
+        List<Map<String, Object>> ranked() {
+            List<String> names = new ArrayList<>(counts.keySet());
+            java.util.Comparator<String> byCount = java.util.Comparator.comparing((String n) -> counts.get(n)).reversed();
+            java.util.Comparator<String> order = amounts
+                    ? java.util.Comparator.comparing((String n) -> sums.get(n)).reversed().thenComparing(byCount)
+                    : byCount;
+            names.sort(order.thenComparing(java.util.Comparator.naturalOrder()));
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (String name : names) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("customerName", name);
+                row.put("orderCount", counts.get(name));
+                if (amounts) row.put(CUSTOMER_AMOUNT, sums.get(name));
+                rows.add(row);
+            }
+            return rows;
+        }
     }
 
     private PageResponse<SalesOrder> query(String factoryId, SalesOrderStatus status, LocalDate from, LocalDate to,
@@ -286,30 +360,6 @@ public class OrderListTool extends AbstractBusinessTool {
                 || text.contains("排名") || text.contains("合计"))
                 || text.contains("各客户") || text.contains("每个客户") || text.contains("哪个客户下单")
                 || text.contains("哪个客户订单") || text.contains("客户下单最多");
-    }
-
-    static List<Map<String, Object>> summarizeByCustomer(PageResponse<SalesOrder> orders) {
-        Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
-        for (SalesOrder order : orders.getContent()) {
-            String name = order.getCustomerName() != null && !order.getCustomerName().isBlank()
-                    ? order.getCustomerName() : "未填写客户";
-            Map<String, Object> row = byName.computeIfAbsent(name, k -> {
-                Map<String, Object> r = new LinkedHashMap<>();
-                r.put("customerName", k);
-                r.put("orderCount", 0);
-                r.put("totalAmount", BigDecimal.ZERO);
-                return r;
-            });
-            row.put("orderCount", (Integer) row.get("orderCount") + 1);
-            BigDecimal amount = order.getTotalAmount() == null ? BigDecimal.ZERO : order.getTotalAmount();
-            row.put("totalAmount", ((BigDecimal) row.get("totalAmount")).add(amount));
-        }
-        List<Map<String, Object>> rows = new ArrayList<>(byName.values());
-        rows.sort((a, b) -> {
-            int c = Integer.compare((Integer) b.get("orderCount"), (Integer) a.get("orderCount"));
-            return c != 0 ? c : ((BigDecimal) b.get("totalAmount")).compareTo((BigDecimal) a.get("totalAmount"));
-        });
-        return rows;
     }
 
     /** spec §8.2 只读查询, 无副作用 */

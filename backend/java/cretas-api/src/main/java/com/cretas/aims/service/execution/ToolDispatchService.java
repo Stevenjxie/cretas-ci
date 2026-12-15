@@ -3052,6 +3052,20 @@ public class ToolDispatchService {
 
     /** 工具 schema 顶层开关: 只有可选参数的工具要不要在执行前让大模型抽可选参数 (默认不抽)。 */
     public static final String EXTRACT_OPTIONAL_FLAG = "x-llm-extract-optional";
+    /**
+     * 只有可选参数的工具点名「这几个可选参数由模型按 schema 描述来填」(值是参数名列表)。
+     * 与 {@link #EXTRACT_OPTIONAL_FLAG} 的区别: 发给模型的 schema 只剩点名的参数, 模型回的别的参数一律不收 ——
+     * 状态 / 日期 / 页码这类已有确定性来源的参数不会被模型顺手「补」一个 (见 StatusFilter 的说明)。
+     * 12-15「哪个客户买得最多」: order_list 的 groupBy 只能靠工具里的整句子串猜, 换个说法就落回普通列表。
+     */
+    public static final String EXTRACT_OPTIONAL_ONLY = "x-llm-extract-optional-only";
+
+    /** {@link #EXTRACT_OPTIONAL_ONLY} 点名且 schema 里确有的参数名; 有必填参数的工具不适用 (空)。 */
+    static List<String> optionalOnlyNames(Map<String, Object> schema, Map<String, Object> properties, boolean optionalOnly) {
+        if (!optionalOnly || !(schema.get(EXTRACT_OPTIONAL_ONLY) instanceof Collection<?> names)) return List.of();
+        return names.stream().filter(String.class::isInstance).map(String.class::cast)
+                .filter(properties::containsKey).distinct().collect(Collectors.toList());
+    }
 
     private abstract static class StrictParameterExtractionException extends RuntimeException {
         abstract String userMessage();
@@ -3157,7 +3171,14 @@ public class ToolDispatchService {
             // 这里每次工具执行都会进来, 不加开关等于给所有只有可选参数的读工具每次多一次大模型调用 (延迟 + 费用)。
             boolean optionalOnly = requiredParams == null || requiredParams.isEmpty();
             boolean guardedOptional = GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName());
-            boolean extractOptional = Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG))
+            List<String> onlyNames = optionalOnlyNames(parametersSchema, properties, optionalOnly);
+            if (!onlyNames.isEmpty()) {
+                properties = new java.util.LinkedHashMap<>(properties);
+                properties.keySet().retainAll(onlyNames);
+                parametersSchema = new java.util.LinkedHashMap<>(parametersSchema);
+                parametersSchema.put("properties", properties);
+            }
+            boolean extractOptional = (Boolean.TRUE.equals(parametersSchema.get(EXTRACT_OPTIONAL_FLAG)) || !onlyNames.isEmpty())
                     && (!guardedOptional || unsupportedConditionsEnabled);
             boolean hasAnyOfGroups = !ToolParameterGroups.groups(parametersSchema).isEmpty();
             if (optionalOnly && !extractOptional && !hasAnyOfGroups) {
@@ -3237,6 +3258,7 @@ public class ToolDispatchService {
                                     raw.put(entry.getKey(), entry.getValue());
                                 }
                             }
+                            if (!onlyNames.isEmpty()) raw.keySet().retainAll(onlyNames);
                             // Grounding may discard a conflicting numeric id. Keep the refusal, never the id.
                             if (tool instanceof LeaveRequestWithdrawTool withdrawal
                                     && withdrawal.conflictingSubject(factoryId, raw, existingParams.get(TRUSTED_ACTOR_KEY))) {
