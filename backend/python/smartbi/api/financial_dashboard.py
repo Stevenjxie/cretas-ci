@@ -742,27 +742,85 @@ async def _business_parameters(request, http_request, factory_id, base, data, hi
     mode = await conversation.business_scope(
         request.question, factory_id, base, subjects, data.get('recommendations') or [], history,
         cache_scope=request_scope(http_request))
-    invalid = '请明确查询期间、产品和所需指标'
+    subject, error, matches = conversation.planned_subject(
+        mode, request.question, subjects, request.analysis_subject)
+    result, period_error = _business_period(request, http_request, base, data, mode, subject, error)
+    condition = mode.get('requiredFilter')
+    items = conversation.metric_items(mode, request.question)
     if mode.get('mode') != 'ai':
-        return base, None, invalid
-    quote, condition = mode.get('periodText'), mode.get('requiredFilter')
-    if any(not isinstance(value, str) or value not in request.question or (value and not value.strip())
-           for value in (quote, condition)):
-        return base, None, invalid
+        code = 'FA_MODEL_ERROR' if mode.get('scopeFailure') else 'FA_NON_AI'
+    elif not _scope_excerpt(condition, request.question):
+        code = 'FA_FILTER_TEXT'
+    else:
+        code = error or period_error or (None if items else 'FA_METRIC')
+    _log_business_scope(factory_id, mode, matches, code)
+    if code:
+        if code == 'FA_MULTIPLE':
+            http_request.state.matching_products = list(matches.values())
+        if code == error:
+            return result, code, None
+        return (result if code == 'FA_METRIC' else base), None, code
+    if subject:
+        result['analysis_subject'] = subject
+    http_request.state.business_subject = subject
+    http_request.state.business_filter = condition
+    http_request.state.business_metrics = items
+    return result, None, None
+
+
+def _log_business_scope(factory_id, mode, matches, code):
+    from common.middleware.correlation import get_correlation_id
+
+    def category(key, allowed):
+        value = mode.get(key)
+        return value if value is None or value in allowed else 'invalid'
+
+    text, periods, metrics = (mode.get(key) for key in ('subjectText', 'periods', 'metrics'))
+    state = ('null' if text is None else 'invalid' if not isinstance(text, str)
+             else 'nonempty' if text else 'empty')
+    record = {
+        'factoryId': factory_id, 'traceId': get_correlation_id(),
+        'plannerMode': category('mode', ('ai', 'rule', 'unavailable')),
+        'model': mode.get('scopeModel'), 'scopeCacheHit': mode.get('cache') == 'hit',
+        'subjectKind': category('subjectKind', ('none', 'group', 'named', 'unknown')),
+        'subjectTextState': state, 'subjectTextLength': len(text) if isinstance(text, str) else None,
+        'matchCount': len(matches) if matches is not None else None,
+        'periodKind': category('periodKind', ('range', 'inherit', 'unknown')),
+        'periodType': type(periods).__name__,
+        'periodCount': len(periods) if isinstance(periods, list) else None,
+        'periods': [{key: isinstance(item, dict) and bool(item.get(key)) for key in ('start', 'end')}
+                    for item in periods] if isinstance(periods, list) else None,
+        'metricType': type(metrics).__name__,
+        'metricCount': len(metrics) if isinstance(metrics, list) else None,
+        'metricTypes': [type(item).__name__ for item in metrics] if isinstance(metrics, list) else None,
+        'reasonCode': code or 'FA_OK',
+    }
+    logger.info("factory_scope %s", json.dumps(record, separators=(',', ':')),
+                extra={'correlation_id': record['traceId']})
+
+
+def _scope_excerpt(value, question):
+    return isinstance(value, str) and value in question and (not value or bool(value.strip()))
+
+
+def _business_period(request, http_request, base, data, mode, subject, error):
+    quote = mode.get('periodText')
+    if not _scope_excerpt(quote, request.question):
+        return base, 'FA_PERIOD_TEXT'
     if bool(quote) != (mode.get('periodKind') == 'range'):
-        return base, None, invalid
-    subject, error = conversation.planned_subject(mode, request.question, subjects, request.analysis_subject)
-    if error:
-        return base, error, None
-    question = request.question.replace(mode['subjectText'], ' ') if mode['subjectText'] else request.question
+        return base, 'FA_PERIOD_KIND'
+    question = request.question
+    if subject and not error and mode.get('subjectText'):
+        question = question.replace(mode['subjectText'], ' ')
     natural, conflict = _natural_analysis_period(
         request, question, base, 'business', _exact_day_ranges(http_request, 'business', data))
     if conflict:
-        return base, None, conflict
+        http_request.state.period_detail = conflict
+        return base, 'FA_NATURAL_PERIOD'
     try:
         periods = configured_blacklake_ask._validated_periods(mode.get('periods'))
     except (ValueError, TypeError):
-        return base, None, '日期无效，请明确一个有效日期范围'
+        return base, 'FA_PERIOD_INVALID'
     if mode.get('periodKind') == 'range' and len(periods) == 1:
         from smartbi.services.factory_charts import sources
         start, end = periods[0].start, periods[0].end
@@ -772,11 +830,11 @@ async def _business_parameters(request, http_request, factory_id, base, data, hi
         if explicit:
             lower, upper = sources.dates(SimpleNamespace(**base))
             if not lower or not (lower <= start <= end <= upper):
-                return base, None, '问题中的自然语言期间与显式期间不一致，请只指定一个期间'
+                return base, 'FA_EXPLICIT_CONFLICT'
         if native_period.calendar_spans(question) or native_period.has_token(question, 'business'):
             bounds = native_period.window_of(natural) or sources.dates(SimpleNamespace(**natural))
             if bounds != (start, end):
-                return base, None, '日期范围不一致，请明确一个期间'
+                return base, 'FA_CALENDAR_CONFLICT'
         result = native_period.window_scope(base, start, end)
         if natural.get(native_period.STOCK_KEY):
             result[native_period.STOCK_KEY] = True
@@ -784,16 +842,44 @@ async def _business_parameters(request, http_request, factory_id, base, data, hi
     elif mode.get('periodKind') == 'inherit' and not periods:
         result = dict(natural)
     else:
-        return base, None, invalid
-    if subject:
-        result['analysis_subject'] = subject
-    items = conversation.metric_items(mode, request.question)
-    if not items:
-        return base, None, invalid
-    http_request.state.business_subject = subject
-    http_request.state.business_filter = condition
-    http_request.state.business_metrics = items
-    return result, None, None
+        return base, 'FA_SCOPE_PERIOD'
+    return result, None
+
+
+def _scope_clarification(request, http_request, factory_id, context, data, subjects, scope, subject_error, code):
+    locale = request_ai_locale(http_request)
+    message, = factory_analysis_prompts(locale, code)
+    answer = message
+    if code == 'FA_NATURAL_PERIOD' and locale == 'zh-CN':
+        answer += ' ' + http_request.state.period_detail
+    prompts = []
+    if subject_error:
+        prompts = factory_analysis_prompts(locale, 'product', 'cancel')
+        if code == 'FA_MULTIPLE':
+            prompts = [str(item.get('label') or item.get('sku') or item['id'])
+                       for item in http_request.state.matching_products]
+            answer += ' ' + ' / '.join(prompts)
+        elif code == 'FA_CATALOG_MISS':
+            answer += factory_analysis_prompts(locale, 'catalog_next')[0]
+    pending = code not in ('FA_METRIC', 'FA_FILTER_TEXT', 'FA_MODEL_ERROR', 'FA_NON_AI') and not subject_error
+    if pending:
+        prompts = factory_analysis_prompts(locale, 'period', 'period_example')
+    conversation.touch_context(context, request.question, [], scope=scope,
+        unresolved_product=True if subject_error else None,
+        unresolved_period=True if pending else (False if getattr(http_request.state, 'business_period_resolved', False) else None),
+        period_error=message if pending else None)
+    # A validated window is safe to report without querying unfiltered facts.
+    window = native_period.window_of(scope)
+    period = data.get('period')
+    if window:
+        start, end = window
+        period = configured_blacklake_ask._period_metadata(scope, f'{start} – {end}', start, end)
+    response = _analysis_response({'period': period, 'sourceErrors': data.get('sourceErrors')},
+        factory_id=factory_id, source=context.source, question=request.question, status='clarification',
+        answer=answer, selected_ids=[], recommendations=[], catalog=[], facts=[], limitations=[message],
+        context_id=context.context_id, subjects=subjects if subject_error else [], follow_up_questions=prompts)
+    response['data']['reasonCode'] = code
+    return response
 
 
 def _natural_analysis_period(request, question, base_scope, source, exact_ranges):
@@ -912,8 +998,9 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
             return bound
     subjects = list(recommendation_data.get('subjects') or [])
     configured_blacklake = getattr(http_request.state, 'configured_blacklake_catalogue', False)
-    if (source == 'business' and not configured_blacklake and planned_scope is None
-            and recommendation_data.get('blacklakeReport') is None):
+    business_plan = (source == 'business' and not configured_blacklake and planned_scope is None
+                     and recommendation_data.get('blacklakeReport') is None)
+    if business_plan:
         natural_scope, subject_error, natural_error = await _business_parameters(
             request, http_request, factory_id, base_scope, recommendation_data)
         resolved_subject = natural_scope.get('analysis_subject')
@@ -933,8 +1020,8 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
                 break
         natural_scope, natural_error = (planned_scope, None) if planned_scope is not None else _natural_analysis_period(
             request, period_question, base_scope, source, _exact_day_ranges(http_request, source, recommendation_data))
-    if natural_error:
-        scope = base_scope
+    if natural_error or (business_plan and subject_error):
+        scope = natural_scope if business_plan else base_scope
         try:
             context = await conversation.create_shared_context(owner, source, upload_id, scope)
         except Exception as exc:
@@ -942,8 +1029,12 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
                 raise HTTPException(exc.status_code, exc.detail) from None
             raise
         try:
-            response = await _render_factory_analysis_turn(request, http_request, factory_id, context,
-                recommendation_data, subjects, None, period_error=natural_error, scope=scope)
+            if business_plan:
+                response = _scope_clarification(request, http_request, factory_id, context, recommendation_data,
+                                                subjects, scope, subject_error, subject_error or natural_error)
+            else:
+                response = await _render_factory_analysis_turn(request, http_request, factory_id, context,
+                    recommendation_data, subjects, None, period_error=natural_error, scope=scope)
             try:
                 await conversation.save_shared_context(context)
             except Exception as exc:
@@ -1055,6 +1146,11 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
         else:
             scope, subject_error, period_error = await _business_parameters(
                 request, http_request, factory_id, explicit_scope, recommendation_data, context.history)
+            if subject_error or period_error:
+                if not allow_stock:
+                    scope.pop(native_period.STOCK_KEY, None)
+                return _scope_clarification(request, http_request, factory_id, context, recommendation_data,
+                    subjects, scope, subject_error, subject_error or period_error)
     else:
         subject, subject_error = conversation.resolve_subject(
             request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake)
