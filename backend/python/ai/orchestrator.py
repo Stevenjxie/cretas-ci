@@ -410,6 +410,7 @@ class Orchestrator:
                 # 已知: 看的是请求语言 (locale), 不是这句话本身的语言 —— 意大利语界面的用户打中文、又碰上粗选失败,
                 # 也会得到这句话而不是向量候选。不按句子猜语言 (不加句子规则)。
                 timing["shortlistFailedNoRecall"] = 1
+                exit_metrics.note_trace("readCoverage", {"selected": [], "reason": "shortlist_unavailable"})
                 if purpose_task is not None:
                     purpose_task.cancel()
                 exit_metrics.set_decision_none_reason("shortlist_unavailable")
@@ -536,6 +537,9 @@ class Orchestrator:
         """
         audit = {"selected": [], "reason": "not_applicable"}
         exit_metrics.note_trace("readCoverage", audit)
+        trace = exit_metrics.get_decision_trace()
+        if trace and trace.get("decisionAttempts"):
+            trace["decisionAttempts"][-1]["readCoverage"] = audit
 
         def decline(reason):
             audit["reason"] = reason
@@ -577,7 +581,6 @@ class Orchestrator:
             return decline("invalid_set")
         winner = max(dist, key=dist.get)
         p = dist[winner]
-        trace = exit_metrics.get_decision_trace()
         log = trace.get("_decision_log") if trace is not None else None
         readable = {"+".join(k) or "NONE": round(v, 4) for k, v in dist.items()}
         audit["probabilities"] = readable

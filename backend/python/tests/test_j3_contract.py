@@ -115,9 +115,47 @@ def test_coverage_audit(monkeypatch, _isolate, question, language, codes, clarif
     res = _do_match(Matcher(act=act, qwen_intent={}), question, language=language,
                     rows=rows, monkeypatch=monkeypatch)
     audit = trace["readCoverage"]
+    attempt = trace["decisionAttempts"][-1]
+    assert set(attempt["candidateCodes"]) == set(codes)
+    assert attempt["probabilities"][NONE_KEY] == pytest.approx(.46)
+    assert attempt["readCoverage"] == audit
     assert audit["reason"] == ("clarify_signal" if clarify else "complete_set")
     assert not _isolate["read_set_calls"] if clarify else res.isMultiIntent
     assert set(audit["selected"]) == (set() if clarify else set(codes))
+
+
+@pytest.mark.usefixtures("aliyun_enabled_offline")
+def test_failed_italian_shortlist_has_no_read_candidates(monkeypatch, _isolate):
+    from ai.legacy_exit_metrics import start_decision_trace
+
+    class FailedMatcher(Matcher):
+        async def shortlist(self, *args):
+            return None
+
+    _models(monkeypatch, _isolate)
+    trace = start_decision_trace()
+    res = _do_match(FailedMatcher(act=PROD_ACT), IT, language="it-IT", monkeypatch=monkeypatch)
+    assert res.bestMatch is None and not _isolate["read_set_calls"]
+    assert trace["shortlistFailure"] == "no_valid_shortlist"
+    assert trace["readCoverage"] == {"selected": [], "reason": "shortlist_unavailable"}
+
+
+def test_daily_replan_cannot_drop_a_filter():
+    frame = pd.DataFrame({"日期": ["2026-10-01", "2026-10-01"], "产量": [4, 9]})
+    plans = iter([
+        {"daily": {"metric": "产量", "stat": ["mean"], "bucket": "none",
+                   "filters": [{"col": "班次", "op": "==", "value": "夜班"}]}},
+        {"operation": {"kind": "calendar", "col": "产量", "window": WINDOW,
+                       "aggregate": "mean_day_total"}},
+    ])
+
+    async def model(prompt, system):
+        return json.dumps({"intent": "compute", "publish": "exact", **next(plans)})
+
+    result = asyncio.run(qa.answer_row_level("只看2026年10月夜班，产量平均到每天是多少？",
+                                           frame, list(frame), model, daily_locale="zh-CN", bind_answer=True))
+    assert not result.facts and not result.answer
+
 
 @pytest.mark.usefixtures("aliyun_enabled_offline")
 def test_reject_partial_or_unoffered_read_set(monkeypatch, _isolate):

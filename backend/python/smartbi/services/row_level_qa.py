@@ -3278,8 +3278,8 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             # Any non-empty marker refuses, whatever its JSON type (str / list / dict / true).
             return RowLevelOutcome("refuse", UNRESOLVED_CONDITION_NOTE.format(condition=condition_name),
                                    plan=plan, missing=condition_name)
-        if retry_scope is not None:
-            operation = plan.get("operation")
+        if retry_scope:
+            operation = plan.get("operation", plan.get("daily"))
             if not isinstance(operation, dict) or any(operation.get(k) != v for k, v in retry_scope.items()):
                 return RowLevelOutcome("uncomputed", plan=plan)
         if intent == "overview":
@@ -3324,9 +3324,9 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             with execution_timer():
                 res = execute_plan(df, vplan, question, field_meta, strict_values=(attempt == 1))
         except PlanError as e:
-            operation = plan.get("operation")
-            if isinstance(operation, dict) and operation.get("kind") == "calendar":
-                # Never let a retry silently widen a failed calendar plan.
+            operation = plan.get("operation", plan.get("daily"))
+            if isinstance(operation, dict) and (operation.get("kind") == "calendar" or "daily" in plan):
+                # Preserve explicit restrictions even when the planner changes daily to calendar.
                 retry_scope = {k: operation[k] for k in ("filters", "window") if operation.get(k)}
             if from_cache:
                 # 同上传的数据也可能变更：严格检查失败时，丢掉缓存并重新规划。
