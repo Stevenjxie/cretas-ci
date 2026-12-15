@@ -2835,11 +2835,13 @@ public class SalesServiceImpl implements SalesService {
         }
 
         if (reservationLedgerService != null) {
-            String warehouseId = warehouseResolver.resolveId(factoryId, normalized);
+            String warehouseId = null;
             for (var row : reservationLedgerService.findActiveRows(factoryId, orderId)) {
                 if (!itemId.toString().equals(row.getSalesOrderItemId())) continue;
-                if (finishedGoodsBatchRepository.findByIdAndFactoryId(row.getFinishedGoodsBatchId(), factoryId)
-                        .filter(batch -> warehouseId.equals(batch.getWarehouseId())).isEmpty()) {
+                if (warehouseId == null) warehouseId = warehouseResolver.resolveId(factoryId, normalized);
+                String reservedWarehouse = finishedGoodsBatchRepository.findByIdAndFactoryId(
+                        row.getFinishedGoodsBatchId(), factoryId).map(FinishedGoodsBatch::getWarehouseId).orElse(null);
+                if (!warehouseId.equals(reservedWarehouse)) {
                     throw new BusinessException(409, ErrorMessages.text("inventory.sourceReservedElsewhere"))
                             .withCode("SOURCE_WAREHOUSE_RESERVATION_CONFLICT")
                             .withHint(ErrorMessages.text("inventory.sourceReservedElsewhereHint"))
@@ -4684,6 +4686,11 @@ public class SalesServiceImpl implements SalesService {
                             ? decimal : new BigDecimal(String.valueOf(value)))
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
             if (recommendedTotal.compareTo(required) != 0) {
+                if (!recommendations.isEmpty() && recommendations.getFirst().get("skippedHolds") instanceof List<?> skipped
+                        && !skipped.isEmpty() && skipped.getFirst() instanceof Map<?, ?> warning) {
+                    throw new BusinessException(409, String.valueOf(warning.get("message")))
+                            .withCode("FG_ALLOCATION_UNKNOWN").withHint(ErrorMessages.text("inventory.holdUnknownHint"));
+                }
                 throw new BusinessException(409, "产品 " + item.getProductName()
                         + " 的客户预留库存不足：需 " + required + UnitDisplayNames.display(item.getUnit())
                         + "，可匹配 " + recommendedTotal + UnitDisplayNames.display(item.getUnit()))
@@ -5420,15 +5427,35 @@ public class SalesServiceImpl implements SalesService {
         java.util.Set<String> heldBatchesSkipped = new java.util.LinkedHashSet<>();
 
         List<String> blockedReservationBatches = new ArrayList<>();
-        String sourceOrderItemId = salesOrder != null && reservationLedgerService != null
-                ? resolvePostedSalesOrderItem(item, salesOrder.getItems()).getId().toString() : null;
+        String sourceOrderItemId = null;
+        java.util.Set<String> reservedBatchIds = new java.util.HashSet<>();
+        if (salesOrder != null && reservationLedgerService != null) {
+            var rows = reservationLedgerService.findActiveRows(factoryId, salesOrderId).stream()
+                    .filter(row -> row.getSalesOrderItemId() != null
+                            && Objects.equals(item.getProductTypeId(), row.getProductTypeId()))
+                    .toList();
+            // An ambiguous legacy line can still use free stock, never another line's reservation.
+            if (!rows.isEmpty() && (item.getSalesOrderItemId() != null || salesOrder.getItems().stream()
+                    .filter(line -> Objects.equals(item.getProductTypeId(), line.getProductTypeId())).count() == 1)) {
+                sourceOrderItemId = resolvePostedSalesOrderItem(item, salesOrder.getItems()).getId().toString();
+                for (var row : rows) {
+                    if (sourceOrderItemId.equals(row.getSalesOrderItemId())) reservedBatchIds.add(row.getFinishedGoodsBatchId());
+                }
+            }
+        }
         // Exhaust this line across batches before spending free stock. Anonymous legacy holds come last.
         for (ShipmentPool pool : ShipmentPool.values()) {
             if (remaining.signum() <= 0) break;
-            if (pool == ShipmentPool.ORDER_LINE && sourceOrderItemId == null) continue;
+            if (pool == ShipmentPool.ORDER_LINE && reservedBatchIds.isEmpty()) continue;
             if (prestockedCustomerStock && pool != ShipmentPool.ORDER_LINE) break;
+            if (pool == ShipmentPool.LEGACY && salesOrder != null && reservationLedgerService != null
+                    && sourceOrderItemId == null) {
+                resolvePostedSalesOrderItem(item, salesOrder.getItems());
+            }
             for (FinishedGoodsBatch candidate : batches) {
                 if (remaining.signum() <= 0) break;
+                if (pool == ShipmentPool.ORDER_LINE && (!reservedBatchIds.contains(candidate.getId())
+                        || candidate.getReservedQuantity() == null || candidate.getReservedQuantity().signum() <= 0)) continue;
                 FinishedGoodsBatch batch = lockAutomaticShipmentBatch(factoryId, candidate);
                 BigDecimal free = batch.getAvailableQuantity();
                 BigDecimal limit;
