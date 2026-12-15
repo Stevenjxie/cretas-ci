@@ -296,9 +296,7 @@ class ReviewedToolListShapeContractTest {
             if (name.equals("getFinanceReport")) return Map.of("totalRevenue",AMOUNT,"totalCost",AMOUNT,"totalOrders",17);
             if (name.equals("getPurchaseStatistics")) return Map.of("monthlyPurchaseAmount",AMOUNT,"totalOrders",17,"pendingCount",4);
             if (name.equals("getDashboardOverview") && scenario.variant().equals("nested-bom-chart-export")) {
-                var entry = bean(Class.forName(PREFIX+"dto.bom.BomCostSummaryDTO$MaterialCostItem"));
-                return Map.of("chartConfig",Map.of("dataset",Map.of("source",List.of(entry))),
-                        "table",Map.of("data",List.of(entry)),"count",17);
+                return dashboardFixture();
             }
             if (name.equals("getDashboard")) return Map.of("date",DATE.toString(),"lines",List.of(Map.of("batchNumber","PB-2180","quantity",17)));
             if (name.toLowerCase(Locale.ROOT).contains("attendance")) return Map.of("totalRecords",17,"normalCount",11);
@@ -420,7 +418,6 @@ class ReviewedToolListShapeContractTest {
             Map.entry("transfer_detail", List.of("/data/transfer/totalAmount")),
             Map.entry("processing_batch_detail", List.of("/data/costData/laborCost", "/data/costData/totalCost", "/data/costData/unitCost")),
             Map.entry("voucher_generate", List.of("/data/data/entries/0/credit", "/data/data/entries/0/debit", "/data/data/totalCredit", "/data/data/totalDebit")),
-            Map.entry("report_dashboard_overview#nested-bom-chart-export", List.of("/data/data/chartConfig/dataset/source/0/subtotal", "/data/data/chartConfig/dataset/source/0/unitPrice", "/data/data/table/data/0/subtotal", "/data/data/table/data/0/unitPrice")),
             Map.entry("shipment_query", List.of("/data/content/0/unitPrice", "/data/content/0/totalAmount")),
             Map.entry("shipment_by_customer", List.of("/data/content/0/unitPrice", "/data/content/0/totalAmount")));
     // SEC-COUNTERPARTY-FIELDS: objects that CounterpartyStatisticsResponse projects for the denied caller.
@@ -448,6 +445,51 @@ class ReviewedToolListShapeContractTest {
                 .map(scenario -> Arguments.of(scenario.path() + " " + scenario.label(), scenario));
     }
 
+    private static Map<String, Object> dashboardFixture() throws Exception {
+        var entry = bean(Class.forName(PREFIX + "dto.bom.BomCostSummaryDTO$MaterialCostItem"));
+        return Map.of("chartConfig", Map.of("dataset", Map.of("source", List.of(entry))),
+                "table", Map.of("data", List.of(entry)), "count", 17,
+                "summary", Map.of("totalBatches", 17, "activeBatches", 0, "totalAmount", AMOUNT),
+                "todayStats", Map.of("todayOutputKg", 23, "unitPrice", AMOUNT));
+    }
+
+    // Exercise the original four price paths independently of the snapshot's field allowlist.
+    @org.junit.jupiter.api.Test
+    void nestedBomPricesAreMaskedWhenSerialized() throws Exception {
+        var payload = Map.of("data", dashboardFixture());
+        var allowed = mapper.readTree(ToolResultPriceMask.writeSuccess(mapper, "report_dashboard_overview", payload, spec -> true));
+        var denied = mapper.readTree(ToolResultPriceMask.writeSuccess(mapper, "report_dashboard_overview", payload, spec -> false));
+        for (String path : List.of("/data/data/chartConfig/dataset/source/0/subtotal",
+                "/data/data/chartConfig/dataset/source/0/unitPrice",
+                "/data/data/table/data/0/subtotal",
+                "/data/data/table/data/0/unitPrice")) {
+            assertThat(allowed.at(path).decimalValue()).as(path).isEqualByComparingTo(AMOUNT);
+            assertThat(denied.at(path).isNull()).as(path).isTrue();
+            String quantity = path.substring(0, path.lastIndexOf('/')) + "/actualQuantity";
+            assertThat(denied.at(quantity).asInt()).isEqualTo(17);
+            assertThat(allowed.at(quantity)).isEqualTo(denied.at(quantity));
+        }
+    }
+
+    private static void checkSnapshot(JsonNode wire, boolean populated) {
+        var snapshot = wire.at("/data/data");
+        assertThat(snapshot.size()).isEqualTo(3);
+        assertThat(snapshot.has("chartConfig") || snapshot.has("table")).isFalse();
+        assertThat(wire.toString()).doesNotContain(AMOUNT.toPlainString());
+        assertThat(snapshot.path("summary")).isEqualTo(mapper.valueToTree(populated
+                ? Map.of("totalBatches", 17, "activeBatches", 0) : Map.of()));
+        assertThat(snapshot.path("todayStats")).isEqualTo(mapper.valueToTree(populated
+                ? Map.of("todayOutputKg", 23) : Map.of()));
+        String timestamp = wire.at("/data/generatedAt").asText();
+        Instant.parse(timestamp);
+        String message = snapshot.path("snapshotMessage").asText();
+        assertThat(message).contains(timestamp, "生产仪表盘");
+        assertThat(wire.at("/data/message").asText()).isEqualTo(message);
+        String normalized = message.replace(timestamp, "generated time");
+        ((ObjectNode) snapshot).put("snapshotMessage", normalized);
+        ((ObjectNode) wire.path("data")).put("message", normalized);
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("shapes")
     void registeredRowsPreserveTheirNonPriceValuesAndWireShape(String label, Case scenario) throws Exception {
@@ -466,6 +508,11 @@ class ReviewedToolListShapeContractTest {
             assertThat(choices.isArray()).isTrue();
             assertThat(choices).hasSize(2).allSatisfy(choice ->
                     assertThat(choice.path("summary").isNull()).isTrue());
+        }
+        if ("report_dashboard_overview".equals(tool.getToolName())) {
+            boolean populated = scenario.variant().equals("nested-bom-chart-export");
+            checkSnapshot(allowed, populated);
+            checkSnapshot(restricted, populated);
         }
         normalizeGeneratedTime(allowed);
         normalizeGeneratedTime(restricted);

@@ -18,6 +18,12 @@ public final class LowStockAlertText {
     }
 
     public static String message(LowStockAssessment assessment, Map<String, Object> data, String warningMessage) {
+        String source = "来源：当前可见原料库存与安全库存设置，快照 " + java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        data.put("stockSource", source);
+        return describe(assessment, data, warningMessage) + "\n" + source;
+    }
+
+    private static String describe(LowStockAssessment assessment, Map<String, Object> data, String warningMessage) {
         var missing = assessment.missingThresholds();
         int missingCount = missing.size();
         var preview = List.copyOf(missing.subList(0, Math.min(missingCount, MAX_MISSING_THRESHOLD_ITEMS)));
