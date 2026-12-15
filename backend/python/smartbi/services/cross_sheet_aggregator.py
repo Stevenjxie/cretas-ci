@@ -160,7 +160,7 @@ class CrossSheetAggregator:
             charts = self._build_comparison_charts(kpi_comparison, all_sheet_data)
 
             # BI-PRICE-R2 L3: the hidden tier uses its own quantity-only prompt version.
-            prompt_version = "cross-sheet-summary-v4" if can_view_prices else "cross-sheet-summary-qty-v1"
+            prompt_version = "cross-sheet-summary-v5" if can_view_prices else "cross-sheet-summary-qty-v1"
             key = result_key(cache_scope, "cross-sheet-summary", (all_sheet_data, kpi_comparison),
                              prompt_version=prompt_version, model_version="insights-routing-v1")
             llm_fallback = False

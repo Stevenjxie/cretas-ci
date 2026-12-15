@@ -8,6 +8,8 @@ STYLE = (
     "用中文短段落，结论先行，再解释依据和可执行建议。不要寒暄、自问自答、展示演算、"
     "使用 Markdown 或字段代码。仅引用系统提供的数字，不估算或补造数字。"
 )
+# Matching the unit already covers trailing qualifiers such as 两万多 or 三千余.
+_CHINESE_AMOUNT = re.compile(r"[零一二两三四五六七八九十百千万亿]\s*[万千百块元]")
 _LABELS = {key: field["synonyms"][0] for key, field in STANDARD_FIELDS.items() if field["synonyms"]}
 _LABELS["bom"] = "物料清单"
 _LABELS["sales_revenue"] = _LABELS["revenue"]
@@ -60,6 +62,10 @@ def _citations(facts: str) -> set[str]:
 def commentary(text: str, facts: str) -> str:
     """Retain independent explanations even after unsupported claims."""
     quotes = _citations(facts)
+    exact_amounts = {
+        clause.replace(" ", "") for clause in re.split(r"[。，\n]", facts)
+        if _CHINESE_AMOUNT.search(clause)
+    }
     lines = []
     for raw in text.splitlines():
         line = re.sub(r"[*#\x60~]|__|^\s*[-+>•]\s+", "", raw).strip()
@@ -76,7 +82,7 @@ def commentary(text: str, facts: str) -> str:
             if re.search(r"[？?]|重新计算|自问自答", sentence):
                 continue
             if re.search(
-                r"百分之|为零|[零一二三四五六七八九十百千万亿]+(?:元|成|倍|个百分点)|排名|第[一二三]|最高|最低|最优|最差|"
+                r"百分之|为零|[零一二两三四五六七八九十百千万亿]+(?:成|倍|个百分点)|排名|第[一二三]|最高|最低|最优|最差|"
                 r"高于|低于|超过|领先|垫底|居首|居末|合计|总计|相加",
                 sentence,
             ):
@@ -84,9 +90,13 @@ def commentary(text: str, facts: str) -> str:
             # A quote must occupy the whole opening clause. Substring
             # matching would accept a different product with the same suffix.
             claim, _, rest = sentence.partition("，")
-            if re.search(r"\d|[%％‰]", rest):
+            if re.search(r"\d|[%％‰]", rest) or _CHINESE_AMOUNT.search(rest):
                 continue
-            if re.search(r"\d|[%％‰]", claim) and claim.rstrip("。；！!").replace(" ", "") not in quotes:
+            compact = claim.rstrip("。；！!").replace(" ", "")
+            if _CHINESE_AMOUNT.search(claim):
+                if compact not in exact_amounts:
+                    continue
+            elif re.search(r"\d|[%％‰]", claim) and compact not in quotes:
                 continue
             kept.append(sentence)
         clean = "".join(kept)

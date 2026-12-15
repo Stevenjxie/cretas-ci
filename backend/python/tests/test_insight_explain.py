@@ -60,6 +60,8 @@ def test_quoted_explanation(subject):
 
 
 @pytest.mark.parametrize("bad", [
+    "可节省约两万", "损失三千块", "多花了两千多", "节约两万多", "损失三千余",
+    "多花五百", "少付八块", "黄油鸡毛利率28.0%，预计可节省两万",
     "黄油鸡毛利率为44.9%", "五香豆干（28.0%）", "黄油鸡毛利率28.1%",
     "黄油鸡毛利率为三成", "黄油鸡毛利率居首", "黄油鸡毛利率最高", "五香豆干毛利率最低", "黄油鸡高于五香豆干",
     "黄油鸡毛利率为28.0%，排名第一", "两表合计收入939.00", "月表毛利率36.2%",
@@ -67,6 +69,15 @@ def test_quoted_explanation(subject):
 ])
 def test_unverified_claims(bad):
     assert commentary(bad + "。建议复核定价。", FACTS) == "建议复核定价。"
+
+
+@pytest.mark.parametrize("amount", ["两万", "三千块", "两万元", "20,000.00 元"])
+def test_amount_requires_exact_opening_fact(amount):
+    fact = f"原料成本为{amount}"
+    text = fact + "，建议核对采购单。"
+    assert commentary(text, fact + "。") == text
+    assert commentary(text.replace("原料", "人工"), fact + "。") == ""
+    assert commentary("建议复核，" + fact + "。", fact + "。") == ""
 
 
 @pytest.mark.asyncio
@@ -105,6 +116,14 @@ async def test_general_analysis_separates_identical_paste_and_batch(monkeypatch)
     web = SimpleNamespace(headers={}, state=SimpleNamespace(factory_id="TEST", user_id=42, role="factory_super_admin"))
     monkeypatch.setattr(route_client, "call_chain", reply("建议复核原料消耗。"))
     keys = []
+    versions = []
+    make_key = chat._make_chat_cache_key
+
+    def record_version(*args, **kwargs):
+        versions.append(kwargs["text_version"])
+        return make_key(*args, **kwargs)
+
+    monkeypatch.setattr(chat, "_make_chat_cache_key", record_version)
     monkeypatch.setattr(chat, "_chat_cache_get", lambda key: keys.append(key))
     for marker in (False, True):
         request = chat.GeneralAnalysisRequest(query=COST, batch_cost=marker, allow_tenant_data_fallback=False)
@@ -112,6 +131,7 @@ async def test_general_analysis_separates_identical_paste_and_batch(monkeypatch)
         assert "建议复核原料消耗" in result.answer
         assert result.answer.startswith("本批次总成本") == bool(marker)
     assert len(set(keys)) == 2
+    assert versions == ["chat-general-text-v4", "chat-general-text-v5"]
 
 
 # Canada local 27B, 5243+5244 v3 replay. Only the standalone advice survived.
@@ -163,7 +183,7 @@ async def test_cross_explanation_contract(monkeypatch, raw, expected):
     assert "禁止输出数字" in system["content"]
     assert "原因和建议分别成句" in user["content"]
     assert user["content"].endswith(CROSS_FACTS)
-    assert versions == ["cross-sheet-summary-v4"]
+    assert versions == ["cross-sheet-summary-v5"]
 
 
 @pytest.mark.parametrize("bad", [
