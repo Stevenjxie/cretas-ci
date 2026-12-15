@@ -540,7 +540,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
 
     private void verifyCostEntry(String anchor, LocalDate day, String orderId) {
         new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
-                new org.springframework.core.io.ClassPathResource("db/flyway/V20261215_6789__pending_semi_cost_entry.sql"))
+                new org.springframework.core.io.ClassPathResource("db/flyway/V20261215_6791__pending_semi_cost_entry.sql"))
                 .execute(jdbc.getDataSource());
         var account = new com.cretas.aims.entity.User();
         account.setId(7L);
@@ -694,7 +694,7 @@ class PlanCancelAfterMaterialReturnPostgresContractTest {
         assertThatThrownBy(call::run).isInstanceOfSatisfying(BusinessException.class, ex -> {
             assertThat(ex.getCode()).isEqualTo(409);
             assertThat(ex.getErrorCode()).isEqualTo(code);
-            if ("SEMI_COST_UNIT".equals(code)) assertThat(ex.getActionHint()).isNotBlank();
+            assertThat(ex.getActionHint()).isNotBlank().doesNotStartWith("semiCost.");
         });
     }
 

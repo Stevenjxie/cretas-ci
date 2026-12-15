@@ -73,12 +73,15 @@ public class PendingSemiCostService {
     }
 
     private BusinessException conflict(String reason) {
-        return new BusinessException(409, ErrorMessages.text("semiCost." + reason)).withCode("SEMI_COST_" + reason);
+        String key = "semiCost." + reason;
+        return new BusinessException(409, ErrorMessages.text(key))
+                .withCode("SEMI_COST_" + reason)
+                .withHint(ErrorMessages.text(key + ".hint"));
     }
 
     private void requireEquivalent(String factory, String valuation, String submitted) {
         if (submitted == null || !units.areEquivalent(factory, valuation, submitted)) {
-            throw conflict("UNIT").withHint(ErrorMessages.text("semiCost.unitHint"));
+            throw conflict("UNIT");
         }
     }
 
