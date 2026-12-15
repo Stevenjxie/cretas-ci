@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 import pandas as pd
 
+from ._test_postgres import workflow_dsn
 from . import detail_store, details, engine, purchase_inventory, trusted_business_sources
 from .conversation import joint_family_requirements
 
@@ -92,12 +93,14 @@ def test_engine_full_build_and_planner_use_exact_purchase_inventory_family():
 
 
 def test_real_pg_purchase_lineage_and_inventory_matrix():
-    dsn = os.getenv("DETAIL_STORE_TEST_PG_URL") or os.getenv("COMMERCE_JOINT_TEST_PG_URL")
-    if not dsn:
-        import pytest
-        pytest.skip("owned disposable PostgreSQL DSN required")
-    target = urlparse(dsn)
-    assert target.hostname in {"127.0.0.1", "localhost"} and target.port == 55439
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("DETAIL_STORE_TEST_PG_URL") or os.getenv("COMMERCE_JOINT_TEST_PG_URL")
+        if not dsn:
+            import pytest
+            pytest.skip("owned disposable PostgreSQL DSN required")
+        target = urlparse(dsn)
+        assert target.hostname in {"127.0.0.1", "localhost"} and target.port == 55439
     asyncpg = __import__("asyncpg")
 
     async def run():

@@ -267,6 +267,8 @@ jobs:
           # 托管: services 容器映射出的端口; 自建: 上一步的临时 Redis (run 里回退到 LOCAL_REDIS_URL)。
           SMARTBI_TEST_ANALYSIS_REDIS_URL: ${{ job.services.redis.ports[6379] && format('redis://127.0.0.1:{0}/0', job.services.redis.ports[6379]) || '' }}
           SMARTBI_TEST_REQUIRE_ANALYSIS_REDIS: "1"
+          # smartbi/services includes factory_charts. Fail if the PG wrapper is missing.
+          REQUIRE_FACTORY_CHARTS_PG: "1"
           PYTEST_ADDOPTS: -v
         run: |
           # ⚠️ `|| true`: 清单**全是注释**时 grep 返回 1。当前 GHA 默认 shell 是

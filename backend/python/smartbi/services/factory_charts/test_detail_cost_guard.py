@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import pandas as pd
 import pytest
 
+from ._test_postgres import workflow_dsn
 from . import cost_authorization, detail_store, details, engine, newstock_buckets
 
 
@@ -289,11 +290,13 @@ def test_prepared_stock_contract_keeps_verified_bucket_dimension_after_cost_colu
 
 @pytest.mark.asyncio
 async def test_real_shared_mixed_unit_cost_snapshots_filter_columns_and_recheck_authority(monkeypatch):
-    dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL") or os.getenv("DETAIL_STORE_TEST_PG_URL")
-    if not dsn:
-        pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
-    target = urlparse(dsn)
-    assert target.hostname in ("localhost", "127.0.0.1") and target.port == 55439
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("FACTORY_SELECTION_TEST_PG_URL") or os.getenv("DETAIL_STORE_TEST_PG_URL")
+        if not dsn:
+            pytest.skip("set FACTORY_SELECTION_TEST_PG_URL for disposable PostgreSQL")
+        target = urlparse(dsn)
+        assert target.hostname in ("localhost", "127.0.0.1") and target.port == 55439
     asyncpg = pytest.importorskip("asyncpg")
     admin = await asyncpg.connect(dsn)
     schema = "cost_guard_" + uuid.uuid4().hex

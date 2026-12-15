@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import asyncpg
 import pytest
 
+from ._test_postgres import workflow_dsn
 from . import conversation, sources
 from .test_exit_guard import choose  # noqa: F401
 from .test_native_relative_period import ask, clean_details, harness  # noqa: F401
@@ -113,10 +114,12 @@ async def test_stock_ranking_keeps_full_names_and_one_line_per_unit(choose, monk
 
 
 async def test_stock_minimum_sql_filters_other_factories_and_material_ids(monkeypatch):
-    dsn = os.getenv("CBI_PG_TEST_DSN")
-    if not dsn:
-        pytest.skip("requires task-owned PostgreSQL")
-    assert urlsplit(dsn).hostname == "127.0.0.1" and urlsplit(dsn).port == 55439
+    dsn = workflow_dsn()
+    if dsn is None:
+        dsn = os.getenv("CBI_PG_TEST_DSN")
+        if not dsn:
+            pytest.skip("requires task-owned PostgreSQL")
+        assert urlsplit(dsn).hostname == "127.0.0.1" and urlsplit(dsn).port == 55439
     conn = await asyncpg.connect(dsn)
 
     class Pool:
