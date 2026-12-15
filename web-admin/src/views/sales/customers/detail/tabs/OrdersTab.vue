@@ -1,9 +1,9 @@
 <!--
   Sprint 4 W1 S-CUSTOMER-TAB-1: tab 7 销售单 by customer.
   Backend: GET /api/mobile/{factoryId}/sales/orders/by-customer?customerId= (Phase C C1).
-  RBAC: canViewPrice mask on totalAmount / paidAmount columns per spec §7.2.
+  RBAC: canViewSales mask on totalAmount / paidAmount columns per spec §7.2.
   组件: Nuxt UI 迁移第5批 (UTable / UBadge / UButton / UEmpty / UAlert / USkeleton / UPagination) + --cs-*。
-  金额列无 canViewPrice 时显示 **** (与迁移前同一判断)。
+  金额列无 canViewSales 时显示 **** (与迁移前同一判断)。
 -->
 <template>
   <div class="orders-tab">
@@ -32,11 +32,11 @@
           <UBadge :color="badgeColor(salesOrderStatusTagType(row.original.status))" variant="soft" data-testid="order-status">{{ salesOrderStatusText(row.original.status) }}</UBadge>
         </template>
         <template #totalAmount-cell="{ row }">
-          <span v-if="canViewPrice" class="num">{{ formatMoney(row.original.totalAmount) }}</span>
+          <span v-if="canViewSales" class="num">{{ formatMoney(row.original.totalAmount) }}</span>
           <span v-else class="masked">****</span>
         </template>
         <template #paidAmount-cell="{ row }">
-          <span v-if="canViewPrice" class="num">{{ formatMoney(row.original.paidAmount) }}</span>
+          <span v-if="canViewSales" class="num">{{ formatMoney(row.original.paidAmount) }}</span>
           <span v-else class="masked">****</span>
         </template>
         <template #actions-cell="{ row }">
@@ -59,7 +59,7 @@ import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { ElMessage } from 'element-plus';
 import { storeToRefs } from 'pinia';
 import { useAuthStore } from '@/store/modules/auth';
-import { usePermissionStore } from '@/store/modules/permission';
+import { useSalesAmountVisibility } from '@/views/sales/useSalesAmountVisibility';
 import { get } from '@/api/request';
 import { badgeColor } from '@/utils/csBadge';
 import { salesOrderStatusText, salesOrderStatusTagType } from '@/views/sales/orders/salesOrderStatusDisplay';
@@ -88,8 +88,7 @@ const props = defineProps<{ customerId: string }>();
 const router = useRouter();
 const authStore = useAuthStore();
 const { factoryId } = storeToRefs(authStore);
-const permissionStore = usePermissionStore();
-const { canViewPrice } = storeToRefs(permissionStore);
+const canViewSales = useSalesAmountVisibility();
 
 const state = ref<'loading' | 'ready' | 'empty' | 'error'>('loading');
 const errorMsg = ref('');

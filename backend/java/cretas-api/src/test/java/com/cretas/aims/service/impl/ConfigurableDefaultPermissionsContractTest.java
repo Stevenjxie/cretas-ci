@@ -128,4 +128,27 @@ class ConfigurableDefaultPermissionsContractTest {
         assertThat(both(FactoryUserRole.finance_manager, code)).isTrue();
         assertThat(both(FactoryUserRole.sales_manager, code)).isFalse();
     }
+
+    @Test
+    void salesAmountCanChangeWithoutChangingPurchasePriceOrMenu() {
+        String code = com.cretas.aims.security.PriceSensitive.SALES;
+        assertThat(code).isEqualTo("sales_amount:view");
+        assertThat(PermissionServiceImpl.personalGrantKeyOf(code)).isNull();
+        assertThat(ThresholdKeys.isGating(ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW)).isTrue();
+        for (var role : FactoryUserRole.values()) {
+            assertThat(both(role, code)).as(role.name()).isEqualTo(both(role, "procurement:price:view"));
+        }
+        var viewer = user(9, FactoryUserRole.viewer);
+        var prices = new com.cretas.aims.security.PriceVisibility(service);
+        ReflectionTestUtils.setField(service, "factoryConfigRepo", mock(com.cretas.aims.repository.config.FactoryModuleConfigRepository.class));
+        ReflectionTestUtils.setField(service, "platformRepo", mock(com.cretas.aims.repository.permission.PlatformRolePermissionRepository.class));
+        boolean menu = service.hasPermission(viewer, "sales:read");
+        when(thresholds.getString("F100", ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                .thenReturn("viewer");
+        assertThat(prices.canView(viewer, code)).isTrue();
+        assertThat(service.hasPermission(viewer, "procurement:price:view")).isFalse();
+        assertThat(service.hasPermission(viewer, "sales:read")).isEqualTo(menu);
+        assertThat(both(FactoryUserRole.procurement_manager, code)).isFalse();
+        assertThat(both(FactoryUserRole.procurement_manager, "procurement:price:view")).isTrue();
+    }
 }

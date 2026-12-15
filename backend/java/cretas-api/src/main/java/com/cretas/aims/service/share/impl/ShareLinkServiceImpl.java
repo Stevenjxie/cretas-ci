@@ -51,6 +51,20 @@ public class ShareLinkServiceImpl implements ShareLinkService {
     ).toCharArray();
     private static final int TOKEN_LENGTH = 32;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.repository.UserRepository users;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.PriceVisibility visibility;
+
+    // An existing public link must also lose prices when its issuer loses access.
+    private boolean issuerCanShareSales(String factoryId, Long userId) {
+        return users != null && visibility != null && userId != null
+                && users.findByIdAndFactoryId(userId, factoryId)
+                .filter(u -> Boolean.TRUE.equals(u.getIsActive()) && u.getDeletedAt() == null)
+                .map(u -> visibility.canView(u, com.cretas.aims.security.PriceSensitive.SALES))
+                .orElse(false);
+    }
+
     private final ShareLinkRepository shareLinkRepository;
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final SalesOrderRepository salesOrderRepository;
@@ -76,7 +90,7 @@ public class ShareLinkServiceImpl implements ShareLinkService {
                 .factoryId(factoryId)
                 .entityType(entityType)
                 .entityId(entityId)
-                .includePrice(includePrice)
+                .includePrice(includePrice && (!ENTITY_TYPE_SO.equals(entityType) || issuerCanShareSales(factoryId, userId)))
                 .expiresAt(expiresAt)
                 .createdBy(userId)
                 .createdAt(LocalDateTime.now())
@@ -102,6 +116,7 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         // Hydrate the entity payload, filtering prices when needed.
         Map<String, Object> payload;
         String entityLabel;
+        boolean showPrice = Boolean.TRUE.equals(link.getIncludePrice());
         if (ENTITY_TYPE_PO.equals(link.getEntityType())) {
             PurchaseOrder po = purchaseOrderRepository.findById(link.getEntityId())
                     .orElseThrow(() -> new ResourceNotFoundException(
@@ -112,7 +127,9 @@ public class ShareLinkServiceImpl implements ShareLinkService {
             SalesOrder so = salesOrderRepository.findById(link.getEntityId())
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "SalesOrder", "id", link.getEntityId()));
-            payload = buildSalesOrderPayload(so, link.getIncludePrice());
+            showPrice = showPrice && link.getFactoryId().equals(so.getFactoryId())
+                    && issuerCanShareSales(link.getFactoryId(), link.getCreatedBy());
+            payload = buildSalesOrderPayload(so, showPrice);
             entityLabel = so.getOrderNumber();
         } else {
             // Defensive: schema/code drift safeguard.
@@ -130,7 +147,7 @@ public class ShareLinkServiceImpl implements ShareLinkService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("entityType", link.getEntityType());
         result.put("entityLabel", entityLabel);
-        result.put("includePrice", link.getIncludePrice());
+        result.put("includePrice", showPrice);
         result.put("expiresAt", link.getExpiresAt());
         result.put("payload", payload);
         return result;

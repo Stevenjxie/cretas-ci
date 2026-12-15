@@ -61,26 +61,26 @@ public class SalesOrderItem extends BaseEntity {
     @Column(name = "unit", nullable = false, length = 20)
     private String unit;
 
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "unit_price", precision = 15, scale = 4)
     private BigDecimal unitPrice;
 
     /** 价格来源: CUSTOMER 客户专属价 / GLOBAL 统一价 / LAST_DEAL 最近成交 / MANUAL 手填; 历史行 null=未记录。 */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "price_source", length = 16)
     private String priceSource;
 
     /** 价格来源说明快照 (价目表名称或来源订单号)。 */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "price_ref", length = 200)
     private String priceRef;
 
     /** Approved gross unit price, captured only for newly validated quote orders. */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "quoted_gross_unit_price", precision = 15, scale = 2)
     private BigDecimal quotedGrossUnitPrice;
 
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "discount_rate", precision = 5, scale = 2)
     private BigDecimal discountRate = BigDecimal.ZERO;
 
@@ -124,7 +124,7 @@ public class SalesOrderItem extends BaseEntity {
     private BigDecimal costUnitPrice;
 
     /** 税率 (%) */
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     @Column(name = "tax_rate", precision = 5, scale = 2)
     private BigDecimal taxRate;
 
@@ -251,7 +251,7 @@ public class SalesOrderItem extends BaseEntity {
 
     /** 行金额 = 数量 × 单价. Price-sensitive: returns null when unitPrice stripped. */
     @Transient
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     public BigDecimal getLineAmount() {
         // Defensive null guard — unitPrice is @PriceSensitive, stripped to null
         // for warehouse_manager. Return null (not ZERO) to signal "not visible" vs "free".
@@ -285,7 +285,7 @@ public class SalesOrderItem extends BaseEntity {
      * (未税) 和 {@code lineAmountWithTax} (含税) 双值, 对标 PO D-11 已实现的功能.
      */
     @Transient
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     public BigDecimal getLineAmountWithTax() {
         BigDecimal amount = getLineAmount();
         // Defensive: getLineAmount() returns null when unitPrice stripped.
@@ -309,7 +309,7 @@ public class SalesOrderItem extends BaseEntity {
      * 无 writer)。这里提供逐行计算, 供 {@code updateOrderDeliveryStatus} 汇总回写。
      */
     @Transient
-    @PriceSensitive
+    @PriceSensitive(permission = PriceSensitive.SALES)
     public BigDecimal getShippedAmount() {
         if (unitPrice == null) return null;
         BigDecimal delivered = deliveredQuantity != null ? deliveredQuantity : BigDecimal.ZERO;

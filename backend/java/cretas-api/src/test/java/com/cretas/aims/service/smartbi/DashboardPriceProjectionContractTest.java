@@ -41,6 +41,8 @@ import com.cretas.aims.security.PlatformRoleBoundary;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.canvas.ThresholdKeys;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
 import com.cretas.aims.service.smartbi.chart.AdaptiveChartGenerator;
 import com.cretas.aims.service.smartbi.impl.SmartBIServiceImpl;
 import com.cretas.aims.utils.JwtUtil;
@@ -114,6 +116,7 @@ class DashboardPriceProjectionContractTest {
     private MockMvc analysisMvc;
     /** Role and id of the signed caller. */
     private String caller = "equipment_admin";
+    private final ThresholdResolverService thresholds = mock(ThresholdResolverService.class);
 
     @BeforeEach
     void setUp() {
@@ -121,6 +124,7 @@ class DashboardPriceProjectionContractTest {
         grant("-", "-");
         var permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", configs);
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         ReflectionTestUtils.setField(permissions, "platformRepo", mock(PlatformRolePermissionRepository.class));
         var prices = new InsightPriceAccess(users, new PriceVisibility(permissions));
 
@@ -735,8 +739,10 @@ class DashboardPriceProjectionContractTest {
     }
 
     private void grant(String salesLevel, String financeLevel) {
+        when(thresholds.getString(FACTORY, ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW, null))
+                .thenReturn("r".equals(salesLevel) ? "equipment_admin" : "");
         config.setRoleModuleOverride(Map.of("equipment_admin",
-                Map.of("analytics", "r", "sales", salesLevel, "finance", financeLevel)));
+                Map.of("analytics", "r", "sales", "r", "finance", financeLevel)));
     }
 
     private void assertNoAmounts(String response) {

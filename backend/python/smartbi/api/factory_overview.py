@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 import smartbi.config as smartbi_config
 from client_requirement.completeness_calculator import _java_user_has_any_permission
 from common.tenant_identity import caller_factory, caller_user_id
-from smartbi.services.dashboard_price_projection import amounts_visible, platform_reader, restrict
+from smartbi.services.dashboard_price_projection import platform_reader, restrict
 
 router = APIRouter()
 
@@ -117,14 +117,11 @@ def summarize(status_rows: List[Dict[str, Any]], customer_rows: List[Dict[str, A
 async def _sales_amounts_visible(request: Request, factory_id: str) -> bool:
     if platform_reader(request):
         return True
-    # 销售/财务可读不代表有通用金额权限。两项均由 Java 按当前用户的配置判定。
-    if not await amounts_visible(request):
-        return False
     user_id = caller_user_id(request)
     if user_id is None:
         return False
     try:
-        return await _java_user_has_any_permission(factory_id, user_id, ["procurement:price:view"])
+        return await _java_user_has_any_permission(factory_id, user_id, ["sales_amount:view"])
     except HTTPException:
         return False
 

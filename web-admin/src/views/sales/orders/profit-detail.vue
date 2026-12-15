@@ -1,6 +1,6 @@
 <!--
   产品级利润详情: Nuxt UI 迁移第5批 (UTable / UBadge / USelect / UButton / UAlert) + --cs-*。
-  价格敏感列(单价/成本/毛利/毛利率/折让/税额/净利润/历史均价/趋势)整体受 permissionStore.canViewPrice 控制, 无权限时列不渲染并显示提示。
+  价格敏感列(单价/成本/毛利/毛利率/折让/税额/净利润/历史均价/趋势)按销售金额和成本权限分别控制, 无权限时列不渲染并显示提示。
 -->
 <template>
   <div class="profit-detail-page">
@@ -51,7 +51,7 @@
         </template>
       </UTable>
 
-      <div v-if="!canViewPrice" class="cs-card-body" data-testid="profit-price-hidden">
+      <div v-if="!canViewPrice && !canViewSales" class="cs-card-body" data-testid="profit-price-hidden">
         <UAlert
           color="info"
           variant="subtle"
@@ -101,6 +101,8 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 
 const factoryId = computed(() => authStore.factoryId);
+import { useSalesAmountVisibility } from '@/views/sales/useSalesAmountVisibility';
+const canViewSales = useSalesAmountVisibility();
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 const orderId = computed(() => route.params.id as string);
 
@@ -109,19 +111,20 @@ const R = { class: { th: 'text-right', td: 'text-right' } };
 const columns = computed<TableColumn<SalesProductProfitRow>[]>(() => [
   { accessorKey: 'productName', header: '产品' },
   { accessorKey: 'quantity', header: '数量', meta: R },
-  ...(canViewPrice.value
-    ? [
-        { accessorKey: 'unitPrice', header: '单价', meta: R },
-        { accessorKey: 'costUnitPrice', header: '成本', meta: R },
-        { accessorKey: 'grossProfit', header: '毛利', meta: R },
-        { accessorKey: 'grossMarginPct', header: '毛利率', meta: R },
-        { accessorKey: 'discountAmount', header: '折让', meta: R },
-        { accessorKey: 'taxAmount', header: '税额', meta: R },
-        { accessorKey: 'netProfit', header: '净利润', meta: R },
-        { accessorKey: 'historicalAvgPrice', header: '历史均价', meta: R },
-        { id: 'trend', header: '趋势' },
-      ] as TableColumn<SalesProductProfitRow>[]
-    : []),
+  ...(canViewSales.value ? [
+    { accessorKey: 'unitPrice', header: '单价', meta: R },
+    { accessorKey: 'discountAmount', header: '折让', meta: R },
+    { accessorKey: 'taxAmount', header: '税额', meta: R },
+    { accessorKey: 'historicalAvgPrice', header: '历史均价', meta: R },
+    { id: 'trend', header: '趋势' },
+  ] as TableColumn<SalesProductProfitRow>[] : []),
+  ...(canViewPrice.value ? [
+    { accessorKey: 'costUnitPrice', header: '成本', meta: R },
+    { accessorKey: 'grossProfit', header: '毛利', meta: R },
+    { accessorKey: 'grossMarginPct', header: '毛利率', meta: R },
+    { accessorKey: 'netProfit', header: '净利润', meta: R },
+  ] as TableColumn<SalesProductProfitRow>[] : []),
+
 ]);
 
 

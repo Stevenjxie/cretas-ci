@@ -54,6 +54,10 @@ class PriceLookupResultMaskingContractTest {
     }
 
     private void asUser(boolean canViewPrice) {
+        asUser(canViewPrice, false);
+    }
+
+    private void asUser(boolean canViewPrice, boolean salesRead) {
         User user = new User();
         user.setFactoryId("F006");
         user.setId(10L);
@@ -61,6 +65,8 @@ class PriceLookupResultMaskingContractTest {
         lenient().when(userRepository.findById(10L)).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(eq(user), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenReturn(canViewPrice);
+        lenient().when(permissionService.hasPermission(user, PriceSensitive.SALES))
+                .thenReturn(salesRead);
     }
 
     private PriceLookupResult runLookup() {
@@ -99,17 +105,19 @@ class PriceLookupResultMaskingContractTest {
         return dto;
     }
 
-    @Test
-    void priceMemoryUnitPriceIsNullForUserWithoutPriceView() {
-        asUser(false);
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void priceMemoryUnitPriceIsNullWithoutSalesRead(boolean canViewPrice) {
+        asUser(canViewPrice, false);
         var dto = runMemory();
         assertNull(dto.getUnitPrice(), "最近成交价同样要按价格权限脱敏 (原 Map.of 永远剥不掉)");
         assertEquals("SO-1", dto.getSourceOrderNumber());
     }
 
-    @Test
-    void priceMemoryUnitPriceKeptForUserWithPriceView() {
-        asUser(true);
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void priceMemoryUnitPriceKeptWithSalesRead(boolean canViewPrice) {
+        asUser(canViewPrice, true);
         assertEquals(0, new BigDecimal("12.5000").compareTo(runMemory().getUnitPrice()));
     }
 

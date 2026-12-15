@@ -159,6 +159,11 @@ class StatementAmountAccessContractTest {
             when(configured.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(role, "finance"))
                     .thenReturn(Optional.of(finance));
         }
+        // Statement grants are independent of the configured sales read used by the order item.
+        PlatformRolePermission sales = new PlatformRolePermission();
+        sales.setPermissionLevel("r");
+        when(configured.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(MANAGER, "sales"))
+                .thenReturn(Optional.of(sales));
         var thresholds = thresholdRepository();
         var resolver = new ThresholdResolverServiceImpl(thresholds);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", mock(FactoryModuleConfigRepository.class));

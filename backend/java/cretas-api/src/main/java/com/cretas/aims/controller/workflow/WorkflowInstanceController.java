@@ -81,6 +81,9 @@ import java.util.Set;
 @Tag(name = "工作流实例查询",
      description = "查 RUNNING workflow 实例 — Dashboard '我待审' widget (issue #20).")
 public class WorkflowInstanceController {
+    @Autowired(required = false)
+    private com.cretas.aims.security.InsightPriceAccess salesAccess;
+
 
     private final WorkflowEngineService workflowEngine;
     private final ApprovalWorkflowService approvalWorkflowService;
@@ -1235,7 +1238,9 @@ public class WorkflowInstanceController {
             SalesOrder so = soById.get(bizId);
             if (so != null) {
                 dto.setBusinessCode(so.getOrderNumber());
-                dto.setBusinessAmount(so.getTotalAmount());
+                if (salesAccess != null && salesAccess.currentSales(so.getFactoryId())) {
+                    dto.setBusinessAmount(so.getTotalAmount());
+                }
                 dto.setCounterpartyName(so.getCustomerName());
             }
         }
@@ -1323,7 +1328,8 @@ public class WorkflowInstanceController {
             if (so != null) {
                 StringBuilder sb = new StringBuilder();
                 sb.append(so.getOrderNumber() != null ? so.getOrderNumber() : bizId);
-                if (so.getTotalAmount() != null && so.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+                if (salesAccess != null && salesAccess.currentSales(so.getFactoryId())
+                        && so.getTotalAmount() != null && so.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
                     sb.append(" ¥").append(so.getTotalAmount().toPlainString());
                 }
                 if (so.getCustomerName() != null && !so.getCustomerName().isBlank()) {

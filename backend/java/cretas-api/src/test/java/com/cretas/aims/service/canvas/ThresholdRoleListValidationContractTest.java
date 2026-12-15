@@ -26,7 +26,8 @@ class ThresholdRoleListValidationContractTest {
     @Test
     @DisplayName("所有接收人 / 权限名单 key 都在校验范围内; 其它 key 不受影响")
     void everyRoleListKeyIsCovered() {
-        assertThat(ThresholdKeys.ROLE_LIST_KEYS).hasSize(21)
+        assertThat(ThresholdKeys.ROLE_LIST_KEYS).hasSize(22)
+                .contains(ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW)
                 .contains(ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
                         ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW,
                         ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW,

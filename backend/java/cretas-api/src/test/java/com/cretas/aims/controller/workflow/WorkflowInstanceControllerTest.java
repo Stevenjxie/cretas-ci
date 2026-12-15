@@ -452,6 +452,10 @@ class WorkflowInstanceControllerTest {
         buildWorkflow("wf-sales", "财务审批", "finance_manager");
         SalesOrder order = new SalesOrder();
         order.setId("so-summary");
+        order.setFactoryId(FACTORY_ID);
+        var access = org.mockito.Mockito.mock(com.cretas.aims.security.InsightPriceAccess.class);
+        when(access.currentSales(FACTORY_ID)).thenReturn(true);
+        ReflectionTestUtils.setField(controller, "salesAccess", access);
         order.setOrderNumber("SO-20260722-0099");
         order.setCustomerName("测试客户");
         order.setTotalAmount(new BigDecimal("1440.00"));

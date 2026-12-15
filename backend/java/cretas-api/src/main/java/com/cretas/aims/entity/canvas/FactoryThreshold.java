@@ -88,13 +88,13 @@ public class FactoryThreshold extends BaseEntity {
      * 阈值字符串形式 (运行时按 valueType 解析).
      * 范围检查由 service 层根据 thresholdKey 决定。
      */
-    @Column(name = "threshold_value", length = 100, nullable = false)
+    @Column(name = "threshold_value", length = 512, nullable = false)
     private String thresholdValue;
 
     /**
      * Service 层中保留的 hard-coded 默认值字符串形式 (UI 显示 + reset-to-default 用).
      */
-    @Column(name = "default_value", length = 100, nullable = false)
+    @Column(name = "default_value", length = 512, nullable = false)
     private String defaultValue;
 
     /**

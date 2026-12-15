@@ -156,7 +156,8 @@ public class OrderListTool extends AbstractBusinessTool {
         log.info("查询销售订单列表 - factoryId={}, page={}, size={}, status={}",
                 factoryId, page, size, statusValue);
         Map<String, Object> result = new HashMap<>();
-        result.put("orders", visibleSummaries(factoryId, orders.getContent(), context));
+        boolean showAmounts = replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES);
+        result.put("orders", visibleSummaries(factoryId, orders.getContent(), context, showAmounts));
         result.put("total", orders.getTotalElements());
         if (!byCustomer) {
             result.put("page", orders.getPage());
@@ -173,7 +174,7 @@ public class OrderListTool extends AbstractBusinessTool {
         if (byCustomer) {
             // 排名口径跟销售金额权限走 (与页面 / B725 同一个判定): 看得到 ⇒ 按金额排并给金额; 看不到 ⇒ 按订单数排,
             // 结果里不带任何金额, 同单数时按客户名排 —— 顺序也不泄露金额高低。
-            boolean amounts = replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES);
+            boolean amounts = showAmounts;
             CustomerTotals totals = new CustomerTotals(amounts);
             totals.add(orders.getContent());
             // 汇总看整个窗口: 第一页之后逐页读完 (同一个按数据范围收窄的查询); 超过上限如实说只汇总了多少单。
@@ -185,7 +186,7 @@ public class OrderListTool extends AbstractBusinessTool {
             }
             List<Map<String, Object>> rows = totals.ranked();
             if (amounts) {
-                // 客户合计用自己的键, 只放行这一个键 (同 B725 的字段级放行); 订单行上的 totalAmount 照旧按原规则遮。
+                // 客户合计用自己的键, 只放行这一个键 (同 B725 的字段级放行); 订单行单独登记可见字段。
                 for (Map<String, Object> row : rows) {
                     com.cretas.aims.security.PriceSensitiveContext.approveKeys(row, java.util.Set.of(CUSTOMER_AMOUNT));
                 }
@@ -281,7 +282,7 @@ public class OrderListTool extends AbstractBusinessTool {
      * 回复文字 (ResultFormatterServiceImpl.formatOrderListBody) 只用 orderNumber / customerName / totalAmount / status。
      */
     /** 单张订单的标量摘要 (不碰 LAZY 集合); OrderQueryTool / OrderTodayTool 共用。 */
-    static Map<String, Object> toSummary(SalesOrder order) {
+    static Map<String, Object> toSummary(SalesOrder order, boolean showAmounts) {
         Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", order.getId());
             row.put("orderNumber", order.getOrderNumber());
@@ -290,28 +291,32 @@ public class OrderListTool extends AbstractBusinessTool {
             row.put("orderDate", order.getOrderDate());
             row.put("requiredDeliveryDate", order.getRequiredDeliveryDate());
             row.put("status", order.getStatus() == null ? null : order.getStatus().name());
-            row.put("totalAmount", order.getTotalAmount());
-            row.put("discountAmount", order.getDiscountAmount());
-            row.put("taxAmount", order.getTaxAmount());
+            if (showAmounts) {
+                row.put("totalAmount", order.getTotalAmount());
+                row.put("discountAmount", order.getDiscountAmount());
+                row.put("taxAmount", order.getTaxAmount());
+                com.cretas.aims.security.PriceSensitiveContext.recordVisibleKeys(
+                        List.of("totalAmount", "discountAmount", "taxAmount"));
+            }
             row.put("salesperson", order.getSalesperson());
             row.put("remark", order.getRemark());
         return row;
     }
 
-    static List<Map<String, Object>> toSummaries(List<SalesOrder> orders) {
+    static List<Map<String, Object>> toSummaries(List<SalesOrder> orders, boolean showAmounts) {
         List<Map<String, Object>> rows = new ArrayList<>();
         if (orders == null) {
             return rows;
         }
         for (SalesOrder order : orders) {
-            rows.add(toSummary(order));
+            rows.add(toSummary(order, showAmounts));
         }
         return rows;
     }
 
-    private List<Map<String, Object>> visibleSummaries(String factoryId, List<SalesOrder> orders, Map<String, Object> context) {
+    private List<Map<String, Object>> visibleSummaries(String factoryId, List<SalesOrder> orders, Map<String, Object> context, boolean showAmounts) {
         List<Long> owners = businessRowScope.recordAccessForExecution(factoryId, getUserId(context), getUserRole(context)).creatorIds();
-        List<Map<String, Object>> rows = toSummaries(orders);
+        List<Map<String, Object>> rows = toSummaries(orders, showAmounts);
         List<Long> nameOwners = com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context);
         if (nameOwners == null) return rows;
         for (Map<String, Object> row : rows) {

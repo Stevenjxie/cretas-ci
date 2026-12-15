@@ -68,7 +68,7 @@ class PrintControllerRBACTest {
     @DisplayName("❌ 仓库管理员 (无 procurement:price:view) — totalAmount / subtotal / items.unitPrice 全 mask 为 '—'")
     @SuppressWarnings("unchecked")
     void warehouseManager_priceFieldsMasked() {
-        when(priceMaskResolver.shouldMaskPrice("Bearer fake-warehouse-token")).thenReturn(true);
+        when(priceMaskResolver.shouldMaskPrice("Bearer fake-warehouse-token", com.cretas.aims.security.PriceSensitive.SALES)).thenReturn(true);
 
         Map<String, Object> payload = samplePayloadWithPrices();
         controller.applyPriceMask(payload, "Bearer fake-warehouse-token", "sales-order", true);
@@ -126,7 +126,7 @@ class PrintControllerRBACTest {
     @Test
     @DisplayName("❌ 缺失 Authorization (null) → resolver shouldMaskPrice 默认 true (closed-by-default) → 脱敏")
     void missingAuthorization_defaultsToMask() {
-        when(priceMaskResolver.shouldMaskPrice(null)).thenReturn(true);
+        when(priceMaskResolver.shouldMaskPrice(null, com.cretas.aims.security.PriceSensitive.SALES)).thenReturn(true);
 
         Map<String, Object> payload = samplePayloadWithPrices();
         controller.applyPriceMask(payload, null, "sales-order", true);

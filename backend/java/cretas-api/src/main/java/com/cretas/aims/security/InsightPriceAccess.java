@@ -53,6 +53,10 @@ public class InsightPriceAccess {
                 : access != null && access.currentPriceAndFinanceColumns(factoryId);
     }
 
+    public boolean currentSales(String factoryId) {
+        return current(factoryId, PriceSensitive.SALES);
+    }
+
     public boolean currentPurchase(String factoryId) {
         return current(factoryId, PriceSensitive.PURCHASE);
     }
@@ -108,6 +112,7 @@ public class InsightPriceAccess {
     }
 
     private boolean current(String factoryId, String spec) {
+        if (PriceSensitive.SALES.equals(spec) && PlatformFactoryViewReadPolicy.isCurrentView()) return false;
         try {
             var identity = PythonAnalysisIdentity.forFactory(factoryId);
             return identity.userId() != null && check(factoryId, Long.valueOf(identity.userId()), identity.role(), spec);
