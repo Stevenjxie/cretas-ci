@@ -32,6 +32,9 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class ProductionDocumentTraceService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.InsightPriceAccess salesAccess;
+
 
     private final ProductionPlanRepository productionPlanRepository;
     private final SalesOrderRepository salesOrderRepository;
@@ -148,7 +151,9 @@ public class ProductionDocumentTraceService {
         if (entity instanceof SalesOrder so) {
             put(out, "客户", so.getCustomerName());
             put(out, "下单日期", text(so.getOrderDate()));
-            put(out, "订单金额", money(so.getTotalAmount()));
+            if (salesAccess != null && salesAccess.currentSales(so.getFactoryId())) {
+                put(out, "订单金额", money(so.getTotalAmount()));
+            }
         } else if (entity instanceof PurchaseOrder po) {
             put(out, "供应商", po.getSupplierName());
             put(out, "下单日期", text(po.getOrderDate()));

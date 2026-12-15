@@ -106,7 +106,7 @@ public class OrderQueryTool extends AbstractBusinessTool {
             }
             if (owners != null && (order.getCreatedBy() == null || !owners.contains(order.getCreatedBy())))
                 throw new ResourceNotFoundException("销售订单不存在或无权访问");
-            var row = OrderListTool.toSummary(order);
+            var row = OrderListTool.toSummary(order, replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES));
             OrderListTool.projectCustomer(factoryId, row, com.cretas.aims.ai.tool.PersonalViewGrants.customerNameOwners(personalViewGrants, owners, context), customerRepository);
             result.put("order", row);
             result.put("message", orderProgress(factoryId, order));
@@ -118,7 +118,7 @@ public class OrderQueryTool extends AbstractBusinessTool {
         if ("ORDER_TODAY".equalsIgnoreCase(queryType)) {
             LocalDate today = LocalDate.now();
             List<SalesOrder> orders = salesOrderRepository.findByFactoryIdAndDateRange(factoryId, today, today);
-            result.put("orders", OrderListTool.toSummaries(orders));
+            result.put("orders", OrderListTool.toSummaries(orders, replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES)));
             result.put("total", orders.size());
             result.put("orderDate", today);
             result.put("message", "查询到 " + orders.size() + " 个今日销售订单");
@@ -140,7 +140,7 @@ public class OrderQueryTool extends AbstractBusinessTool {
             // 按 DataScope 收窄 (getSalesOrdersByStatus 不收窄: SELF 角色会看到全厂这个状态的订单)
             orders = salesService.getSalesOrdersFiltered(factoryId, status, null, null, page, size);
         }
-        result.put("orders", OrderListTool.toSummaries(orders.getContent()));
+        result.put("orders", OrderListTool.toSummaries(orders.getContent(), replyShowsPriceSpec(context, com.cretas.aims.security.PriceSensitive.SALES)));
         result.put("total", orders.getTotalElements());
         result.put("page", orders.getPage());
         result.put("size", orders.getSize());

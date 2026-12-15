@@ -82,6 +82,9 @@ import com.cretas.aims.exception.BusinessException;
 @RequireModule("production_plan")
 @RowScopeSupported
 public class ProductionPlanController {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.InsightPriceAccess salesAccess;
+
     /** 联产计划的产品是内部原料锚点, 对外名字走 ScheduleProductNames (显示原料名)。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.repository.RawMaterialTypeRepository rawMaterialTypeRepository;
@@ -1395,13 +1398,15 @@ public class ProductionPlanController {
                     org.springframework.data.domain.PageRequest.of(0, 200)).getContent();
         }
 
+        boolean showAmounts = salesAccess != null && salesAccess.currentSales(factoryId);
         List<Map<String, Object>> result = orders.stream().map(so -> {
             Map<String, Object> m = new HashMap<>();
             m.put("id", so.getId());
             m.put("orderNo", so.getOrderNumber());
             m.put("customerId", so.getCustomerId());
             m.put("customerName", so.getCustomerName());
-            m.put("totalAmount", so.getTotalAmount());
+            m.put("totalAmount", showAmounts ? so.getTotalAmount() : null);
+            if (showAmounts) com.cretas.aims.security.PriceSensitiveContext.approveKeys(m, java.util.Set.of("totalAmount"));
             m.put("status", so.getStatus() != null ? so.getStatus().name() : null);
             m.put("statusLabel", so.getStatus() != null ? so.getStatus().getDisplayName() : null);
             m.put("orderDate", so.getOrderDate());

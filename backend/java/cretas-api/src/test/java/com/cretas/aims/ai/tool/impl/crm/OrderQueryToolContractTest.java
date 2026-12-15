@@ -21,6 +21,9 @@ class OrderQueryToolContractTest {
 
     private static OrderQueryTool tool(SalesService sales, SalesOrderRepository repository) {
         var tool = new OrderQueryTool(sales, repository, mock(SalesDeliveryRecordRepository.class));
+        var visibility = mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
+        when(visibility.showsSpec(42L, "sales:read")).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceView", visibility);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         return tool;
     }
@@ -35,10 +38,10 @@ class OrderQueryToolContractTest {
         when(salesService.getSalesOrderById("F001", "SO-ID-1")).thenReturn(order);
 
         Map<String, Object> result = tool(salesService, repository)
-                .doExecute("F001", Map.of("orderId", "SO-ID-1"), Map.of());
+                .doExecute("F001", Map.of("orderId", "SO-ID-1"), Map.of("userId", 42L));
 
         assertThat(result.get("source")).isEqualTo("sales_orders");
-        assertThat(result.get("order")).isEqualTo(OrderListTool.toSummary(order));
+        assertThat(result.get("order")).isEqualTo(OrderListTool.toSummary(order, true));
         verify(salesService).getSalesOrderById("F001", "SO-ID-1");
     }
 
@@ -59,7 +62,7 @@ class OrderQueryToolContractTest {
 
         Map<String, Object> result = tool(salesService, repository)
                 .doExecute("F006", Map.of("originalUserInput", "DEMO-20261105-SO-001 这单到哪了？",
-                        "orderId", "model-selected-order"), Map.of());
+                        "orderId", "model-selected-order"), Map.of("userId", 42L));
 
         assertThat(result.get("message").toString())
                 .contains(order.getOrderNumber(), "当前节点：部分发货", "发货：已部分发货", "收款：已部分收款");
