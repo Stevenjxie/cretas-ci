@@ -334,7 +334,7 @@ class SubjectOverlapContradictionEntryContractTest {
             List<String> checks = f.logLines(ToolDispatchService.SUBJECT_OVERLAP_LOG);
             assertThat(checks).hasSize(1);
             assertThat(checks.get(0)).contains("overlaps=1", "topic=1", "filter=0", "unanswered=0", "outcome=answered",
-                            "model=qwen3:8b")
+                            "model=qwen3:8b", "duration_ms=")
                     .doesNotContain(c.topicWord());
 
             f.roleCalls(2); // 每个入口各一次

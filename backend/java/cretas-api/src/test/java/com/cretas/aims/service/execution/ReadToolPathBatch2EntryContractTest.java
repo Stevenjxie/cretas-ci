@@ -722,6 +722,9 @@ class ReadToolPathBatch2EntryContractTest {
     private void conditionCheckAnswers(Supplier<ChatCompletionResponse> answer) {
         when(legacyExtractionModel.chatWithTools(anyString(), anyString(), anyList(), any()))
                 .thenAnswer(inv -> answer.get());
+        when(legacyExtractionModel.chatWithTools(anyString(), anyString(), anyList(),
+                eq(Map.of("type", "function", "function", Map.of("name", "extract_parameters"))),
+                eq("llm.parameter_extraction.statement"))).thenAnswer(inv -> answer.get());
     }
 
     private long conditionCheckCalls() {

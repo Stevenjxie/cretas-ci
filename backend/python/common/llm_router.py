@@ -2795,6 +2795,11 @@ _LOCAL_MAX_INFLIGHT = max(1, int((os.getenv("LLM_LOCAL_MAX_INFLIGHT") or "1").st
 _LOCAL_ATTEMPT_TIMEOUT_S = float((os.getenv("LLM_LOCAL_ATTEMPT_TIMEOUT_S") or "8").strip() or 8)
 _LOCAL_27B_MAX_ELAPSED_S = float((os.getenv("LLM_LOCAL_27B_MAX_ELAPSED_S") or "12").strip() or 12)
 _LOCAL_27B_ATTEMPT_TIMEOUT_S = 4.0
+
+# Six statement/report tools share one old local attempt across both hops.
+_PREFER_STATEMENT_27B = True
+_STATEMENT_27B_S = min(3.0, _LOCAL_ATTEMPT_TIMEOUT_S * 3 / 8)
+_STATEMENT_FALLBACK_S = _LOCAL_ATTEMPT_TIMEOUT_S - _STATEMENT_27B_S
 _CHAT_27B_WINDOW_S = 5.0
 _local_inflight: Dict[Tuple[str, str], int] = {}
 _LOCAL_DEADLINE_HEADER = "X-Cretas-Deadline-Ms"  # 与 docs/ops/local-llm-canada-mini/proxy.py 的 DEADLINE_HEADER 同名
@@ -3581,9 +3586,18 @@ async def _call_chain_attempts(
     Raises RuntimeError if all providers exhaust.
     """
     from common.ai_level_context import configured_chain
-    from common.llm_metrics import begin_level_candidate, finish_level_candidate
+    from common.llm_metrics import _llm_caller, begin_level_candidate, finish_level_candidate
     level_chain = configured_chain(slot.value)
     slot_chain = _request_chain(slot, level_chain)
+    statement = (_PREFER_STATEMENT_27B and slot is SLOT.EXTRACTION
+                 and _llm_caller.get() == "llm.parameter_extraction.statement")
+    if statement:
+        # Reorder only eligible pairs. Keep configured restrictions and the remaining tail.
+        preferred = [_LOCAL_PAIR] if _aurora_quiet_hours() else [_LOCAL_27B_PAIR, _LOCAL_PAIR]
+        slot_chain = ([pair for pair in preferred if pair and pair in slot_chain]
+                      + [pair for pair in slot_chain if pair not in (_LOCAL_27B_PAIR, _LOCAL_PAIR)])
+        if total_timeout is None or total_timeout <= 0 or total_timeout > _LOCAL_ATTEMPT_TIMEOUT_S:
+            total_timeout = _LOCAL_ATTEMPT_TIMEOUT_S
     has_media = any(
         isinstance(message, dict) and isinstance(message.get("content"), list)
         for message in payload.get("messages", [])
@@ -3766,6 +3780,13 @@ async def _call_chain_attempts(
                     request_timeout = min(request_timeout, _LOCAL_ATTEMPT_TIMEOUT_S)
                 if attempt_27b is not None:
                     request_timeout = min(request_timeout, attempt_27b)
+                if statement:
+                    cap = _STATEMENT_27B_S if (account, model) == _LOCAL_27B_PAIR else _STATEMENT_FALLBACK_S
+                    # Recheck after admission. The generic minimum hop must not extend this deadline.
+                    request_timeout = min(request_timeout, cap, deadline - time.monotonic())
+                    if request_timeout <= 0:
+                        errors.append("chain: total_timeout")
+                        break
                 if account == _LOCAL_ACCOUNT:
                     # 告诉 mini 上的代理我们最多等多久: 到点没轮到就不再发给模型, 到点没答完就停掉这次生成。
                     # 否则这边超时了, 那边照样排队跑完, 下一个请求排在没人读的工作后面 (CHAT-BUSY-1213)。

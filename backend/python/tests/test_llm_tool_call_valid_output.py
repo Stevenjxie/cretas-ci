@@ -282,6 +282,71 @@ def test_parameter_extraction_uses_its_own_candidates(monkeypatch, uses_tool, da
     assert response.json()["choices"] == completion["choices"]
 
 
+@pytest.mark.parametrize("mode", ["normal", "default", "busy", "timeout", "quiet", "exhausted"])
+def test_statement_extraction_route(monkeypatch, mode):
+    import asyncio
+
+    small = llm_router._LOCAL_PAIR
+    large = (small[0], "qwen3.8:27b-test")
+    monkeypatch.setattr(llm_router, "_LOCAL_27B_PAIR", large)
+    monkeypatch.setitem(llm_router._SAFE_MODELS, large, None)
+    # Quiet hours must override even a 27B-first pool. Other tools keep 8B first.
+    pool = [large, small] if mode == "quiet" else [small, large]
+    monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.EXTRACTION, pool)
+    monkeypatch.setenv("LLM_LOCAL_CANADA_API_KEY", "synthetic-local")
+    quiet = llm_router._aurora_quiet_hours
+    when = datetime.datetime(2026, 12, 15, 15, 45 if mode == "quiet" else 0, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(llm_router, "_aurora_quiet_hours", lambda: quiet(when))
+    acquire = llm_router._local_acquire
+    attempted, sent = [], []
+
+    async def admit(pair, **kwargs):
+        attempted.append(pair)
+        if mode == "busy" and pair == large:
+            return False
+        return await acquire(pair, **kwargs)
+
+    completion = _completion("", _qwen_tool_call('{"unsupportedConditions":["渠道"]}', "extract_parameters"))
+
+    class Client:
+        async def post(self, url, *, headers, json, timeout):
+            sent.append((json["model"], timeout.read))
+            if mode == "exhausted" or (mode == "timeout" and json["model"] == large[1]):
+                raise asyncio.TimeoutError
+            return _resp(200, payload={**completion, "model": json["model"]})
+
+    monkeypatch.setattr(llm_router, "_local_acquire", admit)
+    monkeypatch.setattr(llm_router, "get_llm_http_client", Client)
+    body = _tool_call_body()
+    body["tools"] = [{"type": "function", "function": {"name": "extract_parameters"}}]
+    if mode != "default":
+        body["caller"] = "llm.parameter_extraction.statement"
+    response = _http_client().post("/api/llm/tool-call", json=body)
+    if mode == "exhausted":
+        assert response.status_code == 503
+        assert response.json()["data"]["reason"] == "LLM_PROVIDERS_EXHAUSTED"
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["choices"] == completion["choices"]
+        assert response.json()["model"] == (large if mode == "normal" else small)[1]
+    if mode in ("busy", "timeout", "exhausted"):
+        assert attempted == [large, small]
+    else:
+        assert attempted == [large if mode == "normal" else small]
+    if mode == "timeout":
+        assert [m for m, _ in sent] == [large[1], small[1]]
+        assert 0 < sent[0][1] <= llm_router._STATEMENT_27B_S
+        assert 0 < sent[1][1] <= llm_router._STATEMENT_FALLBACK_S
+        assert sum(t for _, t in sent) <= llm_router._LOCAL_ATTEMPT_TIMEOUT_S
+
+
+def test_statement_extraction_budget():
+    assert 0 < llm_router._STATEMENT_27B_S
+    assert 0 < llm_router._STATEMENT_FALLBACK_S
+    assert (llm_router._STATEMENT_27B_S + llm_router._STATEMENT_FALLBACK_S
+            <= llm_router._LOCAL_ATTEMPT_TIMEOUT_S)
+
+
 def test_endpoint_returns_tool_calls_to_the_caller(monkeypatch):
     qwen_like = _completion("", _qwen_tool_call())
     client = _install(monkeypatch, {"aliyun_a_vl":_resp(200, payload=qwen_like), "aliyun_c_vl":_GOOD_TEXT})

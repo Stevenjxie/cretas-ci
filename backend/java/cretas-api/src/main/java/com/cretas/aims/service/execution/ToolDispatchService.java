@@ -114,10 +114,17 @@ public class ToolDispatchService {
     /** 读工具新路径上没能判出「有没有本工具表达不了的条件」时的回答: 不执行查询 (失败即关)。 */
     static final String UNSUPPORTED_CHECK_UNAVAILABLE =
             "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
-    private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
-            "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard",
+    private static final String STATEMENT_CALLER = "llm.parameter_extraction.statement";
+    private static final java.util.Set<String> STATEMENT_TOOLS = java.util.Set.of(
             "income_statement_query", "balance_sheet_query", "cashflow_statement_query",
             "report_sales", "report_finance", "report_inventory");
+    private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
+            "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard");
+
+    private static boolean alwaysGuarded(String name) {
+        return STATEMENT_TOOLS.contains(name) || GUARDED_OPTIONAL_TOOLS.contains(name);
+    }
+
     static final String REPORT_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.report";
     static final String FINANCE_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.finance";
     /** 工具自己把「不能按渠道 / 客户 / 其他条件筛」声明成参数并自己拒绝 (UnsupportedScopeFilters) 时的标志参数。 */
@@ -134,7 +141,7 @@ public class ToolDispatchService {
      */
     static boolean guardsUnsupportedConditions(ToolExecutor tool) {
         if (tool == null) return false;
-        if (GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName())) return true;
+        if (alwaysGuarded(tool.getToolName())) return true;
         if (tool.getAccessMode() != ToolExecutor.AccessMode.READ) return false;
         String pkg = org.springframework.util.ClassUtils.getUserClass(tool).getPackageName();
         if (!REPORT_TOOL_PACKAGE.equals(pkg) && !FINANCE_TOOL_PACKAGE.equals(pkg)) return false;
@@ -1017,7 +1024,7 @@ public class ToolDispatchService {
                     && ((com.cretas.aims.ai.tool.impl.workdesk.PriceHistoryQueryTool) tool).callerMayViewPurchasePrices(
                             factoryId, TrustedExecutionContext.principal(factoryId, userId, userRole));
             if (modelSuppliedArguments && (!priceHistoryByModel || priceHistoryVisible)
-                    && (GUARDED_OPTIONAL_TOOLS.contains(tool.getToolName()) // 不受旧开关 ai.read.unsupported-conditions.enabled 影响
+                    && (alwaysGuarded(tool.getToolName()) // 不受旧开关 ai.read.unsupported-conditions.enabled 影响
                     || ReadToolPathCatalog.CONDITION_CHECKED.contains(tool.getToolName()))) {
                 List<String> unsupported = unsupportedConditionsForModelFilledRead(
                         factoryId, userInputToUse, tool, params);
@@ -3268,10 +3275,8 @@ public class ToolDispatchService {
                 return extractedParams;
             }
             // 严格抽取必须强制调用抽取工具: 不强制时「模型没调工具」既可能是没参数也可能是失败, 分不清。
-            ChatCompletionResponse response = strictMaterial || strictCustomer || schemaOverride != null
-                    ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool),
-                            Map.of("type", "function", "function", Map.of("name", "extract_parameters")))
-                    : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), List.of(extractionTool));
+            ChatCompletionResponse response = callExtraction(tool, redacted, extractionTool,
+                    strictMaterial || strictCustomer || schemaOverride != null);
 
             if (dashScopeClient.hasToolCalls(response)) {
                 ToolCall toolCall = dashScopeClient.getFirstToolCall(response);
@@ -3500,9 +3505,7 @@ public class ToolDispatchService {
                     parameterExtractionPrompt(tool, true), userInput);
             if (redacted.refused()) return null;
             // 强制调用: 不强制时「模型没调工具」分不清是没有条件还是失败
-            ChatCompletionResponse response = dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1),
-                    List.of(extractionTool),
-                    Map.of("type", "function", "function", Map.of("name", "extract_parameters")));
+            ChatCompletionResponse response = callExtraction(tool, redacted, extractionTool, true);
             if (response == null || response.hasError() || response.getChoices() == null
                     || response.getChoices().isEmpty() || response.getChoices().get(0) == null
                     || response.getChoices().get(0).getMessage() == null) return null;
@@ -3535,7 +3538,28 @@ public class ToolDispatchService {
      * 和抽参那次靠回答字段 {@link #CONDITION_ROLE_FIELD} 区分。
      */
     static final String CONDITION_ROLE_TOOL = "extract_parameters";
-    /** 用量/审计里和第一次抽参 (无 caller) 区分; Python 仍按工具名路由到抽参槽, caller 只作归属。 */
+    private ChatCompletionResponse callExtraction(ToolExecutor tool, LlmEgressRedactor.Result redacted,
+                                                  Tool extractionTool, boolean forced) {
+        Object choice = forced ? Map.of("type", "function", "function", Map.of("name", "extract_parameters")) : "auto";
+        List<Tool> tools = List.of(extractionTool);
+        if (!STATEMENT_TOOLS.contains(tool.getToolName())) {
+            return forced ? dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), tools, choice)
+                    : dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), tools);
+        }
+        long start = System.nanoTime();
+        ChatCompletionResponse response = null;
+        try {
+            response = dashScopeClient.chatWithTools(redacted.text(0), redacted.text(1), tools, choice, STATEMENT_CALLER);
+            return response;
+        } finally {
+            log.info("statement_extraction tool={} caller={} model={} duration_ms={} answered={}",
+                    tool.getToolName(), STATEMENT_CALLER,
+                    response != null && response.getModel() != null ? response.getModel() : "unknown",
+                    (System.nanoTime() - start) / 1_000_000, response != null && !response.hasError());
+        }
+    }
+
+    /** 角色复核独立计量，沿用默认抽参链。 */
     static final String CONDITION_ROLE_CALLER = "llm.parameter_extraction.role_check";
     static final String CONDITION_ROLE_FIELD = "decisions";
     static final String CONDITION_ROLE_TOPIC = "topic";
@@ -3635,6 +3659,7 @@ public class ToolDispatchService {
                                          java.util.Set<String> overlap) {
         String toolName = tool == null ? null : tool.getToolName();
         String outcome = "invalid_response";
+        long roleStart = System.nanoTime();
         String servedModel = "unknown";
         java.util.Set<String> topics = new java.util.LinkedHashSet<>();
         java.util.Set<String> filters = new java.util.LinkedHashSet<>();
@@ -3699,9 +3724,10 @@ public class ToolDispatchService {
             return java.util.Set.of();
         } finally {
             if (!"answered".equals(outcome)) topics.clear();
-            log.info(SUBJECT_OVERLAP_LOG + " tool={} factoryId={} overlaps={} topic={} filter={} unanswered={} outcome={} model={}",
+            log.info(SUBJECT_OVERLAP_LOG + " tool={} factoryId={} overlaps={} topic={} filter={} unanswered={} outcome={} model={} duration_ms={} caller={}",
                     toolName, factoryId, overlap.size(), topics.size(), filters.size(),
-                    overlap.size() - topics.size() - filters.size(), outcome, servedModel);
+                    overlap.size() - topics.size() - filters.size(), outcome, servedModel,
+                    (System.nanoTime() - roleStart) / 1_000_000, CONDITION_ROLE_CALLER);
         }
     }
 

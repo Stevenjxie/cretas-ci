@@ -1,5 +1,10 @@
 package com.cretas.aims.service.execution;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
@@ -73,6 +78,9 @@ class FinanceReportConditionGuardContractTest {
         final SkuGrossMarginTool margin = spy(new SkuGrossMarginTool());
         final AuthenticatedActor actor = h.actor();
         final MockMvc mvc;
+        final Logger logger = (Logger) LoggerFactory.getLogger(ToolDispatchService.class);
+        final Level previous = logger.getLevel();
+        final ListAppender<ILoggingEvent> logs = new ListAppender<>();
 
         Fixture() throws Exception {
             ReflectionTestUtils.setField(h.toolDispatch, "dashScopeClient", h.llm);
@@ -83,6 +91,9 @@ class FinanceReportConditionGuardContractTest {
             when(jwt.getRoleFromToken("test-only")).thenReturn(actor.role());
             mvc = MockMvcBuilders.standaloneSetup(new AIIntentConfigController(
                     h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
+            logger.setLevel(Level.INFO);
+            logs.start();
+            logger.addAppender(logs);
         }
 
         /** 决策模型选中只读的 SKU_GROSS_MARGIN; 抽参模型按 {@code extraction} 回。 */
@@ -109,6 +120,9 @@ class FinanceReportConditionGuardContractTest {
                     SubjectOverlapContradictionEntryContractTest.Second.TOPIC_FOR_TOPIC_WORD, listed, "毛利");
             when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any())).thenAnswer(second);
             when(h.llm.chatWithTools(anyString(), anyString(), anyList(), any(), anyString())).thenAnswer(second);
+            when(completion.getModel()).thenReturn("qwen3:8b");
+            doReturn(completion).when(h.llm).chatWithTools(anyString(), anyString(), anyList(),
+                    Mockito.eq("auto"), Mockito.eq(REPORT_CALLER));
             clearInvocations(tool, h.llm);
         }
 
@@ -142,9 +156,14 @@ class FinanceReportConditionGuardContractTest {
         }
 
         void close() {
+            logger.detachAppender(logs);
+            logs.stop();
+            logger.setLevel(previous);
             h.sse.destroy();
         }
     }
+
+    private static final String REPORT_CALLER = "llm.parameter_extraction.statement";
 
     private static Map<String, Object> extraction(List<String> conditions) {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -316,13 +335,19 @@ class FinanceReportConditionGuardContractTest {
                 assertThat(result.path("message").asText()).contains("暂不支持按「渠道、客户」筛选");
             }
             verify(tool, never()).execute(any(), any());
+            assertThat(f.logs.list.stream().map(ILoggingEvent::getFormattedMessage)
+                    .filter(line -> line.startsWith("statement_extraction ")).toList())
+                    .hasSize(2).allSatisfy(line -> assertThat(line)
+                            .contains("tool=" + tool.getToolName(), "caller=" + REPORT_CALLER, "model=qwen3:8b")
+                            .matches(".* duration_ms=[0-9]+ answered=true"));
             verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(),
                     Mockito.argThat((List<Tool> tools) -> tools.size() == 1
                             && tools.get(0).getFunction().getParameters().get("properties") instanceof Map<?, ?> props
                             && props.containsKey("querySubject")
                             && props.get("unsupportedConditions") instanceof Map<?, ?> conditions
                             && conditions.get("description") instanceof String description
-                            && description.contains("限定范围的条件即使也出现在 querySubject 中，仍要列在这里")));
+                            && description.contains("限定范围的条件即使也出现在 querySubject 中，仍要列在这里")),
+                    Mockito.eq("auto"), Mockito.eq(REPORT_CALLER));
         } finally {
             f.close();
         }
@@ -357,7 +382,25 @@ class FinanceReportConditionGuardContractTest {
                     assertThat(args.path("endDate").asText()).isEqualTo("2026-11-30");
                 }
             }
-            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(), anyList());
+            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(), anyList(),
+                    Mockito.eq("auto"), Mockito.eq(REPORT_CALLER));
+        } finally {
+            f.close();
+        }
+    }
+
+    @Test
+    void modelFilledStatementKeepsForcedChoiceAndCaller() throws Exception {
+        var f = new Fixture();
+        try {
+            var tool = spy(new com.cretas.aims.ai.tool.impl.workdesk.IncomeStatementQueryTool());
+            f.modelAnswers(CHANNEL_SENTENCE, Map.of("unsupportedConditions", List.of("线上渠道")),
+                    tool, "INCOME_STATEMENT_QUERY", "利润表");
+            assertThat(f.h.toolDispatch.unsupportedConditionsForModelFilledRead(
+                    f.actor.factoryId(), CHANNEL_SENTENCE, tool, Map.of())).containsExactly("线上渠道");
+            verify(f.h.llm).chatWithTools(anyString(), anyString(), anyList(),
+                    Mockito.eq(Map.of("type", "function", "function", Map.of("name", "extract_parameters"))),
+                    Mockito.eq(REPORT_CALLER));
         } finally {
             f.close();
         }
@@ -385,9 +428,10 @@ class FinanceReportConditionGuardContractTest {
                 assertThat(args.path("endYear").asInt()).isEqualTo(2026);
                 assertThat(args.path("endMonth").asInt()).isEqualTo(11);
             }
-            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(), anyList());
+            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(), anyList(),
+                    Mockito.eq("auto"), Mockito.eq(REPORT_CALLER));
             verify(f.h.llm, never()).chatWithTools(anyString(), anyString(), anyList(), any());
-            verify(f.h.llm, never()).chatWithTools(anyString(), anyString(), anyList(), any(), anyString());
+            verify(f.h.llm, never()).chatWithTools(anyString(), anyString(), anyList(), any(), Mockito.eq("llm.parameter_extraction.role_check"));
         } finally {
             f.close();
         }
