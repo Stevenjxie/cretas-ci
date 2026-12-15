@@ -2,7 +2,7 @@ import { readonly, ref, watch } from 'vue';
 import { get } from '@/api/request';
 import { useAuthStore } from '@/store/modules/auth';
 
-// Menu read access can fall back to a role matrix. Sales amounts require configured read access.
+// The server resolves sales_amount:view for this actor, independently of sales:read.
 export function useSalesAmountVisibility() {
   const auth = useAuthStore();
   const visible = ref(false);

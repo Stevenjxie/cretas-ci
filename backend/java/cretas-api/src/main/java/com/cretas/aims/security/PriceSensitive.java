@@ -87,7 +87,7 @@ public @interface PriceSensitive {
      */
     String PURCHASE_OR_FINANCE = "procurement:read|finance:read";
 
-    String SALES = "sales:read";
+    String SALES = "sales_amount:view";
     String FINANCE = "finance:read";
     String SALES_OR_FINANCE = SALES + "|" + FINANCE;
 

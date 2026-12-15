@@ -87,7 +87,6 @@ import java.util.UUID;
 public class CanvasThresholdsController {
 
     private static final int KEY_MAX_LENGTH = 100;
-    private static final int VALUE_MAX_LENGTH = 100;
     private static final int DESCRIPTION_MAX_LENGTH = 500;
     private static final int UNIT_MAX_LENGTH = 20;
 
@@ -336,9 +335,9 @@ public class CanvasThresholdsController {
         // PATCH semantics: only apply fields present in body.
         if (body.containsKey("thresholdValue")) {
             String newValue = requiredThresholdValue(body, t.getThresholdKey());
-            if (newValue.length() > VALUE_MAX_LENGTH) {
+            if (newValue.length() > FactoryThresholdValueWriter.valueMaxLength(t.getThresholdKey())) {
                 throw new BusinessException(400,
-                        "阈值最长 " + VALUE_MAX_LENGTH + " 字符 (当前 " + newValue.length() + ")")
+                        "阈值最长 " + FactoryThresholdValueWriter.valueMaxLength(t.getThresholdKey()) + " 字符 (当前 " + newValue.length() + ")")
                         .withHint("请使用更短的值")
                         .withSeverity("warning")
                         .withHintTarget("thresholdValue");
@@ -514,6 +513,7 @@ public class CanvasThresholdsController {
     private static String requiredThresholdValue(Map<String, Object> body, String thresholdKey) {
         if ((ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW.equals(thresholdKey)
                 || ThresholdKeys.FINANCE_PERMISSION_AR_AP_AMOUNT_VIEW.equals(thresholdKey)
+                || ThresholdKeys.SALES_PERMISSION_AMOUNT_VIEW.equals(thresholdKey)
                 || ThresholdKeys.PROCUREMENT_PERMISSION_PRICE_VIEW.equals(thresholdKey)
                 || ThresholdKeys.PROCUREMENT_PERMISSION_PURCHASE_PRICE_VIEW.equals(thresholdKey)
                 || ThresholdKeys.SALES_PERMISSION_CUSTOMER_NAME_VIEW_ALL.equals(thresholdKey)
@@ -592,9 +592,9 @@ public class CanvasThresholdsController {
                     .withSeverity("warning")
                     .withHintTarget("thresholdKey");
         }
-        if (value != null && value.length() > VALUE_MAX_LENGTH) {
+        if (value != null && value.length() > FactoryThresholdValueWriter.valueMaxLength(key)) {
             throw new BusinessException(400,
-                    "thresholdValue 最长 " + VALUE_MAX_LENGTH + " 字符 (当前 " + value.length() + ")")
+                    "thresholdValue 最长 " + FactoryThresholdValueWriter.valueMaxLength(key) + " 字符 (当前 " + value.length() + ")")
                     .withHint("请使用更短的值")
                     .withSeverity("warning")
                     .withHintTarget("thresholdValue");

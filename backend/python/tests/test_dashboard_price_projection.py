@@ -125,7 +125,7 @@ async def entry(monkeypatch):
         if request.url.path != "/api/internal/permissions/user-check":
             return check(request)
         policy.generic_calls += 1
-        assert dict(request.url.params) == {"factoryId": FACTORY, "userId": "42", "code": "procurement:price:view"}
+        assert dict(request.url.params) == {"factoryId": FACTORY, "userId": "42", "code": "sales_amount:view"}
         assert request.headers["X-Internal-Key"] == INTERNAL
         return httpx.Response(503 if policy.generic_price is None else 200,
                               json={"success": True, "data": {"allowed": policy.generic_price}})
@@ -610,12 +610,13 @@ async def test_factory_overview_keeps_counts_only(entry):
     client, policy, monkeypatch = entry
     monkeypatch.setattr(factory_overview.smartbi_config, "get_cretas_pool", policy.orders)
     route = ("GET", "/api/smartbi/factory-overview/sales", {})
+    policy.generic_price = False
     hidden = await call(client, route)
     assert_clean(hidden.text)
     view = hidden.json()["data"]
     assert view["effectiveOrderCount"] == 4 and view["inFlightCount"] == 4 and view["orderAmount"] is None
     assert view["topCustomers"] == [] and view["amountsHidden"] is True
-    policy.allowed = True
+    policy.generic_price = True  # no general dashboard grant
     priced = (await call(client, route)).json()["data"]
     assert priced["orderAmount"] == 98765 and "amountsHidden" not in priced
 

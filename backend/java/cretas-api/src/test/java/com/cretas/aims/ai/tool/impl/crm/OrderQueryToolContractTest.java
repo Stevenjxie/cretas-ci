@@ -22,7 +22,7 @@ class OrderQueryToolContractTest {
     private static OrderQueryTool tool(SalesService sales, SalesOrderRepository repository) {
         var tool = new OrderQueryTool(sales, repository, mock(SalesDeliveryRecordRepository.class));
         var visibility = mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
-        when(visibility.showsSpec(42L, "sales:read")).thenReturn(true);
+        when(visibility.showsSpec(42L, "sales_amount:view")).thenReturn(true);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "priceView", visibility);
         org.springframework.test.util.ReflectionTestUtils.setField(tool, "businessRowScope", com.cretas.aims.security.CustomerScopeTestFixture.unrestricted());
         return tool;

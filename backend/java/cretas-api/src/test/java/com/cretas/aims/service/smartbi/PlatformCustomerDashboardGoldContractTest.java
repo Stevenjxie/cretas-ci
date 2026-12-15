@@ -1198,7 +1198,7 @@ class PlatformCustomerDashboardGoldContractTest {
         user.setIsActive(true);
         when(users.findById(USER_ID)).thenReturn(Optional.of(user));
         when(users.findByIdAndFactoryId(USER_ID, FACTORY)).thenReturn(Optional.of(user));
-        when(permissions.hasConfiguredPermission(user, PriceSensitive.SALES, Set.of())).thenReturn(canViewPrices);
+        when(permissions.hasPermission(user, PriceSensitive.SALES)).thenReturn(canViewPrices);
         when(permissions.hasPermission(user, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(canViewPrices);
         when(permissions.hasPermission(user, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(canReadFinance);
         return jwt.generateToken(USER_ID, FACTORY, "fixture", role);
