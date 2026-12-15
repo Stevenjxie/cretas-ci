@@ -31,9 +31,10 @@ from common.llm_client import EgressRedactionError, egress_refusal_message
 # 洞察失败时给用户的固定说明 (异常细节只进服务端日志; 外发拒绝另有说明)
 ANALYSIS_FAILED_MESSAGE = "分析生成失败，请稍后重试"
 from .statistical import generate_statistical_insights
+from .direction import CheckedStream, Directions
 
 logger = logging.getLogger(__name__)
-INSIGHT_PROMPT_VERSION = "smartbi-insight-v1"
+INSIGHT_PROMPT_VERSION = "smartbi-insight-v2-direction"
 INSIGHT_MODEL_VERSION = "insights-routing-v1"
 
 
@@ -122,7 +123,7 @@ class InsightGenerator:
                 }
 
             # Statistical insights (rule-based)
-            stat_insights = generate_statistical_insights(df, metrics)
+            stat_insights = Directions(df).checked(generate_statistical_insights(df, metrics))
 
             # LLM-enhanced insights
             if self.settings.llm_api_key:
@@ -201,7 +202,8 @@ class InsightGenerator:
                                insight_types, max_insights, context_info, upload_id, sheet_index)
         if cache_scope is not None and data:
             # The client can render verified rules before the model finishes.
-            preview = generate_statistical_insights(pd.DataFrame(data), metrics)
+            frame = pd.DataFrame(data)
+            preview = Directions(frame).checked(generate_statistical_insights(frame, metrics))
             if insight_types:
                 preview = [item for item in preview if item.get("type") in insight_types]
             if preview:
@@ -232,7 +234,7 @@ class InsightGenerator:
     async def _generate_insights_stream(self, data, metrics, analysis_context, context_info):
         """Stream AI insights as SSE events.
 
-        Yields ``'chunk'`` events with raw LLM text, then a final ``'done'``
+        Yields ``'chunk'`` events with checked JSON strings, then a final ``'done'``
         event with parsed JSON.
         """
         if not self.settings.llm_api_key:
@@ -315,7 +317,10 @@ class InsightGenerator:
                 kb_context=kb_context,
             )
 
+            directions = Directions(df)
+            prompt += directions.prompt()
             system_role = pb.build_cacheable_system_prompt(tier, scenario)
+            checked_stream = CheckedStream(directions)
             full_response = ""
             completion = llm.StreamCompletion()
             _restorer = StreamRestorer(_scope.placeholder_map)  # P0: 流式占位实时还原
@@ -325,14 +330,14 @@ class InsightGenerator:
                 completion=completion,
             ):
                 full_response += chunk
-                out = _restorer.push(chunk)
+                out = checked_stream.push(_restorer.push(chunk))
                 if out:
                     yield {"event": "chunk", "data": out}
-            tail = _restorer.flush()
+            tail = checked_stream.push(_restorer.flush()) + checked_stream.flush()
             if tail:
                 yield {"event": "chunk", "data": tail}
 
-            stat_insights = generate_statistical_insights(df, metrics)
+            stat_insights = directions.checked(generate_statistical_insights(df, metrics))
             if not completion.completed:
                 yield self._done_event({
                     "success": True,
@@ -352,6 +357,7 @@ class InsightGenerator:
                 parsed,
                 (metrics or []) + overall_ratio_facts(df) + overall_factory_facts(df),
             )
+            parsed = directions.checked(parsed)
             done_result = {
                 "success": True,
                 "insights": parsed,
@@ -492,6 +498,8 @@ class InsightGenerator:
                 kb_context=kb_context,
             )
 
+            directions = Directions(df)
+            prompt += directions.prompt()
             system_role = pb.build_cacheable_system_prompt(tier, scenario)
             if locale != DEFAULT_AI_LOCALE:
                 system_role = output_prompt(system_role, locale)
@@ -506,10 +514,11 @@ class InsightGenerator:
             parsed = restore_in_scope(self._parse_llm_insights(response, stat_insights))
             # 阶段2 grounding: 调用方 metrics + Python 自算的整体口径比率 (毛利率/净利率) 对账
             from .fact_reconciler import reconcile_insights, overall_ratio_facts, overall_factory_facts
-            return reconcile_insights(
+            parsed = reconcile_insights(
                 parsed,
                 (metrics or []) + overall_ratio_facts(df) + overall_factory_facts(df),
             )
+            return directions.checked(parsed)
 
         except (EgressRedactionError, LocalModelBusy):
             # 外发被拦: 不拿统计兜底冒充 AI 洞察 (还会被当成 method=llm 写进缓存), 抛给入口报错 (复审 H3)
