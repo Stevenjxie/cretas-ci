@@ -569,7 +569,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                     factoryId, ownershipGuard().ofPlanId(factoryId, planId), batchNo, requestedKg);
             BigDecimal unitCost = wipInventoryService.getSemiUnitCost(factoryId, batchNo);
             ProcessSheetRowRequest.SemiFeedDeduction deduction =
-                    new ProcessSheetRowRequest.SemiFeedDeduction(actualSourceQuantity, unitCost);
+                    new ProcessSheetRowRequest.SemiFeedDeduction(actualSourceQuantity, unitCost, source.getUnit());
             req.getUpstreamSources().stream()
                     .filter(Objects::nonNull)
                     .filter(ref -> ref.isSemiFinished()

@@ -113,6 +113,9 @@ public final class SemiFeedSnapshots {
                     ref.remove(MANUAL_LEDGER_REFS);
                 }
                 ObjectNode snapshot = ref.putObject(DEDUCTION);
+                if (source.getSemiFeedDeduction().unit() != null) {
+                    snapshot.put("unit", source.getSemiFeedDeduction().unit());
+                }
                 snapshot.put("quantity", source.getSemiFeedDeduction().quantity());
                 snapshot.put("unitCost", source.getSemiFeedDeduction().unitCost());
             }
