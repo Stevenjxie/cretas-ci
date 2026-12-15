@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.catalog;
 
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.controller.finance.PaymentWritePermission;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.execution.IntentPermissionGate;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
@@ -200,7 +201,7 @@ class WriteIntentRequiredPermissionContractTest {
         assertThat(standardPaymentReplacements).isOne();
         assertThat(restoredPayments).isOne();
         assertThat(WriteIntentPermissionSources.migratedPermissions().get("FINANCE_PAYMENT_RECORD"))
-                .isEqualTo("finance:read_write,sales:read_write");
+                .isEqualTo(String.join(",", PaymentWritePermission.REGISTER.stream().sorted().toList()));
     }
 
     @Test
