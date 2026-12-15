@@ -84,9 +84,12 @@ def test_both_fail(nodes, slot, path, failure, monkeypatch):
     monkeypatch.delenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", raising=False)
     api, hits, outcomes = nodes
     outcomes.update({1: failure, 2: failure})
+    clock = Mock(wraps=r.time)
+    clock.monotonic.return_value = 0
+    monkeypatch.setattr(r, "time", clock)
     response = ask(api, slot, path)
     assert hits == [(11437, CANADA[1]), (11441, AURORA[1])]
-    expected = 15.0 if slot == "chat" else (60.0 if path == "chat-stream" else 12.0)
+    expected = 15.0 if slot == "chat" else (90.0 if path == "chat-stream" else 40.0)
     assert outcomes["timeouts"] == [expected] * 2
     if path != "chat-stream":
         assert response.status_code == 503
@@ -130,20 +133,23 @@ def test_27b_hop_override(nodes, slot, path, monkeypatch):
     assert outcomes["timeouts"] == [10.5, 10.5]
     assert len(hits) == 2
     selected = r.SLOT(slot)
-    deadline = 26
+    deadline = 40 if key == "INSIGHTS_STREAM" else 26
     assert r._local_27b_attempt_budget(selected, deadline - 2) == 2
     assert r._local_27b_attempt_budget(selected, deadline) == 0
     monkeypatch.setenv(f"LLM_LOCAL_27B_{slot.upper()}_TIMEOUT_S", "nan")
-    assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 12)
-    assert r._local_27b_attempt_budget(selected, 15) == deadline - 15
+    assert r._local_27b_attempt_budget(selected, 0) == (15 if slot == "chat" else 40)
+    assert r._local_27b_attempt_budget(selected, 15) == (11 if slot == "chat" else 25)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("timeout,expected", [
-    pytest.param(None, 12, id="no-timeout"),
+    pytest.param(None, 40, id="no-timeout"),
     (30, 30), (60, 60), (150, 110),
 ])
-async def test_insights_nonstream_timeout(nodes, timeout, expected):
+async def test_insights_nonstream_timeout(nodes, timeout, expected, monkeypatch):
+    clock = Mock(wraps=r.time)
+    clock.monotonic.return_value = 0
+    monkeypatch.setattr(r, "time", clock)
     _, _, outcomes = nodes
     outcomes[1] = "ok"
     kwargs = {} if timeout is None else {"timeout": timeout}
@@ -159,8 +165,8 @@ def test_insights_nonstream_limits(nodes, monkeypatch):
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_CHAIN_TIMEOUT_S", "45")
     assert r._local_27b_attempt_budget(slot, 0, explicit_timeout=True) == 40
     assert r._local_27b_attempt_budget(slot, 40, explicit_timeout=True) == 5
-    assert r._local_27b_attempt_budget(slot, 0) == 12
-    assert r._local_27b_attempt_budget(slot, 26) == 0
+    assert r._local_27b_attempt_budget(slot, 0) == 40
+    assert r._local_27b_attempt_budget(slot, 40) == 0
 
 
 @pytest.mark.asyncio
@@ -190,9 +196,9 @@ async def test_cross_sheet_insights_budget(nodes, monkeypatch, prices):
     assert response.success and response.aiSummary == "local answer"
     assert policy.asked == ["UPLOAD"]
     assert "local answer" in ask(api, "insights").text
-    assert outcomes["timeouts"] == [110, 5, 12]
-    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 25) == 1
-    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26) == 0
+    assert outcomes["timeouts"] == [110, 5, 40]
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 39) == 1
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 40) == 0
 
 
 @pytest.mark.asyncio
@@ -207,17 +213,20 @@ async def test_cost_nonstream_budget_and_breaker(nodes, monkeypatch):
         factory_id="F006", role="factory_super_admin", user_id=9, auth_method="internal",
     ), headers={})
     request = chat.GeneralAnalysisRequest(message="分析批次成本", allow_tenant_data_fallback=False)
-    outcomes.update({1: "timeout", 2: "timeout", 3: "ok"})
-    for _ in range(3):
+    clock = Mock(wraps=r.time)
+    clock.monotonic.return_value = 0
+    monkeypatch.setattr(r, "time", clock)
+    outcomes.update({1: "timeout", 2: "timeout", 3: "timeout", 4: "ok"})
+    for _ in range(4):
         with pytest.raises(r.LocalModelBusy):
             await chat.general_analysis(request, http)
-    assert outcomes["timeouts"] == [110, 110]
+    assert outcomes["timeouts"] == [110, 110, 110]
     assert policy.asked and set(policy.asked) == {"SALES_OR_FINANCE"}
-    assert r._CB_FAILURES == {"/".join(CANADA) + "/insights-nonstream": 2}
+    assert r._CB_FAILURES == {"/".join(CANADA) + "/insights-nonstream": 3}
     assert "local answer" in ask(api).text
     assert BUSY in ask(api, "insights", "chat-stream").text
-    assert outcomes["timeouts"] == [110, 110, 15, 60]
-    assert hits == [(11437, CANADA[1])] * 4
+    assert outcomes["timeouts"] == [110, 110, 110, 15, 90]
+    assert hits == [(11437, CANADA[1])] * 5
     assert not r._local_inflight
 
 
@@ -258,7 +267,7 @@ def test_stream_budget(nodes, monkeypatch):
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 26, explicit_timeout=True) == 0
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_TIMEOUT_S", "nan")
     monkeypatch.setenv("LLM_LOCAL_27B_INSIGHTS_STREAM_CHAIN_TIMEOUT_S", "inf")
-    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 0, stream=True) == 60
+    assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 0, stream=True) == 90
     assert r._local_27b_attempt_budget(r.SLOT.INSIGHTS, 60, stream=True) == 30
     monkeypatch.setenv("LLM_ALIYUN_ENABLED", "1")
     assert r.insights_stream_timeout(30) == 30
@@ -324,7 +333,7 @@ async def test_sheet_first_content(nodes, monkeypatch, caplog, mode):
             for field in ("reasoning", "thinking", "reasoning_content"):
                 delta = {field: "private_trace"}
                 yield ("data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\n").encode()
-            now += 50 if mode == "late" else 39
+            now += 60 if mode == "late" else 39
             yield b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n'
             yield b'data: {"choices":[{"delta":{"content":"!"}}]}\n\ndata: [DONE]\n\n'
 
@@ -337,8 +346,11 @@ async def test_sheet_first_content(nodes, monkeypatch, caplog, mode):
         stream = llm_client.call_llm_stream("private_prompt")
         if mode == "ordinary":
             stream = r.call_chain_stream(r.SLOT.INSIGHTS, {"messages": []})
-        if mode == "sheet":
-            assert "".join([s async for s in stream]) == "answer!"
+        if mode in ("ordinary", "sheet"):
+            if mode == "ordinary":
+                assert [e["text"] async for e in stream if e["type"] == "delta"] == ["answer", "!"]
+            else:
+                assert "".join([s async for s in stream]) == "answer!"
         else:
             with pytest.raises(r.LocalModelBusy):
                 _ = [s async for s in stream]
@@ -346,7 +358,7 @@ async def test_sheet_first_content(nodes, monkeypatch, caplog, mode):
     assert timing == [
         "[llm_router_stream] first_frame slot=insights elapsed_ms=30000",
         "[llm_router_stream] first_reasoning slot=insights elapsed_ms=31000",
-    ] + (["[llm_router_stream] first_content slot=insights elapsed_ms=70000"] if mode == "sheet" else [])
+    ] + (["[llm_router_stream] first_content slot=insights elapsed_ms=70000"] if mode in ("ordinary", "sheet") else [])
     assert "private_trace" not in caplog.text and "private_prompt" not in caplog.text
     assert not r._local_inflight
 
@@ -391,6 +403,7 @@ async def test_stream_gate_and_cancellation(nodes, monkeypatch, second):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
         monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        monkeypatch.setattr(r, "_LOCAL_QUEUE_SECONDS", 0.01, raising=False)
         canada = asyncio.create_task(consume(r.SLOT.INSIGHTS))
         try:
             await asyncio.wait_for(reading[11437].wait(), 2)
@@ -475,14 +488,14 @@ async def test_stream_total_partial(nodes, monkeypatch, total):
 def test_stream_breaker(nodes, monkeypatch):
     api, hits, outcomes = nodes
     monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
-    outcomes.update({1: "timeout", 2: "timeout", 3: "ok", 4: "ok"})
-    for _ in range(3):
+    outcomes.update({1: "timeout", 2: "timeout", 3: "timeout", 4: "ok", 5: "ok"})
+    for _ in range(4):
         assert BUSY in ask(api, "insights", "chat-stream").text
-    assert len(hits) == 2
+    assert len(hits) == 3
     assert "local answer" in ask(api).text
     assert "local answer" in ask(api, "insights").text
     assert BUSY in ask(api, "insights", "chat-stream").text
-    assert hits == [(11437, CANADA[1])] * 4
+    assert hits == [(11437, CANADA[1])] * 5
     assert not r._local_inflight
 
 
@@ -518,6 +531,7 @@ def test_rotation_and_failover(nodes):
 
 
 def test_cap_across_slots_and_stream(nodes, monkeypatch):
+    monkeypatch.setattr(r, "_LOCAL_QUEUE_SECONDS", 0.01, raising=False)
     api, hits, _ = nodes
     assert r._local_try_acquire(AURORA)
     try:
@@ -601,3 +615,99 @@ async def test_sheet_metrics_hook_delivers_before_eof(nodes, monkeypatch, caplog
         assert "private_trace" not in caplog.text
     finally:
         await llm_client.close_llm_client()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("case", ["fifo", "full", "expiry", "cancel"])
+async def test_local_queue(nodes, monkeypatch, caplog, stream, case):
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    caplog.set_level("INFO", logger=r.__name__)
+    entered, release = asyncio.Event(), asyncio.Event()
+    order = []
+    reads = []
+    clock = Mock(wraps=r.time)
+    clock.monotonic.side_effect = lambda: now
+    monkeypatch.setattr(r, "time", clock)
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+
+    async def send(req):
+        reads.append(req.extensions["timeout"]["read"])
+        order.append(json.loads(req.content)["messages"][-1]["content"])
+        if len(order) == 1:
+            entered.set()
+            await release.wait()
+        if stream:
+            return httpx.Response(200, content=b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+        return httpx.Response(200, json={"choices": [{"message": {"content": "local answer"}, "finish_reason": "stop"}]})
+
+    async def ask_local(i):
+        payload = {"messages": [{"role": "user", "content": str(i)}]}
+        if stream:
+            return [e async for e in r.call_chain_stream(r.SLOT.INSIGHTS, payload)]
+        return await r.call_chain(r.SLOT.INSIGHTS, payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
+        monkeypatch.setattr(r, "get_llm_http_client", lambda: client)
+        tasks = [asyncio.create_task(ask_local(0))]
+        try:
+            await entered.wait()
+            for i in range(1, 4):
+                tasks.append(asyncio.create_task(ask_local(i)))
+                for _ in range(4):
+                    await asyncio.sleep(0)
+            if case == "full":
+                with pytest.raises(r.LocalModelBusy):
+                    await ask_local(4)
+                assert "queue-full" in caplog.text
+            if case == "cancel":
+                tasks[1].cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await tasks[1]
+                tasks.pop(1)
+            now += 19.9
+            await asyncio.sleep(0)
+            assert all(not task.done() for task in tasks)
+            if case == "expiry":
+                now += 0.2
+                for task in tasks[1:]:
+                    with pytest.raises(r.LocalModelBusy):
+                        await task
+                assert "queue-timeout" in caplog.text
+                tasks = tasks[:1]
+            release.set()
+            await asyncio.gather(*tasks)
+            assert order == {"expiry": ["0"], "cancel": ["0", "2", "3"]}.get(case, ["0", "1", "2", "3"])
+            limit = 90 if stream else 40
+            assert reads == pytest.approx([limit] + [limit - 19.9] * (len(order) - 1))
+            assert "enqueue" in caplog.text and "wait_ms=" in caplog.text
+            if case != "expiry":
+                assert "dequeue" in caplog.text
+            assert not r._CB_FAILURES and not r._local_inflight
+        finally:
+            release.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_local_breaker_clock(nodes, monkeypatch):
+    monkeypatch.delenv("LLM_LOCAL_AURORA_27B_MODEL")
+    _, hits, outcomes = nodes
+    now = r.time.time()
+    monkeypatch.setattr(r.time, "time", lambda: now)
+    outcomes.update({1: "timeout", 2: "timeout", 3: "timeout", 4: "ok"})
+    for i in range(3):
+        with pytest.raises(r.LocalModelBusy):
+            await r.call_chain(r.SLOT.CHAT, {"messages": []})
+        assert len(hits) == i + 1
+    now += 29.99
+    with pytest.raises(r.LocalModelBusy):
+        await r.call_chain(r.SLOT.CHAT, {"messages": []})
+    assert len(hits) == 3
+    now += 0.02
+    await r.call_chain(r.SLOT.CHAT, {"messages": []})
+    assert len(hits) == 4 and not any(r._CB_FAILURES.values())

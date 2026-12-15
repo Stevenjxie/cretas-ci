@@ -49,7 +49,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 import asyncpg
 import httpx
 
-from common.llm_router import LocalModelBusy, call_chain, call_chain_stream, is_complete_finish_reason, SLOT
+from common.llm_router import LocalModelBusy, call_chain, call_chain_stream, insights_stream_timeout, is_complete_finish_reason, SLOT
 from common.llm_metrics import llm_caller_context
 from common.llm_redactor import (
     redaction_scope,
@@ -827,7 +827,7 @@ class AgentOrchestrator:
         )
         _llm_caller_var.set("agent_orchestrator_stream")
         _llm_factory_var.set(factory_id)
-        async for event in call_chain_stream(SLOT.INSIGHTS, payload, timeout=60.0, include_completion=True):
+        async for event in call_chain_stream(SLOT.INSIGHTS, payload, timeout=insights_stream_timeout(60.0), include_completion=True):
             etype = event.get("type")
             if etype == "delta":
                 text = event.get("text")
