@@ -54,6 +54,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 RC_OK, RC_NEW_FAILURES, RC_NOT_MEASURED = 0, 1, 2
+MIN_TESTS, MIN_RATIO = 100, 0.9
 
 
 def collect(reports_dir: str) -> tuple[set[str], int, set[str]]:
@@ -133,15 +134,20 @@ def main() -> int:
     ap.add_argument("--baseline", required=True, help="已知红名单文件")
     ap.add_argument("--write-baseline", action="store_true",
                     help="用本次结果覆盖基线（⛔ 只在确认新增红已修完后手工跑）")
-    ap.add_argument("--min-tests", type=int, default=100,
+    ap.add_argument("--min-tests", type=int, default=MIN_TESTS,
                     help="低于这个数就判定「没量到」（rc=2）")
-    ap.add_argument("--min-ratio", type=float, default=0.9,
+    ap.add_argument("--min-ratio", type=float, default=MIN_RATIO,
                     help="本次跑的测试数低于「基线记录总数 × 该比例」就判「没量到」"
                          "（rc=2）。防 fork VM 中途崩掉后拿残缺报告当有效读数。")
     args = ap.parse_args()
 
     failing, total, executed = collect(args.reports)
 
+    return evaluate(args, failing, total, executed)
+
+
+def evaluate(args, failing, total, executed):
+    """Apply the same global thresholds and baseline policy to one or many report sets."""
     # ── rc=2：这次没量到 ────────────────────────────────────────────
     if total < args.min_tests:
         print(f"JAVA_RATCHET INSTRUMENT_DEAD —— 只解析到 {total} 个测试"
