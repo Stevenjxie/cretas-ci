@@ -6,6 +6,7 @@ import re
 from common.smartbi_analysis_cache import analysis_result, result_key
 
 logger = logging.getLogger(__name__)
+_PAYLOAD_TOO_LARGE = object()
 REASONS = {
     'observe': '看这项指标随时间的变化，可回到原始记录核对',
     'compare': '比较各项目的高低，先看差距大的',
@@ -44,6 +45,8 @@ async def rank(candidates: list[dict], use_ai: bool, cache_scope=None, *, data_v
             rows = cached.entry.value["rows"]
         else:
             rows = await _rank_rows(candidates, lookup)
+            if rows is _PAYLOAD_TOO_LARGE:
+                return candidates, {**fallback, 'reason': '未经AI排序：排序请求超过16000字节，未调用模型，按规则优先级显示'}
             if rows is None:
                 return candidates, {**fallback, 'reason': '未经AI排序：AI暂不可用或回复未通过候选校验'}
             await cached.store({"rows": rows})
@@ -90,7 +93,7 @@ async def _rank_rows(candidates, lookup):
         ], 'temperature': 0, 'max_tokens': 3000, 'enable_thinking': False,
     }
     if len(json.dumps(payload, ensure_ascii=False).encode()) > 16000:
-        return None
+        return _PAYLOAD_TOO_LARGE
     try:
         from common.ai_level_context import decision_phase
         with decision_phase():

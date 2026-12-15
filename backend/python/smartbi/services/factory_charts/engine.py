@@ -1147,7 +1147,8 @@ def build(datasets, request, can_price):
             if chart['chart']['echartsOption'].get('_factoryUnavailable'):
                 gaps.append({'id': chart['id'], 'title': chart['title'], 'missing': [chart['chart']['echartsOption']['_factoryUnavailable']]})
                 continue
-            if chart_size(chart) > 100 or len(charts) > 100:
+            # Each material/unit history is independently selectable and bounded.
+            if chart_size(chart) > 100 or (source_key != 'historical-inventory' and len(charts) > 100):
                 gaps.append({'id': chart['id'], 'title': chart['title'], 'missing': ['图表超过100个分组或候选，请缩小期间或先按明确粒度汇总；没有截断或补数']})
                 continue
             # Uploaded names are untrusted text. Keep tooltip rendering on canvas;
@@ -1182,10 +1183,9 @@ def build(datasets, request, can_price):
                 description = NATIVE_METRIC_DESCRIPTIONS.get(chart['aiMetric'])
                 if description:
                     chart['aiMetric'] += '：' + description
+            candidates.append(chart)
         for gap in gaps:
             gap['id'] = f'{prefix}.{gap["id"]}' if prefix else gap['id']
-        candidates.extend(c for c in charts if chart_size(c) <= 100 and len(charts) <= 100
-                          and not c['chart']['echartsOption'].get('_factoryUnavailable'))
         unavailable.extend(gaps)
     # This is the sole fixed multi-source relationship.  It consumes the
     # already tenant-scoped production/quality frames; it never constructs SQL
@@ -1240,7 +1240,10 @@ def historical_inventory(dataset, can_price=False):
     for (material, unit), group in work.groupby(['原料', '单位']):
         group = group.sort_values('日期')
         points = [(str(r['日期']), float(r['库存数量'])) for _, r in group.iterrows()]
-        series = Series('stock.history@'+str(material)+'@'+str(unit), str(material)+'关账库存余额', '库存', str(unit), points, dataset.source, 'nonadditive')
+        name = next((str(v).strip() for v in group.get('原料名称', ())
+                     if pd.notna(v) and str(v).strip()), '')
+        label = name or str(material)
+        series = Series('stock.history@'+str(material)+'@'+str(unit), label+'关账库存余额', '库存', str(unit), points, dataset.source, 'nonadditive')
         chart = series_candidate(series, 'line' if len(points) > 1 else 'bar')
         chart['kpis'] = [{'label': '最后关账余额', 'value': display(points[-1][1]), 'unit': str(unit)}]
         chart.setdefault('engine', {})['historyMaterial'] = str(material)
@@ -1255,7 +1258,8 @@ def historical_inventory(dataset, can_price=False):
                 if can_price and pd.notna(row.get('期末库存金额')):
                     entry['期末自有库存金额'] = str(row['期末库存金额'])
             names = ['实物总量', '客供数量', '自有数量']
-            option['legend'] = {'data': names, 'bottom': 0}
+            option['legend'] = {'data': names, 'bottom': 0, 'type': 'scroll',
+                                'formatter': label + ' · {name}'}
             option['series'] = [
                 {'name': name, 'type': chart['chart']['chartType'], 'smooth': False,
                  'connectNulls': False, 'data': [None if pd.isna(v) else float(v) for v in group[col]]}
@@ -1268,6 +1272,8 @@ def historical_inventory(dataset, can_price=False):
             if can_price and pd.notna(last.get('期末库存金额')):
                 chart['kpis'].append({'label': '期末自有库存金额', 'unit': '元',
                                       'value': display(last['期末库存金额'])})
+        if not name:
+            chart['findings'].setdefault('limitations', []).append('原料名称缺失，显示原料ID')
         limitation = '关账期间余额快照；不同月份余额不累加，不代表当前可用库存'
         chart['findings']['attention'].append(limitation)
         chart['findings'].setdefault('limitations', []).append(limitation)

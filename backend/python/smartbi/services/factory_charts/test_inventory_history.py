@@ -42,6 +42,8 @@ async def snapshots(finance_http, monkeypatch):
         await pool.execute("""
             CREATE TEMP TABLE accounting_periods(id text, factory_id text, year int, month int,
                 status text default 'CLOSED', deleted_at timestamp);
+            CREATE TEMP TABLE raw_material_types(id text, factory_id text, name text, deleted_at timestamp);
+            INSERT INTO raw_material_types VALUES ('A','F006','海盐',NULL),('A','other','外厂盐',NULL);
             CREATE TEMP TABLE inventory_ledger_snapshots(id int, factory_id text, accounting_period_id text,
                 material_type_id text, unit text, closing_qty numeric, customer_closing_qty numeric,
                 closing_amount numeric, snapshot_type text default 'PERIOD_CLOSE', deleted_at timestamp);
@@ -78,6 +80,7 @@ async def test_history_chart(snapshots, role):
     async with caller(role=role) as client:
         data = await recommendations(client)
         [card] = cards_for(data, 'historical-inventory')
+        assert card['title'] == '海盐关账库存余额'
         series = card['chart']['echartsOption']['series']
         assert [(s['name'], s['data']) for s in series] == [
             ('实物总量', [20, 12]), ('客供数量', [None, 5]), ('自有数量', [None, 7])]

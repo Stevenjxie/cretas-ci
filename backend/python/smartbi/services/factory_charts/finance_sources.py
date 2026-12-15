@@ -63,13 +63,15 @@ SELECT id AS "periodId", material AS "materialId", reason FROM skips
 ORDER BY closing_date, material LIMIT 10001
 """
 _HISTORY_QUERY = _PERIODS_AND_SKIPS + """
-SELECT p.closing_date AS "日期", s.material_type_id AS "原料", s.unit AS "单位",
+SELECT p.closing_date AS "日期", s.material_type_id AS "原料", s.unit AS "单位", rmt.name AS "原料名称",
        s.customer_closing_qty AS "客供数量", s.closing_qty - s.customer_closing_qty AS "自有数量",
        s.closing_qty AS "库存数量"{amount_column}, NULL::text AS skip_reason
 FROM inventory_ledger_snapshots s JOIN periods p ON p.id=s.accounting_period_id
+LEFT JOIN raw_material_types rmt ON rmt.id=s.material_type_id AND rmt.factory_id=s.factory_id
+ AND rmt.deleted_at IS NULL
 WHERE s.factory_id=$1 AND s.deleted_at IS NULL AND s.snapshot_type='PERIOD_CLOSE'
 UNION ALL
-SELECT closing_date, material, NULL, NULL, NULL, NULL{missing_amount}, reason FROM skips
+SELECT closing_date, material, NULL, NULL, NULL, NULL, NULL{missing_amount}, reason FROM skips
 ORDER BY 1,2,3 LIMIT 10001
 """
 HISTORY_SQL = _HISTORY_QUERY.format(amount_column='', missing_amount='')
