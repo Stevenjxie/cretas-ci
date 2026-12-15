@@ -171,7 +171,7 @@ public class MaterialBatchConsumeTool extends AbstractBusinessTool {
     protected Map<String, Object> doPreview(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         Long actor = com.cretas.aims.security.ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
         return materialBatchService.previewChange(factoryId, getString(params, "batchId"),
-                MaterialBatchService.PreviewOperation.CONSUME, getBigDecimal(params, "quantity").add(BigDecimal.ONE), getString(params, "productionPlanId"),
+                MaterialBatchService.PreviewOperation.CONSUME, getBigDecimal(params, "quantity"), getString(params, "productionPlanId"),
                 actor, null, null);
     }
 }

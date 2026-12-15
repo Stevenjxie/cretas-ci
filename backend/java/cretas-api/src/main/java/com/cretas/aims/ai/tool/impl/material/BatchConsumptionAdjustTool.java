@@ -93,7 +93,7 @@ public class BatchConsumptionAdjustTool extends AbstractBusinessTool {
                 .map(RawMaterialType::getId)
                 .orElseThrow(() -> new IllegalArgumentException("找不到物料: " + materialName));
 
-        if (preview) return batchConsumptionService.previewAdjustment(factoryId, batchId, materialTypeId, actualQuantity.add(BigDecimal.ONE), reason);
+        if (preview) return batchConsumptionService.previewAdjustment(factoryId, batchId, materialTypeId, actualQuantity, reason);
         batchConsumptionService.adjustConsumption(factoryId, batchId, materialTypeId, actualQuantity, reason);
 
         return buildSimpleResult("调整成功", Map.of(
