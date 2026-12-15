@@ -57,7 +57,9 @@ public class InvoiceApproveTool extends AbstractBusinessTool {
         Long actor = ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
         var invoice = invoiceService.getInvoice(factoryId, getString(params, "invoiceId"));
         if (invoice.getStatus() != InvoiceStatus.REQUESTED) {
-            throw new BusinessException(409, "只能审核状态为REQUESTED的开票申请, 当前: " + invoice.getStatus());
+            throw new BusinessException(409, "只能审核状态为REQUESTED的开票申请, 当前: " + invoice.getStatus())
+                    .withHint("请刷新开票申请列表，选择待审核的申请")
+                    .withHintTarget(invoice.getId());
         }
         var current = new LinkedHashMap<String, Object>();
         current.put("invoiceId", invoice.getId());
