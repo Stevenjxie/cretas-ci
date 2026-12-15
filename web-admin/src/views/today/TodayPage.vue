@@ -36,7 +36,8 @@ const watchBlocks = computed(() => [T.s.risk, T.s.expiry]);
     </UCard>
 
     <template v-if="auth.factoryId && auth.user">
-      <TradeDocuments :key="'tasks-' + auth.factoryId + '-' + auth.user.id" :factory="auth.factoryId" mode="tasks" />
+      <TradeDocuments v-if="perm.canAccess('operations')"
+        :key="'tasks-' + auth.factoryId + '-' + auth.user.id" :factory="auth.factoryId" mode="tasks" />
       <TradeDocuments v-if="perm.canAccess('finance')"
         :key="'fees-' + auth.factoryId + '-' + auth.user.id" :factory="auth.factoryId" mode="fees" />
     </template>

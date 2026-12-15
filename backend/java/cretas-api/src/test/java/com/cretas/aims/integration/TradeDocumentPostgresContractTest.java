@@ -273,6 +273,20 @@ class TradeDocumentPostgresContractTest {
     }
 
     @Test
+    void factoryACannotCreateATaskInFactoryB() throws Exception {
+        var entry = new Entry("A");
+        when(entry.permissions.hasAnyPermission(entry.user, "operations:read_write")).thenReturn(true);
+        when(entry.modules.isModuleEnabled("B", "operations")).thenReturn(true);
+        String body = json.writeValueAsString(new CollaborationService.Create("cross-factory", "verify", warehouse_manager));
+        entry.mvc.perform(entry.signed(post("/api/mobile/B/trade-documents/tasks").content(body)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.meta.factoryId").value("A"))
+                .andExpect(jsonPath("$.meta.module").value("operations"));
+        assertThat(db.queryForObject("SELECT count(*) FROM collaboration_documents WHERE task_id='cross-factory'",
+                Integer.class)).isZero();
+    }
+
+    @Test
     void taskPermissionsModulesAndOwnerScope() throws Exception {
         var entry = new Entry("C");
         String url = ROOT + "tasks";

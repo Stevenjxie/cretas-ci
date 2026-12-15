@@ -3,6 +3,7 @@ import { useWorkspaceListRefresh } from '@/composables/useWorkspaceListRefresh';
 import { computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
 import SourceBlock from './SourceBlock.vue';
 import CrewInboxList from '@/views/crew/CrewInboxList.vue';
 import { useToday } from './useToday';
@@ -10,6 +11,7 @@ import TradeDocuments from './TradeDocuments.vue';
 import { tabBadge, TODO_TABS, type TodoTabId } from './todoTabs';
 
 const auth = useAuthStore();
+const perm = usePermissionStore();
 const route = useRoute();
 const router = useRouter();
 const { T, reload } = useToday();
@@ -46,7 +48,7 @@ const blocks = computed(() => tab.value.sources.map((id) => T.s[id]));
       <CrewInboxList v-if="tab.id === 'confirm'" @changed="reload" />
       <SourceBlock v-for="b in blocks" v-else :key="b.id" :s="b" :max="10" />
     </UCard>
-    <TradeDocuments v-if="auth.factoryId && auth.user"
+    <TradeDocuments v-if="auth.factoryId && auth.user && perm.canAccess('operations')"
       :key="auth.factoryId + '-' + auth.user.id" :factory="auth.factoryId" mode="tasks" />
   </div>
 </template>
