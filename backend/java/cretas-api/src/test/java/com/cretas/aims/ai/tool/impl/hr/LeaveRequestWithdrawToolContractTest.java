@@ -39,6 +39,16 @@ class LeaveRequestWithdrawToolContractTest {
     }
 
     @Test
+    void sharedNameIsAmbiguousEvenWhenOnlyPresentInSlots() {
+        var caller = new com.cretas.aims.entity.User();
+        caller.setFullName(" 张三 ");
+        when(users.findByIdAndFactoryId(1562L, "F006")).thenReturn(java.util.Optional.of(caller));
+        when(users.hasOtherActiveUserNamed("F006", 1562L, "张三")).thenReturn(false, true);
+        assertThat(tool.conflictingSubject("F006", Map.of("applicantName", "张三"), 1562L)).isFalse();
+        assertThat(tool.conflictingSubject("F006", Map.of("employeeName", "张三"), 1562L)).isTrue();
+    }
+
+    @Test
     void implicitSelfIsExplicitInExtractorInstructions() {
         var schema = new ObjectMapper().valueToTree(tool.getParametersSchema());
         assertThat(schema.at("/properties/applicantScope/description").asText())

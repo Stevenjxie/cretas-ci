@@ -34,6 +34,14 @@ public interface UserRepository extends JpaRepository<User, Long>, UserAdministr
     boolean mentionsOtherActiveUser(@Param("factoryId") String factoryId, @Param("actor") Long actor,
                                     @Param("input") String input);
 
+    @Query("""
+            select count(u) > 0 from User u
+            where u.factoryId = :factoryId and u.isActive = true and u.id <> :actor
+              and (trim(u.fullName) = :name or u.username = :name)
+            """)
+    boolean hasOtherActiveUserNamed(@Param("factoryId") String factoryId, @Param("actor") Long actor,
+                                    @Param("name") String name);
+
     /**
      * 根据用户名查找用户（统一登录）
      */

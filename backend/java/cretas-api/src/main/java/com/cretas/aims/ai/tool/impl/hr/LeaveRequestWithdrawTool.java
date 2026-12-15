@@ -70,7 +70,7 @@ public class LeaveRequestWithdrawTool extends AbstractBusinessTool implements Pa
             if (!(actor instanceof Long id) || users.findByIdAndFactoryId(id, factoryId)
                     .filter(user -> name.strip().equals(user.getUsername())
                             || user.getFullName() != null && name.strip().equals(user.getFullName().strip()))
-                    .isEmpty()) return true;
+                    .isEmpty() || users.hasOtherActiveUserNamed(factoryId, id, name.strip())) return true;
         }
         return false;
     }

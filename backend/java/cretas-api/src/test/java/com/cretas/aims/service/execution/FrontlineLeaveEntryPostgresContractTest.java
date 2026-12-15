@@ -611,6 +611,27 @@ class FrontlineLeaveEntryPostgresContractTest {
     }
 
     @Test
+    void uniqueCallerNameIsAllowedButNamesakesAreAmbiguousEvenInSlotsAlone() throws Exception {
+        var req = approved(operator);
+        operator.setFullName("张三");
+        users.saveAndFlush(operator);
+        teammate.setFullName(" 张三 ");
+        users.saveAndFlush(teammate);
+        String text = "帮张三撤回 12 月 29 号的请假";
+        var slots = Map.<String, Object>of("leaveDate", tomorrow.toString(), "applicantScope", "SELF");
+        assertThat(withdraw.resolveChoices(FACTORY, operator.getId(), slots, text).message()).contains("只能撤回本人");
+        assertThat(byDate(tomorrow, Map.of("applicantName", "张三")).path("message").asText()).contains("只能撤回本人");
+        assertThat(tokens.count()).isZero();
+        teammate.setFullName(" 张 ");
+        users.saveAndFlush(teammate);
+        assertThat(users.mentionsOtherActiveUser(FACTORY, operator.getId(), "帮teammate-leave撤回")).isTrue();
+        assertThat(users.mentionsOtherActiveUser(FACTORY, operator.getId(), "帮operator-leave撤回")).isFalse();
+        assertThat(withdraw.resolveChoices(FACTORY, operator.getId(), slots, text).choices())
+                .singleElement().satisfies(choice -> assertThat(choice.value()).isEqualTo(req.getId()));
+        unchanged(req, operator);
+    }
+
+    @Test
     void selfNameAndDecimalIdAreAcceptedButConflictingSubjectsCannotSeeChoices() throws Exception {
         operator.setFullName("李四");
         users.saveAndFlush(operator);
