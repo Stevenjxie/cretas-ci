@@ -998,7 +998,8 @@ async def test_initial_generic_catalog_is_guided_current_year_and_explicit_join_
     ('看产量', 'answered', 'rule'),
     ('企鹅生活在哪里？', 'unavailable', 'unavailable'),
 ])
-async def test_factory_analysis_timeout_reports_the_actual_rule_result(monkeypatch, question, status, mode):
+@pytest.mark.parametrize('source', ['upload', 'business'])
+async def test_factory_analysis_timeout_reports_the_actual_rule_result(monkeypatch, question, status, mode, source):
     candidate = _candidate('production.output:line', 'production.output')
 
     async def recommendations(_request, _http_request):
@@ -1021,9 +1022,16 @@ async def test_factory_analysis_timeout_reports_the_actual_rule_result(monkeypat
 
     app.include_router(api.router)
     async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
-        response = await client.post('/factory-analysis', json={'question': question})
+        response = await client.post('/factory-analysis', json={'question': question, 'source': source})
     assert response.status_code == 200
     data = response.json()['data']
+    if source == 'business':
+        assert data['status'] == 'unavailable'
+        assert data['plannerMode']['mode'] == 'rule' and data['plannerMode']['fallback'] == 'refusal'
+        assert data['plannerMode']['unsupported'] == 'unverified'
+        assert not data['selectedIds'] and not data['facts'] and not data['recommendations']
+        assert '筛选条件' in data['answer']
+        return
     assert (data['status'], data['plannerMode']['mode']) == (status, mode)
     if status == 'unavailable':
         assert data['selectedIds'] == []

@@ -289,6 +289,7 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
         "subjects": authorized_subjects,
         "history": prior_turns,
         "dataVersion": data_version,
+        **({"answerContract": 2} if isinstance(data_version, Mapping) and data_version.get("source") == "business" else {}),
         "limit": limit,
         "background": background,
         **({"periodContext": period_context} if period_context is not None else {}),
@@ -339,7 +340,7 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
             await cached.store({"selected": selected, "mode": mode,
                                 **{name: value for name, value in audit.items() if name != "shortlistIds"},
                                 "createdAt": datetime.now(timezone.utc).isoformat()})
-        if mode.get("mode") == "unavailable":
+        if mode.get("mode") == "unavailable" or mode.get("unsupported"):
             return selected, mode
         fields = {"cacheHit": False} if cached.entry.hit else cached.response_fields
         return selected, {**mode, "cache": "miss", **fields}
@@ -395,6 +396,18 @@ def unsupported_scope_message(unsupported: str, locale: str, condition: str = ""
             locale, "这里只能查询，不能执行修改；需要修改请到对应页面或用 AI 助手。",
             "This page can only run queries and cannot make changes; to change data, use the relevant page or the AI assistant.",
             "Qui è possibile solo consultare i dati, non modificarli; per modificare usa la pagina dedicata o l’assistente AI.",
+        )
+    if unsupported == "turnover_days":
+        return localized_text(
+            locale, "当前数据无法提供周转天数，库存库龄分布不能代替周转天数。",
+            "Turnover days are unavailable. Stock age measures something different.",
+            "I giorni di rotazione non sono disponibili. La durata di stoccaggio è una misura diversa.",
+        )
+    if unsupported == "unverified":
+        return localized_text(
+            locale, "暂时无法核实筛选条件和指标口径，未计算同比、环比等跨期比较，请稍后重试。",
+            "The requested filters and metric could not be verified. Please retry later.",
+            "Impossibile verificare i filtri e la misura richiesti. Riprova più tardi.",
         )
     if unsupported == "shipment":
         return localized_text(
@@ -495,7 +508,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "按目录的指标说明选择覆盖问题范围的候选，不附加未请求的指标。"
                         "如果目录缺少问题指定的指标或统计口径（如次数、周转天数、指定维度的最高或最低），返回"
                         '{"selected_ids":[],"unsupported":"metric"}，不要用数量合计或相近指标代答。'
-                        "发货量只用成品发货事实（sourceKey 为 finished-goods-shipment）；销量、订单量和销售金额不能代替发货量。"
+                        + ('另填requestedMetric：发货量用shipment_quantity，周转天数用turnover_days，库龄分桶批数用age_batches。'
+                           '其他指标省略。未落实的规格等条件另填requiredFilter，逐字摘录，即使选到相关图也必须填。'
+                           if business_source else "")
+                        + "发货量只用成品发货事实（sourceKey 为 finished-goods-shipment）；销量、订单量和销售金额不能代替发货量。"
                         '问当前在库数量的最小值时，选择相应的库存快照候选并返回"aggregation":"minimum"；'
                         "该字段只表示实际余额的最小值，库存不足或最低库存阈值属于其他口径。"
                         "问某指标与去年同期比较（同比）时，选择该指标按期间加总的候选，并返回"
@@ -510,7 +526,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                         "sourceKey 为 purchase-order 的候选是有效采购订单明细（订购数量、不含税订单金额、"
                         "加权订单单价、订单行订购与实收对比），即采购订单口径；选它们时返回 "
                         '"purchaseBasis":"purchase_order"，且只选符合所需原料、供应商、月份或订单行维度的候选。'
-                        '没有符合所需维度的 purchase-order 候选时返回{"selected_ids":[],"unsupported":"purchase_order"}；'
+                        '仅限采购订单问题，没有符合所需维度的 purchase-order 候选时返回{"selected_ids":[],"unsupported":"purchase_order"}；'
                         "不得选入库、客户销售或发货图表代答。明确要求实收时仍须核对所需原料、供应商和月份维度。"
                         '当 purchaseBasisRequired 为 true，选图时明确返回 "purchaseBasis":"confirmed_receipts"，'
                         "且只能选择符合所需维度的确认收货候选；缺维度返回 unsupported:metric。"
@@ -554,9 +570,12 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
         payload["messages"][0]["content"] = (
             "只规划查询范围，不计算数值。选择唯一范围候选。仅返回JSON："
             '{"selected_ids":["候选id"],"subjectKind":"none","subjectText":"",'
-            '"periodKind":"inherit","periods":[],"metrics":[{"text":"原文片段","unit":"","familyId":null}]}。'
+            '"periodKind":"inherit","periodText":"","requiredFilter":"","periods":[],"metrics":[{"text":"原文片段","unit":"","familyId":null}]}。'
             "subjectKind为group(按产品或物料分组)、none(未指定)、named(具体产品、物料或SKU，subjectText逐字摘录名称，"
             "包括目录外名称)、unknown(歧义或多个产品)。非named时subjectText为空。"
+            "periodText独立逐字摘录本问的时间表达，任何语言都要保留原文，只有无时间表达才填空串。"
+            "requiredFilter逐字摘录产品名称、期间、指标和单位之外的筛选条件（包括规格范围），没有才填空串。"
+            "库存库龄批数不能计算周转天数，缺少所求口径时对应familyId必须为null。"
             "periodKind仅在未指定时间时为inherit并返回空数组；有时间但无法确定为unknown并返回null；"
             "有时间为range，periods逐段给出含首尾的日期[{\"start\":\"YYYY-MM-DD\","
             "\"end\":\"YYYY-MM-DD\",\"label\":\"期间名称\"}]。识别所有语言，月份按整月，"
@@ -634,25 +653,45 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
 
         def validated_selection(content: Any) -> tuple[list[str], int, dict[str, str], Any]:
             parsed = _parse_llm_json(content)
+            scope_fields = ("periodKind", "periodText", "requiredFilter", "subjectKind", "subjectText", "metrics")
             fields = {"selected_ids", "selectedIds", "reason", "unsupported", "unsupportedFilter"}
             if period_context is not None:
                 fields.add("periods")
                 if native_scope:
-                    fields.update({"periodKind", "subjectKind", "subjectText", "metrics"})
-                    if not {"periods", "periodKind", "subjectKind", "subjectText", "metrics"} <= parsed.keys():
+                    fields.update(scope_fields)
+                    if not {"periods", *scope_fields} <= parsed.keys():
                         raise ValueError("incomplete business scope")
             else:
                 fields.update({"aggregation", "comparison", "unsupportedPart", "unsupportedPartText"})
+                if business_source:
+                    fields.update({"requestedMetric", "requiredFilter"})
             fields.add("purchaseBasis")
             if set(parsed) - fields:
                 raise ValueError("planner envelope contains unknown fields")
             selected_aliases = parsed.get("selected_ids", parsed.get("selectedIds"))
             periods = parsed.get("periods", [])
+            metric = parsed.get("requestedMetric")
+            if metric not in (None, "shipment_quantity", "age_batches", "turnover_days"):
+                raise ValueError("invalid requested metric")
+            shipment = metric == "shipment_quantity"
+            if business_source and "requiredFilter" in parsed:
+                condition = parsed["requiredFilter"]
+                refusal = {"unsupported": "filter"}
+                if isinstance(condition, str) and 0 < len(condition) <= 80 and condition in question:
+                    refusal["unsupportedFilter"] = condition
+                return [], 0, refusal, periods
+            if metric == "turnover_days":
+                return [], 0, {"unsupported": metric}, periods
             if "unsupported" in parsed or "unsupportedFilter" in parsed:
                 unsupported = parsed.get("unsupported", "filter")
                 if unsupported not in ("filter", "metric", "purchase_order", "write"):
                     raise ValueError("planner unsupported result requires a valid reason")
                 # A refusal wins over stale selections returned in the same envelope.
+                if shipment and unsupported in ("purchase_order", "metric"):
+                    unsupported = "shipment"
+                elif business_source and unsupported == "purchase_order" and not require_purchase_basis:
+                    # A refusal by itself is not evidence for the order basis.
+                    unsupported = "metric"
                 decision = {"unsupported": unsupported}
                 condition = parsed.get("unsupportedFilter")
                 if unsupported == "filter" and isinstance(condition, str) and 0 < len(condition) <= 80 and condition in question:
@@ -662,7 +701,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if part is not None and part not in ("write", "metric", "filter"):
                 raise ValueError("planner unsupportedPart requires a valid reason")
             part_text = parsed.get("unsupportedPartText")
-            part_decision = ({key: parsed[key] for key in ("periodKind", "subjectKind", "subjectText", "metrics")}
+            part_decision = ({key: parsed[key] for key in scope_fields}
                              if native_scope else {})
             if part is not None:
                 part_decision["unsupportedPart"] = part
@@ -682,12 +721,17 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 if not isinstance(alias, str) or alias not in provider_lookup:
                     raise ValueError("planner alias outside eligible catalogue")
                 item = provider_lookup[alias]
+                if business_source and (item.get("id") == "inventory.stock.age:bar") != (metric == "age_batches"):
+                    return [], 0, {"unsupported": "metric"}, periods
+                if shipment and item.get("sourceKey") != "finished-goods-shipment":
+                    return [], 0, {"unsupported": "shipment"}, periods
                 if basis == "confirmed_receipts" and item.get("sourceKey") not in {"purchase", "purchase-batch-lineage"}:
                     return [], 0, {"unsupported": "metric"}, periods
                 # Order-basis answers come only from order lines, and order lines
                 # are used only under an explicit order basis.
                 if (basis == "purchase_order") != (item.get("sourceKey") == "purchase-order"):
-                    return [], 0, {"unsupported": "purchase_order"}, periods
+                    reason = "purchase_order" if require_purchase_basis or not business_source else "metric"
+                    return [], 0, {"unsupported": reason}, periods
                 family = str(item.get("familyId") or alias)
                 if family not in families:
                     families.add(family)
@@ -791,6 +835,9 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
         if require_purchase_basis:
             # The legacy selector cannot distinguish order facts from receipts.
             return [], {"mode": "unavailable", "unsupported": "purchase_order"}
+        if business_source and not required_families:
+            # A keyword match cannot certify the filters or the requested measure.
+            return [], {"mode": "rule", "fallback": "refusal", "unsupported": "unverified"}
         selected = rule_selection(question, rule_catalog, required_families, MAX_SELECTED_CHARTS)
         if not selected:
             timed_out = isinstance(exc, asyncio.TimeoutError) or (
@@ -1261,7 +1308,7 @@ async def business_scope(question, factory_id, scope, subjects, recommendations,
     _, mode = await plan(
         question, [candidate], history, factory_id=factory_id, authorized_subjects=subjects,
         authorized_recommendations=recommendations, cache_scope=cache_scope,
-        allow_cache=cache_scope is not None, data_version={"businessScope": scope},
+        allow_cache=cache_scope is not None, data_version={"businessScope": scope, "constraintsVersion": 2},
         period_context={"task": "businessScope", "today": business_today().isoformat(),
                         "referenceYear": scope["year"], "families": families,
                         "currentWindow": scope.get(native_period.WINDOW_KEY),

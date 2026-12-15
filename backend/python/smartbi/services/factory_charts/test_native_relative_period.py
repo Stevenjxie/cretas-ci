@@ -53,7 +53,7 @@ async def scope_fixture(question, factory_id, scope, subjects, recommendations, 
     unit_match = _UNIT_SCOPE.search(question)
     unit = unit_match[1] if unit_match else ""
     return dict(mode="ai", subjectKind="named" if name else "group" if question == "成品库存按产品分布" else "none", subjectText=name,
-                periods=[], periodKind="inherit", metrics=[dict(text=question, unit=unit,
+                periods=[], periodKind="inherit", periodText="", requiredFilter="", metrics=[dict(text=question, unit=unit,
                 familyId="production.product-share" if unit else "production.products")])
 
 

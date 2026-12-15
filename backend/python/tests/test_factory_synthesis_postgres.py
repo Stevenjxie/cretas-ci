@@ -513,7 +513,7 @@ async def test_distinct_native_empty_states_and_source_errors(pg, monkeypatch):
 def _october_scope(question, catalog, kind, name=""):
     assert catalog[0]["id"] == "business.scope"
     return ["business.scope"], {
-        "mode": "ai", "periodKind": "range",
+        "mode": "ai", "periodKind": "range", "periodText": question, "requiredFilter": "",
         "periods": [{"start": OCTOBER[0].isoformat(), "end": OCTOBER[1].isoformat(), "label": "October"}],
         "subjectKind": kind, "subjectText": name,
         "metrics": [{"text": question, "unit": "", "familyId": "production.output"}],

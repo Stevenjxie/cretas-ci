@@ -745,6 +745,12 @@ async def _business_parameters(request, http_request, factory_id, base, data, hi
     invalid = '请明确查询期间、产品和所需指标'
     if mode.get('mode') != 'ai':
         return base, None, invalid
+    quote, condition = mode.get('periodText'), mode.get('requiredFilter')
+    if any(not isinstance(value, str) or value not in request.question or (value and not value.strip())
+           for value in (quote, condition)):
+        return base, None, invalid
+    if bool(quote) != (mode.get('periodKind') == 'range'):
+        return base, None, invalid
     subject, error = conversation.planned_subject(mode, request.question, subjects, request.analysis_subject)
     if error:
         return base, error, None
@@ -785,6 +791,7 @@ async def _business_parameters(request, http_request, factory_id, base, data, hi
     if not items:
         return base, None, invalid
     http_request.state.business_subject = subject
+    http_request.state.business_filter = condition
     http_request.state.business_metrics = items
     return result, None, None
 
@@ -911,8 +918,14 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
             request, http_request, factory_id, base_scope, recommendation_data)
         resolved_subject = natural_scope.get('analysis_subject')
     else:
+        from smartbi.services.factory_charts import cross_dimension
+        by_product_charts = any(
+            item["familyId"].endswith((cross_dimension.SALES_QUANTITY, cross_dimension.SALES_AMOUNT,
+                                       "production.products", "production.product-share"))
+            for item in conversation.semantic_catalog(recommendation_data.get('recommendations') or []))
         resolved_subject, subject_error = conversation.resolve_subject(
-            request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake)
+            request.question, subjects, request.analysis_subject, defer_bare=configured_blacklake,
+            grouping_ok=by_product_charts)
         period_question = request.question
         for item in subjects:
             if str(item.get('id')) == resolved_subject:
@@ -1177,10 +1190,29 @@ def _stock_analysis_text(data, question, window, locale):
 
 async def _render_factory_analysis_turn(request, http_request, factory_id, context, recommendation_data,
                                         subjects, subject_error, period_error=None, scope=None):
+    items = getattr(http_request.state, 'business_metrics', None)
+    condition = getattr(http_request.state, 'business_filter', '')
+    # Refuse before any renderer can emit unrelated facts or save a substitute selection.
+    if items and not (subject_error or period_error) and (
+            condition or all(item['familyId'] is None for item in items)):
+        locale = request_ai_locale(http_request)
+        reason = 'filter' if condition else 'metric'
+        mode = {'mode': 'unavailable', 'unsupported': reason}
+        if condition:
+            answer = conversation.unsupported_scope_message(reason, locale, condition)
+        else:
+            coverage, notes = conversation.metric_evidence(items, [], [], locale)
+            mode['metrics'] = coverage
+            answer = '\n'.join(notes)
+        conversation.touch_context(context, request.question, [], scope=scope or context.scope)
+        return _analysis_response(
+            recommendation_data, factory_id=factory_id, source=context.source, question=request.question,
+            status='unavailable', answer=answer, selected_ids=[], recommendations=[], catalog=[], facts=[],
+            limitations=[answer], context_id=context.context_id, subjects=subjects, follow_up_questions=[],
+            planner_mode=mode)
     response = await _render_scoped_analysis(
         request, http_request, factory_id, context, recommendation_data, subjects, subject_error,
         period_error=period_error, scope=scope)
-    items = getattr(http_request.state, 'business_metrics', None)
     data = response['data']
     if items and data['status'] != 'clarification' and (len(items) > 1 or items[0]['unit']):
         coverage, notes = conversation.metric_evidence(
@@ -1554,6 +1586,7 @@ async def _render_scoped_analysis(request: FactoryAnalysisRequest, http_request:
     unsupported = planner_mode.get('unsupported')
     if 'outbound' in objects and unsupported == 'metric':
         unsupported = 'shipment'
+        planner_mode = {'mode': 'unavailable', 'unsupported': unsupported}
     if 'outbound' in objects and selected_ids:
         chosen = [item for item in catalog if item['id'] in selected_ids]
         if (native_period.has_object_evidence({'sales'}, chosen)
