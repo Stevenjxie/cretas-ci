@@ -223,7 +223,11 @@ class ToolReadPermissionGateTest {
     }
 
     private void assertRestricted(String name, String data, String expected) throws Exception {
-        var tool = readTool(name, Set.of(), data);
+        assertRestricted(name, Set.of(), data, expected);
+    }
+
+    private void assertRestricted(String name, Set<String> permissions, String data, String expected) throws Exception {
+        var tool = readTool(name, permissions, data);
         env.setProperty(ReadPermModeResolver.PROPERTY, "off");
         assertThat(run(tool)).isEqualTo(data);
         assertThat(ReadPermShadowLedger.recent()).isEmpty();
@@ -307,7 +311,7 @@ class ToolReadPermissionGateTest {
 
     @Test
     void leaveBalanceIsEarnedMinusUsedHours() throws Exception {
-        assertRestricted("leave_balance_query", """
+        assertRestricted("leave_balance_query", Set.of("hr:read", "hr:read_write"), """
                 {"earnedHours":16,"usedHours":3.5,"balanceHours":12.5,"balance":12,"balanceHoursAmountBalance":4}""",
                 """
                 {"earnedHours":16,"usedHours":3.5,"balanceHours":12.5}""");
