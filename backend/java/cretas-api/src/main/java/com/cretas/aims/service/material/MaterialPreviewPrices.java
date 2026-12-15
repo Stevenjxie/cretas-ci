@@ -20,7 +20,7 @@ public class MaterialPreviewPrices {
 
     public record View(boolean permitted) {
         public Object display(BigDecimal amount) {
-            return permitted ? amount : "PRICE_MASKED";
+            return amount;
         }
     }
 }
