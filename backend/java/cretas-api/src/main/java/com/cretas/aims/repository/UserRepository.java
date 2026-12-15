@@ -25,6 +25,15 @@ import java.util.Optional;
  */
 @Repository
 public interface UserRepository extends JpaRepository<User, Long>, UserAdministrationRepository {
+    @Query("""
+            select count(u) > 0 from User u
+            where u.factoryId = :factoryId and u.isActive = true and u.id <> :actor
+              and ((length(trim(u.fullName)) >= 2 and locate(trim(u.fullName), :input) > 0)
+                or (length(u.username) >= 2 and locate(u.username, :input) > 0))
+            """)
+    boolean mentionsOtherActiveUser(@Param("factoryId") String factoryId, @Param("actor") Long actor,
+                                    @Param("input") String input);
+
     /**
      * 根据用户名查找用户（统一登录）
      */
