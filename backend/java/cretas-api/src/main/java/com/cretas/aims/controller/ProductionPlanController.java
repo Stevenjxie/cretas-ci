@@ -82,7 +82,7 @@ import com.cretas.aims.exception.BusinessException;
 @RequireModule("production_plan")
 @RowScopeSupported
 public class ProductionPlanController {
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired(required = false)
     private com.cretas.aims.security.InsightPriceAccess salesAccess;
 
     /** 联产计划的产品是内部原料锚点, 对外名字走 ScheduleProductNames (显示原料名)。 */

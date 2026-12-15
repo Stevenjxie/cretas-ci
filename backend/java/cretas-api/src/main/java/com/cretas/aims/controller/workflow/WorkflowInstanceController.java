@@ -81,7 +81,7 @@ import java.util.Set;
 @Tag(name = "工作流实例查询",
      description = "查 RUNNING workflow 实例 — Dashboard '我待审' widget (issue #20).")
 public class WorkflowInstanceController {
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired(required = false)
     private com.cretas.aims.security.InsightPriceAccess salesAccess;
 
 
