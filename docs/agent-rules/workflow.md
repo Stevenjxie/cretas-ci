@@ -45,6 +45,8 @@ AI 一个入口，句意归 LLM 决策模型（决策层），不加句子规则
 
 ## 开发流程
 
+- 提交只包含明确列出的路径，使用 `git commit -- <paths>`；因为并发工作不能夹带其他改动。
+
 - 代码改动前先 `git worktree list` 和读 `docs/dispatch/ACTIVE.md`；只读/调研/纯文档不新建 worktree。`origin/main` 与 ACTIVE 是状态真值，旧文档/会话/feature worktree 不得覆盖。
 - 窄范围排查：先读 handoff、目标模块、已有 helper；禁止默认全仓扫描、整段 CI 日志倾倒、重建已有 E2E 脚手架。同一 worktree 的 Maven 目标测试顺序执行。
 
