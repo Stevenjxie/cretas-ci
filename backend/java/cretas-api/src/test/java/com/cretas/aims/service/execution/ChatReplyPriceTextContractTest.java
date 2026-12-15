@@ -19,6 +19,7 @@ import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.security.ToolResultPriceMask;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.utils.SecurityUtils;
@@ -72,6 +73,7 @@ class ChatReplyPriceTextContractTest {
     private final FactoryModuleConfigRepository l2 = mock(FactoryModuleConfigRepository.class);
     private final UserRepository users = mock(UserRepository.class);
     private final ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
+    private final ThresholdResolverService thresholds = mock(ThresholdResolverService.class);
     private PriceFieldResponseAdvice advice;
     private ResultFormatterServiceImpl formatter;
     private final Map<String, Map<String, String>> override = new HashMap<>();
@@ -81,6 +83,7 @@ class ChatReplyPriceTextContractTest {
         PermissionServiceImpl permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "platformRepo", l1);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
+        ReflectionTestUtils.setField(permissions, "thresholdResolver", thresholds);
         when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(anyString(), anyString())).thenReturn(Optional.empty());
         override.put("finance_manager", Map.of("finance", "rw"));
         override.put("warehouse_manager", Map.of("finance", "-", "sales", "-", "warehouse", "rw"));
@@ -158,10 +161,13 @@ class ChatReplyPriceTextContractTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"finance_manager,true", "sales_manager,true", "finance_manager,false", "warehouse_manager,false",
+    @CsvSource({"finance_manager,true", "sales_manager,true", "sales_manager,false", "finance_manager,false", "warehouse_manager,false",
             "procurement_manager,false", "production_manager,false"})
-    void shipmentPrices(String role, boolean salesRead) throws Exception {
-        override.put("finance_manager", Map.of("sales", salesRead ? "r" : "-", "finance", "rw"));
+    void shipmentPrices(String role, boolean amountGranted) throws Exception {
+        // Keep sales:read fixed (finance denied, sales allowed) while toggling sales_amount:view.
+        override.put("finance_manager", Map.of("sales", "-", "finance", "rw"));
+        when(thresholds.getString(F, "sales.permission.amount_view", null))
+                .thenReturn(amountGranted ? role : "");
         long id = USERS.get(role);
         Map<String, Object> row = Map.of("shipmentNumber", "DEMO-20261105-DLV-024",
                 "quantity", 645, "unit", "袋", "unitPrice", new BigDecimal("19.80"),
@@ -183,7 +189,7 @@ class ChatReplyPriceTextContractTest {
             }
             String text = response.getFormattedText();
             assertThat(text).contains("DEMO-20261105-DLV-024", "645袋");
-            if (salesRead) {
+            if (amountGranted) {
                 assertThat(text).contains("单价 ¥19.80", "金额 ¥12,771.00");
                 if (data.containsKey("content")) {
                     var rows = text.lines().filter(line -> line.contains("DLV-")).toList();
