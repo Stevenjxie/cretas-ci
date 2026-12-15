@@ -1252,15 +1252,16 @@ def joint_family_requirement(question: str) -> str:
     return next(iter(families)) if len(families) == 1 else ""
 
 
-async def business_scope(question, factory_id, scope, subjects, recommendations, history=()):
-    """The uncached scope decision precedes chart selection and carries no rows or values."""
+async def business_scope(question, factory_id, scope, subjects, recommendations, history=(), *, cache_scope=None):
+    """Cache scope separately from chart selection. Validate against fresh metadata even on a hit."""
     from smartbi.services.external_production import business_today
 
     families = {item["familyId"]: item["metric"] for item in semantic_catalog(recommendations)}
     candidate = {"id": "business.scope", "familyId": "business.scope", "metric": "查询范围"}
     _, mode = await plan(
         question, [candidate], history, factory_id=factory_id, authorized_subjects=subjects,
-        authorized_recommendations=recommendations, allow_cache=False,
+        authorized_recommendations=recommendations, cache_scope=cache_scope,
+        allow_cache=cache_scope is not None, data_version={"businessScope": scope},
         period_context={"task": "businessScope", "today": business_today().isoformat(),
                         "referenceYear": scope["year"], "families": families,
                         "currentWindow": scope.get(native_period.WINDOW_KEY),

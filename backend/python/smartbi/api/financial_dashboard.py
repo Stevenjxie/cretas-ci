@@ -736,9 +736,12 @@ async def _selected_upload_analysis(request, http_request, factory_id, owner, sc
 
 async def _business_parameters(request, http_request, factory_id, base, data, history=()):
     """Resolve both turns against this request's metadata, never saved product labels."""
+    from common.smartbi_analysis_cache import request_scope
+
     subjects = data.get('subjects') or []
     mode = await conversation.business_scope(
-        request.question, factory_id, base, subjects, data.get('recommendations') or [], history)
+        request.question, factory_id, base, subjects, data.get('recommendations') or [], history,
+        cache_scope=request_scope(http_request))
     invalid = '请明确查询期间、产品和所需指标'
     if mode.get('mode') != 'ai':
         return base, None, invalid

@@ -42,7 +42,7 @@ def pin_today(monkeypatch, today):
     monkeypatch.setattr(conversation, "date", FrozenDate)
 
 
-async def scope_fixture(question, factory_id, scope, subjects, recommendations, history):
+async def scope_fixture(question, factory_id, scope, subjects, recommendations, history, *, cache_scope=None):
     """Script the added decision separately from chart/ranking mocks in the existing fixtures."""
     names = ("P1", "蓝莓果酱", "不存在", "酱牛肉", "牛肉", "鸡胸", "演示产品A", "演示产品B", "演示·藤椒掌中宝200g", "演示·香辣鸡丁300g")
     name = next((name for name in names if name in question), "")

@@ -139,7 +139,11 @@ async def _serve(channel, redis_keys, signing_key):
                 raise TimeoutError("fixture: decision model unavailable")
             text()
             index = 0 if state.generation == "初次结论" or state.generation.startswith("review-") else -1
-            content = json.dumps({"selected_ids": [provider["catalog"][index]["id"]]})
+            decision = {"selected_ids": [provider["catalog"][index]["id"]]}
+            if provider.get("periodContext", {}).get("task") == "businessScope":
+                decision.update(periodKind="inherit", periods=[], subjectKind="none", subjectText="",
+                                metrics=[{"text": provider["question"], "unit": "", "familyId": "production.output"}])
+            content = json.dumps(decision)
             assert kwargs["content_validator"](content) is None
         elif state.path.endswith("/factory-recommendations"):
             provider = json.loads(payload["messages"][1]["content"])
