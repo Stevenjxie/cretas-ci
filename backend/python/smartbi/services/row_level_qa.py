@@ -3200,6 +3200,64 @@ def _validate_plan_comparisons(plan, question, *, bound):
         raise PlanError("比较阈值须来自所问条件或源表字段")
 
 
+def _value_kind(value) -> str:
+    """What sort of thing a plan value is, never the value itself."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "num"
+    if isinstance(value, str):
+        return "numstr" if _numeric_literal(value) is not None else "str"
+    if isinstance(value, dict):
+        if set(value) == {"column"}:
+            return "column"
+        parts = [f"{key}={_value_kind(value[key])}" for key in sorted(map(str, value))[:6]]
+        lower, upper = (_numeric_literal(value.get(edge)) if not isinstance(value.get(edge), (dict, list)) else None
+                        for edge in ("lower", "upper"))
+        if lower is not None and upper is not None:
+            parts.append("order=" + ("ok" if lower <= upper else "reversed"))
+        return "{" + ",".join(parts) + "}"
+    if isinstance(value, list):
+        return f"list[{len(value)}]"
+    return type(value).__name__
+
+
+def plan_shape(plan) -> str:
+    """Structure of a planner reply for the log: keys, operators, column names and value kinds. No cell or literal values."""
+    if not isinstance(plan, dict):
+        return f"type={type(plan).__name__}"
+    shape = {"intent": plan.get("intent") if isinstance(plan.get("intent"), str) else _value_kind(plan.get("intent")),
+             "keys": sorted(map(str, plan))[:20]}
+    filters = plan.get("filters")
+    if isinstance(filters, list):
+        shape["filters"] = [
+            {"col": str(f.get("col"))[:40], "op": str(f.get("op", "=="))[:20], "value": _value_kind(f.get("value"))}
+            if isinstance(f, dict) else {"type": type(f).__name__} for f in filters[:12]]
+    metrics = plan.get("metrics")
+    if isinstance(metrics, list):
+        shape["metrics"] = [
+            {"func": str(m.get("func"))[:20], "col": str(m.get("col"))[:40]}
+            if isinstance(m, dict) else {"type": type(m).__name__} for m in metrics[:12]]
+    for key in ("group_by", "select"):
+        if isinstance(plan.get(key), list):
+            shape[key] = [str(item)[:40] for item in plan[key][:12]]
+    if isinstance(plan.get("operation"), dict):
+        shape["operation_keys"] = sorted(map(str, plan["operation"]))[:12]
+    return json.dumps(shape, ensure_ascii=False, default=str)[:1200]
+
+
+def _log_plan_exit(attempt: int, exit_code: str, plan, error=None) -> None:
+    """One line per planner reply that did not become an answer (B1): which attempt, how it ended, and the reply's shape."""
+    try:
+        shape = plan_shape(plan)
+    except Exception as exc:  # the log line must never break the answer path
+        shape = f"unavailable:{type(exc).__name__}"
+    logger.info("[row-level-qa] plan_exit attempt=%s exit=%s error=%s shape=%s", attempt, exit_code,
+                type(error).__name__ + ":" + str(error)[:120] if error is not None else "-", shape)
+
+
 def _log_final_plan_failure(error, plan, *, retry_unavailable: bool) -> None:
     """The user text carries only the code (plan_invalid); keep the concrete error and the rejected plan in the log (B309)."""
     try:
@@ -3271,6 +3329,7 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             # Only an explicit planner choice; intent=none stays "no usable plan" for bound answers.
             return RowLevelOutcome("none", plan=plan, overview=True)
         if intent == "none":
+            _log_plan_exit(attempt, "intent_none", plan)
             return RowLevelOutcome("none", plan=plan)
         if intent == "no_metric":
             missing = str(plan.get("missing") or "被问的")
@@ -3323,6 +3382,7 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                 # 字段/取值对不上 (如在按日表上 group_by 周): 把错误和真实字段交回规划器重写一次,
                 # 不让「行定位时好时坏」停在 uncomputed。
                 logger.info("[row-level-qa] plan invalid (%s), retrying once", e)
+                _log_plan_exit(attempt, "invalid_retry", plan, e)
                 raw = await _ask_planner(f"\n\n上一次的计划无效: {e}。只能使用上面列出的字段, 请重新输出 JSON。")
                 if raw is None:
                     _log_final_plan_failure(e, plan, retry_unavailable=True)
@@ -3330,6 +3390,7 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                                     refusal=_refusal_of(e))
                 attempt = 2
                 continue
+            _log_plan_exit(attempt, "invalid_final", plan, e)
             _log_final_plan_failure(e, plan, retry_unavailable=False)
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(e)), plan=plan,
                                     refusal=_refusal_of(e))
