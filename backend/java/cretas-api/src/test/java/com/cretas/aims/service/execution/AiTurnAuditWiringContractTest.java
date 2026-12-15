@@ -239,6 +239,10 @@ class AiTurnAuditWiringContractTest {
         assertThat(row.getQuestionType()).isEqualTo("AI_TURN");
         assertThat(row.getFactoryId()).isEqualTo("F-AUDIT");
         assertThat(row.getIntentCode()).isEqualTo(INTENT);
+        if (sse) {
+            stream.destroy();
+            assertThat(stream.getSseExecutor().awaitTermination(30, TimeUnit.SECONDS)).isTrue();
+        }
         assertThat(rows).isEmpty();
         return row;
     }
