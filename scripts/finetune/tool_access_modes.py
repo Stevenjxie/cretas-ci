@@ -130,8 +130,39 @@ def scan(tool_root=TOOL_ROOT, impl_root=TOOL_IMPL):
     return out
 
 
+#: B786: the copy Python's recognition layer reads at runtime (it cannot read Java source there).
+EXPORT = ROOT / 'backend/python/ai/data/tool-access-modes.json'
+
+
+def export_text(table=None):
+    """Canonical text of the shipped table: tool name -> mode, every scanned tool, sorted."""
+    import json
+    table = scan() if table is None else table
+    body = {
+        '_generated_by': 'python scripts/finetune/tool_access_modes.py --write (do not edit by hand)',
+        'tools': {name: row['mode'] for name, row in sorted(table.items())},
+    }
+    return json.dumps(body, ensure_ascii=False, indent=1, sort_keys=True) + '\n'
+
+
 def main(argv):
     table = scan()
+    if '--write' in argv or '--check' in argv:
+        if len(table) < 400:
+            print(f'TOOL_ACCESS_SCAN_TOO_SMALL {len(table)}')
+            return 2
+        text = export_text(table)
+        if '--write' in argv:
+            with open(EXPORT, 'w', encoding='utf-8', newline='\n') as fh:
+                fh.write(text)
+            print(f'TOOL_ACCESS_EXPORT_WRITTEN tools={len(table)}')
+            return 0
+        current = EXPORT.read_text(encoding='utf-8') if EXPORT.exists() else ''
+        if current.replace('\r\n', '\n') != text:
+            print('TOOL_ACCESS_EXPORT_STALE: run python scripts/finetune/tool_access_modes.py --write')
+            return 1
+        print(f'TOOL_ACCESS_EXPORT_FRESH tools={len(table)}')
+        return 0
     bad = {k: v for k, v in sorted(table.items()) if v['mode'] not in RESOLVED}
     counts = {}
     for v in table.values():
