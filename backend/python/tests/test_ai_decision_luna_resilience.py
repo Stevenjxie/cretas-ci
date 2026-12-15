@@ -199,7 +199,8 @@ async def wait_for_calls(supplier, lane, count):
             supplier.arrived.clear()
             await supplier.arrived.wait()
 
-    await asyncio.wait_for(wait(), 3)
+    # Only guard against a missing signal. Each arrival wakes the counter check.
+    await asyncio.wait_for(wait(), 10)
 
 
 def outcome(lane, reason):
@@ -214,11 +215,13 @@ def p95(samples):
 @pytest.mark.usefixtures("local_only")
 def test_choices_have_their_own_pool_and_predicate_saturation_does_not_block_them(monkeypatch):
     async def run():
-        async with routes(monkeypatch) as (supplier, client):
+        # Keep holders alive during setup even on slow runners.
+        async with routes(monkeypatch, matcher_timeout=60) as (supplier, client):
             supplier.mode["predicate"] = "hold"
             first = [asyncio.create_task(match(client)) for _ in range(8)]
             try:
-                await asyncio.wait_for(supplier.arrived.wait(), 1)
+                pool_size = llm_decision_guard.DECISIONS_MAX_INFLIGHT["decision_predicate"]
+                await wait_for_calls(supplier, "predicate", pool_size)
                 results = await asyncio.gather(*(match(client) for _ in range(5)))
                 assert all(code == "ORDER_LIST" for code, _ in results)
                 assert supplier.calls["predicate"] == 4
