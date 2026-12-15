@@ -899,7 +899,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         // 归属与质检放行同一份判据 (血缘优先, 没有血缘时单批计划 / 批号相同算确定); 分不清就拒绝, ⛔ 不整计划作废、不猜。
         if (log_.getPlanId() != null) {
             List<FinishedGoodsBatch> fgbs = archiveSettlementBatch ? settlementGoods : goodsProducedByThisBatch(factoryId, batchId,
-                    fgbRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, log_.getPlanId()),
+                    lockedPlanGoods(factoryId, log_.getPlanId()),
                     log_.getPlanId());
             for (FinishedGoodsBatch fgb : fgbs) {
                 fgb.setStatus(FinishedGoodsBatch.Status.REVERSED);
@@ -3098,8 +3098,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         .withCode("FG_OWNERSHIP_UNAVAILABLE")
                         .withHint(ErrorMessages.text("reportReversal.retryOrContactHint"));
             }
-            if ((fg.getReservedQuantity() != null && fg.getReservedQuantity().signum() > 0)
-                    || !internalTransferItemRepository.findIntraFactoryFinishedGoodsConsumers(fg.getId(), factoryId).isEmpty()
+            if (!internalTransferItemRepository.findIntraFactoryFinishedGoodsConsumers(fg.getId(), factoryId).isEmpty()
                     || finishedGoodsAdjustmentLogRepository.hasOutstandingProductionFeed(factoryId, fg.getId())) {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.finishedGoodsInUse",
                         "batch", fg.getBatchNumber()))
@@ -3804,12 +3803,26 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 .withSeverity("BLOCKING");
     }
 
-    /** 要作废的成品里已经出过货的 ⇒ 不作废 (提交时的 G2 之后才出货的那种; 出过货只能走退货)。 */
+    private List<FinishedGoodsBatch> lockedPlanGoods(String factoryId, String planId) {
+        var goods = fgbRepo.findByFactoryIdAndProductionPlanIdForUpdate(factoryId, planId);
+        // A submission and its approval may share a persistence context.
+        if (entityManager != null) {
+            for (FinishedGoodsBatch batch : goods) entityManager.refresh(batch);
+        }
+        return goods;
+    }
+
     private static List<FinishedGoodsBatch> refuseIfShipped(Long batchId, List<FinishedGoodsBatch> goods) {
         for (FinishedGoodsBatch fg : goods) {
             if (fg.getSampleConsumedQuantity() != null && fg.getSampleConsumedQuantity().signum() > 0) {
                 throw sampleOutstanding(ErrorMessages.text("reportReversal.sampleFinished",
                         "batch", String.valueOf(fg.getBatchNumber())), fg.getSampleConsumedQuantity());
+            }
+            if (fg.getReservedQuantity() != null && fg.getReservedQuantity().signum() > 0) {
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.finishedGoodsInUse",
+                        "batch", fg.getBatchNumber()))
+                        .withCode("FG_DOWNSTREAM_CONSUMED")
+                        .withHint(ErrorMessages.text("reportReversal.finishedGoodsInUseHint"));
             }
             if (fg.getShippedQuantity() != null && fg.getShippedQuantity().signum() > 0) {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.batchGoodsShipped",

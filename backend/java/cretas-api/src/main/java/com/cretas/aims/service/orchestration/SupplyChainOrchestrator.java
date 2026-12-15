@@ -123,6 +123,14 @@ public class SupplyChainOrchestrator {
      */
     private final org.springframework.transaction.PlatformTransactionManager transactionManager;
 
+    /**
+     * B461: whether an order line is sold in its packaging unit is decided by the unit contract
+     * (箱 / case are one unit). Field injection keeps the positional constructor used by unit tests;
+     * it is required in the application context, and a missing bean fails loudly, never falls back.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.production.SalesOrderPlanQuantityNormalizer salesOrderPlanQuantityNormalizer;
+
     /** D1 双仓流转 (2026-05-10 spec, PR #309 A1=A) — production output 默认 WH-WKS. */
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
@@ -274,7 +282,15 @@ public class SupplyChainOrchestrator {
                 return;
             }
 
+            // The order is locked. Anchor replay protection to a line, including repeated SKUs.
+            var plannedLines = productionPlanRepository
+                    .findByFactoryIdAndSourceOrderId(event.getFactoryId(), event.getSalesOrderId()).stream()
+                    .filter(plan -> plan.getSourceType() == PlanSourceType.CUSTOMER_ORDER
+                            && plan.getStatus() != ProductionPlanStatus.CANCELLED)
+                    .map(ProductionPlan::getSourceOrderItemId).filter(java.util.Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toSet());
             for (LineItemMatch match : result.getLineItems()) {
+                if (plannedLines.contains(match.getSalesOrderItemId())) continue;
                 // 物料行 / 主数据缺失行既不预留也不建计划。
                 if (!match.isFullySatisfied()
                         && !canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match)) {
@@ -302,7 +318,7 @@ public class SupplyChainOrchestrator {
                     // 系统自动审批时没有审批人, 用事件自带的触发人 (见 planCreatorOf)。
                     try {
                         createProductionPlanFromSO(
-                                event.getFactoryId(), sourceOrder,
+                                event.getFactoryId(), sourceOrder, match.getSalesOrderItemId(),
                                 match.getProductTypeId(), match.getProductTypeName(), shortfall, match.getMatchingUnit(),
                                 planCreatorOf(event), autoApprovalNoteOf(event));
                     } catch (BusinessException e) {
@@ -313,7 +329,10 @@ public class SupplyChainOrchestrator {
                 }
             }
         } catch (Exception e) {
-            // Log but never re-throw — approval must succeed even if orchestration fails
+            // Approval already committed. Preserve the reason for the async failure ledger.
+            if (e instanceof BusinessException problem && "FG_ALLOCATION_UNKNOWN".equals(problem.getErrorCode())) {
+                throw problem;
+            }
             log.error("财务审核通过联动失败(不影响审批状态): SO={}", event.getSalesOrderId(), e);
         }
     }
@@ -628,7 +647,7 @@ public class SupplyChainOrchestrator {
                 + event.getTriggeredBy();
     }
 
-    private void createProductionPlanFromSO(String factoryId, SalesOrder sourceOrder,
+    private void createProductionPlanFromSO(String factoryId, SalesOrder sourceOrder, String sourceOrderItemId,
                                             String productTypeId, String productTypeName,
                                             BigDecimal shortfallQuantity, String shortfallUnit,
                                             Long createdBy, String autoApprovalNote) {
@@ -650,6 +669,20 @@ public class SupplyChainOrchestrator {
         plan.setPlannedUnit(planUnit);
         plan.setSourceType(PlanSourceType.CUSTOMER_ORDER);
         plan.setSourceOrderId(salesOrderId);
+        plan.setSourceOrderItemId(sourceOrderItemId);
+        // Remaining-to-plan is measured in order units. Matching expands packaging before reserving.
+        for (var line : sourceOrder.getItems()) {
+            if (!String.valueOf(line.getId()).equals(sourceOrderItemId)) continue;
+            if (salesOrderPlanQuantityNormalizer == null) {
+                throw new IllegalStateException("SalesOrderPlanQuantityNormalizer is not wired");
+            }
+            boolean packaged = salesOrderPlanQuantityNormalizer.isSoldInPackagingUnit(factoryId, line);
+            plan.setSourceDisplayQuantity(packaged
+                    ? shortfallQuantity.divide(line.getPackagingFactor(), 6, RoundingMode.HALF_UP)
+                    : shortfallQuantity);
+            plan.setSourceDisplayUnit(line.getUnit());
+            break;
+        }
         plan.setCustomerId(sourceOrder.getCustomerId());
         plan.setProcessingMode(sourceOrder.getProcessingMode());
         plan.setMaterialSupplyMode(sourceOrder.getMaterialSupplyMode());

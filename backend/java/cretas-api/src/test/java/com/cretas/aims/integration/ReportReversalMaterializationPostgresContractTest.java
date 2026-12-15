@@ -683,6 +683,37 @@ class ReportReversalMaterializationPostgresContractTest {
                 """, Integer.class, stockId);
     }
 
+    @Autowired com.cretas.aims.repository.inventory.FgReservationLedgerRepository reservationRows;
+
+    @Test
+    void ordinaryReportCannotReverseReservedOutput() {
+        String plan = plan();
+        Long batch = sheet.submitRow(FACTORY, plan, finished("QA-461"), OPERATOR).getBatchId();
+        FinishedGoodsBatch stock = new FinishedGoodsBatch();
+        stock.setFactoryId(FACTORY);
+        stock.setProductionPlanId(plan);
+        stock.setBatchNumber(batches.findByIdAndFactoryId(batch, FACTORY).orElseThrow().getBatchNumber());
+        stock.setProductTypeId(PRODUCT);
+        stock.setProducedQuantity(BigDecimal.TEN);
+        stock.setReservedQuantity(BigDecimal.ONE);
+        stock.setUnit("kg");
+        stock.setWarehouseId("B330-FG");
+        stock.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+        finishedGoods.saveAndFlush(stock);
+        var hold = new com.cretas.aims.entity.inventory.FgReservationLedger();
+        hold.setFactoryId(FACTORY);
+        hold.setSalesOrderId("QA-461-" + batch);
+        hold.setFinishedGoodsBatchId(stock.getId());
+        hold.setProductTypeId(PRODUCT);
+        hold.setReservedQty(BigDecimal.ONE);
+        reservationRows.saveAndFlush(hold);
+        assertThatThrownBy(() -> withdraw(batch)).isInstanceOfSatisfying(BusinessException.class,
+                error -> assertThat(error.getErrorCode()).isEqualTo("FG_DOWNSTREAM_CONSUMED"));
+        assertThat(finishedGoods.findById(stock.getId()).orElseThrow().getStatus())
+                .isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+        assertThat(reservationRows.sumActiveReservedByBatch(stock.getId())).isEqualByComparingTo("1");
+    }
+
     @Test
     void onlySubmitterCanCancelPendingAndCancelledHistoryCanBeQueried() {
         Long batch = sheet.submitRow(FACTORY, plan(), finished("cancel"), OPERATOR).getBatchId();

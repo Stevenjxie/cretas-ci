@@ -87,6 +87,19 @@ public class SalesOrderPlanQuantityNormalizer {
                 : null;
     }
 
+    /**
+     * True when the sales line is sold in its own packaging snapshot's unit (for example 箱 with
+     * 1 箱 = 8 盒). Unit identity goes through the contract, same as {@link #normalize}; callers that
+     * turn a base-unit quantity back into order units must ask here instead of comparing strings.
+     */
+    public boolean isSoldInPackagingUnit(String factoryId, SalesOrderItem item) {
+        return item != null
+                && sameUnit(factoryId, trim(item.getUnit()), trim(item.getPackagingUnit()))
+                && trim(item.getPackagingBaseUnit()) != null
+                && item.getPackagingFactor() != null
+                && item.getPackagingFactor().compareTo(BigDecimal.ZERO) > 0;
+    }
+
     private boolean matchesPackagingSnapshot(
             String factoryId, SalesOrderItem item, String sourceUnit, String targetUnit) {
         return item != null
