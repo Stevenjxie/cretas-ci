@@ -807,10 +807,13 @@ def build_question_chart(query: str, df, *, locale: str = DEFAULT_AI_LOCALE) -> 
                .dropna())
     chart = chart_from_groups(plan, list(grouped.items()), year, len(scope), locale=locale)
     if chart:
-        from smartbi.services.upload_summary_rows import affected_total_columns
+        from smartbi.services.upload_summary_rows import affected_total_columns, summary_rows
 
-        if affected_total_columns(scope.dropna(subset=[plan["dimension"]]), [plan["measure"]]):
+        source = scope.dropna(subset=[plan["dimension"]])
+        retained = summary_rows(source).retained_index(source)
+        if affected_total_columns(source, [plan["measure"]], retained=retained):
             chart["option"]["possibleTotalRow"] = True
+            chart["option"]["possibleTotalLabels"] = source.loc[retained, plan["dimension"]].astype(str).tolist()
     return chart
 
 

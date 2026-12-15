@@ -168,10 +168,14 @@ class ChartBuilder:
                 options=options,
             )
 
-            from smartbi.services.upload_summary_rows import affected_total_columns
+            from smartbi.services.upload_summary_rows import affected_total_columns, summary_rows
 
-            if affected_total_columns(df, y_fields or [s.get("name") for s in config.get("series", [])]):
+            retained = summary_rows(df).retained_index(df)
+            measures = y_fields or [s.get("name") for s in config.get("series", [])]
+            if affected_total_columns(df, measures, retained=retained):
                 config["possibleTotalRow"] = True
+                if x_field in df:
+                    config["possibleTotalLabels"] = df.loc[retained, x_field].dropna().astype(str).unique().tolist()
 
             # Mark annotations
             config = self._add_mark_annotations(config, df, y_fields, chart_type_enum.value)

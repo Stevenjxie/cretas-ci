@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { nextTick, ref } from 'vue';
 import { mount } from '@vue/test-utils';
 import ChartInsightProvider from '../ChartInsightProvider.vue';
 import KPIStripPanel from '../../analysis/KPIStripPanel.vue';
@@ -6,9 +7,11 @@ import { chartFactRequest } from '../chartInsight';
 import { getSmartKPIs } from '@/api/smartbi/analysis';
 import { setExplicitLocale } from '@/i18n/preferences';
 
+const analysis = ref<{ finding: string } | null>(null);
+
 vi.mock('@/composables/useChartInsight', async () => {
   const { ref } = await import('vue');
-  return { useChartInsight: () => ({ insight: ref(null), loading: ref(false), unavailableReason: ref(null) }) };
+  return { useChartInsight: () => ({ insight: analysis, loading: ref(false), unavailableReason: ref(null) }) };
 });
 
 it('shows the total warning only on affected charts and cards', async () => {
@@ -19,9 +22,15 @@ it('shows the total warning only on affected charts and cards', async () => {
   expect(view.text()).toContain(note);
   const request = chartFactRequest({
     ...chart, meta: { xDim: 'store', yMetric: 'quantity', aggregation: 'sum', domain: 'factory' },
-    config: { ...chart.config, xAxis: { data: ['A', 'B'] }, series: [{ data: [30, 31] }] },
+    config: { ...chart.config, possibleTotalLabels: ['B'], xAxis: { data: ['A', 'B'] }, series: [{ data: [30, 31] }] },
   }, { canViewFinance: true }, 'TEST');
   expect(request?.possible_total_row).toBe(true);
+  expect(request?.total_indices).toEqual([1]);
+  analysis.value = { finding: note + ' B 14' };
+  await nextTick();
+  expect(view.text()).toContain('B 14');
+  expect(view.text().split(note)).toHaveLength(2);
+  analysis.value = null;
   await view.setProps({ chart: { ...chart, config: {} } });
   expect(view.text()).not.toContain(note);
   const kpis = getSmartKPIs({

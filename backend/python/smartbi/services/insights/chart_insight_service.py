@@ -78,6 +78,7 @@ class ChartInsightContext:
     source_class: str = "internal"
     rules_only: bool = False
     possible_total_row: bool = False
+    total_indices: tuple[int, ...] = ()
 
 
 @dataclass
@@ -232,20 +233,41 @@ def _comparison_insight(ctx: ChartInsightContext) -> Optional[InsightResult]:
     return InsightResult(finding=finding, suggestion=suggestion, source="rules")
 
 
-def build_rule_preview(ctx: ChartInsightContext) -> Optional[InsightResult]:
-    if ctx.possible_total_row:
-        from smartbi.services.upload_summary_rows import summary_warning
+def _analysis_details(ctx: ChartInsightContext) -> ChartInsightContext:
+    """Exclude affected points only after source verification, never from the displayed chart."""
+    if not ctx.possible_total_row or len(ctx.series_labels) != len(ctx.series_values):
+        return ctx
+    import pandas as pd
+    from smartbi.services.upload_summary_rows import summary_rows
 
-        ending = {"en-US": " Totals may be overstated.", "it-IT": " I totali potrebbero essere sovrastimati."}
-        return InsightResult(finding=summary_warning(ctx.locale) + ending.get(ctx.locale, "，合计数可能偏大。"),
-                             source="rules", tier=1)
+    frame = pd.DataFrame({"category": ctx.series_labels, "quantity": ctx.series_values})
+    found = summary_rows(frame)
+    # A conflicting multi-column total may balance on the displayed measure alone.
+    excluded = set(ctx.total_indices).union(found.positions, found.retained_index(frame))
+    return replace(ctx,
+                   series_labels=[v for i, v in enumerate(ctx.series_labels) if i not in excluded],
+                   series_values=[v for i, v in enumerate(ctx.series_values) if i not in excluded])
+
+
+def _with_total_warning(ctx: ChartInsightContext, result):
+    if not ctx.possible_total_row or not isinstance(result, InsightResult):
+        return result
+    note = {
+        "en-US": "A possible total row was kept. Totals may be overstated.",
+        "it-IT": "Una possibile riga di totale è stata mantenuta. I totali potrebbero essere sovrastimati.",
+    }.get(ctx.locale, "表里可能有合计行，未剔除，合计数可能偏大。")
+    return replace(result, finding=f"{note} {result.finding}")
+
+
+def build_rule_preview(ctx: ChartInsightContext) -> Optional[InsightResult]:
+    ctx = _analysis_details(ctx)
     if ctx.source_class == "unknown":
         return None
     facts = build_facts(ctx)
     if not facts or facts[0].relation == "point":
         return None
     finding = render_selection([(facts[0], "")], ctx.locale)
-    return InsightResult(finding=finding, source="rules", tier=1) if finding else None
+    return _with_total_warning(ctx, InsightResult(finding=finding, source="rules", tier=1)) if finding else None
 
 
 async def _may_capture_factory_chart(factory_id: str) -> bool:
@@ -914,6 +936,7 @@ def _chart_data(ctx: ChartInsightContext) -> dict:
         **({"trend_text_version": 2} if ctx.source_class == "unknown" and ctx.chart_type == "LINE" else {}),
         "source_class": ctx.source_class,
         "rules_only": ctx.rules_only,
+        **({"possible_total_row": True} if ctx.possible_total_row else {}),
     }
 
 
@@ -1029,11 +1052,11 @@ class ChartInsightService:
 
         if not can_build_facts(resolved_ctx):
             return None
-        if resolved_ctx.possible_total_row:
-            # Never reuse a cached narrative or infer ranks from a possible total.
-            return build_rule_preview(resolved_ctx)
+        resolved_ctx = _analysis_details(resolved_ctx)
         facts = build_facts(resolved_ctx)
-        if not facts or (_is_comparison_chart(resolved_ctx) and len(resolved_ctx.series_values) < 2):
+        # A multi-point chart may have just one safe detail. Its point fact is
+        # still valid, but no comparison or share may use the excluded group.
+        if not facts or (_is_comparison_chart(resolved_ctx) and len(ctx.series_values) < 2):
             return InsightUnavailable.INSUFFICIENT_DATA
 
         # A closed browser connection may stop reading SSE while the provider is
@@ -1046,7 +1069,7 @@ class ChartInsightService:
         self._pending_answers.add(pending)
         pending.add_done_callback(self._pending_answers.discard)
         pending.add_done_callback(self._observe_generation_failure)
-        return await asyncio.shield(pending)
+        return _with_total_warning(resolved_ctx, await asyncio.shield(pending))
 
     async def _generate_and_store(self, key, ctx, serve_corpus, may_continue):
         async with analysis_result(key) as cached:

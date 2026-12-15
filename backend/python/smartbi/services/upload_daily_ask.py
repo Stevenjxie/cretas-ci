@@ -1685,11 +1685,19 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
 
     blocks = AnswerBlocks(locale, formatted, unit)
 
+    keys = None
+
     def flag_charts(charts):
         measures = [metric, *(field for fields in (formula or ()) for field in fields)]
         if charts and affected_total_columns(source, measures, retained=retained):
             for chart in charts:
                 chart["option"]["possibleTotalRow"] = True
+                axis_keys = keys if keys is not None else groups
+                if axis_keys is not None:
+                    suspect = set(axis_keys.loc[axis_keys.index.isin(retained)].astype(str))
+                    chart["option"]["possibleTotalLabels"] = [
+                        label for label in chart["option"]["xAxis"]["data"] if label in suspect
+                    ]
 
     def answered(lines, charts, heading, items, operation, days=None, *, kind="computed"):
         flag_charts(charts)

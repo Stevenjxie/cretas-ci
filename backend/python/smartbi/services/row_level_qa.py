@@ -1053,6 +1053,7 @@ class ExecResult:
     group_order_func: str = ""     # server-side operation behind the ranking ("" for a plain column)
     group_order_col: str = ""      # server-side column behind the ranking
     possible_total_columns: set = field(default_factory=set)
+    possible_total_groups: set = field(default_factory=set)
     group_ranked: bool = False     # the plan asked for an order/limit (a ranking), not a plain breakdown
 
 
@@ -1686,6 +1687,7 @@ def _execute_operation(frame, operation, roles, hash_cols, retained=()):
     from smartbi.services.upload_ask.schema_card import present
 
     affected = set()
+    affected_groups = set()
 
     if operation.kind == "unsupported_calendar":
         return ExecResult([], [], len(frame), 0, mode="unsupported_calendar")
@@ -1749,6 +1751,8 @@ def _execute_operation(frame, operation, roles, hash_cols, retained=()):
         facts = []
         for stat, day, value in outputs:
             rows = days.dt.strftime("%Y-%m-%d").eq(day) & mask if day else mask
+            if day and affected and dates.loc[dates.index.isin(retained)].eq(day).any():
+                affected_groups.add(((scope.window.col, day),))
             valid = int(dates.eq(day).sum()) if day else len(values)
             num = operand(scope, rows, days, value, valid, measure.unit)
             facts.append(_upload_fact(source, stat, num, None, value, measure.unit, 2,
@@ -1789,11 +1793,14 @@ def _execute_operation(frame, operation, roles, hash_cols, retained=()):
                 value = {"sum": sum, "min": min, "max": max}[agg](data) if valid and not issue else None
             numerator = operand(scope, rows, days, value, valid, unit)
             group = ((operation.bucket, key),) if key else ()
+            if group and affected and frame.index[rows].isin(retained).any():
+                affected_groups.add(group)
             facts.append(_upload_fact(source, agg, numerator, None, value, unit, 2 if isinstance(value, Decimal) else 0,
                                       group=group, source_dates=_date_range(days),
                                       unavailable=issue or ("no_coverage" if value is None else "")))
     return ExecResult(["value"], [[fact.value] for fact in facts], len(frame), int(mask.sum()),
-                      mode="operation", facts=facts, possible_total_columns=affected)
+                      mode="operation", facts=facts, possible_total_columns=affected,
+                      possible_total_groups=affected_groups)
 
 
 _FACT_LABELS = {
@@ -2138,8 +2145,11 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
             from smartbi.services.upload_summary_rows import affected_total_columns
 
             retained = summary.retained_index(df)
-            for _, rows, _ in groups:
-                res.possible_total_columns.update(affected_total_columns(rows, rows.columns, retained=retained))
+            for labels, rows, _ in groups:
+                affected = affected_total_columns(rows, rows.columns, retained=retained)
+                if affected:
+                    res.possible_total_columns.update(affected)
+                    res.possible_total_groups.add(labels)
         res.facts = _legacy_aggregate_facts(
             df, groups, metrics, plan["filters"], roles)
         if plan.get("include_total") or plan.get("include_group_share"):

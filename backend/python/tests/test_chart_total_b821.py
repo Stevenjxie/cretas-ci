@@ -7,16 +7,42 @@ from smartbi.services.charts.base import ChartBuilder
 from smartbi.services.excel.parser import ExcelParser
 
 
-async def test_insight_stops_before_model_and_cache():
+@pytest.mark.parametrize("case", ["CONFLICT", "EQUAL"])
+@pytest.mark.parametrize("locale,note", [
+    ("zh-CN", "表里可能有合计行，未剔除，合计数可能偏大。"),
+    ("en-US", "A possible total row was kept. Totals may be overstated."),
+    ("it-IT", "Una possibile riga di totale è stata mantenuta. I totali potrebbero essere sovrastimati."),
+])
+async def test_insight_keeps_model_and_excludes_total(monkeypatch, case, locale, note):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
     from smartbi.services.insights.chart_insight_service import (
-        ChartInsightContext, ChartInsightService, build_rule_preview,
+        ChartInsightContext, ChartInsightService, build_rule_preview, _corpus_input_text, _chart_data,
     )
 
+    monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST", raising=False)
+    rows = upload(case)
+    config = ChartBuilder().build("bar", rows, "项目", ["量"])["config"]
     ctx = ChartInsightContext("BAR", "category", "quantity", "sum", "factory", "source-verified",
-                              "finance_visible", "TEST", [10, 14, 31], ["A", "B", "合计"],
-                              possible_total_row=True)
-    result = await ChartInsightService(None, None).get_insight(ctx, jwt_factory_id="TEST")
-    assert result.finding == build_rule_preview(ctx).finding == "表里可能有合计行，未剔除，合计数可能偏大。"
+                              "finance_visible", "TEST", config["series"][0]["data"], config["xAxis"]["data"],
+                              possible_total_row=config.get("possibleTotalRow", False), locale=locale)
+    budget = SimpleNamespace(check_budget=AsyncMock(return_value=SimpleNamespace(blocked=False)), consume=AsyncMock())
+    service = ChartInsightService(None, budget)
+    model = AsyncMock(return_value={"selections": [{"id": "F1"}]})
+    monkeypatch.setattr(service, "_call_llm", model)
+    result = await service.get_insight(ctx, jwt_factory_id="TEST")
+    model.assert_awaited_once()
+    assert result.source == "llm"
+    assert "总计" not in model.await_args.args[0].series_labels
+    for finding in (result.finding, build_rule_preview(ctx).finding):
+        assert finding.startswith(note) is (case == "CONFLICT")
+        assert "乙" in finding and "14" in finding and "31" not in finding
+    if case == "EQUAL":
+        assert result.finding == build_rule_preview(ctx).finding
+    other = replace(ctx, possible_total_row=not ctx.possible_total_row)
+    assert _chart_data(ctx) != _chart_data(other)
+    assert _corpus_input_text(ctx) != _corpus_input_text(other)
 
 
 def upload(case):
@@ -56,6 +82,8 @@ async def test_grouped_chart_after_projection(monkeypatch, filtered):
     chart, = json.loads(raw)["charts"]
     assert sum(chart["option"]["series"][0]["data"]) == (10 if filtered else 55)
     assert chart["option"].get("possibleTotalRow", False) is not filtered
+    if not filtered:
+        assert chart["option"]["possibleTotalLabels"] == ["东"]
 
 
 @pytest.mark.parametrize("day", ["2026-11-03", "2026-12-01"])
@@ -70,6 +98,8 @@ async def test_daily_chart_uses_only_included_footer(monkeypatch, day):
     included = day == "2026-11-03"
     assert chart["option"]["series"][0]["data"] == ([41, 5] if included else [10, 5])
     assert chart["option"].get("possibleTotalRow", False) is included
+    if included:
+        assert chart["option"]["possibleTotalLabels"] == [day]
 
 
 async def test_sql_chart_checks_beyond_sample():
@@ -96,6 +126,12 @@ async def test_sql_chart_checks_beyond_sample():
 
 
 def test_ambiguous():
+    from smartbi.services.insights.chart_insight_service import ChartInsightContext, build_rule_preview
+
+    ctx = ChartInsightContext("BAR", "category", "quantity", "sum", "factory", "source-verified",
+                              "finance_visible", "TEST", [5, 9, 10, 24], ["A", "B", "C", "全部"],
+                              possible_total_row=True)
+    assert "C" in build_rule_preview(ctx).finding
     rows = [{"项目": key, "量": n} for key, n in zip("ABC", (5, 9, 10))]
     rows.append({"项目": "全部", "量": 24})
     assert compute_quick_summary(rows)["columns"][1]["possibleTotalRow"]

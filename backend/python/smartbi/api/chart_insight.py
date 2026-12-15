@@ -88,6 +88,7 @@ class ChartInsightRequest(BaseModel):
     stack_series: list[ChartStackSeries] = Field(default_factory=list, max_length=8)
     rules_only: bool = False
     possible_total_row: bool = False
+    total_indices: list[Annotated[int, Field(ge=0, lt=2000)]] = Field(default_factory=list, max_length=2000)
     series_unit: str = Field("", max_length=32, description="Explicit unit of the numeric series")
     series_metric: str = Field("", max_length=120, description="Display name of the numeric series")
     data_version: str = Field("", max_length=256, description="Source snapshot and requested date range")
@@ -273,6 +274,7 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
         source_class=measure.price_class if measure else "unknown",
         rules_only=body.rules_only,
         possible_total_row=body.possible_total_row,
+        total_indices=tuple(body.total_indices),
     )
     from smartbi.services.insights.chart_insight_service import InsightUnavailable, can_build_facts
 
