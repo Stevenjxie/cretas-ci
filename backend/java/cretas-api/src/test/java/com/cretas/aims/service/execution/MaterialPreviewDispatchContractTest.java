@@ -455,4 +455,33 @@ class MaterialPreviewDispatchContractTest {
         }
         unchanged();
     }
+
+    @org.junit.jupiter.api.Test
+    void confirmationRefusesDifferentFefoRowsEvenIfTotalIsUnchanged() {
+        var tool = new BatchConsumptionAdjustTool();
+        wire(tool);
+        var second = new MaterialBatch();
+        second.setId("B2");
+        second.setFactoryId(FACTORY);
+        second.setBatchNumber("LOT-799");
+        second.setQuantityUnit("kg");
+        second.setMaterialTypeId("M");
+        second.setReceiptQuantity(BigDecimal.TEN);
+        second.setStatus(MaterialBatchStatus.AVAILABLE);
+        when(stocks.findAvailableBatchesFEFOByWarehouse(FACTORY, "M", "W")).thenReturn(List.of(stock, second));
+        var response = call(tool, true, Map.of("batchId", 7, "materialName", "牛肉", "actualQuantity", 8));
+        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("PREVIEW");
+        var action = response.getConfirmableAction();
+        var rows = mapper.valueToTree(action.getNewValues()).path("adjustments");
+        assertThat(rows.size()).isEqualTo(2);
+        assertThat(rows.get(0).path("batchNumber").asText()).isEqualTo("LOT-798");
+        assertThat(rows.get(0).path("consumptionDelta").decimalValue()).isEqualByComparingTo("6");
+        assertThat(rows.get(1).path("batchNumber").asText()).isEqualTo("LOT-799");
+        assertThat(rows.get(1).path("consumptionDelta").decimalValue()).isEqualByComparingTo("2");
+        when(stocks.findAvailableBatchesFEFOByWarehouse(FACTORY, "M", "W")).thenReturn(List.of(second));
+        var proof = new ConfirmationProof(action.getConfirmToken(), action.getCommandDigest(), action.getExpiresAt());
+        assertThat(confirm(proof).getStatus()).isEqualTo("PREVIEW_STALE");
+        assertThat(second.getCurrentQuantity()).isEqualByComparingTo("10");
+        unchanged();
+    }
 }
