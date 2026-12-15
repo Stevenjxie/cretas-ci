@@ -34,6 +34,9 @@ SHARED_PAGE = detail_store.page_shared
 
 @pytest.fixture
 def finance_http(monkeypatch):
+    from . import conversation
+    from .test_native_relative_period import scope_fixture
+    monkeypatch.setattr(conversation, "business_scope", scope_fixture)
     responses = {}
     java_calls = []
     database_calls = []

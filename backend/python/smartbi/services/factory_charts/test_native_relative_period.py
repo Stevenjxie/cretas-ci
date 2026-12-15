@@ -42,8 +42,21 @@ def pin_today(monkeypatch, today):
     monkeypatch.setattr(conversation, "date", FrozenDate)
 
 
+async def scope_fixture(question, factory_id, scope, subjects, recommendations, history):
+    """Script the added decision separately from chart/ranking mocks in the existing fixtures."""
+    names = ("P1", "蓝莓果酱", "不存在", "酱牛肉", "牛肉", "鸡胸", "演示产品A", "演示产品B", "演示·藤椒掌中宝200g", "演示·香辣鸡丁300g")
+    name = next((name for name in names if name in question), "")
+    if question == "产品P的生产、质量和成本放一起看":
+        name = "P"
+    unit = next((u for u in ("公斤", "千克", "kg", "袋") if f"按 {u} 计量" in question), "")
+    return dict(mode="ai", subjectKind="named" if name else "group" if question == "成品库存按产品分布" else "none", subjectText=name,
+                periods=[], periodKind="inherit", metrics=[dict(text=question, unit=unit,
+                familyId="production.product-share" if unit else "production.products")])
+
+
 @pytest.fixture(autouse=True)
 def harness(monkeypatch):
+    monkeypatch.setattr(conversation, "business_scope", scope_fixture)
     async def native_factory(_factory_id):
         return False
 
@@ -546,12 +559,13 @@ MATERIAL_STOCK_ANSWER_ZH = (
      MATERIAL_STOCK_ANSWER_ZH),
     ("zh-CN", "哪些物料库存不足", "inventory", "answered",
      MATERIAL_STOCK_ANSWER_ZH),
-    ("zh-CN", "成品库存按产品分布", None, "clarification",
+    ("zh-CN", "成品库存按产品蓝莓果酱分布", None, "clarification",
      "问题中的产品不在当前工厂授权数据目录中。请明确一个当前工厂产品，或明确取消。"),
     ("zh-CN", "猪肉还有多少库存", "inventory", "answered",
      MATERIAL_STOCK_ANSWER_ZH),
     ("en-US", "Which materials have the most stock?", "inventory", "answered",
      ("Available inventory quantity", "total: 17,000 kg.")),
+    ("zh-CN", "成品库存按产品分布", "finished-goods-inventory", "answered", ("246袋",)),
     ("en-US", "Show inventory by product", "finished-goods-inventory", "answered",
      ("Finished goods inventory quantity", "total: 246 bags.", "See the charts for the limitations of the available data.")),
     ("it-IT", "Quali materiali hanno più giacenza?", "inventory", "answered",
@@ -630,7 +644,7 @@ async def test_stock_chart_selection_preserves_main(locale, question, source, st
         elif isinstance(answer, tuple):
             assert all(fragment in result["answer"] for fragment in answer)
             assert "Selected chart" not in result["answer"] and "Grafico selezionato" not in result["answer"]
-            if locale == "zh-CN":
+            if locale == "zh-CN" and source == "inventory":
                 lead = result["answer"].splitlines()[0]
                 assert "可用库存数量合计" in lead and "17,000kg" in lead
         else:

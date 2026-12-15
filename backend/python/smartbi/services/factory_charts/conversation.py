@@ -479,6 +479,7 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
     aliases = {str(item.get("id")): "chart_" + hashlib.sha256(str(item.get("id")).encode("utf-8")).hexdigest()[:16]
                for item in semantic if item.get("id")}
     provider_semantic = [{**item, "id": aliases[str(item["id"])]} for item in semantic]
+    native_scope = period_context is not None and period_context.get("task") == "businessScope"
     payload = {
         "messages": [
             {
@@ -549,6 +550,21 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
         "max_tokens": 900,
         "enable_thinking": False,
     }
+    if native_scope:
+        payload["messages"][0]["content"] = (
+            "只规划查询范围，不计算数值。选择唯一范围候选。仅返回JSON："
+            '{"selected_ids":["候选id"],"subjectKind":"none","subjectText":"",'
+            '"periodKind":"inherit","periods":[],"metrics":[{"text":"原文片段","unit":"","familyId":null}]}。'
+            "subjectKind为group(按产品分组)、none(未指定)、named(具体产品或SKU，subjectText逐字摘录名称，"
+            "包括目录外名称)、unknown(歧义或多个产品)。非named时subjectText为空。"
+            "periodKind仅在未指定时间时为inherit并返回空数组；有时间但无法确定为unknown并返回null；"
+            "有时间为range，periods逐段给出含首尾的日期[{\"start\":\"YYYY-MM-DD\","
+            "\"end\":\"YYYY-MM-DD\",\"label\":\"期间名称\"}]。识别所有语言，月份按整月，"
+            "未写年份参考referenceYear，相对时间按today，自然周从周一开始，本周截至今天。"
+            "metrics按原顺序逐项列全，包括无法回答的项。批数与重量等必须分项。每项text连续摘录，保留时间、主体、标点等，拼接后必须还原完整问题。"
+            "unit照抄该项要求的单位，未指定填空串。familyId取periodContext.families中对应的指标，"
+            "没有对应指标填null，不得用近似指标替代。"
+        )
     from common.llm_router import (
         CHART_PLAN_ATTEMPT_TIMEOUT_SECONDS,
         CHART_PLAN_BACKGROUND_ATTEMPT_TIMEOUT_SECONDS,
@@ -621,6 +637,10 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             fields = {"selected_ids", "selectedIds", "reason", "unsupported", "unsupportedFilter"}
             if period_context is not None:
                 fields.add("periods")
+                if native_scope:
+                    fields.update({"periodKind", "subjectKind", "subjectText", "metrics"})
+                    if not {"periods", "periodKind", "subjectKind", "subjectText", "metrics"} <= parsed.keys():
+                        raise ValueError("incomplete business scope")
             else:
                 fields.update({"aggregation", "comparison", "unsupportedPart", "unsupportedPartText"})
             fields.add("purchaseBasis")
@@ -642,7 +662,8 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             if part is not None and part not in ("write", "metric", "filter"):
                 raise ValueError("planner unsupportedPart requires a valid reason")
             part_text = parsed.get("unsupportedPartText")
-            part_decision: dict[str, str] = {}
+            part_decision = ({key: parsed[key] for key in ("periodKind", "subjectKind", "subjectText", "metrics")}
+                             if native_scope else {})
             if part is not None:
                 part_decision["unsupportedPart"] = part
                 if isinstance(part_text, str) and 0 < len(part_text) <= 80 and part_text in question:
@@ -765,6 +786,8 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
             mode["periods"] = periods
     except Exception as exc:
         logger.warning("Factory conversation AI planner failed (%s): %s", type(exc).__name__, exc)
+        if native_scope:
+            return [], {"mode": "unavailable"}
         if require_purchase_basis:
             # The legacy selector cannot distinguish order facts from receipts.
             return [], {"mode": "unavailable", "unsupported": "purchase_order"}
@@ -1227,6 +1250,83 @@ def joint_family_requirement(question: str) -> str:
     """Compatibility for callers that only handle one relationship."""
     families = joint_family_requirements(question)
     return next(iter(families)) if len(families) == 1 else ""
+
+
+async def business_scope(question, factory_id, scope, subjects, recommendations, history=()):
+    """The uncached scope decision precedes chart selection and carries no rows or values."""
+    from smartbi.services.external_production import business_today
+
+    families = {item["familyId"]: item["metric"] for item in semantic_catalog(recommendations)}
+    candidate = {"id": "business.scope", "familyId": "business.scope", "metric": "查询范围"}
+    _, mode = await plan(
+        question, [candidate], history, factory_id=factory_id, authorized_subjects=subjects,
+        authorized_recommendations=recommendations, allow_cache=False,
+        period_context={"task": "businessScope", "today": business_today().isoformat(),
+                        "referenceYear": scope["year"], "families": families,
+                        "currentWindow": scope.get(native_period.WINDOW_KEY),
+                        "currentChart": {key: scope[key] for key in ("year", "period_type", "start_month", "end_month")}})
+    return mode
+
+
+def planned_subject(mode, question, subjects, explicit):
+    kind, text = mode.get("subjectKind"), mode.get("subjectText")
+    error = "问题中的产品不在当前工厂授权数据目录中"
+    if kind in ("group", "none") and text == "":
+        if explicit and not any(str(item.get("id")) == explicit for item in subjects if item.get("id")):
+            return None, "所选产品不在当前工厂授权数据目录中"
+        return explicit, None
+    if kind != "named" or not isinstance(text, str) or not text.strip() or text not in question:
+        return None, error
+    matches = {str(item["id"]) for item in subjects if item.get("id") and text in (
+        item.get("label"), item.get("sku"), str(item.get("label") or "").split(" · ", 1)[0])}
+    if len(matches) != 1 or (explicit and explicit not in matches):
+        return None, error
+    return matches.pop(), None
+
+
+def metric_items(mode, question):
+    items = mode.get("metrics")
+    if not isinstance(items, list) or not 1 <= len(items) <= 16:
+        return None
+    result = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"text", "unit", "familyId"}:
+            return None
+        text, unit, family = item["text"], item["unit"], item["familyId"]
+        if (not isinstance(text, str) or not text.strip() or text not in question
+                or not isinstance(unit, str) or len(unit) > 24 or unit not in text
+                or (family is not None and (not isinstance(family, str) or not family))):
+            return None
+        result.append(item)
+    # Lossless segmentation makes a dropped clause detectable without interpreting the sentence.
+    if normalize_question("".join(item["text"] for item in result)) != normalize_question(question):
+        return None
+    return result
+
+
+def metric_evidence(items, selected, facts, locale):
+    from .planner_catalog import _unit
+    from .blacklake_ask import localized_text
+
+    families = {item["id"]: item["familyId"] for item in semantic_catalog(selected)}
+    rows, notes = [], []
+    for item in items:
+        family, unit = item["familyId"], item["unit"]
+        evidence = [fact for fact in facts if family and families.get(fact.get("candidateId")) == family and fact.get("id")
+                    and fact.get("value") not in (None, "") and (not unit or _unit(fact.get("unit") or "") == _unit(unit))]
+        status = "supported" if evidence else "missing" if family in families.values() else "unsupported"
+        rows.append({"text": item["text"], "unit": unit, "status": status,
+                     "factIds": [fact["id"] for fact in evidence]})
+        label = item["text"] + (f" ({unit})" if unit and unit not in item["text"] else "")
+        if evidence:
+            detail = "、".join(f"{fact.get('label', '')} {fact['value']}{fact.get('unit') or ''}" for fact in evidence)
+        elif status == "missing":
+            detail = localized_text(locale, "本期没有对应单位的可核对数据", "No matching data in this unit",
+                                    "Nessun dato disponibile in questa unità")
+        else:
+            detail = localized_text(locale, "当前无法提供该指标", "Metric unavailable", "Metrica non disponibile")
+        notes.append(f"{label} — {detail}")
+    return rows, notes
 
 
 def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explicit: Optional[str] = None,

@@ -18,6 +18,8 @@ from common.llm_router import LLMChainExhausted
 
 @pytest.fixture(autouse=True)
 def isolated_conversation_store(monkeypatch):
+    from .test_native_relative_period import scope_fixture
+    monkeypatch.setattr(conversation, "business_scope", scope_fixture)
     async def native_factory(_factory_id):
         return False
 
