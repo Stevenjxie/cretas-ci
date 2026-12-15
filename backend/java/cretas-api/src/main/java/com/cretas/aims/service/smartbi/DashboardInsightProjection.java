@@ -20,7 +20,7 @@ public final class DashboardInsightProjection {
             "ORDER_COUNT", new OperatingMetric("订单数", "orders"),
             "bill_count", new OperatingMetric("账单数", "bills"),
             "store_count", new OperatingMetric("门店数", "stores"));
-    private static final String NUMBER = "[0-9][0-9,.]*|[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+";
+    private static final String NUMBER = "[0-9][0-9,.]*|[" + com.cretas.aims.util.ChineseNumerals.CHARACTERS + "]+";
     private static final String CURRENCY = "元|人民币|美元|港元|日元|欧元|CNY|RMB|USD|EUR|HKD|JPY|GBP|dollars?";
     private static final Pattern MONEY = Pattern.compile(
             "(?:[¥$€£]|" + CURRENCY + ")\\s*[-+]?\\s*(?:" + NUMBER + ")"

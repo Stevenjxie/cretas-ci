@@ -41,6 +41,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.cretas.aims.service.execution.ToolExecutionAdmission;
+import com.cretas.aims.ai.tool.gateway.readperm.ToolReadPermissionGate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -67,6 +69,15 @@ public class AIIntentConfigController {
     private final AIIntentService aiIntentService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.execution.IntentPermissionGate intentPermissionGate;
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cretas.aims.ai.tool.ToolRegistry toolRegistry;
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cretas.aims.service.execution.ToolPermissionChain toolPermissionChain;
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private ToolReadPermissionGate readPermissionGate;
     private final IntentExecutorService intentExecutorService;
     private final KeywordEffectivenessService keywordEffectivenessService;
     private final IntentConfigRollbackService rollbackService;
@@ -699,16 +710,24 @@ public class AIIntentConfigController {
             @Parameter(hidden = true) @RequestParam(value = "userRole", required = false) String ignoredRole) {
 
         var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest().orElse(null);
-        if (actor == null || actor.isPlatformAdmin() || actor.factoryId() == null
-                || actor.factoryId().isBlank() || !actor.factoryId().equals(factoryId)) {
-            return ResponseEntity.status(403).build();
+        if (actor == null || actor.isPlatformAdmin() || actor.role() == null || actor.role().isBlank()
+                || actor.factoryId() == null || actor.factoryId().isBlank() || !actor.factoryId().equals(factoryId)) {
+            return ResponseEntity.status(403).body(ApiResponse.error(403, "无权查询该工厂的意图权限"));
         }
         String tenant = actor.factoryId();
         String userRole = actor.role();
         boolean hasPermission = aiIntentService.getIntentByCode(tenant, intentCode).map(intent -> {
             var decision = intentPermissionGate.check(intent, actor.id(), userRole);
-            return decision.isLegacy() ? aiIntentService.hasPermission(tenant, intentCode, userRole)
+            boolean allowed = decision.isLegacy() ? aiIntentService.hasPermission(tenant, intentCode, userRole)
                     : decision.isAllowed();
+            String toolName = intent.getToolName();
+            if (!allowed || toolName == null || toolName.isBlank()) return false;
+            Map<String, Object> context = Map.of("factoryId", tenant, "userId", actor.id(), "userRole", userRole);
+            return toolRegistry.getExecutor(toolName).filter(tool ->
+                    !ToolExecutionAdmission.toolDisabled(toolRegistry, tenant, tool.getToolName())
+                            && toolPermissionChain.denyReason(tool, tenant, userRole, intent, context).isEmpty()
+                            && !readPermissionGate.refusesRead(tool, context))
+                    .isPresent();
         }).orElse(false);
         boolean requiresApproval = aiIntentService.requiresApproval(tenant, intentCode);
         int quotaCost = aiIntentService.getQuotaCost(tenant, intentCode);

@@ -23,7 +23,7 @@ public final class ReadPermShadowLedger {
 
     public record Event(ToolInvocationEntry.Site site, String toolName, String factoryId, String role,
                         ReadPermModeResolver.Mode mode, ToolReadPermissionGate.Decision decision, String reason,
-                        List<String> fields) {
+                        int count, List<String> fields) {
         public Event {
             fields = fields == null ? List.of() : List.copyOf(fields);
         }
