@@ -110,6 +110,8 @@ class ReversalVoidsOnlyThisBatchGoodsContractTest {
         when(planRepo.findByIdForUpdate(PLAN_ID)).thenReturn(Optional.of(plan));
 
         when(fgbRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F, PLAN_ID)).thenReturn(planGoods);
+        // B461: execution re-reads the plan's goods under a row lock; same rows as the submission-time read.
+        when(fgbRepo.findByFactoryIdAndProductionPlanIdForUpdate(F, PLAN_ID)).thenReturn(planGoods);
         when(batchRepo.findByFactoryIdAndProductionPlanId(F, PLAN_ID)).thenReturn(planBatches);
         when(lineageRepo.findByFactoryIdAndTargetIdIn(eq(F), anyCollection())).thenReturn(edges);
         when(fgbRepo.save(any(FinishedGoodsBatch.class))).thenAnswer(i -> i.getArgument(0));
