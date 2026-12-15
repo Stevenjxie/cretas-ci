@@ -38,6 +38,7 @@ public class TradeDocumentController {
     }
 
     @GetMapping("/tasks")
+    @RequireModule("operations")
     @RequirePermission({"dashboard:read", "operations:read"})
     public ApiResponse<List<CollaborationDocument>> list(@PathVariable String factoryId) {
         var user = caller(factoryId);
@@ -55,6 +56,7 @@ public class TradeDocumentController {
     }
 
     @PostMapping("/tasks/{id}/status")
+    @RequireModule("operations")
     @RequirePermission({"dashboard:read", "operations:read"})
     public ApiResponse<CollaborationDocument> change(@PathVariable String factoryId, @PathVariable String id,
             @Valid @RequestBody CollaborationService.Change request) {

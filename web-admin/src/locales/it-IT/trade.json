@@ -1,4 +1,9 @@
 {
+  "trade.TASK_OWNER_ONLY": "Solo il ruolo assegnato può cambiare lo stato dell’attività.",
+  "trade.TASK_NOT_FOUND": "Attività non trovata. Aggiorna la lista.",
+  "trade.FEE_NOT_FOUND": "Documento di spesa non trovato. Aggiorna la lista.",
+  "trade.INVALID_OWNER": "Seleziona un ruolo responsabile valido.",
+  "trade.FACTORY_ONLY": "Solo gli utenti di questo stabilimento possono eseguire questa operazione.",
   "trade.tasks": "Attività di collaborazione",
   "trade.fees": "Ripartizione spese",
   "trade.rules": "Gli avvisi sulle regole non sono disponibili.",

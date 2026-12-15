@@ -43,7 +43,10 @@ async function run(action: () => Promise<void>) {
     await action();
   } catch (cause) {
     const message = isAxiosError(cause) ? cause.response?.data?.message : cause instanceof Error ? cause.message : '';
-    error.value = ['BATCH_NOT_FOUND', 'FEE_CONFLICT', 'PRICE_REQUIRED', 'TASK_CONFLICT', 'DUPLICATE_BATCH']
+    error.value = [
+      'BATCH_NOT_FOUND', 'FEE_CONFLICT', 'PRICE_REQUIRED', 'TASK_CONFLICT', 'DUPLICATE_BATCH',
+      'TASK_OWNER_ONLY', 'TASK_NOT_FOUND', 'FEE_NOT_FOUND', 'INVALID_OWNER', 'FACTORY_ONLY',
+    ]
       .includes(message) ? t('trade.' + message) : message || t('trade.error');
   } finally {
     busy.value = false;

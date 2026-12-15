@@ -1,4 +1,6 @@
-CREATE TABLE collaboration_documents (
+SET LOCAL lock_timeout = '3s';
+
+CREATE TABLE IF NOT EXISTS collaboration_documents (
     id varchar(36) PRIMARY KEY,
     factory_id varchar(50) NOT NULL REFERENCES factories(id),
     task_id varchar(191) NOT NULL,
@@ -12,17 +14,17 @@ CREATE TABLE collaboration_documents (
     deleted_at timestamp,
     CHECK ((status = 'OPEN') = (closed_at IS NULL))
 );
-CREATE UNIQUE INDEX uq_collaboration_live_task ON collaboration_documents(factory_id, task_id)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_collaboration_live_task ON collaboration_documents(factory_id, task_id)
     WHERE deleted_at IS NULL;
 
-CREATE TABLE batch_fee_documents (
+CREATE TABLE IF NOT EXISTS batch_fee_documents (
     factory_id varchar(50) NOT NULL REFERENCES factories(id),
     fee_number varchar(80) NOT NULL,
     amount numeric(16,2) NOT NULL CHECK (amount > 0),
     registered_at timestamp NOT NULL DEFAULT now(),
     PRIMARY KEY (factory_id, fee_number)
 );
-CREATE TABLE batch_fee_lines (
+CREATE TABLE IF NOT EXISTS batch_fee_lines (
     factory_id varchar(50) NOT NULL,
     fee_number varchar(80) NOT NULL,
     batch_id varchar(191) NOT NULL REFERENCES material_batches(id),
