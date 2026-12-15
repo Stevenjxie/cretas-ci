@@ -92,7 +92,7 @@ import { chartSignalsFromOption, inferAiChartMeta } from './components/chat/aiCh
 import { historyForSource } from './components/chat/aiChatContext';
 import { sanitizeCustomerAiText } from './components/chat/customerAiText';
 import { buildJavaIntentChartOption } from './components/chat/javaIntentChartAdapter';
-import { canContinueAfterPreflight, chooseAiQueryRoute } from './components/chat/aiQueryRoute';
+import { canContinueAfterMiss, canContinueAfterPreflight, chooseAiQueryRoute } from './components/chat/aiQueryRoute';
 import { getUploadEntryEnabled, streamUploadEntry, uploadEntryBlockedForViewer, type UploadEntryCallbacks } from '@/api/smartbi/uploadEntry';
 import { sanitizeFactoryAiText } from './components/chat/factoryAiText';
 import { attachClosingParenthesis, fitCompactCategoryLabels, isGroupedDailyAverageTitle, localizeAskChartTitle } from './components/chat/askChartLabels';
@@ -1464,7 +1464,14 @@ async function tryJavaIntentChat(
 ): Promise<'handled' | 'fall-through'> {
   const idx = () => chatHistory.value.findIndex((m) => m.id === assistantId);
   const factoryId = authStore.factoryId;
-  if (!factoryId) return 'fall-through';
+  if (!factoryId) {
+    const msg = chatHistory.value[idx()];
+    if (msg) {
+      msg.content = t('common.ask.serviceUnavailable');
+      msg.loading = false;
+    }
+    return 'handled';
+  }
   try {
     // AI 读写分离: 操作 tab 用独立 session (咨询会话不得污染操作 slot-filling)。
     const isOperateTab = activeAiTab.value === 'operate' && hasAnyWrite.value;
@@ -1789,8 +1796,10 @@ async function tryJavaIntentChat(
       return 'handled';
     }
 
-    // A choice among several business reports is still unresolved. In automatic
-    // READ mode let the existing tenant-scoped upload selector consider the question.
+    // B230 (e0b83e23be): a choice among several business reports is still unresolved. In
+    // automatic READ mode on 全部数据 let the existing tenant-scoped upload selector consider
+    // the question. Narrow on purpose: any refusal, write, permission or knowledge-base signal,
+    // a bound source, the operate tab or fewer than two report choices keeps the clarification.
     if (responseStatus === 'NEED_CLARIFICATION' && res.intentRecognized === false && !res.intentCode &&
         !sourceBound && !isOperateTab && activeAiTab.value === 'consult' &&
         selectedUploadId.value === ALL_DATA_SOURCE_ID && dataSources.value.length > 0 &&
@@ -1799,12 +1808,8 @@ async function tryJavaIntentChat(
       return 'fall-through';
     }
 
-    if (
-      responseStatus === 'NEED_MORE_INFO' ||
-      (responseStatus === 'NEED_CLARIFICATION' &&
-        (!sourceBound || res.intentRecognized !== false || res.kbOutcome === 'cannot_confirm')) ||
-      responseStatus === 'CONVERSATION_CONTINUE'
-    ) {
+    if (responseStatus === 'NEED_MORE_INFO' || responseStatus === 'NEED_CLARIFICATION' ||
+        responseStatus === 'CONVERSATION_CONTINUE') {
       // Clarifications are first-class conversational responses too. In
       // particular, the restaurant time-range question carries clickable
       // options and may already have trusted entity/metric slots. Do not drop
@@ -1862,7 +1867,7 @@ async function tryJavaIntentChat(
     // A recognized Java response must never be reinterpreted by the Python
     // upload-analysis fallback. Unknown future statuses are still rendered
     // safely, while only a genuine no-match may fall through.
-    if (res.intentRecognized !== false) {
+    if (!canContinueAfterMiss(res)) {
       msg.content = customerSafeAnswer(res.message || res.formattedText || t('common.ask.analysisFailed'));
       msg.loading = false;
       return 'handled';

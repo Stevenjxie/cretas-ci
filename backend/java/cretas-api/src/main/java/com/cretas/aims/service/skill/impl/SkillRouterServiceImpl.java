@@ -36,6 +36,10 @@ import java.util.concurrent.atomic.AtomicLong;
 @RequiredArgsConstructor
 public class SkillRouterServiceImpl implements SkillRouterService {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cretas.aims.service.execution.ClarificationCandidateService clarificationCandidates;
+
     private final SkillRegistry skillRegistry;
     private final SkillExecutor skillExecutor;
     private final AIIntentService intentService;
@@ -214,6 +218,15 @@ public class SkillRouterServiceImpl implements SkillRouterService {
         try {
             // 1. 使用意图服务识别意图
             IntentMatchResult intentResult = intentService.recognizeIntentWithConfidence(userQuery, 3);
+
+            if (intentResult.asksForClarification()) {
+                var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
+                        .filter(a -> a.type() == com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER
+                                && factoryId != null && factoryId.equals(a.factoryId())).orElse(null);
+                return com.cretas.aims.service.execution.RecognitionClarification.readOnly(
+                        clarificationCandidates, intentResult, factoryId,
+                        actor == null ? null : actor.id(), actor == null ? null : actor.role(), null);
+            }
 
             // 2. 检查是否需要动态工具选择
             if (toolRouter.requiresDynamicSelection(intentResult)) {
