@@ -263,18 +263,23 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
         noBusinessWrite();
     }
 
-    /** Steve「A: same as the page」：PaymentRecordController.java:58–61 要求 finance_ar 和财务或销售写权限。
-     * 文员管销售，会计管财务，均可接单。交办本身不执行收款。 */
+    /** 财务单码收款不归销售文员办理。财务岗位可交办，仍无业务写入。 */
     @ParameterizedTest
-    @CsvSource({"clerk,sales_manager,sales", "accountant,finance_manager,finance"})
-    void paymentDelegationMatchesPage(String member, String role, String module) throws Exception {
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"sales_manager", "finance_manager"})
+    void clerkRedirectsPaymentToAccountantForPreview(String role) throws Exception {
         user.setRoleCode(role);
         assertThat(permissions.hasAnyPermission(user, PaymentWritePermission.REGISTER.toArray(String[]::new))).isTrue();
         assertThat(previewSupported("FINANCE_PAYMENT_RECORD")).isTrue();
-        ask(member, "登记客户张三付款 5000")
+        ask("clerk", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("OUT_OF_SCOPE"))
+                .andExpect(jsonPath("$.data.ownerKey").value("accountant"))
+                .andExpect(jsonPath("$.data.text", containsString("数字成本会计")));
+        assertThat(saved).isEmpty();
+        noBusinessWrite();
+        ask("accountant", "登记客户张三付款 5000")
                 .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
                 .andExpect(jsonPath("$.data.status").value("READ_MODE_WRITE_BLOCKED"))
-                .andExpect(jsonPath("$.data.item.module").value(module))
+                .andExpect(jsonPath("$.data.item.module").value("finance"))
                 .andExpect(jsonPath("$.data.item.status").value("DELEGATED"))
                 .andExpect(jsonPath("$.data.item.canConfirm").value(true));
         assertThat(saved).hasSize(1);
@@ -285,6 +290,10 @@ class DigitalCrewPreviewUnsupportedRefusalMvcContractTest {
     void warehouseManagerCanDelegateButCannotPreviewPayment() throws Exception {
         assertThat(permissions.hasAnyPermission(user, PaymentWritePermission.REGISTER.toArray(String[]::new))).isFalse();
         ask("clerk", "登记客户张三付款 5000")
+                .andExpect(jsonPath("$.data.kind").value("OUT_OF_SCOPE"))
+                .andExpect(jsonPath("$.data.ownerKey").value("accountant"));
+        assertThat(saved).isEmpty();
+        ask("accountant", "登记客户张三付款 5000")
                 .andExpect(jsonPath("$.data.kind").value("DELEGATED"))
                 .andExpect(jsonPath("$.data.status").value("NO_PERMISSION"))
                 .andExpect(jsonPath("$.data.item.canConfirm").value(false));
