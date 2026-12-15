@@ -7,6 +7,7 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.CollaborationDocumentRepository;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,8 +39,16 @@ public class CollaborationService {
         doc.setOwnerRole(request.ownerRole().name());
         try {
             return documents.saveAndFlush(doc);
-        } catch (DataIntegrityViolationException duplicate) {
-            throw new BusinessException(409, "TASK_CONFLICT", duplicate);
+        } catch (DataIntegrityViolationException | ConstraintViolationException failure) {
+            // Spring wraps Hibernate exceptions on proxied repositories.
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                if (cause instanceof ConstraintViolationException violation
+                        && "23505".equals(violation.getSQLState())
+                        && "uq_collaboration_live_task".equals(violation.getConstraintName())) {
+                    throw new BusinessException(409, "TASK_CONFLICT", failure);
+                }
+            }
+            throw failure;
         }
     }
 

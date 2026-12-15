@@ -1,6 +1,15 @@
 package com.cretas.aims.integration;
 
 import com.cretas.aims.controller.TradeDocumentController;
+import com.cretas.aims.config.ModuleEnabledInterceptor;
+import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.service.UserModuleAccessService;
+import com.cretas.aims.service.config.FactoryConfigService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import com.cretas.aims.entity.CollaborationDocument;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
@@ -30,6 +39,8 @@ import static com.cretas.aims.entity.CollaborationDocument.Status.*;
 import static com.cretas.aims.entity.enums.FactoryUserRole.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -51,14 +62,16 @@ class TradeDocumentPostgresContractTest {
         source.setSchema(schema);
         db = new JdbcTemplate(source);
         db.execute("CREATE TABLE factories(id varchar(50) PRIMARY KEY)");
-        db.execute("INSERT INTO factories VALUES ('A'),('B')");
+        db.execute("INSERT INTO factories VALUES ('A'),('B'),('C')");
         db.execute("""
                 CREATE TABLE material_batches(id varchar(191) PRIMARY KEY, factory_id text, batch_number text,
                     receipt_quantity numeric, unit_price numeric, deleted_at timestamp)
                 """);
         db.execute("CREATE TABLE purchase_receive_records(id text PRIMARY KEY, factory_id text, status text, deleted_at timestamp)");
         db.execute("CREATE TABLE purchase_receive_items(receive_record_id text, material_batch_id text, received_quantity numeric, unit text, deleted_at timestamp)");
-        new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261215_6763__collaboration_and_batch_fees.sql")).execute(source);
+        var migration = new ResourceDatabasePopulator(new ClassPathResource("db/flyway/V20261215_6763__collaboration_and_batch_fees.sql"));
+        migration.execute(source);
+        migration.execute(source);
         jpa = new LocalContainerEntityManagerFactoryBean();
         jpa.setDataSource(source);
         jpa.setManagedTypes(PersistenceManagedTypes.of(CollaborationDocument.class.getName()));
@@ -94,6 +107,10 @@ class TradeDocumentPostgresContractTest {
         var input = new CollaborationService.Create("repeat", "check", warehouse_manager);
         tx.executeWithoutResult(s -> tasks.create("A", input));
         tx.executeWithoutResult(s -> tasks.create("B", input));
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> tasks.create("A", input)))
+                .isInstanceOf(BusinessException.class).hasMessage("TASK_CONFLICT");
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> tasks.create("missing", input)))
+                .isNotInstanceOf(BusinessException.class).hasRootCauseInstanceOf(java.sql.SQLException.class);
         assertThatThrownBy(() -> db.update("""
                 INSERT INTO collaboration_documents(id,factory_id,task_id,title,owner_role,status)
                 VALUES ('duplicate','A','repeat','check','warehouse_manager','OPEN')
@@ -112,7 +129,11 @@ class TradeDocumentPostgresContractTest {
                 .hasMessage("TASK_NOT_FOUND");
         assertThatThrownBy(() -> tx.executeWithoutResult(s -> tasks.change("A", doc.getId(), warehouse_manager, close)))
                 .hasMessage("TASK_OWNER_ONLY");
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> tasks.change("A", doc.getId(), finance_manager,
+                new CollaborationService.Change(OPEN, doc.getVersion())))).hasMessage("TASK_CONFLICT");
         var done = tx.execute(s -> tasks.change("A", doc.getId(), finance_manager, close));
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> tasks.change("A", doc.getId(), finance_manager,
+                new CollaborationService.Change(CANCELLED, done.getVersion())))).hasMessage("TASK_CONFLICT");
         assertThat(done.getClosedAt()).isNotNull();
         assertThat(done.getStatus()).isEqualTo(DONE);
         var open = tx.execute(s -> tasks.change("A", doc.getId(), finance_manager,
@@ -172,12 +193,123 @@ class TradeDocumentPostgresContractTest {
     @Test
     void onlyRegisteredLocalDocumentsAndBatches() {
         register("local", "small");
+        db.update("INSERT INTO batch_fee_documents(factory_id,fee_number,amount) VALUES ('B','unregistered',1)");
         assertThat(fees.numbers("A")).contains("local").doesNotContain("unregistered");
-        assertThat(fees.numbers("B")).isEmpty();
+        assertThat(fees.numbers("B")).containsExactly("unregistered");
         assertThatThrownBy(() -> fees.detail("B", "local", false)).hasMessage("FEE_NOT_FOUND");
         assertThatThrownBy(() -> fees.detail("A", "unregistered", false)).hasMessage("FEE_NOT_FOUND");
         assertThatThrownBy(() -> register("mixed", "heavy", "foreign")).isInstanceOf(BusinessException.class);
         assertThat(fees.numbers("A")).doesNotContain("mixed");
+    }
+
+    @Test
+    void foreignBatchLineCannotExposeEvenTheBatchNumber() {
+        register("legacy", "heavy");
+        db.update("INSERT INTO batch_fee_lines VALUES ('A','legacy','6')");
+        var detail = fees.detail("A", "legacy", false);
+        assertThat(detail.status()).isEqualTo("CANNOT_ALLOCATE");
+        assertThat(detail.lines()).extracting(BatchFeeService.Line::batchNumber).containsExactly("heavy", null);
+        assertThat(detail.lines()).allMatch(line -> line.allocated() == null);
+    }
+
+    private static final String ROOT = "/api/mobile/C/trade-documents/";
+    private final ObjectMapper json = new ObjectMapper();
+
+    private class Entry {
+        final User user = new User();
+        final PermissionService permissions = mock(PermissionService.class);
+        final FactoryConfigService modules = mock(FactoryConfigService.class);
+        final PriceMaskResolver prices = mock(PriceMaskResolver.class);
+        final MockMvc mvc;
+
+        Entry(String factory) {
+            user.setId(1L);
+            user.setRoleCode("warehouse_manager");
+            user.setFactoryId(factory);
+            var users = mock(UserRepository.class);
+            when(users.findById(1L)).thenReturn(Optional.of(user));
+            when(users.findByIdAndFactoryId(1L, factory)).thenReturn(Optional.of(user));
+            var access = mock(UserModuleAccessService.class);
+            when(access.canAccessModule(eq(user), anyString())).thenReturn(true);
+            mvc = MockMvcBuilders.standaloneSetup(new TradeDocumentController(tasks, fees, users, permissions, prices))
+                    .setControllerAdvice(new GlobalExceptionHandler())
+                    .defaultRequest(get("/").requestAttr("userId", 1L).contentType("application/json"))
+                    .addInterceptors(new PermissionInterceptor(permissions, users, json),
+                            new ModuleEnabledInterceptor(modules, access, users, json)).build();
+        }
+
+        MockHttpServletRequestBuilder signed(MockHttpServletRequestBuilder request) {
+            return request.requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                    new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, user.getFactoryId(), user.getRoleCode()));
+        }
+
+        String write(MockHttpServletRequestBuilder request) {
+            return tx.execute(s -> {
+                try {
+                    return mvc.perform(signed(request)).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.success").value(true)).andReturn().getResponse().getContentAsString();
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            });
+        }
+    }
+
+    @Test
+    void registrationRequiresPriceEvenWithFinanceWrite() throws Exception {
+        var entry = new Entry("A");
+        when(entry.permissions.hasAnyPermission(entry.user, "finance:read_write")).thenReturn(true);
+        when(entry.modules.isModuleEnabled("A", "finance")).thenReturn(true);
+        when(entry.prices.shouldMaskPrice("hidden")).thenReturn(true);
+        String url = "/api/mobile/A/trade-documents/fees";
+        String body = json.writeValueAsString(new BatchFeeService.Registration("price", BigDecimal.ONE, List.of("heavy")));
+        entry.mvc.perform(entry.signed(post(url).header("Authorization", "hidden").content(body)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.message").value("PRICE_REQUIRED"));
+        for (String table : List.of("batch_fee_documents", "batch_fee_lines")) {
+            assertThat(db.queryForObject("SELECT count(*) FROM " + table + " WHERE fee_number='price'", Integer.class)).isZero();
+        }
+        entry.write(post(url).header("Authorization", "visible").content(body));
+        assertThat(fees.detail("A", "price", false).lines()).hasSize(1);
+    }
+
+    @Test
+    void taskPermissionsModulesAndOwnerScope() throws Exception {
+        var entry = new Entry("C");
+        String url = ROOT + "tasks";
+        String create = json.writeValueAsString(new CollaborationService.Create("mine", "verify", warehouse_manager));
+        var other = tx.execute(s -> tasks.create("C", new CollaborationService.Create("other", "verify", finance_manager)));
+        String close = json.writeValueAsString(new CollaborationService.Change(DONE, other.getVersion()));
+        String change = url + "/" + other.getId() + "/status";
+        for (var request : List.of(get(url), post(url).content(create), post(change).content(close))) {
+            entry.mvc.perform(entry.signed(request)).andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        when(entry.permissions.hasAnyPermission(entry.user, "operations:read_write")).thenReturn(true);
+        when(entry.permissions.hasAnyPermission(entry.user, "dashboard:read", "operations:read")).thenReturn(true);
+        for (var request : List.of(get(url), post(url).content(create), post(change).content(close))) {
+            entry.mvc.perform(entry.signed(request)).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.actionHint").isNotEmpty());
+        }
+        when(entry.modules.isModuleEnabled("C", "operations")).thenReturn(true);
+        // Legacy userId alone passes the interceptors but cannot authorize a factory write.
+        for (var request : List.of(post(url).content(create), post(change).content(close))) {
+            entry.mvc.perform(request).andExpect(status().isForbidden()).andExpect(jsonPath("$.message").value("FACTORY_ONLY"));
+        }
+        entry.mvc.perform(entry.signed(post(url).content(create.replace("warehouse_manager", "factory_admin"))))
+                .andExpect(status().isBadRequest());
+        entry.mvc.perform(entry.signed(post(change).content(close))).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("TASK_OWNER_ONLY"));
+        var mine = json.readTree(entry.write(post(url).content(create))).get("data");
+        when(entry.permissions.hasAnyPermission(entry.user, "operations:read_write")).thenReturn(false);
+        entry.mvc.perform(entry.signed(get(url))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].taskId").value("mine"));
+        when(entry.permissions.hasPermission(entry.user, "operations:read_write")).thenReturn(true);
+        entry.mvc.perform(entry.signed(get(url))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].taskId", org.hamcrest.Matchers.containsInAnyOrder("other", "mine")));
+        var result = entry.write(post(url + "/" + mine.get("id").asText() + "/status").content(close));
+        assertThat(json.readTree(result).at("/data/status").asText()).isEqualTo("DONE");
+        assertThat(db.queryForObject("SELECT status FROM collaboration_documents WHERE factory_id='C' AND task_id='mine'",
+                String.class)).isEqualTo("DONE");
     }
 
     @Test

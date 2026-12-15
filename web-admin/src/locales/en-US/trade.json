@@ -1,4 +1,9 @@
 {
+  "trade.TASK_OWNER_ONLY": "Only the assigned role can change the task status.",
+  "trade.TASK_NOT_FOUND": "Task not found. Refresh the list.",
+  "trade.FEE_NOT_FOUND": "Fee document not found. Refresh the list.",
+  "trade.INVALID_OWNER": "Select a valid owner role.",
+  "trade.FACTORY_ONLY": "Only users of this factory can perform this action.",
   "trade.tasks": "Collaboration tasks",
   "trade.fees": "Fee allocation",
   "trade.rules": "Rule alerts are unavailable.",

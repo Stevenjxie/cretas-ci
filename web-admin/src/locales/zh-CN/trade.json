@@ -1,4 +1,9 @@
 {
+  "trade.TASK_OWNER_ONLY": "只有任务负责角色可以更改状态。",
+  "trade.TASK_NOT_FOUND": "找不到任务，请刷新列表。",
+  "trade.FEE_NOT_FOUND": "找不到费用单，请刷新列表。",
+  "trade.INVALID_OWNER": "请选择有效的负责角色。",
+  "trade.FACTORY_ONLY": "仅限本工厂用户操作。",
   "trade.tasks": "协同任务",
   "trade.fees": "费用分摊",
   "trade.rules": "规则提醒暂未提供。",
