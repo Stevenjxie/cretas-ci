@@ -105,6 +105,19 @@ def _make_context(
     )
 
 
+@pytest.mark.parametrize("note", [
+    "€due", "€sei al kg", "$twenty", "£tre", "¥cinquecento",
+    "due€", "venti €", "€ due", "EUR€due", "₹tre", "sei₩", "₿cinquecento"
+])
+def test_symbol_number_words_in_insight(note):
+    from smartbi.services.insights.chart_insight_service import _comparison_insight
+
+    args = dict(x_dim="category", y_metric="quantity", series_values=[10, 5], series_labels=[note, "Roma"])
+    assert _comparison_insight(_make_context(permission_tier="finance_hidden", **args)) is None
+    visible = _comparison_insight(_make_context(permission_tier="finance_visible", **args))
+    assert note in visible.finding
+
+
 class FakeBudgetBlocked:
     async def check_budget(self, factory_id, today=None):
         from smartbi.agent.budget_tracker import BudgetCheckResult

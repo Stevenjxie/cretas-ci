@@ -160,6 +160,18 @@ async def test_synthesis_identical_facts_still_use_distinct_price_cache_entries(
     ("zh-CN", "总营业额达到九万八千元。", "九万八千", "订单数 73"),
     ("en-US", "Revenue was nine hundred dollars.", "nine hundred", "Orders 73"),
     ("it-IT", "Il fatturato era di novemila euro.", "novemila", "Ordini 73"),
+    ("it-IT", "Il totale indicato è €due.", "€due", "Ordini 73"),
+    ("it-IT", "Il totale indicato è €sei al kg.", "€sei al kg", "Ordini 73"),
+    ("it-IT", "Il totale indicato è $twenty.", "$twenty", "Ordini 73"),
+    ("it-IT", "Il totale indicato è £tre.", "£tre", "Ordini 73"),
+    ("it-IT", "Il totale indicato è ¥cinquecento.", "¥cinquecento", "Ordini 73"),
+    ("it-IT", "Il totale indicato è due€.", "due€", "Ordini 73"),
+    ("it-IT", "Il totale indicato è venti €.", "venti €", "Ordini 73"),
+    ("it-IT", "Il totale indicato è € due.", "€ due", "Ordini 73"),
+    ("it-IT", "Il totale indicato è EUR€due.", "EUR€due", "Ordini 73"),
+    ("it-IT", "Il totale indicato è ₹tre.", "₹tre", "Ordini 73"),
+    ("it-IT", "Il totale indicato è sei₩.", "sei₩", "Ordini 73"),
+    ("it-IT", "Il totale indicato è ₿cinquecento.", "₿cinquecento", "Ordini 73"),
 ])
 async def test_synthesis_price_narrative_cannot_stream_or_cache(route, stream, locale, unsafe, amount, safe_count):
     client, state = route
