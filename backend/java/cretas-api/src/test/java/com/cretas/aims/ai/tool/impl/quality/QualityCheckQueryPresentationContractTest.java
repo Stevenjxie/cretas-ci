@@ -13,6 +13,8 @@ import com.cretas.aims.service.QualityInspectionService;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.util.*;
@@ -47,8 +49,10 @@ class QualityCheckQueryPresentationContractTest {
         when(service.getInspectionsFiltered(eq("F006"),any(),any(),any(),any(),any(),any(PageRequest.class))).thenAnswer(inv -> {
             String result=inv.getArgument(2);
             var rows=records.stream().filter(r -> result==null || result.equalsIgnoreCase(r.getResult())).toList();
-            var page=new PageResponse<QualityInspection>(); page.setContent(rows); page.setTotalElements((long)rows.size()); page.setTotalPages(1);
-            return page;
+            PageRequest request = inv.getArgument(6);
+            int size = request.getSize();
+            var content = rows.stream().skip((request.getPage() - 1L) * size).limit(size).toList();
+            return PageResponse.of(content, request.getPage(), size, (long) rows.size());
         });
         var call=new ToolCall(); var function=new ToolCall.FunctionCall();
         function.setName("quality_check_query"); function.setArguments(mapper.writeValueAsString(params)); call.setFunction(function);
@@ -56,6 +60,29 @@ class QualityCheckQueryPresentationContractTest {
         assertTrue(response.path("success").asBoolean(),response.toString());
         verify(service).getInspectionsFiltered(eq("F006"),any(),any(),any(),any(),any(),any(PageRequest.class));
         return mapper.convertValue(response.path("data"),Map.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"35,1,20,3,32", "22,2,2,2,20", "35,3,0,0,35", "3,1,3,3,0"})
+    void countsAllInspectionsOutsideTheTextPreview(int total, int page, int returned, int shown, int omitted)
+            throws Exception {
+        var data = run(Collections.nCopies(total, record("PASS")), Map.of("page", page, "size", 20));
+        assertEquals(returned, ((List<?>) data.get("content")).size());
+        String message = data.get("message").toString();
+        assertTrue(message.contains("总计 " + total + " 条"), message);
+        assertEquals(shown, message.lines().filter(line -> line.contains(". 批次: ")).count(), message);
+        if (omitted == 0) {
+            assertFalse(message.contains("未列出"), message);
+        } else {
+            assertTrue(message.contains("另有 " + omitted + " 条未列出"), message);
+            assertFalse(message.contains("当前没有匹配"), message);
+        }
+        var response = new IntentExecuteResponse();
+        response.setIntentCode("QUALITY_CHECK_QUERY");
+        response.setIntentCategory("QUALITY");
+        response.setResultData(data);
+        response.setMessage(message);
+        assertEquals(message, new ResultFormatterServiceImpl().format(response));
     }
 
     @Test void actualToolEntryAndFormatterShowBusinessBatchAndChineseResults() throws Exception {
