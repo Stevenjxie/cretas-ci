@@ -25,7 +25,7 @@ def test_disabled_chain(slot, monkeypatch):
         expected = [] if slot in (SLOT.VL, SLOT.WAREHOUSE_VL) else [router._LOCAL_PAIR]
         if slot in (SLOT.CHAT, SLOT.INSIGHTS):
             expected = router._Q1_LOCAL_27B
-        elif slot in (SLOT.EXTRACTION, SLOT.REVIEW):
+        elif slot is SLOT.REVIEW:  # EXTRACTION is 8B only since B803
             expected = router._Q1_LOCAL_27B + expected
         assert router._build_chain(slot) == expected
         assert router.SLOT_MODELS[slot] == expected

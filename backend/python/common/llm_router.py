@@ -1934,8 +1934,11 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # ⇒ 整链用光、报告全部 MODEL_UNAVAILABLE。现在 A/C kimi 之后接 B 白名单(与 Q1 四槽同一张表), 不另起型号表。
     SLOT.CHAT: (_CHAT_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
                 + _Q1_LOCAL_27B + _FAST_TEXT_POOL),
+    # B803 (2026-12-16): 27B 不进抽参链。47/mini 实测: 抽参提示词 450-825 token, 27B 读 111 token/s、写 23.5 token/s,
+    # 新提示词要 6.4-9.2 秒, 单跳上限 4 秒 ⇒ 12-14 20:21 起未命中缓存的 98 次里 97 次被截断, 且与 CHAT / INSIGHTS
+    # 共用的按型号熔断被它打开。抽参直接走 8B。要放回: 这里和 `_build_chain` 的 large 各加回一处。
     SLOT.EXTRACTION: (_EXTRACTION_ALIYUN_ORDER + _Q1_B_FALLBACK_ORDER + _QWEN4_35B_TEXT_PAIRS
-                      + _Q1_LOCAL_27B + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL),
+                      + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL),
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
     SLOT.SIMPLE_TEXT: _Q1_B_FALLBACK_ORDER + _Q1_LOCAL_EXTRA + _FAST_TEXT_POOL,
@@ -2109,7 +2112,7 @@ def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
                 pairs.append(aurora)
             return [p for p in pairs if not _account_disabled(p[0])]
         # Review joins the 27B slots only while base generation is local.
-        large = slot in (SLOT.EXTRACTION, SLOT.REVIEW)
+        large = slot is SLOT.REVIEW  # EXTRACTION 不带 27B: 见 _SLOT_POOLS 里 B803 的说明
         local = (_Q1_LOCAL_27B if large else []) + [_LOCAL_PAIR]
         return _dedup_chain([p for p in local if not _account_disabled(p[0])]
                             + [p for p in entries if p[0] not in _PAID_ACCOUNTS])
