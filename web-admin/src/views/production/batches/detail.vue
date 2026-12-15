@@ -1299,10 +1299,10 @@ function goToReversalList() {
             show-icon
             style="margin-bottom: 12px"
           />
-          <el-table :data="yieldData.steps" border stripe size="small" style="width: 100%">
+          <CompatTable :data="yieldData.steps" border stripe size="small" style="width: 100%">
             <!-- 适配单元5 (F006 传统报工): 展开行承载证据照片/工时段/副产物/损耗/留样.
                  主表已 11 列, 这些细节放展开行避免横向溢出, 工厂管理者按需点开. -->
-            <el-table-column type="expand">
+            <CompatTableColumn type="expand">
               <template #default="{ row }">
                 <div class="trad-detail">
                   <template v-if="hasTraditionalDetail(row)">
@@ -1459,11 +1459,11 @@ function goToReversalList() {
                   <span v-else class="trad-empty">{{ t('production.batches_detail.text_05e5d236d8d7') }}</span>
                 </div>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_00a9d5bd97c2')" width="60" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_00a9d5bd97c2')" width="60" align="center">
               <template #default="{ row }">{{ row.processOrder }}</template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_648cd106a0b7')" min-width="150" show-overflow-tooltip>
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_648cd106a0b7')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
                 <span>{{ row.processName || t('production.batches_detail.text_cf59ba2e28ee', [row.processOrder]) }}</span>
                 <!-- 单元3 (F006 三阶段): 道阶段徽标 — 待投料/生产中/已完工. null (legacy) → 无徽标. -->
@@ -1475,23 +1475,23 @@ function goToReversalList() {
                   style="margin-left: 6px"
                 >{{ phaseTag(row.phase)!.text }}</CompatTag>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_21477bfd41fb')" width="130" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_21477bfd41fb')" width="130" align="right">
               <template #default="{ row }">{{ formatNum(row.totalInput) }} {{ displayProcessUnit(row.inputUnit) }}</template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_4c97f9db086d')" width="130" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_4c97f9db086d')" width="130" align="right">
               <template #default="{ row }">{{ formatNum(row.totalOutput) }} {{ displayProcessUnit(row.outputUnit) }}</template>
-            </el-table-column>
+            </CompatTableColumn>
             <!-- SP1 双产出: outputKind=SEMI/BOTH 时展示半成品产出量 + semiCode; null/FINISHED → 隐藏 -->
-            <el-table-column :label="t('production.batches_detail.label_2e45484f0107')" width="90" align="center">
+            <CompatTableColumn :label="t('production.batches_detail.label_2e45484f0107')" width="90" align="center">
               <template #default="{ row }">
                 <span v-if="!row.outputKind || row.outputKind === 'FINISHED'">—</span>
                 <UBadge variant="soft" v-else-if="row.outputKind === 'SEMI'" color="warning" size="sm">{{ t('production.batches_detail.text_5d83d7cad53e') }}</UBadge>
                 <UBadge variant="soft" v-else-if="row.outputKind === 'BOTH'" color="success" size="sm">{{ t('production.batches_detail.text_9b45ba877692') }}</UBadge>
                 <span v-else>{{ row.outputKind }}</span>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_b511e955b186')" width="160" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_b511e955b186')" width="160" align="right">
               <template #default="{ row }">
                 <template v-if="row.semiOutputQuantity != null">
                   <span>{{ formatNum(row.semiOutputQuantity) }} {{ row.semiOutputUnit || '' }}</span>
@@ -1506,37 +1506,37 @@ function goToReversalList() {
                 </template>
                 <span v-else>—</span>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_14026dc5dd7f')" width="110" align="center">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_14026dc5dd7f')" width="110" align="center">
               <template #default="{ row }">
                 <span v-if="!row.unitComparable">—</span>
                 <span v-else :class="{ 'text-danger': row.yieldAlert }" :title="row.yieldAlert || ''">
                   {{ formatPercent(row.yieldRate * 100) }}
                 </span>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_0c5b8086009b')" width="110" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_0c5b8086009b')" width="110" align="right">
               <template #default="{ row }">
                 <span v-if="row.carryover == null">—</span>
                 <span v-else :class="{ 'text-warning': Number(row.carryover) > 0 }">{{ formatNum(row.carryover) }}</span>
               </template>
-            </el-table-column>
+            </CompatTableColumn>
             <!-- P1-3 (G4): 逐道人数/工时 (张权 "用了多少人 / 一个人一个小时"); null 显 "—" -->
-            <el-table-column :label="t('production.batches_detail.label_389485a87c70')" width="80" align="center">
+            <CompatTableColumn :label="t('production.batches_detail.label_389485a87c70')" width="80" align="center">
               <template #default="{ row }">
                 <span v-if="row.totalWorkers == null">—</span>
                 <span v-else>{{ row.totalWorkers }} {{ t('production.batches_detail.text_50f5d65d5729') }}</span>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_b24c8b905cb4')" width="100" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_b24c8b905cb4')" width="100" align="right">
               <template #default="{ row }">
                 <span v-if="row.totalWorkMinutes == null">—</span>
                 <span v-else>{{ row.totalWorkMinutes }} {{ t('production.batches_detail.text_bd957bc497aa') }}</span>
               </template>
-            </el-table-column>
+            </CompatTableColumn>
             <!-- 适配单元5 (F006 传统报工): 证据列 — 首张缩略图 + 📷 张数; 点击展开行看全部细节.
                  无照片 → "—". 镜像 AttachmentList 的 el-image + preview-src-list. -->
-            <el-table-column :label="t('production.batches_detail.label_d883c636d3f8')" width="92" align="center">
+            <CompatTableColumn :label="t('production.batches_detail.label_d883c636d3f8')" width="92" align="center">
               <template #default="{ row }">
                 <div v-if="stepPhotos(row).length > 0" class="evidence-cell">
                   <span v-if="firstEvidenceMedia(row)?.error" role="status">{{ firstEvidenceMedia(row)?.error }}</span>
@@ -1560,27 +1560,27 @@ function goToReversalList() {
                 </div>
                 <span v-else>—</span>
               </template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_bae48fa6adb3')" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_bae48fa6adb3')" width="120" align="right">
               <template #default="{ row }">{{ fmtDash(row.processedQuantity, displayProcessUnit(row.processedUnit)) }}</template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_0e746c399587')" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_0e746c399587')" width="120" align="right">
               <template #default="{ row }">{{ fmtDash(row.stageOutputQuantity, displayProcessUnit(row.stageOutputUnit)) }}</template>
-            </el-table-column>
-            <el-table-column :label="t('production.batches_detail.label_acd342114eb1')" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn :label="t('production.batches_detail.label_acd342114eb1')" width="120" align="right">
               <template #default="{ row }">{{ fmtDash(row.segmentWasteQuantity, displayProcessUnit(row.segmentWasteUnit)) }}</template>
-            </el-table-column>
+            </CompatTableColumn>
             <!-- A.6 逐道成本: 人工/材料/小计. null (未配工价 / 无原料单价) → "—" (非 ¥0). canViewPrice 门控. -->
-            <el-table-column v-if="canViewPrice" :label="t('production.batches_detail.label_a85b1194423e')" width="120" align="right">
+            <CompatTableColumn v-if="canViewPrice" :label="t('production.batches_detail.label_a85b1194423e')" width="120" align="right">
               <template #default="{ row }">{{ secretAwareCell(row, 'laborCost', formatCostDash) }}</template>
-            </el-table-column>
-            <el-table-column v-if="canViewPrice" :label="t('production.batches_detail.label_386e3ff6df8f')" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn v-if="canViewPrice" :label="t('production.batches_detail.label_386e3ff6df8f')" width="120" align="right">
               <template #default="{ row }">{{ secretAwareCell(row, 'materialCost', formatCostDash) }}</template>
-            </el-table-column>
-            <el-table-column v-if="canViewPrice" :label="t('production.batches_detail.label_ab2656bdd01d')" width="120" align="right">
+            </CompatTableColumn>
+            <CompatTableColumn v-if="canViewPrice" :label="t('production.batches_detail.label_ab2656bdd01d')" width="120" align="right">
               <template #default="{ row }">{{ secretAwareCell(row, 'stepCost', formatCostDash) }}</template>
-            </el-table-column>
-          </el-table>
+            </CompatTableColumn>
+          </CompatTable>
           <div class="yield-summary">
             {{ t('production.batches_detail.text_b4a950a68622') }} {{ formatNum(yieldData.firstStepInput) }} {{ displayProcessUnit(yieldData.firstStepInputUnit) }}
             → {{ formatNum(yieldData.lastStepOutput) }} {{ displayProcessUnit(yieldData.lastStepOutputUnit) }}

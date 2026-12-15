@@ -2952,5 +2952,7 @@
   "common.operatingReport.failure.GENERATION_FAILED": "Could not generate the operating report. Try again later.",
   "common.units.次": "times",
   "common.attachmentUpload.add": "Add attachment",
-  "common.attachmentUpload.sizeLimit": "File exceeds the {size} limit"
+  "common.attachmentUpload.sizeLimit": "File exceeds the {size} limit",
+  "common.compatTable.selectAll": "Select all",
+  "common.compatTable.selectRow": "Select row {index}"
 }
