@@ -865,12 +865,14 @@ public class SmartBIUploadController {
     // Keep these upload checks aligned with insight_price_visibility.contains_amount_label.
     private static final String SPELLED_CURRENCY = "[¥$€£]|元|人民币|美元|港元|日元|欧元|(?:CNY|RMB|USD|EUR|HKD|JPY|GBP|yuan|renminbi|euros?|dollars?|dollari|"
             + "pounds?|sterling|sterline)(?![a-z])";
-    private static final String SPELLED_NUMBER = "\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+    private static final String SPELLED_SYMBOL = "\\p{Sc}";
+    // Chart prose can join a Latin number word directly to Chinese text.
+    private static final String SPELLED_NUMBER = "(?:\\b|(?<=[一-鿿]))(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
             + "sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|un|una|uno|"
             + "due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|"
             + "diciassette|diciotto|diciannove|(?:vent|trent|quarant|cinquant|sessant|settant|ottant|novant)(?:uno|otto)|"
             + "(?:venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta)"
-            + "(?:due|tr[eé]|quattro|cinque|sei|sette|nove)?)\\b";
+            + "(?:due|tr[eé]|quattro|cinque|sei|sette|nove)?)(?:\\b|(?=[一-鿿]))";
     private static final String SPELLED_SCALE = "\\b(?:hundreds?|thousands?|millions?|billions?|\\w*cento\\w*|mille\\w*|\\w+mila|milion[ei]|"
             + "miliard[oi])\\b";
     private static final String SPELLED_PRICE_LABEL = "售价|单价|价格|成本|金额|营业额|销售额|营收|总额|利润|毛利|实付|应收|应付|\\b(?:prices?|costs?|amounts?|revenues?|profits?|sales|"
@@ -879,11 +881,12 @@ public class SmartBIUploadController {
     private static final int WORD_FLAGS = java.util.regex.Pattern.CASE_INSENSITIVE
             | java.util.regex.Pattern.UNICODE_CHARACTER_CLASS;
     private static final java.util.regex.Pattern SPELLED_CURRENCY_AMOUNT = java.util.regex.Pattern.compile(
-            SPELLED_NUMBER + "\\s+(?:" + SPELLED_CURRENCY + ")"
+            SPELLED_NUMBER + "(?:\\s*" + SPELLED_SYMBOL + "|\\s+(?:" + SPELLED_CURRENCY + "))"
+            + "|" + SPELLED_SYMBOL + "\\s*" + SPELLED_NUMBER
             + "|(?<![a-z])(?:" + SPELLED_CURRENCY + ")\\s+" + SPELLED_NUMBER, WORD_FLAGS);
     private static final java.util.regex.Pattern SCALE_WORD = java.util.regex.Pattern.compile(SPELLED_SCALE, WORD_FLAGS);
     private static final java.util.regex.Pattern SCALE_CONTEXT = java.util.regex.Pattern.compile(
-            SPELLED_PRICE_LABEL + "|" + SPELLED_CURRENCY, WORD_FLAGS);
+            SPELLED_PRICE_LABEL + "|" + SPELLED_CURRENCY + "|" + SPELLED_SYMBOL, WORD_FLAGS);
 
     private static boolean spelledAmount(String text) {
         return SPELLED_CURRENCY_AMOUNT.matcher(text).find()

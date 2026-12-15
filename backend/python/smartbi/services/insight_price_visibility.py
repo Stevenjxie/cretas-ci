@@ -42,16 +42,24 @@ _SPELLED_SCALE = re.compile(
     re.IGNORECASE,
 )
 _SPELLED_NUMBER = (
-    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    # Chart prose can join a Latin number word directly to Chinese text.
+    r"(?:\b|(?<=[一-鿿]))(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
     r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
     r"un|una|uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|"
     r"tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|"
     r"(?:vent|trent|quarant|cinquant|sessant|settant|ottant|novant)(?:uno|otto)|"
     r"(?:venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta)"
-    r"(?:due|tr[eé]|quattro|cinque|sei|sette|nove)?)\b"
+    r"(?:due|tr[eé]|quattro|cinque|sei|sette|nove)?)(?:\b|(?=[一-鿿]))"
+)
+# Python re has no \p{Sc}. Keep the Unicode currency symbols local to prose.
+_SPELLED_SYMBOL = (
+    r"[$¢-¥\u058f\u060b\u07fe\u07ff\u09f2\u09f3\u09fb\u0af1\u0bf9\u0e3f\u17db"
+    r"\u20a0-\u20c0\ua838\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6"
+    r"\U00011fdd-\U00011fe0\U0001e2ff\U0001ecb0]"
 )
 _SPELLED_CURRENCY_AMOUNT = re.compile(
-    rf"{_SPELLED_NUMBER}\s+(?:{_CURRENCY})"
+    rf"{_SPELLED_NUMBER}(?:\s*{_SPELLED_SYMBOL}|\s+(?:{_CURRENCY}))"
+    rf"|{_SPELLED_SYMBOL}\s*{_SPELLED_NUMBER}"
     rf"|(?<![a-z])(?:{_CURRENCY})\s+{_SPELLED_NUMBER}",
     re.IGNORECASE,
 )
@@ -63,7 +71,7 @@ OPERATING_MEASURE = re.compile(
     re.IGNORECASE,
 )
 _OPERATING_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
-_CURRENCY_RE = re.compile(rf"(?:{_CURRENCY})", re.IGNORECASE)
+_CURRENCY_RE = re.compile(rf"(?:{_CURRENCY}|{_SPELLED_SYMBOL})", re.IGNORECASE)
 _DATE_OR_CODE = re.compile(
     r"\b\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?\b|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?"
     r"|(?:\bSKU|产品编码|工单号|批次号)\s*[:#-]?\s*[A-Za-z0-9_-]+", re.IGNORECASE,

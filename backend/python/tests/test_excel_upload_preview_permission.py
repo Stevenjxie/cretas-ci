@@ -416,6 +416,28 @@ async def test_spelled_amounts_in_notes(upload, amount, visible):
     assert result["rows"] == [["QA-A", None], ["QA-B", visible]]
 
 
+def test_symbol_requires_a_complete_number_word():
+    assert not insight_price_visibility.contains_amount_label("€duetto overdue€")
+
+
+SYMBOL_NUMBER_WORDS = [
+    "€due", "€sei al kg", "$twenty", "£tre", "¥cinquecento",
+    "due€", "venti €", "€ due", "EUR€due", "₹tre", "sei₩", "₿cinquecento"
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("note", SYMBOL_NUMBER_WORDS)
+async def test_symbol_number_words(upload, note):
+    from smartbi.api import chat
+
+    assert insight_price_visibility.contains_amount_label(note)
+    assert chat._restricted_operating_rows([{"product": note, "region": "Roma"}]) == [{"region": "Roma"}]
+    rows = [["单号", "nota"], ["QA-A", note]]
+    assert (await upload("preview", False, rows))["rows"] == [["QA-A", None]]
+    assert (await upload("preview", True, rows))["rows"] == [["QA-A", note]]
+
+
 CURRENCY_NUMBER_WORD_NOTES = [
     "EUR sei cadauno",
     "euro due l'uno",
@@ -483,9 +505,18 @@ def test_finance_vocabulary_matches_java():
     assert number == insight_price_visibility._SPELLED_NUMBER
     expr = controller.split("Pattern SPELLED_CURRENCY_AMOUNT = java.util.regex.Pattern.compile(", 1)[1].split(", WORD_FLAGS)", 1)[0]
     parts = {"SPELLED_NUMBER": number, "SPELLED_CURRENCY": currency}
+    # Expand Java's Unicode property with its independently checked Python equivalent.
+    assert java_pattern("SYMBOL") == r"\p{Sc}"
+    parts["SPELLED_SYMBOL"] = insight_price_visibility._SPELLED_SYMBOL
     pattern = "".join(parts[token] if token in parts else json.loads(token)
                       for token in re.split(r"\s+\+\s+", expr.strip()))
     assert pattern == insight_price_visibility._SPELLED_CURRENCY_AMOUNT.pattern
+    import unicodedata
+    symbol = re.compile(insight_price_visibility._SPELLED_SYMBOL)
+    for codepoint in range(0x110000):
+        char = chr(codepoint)
+        if unicodedata.category(char) != "Cn":
+            assert bool(symbol.fullmatch(char)) == (unicodedata.category(char) == "Sc"), hex(codepoint)
     for name in ("UPLOAD_CN", "UPLOAD_KEYS", "UPLOAD_WORDS"):
         java = re.search(rf'{name} = "([^"]+)";', controller)[1]
         assert set(java.split("|")) == set(getattr(chat, "_" + name).split("|"))

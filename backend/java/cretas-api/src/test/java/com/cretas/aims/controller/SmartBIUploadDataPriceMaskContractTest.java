@@ -366,6 +366,25 @@ class SmartBIUploadDataPriceMaskContractTest {
                 .andExpect(jsonPath("$.data.data[0].remark").value(visible));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "€due", "€sei al kg", "$twenty", "£tre", "¥cinquecento",
+            "due€", "venti €", "€ due", "EUR€due", "₹tre", "sei₩", "₿cinquecento"
+    })
+    void currencySymbolWordsRespectVisibility(String note) throws Exception {
+        // The upload cell also rejects any Sc. Exercise the prose check independently.
+        org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE,
+                org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                        SmartBIUploadController.class, "spelledAmount", note));
+        viewerMasksSpelledAmountsInNota(note, "Roma");
+        MockMvc client = mvc(true, false);
+        when(analysis.getFieldDefinitions(9L)).thenReturn(List.of(field("nota")));
+        storedRow.clear();
+        storedRow.put("nota", note);
+        fetch(client).andExpect(jsonPath("$.data.maskedColumns", empty()))
+                .andExpect(jsonPath("$.data.data[0].nota").value(note));
+    }
+
     @Test
     void authorizedViewerKeepsAmbiguousCurrencyNote() throws Exception {
         MockMvc client = mvc(true, false);
