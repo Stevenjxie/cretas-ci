@@ -508,6 +508,19 @@ class ReviewedToolListShapeContractTest {
                 }
             }
         }
+        if ("finance.FinanceStats".equals(scenario.path())) {
+            // B717 A: operating cost requires finance:read_write even when sales amounts are visible.
+            var adminStats = (ObjectNode) allowed.at("/data/data");
+            var viewerStats = (ObjectNode) restricted.at("/data/data");
+            assertThat(adminStats.path("totalCost").decimalValue()).isEqualByComparingTo(AMOUNT);
+            assertThat(adminStats.path("totalRevenue").decimalValue()).isEqualByComparingTo(AMOUNT);
+            assertThat(adminStats.path("totalOrders").intValue()).isEqualTo(17);
+            var cost = viewerStats.path("totalCost");
+            assertThat(cost.isMissingNode() || cost.isNull()).as("viewer totalCost must be absent or null: %s", cost)
+                    .isTrue();
+            adminStats.remove("totalCost");
+            viewerStats.remove("totalCost");
+        }
         assertThat(restricted).as("expected restricted shape for %s", label).isEqualTo(allowed);
     }
 
