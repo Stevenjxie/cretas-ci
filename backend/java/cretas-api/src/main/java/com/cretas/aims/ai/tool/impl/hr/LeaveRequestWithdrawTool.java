@@ -70,14 +70,25 @@ public class LeaveRequestWithdrawTool extends AbstractBusinessTool implements Pa
             if (!(actor instanceof Long id) || users.findByIdAndFactoryId(id, factoryId)
                     .filter(user -> name.strip().equals(user.getUsername())
                             || user.getFullName() != null && name.strip().equals(user.getFullName().strip()))
-                    .isEmpty()) return true;
+                    .isEmpty() || users.hasOtherActiveUserNamed(factoryId, id, name.strip())) return true;
         }
         return false;
     }
 
+    // The model already chose withdrawal. This factory-scoped write guard can only
+    // refuse a subject, never route or override intent. Confirmation rechecks the
+    // preview token's bound utterance even if the extracted scope says SELF.
+    private boolean mentionsOther(String factoryId, Long actor, String input) {
+        return input != null && !input.isBlank() && users.mentionsOtherActiveUser(factoryId, actor, input);
+    }
+
     private Long actor(String factoryId, Map<String, Object> params, Map<String, Object> context) {
         Long actor = getUserId(context);
-        if (actor == null || conflictingSubject(factoryId, params, actor)) {
+        String input = getString(params, "userInput");
+        String original = getString(params, "originalUserInput");
+        if (actor == null || conflictingSubject(factoryId, params, actor)
+                || mentionsOther(factoryId, actor, input)
+                || (original != null && !original.equals(input) && mentionsOther(factoryId, actor, original))) {
             throw new BusinessException(403, "只能撤回本人的请假申请");
         }
         return actor;
@@ -99,7 +110,8 @@ public class LeaveRequestWithdrawTool extends AbstractBusinessTool implements Pa
 
     @Override
     public Resolution resolveChoices(String factoryId, Long userId, Map<String, Object> params, String userInput) {
-        if (userId == null || conflictingSubject(factoryId, params, userId)) {
+        if (userId == null || conflictingSubject(factoryId, params, userId)
+                || mentionsOther(factoryId, userId, userInput)) {
             return Resolution.none("只能撤回本人的请假申请");
         }
         LocalDate today;

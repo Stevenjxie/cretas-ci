@@ -16,7 +16,37 @@ import static org.mockito.Mockito.*;
 
 class LeaveRequestWithdrawToolContractTest {
     private final LeaveRequestService leaves = mock(LeaveRequestService.class);
-    private final LeaveRequestWithdrawTool tool = new LeaveRequestWithdrawTool(leaves, mock(UserRepository.class));
+    private final UserRepository users = mock(UserRepository.class);
+    private final LeaveRequestWithdrawTool tool = new LeaveRequestWithdrawTool(leaves, users);
+    private static final String NAMED = "帮张三撤回 12 月 29 号的请假";
+
+    @Test
+    void omittedNameCannotSelectOrWithdrawMyLeave() {
+        when(users.mentionsOtherActiveUser("F006", 1562L, NAMED)).thenReturn(true);
+        for (var slots : List.<Map<String, Object>>of(Map.of(), Map.of("applicantScope", "SELF"))) {
+            assertThat(tool.resolveChoices("F006", 1562L, slots, NAMED).message())
+                    .isEqualTo("只能撤回本人的请假申请");
+        }
+        var context = Map.<String, Object>of("userId", 1562L);
+        var forged = Map.<String, Object>of("userInput", NAMED, "applicantScope", "SELF",
+                "factoryId", "OTHER", "leaveRequestId", "mine");
+        assertThat(tool.doPreview("F006", forged, context).toString()).contains("只能撤回本人的请假申请");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> tool.doExecute("F006", forged, context))
+                .isInstanceOf(com.cretas.aims.exception.BusinessException.class).hasMessage("只能撤回本人的请假申请");
+        verifyNoInteractions(leaves);
+        verify(users, times(4)).mentionsOtherActiveUser("F006", 1562L, NAMED);
+        verifyNoMoreInteractions(users);
+    }
+
+    @Test
+    void sharedNameIsAmbiguousEvenWhenOnlyPresentInSlots() {
+        var caller = new com.cretas.aims.entity.User();
+        caller.setFullName(" 张三 ");
+        when(users.findByIdAndFactoryId(1562L, "F006")).thenReturn(java.util.Optional.of(caller));
+        when(users.hasOtherActiveUserNamed("F006", 1562L, "张三")).thenReturn(false, true);
+        assertThat(tool.conflictingSubject("F006", Map.of("applicantName", "张三"), 1562L)).isFalse();
+        assertThat(tool.conflictingSubject("F006", Map.of("employeeName", "张三"), 1562L)).isTrue();
+    }
 
     @Test
     void implicitSelfIsExplicitInExtractorInstructions() {
