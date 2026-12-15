@@ -293,13 +293,13 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: scripts/ci/no_sentence_rules_requirements.txt
+          cache-dependency-path: |
+            scripts/ci/no_sentence_rules_requirements.txt
+            scripts/ci/script_test_requirements.txt
       - name: Install offline script test dependencies
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          python -m pip install -r scripts/ci/no_sentence_rules_requirements.txt \
-            pytest==8.4.2 PyYAML==6.0.3 jsonschema==4.26.0 requests==2.32.5 \
-            psycopg[binary]==3.2.9 numpy==1.26.4
+          python -m pip install -r scripts/ci/script_test_requirements.txt
       # Only the standalone entry creates and tears down its private PostgreSQL cluster.
       - name: Run isolated demo scan tests
         run: python scripts/demo-data/lsmdemo/p2r8/test_scan.py
