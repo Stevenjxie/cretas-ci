@@ -129,6 +129,15 @@ class InterceptorErrorLocaleMvcContractTest {
 
     @ParameterizedTest
     @EnumSource(Language.class)
+    void anonymousCurrentUserReturnsLocalizedUnauthorized(Language language) throws Exception {
+        reply(get("/api/mobile/auth/me"), language, 401,
+                "未授权，请先登录", "Unauthorized. Please sign in.", "Accesso non autorizzato. Accedi per continuare.")
+                .andExpect(jsonPath("$.code").value(401))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
     void jwt401And403KeepRichResponseAndUseTheBodyLanguage(Language language) throws Exception {
         ResultActions unauthorized = reply(get(PLATFORM), language, 401,
                 "未授权，请先登录", "Unauthorized. Please sign in.", "Accesso non autorizzato. Accedi per continuare.");

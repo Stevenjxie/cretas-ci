@@ -35,7 +35,6 @@ vi.mock('@/store/modules/permission', () => ({
     canWrite: () => true, canRead: () => true, canAccess: () => true, hasPermission: () => true, canViewPrice: true,
   }),
 }));
-vi.mock('@/composables/useBusinessMode', () => ({ useBusinessMode: () => ({ label: (value: string) => value }) }));
 vi.mock('vue-router', async (original) => ({
   ...(await original<typeof import('vue-router')>()),
   useRoute: () => ({ path: '/x', query: {} }),
@@ -44,6 +43,7 @@ vi.mock('vue-router', async (original) => ({
 
 import BatchesList from '@/views/production/batches/list.vue';
 import SalesOrderList from '@/views/sales/orders/list.vue';
+import PurchaseOrderList from '@/views/procurement/orders/list.vue';
 import StorageLocations from '@/views/warehouse/storage-locations/index.vue';
 import ShortageCases from '@/views/production/shortage-cases/index.vue';
 
@@ -109,6 +109,47 @@ describe('useT 读取正式 vue-i18n 实例', () => {
 });
 
 describe('试点页真实挂载：标签和筛选项随语言切换', () => {
+  it.each([
+    ['sales', SalesOrderList, '销售订单', 'Sales order', 'Ordine di vendita', 'Finished product', 'Prodotto finito'],
+    ['procurement', PurchaseOrderList, '采购订单', 'Purchase order', 'Ordine di acquisto', 'Raw materials', 'Materie prime'],
+  ] as const)('%s order phrases follow the active locale', async (domain, page, zh, en, itLabel, enItem, itItem) => {
+    await loadLocaleModule(domain);
+    const wrapper = shallowMount(page, { global: { stubs: {
+      CanvasAwareWrapper: { template: '<div><slot/></div>' },
+      CompatForm: { template: '<div><slot/></div>' },
+      UCard: { template: '<div><slot name="header"/><slot/></div>' },
+      UButton: { template: '<button><slot/></button>' },
+      CompatDialog: { template: '<div class="order-dialog"><slot/></div>' },
+      USeparator: { template: '<strong class="separator"><slot/></strong>' },
+      ElTable: true, ElTableColumn: true,
+    } } });
+    try {
+      for (const [locale, title, create, details, edit] of [
+        ['zh-CN', zh + '管理', '新建' + zh, domain === 'sales' ? '成品明细' : '原材料明细', '编辑草稿采购订单'],
+        ['en-US', en + ' management', 'Create ' + en, enItem + ' details', 'Edit draft: Purchase order'],
+        ['it-IT', 'Gestione: ' + itLabel, 'Crea ' + itLabel, 'Dettagli: ' + itItem, 'Modifica bozza: Ordine di acquisto'],
+      ] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await flushPromises();
+        expect(wrapper.get('.page-title').text()).toBe(title);
+        expect(wrapper.get('button[icon="i-lucide-plus"]').text()).toBe(create);
+        expect(wrapper.findAll('.separator').map(node => node.text())).toContain(details);
+        if (domain === 'procurement') {
+          const vm = wrapper.vm as unknown as { editingOrderId: string };
+          const dialog = wrapper.get('.order-dialog[fullscreen]');
+          expect(dialog.attributes('title')).toBe(create);
+          vm.editingOrderId = 'draft';
+          await flushPromises();
+          expect(dialog.attributes('title')).toBe(edit);
+          vm.editingOrderId = '';
+        }
+      }
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('生产批次页：zh-CN「生产批次列表」，it-IT「Lotti di produzione」，运行中切换即时更新', async () => {
     await loadLocaleModule('production');
     const wrapper = mount(BatchesList, {

@@ -1578,7 +1578,7 @@ async function handleAiFill(params: TableRow) {
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title">{{ label('purchaseOrder') }}{{ t('procurement.orders_list.text_bb6d995724f4') }}</span>
+            <span class="page-title">{{ t('procurement.orders_list.managementTitle', { order: label('purchaseOrder') }) }}</span>
             <span class="data-count">{{ t('procurement.orders_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('procurement.orders_list.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
@@ -1586,7 +1586,7 @@ async function handleAiFill(params: TableRow) {
               {{ t('procurement.orders_list.action_43f57b81b263') }}
             </UButton>
             <UButton v-if="canWrite" color="primary" icon="i-lucide-plus" @click="openCreateDialog">
-              {{ t('procurement.orders_list.action_50ef2f4cf6a4') }}{{ label('purchaseOrder') }}
+              {{ t('procurement.orders_list.createOrder', { order: label('purchaseOrder') }) }}
             </UButton>
           </div>
         </div>
@@ -1772,7 +1772,7 @@ async function handleAiFill(params: TableRow) {
 
     <!-- May 7 2026 用户反馈: "新建采购订单需要把页面放大,要不然很多明细的话是很小的".
          改全屏 dialog (full-screen modal),明细行有充足空间. -->
-    <CompatDialog :model-value="dialogVisible" :title="`${isEditing ? t('procurement.orders_list.text_9d0eedd99d2b') : t('procurement.orders_list.text_50ef2f4cf6a4')}${label('purchaseOrder')}`" fullscreen destroy-on-close @update:model-value="(open: boolean) => { if (!open) closeOrderEditor() }">
+    <CompatDialog :model-value="dialogVisible" :title="isEditing ? t('procurement.orders_list.editDraft', { order: label('purchaseOrder') }) : t('procurement.orders_list.createOrder', { order: label('purchaseOrder') })" fullscreen destroy-on-close @update:model-value="(open: boolean) => { if (!open) closeOrderEditor() }">
       <CompatForm :model="form" label-width="100px">
         <CompatFormItem :label="label('supplier')" required>
           <CompatSelect
@@ -1901,7 +1901,7 @@ async function handleAiFill(params: TableRow) {
             @queue-change="attachmentQueue = $event"
           />
         </template>
-        <USeparator>{{ label('rawMaterial') }}{{ t('procurement.orders_list.text_206ea896472e') }}</USeparator>
+        <USeparator>{{ t('procurement.orders_list.itemDetails', { item: label('rawMaterial') }) }}</USeparator>
         <CompatAlert
           v-if="form.supplierId && supplierMaterialRelations.length === 0"
           type="warning"
