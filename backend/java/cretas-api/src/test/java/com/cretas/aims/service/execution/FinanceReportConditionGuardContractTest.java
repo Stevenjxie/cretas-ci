@@ -219,8 +219,6 @@ class FinanceReportConditionGuardContractTest {
             Map.entry("ReportCostTrendAnalysisTool", NO_EXTRACTION),
             Map.entry("ReportDashboardOverviewTool", NO_EXTRACTION),
             Map.entry("ReportEfficiencyTool", NO_EXTRACTION),
-            Map.entry("ReportFinanceTool", NO_EXTRACTION),
-            Map.entry("ReportInventoryTool", NO_EXTRACTION),
             Map.entry("ReportKpiTool", NO_EXTRACTION),
             Map.entry("ReportMrpCalculationTool", NO_EXTRACTION),
             Map.entry("ReportOeeTool", NO_EXTRACTION),
@@ -228,7 +226,6 @@ class FinanceReportConditionGuardContractTest {
             Map.entry("ReportPaymentStatusTool", NO_EXTRACTION),
             Map.entry("ReportProductionWeeklyComparisonTool", NO_EXTRACTION),
             Map.entry("ReportQualityTool", NO_EXTRACTION),
-            Map.entry("ReportSalesTool", NO_EXTRACTION),
             Map.entry("ReportSchedulingListTool", NO_EXTRACTION),
             Map.entry("ReportWorkshopDailyTool", NO_EXTRACTION),
             Map.entry("FinanceDupontTool", NO_EXTRACTION),
@@ -273,7 +270,8 @@ class FinanceReportConditionGuardContractTest {
         // 登记表不许留着已经受管的工具 (否则它会一直「看起来被豁免」)
         assertThat(staleRegistrations).as("已受管, 从 NOT_ASKED 里删掉").isEmpty();
         assertThat(unaccounted).as("报表 / 财务域只读工具既不受管、也没自己拒绝、也没登记原因").isEmpty();
-        assertThat(NOT_ASKED.keySet()).as("登记表里不存在的工具").allMatch(state::containsKey);
+        assertThat(NOT_ASKED).hasSize(28);
+        assertThat(NOT_ASKED.keySet()).allSatisfy(name -> assertThat(state).containsEntry(name, "REGISTERED"));
         assertThat(NOT_ASKED.values()).allMatch(reason -> !reason.isBlank());
     }
 
@@ -293,8 +291,18 @@ class FinanceReportConditionGuardContractTest {
                         "现金流量表", "现金流量表", "2026年11月线上渠道某客户现金流量表"));
     }
 
+    static List<Statement> reports() {
+        return List.of(
+                new Statement(new com.cretas.aims.ai.tool.impl.report.ReportSalesTool(),
+                        "销售报表", "销售额", "线上渠道某客户11月销售额"),
+                new Statement(new com.cretas.aims.ai.tool.impl.report.ReportFinanceTool(),
+                        "财务报表", "财务报表", "线上渠道某客户11月财务报表"),
+                new Statement(new com.cretas.aims.ai.tool.impl.report.ReportInventoryTool(),
+                        "库存报表", "库存报表", "线上渠道某客户今日库存报表"));
+    }
+
     @ParameterizedTest
-    @MethodSource("statements")
+    @MethodSource({"statements", "reports"})
     void statementFiltersAreNamedAndRefused(Statement statement) throws Exception {
         var f = new Fixture();
         try {
@@ -315,6 +323,41 @@ class FinanceReportConditionGuardContractTest {
                             && props.get("unsupportedConditions") instanceof Map<?, ?> conditions
                             && conditions.get("description") instanceof String description
                             && description.contains("限定范围的条件即使也出现在 querySubject 中，仍要列在这里")));
+        } finally {
+            f.close();
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("reports")
+    void plainReportPeriodsReachBothEntries(Statement report) throws Exception {
+        var f = new Fixture();
+        try {
+            var tool = spy(report.tool());
+            doReturn("{\"success\":true}").when(tool).execute(any(), any());
+            var period = switch (report.code()) {
+                case "REPORT_SALES" -> Map.entry("本周销售报表", "weekly");
+                case "REPORT_FINANCE" -> Map.entry("2026年11月财务报表", "month");
+                case "REPORT_INVENTORY" -> Map.entry("今日库存报表", "today");
+                default -> throw new AssertionError(report.code());
+            };
+            String input = period.getKey();
+            f.modelAnswers(input, Map.of("querySubject", report.subject(), "unsupportedConditions", List.of(),
+                    "period", period.getValue()), tool, report.code(), report.name());
+            for (var result : List.of(f.execute(input), f.stream(input))) {
+                assertThat(result.path("status").asText()).as(result.toString()).isEqualTo("SUCCESS");
+            }
+            var calls = ArgumentCaptor.forClass(ToolCall.class);
+            verify(tool, times(2)).execute(calls.capture(), any());
+            for (var call : calls.getAllValues()) {
+                var args = mapper.readTree(call.getFunction().getArguments());
+                assertThat(args.path("period").asText()).as(args.toString()).isEqualTo(period.getValue());
+                if ("REPORT_FINANCE".equals(report.code())) {
+                    assertThat(args.path("startDate").asText()).as(args.toString()).isEqualTo("2026-11-01");
+                    assertThat(args.path("endDate").asText()).isEqualTo("2026-11-30");
+                }
+            }
+            verify(f.h.llm, times(2)).chatWithTools(anyString(), anyString(), anyList());
         } finally {
             f.close();
         }

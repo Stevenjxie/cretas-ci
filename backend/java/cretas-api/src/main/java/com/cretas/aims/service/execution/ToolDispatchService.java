@@ -116,7 +116,8 @@ public class ToolDispatchService {
             "暂时没能确认这句话里的筛选条件本查询是否都支持，没有执行查询。请稍后再试。";
     private static final java.util.Set<String> GUARDED_OPTIONAL_TOOLS = java.util.Set.of(
             "quality_stats_query", "report_production", "material_low_stock_alert", "production_progress_dashboard",
-            "income_statement_query", "balance_sheet_query", "cashflow_statement_query");
+            "income_statement_query", "balance_sheet_query", "cashflow_statement_query",
+            "report_sales", "report_finance", "report_inventory");
     static final String REPORT_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.report";
     static final String FINANCE_TOOL_PACKAGE = "com.cretas.aims.ai.tool.impl.finance";
     /** 工具自己把「不能按渠道 / 客户 / 其他条件筛」声明成参数并自己拒绝 (UnsupportedScopeFilters) 时的标志参数。 */
